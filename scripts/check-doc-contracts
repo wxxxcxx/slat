@@ -656,27 +656,29 @@ def required_profiles(ticket_text: str):
     profiles = [token.strip().strip("`") for token in requirements[0].split(",")]
     if not profiles or any(not re.fullmatch(r"[a-z0-9_-]+", token) for token in profiles):
         return None
+    if profiles == ["none"]:
+        return ()
     return tuple(dict.fromkeys(profiles))
 
 
 def profile_token_has_pass(answer: str, profile: str) -> bool:
     token_pattern = re.compile(
-        rf"(?<![a-z0-9_-]){re.escape(profile)}(?![a-z0-9_-])",
+        rf"(?<![A-Za-z0-9_-]){re.escape(profile)}(?![A-Za-z0-9_-])"
+    )
+    negative_state = re.compile(
+        r"\b(?:FAIL|FAILED|BLOCKED|UNVERIFIED|SKIPPED|NOT)\b"
+        r"|\bPASS\s*=\s*(?:false|0|no)\b",
         re.IGNORECASE,
     )
-    for line in answer.splitlines():
-        token_matches = list(token_pattern.finditer(line))
-        if not token_matches:
+    entries = re.split(r"[;；,，\n]+", answer)
+    for entry in entries:
+        if token_pattern.search(entry) is None:
             continue
-        pass_matches = list(re.finditer(r"\bPASS\b", line, re.IGNORECASE))
-        for token_match in token_matches:
-            for pass_match in pass_matches:
-                if pass_match.start() <= token_match.end():
-                    continue
-                between = line[token_match.end() : pass_match.start()].lower()
-                if re.search(r"\b(?:not|failed|blocked|skipped|unverified)\b", between):
-                    continue
-                return True
+        if re.search(r"\bPASS\b", entry, re.IGNORECASE) is None:
+            continue
+        if negative_state.search(entry) is not None:
+            continue
+        return True
     return False
 
 
