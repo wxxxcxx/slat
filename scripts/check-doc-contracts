@@ -228,6 +228,14 @@ CORE_CASE_EVIDENCE_FIELD = re.compile(
 )
 COMMIT_TOKEN = re.compile(r"\b[0-9a-f]{40}\b")
 RUN_ID_TOKEN = re.compile(r"\b20\d{6}T\d{6}-\d+\b")
+RESOLVED_COMMAND_TOKEN = re.compile(
+    r"`(?:\./scripts/[^`]+|cargo [^`]+|swift [^`]+|target/debug/spool [^`]+)`"
+)
+RESOLVED_COMMAND_OUTCOME = re.compile(
+    r"^.*`(?:\./scripts/[^`]+|cargo [^`]+|swift [^`]+|target/debug/spool [^`]+)`.*\bPASS\b",
+    re.MULTILINE,
+)
+RESOLVED_PROFILE_PASS = re.compile(r"^-\s*Profile：.*\bPASS\b", re.MULTILINE)
 EVIDENCE_TICKETS = tuple(
     sorted((ROOT / ".scratch/container-commands-hardening/issues").glob("0[1-6]-*.md"))
 ) + (
@@ -238,6 +246,7 @@ EVIDENCE_TICKETS = tuple(
 EVIDENCE_TICKET_PATHS = {
     path.relative_to(ROOT) for path in EVIDENCE_TICKETS
 }
+TICKET_07_PATH = Path(".scratch/container-commands/issues/07-container-commands-acceptance.md")
 EVIDENCE_ONLY_PATHS = EVIDENCE_TICKET_PATHS | {
     RM_DOC.relative_to(ROOT),
 }
@@ -426,30 +435,60 @@ def validate_run_manifest_identity(run_id: str, manifest):
     return []
 
 
+def validate_manifest_case_consistency(case_id, evidence, manifest_record, record):
+    errors = []
+    if record is None:
+        return [f"{case_id} is missing from cases.jsonl"]
+    expected_status = evidence.get("status", "PASS")
+    expected_duration = evidence["duration_seconds"]
+    if record.get("status") != expected_status:
+        errors.append(
+            f"{case_id} cases.jsonl status {record.get('status')!r} does not match "
+            f"documented {expected_status!r}"
+        )
+    if record.get("duration_seconds") != expected_duration:
+        errors.append(
+            f"{case_id} cases.jsonl duration {record.get('duration_seconds')} does not match "
+            f"documented {expected_duration}"
+        )
+    if manifest_record is None:
+        errors.append(f"{case_id} is missing from manifest top-level cases")
+        return errors
+    if manifest_record.get("status") != record.get("status"):
+        errors.append(
+            f"{case_id} manifest status {manifest_record.get('status')!r} does not match "
+            f"cases.jsonl status {record.get('status')!r}"
+        )
+    if manifest_record.get("status") != expected_status:
+        errors.append(
+            f"{case_id} manifest status {manifest_record.get('status')!r} does not match "
+            f"documented status {expected_status!r}"
+        )
+    if manifest_record.get("duration_seconds") != record.get("duration_seconds"):
+        errors.append(
+            f"{case_id} manifest duration {manifest_record.get('duration_seconds')} does not "
+            f"match cases.jsonl duration {record.get('duration_seconds')}"
+        )
+    if manifest_record.get("duration_seconds") != expected_duration:
+        errors.append(
+            f"{case_id} manifest duration {manifest_record.get('duration_seconds')} does not "
+            f"match documented duration {expected_duration}"
+        )
+    return errors
+
+
 def validate_core_case_evidence(case_id: str, evidence, records, manifest_records, stdout):
     errors = []
     record = next((entry for entry in records if entry.get("case") == case_id), None)
-    if record is None:
-        return [f"core suite is missing {case_id} from cases.jsonl"]
-    if record.get("status") != "PASS":
-        errors.append(f"core suite {case_id} status is {record.get('status')!r}, not PASS")
-    if record.get("duration_seconds") != evidence["duration_seconds"]:
-        errors.append(
-            f"core suite {case_id} duration {evidence['duration_seconds']} does not match "
-            f"cases.jsonl {record.get('duration_seconds')}"
-        )
     manifest_case = next(
         (entry for entry in manifest_records if entry.get("case") == case_id),
         None,
     )
-    if manifest_case is None:
-        errors.append(f"core suite manifest is missing {case_id}")
-    elif manifest_case.get("duration_seconds") != evidence["duration_seconds"]:
-        errors.append(
-            f"core suite manifest {case_id} duration "
-            f"{manifest_case.get('duration_seconds')} does not match documented "
-            f"{evidence['duration_seconds']}"
-        )
+    errors.extend(
+        validate_manifest_case_consistency(case_id, evidence, manifest_case, record)
+    )
+    if record is None:
+        return errors
     pattern = {
         "RM-SPACE-002": r"split_container_space_move=passed windows:(\d+),(\d+)",
         "RM-DISPLAY-003": r"container_display_move=passed window:(\d+)",
@@ -487,6 +526,8 @@ def validate_case_manifest(case_id: str, evidence, runtime_commit: str):
         return [f"{case_id} run {run_id} evidence is unavailable: {error}"]
 
     errors.extend(validate_run_manifest_identity(run_id, manifest))
+    if manifest.get("status") != "PASS":
+        errors.append(f"{case_id} run {run_id} manifest status is {manifest.get('status')!r}, not PASS")
     if manifest.get("git") != {"commit": runtime_commit, "dirty": False}:
         errors.append(
             f"{case_id} run {run_id} git state {manifest.get('git')!r} does not match "
@@ -496,16 +537,15 @@ def validate_case_manifest(case_id: str, evidence, runtime_commit: str):
         (entry for entry in records if entry.get("case") == case_id),
         None,
     )
+    manifest_case = next(
+        (entry for entry in manifest.get("cases", []) if entry.get("case") == case_id),
+        None,
+    )
+    errors.extend(
+        validate_manifest_case_consistency(case_id, evidence, manifest_case, record)
+    )
     if record is None:
-        errors.append(f"{case_id} is missing from run {run_id} cases.jsonl")
         return errors
-    if record.get("status") != "PASS":
-        errors.append(f"{case_id} run {run_id} status is {record.get('status')!r}, not PASS")
-    if record.get("duration_seconds") != evidence["duration_seconds"]:
-        errors.append(
-            f"{case_id} duration {evidence['duration_seconds']} does not match cases.jsonl "
-            f"{record.get('duration_seconds')}"
-        )
 
     pattern = {
         "RM-SPACE-002": r"split_container_space_move=passed windows:(\d+),(\d+)",
@@ -583,6 +623,17 @@ def answer_section(text: str) -> str:
     return text.split(marker, 1)[1].split("\n## ", 1)[0]
 
 
+def validate_resolved_evidence_answer(relative: Path, answer: str):
+    errors = []
+    if RESOLVED_COMMAND_TOKEN.search(answer) is None:
+        errors.append(f"{relative} resolved Answer must record at least one executable command")
+    if RESOLVED_COMMAND_OUTCOME.search(answer) is None:
+        errors.append(f"{relative} resolved Answer command outcome must include PASS")
+    if RESOLVED_PROFILE_PASS.search(answer) is None:
+        errors.append(f"{relative} resolved Answer must include profile PASS text")
+    return errors
+
+
 def validate_evidence_ticket_text(path: Path, text: str, parsed):
     errors = []
     relative = path.relative_to(ROOT) if path.is_absolute() else path
@@ -591,8 +642,13 @@ def validate_evidence_ticket_text(path: Path, text: str, parsed):
     except ValueError as error:
         return [f"{relative}: {error}"]
     status_match = re.search(r"^Status:\s*(\S+)\s*$", text, re.MULTILINE)
-    if status_match is None or status_match.group(1) not in {"claimed", "resolved"}:
-        errors.append(f"{relative} Status must be claimed or resolved")
+    allowed_statuses = {"claimed", "resolved"}
+    if relative == TICKET_07_PATH:
+        allowed_statuses.add("ready-for-agent")
+    if status_match is None or status_match.group(1) not in allowed_statuses:
+        errors.append(
+            f"{relative} Status must be one of {sorted(allowed_statuses)}"
+        )
         status = None
     else:
         status = status_match.group(1)
@@ -602,6 +658,8 @@ def validate_evidence_ticket_text(path: Path, text: str, parsed):
         errors.append(f"{relative} has no acceptance boxes")
     elif status == "resolved" and any(marker not in {"x", "X"} for marker in acceptance):
         errors.append(f"{relative} is resolved with unchecked acceptance boxes")
+    if status == "resolved":
+        errors.extend(validate_resolved_evidence_answer(relative, answer))
 
     allowed_runs = {
         evidence["run_id"] for evidence in parsed["cases"].values()
@@ -728,6 +786,9 @@ def check_changed_tickets() -> None:
             fail(f"{path.relative_to(ROOT)} is resolved with unchecked acceptance items")
         if not re.search(r"^## Answer\s*$", text, re.MULTILINE):
             fail(f"{path.relative_to(ROOT)} is resolved without an Answer section")
+        errors = validate_resolved_evidence_answer(path.relative_to(ROOT), answer_section(text))
+        if errors:
+            fail("\n".join(errors))
 
 
 def main() -> int:

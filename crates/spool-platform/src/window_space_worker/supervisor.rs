@@ -12,6 +12,75 @@ use std::time::{Duration, Instant};
 const OUTPUT_CHANNEL_CAPACITY: usize = 16;
 const READER_FINALIZATION_TIMEOUT: Duration = Duration::from_millis(250);
 
+#[cfg(test)]
+const DELAYED_STDOUT_READER_MARKER: &str = "__SPOOL_TEST_DELAY_STDOUT__";
+
+#[cfg(test)]
+static DELAYED_STDOUT_READER_HOOK: std::sync::Mutex<
+    Option<std::sync::Arc<DelayedStdoutReaderHook>>,
+> = std::sync::Mutex::new(None);
+
+#[cfg(test)]
+struct DelayedStdoutReaderHook {
+    started_sender: SyncSender<()>,
+    started_receiver: std::sync::Mutex<Receiver<()>>,
+    release_sender: SyncSender<()>,
+    release_receiver: std::sync::Mutex<Receiver<()>>,
+    reaped_sender: mpsc::Sender<()>,
+    reaped_receiver: std::sync::Mutex<Receiver<()>>,
+}
+
+#[cfg(test)]
+struct DelayedStdoutReaderHookGuard(std::sync::Arc<DelayedStdoutReaderHook>);
+
+#[cfg(test)]
+impl DelayedStdoutReaderHookGuard {
+    fn install() -> Self {
+        let (started_sender, started_receiver) = mpsc::sync_channel(0);
+        let (release_sender, release_receiver) = mpsc::sync_channel(0);
+        let (reaped_sender, reaped_receiver) = mpsc::channel();
+        let hook = std::sync::Arc::new(DelayedStdoutReaderHook {
+            started_sender,
+            started_receiver: std::sync::Mutex::new(started_receiver),
+            release_sender,
+            release_receiver: std::sync::Mutex::new(release_receiver),
+            reaped_sender,
+            reaped_receiver: std::sync::Mutex::new(reaped_receiver),
+        });
+        *DELAYED_STDOUT_READER_HOOK.lock().unwrap() = Some(hook.clone());
+        Self(hook)
+    }
+
+    fn wait_until_stdout_blocked(&self) {
+        self.0
+            .started_receiver
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(1))
+            .expect("stdout reader reached the delay hook");
+    }
+
+    fn wait_until_process_reaped(&self) {
+        self.0
+            .reaped_receiver
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(1))
+            .expect("worker process was killed and reaped");
+    }
+
+    fn release_stdout(&self) {
+        self.0.release_sender.send(()).unwrap();
+    }
+}
+
+#[cfg(test)]
+impl Drop for DelayedStdoutReaderHookGuard {
+    fn drop(&mut self) {
+        *DELAYED_STDOUT_READER_HOOK.lock().unwrap() = None;
+    }
+}
+
 #[derive(Default)]
 struct CapturedOutput {
     bytes: Vec<u8>,
@@ -23,6 +92,85 @@ enum OutputEvent {
     Stdout(Vec<u8>),
     StdoutFinished { truncated: bool, read_failed: bool },
     StderrFinished,
+}
+
+struct OutputCollector {
+    receiver: Receiver<OutputEvent>,
+    captured: CapturedOutput,
+    stdout_finished: bool,
+    stderr_finished: bool,
+}
+
+impl OutputCollector {
+    fn new(receiver: Receiver<OutputEvent>) -> Self {
+        Self {
+            receiver,
+            captured: CapturedOutput::default(),
+            stdout_finished: false,
+            stderr_finished: false,
+        }
+    }
+
+    fn drain_available(&mut self) {
+        while let Ok(event) = self.receiver.try_recv() {
+            self.apply(event);
+        }
+    }
+
+    fn wait_for_event_until(&mut self, deadline: Instant) -> bool {
+        let now = Instant::now();
+        if now >= deadline {
+            return false;
+        }
+        match self.receiver.recv_timeout(deadline - now) {
+            Ok(event) => {
+                self.apply(event);
+                true
+            }
+            Err(RecvTimeoutError::Timeout) => false,
+            Err(RecvTimeoutError::Disconnected) => {
+                self.stdout_finished = true;
+                self.stderr_finished = true;
+                true
+            }
+        }
+    }
+
+    fn is_finished(&self) -> bool {
+        self.stdout_finished && self.stderr_finished
+    }
+
+    fn wait_for_readers_after_reap(&mut self, timeout: Duration) {
+        let deadline = Instant::now() + timeout;
+        loop {
+            self.drain_available();
+            if self.is_finished() {
+                return;
+            }
+            if !self.wait_for_event_until(deadline) && Instant::now() >= deadline {
+                return;
+            }
+        }
+    }
+
+    fn apply(&mut self, event: OutputEvent) {
+        match event {
+            OutputEvent::Stdout(bytes) => self.captured.bytes.extend_from_slice(&bytes),
+            OutputEvent::StdoutFinished {
+                truncated,
+                read_failed,
+            } => {
+                self.captured.truncated = truncated;
+                self.captured.read_failed = read_failed;
+                self.stdout_finished = true;
+            }
+            OutputEvent::StderrFinished => self.stderr_finished = true,
+        }
+    }
+
+    fn classify(&self, status_success: bool) -> WorkerOutcome {
+        classify_output(&self.captured, status_success)
+    }
 }
 
 pub(super) fn supervise_command(
@@ -62,17 +210,10 @@ pub(super) fn supervise_command(
     let _stderr_reader = thread::spawn(move || drain_stderr(stderr, sender));
 
     let mut status = None;
-    let mut stdout = CapturedOutput::default();
-    let mut stdout_finished = false;
-    let mut stderr_finished = false;
+    let mut output = OutputCollector::new(receiver);
     let mut timed_out = false;
     loop {
-        finish_output_after_reap(
-            &receiver,
-            &mut stdout,
-            &mut stdout_finished,
-            &mut stderr_finished,
-        );
+        output.drain_available();
         if status.is_none() {
             match child.try_wait() {
                 Ok(Some(exit_status)) => status = Some(exit_status),
@@ -83,7 +224,7 @@ pub(super) fn supervise_command(
                 }
             }
         }
-        if status.is_some() && stdout_finished && stderr_finished {
+        if status.is_some() && output.is_finished() {
             break;
         }
         let now = Instant::now();
@@ -91,37 +232,17 @@ pub(super) fn supervise_command(
             timed_out = true;
             break;
         }
-        match receiver.recv_timeout((deadline - now).min(Duration::from_millis(5))) {
-            Ok(event) => apply_output_event(
-                event,
-                &mut stdout,
-                &mut stdout_finished,
-                &mut stderr_finished,
-            ),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => {
-                stdout_finished = true;
-                stderr_finished = true;
-                break;
-            }
-        }
+        output.wait_for_event_until((now + Duration::from_millis(5)).min(deadline));
     }
 
-    if timed_out || status.is_none() || !stdout_finished || !stderr_finished {
+    if timed_out || status.is_none() || !output.is_finished() {
         kill_and_reap(&mut child);
-        drain_output_events(
-            &receiver,
-            &mut stdout,
-            &mut stdout_finished,
-            &mut stderr_finished,
-        );
+        output.wait_for_readers_after_reap(READER_FINALIZATION_TIMEOUT);
     }
 
-    let success = status.is_some_and(|status| status.success())
-        && !timed_out
-        && stdout_finished
-        && stderr_finished;
-    map_outcome(classify_output(&stdout, success))
+    let success =
+        status.is_some_and(|status| status.success()) && !timed_out && output.is_finished();
+    map_outcome(output.classify(success))
 }
 
 fn kill_and_reap(child: &mut std::process::Child) {
@@ -130,6 +251,32 @@ fn kill_and_reap(child: &mut std::process::Child) {
         let _ = child.kill();
     }
     let _ = child.wait();
+    #[cfg(test)]
+    notify_delayed_stdout_reader_reaped();
+}
+
+#[cfg(test)]
+fn delay_stdout_reader_for_test(buffer: &mut [u8], count: usize) -> usize {
+    let marker = DELAYED_STDOUT_READER_MARKER.as_bytes();
+    if count < marker.len() || &buffer[..marker.len()] != marker {
+        return count;
+    }
+    let hook = DELAYED_STDOUT_READER_HOOK.lock().unwrap().as_ref().cloned();
+    let Some(hook) = hook else {
+        return count;
+    };
+    hook.started_sender.send(()).unwrap();
+    hook.release_receiver.lock().unwrap().recv().unwrap();
+    buffer.copy_within(marker.len()..count, 0);
+    count - marker.len()
+}
+
+#[cfg(test)]
+fn notify_delayed_stdout_reader_reaped() {
+    let hook = DELAYED_STDOUT_READER_HOOK.lock().unwrap().as_ref().cloned();
+    if let Some(hook) = hook {
+        hook.reaped_sender.send(()).unwrap();
+    }
 }
 
 fn capture_stdout(mut reader: impl Read, sender: SyncSender<OutputEvent>) {
@@ -141,6 +288,16 @@ fn capture_stdout(mut reader: impl Read, sender: SyncSender<OutputEvent>) {
         match reader.read(&mut buffer) {
             Ok(0) => break,
             Ok(count) => {
+                let count = {
+                    #[cfg(test)]
+                    {
+                        delay_stdout_reader_for_test(&mut buffer, count)
+                    }
+                    #[cfg(not(test))]
+                    {
+                        count
+                    }
+                };
                 let remaining = MAX_PROTOCOL_BYTES.saturating_sub(bytes.len());
                 if count > remaining {
                     if remaining > 0 {
@@ -187,65 +344,6 @@ fn drain_stderr(mut reader: impl Read, sender: SyncSender<OutputEvent>) {
         }
     }
     let _ = sender.send(OutputEvent::StderrFinished);
-}
-
-fn drain_output_events(
-    receiver: &Receiver<OutputEvent>,
-    stdout: &mut CapturedOutput,
-    stdout_finished: &mut bool,
-    stderr_finished: &mut bool,
-) {
-    while let Ok(event) = receiver.try_recv() {
-        apply_output_event(event, stdout, stdout_finished, stderr_finished);
-    }
-}
-
-fn finish_output_after_reap(
-    receiver: &Receiver<OutputEvent>,
-    stdout: &mut CapturedOutput,
-    stdout_finished: &mut bool,
-    stderr_finished: &mut bool,
-) {
-    let deadline = Instant::now() + READER_FINALIZATION_TIMEOUT;
-    loop {
-        drain_output_events(receiver, stdout, stdout_finished, stderr_finished);
-        if *stdout_finished && *stderr_finished {
-            return;
-        }
-        let now = Instant::now();
-        if now >= deadline {
-            return;
-        }
-        match receiver.recv_timeout(deadline - now) {
-            Ok(event) => apply_output_event(event, stdout, stdout_finished, stderr_finished),
-            Err(RecvTimeoutError::Timeout) => return,
-            Err(RecvTimeoutError::Disconnected) => {
-                *stdout_finished = true;
-                *stderr_finished = true;
-                return;
-            }
-        }
-    }
-}
-
-fn apply_output_event(
-    event: OutputEvent,
-    stdout: &mut CapturedOutput,
-    stdout_finished: &mut bool,
-    stderr_finished: &mut bool,
-) {
-    match event {
-        OutputEvent::Stdout(bytes) => stdout.bytes.extend_from_slice(&bytes),
-        OutputEvent::StdoutFinished {
-            truncated,
-            read_failed,
-        } => {
-            stdout.truncated = truncated;
-            stdout.read_failed = read_failed;
-            *stdout_finished = true;
-        }
-        OutputEvent::StderrFinished => *stderr_finished = true,
-    }
 }
 
 fn classify_output(output: &CapturedOutput, status_success: bool) -> WorkerOutcome {
@@ -460,55 +558,34 @@ mod tests {
     }
 
     #[test]
-    fn delayed_started_output_is_collected_after_reap() {
-        let (sender, receiver) = mpsc::sync_channel(OUTPUT_CHANNEL_CAPACITY);
-        let (release_sender, release_receiver) = mpsc::sync_channel(0);
-        let producer = thread::spawn(move || {
-            release_receiver.recv().expect("collector started");
-            sender
-                .send(OutputEvent::Stdout(
-                    br#"{"version":1,"event":"started"}"#.to_vec(),
-                ))
-                .expect("started event");
-            sender
-                .send(OutputEvent::StdoutFinished {
-                    truncated: false,
-                    read_failed: false,
-                })
-                .expect("stdout finished");
-            sender
-                .send(OutputEvent::StderrFinished)
-                .expect("stderr finished");
-        });
-        let collector_started = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let collector_started_by_worker = collector_started.clone();
-        let collector = thread::spawn(move || {
-            let mut stdout = CapturedOutput::default();
-            let mut stdout_finished = false;
-            let mut stderr_finished = false;
-            collector_started_by_worker.store(true, std::sync::atomic::Ordering::Release);
-            finish_output_after_reap(
-                &receiver,
-                &mut stdout,
-                &mut stdout_finished,
-                &mut stderr_finished,
-            );
-            (stdout, stdout_finished, stderr_finished)
-        });
-
-        while !collector_started.load(std::sync::atomic::Ordering::Acquire) {
-            thread::yield_now();
-        }
-        release_sender.send(()).expect("release producer");
-        let (stdout, stdout_finished, stderr_finished) = collector.join().unwrap();
-        producer.join().unwrap();
-
-        assert!(stdout_finished);
-        assert!(stderr_finished);
-        assert_eq!(
-            map_outcome(classify_output(&stdout, false)),
-            WindowSpaceMoveOutcome::Indeterminate
+    fn delayed_started_output_is_collected_after_real_reap() {
+        let hook = DelayedStdoutReaderHookGuard::install();
+        let mut command = Command::new("/bin/sh");
+        let started_line = format!(
+            "{}{{\"version\":1,\"event\":\"started\"}}\n",
+            DELAYED_STDOUT_READER_MARKER
         );
+        command.args([
+            "-c",
+            &format!("cat >/dev/null; printf '%s' '{started_line}'; sleep 5"),
+        ]);
+        let started = Instant::now();
+        let supervisor = thread::spawn(move || {
+            supervise_command(
+                &mut command,
+                br#"{"version":1,"space":8,"windows":[1,2]}"#,
+                Duration::from_millis(150),
+            )
+        });
+
+        hook.wait_until_stdout_blocked();
+        hook.wait_until_process_reaped();
+        hook.release_stdout();
+        let outcome = supervisor.join().unwrap();
+
+        assert_eq!(outcome, WindowSpaceMoveOutcome::Indeterminate);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(std::process::id() > 0);
     }
 
     #[test]

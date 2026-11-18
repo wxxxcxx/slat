@@ -33,9 +33,9 @@ TDD 按四个红→绿切片推进：
 - `./scripts/test-e2e`：PASS。
 - `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
 - `./scripts/build`：PASS，产物位于 `.build/product/`。
-- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T143915-39679`；two-window Container Space move and restore duration `11.569s`，window IDs `149845,149846`。
-- `./scripts/real-machine-regression run --suite core --json`：PASS，run ID `20261118T144055-40097`；16/16 cases PASS，包含 `RM-SPACE-002`（windows `150126,150127`，duration `11.246s`）与 `RM-CLEANUP-001`。
+- `./scripts/real-machine-regression run --case RM-SPACE-002 --json`：PASS，run ID `20261118T151141-55126`；two-window Container Space move and restore duration `11.667s`，window IDs `150318,150319`。
+- `./scripts/real-machine-regression run --suite core --json`：PASS，run ID `20261118T151323-55528`；16/16 cases PASS，包含 `RM-SPACE-002`（windows `150599,150600`，duration `11.138s`）与 `RM-CLEANUP-001`。
 
 证据边界：非法 UTF-8 与 membership transient 使用 scripted child 和 fake desktop 做确定性验证；真实 private bridge、两窗口 split、空间成员读回与恢复由当前工作树的 `RM-SPACE-002` 及 core suite 覆盖。未改变 Ticket 05/06 的 legacy/module-boundary/display case 范围。
 
-最终 manifest 快照：runtime code commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`；`RM-SPACE-002` run `20261118T143915-39679` duration `11.569s`、window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` duration `15.422s`、window IDs `149867`；full core suite run `20261118T144055-40097` 为 16/16 PASS（core 内 Space `150126,150127` / `11.246s`，Display `150165` / `14.918s`）。
+最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。

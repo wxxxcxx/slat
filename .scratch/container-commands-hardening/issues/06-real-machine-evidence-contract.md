@@ -39,8 +39,8 @@ TDD 按红→绿推进：
 
 Closeout 修复：证据 descendant 检查改为内容级比较，只允许 Ticket `Status`、验收框状态、`## Answer` 与 runbook `## Current HEAD Evidence` 改变；spec、capability、Ticket 正文和 test/runtime files 均被拒绝。Ticket 可为 `claimed` 或最终复审后的 `resolved`，但 resolved 必须验收框全选且 Answer 必须包含 Space、Display、core 三个 run ID 及完整证据 token。manifest `run_id`、case duration 和 stdout 窗口 ID 均与文档交叉核对。
 
-最终真机证据：`RM-SPACE-002` run `20261118T143915-39679` PASS，duration `11.569s`，window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` PASS，duration `15.422s`，window ID `149867`；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T144055-40097` 为 16/16 PASS。最终 runtime code commit 为 `2c7c58994432f74d5950796e72f0c896b8ae43d9`，manifest 均为 `dirty=false`。
+最终真机证据：`RM-SPACE-002` run `20261118T151141-55126` PASS，duration `11.667s`，window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` PASS，duration `15.312s`，window ID `150340`；`test-system` PASS 且 cleanup 无残留；完整 core suite run `20261118T151323-55528` 为 16/16 PASS。最终 runtime code commit 为 `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`，manifest 均为 `dirty=false`。
 
 Runbook 与机械检查现把 runtime code commit 与其后的 evidence-only descendant 分开：只允许本 runbook 和 `.scratch/container-commands*/**/*.md` 在该 code commit 后变化；同时从实际 manifest、`cases.jsonl` 与 stdout 机械核验 commit、dirty 状态、duration 和窗口 ID。Ticket 01–06 仍保持 `claimed`，由 orchestrator 最终复审后关闭。
 
-最终 manifest 快照：runtime code commit `2c7c58994432f74d5950796e72f0c896b8ae43d9`；`RM-SPACE-002` run `20261118T143915-39679` duration `11.569s`、window IDs `149845,149846`；`RM-DISPLAY-003` run `20261118T143927-39754` duration `15.422s`、window IDs `149867`；full core suite run `20261118T144055-40097` 为 16/16 PASS（core 内 Space `150126,150127` / `11.246s`，Display `150165` / `14.918s`）。
+最终 manifest 快照：runtime code commit `06bfd33a617e3a4fc9ac53ac2a12163679da84f4`；`RM-SPACE-002` run `20261118T151141-55126` duration `11.667s`、window IDs `150318,150319`；`RM-DISPLAY-003` run `20261118T151154-55192` duration `15.312s`、window IDs `150340`；full core suite run `20261118T151323-55528` 为 16/16 PASS（core 内 Space `150599,150600` / `11.138s`，Display `150638` / `15.158s`）。
