@@ -408,7 +408,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - **Runtime code commit** 是 manifest `git.commit` 记录的干净代码提交；代码、测试、脚本与 runbook 契约必须已包含在该 commit 中。
 - 真机完成后允许一个或多个 **evidence-only descendant** commit 只记录 manifest 的 run ID、时间、窗口 ID、duration、状态和 Ticket Answer；不得再修改代码、测试、脚本或 runtime 配置。
-- 机械契约从 runtime code commit 到 `HEAD` 做内容级比较：Ticket 只允许改变 `Status`、验收框状态和 `## Answer`；本 runbook 只允许改变 `## Current HEAD Evidence`。Ticket 正文、spec、capability、其他 Markdown 以及 test/runtime files 的任何变化都必须进入新的 runtime code commit 并重跑真机证据。
+- 机械契约从 runtime code commit 到 `HEAD` 做内容级比较：Ticket 只允许改变 `Status`、验收框状态和 `## Answer`；本 runbook 只允许改变 `## Current HEAD Evidence`。此外只允许 `scripts/check-doc-contracts` 与 `scripts/test-real-machine-doc-contracts.py` 的 contract/test 修复后继，因为它们不改变产品 runtime。Ticket 正文、spec、capability、其他 Markdown、产品代码或其他 test/runtime files 的任何变化都必须进入新的 runtime code commit 并重跑真机证据。
 - `scripts/check-doc-contracts` 会读取 `.build/real-machine-regression/` 的实际 manifest/cases/stdout，交叉校验 runtime commit、dirty=false、case 与 core duration、窗口 ID 和三个 run ID；不得手工转录历史 run ID 冒充当前证据。
 
 ## Evidence 与报告
