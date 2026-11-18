@@ -189,9 +189,21 @@ impl SplitHandleDrag {
         let placement = self.active.as_ref()?;
         let previous = self.last_point.replace(point)?;
         let delta = match placement.orientation {
-            SplitOrientation::Horizontal => (point.x - previous.x) / 1000.0,
+            SplitOrientation::Horizontal => {
+                let width = placement.parent_rect.size.width;
+                if width <= 0.0 {
+                    return None;
+                }
+                (point.x - previous.x) / width
+            }
             // AppKit y grows upward; engine coordinates grow downward.
-            SplitOrientation::Vertical => -(point.y - previous.y) / 800.0,
+            SplitOrientation::Vertical => {
+                let height = placement.parent_rect.size.height;
+                if height <= 0.0 {
+                    return None;
+                }
+                -(point.y - previous.y) / height
+            }
         };
         if delta.abs() <= 0.001 {
             return None;
@@ -268,6 +280,41 @@ mod tests {
             split_handle_at(Point::new(500.0, 100.0), &handles).is_none(),
             "the old full-gap hit area must not remain"
         );
+    }
+
+    #[test]
+    fn horizontal_drag_delta_uses_the_actual_parent_width() {
+        let tree = split_tree();
+        let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
+        let handles = split_handle_placements(&tree, screen);
+        let mut drag = SplitHandleDrag::default();
+        assert!(drag.begin(Point::new(950.0, 400.0), &handles));
+        let change = drag
+            .drag(Point::new(1050.0, 400.0))
+            .expect("a horizontal drag produces one ratio delta");
+        assert!((change.delta - 100.0 / 1900.0).abs() < 1e-9, "{change:?}");
+    }
+
+    #[test]
+    fn vertical_drag_delta_uses_the_actual_parent_height() {
+        let mut tree = split_tree();
+        tree.set_root(Some(ContainerNode::split(
+            NodeId(3),
+            SplitOrientation::Vertical,
+            vec![
+                ContainerNode::leaf(NodeId(1), crate::WindowId(101)),
+                ContainerNode::leaf(NodeId(2), crate::WindowId(102)),
+            ],
+            Some(vec![0.5, 0.5]),
+        )));
+        let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
+        let handles = split_handle_placements(&tree, screen);
+        let mut drag = SplitHandleDrag::default();
+        assert!(drag.begin(Point::new(950.0, 400.0), &handles));
+        let change = drag
+            .drag(Point::new(950.0, 500.0))
+            .expect("a vertical drag produces one ratio delta");
+        assert!((change.delta - (-100.0 / 800.0)).abs() < 1e-9, "{change:?}");
     }
 
     #[test]

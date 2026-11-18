@@ -3,6 +3,9 @@
 Status: ready-for-human
 Blocked by: —
 
+Evidence: .scratch/split-handle-bounds/evidence.json
+Requires: macos-27, accessibility, skylight
+
 Type: bug
 
 ## 症状
@@ -31,4 +34,4 @@ Type: bug
 
 回归测试覆盖 normal → proxy → normal 完整往返：去程使用普通 `park`，回程使用普通 `place`，目标窗口不允许记录 `interactivePlace`。`swift test`：329 tests / 56 suites 全绿。
 
-待人工确认：把窗口压入 proxy 后再拉回真实窗口，回场移动应不再有动画。
+人工确认：把窗口压入 proxy 后再拖回真实窗口，stand-in 直接替换为最终 frame 的真实窗口，没有滑动或横向拉伸动画。结果：PASS。

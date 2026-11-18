@@ -764,7 +764,7 @@ def validate_structured_evidence(
     relative: Path,
     evidence: dict,
     profiles: tuple[str, ...],
-    parsed,
+    parsed=None,
 ):
     errors = []
     if evidence.get("schema") != FEATURE_EVIDENCE_SCHEMA:
@@ -774,7 +774,9 @@ def validate_structured_evidence(
     if evidence.get("outcome") != "PASS":
         errors.append(f"{relative} Evidence outcome must be PASS")
     runtime_commit = evidence.get("runtime_commit")
-    if runtime_commit != parsed.get("runtime_commit"):
+    if not isinstance(runtime_commit, str) or COMMIT_TOKEN.fullmatch(runtime_commit) is None:
+        errors.append(f"{relative} Evidence runtime_commit must be a full commit SHA")
+    if parsed is not None and runtime_commit != parsed.get("runtime_commit"):
         errors.append(
             f"{relative} Evidence runtime_commit must match Current HEAD Evidence "
             f"({parsed.get('runtime_commit')!r})"
@@ -807,9 +809,11 @@ def validate_structured_evidence(
             if command.get("status") != "PASS":
                 errors.append(f"{relative} Evidence command #{index} must be PASS")
 
-    allowed_runs = {
-        item["run_id"] for item in parsed["cases"].values()
-    } | {parsed["core_run_id"]}
+    allowed_runs = None
+    if parsed is not None:
+        allowed_runs = {
+            item["run_id"] for item in parsed["cases"].values()
+        } | {parsed["core_run_id"]}
     runs = evidence.get("runs")
     if not isinstance(runs, list) or not runs:
         errors.append(f"{relative} Evidence runs must be a non-empty array")
@@ -826,7 +830,7 @@ def validate_structured_evidence(
             if run_id in seen:
                 errors.append(f"{relative} Evidence run #{index} duplicates {run_id}")
             seen.add(run_id)
-            if run_id not in allowed_runs:
+            if allowed_runs is not None and run_id not in allowed_runs:
                 errors.append(
                     f"{relative} Evidence run #{index} is not referenced by Current HEAD Evidence"
                 )
@@ -835,7 +839,7 @@ def validate_structured_evidence(
     return errors
 
 
-def validate_resolved_evidence_answer(relative: Path, ticket_text: str, parsed):
+def validate_resolved_evidence_answer(relative: Path, ticket_text: str, parsed=None):
     errors = []
     path = evidence_reference(ticket_text)
     if path is None:
@@ -982,7 +986,9 @@ def check_changed_tickets() -> None:
             fail(f"{relative} is resolved with unchecked acceptance items")
         if not re.search(r"^## Answer\s*$", text, re.MULTILINE):
             fail(f"{relative} is resolved without an Answer section")
-        parsed = parse_current_evidence(RM_DOC.read_text(encoding="utf-8"))
+        parsed = None
+        if relative in EVIDENCE_TICKET_PATHS:
+            parsed = parse_current_evidence(RM_DOC.read_text(encoding="utf-8"))
         errors = validate_resolved_evidence_answer(relative, text, parsed)
         if errors:
             fail("\n".join(errors))

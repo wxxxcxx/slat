@@ -19,7 +19,14 @@ pub struct InteractionWindowAttributes {
     pub level: isize,
     pub ignores_mouse_events: bool,
     pub is_visible: bool,
-    pub tracking_area_count: usize,
+    pub content_bounds: Rect,
+    pub tracking_area_rects: Vec<Rect>,
+}
+
+impl InteractionWindowAttributes {
+    pub fn tracking_area_count(&self) -> usize {
+        self.tracking_area_rects.len()
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -174,6 +181,7 @@ impl InteractionPresenting for SystemInteraction {
                 .content
                 .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
             let bounds = handle.content.bounds();
+            handle.update_tracking_area(bounds);
             let presentation = self.presentation;
             let pill_frame = match placement.orientation {
                 spool_domain::SplitOrientation::Horizontal => NSRect::new(
@@ -232,6 +240,23 @@ impl InteractionPresenting for SystemInteraction {
 }
 
 impl SplitHandleWindow {
+    fn update_tracking_area(&mut self, rect: NSRect) {
+        if let Some(tracking) = self.tracking.take() {
+            self.content.removeTrackingArea(&tracking);
+        }
+        let tracking = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                rect,
+                tracking_options(),
+                Some(&self.content),
+                None,
+            )
+        };
+        self.content.addTrackingArea(&tracking);
+        self.tracking = Some(tracking);
+    }
+
     fn new(
         marker: MainThreadMarker,
         placement: &SplitHandlePlacement,
@@ -267,11 +292,7 @@ impl SplitHandleWindow {
             NSTrackingArea::initWithRect_options_owner_userInfo(
                 NSTrackingArea::alloc(),
                 frame,
-                NSTrackingAreaOptions::MouseEnteredAndExited
-                    | NSTrackingAreaOptions::MouseMoved
-                    | NSTrackingAreaOptions::CursorUpdate
-                    | NSTrackingAreaOptions::ActiveAlways
-                    | NSTrackingAreaOptions::EnabledDuringMouseDrag,
+                tracking_options(),
                 Some(&content),
                 None,
             )
@@ -287,6 +308,14 @@ impl SplitHandleWindow {
             placed_rect: None,
         }
     }
+}
+
+fn tracking_options() -> NSTrackingAreaOptions {
+    NSTrackingAreaOptions::MouseEnteredAndExited
+        | NSTrackingAreaOptions::MouseMoved
+        | NSTrackingAreaOptions::CursorUpdate
+        | NSTrackingAreaOptions::ActiveAlways
+        | NSTrackingAreaOptions::EnabledDuringMouseDrag
 }
 
 fn borderless_window(
@@ -315,13 +344,37 @@ fn window_attributes(
     window: &NSWindow,
     tracking: Option<&Retained<NSTrackingArea>>,
 ) -> InteractionWindowAttributes {
+    let content_bounds = window.contentView().map_or_else(
+        || Rect::new(0.0, 0.0, 0.0, 0.0),
+        |content| {
+            let bounds = content.bounds();
+            Rect::new(
+                bounds.origin.x,
+                bounds.origin.y,
+                bounds.size.width,
+                bounds.size.height,
+            )
+        },
+    );
     InteractionWindowAttributes {
         window_number: window.windowNumber(),
         frame: appkit_rect_to_engine(window.frame()),
         level: window.level(),
         ignores_mouse_events: window.ignoresMouseEvents(),
         is_visible: window.isVisible(),
-        tracking_area_count: usize::from(tracking.is_some()),
+        content_bounds,
+        tracking_area_rects: tracking
+            .map(|tracking| {
+                let rect = tracking.rect();
+                Rect::new(
+                    rect.origin.x,
+                    rect.origin.y,
+                    rect.size.width,
+                    rect.size.height,
+                )
+            })
+            .into_iter()
+            .collect(),
     }
 }
 

@@ -1009,6 +1009,8 @@ where
         let Some(display) = self.target_display() else {
             return;
         };
+        self.standins.start();
+        self.pointer.start();
         if let Some(space) = self.read_active_space() {
             self.engine.switch_space(space);
         }
