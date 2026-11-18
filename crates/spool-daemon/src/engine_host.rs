@@ -673,7 +673,7 @@ where
         {
             WindowSpaceMoveOutcome::Unsupported => return ContainerMoveOutcome::Unsupported,
             WindowSpaceMoveOutcome::Failed => return ContainerMoveOutcome::Failed,
-            WindowSpaceMoveOutcome::Dispatched => {}
+            WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {}
         }
 
         let deadline = Instant::now() + container_move_settle_timeout();

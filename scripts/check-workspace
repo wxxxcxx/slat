@@ -33,6 +33,8 @@ EXPECTED_DEPS = {
         ("objc2-image-io", "normal"),
         ("objc2-quartz-core", "normal"),
         ("objc2-screen-capture-kit", "normal"),
+        ("serde", "normal"),
+        ("serde_json", "normal"),
         ("spool-domain", "normal"),
     },
     "spool-daemon": {
@@ -52,8 +54,10 @@ EXPECTED_DEPS = {
     },
     "spool-testkit": {("spool-domain", "normal")},
     "spool": {
+        ("spool-platform", "normal"),
         ("spool-cli", "normal"),
         ("spool-daemon", "normal"),
+        ("serde_json", "dev"),
         ("spool-ipc", "dev"),
     },
 }
@@ -159,6 +163,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn dispatch_async_to_main(work: impl FnOnce() + Send + 'static) {",
         "pub fn dispatch_after_to_main(delay: Duration, work: impl FnOnce() + Send + 'static) {",
         "pub fn run_appkit_accessory<T: 'static>(",
+        "pub fn run_window_space_worker_if_requested() -> Option<u8> {",
         "pub use system_capture::SystemCapture;",
         "pub use system_desktop::SystemDesktop;",
         "pub use focus_backdrop::SystemFocusBackdrop;",

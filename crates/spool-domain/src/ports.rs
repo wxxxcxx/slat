@@ -171,9 +171,17 @@ pub trait SpaceSwitching {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowSpaceMoveOutcome {
+    /// The dispatcher returned; membership still requires readback.
     Dispatched,
+    /// No dispatch occurred because the platform capability is unavailable.
     Unsupported,
+    /// No dispatch occurred because worker setup or preflight failed.
     Failed,
+    /// Dispatch may have started, but its completion is unknown.
+    ///
+    /// Callers must treat this like [`Self::Dispatched`] and use membership
+    /// readback before committing engine state.
+    Indeterminate,
 }
 
 pub trait WindowSpaceMoving {

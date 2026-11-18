@@ -14,6 +14,7 @@ mod system_interaction;
 mod system_observation;
 mod system_standin;
 mod system_window_writer;
+mod window_space_worker;
 
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::MainThreadMarker;
@@ -22,6 +23,7 @@ use std::fs::{File, OpenOptions};
 use std::os::fd::AsRawFd;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::process::ExitCode;
 use std::time::Duration;
 
 pub use appkit::{ExitSignalSources, install_exit_signal_sources};
@@ -34,6 +36,15 @@ pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};
 pub use system_observation::SystemWindowObserver;
 pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};
 pub use system_window_writer::SystemWindowWriter;
+
+/// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.
+pub fn run_window_space_worker_if_requested() -> Option<u8> {
+    window_space_worker::run_if_requested().map(
+        |code| {
+            if code == ExitCode::SUCCESS { 0 } else { 1 }
+        },
+    )
+}
 
 /// Cross-process daemon ownership lock. Closing the file descriptor releases
 /// the lock, including after SIGKILL, so a crash cannot permanently prevent the

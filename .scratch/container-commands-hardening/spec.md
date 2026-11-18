@@ -30,3 +30,9 @@
 ## 完成定义
 
 全部 ticket 完成后，回到 `.scratch/container-commands/spec.md` 与 Ticket 07 做整体验收：相关 deterministic、contract、E2E、system 与完整 core 真机套件必须通过，最终代码评审不得遗留高/中严重度问题。
+
+## Ticket 01 implementation note
+
+- Ticket 01 已建立 same-executable hidden worker、版本化请求/事件协议、四态结果、硬超时与输出上限；daemon 与 system-probe 入口都在 AppKit/CLI startup 前路由 hidden worker。
+- 确定性进程测试使用可注入 child command 覆盖 spawn failure、dispatch 前 unsupported/failed、`started` 后 signal/timeout/stdout truncation/malformed protocol，并断言 supervising process 存活。成功 bridge/legacy 的真实 ObjC/SLS dispatch 不在这些 fake child 测试范围内。
+- `RM-SPACE-002` run `20261118T105629-7763` 为 PASS，覆盖当前机器上的单窗口目标 Space/恢复原 Space membership；多窗口 split 子树与跨显示器 follow 仍属于 Ticket 02/03。

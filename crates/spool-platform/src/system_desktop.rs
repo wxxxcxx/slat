@@ -318,7 +318,7 @@ impl WindowSpaceMoving for SystemDesktop {
         window_ids: &[WindowId],
         space: SpaceId,
     ) -> WindowSpaceMoveOutcome {
-        super::skylight::move_windows_to_space(window_ids, space)
+        super::window_space_worker::move_windows_to_space(window_ids, space)
     }
 }
 
