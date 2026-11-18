@@ -5,13 +5,23 @@ use spool_window_space_worker_protocol::{
 use std::io::Read;
 use std::os::unix::process::CommandExt;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::thread;
 use std::time::{Duration, Instant};
 
+const OUTPUT_CHANNEL_CAPACITY: usize = 16;
+
+#[derive(Default)]
 struct CapturedOutput {
     bytes: Vec<u8>,
     truncated: bool,
     read_failed: bool,
+}
+
+enum OutputEvent {
+    Stdout(Vec<u8>),
+    StdoutFinished { truncated: bool, read_failed: bool },
+    StderrFinished,
 }
 
 pub(super) fn supervise_command(
@@ -19,6 +29,7 @@ pub(super) fn supervise_command(
     request: &[u8],
     timeout: Duration,
 ) -> WindowSpaceMoveOutcome {
+    let deadline = Instant::now() + timeout;
     command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -32,7 +43,7 @@ pub(super) fn supervise_command(
         return WindowSpaceMoveOutcome::Failed;
     };
     let request = request.to_vec();
-    let writer = thread::spawn(move || {
+    let _writer = thread::spawn(move || {
         use std::io::Write;
         stdin.write_all(&request).is_ok()
     });
@@ -44,34 +55,72 @@ pub(super) fn supervise_command(
         kill_and_reap(&mut child);
         return WindowSpaceMoveOutcome::Failed;
     };
-    let stdout_reader = thread::spawn(move || capture_output(stdout));
-    let stderr_reader = thread::spawn(move || capture_output(stderr));
+    let (sender, receiver) = mpsc::sync_channel(OUTPUT_CHANNEL_CAPACITY);
+    let stdout_sender = sender.clone();
+    let _stdout_reader = thread::spawn(move || capture_stdout(stdout, stdout_sender));
+    let _stderr_reader = thread::spawn(move || drain_stderr(stderr, sender));
 
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() >= deadline => {
-                kill_and_reap(&mut child);
-                break failed_exit_status();
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(5)),
-            Err(_) => {
-                kill_and_reap(&mut child);
-                break failed_exit_status();
+    let mut status = None;
+    let mut stdout = CapturedOutput::default();
+    let mut stdout_finished = false;
+    let mut stderr_finished = false;
+    let mut timed_out = false;
+    loop {
+        drain_output_events(
+            &receiver,
+            &mut stdout,
+            &mut stdout_finished,
+            &mut stderr_finished,
+        );
+        if status.is_none() {
+            match child.try_wait() {
+                Ok(Some(exit_status)) => status = Some(exit_status),
+                Ok(None) => {}
+                Err(_) => {
+                    timed_out = true;
+                    break;
+                }
             }
         }
-    };
-    let _ = child.wait();
-    let _ = writer.join();
-    let stdout = stdout_reader.join().unwrap_or(CapturedOutput {
-        bytes: Vec::new(),
-        truncated: false,
-        read_failed: true,
-    });
-    let _ = stderr_reader.join();
+        if status.is_some() && stdout_finished && stderr_finished {
+            break;
+        }
+        let now = Instant::now();
+        if now >= deadline {
+            timed_out = true;
+            break;
+        }
+        match receiver.recv_timeout((deadline - now).min(Duration::from_millis(5))) {
+            Ok(event) => apply_output_event(
+                event,
+                &mut stdout,
+                &mut stdout_finished,
+                &mut stderr_finished,
+            ),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                stdout_finished = true;
+                stderr_finished = true;
+                break;
+            }
+        }
+    }
 
-    map_outcome(classify_output(&stdout, status.success()))
+    if timed_out || status.is_none() || !stdout_finished || !stderr_finished {
+        kill_and_reap(&mut child);
+        drain_output_events(
+            &receiver,
+            &mut stdout,
+            &mut stdout_finished,
+            &mut stderr_finished,
+        );
+    }
+
+    let success = status.is_some_and(|status| status.success())
+        && !timed_out
+        && stdout_finished
+        && stderr_finished;
+    map_outcome(classify_output(&stdout, success))
 }
 
 fn kill_and_reap(child: &mut std::process::Child) {
@@ -82,7 +131,7 @@ fn kill_and_reap(child: &mut std::process::Child) {
     let _ = child.wait();
 }
 
-fn capture_output(mut reader: impl Read) -> CapturedOutput {
+fn capture_stdout(mut reader: impl Read, sender: SyncSender<OutputEvent>) {
     let mut bytes = Vec::new();
     let mut buffer = [0_u8; 4096];
     let mut truncated = false;
@@ -93,11 +142,25 @@ fn capture_output(mut reader: impl Read) -> CapturedOutput {
             Ok(count) => {
                 let remaining = MAX_PROTOCOL_BYTES.saturating_sub(bytes.len());
                 if count > remaining {
-                    bytes.extend_from_slice(&buffer[..remaining]);
+                    if remaining > 0 {
+                        bytes.extend_from_slice(&buffer[..remaining]);
+                        if sender
+                            .send(OutputEvent::Stdout(buffer[..remaining].to_vec()))
+                            .is_err()
+                        {
+                            return;
+                        }
+                    }
                     truncated = true;
                     break;
                 }
                 bytes.extend_from_slice(&buffer[..count]);
+                if sender
+                    .send(OutputEvent::Stdout(buffer[..count].to_vec()))
+                    .is_err()
+                {
+                    return;
+                }
             }
             Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(_) => {
@@ -106,10 +169,53 @@ fn capture_output(mut reader: impl Read) -> CapturedOutput {
             }
         }
     }
-    CapturedOutput {
-        bytes,
+    let _ = sender.send(OutputEvent::StdoutFinished {
         truncated,
         read_failed,
+    });
+}
+
+fn drain_stderr(mut reader: impl Read, sender: SyncSender<OutputEvent>) {
+    let mut buffer = [0_u8; 4096];
+    loop {
+        match reader.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(_) => {}
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => break,
+        }
+    }
+    let _ = sender.send(OutputEvent::StderrFinished);
+}
+
+fn drain_output_events(
+    receiver: &Receiver<OutputEvent>,
+    stdout: &mut CapturedOutput,
+    stdout_finished: &mut bool,
+    stderr_finished: &mut bool,
+) {
+    while let Ok(event) = receiver.try_recv() {
+        apply_output_event(event, stdout, stdout_finished, stderr_finished);
+    }
+}
+
+fn apply_output_event(
+    event: OutputEvent,
+    stdout: &mut CapturedOutput,
+    stdout_finished: &mut bool,
+    stderr_finished: &mut bool,
+) {
+    match event {
+        OutputEvent::Stdout(bytes) => stdout.bytes.extend_from_slice(&bytes),
+        OutputEvent::StdoutFinished {
+            truncated,
+            read_failed,
+        } => {
+            stdout.truncated = truncated;
+            stdout.read_failed = read_failed;
+            *stdout_finished = true;
+        }
+        OutputEvent::StderrFinished => *stderr_finished = true,
     }
 }
 
@@ -141,11 +247,6 @@ fn map_outcome(outcome: WorkerOutcome) -> WindowSpaceMoveOutcome {
         WorkerOutcome::Failed => WindowSpaceMoveOutcome::Failed,
         WorkerOutcome::Indeterminate => WindowSpaceMoveOutcome::Indeterminate,
     }
-}
-
-fn failed_exit_status() -> std::process::ExitStatus {
-    use std::os::unix::process::ExitStatusExt;
-    std::process::ExitStatus::from_raw(1 << 8)
 }
 
 #[cfg(test)]
@@ -326,6 +427,27 @@ mod tests {
 
         assert_eq!(outcome, WindowSpaceMoveOutcome::Indeterminate);
         assert!(started.elapsed() < Duration::from_secs(1));
+        assert!(std::process::id() > 0);
+    }
+
+    #[test]
+    fn exited_worker_with_pipe_holder_is_bounded_by_the_hard_timeout() {
+        let mut command = Command::new("/bin/sh");
+        command.args([
+            "-c",
+            "cat >/dev/null; printf '%s\\n' '{\"version\":1,\"event\":\"started\"}'; sleep 5 & exit 0",
+        ]);
+        let started = Instant::now();
+
+        let outcome = supervise_command(
+            &mut command,
+            br#"{"version":1,"space":8,"windows":[1,2]}"#,
+            Duration::from_millis(150),
+        );
+
+        assert_eq!(outcome, WindowSpaceMoveOutcome::Indeterminate);
+        assert!(started.elapsed() < Duration::from_secs(1));
+        // Reaching this assertion proves the pipe holder did not take down the caller.
         assert!(std::process::id() > 0);
     }
 
