@@ -21,7 +21,7 @@ TDD 按红→绿推进了三个切片：
 
 - 先为 system-probe 增加“源显示器在目标下方、目标在右侧时分别解析 Up/Right，并解析各自反向方向”的行为测试；红态为 `display_move_directions` 不存在，随后用 `spool_domain::adjacent_display` 对四个方向逐一解析并返回目标/恢复方向。
 - 再为文档契约增加 `RM-DISPLAY-003` 分类检查；红态发现 runbook 仍把自动 core probe 放在 Human-required 章节，绿态将 case 移入 Core Cases，并在 runner/document 中统一为 `desktop-disruptive` + `accessibility` profile。
-- 真机 run `20261118T113646-40652` 发现位置恰差 1pt 仍被 `FloatingGeometry::rects_equal` 判为不等。新增四个轴恰好 1pt 应相等、2pt 应不等的 domain 测试；红态失败后将边界改为 `<= GEOMETRY_EPSILON`，没有改动 probe 容差。
+- 真机 run `20261118T113646-40652` 曾发现位置恰差 1pt 被 `FloatingGeometry::rects_equal` 判为不等；Ticket 06 复核确认这是 probe 的 Accessibility 取整证据，不应改变全局 domain 语义。该全局 `<=` 修改已撤回，`FloatingGeometry` 恢复严格 `< GEOMETRY_EPSILON`，1pt 容忍只存在于 system-probe 的显式等待 helper 及单测中。
 
 实现结果：
 
@@ -34,8 +34,8 @@ TDD 按红→绿推进了三个切片：
 
 已执行的验证：
 
-- `cargo test -p spool-domain`：PASS，130 tests；包含 exact 1pt 相等且 2pt 不等的边界测试。
-- `cargo test -p spool-platform --bin spool-system-probe`：PASS，8 tests。
+- `cargo test -p spool-domain`：PASS；Ticket 06 后包含 domain 严格 1pt 边界测试。
+- `cargo test -p spool-platform --bin spool-system-probe`：PASS；Ticket 06 后包含 probe-local Accessibility 1pt 容差测试。
 - `cargo test --workspace`：PASS。
 - `swift test --package-path .`：PASS，12 tests / 3 suites。
 - `./scripts/check`、`./scripts/test-fast`：PASS。
@@ -43,3 +43,5 @@ TDD 按红→绿推进了三个切片：
 真机验收：`./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` 在 run `20261118T114200-41985` 为 PASS。当前双显示器实际方向为 `down/up`，方向和 exact DisplayID 两条路径的 target/follow/restore 都完成了真实 AX focus、Space membership 与 daemon focus 三方一致检查；目标 Space 保持 Floating Container，相对 geometry 通过，cleanup 无残留。
 
 证据边界：`RM-DISPLAY-003` 是自动 desktop-disruptive probe，不证明物理热插拔、Mission Control 中人眼可见性或真实硬件输入；这些仍不属于本 case。
+
+Ticket 06 correction：上述真机 run 早于最终 hardening HEAD，不能作为当前代码的最终证据。最终串行真机验收状态为 `PENDING_FINAL_ORCHESTRATION_RUN_ID`，需由最终集成分支重新运行并记录 `RM-DISPLAY-003` 与完整 core suite。

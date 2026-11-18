@@ -119,8 +119,8 @@ legacy_declaration_count = 11
 contracts = ["floatinggeometrytests-1"]
 owner = "19"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/floating_geometry.rs 20pt targets, 250ms settle, tolerance, and applied/refused/clamped tests", "crates/spool-daemon/src/engine_host.rs real/injected AX write outcome tests" ]
-evidence = [ "cargo test -p spool-domain floating_geometry::tests", "cargo test -p spool-daemon", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/floating_geometry.rs 20pt targets, 250ms settle, tolerance, and applied/refused/clamped tests", "crates/spool-domain/src/floating_geometry.rs::geometry_tolerance_includes_the_exact_one_point_boundary replaced by crates/spool-domain/src/floating_geometry.rs::geometry_tolerance_remains_strict_at_the_one_point_boundary and crates/spool-platform/src/bin/spool_system_probe/display_migration.rs::accessibility_rounding_tolerance_is_explicit_to_the_probe", "crates/spool-daemon/src/engine_host.rs real/injected AX write outcome tests" ]
+evidence = [ "cargo test -p spool-domain floating_geometry::tests", "cargo test -p spool-platform --bin spool-system-probe display_migration::tests", "cargo test -p spool-daemon", "./scripts/test-system" ]
 coverage_retained = true
 
 

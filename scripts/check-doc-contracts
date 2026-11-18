@@ -62,9 +62,112 @@ def check_default_key_contract() -> None:
             fail(f"{path.relative_to(ROOT)} records {sorted(numbers)} default bindings, file has {count}")
 
 
+RUNBOOK_SUITE_SECTIONS = {
+    "Core Cases": "core",
+    "Conditional Cases": "conditional",
+    "Human-required Cases": "human",
+}
+CASE_HEADING = re.compile(r"^### (RM-[A-Z]+-\d{3})\s+—\s+(.+?)\s*$")
+
+
+def parse_real_machine_runbook(document: str):
+    entries = {}
+    current_suite = None
+    current_case = None
+    for line in document.splitlines():
+        if line.startswith("## "):
+            heading = line[3:].strip()
+            current_suite = RUNBOOK_SUITE_SECTIONS.get(heading)
+            current_case = None
+            continue
+        if line.startswith("### "):
+            match = CASE_HEADING.match(line)
+            if current_suite is None or match is None:
+                current_case = None
+                continue
+            case_id, title = match.groups()
+            current_case = {
+                "suite": current_suite,
+                "title": title,
+                "lines": [],
+            }
+            entries.setdefault(case_id, []).append(current_case)
+            continue
+        if current_case is not None:
+            current_case["lines"].append(line)
+    return entries
+
+
+def runbook_case_field(entry, label: str):
+    prefix = f"- {label}："
+    values = [
+        line[len(prefix) :].strip()
+        for line in entry["lines"]
+        if line.startswith(prefix)
+    ]
+    return values
+
+
+def validate_real_machine_runbook_contract(cases, document: str):
+    entries = parse_real_machine_runbook(document)
+    errors = []
+    for case in cases:
+        occurrences = entries.get(case.case_id, [])
+        if not occurrences:
+            errors.append(f"{case.case_id} is missing from the real-machine runbook")
+            continue
+        if len(occurrences) != 1:
+            errors.append(f"{case.case_id} appears in multiple runbook sections")
+            continue
+        entry = occurrences[0]
+        if entry["suite"] != case.suite:
+            errors.append(
+                f"{case.case_id} suite {case.suite} is documented in the "
+                f"{entry['suite']} runbook section"
+            )
+        if entry["title"] != case.title:
+            errors.append(
+                f"{case.case_id} runbook heading {entry['title']!r} does not match "
+                f"runner title {case.title!r}"
+            )
+        classes = runbook_case_field(entry, "Class")
+        if classes != [case.execution_class]:
+            errors.append(
+                f"{case.case_id} runbook class {classes!r} does not match runner "
+                f"class {case.execution_class!r}"
+            )
+        profiles = runbook_case_field(entry, "Profile")
+        expected_profiles = ["、".join(case.profiles)]
+        if profiles != expected_profiles:
+            errors.append(
+                f"{case.case_id} runbook profile {profiles!r} does not match runner "
+                f"profile {expected_profiles!r}"
+            )
+        capabilities = runbook_case_field(entry, "Capability")
+        if capabilities != [case.title]:
+            errors.append(
+                f"{case.case_id} runbook capability {capabilities!r} does not match "
+                f"runner capability {case.title!r}"
+            )
+        rationale = getattr(case, "granularity_rationale", None)
+        if rationale is not None:
+            granularity = runbook_case_field(entry, "Granularity")
+            if granularity != [rationale]:
+                errors.append(
+                    f"{case.case_id} runbook granularity {granularity!r} does not "
+                    f"match runner rationale {rationale!r}"
+                )
+    return errors
+
+
 def check_real_machine_core_contract() -> None:
     module = runpy.run_path(str(RM_RUNNER))
     cases = module["CASES"]
+    contract_errors = validate_real_machine_runbook_contract(
+        cases, RM_DOC.read_text(encoding="utf-8")
+    )
+    if contract_errors:
+        fail("\n".join(contract_errors))
     selected = {case.case_id for case in module["selected_cases"](None, "core")}
     missing = REQUIRED_CORE_PROBES - selected
     if missing:
