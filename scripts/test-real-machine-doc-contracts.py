@@ -254,6 +254,16 @@ RM-DISPLAY-003 duration `14.656s` windows `148170`.
 """
 
 
+def resolved_evidence_ticket_text(include_command=True, include_profile=True):
+    extra = []
+    if include_command:
+        extra.append("- `./scripts/test-fast`：PASS。")
+    if include_profile:
+        extra.append("- Profile：`macos-27`、`accessibility`、`active_multi_space` PASS。")
+    base = evidence_ticket_text("resolved", checked=True).rstrip()
+    return base + "\n" + "\n".join(extra) + "\n"
+
+
 def parsed_evidence():
     return {
         "runtime_commit": "a" * 40,
@@ -291,12 +301,66 @@ def test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidenc
         path, evidence_ticket_text("claimed", checked=False), parsed_evidence()
     ) == []
     assert contract["validate_evidence_ticket_text"](
-        path, evidence_ticket_text("resolved", checked=True), parsed_evidence()
+        path, resolved_evidence_ticket_text(), parsed_evidence()
     ) == []
     unresolved_errors = contract["validate_evidence_ticket_text"](
         path, evidence_ticket_text("resolved", checked=False), parsed_evidence()
     )
     assert any("unchecked acceptance" in error for error in unresolved_errors), unresolved_errors
+
+
+def test_ticket_07_may_remain_ready_for_agent_until_blockers_resolve():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands/issues/07-container-commands-acceptance.md")
+
+    errors = contract["validate_evidence_ticket_text"](
+        path, evidence_ticket_text("ready-for-agent", checked=False), parsed_evidence()
+    )
+
+    assert errors == [], errors
+
+
+def test_resolved_ticket_without_command_or_outcome_is_rejected():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+
+    errors = contract["validate_evidence_ticket_text"](
+        path, evidence_ticket_text("resolved", checked=True), parsed_evidence()
+    )
+
+    assert any("executable command" in error for error in errors), errors
+    assert any("outcome" in error and "PASS" in error for error in errors), errors
+
+
+def test_resolved_ticket_without_profile_pass_is_rejected():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(include_profile=False),
+        parsed_evidence(),
+    )
+
+    assert any("profile" in error and "PASS" in error for error in errors), errors
+
+
+def test_manifest_case_must_match_cases_jsonl_and_documented_case():
+    contract = evidence_contract()
+    evidence = {"status": "PASS", "duration_seconds": 11.448}
+    record = {"case": "RM-SPACE-002", "status": "PASS", "duration_seconds": 11.448}
+    manifest_record = {
+        "case": "RM-SPACE-002",
+        "status": "FAIL",
+        "duration_seconds": 10.0,
+    }
+
+    errors = contract["validate_manifest_case_consistency"](
+        "RM-SPACE-002", evidence, manifest_record, record
+    )
+
+    assert any("manifest status" in error and "cases.jsonl" in error for error in errors), errors
+    assert any("manifest duration" in error and "cases.jsonl" in error for error in errors), errors
 
 
 def test_current_evidence_recognizes_pending_and_runtime_metadata():
@@ -359,6 +423,10 @@ if __name__ == "__main__":
     test_evidence_content_allows_adding_final_ticket_answer()
     test_evidence_content_allows_only_current_head_evidence_in_runbook()
     test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence()
+    test_ticket_07_may_remain_ready_for_agent_until_blockers_resolve()
+    test_resolved_ticket_without_command_or_outcome_is_rejected()
+    test_resolved_ticket_without_profile_pass_is_rejected()
+    test_manifest_case_must_match_cases_jsonl_and_documented_case()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
     test_manifest_retains_case_duration_for_core_contract_checks()
     test_command_output_is_stripped_for_git_hashes()

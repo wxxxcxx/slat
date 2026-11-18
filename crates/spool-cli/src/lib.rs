@@ -234,11 +234,13 @@ fn geometry_command(args: &[String], method: RPCMethod, label: &str, icon: &str)
     0
 }
 
-fn tree(args: &[String]) -> i32 {
-    if args
-        .iter()
+fn requests_help(args: &[String]) -> bool {
+    args.iter()
         .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help"))
-    {
+}
+
+fn tree(args: &[String]) -> i32 {
+    if requests_help(args) {
         println!("Usage: spool tree [--json]");
         return 0;
     }
@@ -387,10 +389,7 @@ fn print_container(container: &serde_json::Value, depth: usize) {
 
 fn space(args: &[String]) -> i32 {
     const USAGE: &str = "Usage:\n  spool space switch <next|prev|space-id>\n  spool space move <next|prev|space-id> [--follow]";
-    if args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help"))
-    {
+    if requests_help(args) {
         println!("{USAGE}");
         return 0;
     }
@@ -431,10 +430,7 @@ fn space(args: &[String]) -> i32 {
 
 fn display(args: &[String]) -> i32 {
     const USAGE: &str = "Usage:\n  spool display focus <left|right|up|down|display-id>\n  spool display move <left|right|up|down|display-id> [--follow]";
-    if args
-        .iter()
-        .any(|arg| matches!(arg.as_str(), "--help" | "-h" | "help"))
-    {
+    if requests_help(args) {
         println!("{USAGE}");
         return 0;
     }
