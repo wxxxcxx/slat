@@ -247,12 +247,16 @@ Stable reporting rules.
     assert any("outside Current HEAD Evidence" in error for error in errors), errors
 
 
-def evidence_ticket_text(status="claimed", checked=True):
+def evidence_ticket_text(
+    status="claimed",
+    checked=True,
+    requires="macos-27, accessibility, active_multi_space, window_space_write",
+):
     marker = "x" if checked else " "
     return f"""# 01: Worker
 
 Status: {status}
-Requires: macos-27, accessibility, active_multi_space, window_space_write
+Requires: {requires}
 
 - [{marker}] first acceptance
 - [x] second acceptance
@@ -267,7 +271,11 @@ RM-DISPLAY-003 duration `14.656s` windows `148170`.
 """
 
 
-def resolved_evidence_ticket_text(include_command=True, profile_line=None):
+def resolved_evidence_ticket_text(
+    include_command=True,
+    profile_line=None,
+    requires="macos-27, accessibility, active_multi_space, window_space_write",
+):
     extra = []
     if include_command:
         extra.append("- `./scripts/test-fast`：PASS。")
@@ -278,7 +286,7 @@ def resolved_evidence_ticket_text(include_command=True, profile_line=None):
         )
     if profile_line:
         extra.append(profile_line)
-    base = evidence_ticket_text("resolved", checked=True).rstrip()
+    base = evidence_ticket_text("resolved", checked=True, requires=requires).rstrip()
     return base + "\n" + "\n".join(extra) + "\n"
 
 
@@ -414,6 +422,87 @@ def test_existing_preflight_profile_list_format_is_accepted():
     assert errors == [], errors
 
 
+def test_profile_fail_cannot_borrow_pass_from_later_entry():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- Profile：`macos-27` PASS；`accessibility` FAIL；"
+        "`active_multi_space` PASS；`window_space_write` PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert any("accessibility" in error and "PASS" in error for error in errors), errors
+
+
+def test_profile_tokens_are_case_sensitive():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- Profile：`macos-27` PASS；`Accessibility` PASS；"
+        "`active_multi_space` PASS；`window_space_write` PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert any("`accessibility`" in error for error in errors), errors
+
+
+def test_profile_pass_false_is_rejected():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- Profile：`macos-27` PASS；`accessibility` PASS=false；"
+        "`active_multi_space` PASS；`window_space_write` PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert any("`accessibility`" in error for error in errors), errors
+
+
+def test_profile_entry_with_blocked_status_is_rejected():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profile_line = (
+        "- Profile：`macos-27` PASS；`accessibility` PASS but blocked；"
+        "`active_multi_space` PASS；`window_space_write` PASS。"
+    )
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line=profile_line),
+        parsed_evidence(),
+    )
+
+    assert any("`accessibility`" in error for error in errors), errors
+
+
+def test_requires_none_skips_profile_pass_requirements():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+
+    errors = contract["validate_evidence_ticket_text"](
+        path,
+        resolved_evidence_ticket_text(profile_line="", requires="none"),
+        parsed_evidence(),
+    )
+
+    assert errors == [], errors
+
+
 def test_manifest_case_must_match_cases_jsonl_and_documented_case():
     contract = evidence_contract()
     evidence = {"status": "PASS", "duration_seconds": 11.448}
@@ -519,6 +608,11 @@ if __name__ == "__main__":
     test_resolved_ticket_with_wrong_profile_is_rejected()
     test_resolved_ticket_with_generic_profile_pass_is_rejected()
     test_existing_preflight_profile_list_format_is_accepted()
+    test_profile_fail_cannot_borrow_pass_from_later_entry()
+    test_profile_tokens_are_case_sensitive()
+    test_profile_pass_false_is_rejected()
+    test_profile_entry_with_blocked_status_is_rejected()
+    test_requires_none_skips_profile_pass_requirements()
     test_manifest_case_must_match_cases_jsonl_and_documented_case()
     test_single_case_manifest_and_jsonl_collections_must_match()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
