@@ -187,7 +187,7 @@ spool display move <left|right|up|down|display-id> [--follow]
 - Lua action 使用独立的 `direction`、`spaceId`、`displayId`、`follow` 字段；bundled default 增加到 28 条绑定。
 - Window-to-Space bridge 现在只在一个 same-executable one-shot hidden worker 中运行；daemon/probe 父进程使用版本化一帧协议监督 worker，并在 `Dispatched` 或 `Indeterminate` 后以 membership readback 决定 Engine 提交。bridge 预检不可用时才允许 legacy `SLSMoveWindowsToManagedSpace`；发出 `started` 后不再 fallback。
 - 当前机器有两块显示器，Mi Monitor 已成为 main/Focus Display，两块屏各报告 2 个 ordinary Space。真实 `RM-SPACE-001` 在 run `20261117T235837-57486` 为 PASS，完成目标 Space 与恢复原 Space 的 current/active 读回。
-- `RM-SPACE-002` 在 worker 隔离实现后的 run `20261118T105629-7763` 为 PASS：helper window 从 Space #1 移到 #1397，再恢复到 #1； supervising probe process 完整存活并退出 0。进程级 signal/timeout/协议测试另行证明 worker 异常不会杀死 supervising process。
+- `RM-SPACE-002` 在最终 worker 隔离实现上的 run `20261118T133210-7359` 为 PASS：split helper windows `147832,147833` 从 Space #1 移到 #1397，再恢复到 #1；supervising probe process 完整存活并退出 0。进程级 signal/timeout/pipe-holder/协议测试另行证明 worker 异常不会杀死 supervising process。
 - 新增 `RM-FOCUS-002`，在 run `20261118T010151-82999` 为 PASS：真实 daemon 通过方向和精确 DisplayID 跨屏调用 `focusDisplay`，实际 AX focus 属于目标 Space，daemon focused window 与系统焦点一致。
 
 

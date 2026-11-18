@@ -393,8 +393,14 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Status：`PENDING_FINAL_ORCHESTRATION_RUN_ID`。
-- 本节只能由最终代码 commit 上的串行真机运行填写；Ticket Answer 中的 run ID 不得早于该 commit，也不得跨 dirty worktree。
+- Runtime code commit：`6be88d691dcd9b7bac153134043f940b4d6250ce`，clean worktree。
+- `RM-SPACE-002`：run `20261118T133210-7359`，PASS，duration `11.532s`，window IDs `147832,147833`。
+- `RM-DISPLAY-003`：run `20261118T133302-7558`，PASS，duration `15.095s`，window IDs `147874`。
+- Full core suite：run `20261118T133440-7980`，16/16 PASS。
+- Core suite 内 `RM-SPACE-002` 为 `148131,148132`、`11.145s`；`RM-DISPLAY-003` 为 `148170`、`14.656s`。两处窗口 ID 不同是每次 fixture 真实创建新窗口的结果，不应互相替代。
+- `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；`./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
+- 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器各 2 个 ordinary Space，Accessibility/Screen Recording granted。
+- 证据边界：private bridge、Space/Display membership/focus 与 helper cleanup 由上述真实 run 覆盖；signal/timeout/非法协议和 lazy legacy planning 由 scripted process/capability tests 覆盖，未声称人为破坏真实系统 ABI。
 
 ### Runtime code commit 与 evidence-only descendant
 
