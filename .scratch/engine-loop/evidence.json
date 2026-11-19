@@ -1,166 +1,152 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "outcome": "PENDING_CLEAN_RUNTIME",
-  "runtime_commit": null,
-  "development_base_commit": "f0c38294ca4a761e5e4ec45b055dddbc532e4f24",
+  "outcome": "BLOCKED_MULTI_DISPLAY",
+  "runtime_commit": "4648614fc5fbf1303f8b43b3f443e508e7744ac0",
   "profiles": {
-    "macos-27": "DEVELOPMENT_OBSERVED",
-    "accessibility": "DEVELOPMENT_OBSERVED",
-    "input-monitoring": "DEVELOPMENT_OBSERVED",
-    "performance-tools": "DEVELOPMENT_OBSERVED",
-    "screen-recording": "DEVELOPMENT_OBSERVED"
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "input-monitoring": "PASS",
+    "performance-tools": "PASS",
+    "screen-recording": "PASS"
   },
   "commands": [
     {
       "command": "./scripts/real-machine-regression run --case RM-PERF-003 --json",
-      "status": "DEVELOPMENT_PASS",
-      "run_id": "20261119T183318-66570"
+      "status": "PASS",
+      "run_id": "20261119T184708-72728"
     },
     {
       "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
-      "status": "DEVELOPMENT_PASS",
-      "run_id": "20261119T183404-66811"
+      "status": "PASS",
+      "run_id": "20261119T184745-72947"
     },
     {
       "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
-      "status": "DEVELOPMENT_PASS",
-      "run_id": "20261119T183436-66936"
+      "status": "PASS",
+      "run_id": "20261119T184818-73087"
     },
     {
       "command": "./scripts/real-machine-regression run --suite core --json",
-      "status": "DEVELOPMENT_BLOCKED_DUAL_DISPLAY",
-      "run_id": "20261119T183458-67061"
+      "status": "BLOCKED_MULTI_DISPLAY",
+      "run_id": "20261119T184842-73180"
     },
     {
       "command": "./scripts/test-system",
-      "status": "DEVELOPMENT_PASS"
+      "status": "PASS"
     },
     {
       "command": "./scripts/cleanup-system-probes --check",
-      "status": "DEVELOPMENT_PASS"
+      "status": "PASS"
     }
   ],
   "runs": [
     {
-      "run_id": "20261119T183318-66570",
+      "run_id": "20261119T184708-72728",
       "case": "RM-PERF-003",
-      "status": "DEVELOPMENT_PASS",
-      "dirty": true,
-      "manifest": ".build/real-machine-regression/20261119T183318-66570/manifest.json",
-      "evidence": ".build/real-machine-regression/20261119T183318-66570/evidence/engine-loop-diagnostics.json"
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261119T184708-72728/manifest.json",
+      "evidence": ".build/real-machine-regression/20261119T184708-72728/evidence/engine-loop-diagnostics.json"
     },
     {
-      "run_id": "20261119T183404-66811",
+      "run_id": "20261119T184745-72947",
       "case": "RM-INPUT-001",
-      "status": "DEVELOPMENT_PASS",
-      "dirty": true,
-      "manifest": ".build/real-machine-regression/20261119T183404-66811/manifest.json"
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261119T184745-72947/manifest.json"
     },
     {
-      "run_id": "20261119T183436-66936",
+      "run_id": "20261119T184818-73087",
       "case": "RM-PERF-002",
-      "status": "DEVELOPMENT_PASS",
-      "dirty": true,
-      "manifest": ".build/real-machine-regression/20261119T183436-66936/manifest.json"
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261119T184818-73087/manifest.json"
     }
   ],
+  "normal_config": "keys only; loopHz omitted to exercise the bundled default",
   "engine_loop_metrics": {
-    "normal_config_path": "keys only; loopHz omitted to exercise the bundled default",
     "target_hz": 60,
     "release_build_stall_injection": "NOT OBSERVED",
     "idle": {
-      "interval_actual_hz": 59.31039413583762,
-      "reported_actual_hz": 34.61018859496342,
-      "completed_loops_delta": 121,
+      "name": "idle",
+      "duration_seconds": 2.032406375,
+      "interval_actual_hz": 59.043310174619975,
+      "reported_actual_hz": 34.367644594966656,
+      "completed_loops_delta": 120,
       "overrun_loops_delta": 2,
       "completed_reconciles_delta": 0,
       "dirty_reason_counts_delta": {},
       "window_appeared_delta": 0,
       "window_vanished_delta": 0,
-      "last_frame_milliseconds_after": 0.034792000000000003,
-      "max_frame_milliseconds_after": 1574.814917,
+      "last_frame_milliseconds_after": 0.016375,
+      "max_frame_milliseconds_after": 1589.461292,
       "max_frame_milliseconds_growth": 0.0,
-      "max_frame_milliseconds_scope": "daemonLifetime"
+      "max_frame_milliseconds_scope": "daemonLifetime",
+      "daemon_cpu_percent": 1.4819273703750224,
+      "window_server_cpu_percent": 41.49396637032815
     },
     "real_drag": {
-      "interval_actual_hz": 52.585699622141604,
-      "reported_actual_hz": 39.96140779536454,
-      "completed_loops_delta": 97,
+      "name": "real_drag",
+      "duration_seconds": 1.864324334,
+      "interval_actual_hz": 52.56596087534628,
+      "reported_actual_hz": 39.80858159681733,
+      "completed_loops_delta": 98,
       "overrun_loops_delta": 2,
       "completed_reconciles_delta": 2,
       "dirty_reason_counts_delta": {
         "manualReconcile": 1,
-        "windowMoved": 1
+        "windowMoved": 2
       },
       "window_appeared_delta": 0,
       "window_vanished_delta": 0,
-      "last_frame_milliseconds_after": 0.374625,
-      "max_frame_milliseconds_after": 1574.814917,
+      "last_frame_milliseconds_after": 0.514416,
+      "max_frame_milliseconds_after": 1589.461292,
       "max_frame_milliseconds_growth": 0.0,
-      "max_frame_milliseconds_scope": "daemonLifetime"
+      "max_frame_milliseconds_scope": "daemonLifetime",
+      "daemon_cpu_percent": 5.817539773337743,
+      "window_server_cpu_percent": 47.26751066006228
     },
     "ime_auxiliary": {
-      "interval_actual_hz": 59.56755169996433,
-      "reported_actual_hz": 45.579048904272845,
-      "completed_loops_delta": 135,
-      "overrun_loops_delta": 0,
+      "name": "ime_auxiliary",
+      "duration_seconds": 2.172816291,
+      "interval_actual_hz": 59.369952505570566,
+      "reported_actual_hz": 45.37102699441736,
+      "completed_loops_delta": 129,
+      "overrun_loops_delta": 1,
       "completed_reconciles_delta": 0,
       "dirty_reason_counts_delta": {},
       "window_appeared_delta": 0,
       "window_vanished_delta": 0,
-      "last_frame_milliseconds_after": 0.609375,
-      "max_frame_milliseconds_after": 1574.814917,
+      "last_frame_milliseconds_after": 0.343417,
+      "max_frame_milliseconds_after": 1589.461292,
       "max_frame_milliseconds_growth": 0.0,
       "max_frame_milliseconds_scope": "daemonLifetime",
-      "observation_boundary": "Synthetic nonstandard auxiliary window; real third-party Chinese IME candidates remain human-observable evidence."
+      "daemon_cpu_percent": 1.1531694702310464,
+      "window_server_cpu_percent": 44.973609338943646
     },
     "overrun_injection": {
-      "interval_actual_hz": 5.304055536113491,
-      "reported_actual_hz": 4.831954631506398,
-      "completed_loops_delta": 18,
-      "overrun_loops_delta": 18,
-      "completed_reconciles_delta": 1,
-      "dirty_reason_counts_delta": {
-        "windowMoved": 1
-      },
+      "name": "overrun_injection",
+      "duration_seconds": 3.361150292,
+      "interval_actual_hz": 15.768411226997879,
+      "reported_actual_hz": 13.855755323257137,
+      "completed_loops_delta": 53,
+      "overrun_loops_delta": 53,
+      "completed_reconciles_delta": 0,
+      "dirty_reason_counts_delta": {},
       "window_appeared_delta": 0,
       "window_vanished_delta": 0,
-      "last_frame_milliseconds_after": 41.044540999999995,
-      "max_frame_milliseconds_after": 1608.676959,
+      "last_frame_milliseconds_after": 41.076084,
+      "max_frame_milliseconds_after": 1608.318959,
       "max_frame_milliseconds_growth": 0.0,
       "max_frame_milliseconds_scope": "daemonLifetime",
-      "injection_milliseconds": 40,
-      "max_frame_lifetime_note": "The startup high-watermark already exceeded the injected scene, so lifetime max growth is 0ms; injected last-frame and overrun delta are the scene-local observations."
+      "daemon_cpu_percent": 2.6861927337693223,
+      "window_server_cpu_percent": 43.57601545868135
     }
   },
-  "cpu": {
-    "idle": {
-      "spool_daemon_percent": 1.4764742585505413,
-      "window_server_percent": 45.770702016155425
-    },
-    "real_drag": {
-      "spool_daemon_percent": 5.106981538070594,
-      "window_server_percent": 40.12628351256247
-    },
-    "ime_auxiliary": {
-      "spool_daemon_percent": 4.376972202123109,
-      "window_server_percent": 55.25927405072141
-    },
-    "overrun_injection": {
-      "spool_daemon_percent": 9.749584867107988,
-      "window_server_percent": 53.77043775213527
-    },
-    "window_server_after_daemon_stop_percent": 47.76202076388632
-  },
-  "profiles_artifacts": {
-    "idle": "engine-loop-idle.sample.txt",
-    "real_drag": "engine-loop-real-drag.sample.txt",
-    "ime_auxiliary": "engine-loop-ime-auxiliary.sample.txt",
-    "overrun_injection": "engine-loop-overrun-injection.sample.txt",
-    "screenshot": "engine-loop-helper.png"
-  },
+  "window_server_after_daemon_stop_percent": 48.126106283111305,
+  "profiles_artifacts": {},
   "core_run": {
-    "run_id": "20261119T183458-67061",
+    "run_id": "20261119T184842-73180",
     "status": "BLOCKED",
     "passed": 15,
     "blocked": {
@@ -169,10 +155,9 @@
       "RM-DISPLAY-003": "container display move requires a directionally adjacent second display with a user Space"
     }
   },
-  "pending_clean_runtime": [
-    "Commit the runtime/test/runbook changes, then rerun RM-PERF-003 and the required cases from the clean worktree.",
-    "Replace development_base_commit/runtime_commit and DEVELOPMENT_PASS statuses with manifest-backed clean PASS evidence.",
-    "Run the core suite on a multi-display profile or retain explicit BLOCKED status for RM-FOCUS-002, RM-DISPLAY-001, and RM-DISPLAY-003.",
-    "Observe a real third-party Chinese IME candidate window if that human-required claim is needed; the automated case only proves a nonstandard auxiliary-window boundary."
+  "remaining_boundaries": [
+    "The core suite cannot PASS on this single-display host: RM-FOCUS-002, RM-DISPLAY-001, and RM-DISPLAY-003 are BLOCKED.",
+    "A real third-party Chinese IME candidate window still requires human observation; RM-PERF-003 proves the nonstandard auxiliary-window filter boundary with a synthetic fixture.",
+    "The debug-only Engine Loop stall seam has not been exercised in a release build and is recorded as NOT OBSERVED."
   ]
 }

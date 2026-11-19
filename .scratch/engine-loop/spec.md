@@ -1,6 +1,6 @@
 # Engine Loop 驱动的 Daemon 调度
 
-> Status: `ready-for-agent`
+> Status: `verification-blocked`
 
 ## 问题陈述
 
