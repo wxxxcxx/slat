@@ -461,11 +461,12 @@ def normalize_current_evidence_runbook(text: str):
 
 
 def normalize_spec_status(text: str):
-    statuses = re.findall(r"^> \*\*Status:\*\* (\S+)\s*$", text, re.MULTILINE)
+    status_pattern = r"^> (?:\*\*Status:\*\*\s+|Status:\s*)`?(\S+?)`?\s*$"
+    statuses = re.findall(status_pattern, text, re.MULTILINE)
     if len(statuses) != 1:
         return None
     return re.sub(
-        r"^> \*\*Status:\*\* \S+\s*$",
+        status_pattern,
         "> **Status:** <STATUS>",
         text,
         count=1,
@@ -505,7 +506,11 @@ def validate_evidence_content(path: Path, before: str, after: str):
         after_normalized = normalize_spec_status(after)
         if before_normalized is None or after_normalized is None:
             return ["spec must contain exactly one valid Status line"]
-        if not re.search(r"^> \*\*Status:\*\* resolved\s*$", after, re.MULTILINE):
+        if not re.search(
+            r"^> (?:\*\*Status:\*\*\s+|Status:\s*)`?resolved`?\s*$",
+            after,
+            re.MULTILINE,
+        ):
             return ["spec closeout status must be resolved"]
         if before_normalized != after_normalized:
             return ["spec changed outside Status in an evidence-only descendant"]
