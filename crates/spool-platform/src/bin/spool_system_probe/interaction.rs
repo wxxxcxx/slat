@@ -4,7 +4,7 @@ use super::restore_probes::{
 };
 use super::*;
 use crate::focus_floating_probes::probe_engine;
-use spool_domain::{ProcessId, WindowLayer};
+use spool_domain::{ContainerNode, NodeId, ProcessId, SplitOrientation, WindowLayer};
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -312,11 +312,24 @@ pub(super) fn probe_drag_swap_and_overlays(
         min_container_size: spool_domain::Size::new(100.0, 100.0),
         ..LayoutConfig::default()
     };
-    // The lane is drained into the current Known Space through the production
-    // tiling operation. The probe never owns a second ContainerTree: window rects
-    // and container identities come back from the read-only projection.
+    // The lane holds one equal three-child split installed through the public
+    // behavior seam, so window rects and container identities come back from the
+    // read-only projection while the probe owns no second ContainerTree. The shape
+    // is explicit rather than dwindled: dwindle halves the lane, and the 278pt
+    // children it produced sit below the helper windows' 320pt minimum width, so
+    // the non-clamping writes below were refused and never read back.
     let mut engine = probe_engine(config);
-    engine.retile(&[window_a, window_b, window_c], lane);
+    let leaves = [window_a, window_b, window_c]
+        .iter()
+        .enumerate()
+        .map(|(index, window_id)| ContainerNode::leaf(NodeId(21 + index as u64), *window_id))
+        .collect();
+    engine.set_tree_root(Some(ContainerNode::split(
+        NodeId(24),
+        SplitOrientation::Horizontal,
+        leaves,
+        Some(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
+    )));
     let lane_placements = projected_layouts(&engine, lane)?;
 
     let writer = SystemWindowWriter::new();
@@ -715,9 +728,23 @@ fn probe_standin_proxy_drop_zone(
     };
     // The probe lays the fixture out through the production layout pass of the
     // current Known Space, so the cached interaction rects, the stand-in proxies
-    // and the swap all belong to a Tree the engine owns.
+    // and the swap all belong to a Tree the engine owns. The equal three-child
+    // shape keeps all three containers the same size, so one layout rule selects
+    // the same stand-in state for each; the dwindled split this replaced gave the
+    // lower pair 272pt of height, below the 550pt minimum height of the third
+    // helper window, and the layout pass recorded a refused write.
     let mut engine = probe_engine(config);
-    engine.retile(&window_ids[..3], lane);
+    let leaves = window_ids[..3]
+        .iter()
+        .enumerate()
+        .map(|(index, window_id)| ContainerNode::leaf(NodeId(31 + index as u64), *window_id))
+        .collect();
+    engine.set_tree_root(Some(ContainerNode::split(
+        NodeId(34),
+        SplitOrientation::Horizontal,
+        leaves,
+        Some(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
+    )));
 
     let writer = SystemWindowWriter::new();
     let diagnostics = ProbeDiagnostics::default();

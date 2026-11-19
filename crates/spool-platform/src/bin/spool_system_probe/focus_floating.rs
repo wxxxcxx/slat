@@ -137,7 +137,7 @@ pub(super) fn probe_focus(
     )?;
     verify_focus_target(desktop, &writer, window_a, window_ids, "left")?;
 
-    focus_onto_the_parent_split(&mut engine, "parent")?;
+    focus_onto_the_parent_split(&mut engine, &[window_a, window_b, window_c], "parent")?;
     present_and_verify_bubble(&mut backdrop, &engine, screen, "parent split")?;
     focus_command(
         &mut engine,
@@ -151,7 +151,7 @@ pub(super) fn probe_focus(
         Some(window_b),
         "next",
     )?;
-    focus_onto_the_parent_split(&mut engine, "parent of the pair")?;
+    focus_onto_the_parent_split(&mut engine, &[window_b, window_c], "parent of the pair")?;
     focus_command(
         &mut engine,
         spool_domain::FocusCommand::Prev,
@@ -222,8 +222,15 @@ fn focus_command(
     Ok(())
 }
 
-/// Focuses the root split and checks the owner against the projected Tree.
-fn focus_onto_the_parent_split(engine: &mut EngineState, label: &str) -> Result<(), ProbeFailure> {
+/// Runs one Focus Parent command and checks the owner is the container that
+/// holds exactly `expected_windows`. `FocusCommand::Parent` moves one structural
+/// step up, so each call site states which split that step must reach; the
+/// assertion never re-derives the walk it is checking.
+fn focus_onto_the_parent_split(
+    engine: &mut EngineState,
+    expected_windows: &[WindowId],
+    label: &str,
+) -> Result<(), ProbeFailure> {
     let outcome = engine.execute(EngineCommand::Focus {
         command: spool_domain::FocusCommand::Parent,
         floating_entry: None,
@@ -233,13 +240,18 @@ fn focus_onto_the_parent_split(engine: &mut EngineState, label: &str) -> Result<
             "{label} focus command did not report a focus result: {outcome:?}"
         )));
     };
-    let root_id = engine
-        .current_space_view()
-        .and_then(|view| view.tree().root().map(|root| root.id()))
-        .ok_or_else(|| ProbeFailure::Failed(format!("{label} has no root container to focus")))?;
-    if owner.tiling_node_id() != Some(root_id) {
+    let covered = owner
+        .tiling_node_id()
+        .and_then(|node_id| engine.current_space_view()?.tree().find_node(node_id))
+        .map(|node| {
+            node.all_leaves()
+                .into_iter()
+                .map(|(_, window_id)| window_id)
+                .collect::<Vec<_>>()
+        });
+    if covered.as_deref() != Some(expected_windows) {
         return Err(ProbeFailure::Failed(format!(
-            "{label} focused {owner:?}, expected the root container {root_id:?}"
+            "{label} focused {owner:?}, expected the container of {expected_windows:?}"
         )));
     }
     Ok(())
