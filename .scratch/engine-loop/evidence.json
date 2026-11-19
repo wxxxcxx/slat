@@ -1,7 +1,7 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "outcome": "BLOCKED_MULTI_DISPLAY",
-  "runtime_commit": "4648614fc5fbf1303f8b43b3f443e508e7744ac0",
+  "outcome": "PASS_WITH_HUMAN_OBSERVATION_PENDING",
+  "runtime_commit": "2180695caa41b4f1454b1a8490d9e9a3d85a6fe9",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
@@ -11,27 +11,24 @@
   },
   "commands": [
     {
-      "command": "./scripts/real-machine-regression run --case RM-PERF-003 --json",
-      "status": "PASS",
-      "run_id": "20261119T184708-72728"
-    },
-    {
-      "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
-      "status": "PASS",
-      "run_id": "20261119T184745-72947"
-    },
-    {
-      "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
-      "status": "PASS",
-      "run_id": "20261119T184818-73087"
-    },
-    {
       "command": "./scripts/real-machine-regression run --suite core --json",
-      "status": "BLOCKED_MULTI_DISPLAY",
-      "run_id": "20261119T184842-73180"
+      "status": "PASS",
+      "run_id": "20261119T212018-3473"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
     },
     {
       "command": "./scripts/test-system",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/feature-preflight --deep --json",
       "status": "PASS"
     },
     {
@@ -41,26 +38,11 @@
   ],
   "runs": [
     {
-      "run_id": "20261119T184708-72728",
-      "case": "RM-PERF-003",
+      "run_id": "20261119T212018-3473",
+      "case": "core",
       "status": "PASS",
       "dirty": false,
-      "manifest": ".build/real-machine-regression/20261119T184708-72728/manifest.json",
-      "evidence": ".build/real-machine-regression/20261119T184708-72728/evidence/engine-loop-diagnostics.json"
-    },
-    {
-      "run_id": "20261119T184745-72947",
-      "case": "RM-INPUT-001",
-      "status": "PASS",
-      "dirty": false,
-      "manifest": ".build/real-machine-regression/20261119T184745-72947/manifest.json"
-    },
-    {
-      "run_id": "20261119T184818-73087",
-      "case": "RM-PERF-002",
-      "status": "PASS",
-      "dirty": false,
-      "manifest": ".build/real-machine-regression/20261119T184818-73087/manifest.json"
+      "manifest": ".build/real-machine-regression/20261119T212018-3473/manifest.json"
     }
   ],
   "normal_config": "keys only; loopHz omitted to exercise the bundled default",
@@ -146,17 +128,13 @@
   "window_server_after_daemon_stop_percent": 48.126106283111305,
   "profiles_artifacts": {},
   "core_run": {
-    "run_id": "20261119T184842-73180",
-    "status": "BLOCKED",
-    "passed": 15,
-    "blocked": {
-      "RM-FOCUS-002": "focusDisplay requires a second display",
-      "RM-DISPLAY-001": "multi-display restore requires a second display",
-      "RM-DISPLAY-003": "container display move requires a directionally adjacent second display with a user Space"
-    }
+    "run_id": "20261119T212018-3473",
+    "status": "PASS",
+    "passed": 18,
+    "total": 18,
+    "blocked": {}
   },
   "remaining_boundaries": [
-    "The core suite cannot PASS on this single-display host: RM-FOCUS-002, RM-DISPLAY-001, and RM-DISPLAY-003 are BLOCKED.",
     "A real third-party Chinese IME candidate window still requires human observation; RM-PERF-003 proves the nonstandard auxiliary-window filter boundary with a synthetic fixture.",
     "The debug-only Engine Loop stall seam has not been exercised in a release build and is recorded as NOT OBSERVED."
   ]

@@ -305,28 +305,28 @@ def resolved_evidence_ticket_text(
 
 def parsed_evidence():
     return {
-        "runtime_commit": "5b59760264533acf62d4df23fc4a17254127ed66",
+        "runtime_commit": "2180695caa41b4f1454b1a8490d9e9a3d85a6fe9",
         "cases": {
             "RM-SPACE-002": {
-                "run_id": "20261118T183753-21994",
-                "duration_seconds": 11.828,
-                "windows": ["151744", "151745"],
+                "run_id": "20261119T212501-4804",
+                "duration_seconds": 12.821,
+                "windows": ["166451", "166452"],
             },
             "RM-DISPLAY-003": {
-                "run_id": "20261118T183814-22108",
-                "duration_seconds": 16.73,
-                "windows": ["151766"],
+                "run_id": "20261119T212522-4926",
+                "duration_seconds": 16.381,
+                "windows": ["166473"],
             },
         },
-        "core_run_id": "20261118T184552-24085",
+        "core_run_id": "20261119T212018-3473",
         "core_cases": {
             "RM-SPACE-002": {
-                "duration_seconds": 11.548,
-                "windows": ["152551", "152552"],
+                "duration_seconds": 12.496,
+                "windows": ["166389", "166390"],
             },
             "RM-DISPLAY-003": {
-                "duration_seconds": 16.163,
-                "windows": ["152590"],
+                "duration_seconds": 16.056,
+                "windows": ["166428"],
             },
         },
     }
