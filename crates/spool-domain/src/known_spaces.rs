@@ -38,6 +38,36 @@ pub enum ActiveSpaceOutcome {
     NoActiveSpace,
 }
 
+/// Result of moving a Container between two Known Spaces.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerSpaceMoveOutcome {
+    /// The Container left the source Known Space and joined the target.
+    Moved,
+    /// Nothing moved; source and target are unchanged.
+    Rejected(ContainerSpaceMoveRejection),
+}
+
+/// Why [`KnownSpaces::move_container_to_space`] refused to move a Container.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerSpaceMoveRejection {
+    /// Source and target name the same Known Space.
+    SameSpace,
+    /// No Known Space with the source id exists.
+    UnknownSourceSpace,
+    /// No Known Space with the target id exists. Create it with
+    /// [`KnownSpaces::ensure_space`] first; a move never creates one.
+    UnknownTargetSpace,
+    /// No Known Space holds the Container.
+    NotFound,
+    /// The Container belongs to a different Known Space than the one named as
+    /// the source. A Container never moves across Trees on its own; the caller
+    /// has to name the owner that [`KnownSpaces::container_space`] reports.
+    CrossTree,
+    /// The target Tree refused the subtree, for example because it already
+    /// holds a Container with the same id.
+    IncompatibleSubtree,
+}
+
 /// One Known Space's complete engine state.
 ///
 /// The Tree, Floating Layer, Focus Owner, `user_floating` set and Layout Memory
@@ -119,6 +149,21 @@ impl KnownSpaceState {
 
     fn contains_window(&self, window_id: WindowId) -> bool {
         self.tree.find_leaf(window_id).is_some() || self.floating_layer.contains(window_id)
+    }
+
+    fn container_window_ids(&self, container_id: ContainerId) -> Option<Vec<WindowId>> {
+        match container_id {
+            ContainerId::Tiling(node_id) => self.tree.find_node(node_id).map(|node| {
+                node.all_leaves()
+                    .into_iter()
+                    .map(|(_, window_id)| window_id)
+                    .collect()
+            }),
+            ContainerId::Floating(window_id) => self
+                .floating_layer
+                .contains(window_id)
+                .then_some(vec![window_id]),
+        }
     }
 }
 
@@ -330,19 +375,21 @@ impl KnownSpaces {
         space: SpaceId,
         container_id: ContainerId,
     ) -> Option<Vec<WindowId>> {
-        let state = self.spaces.get(&space)?;
-        match container_id {
-            ContainerId::Tiling(node_id) => state.tree.find_node(node_id).map(|node| {
-                node.all_leaves()
-                    .into_iter()
-                    .map(|(_, window_id)| window_id)
-                    .collect()
-            }),
-            ContainerId::Floating(window_id) => state
-                .floating_layer
-                .contains(window_id)
-                .then_some(vec![window_id]),
-        }
+        self.spaces.get(&space)?.container_window_ids(container_id)
+    }
+
+    /// The Known Space that holds a window: the Space whose Tree has it as a
+    /// leaf, then the Space whose Floating Layer contains it. Callers use this
+    /// single lookup instead of scanning every Tree to guess ownership.
+    pub fn window_space(&self, window_id: WindowId) -> Option<SpaceId> {
+        self.spaces
+            .iter()
+            .find_map(|(space, state)| state.tree.find_leaf(window_id).is_some().then_some(*space))
+            .or_else(|| {
+                self.spaces.iter().find_map(|(space, state)| {
+                    state.floating_layer.contains(window_id).then_some(*space)
+                })
+            })
     }
 
     /// The current Space's stored Focus Owner, exactly as the command path
@@ -677,6 +724,7 @@ impl KnownSpaces {
             }
             state.tree.remove(window_id);
             state.floating_layer.remove(window_id);
+            state.layout_memory.forget(window_id);
             was_user_floating |= state.user_floating.contains(&window_id);
             state.restore_focus_owner();
         }
@@ -732,8 +780,13 @@ impl KnownSpaces {
     }
 
     /// Moves a Tiling Container subtree or a Floating Container between two
-    /// Known Spaces. Both Spaces are staged before anything commits, so a
-    /// rejection leaves source and target untouched.
+    /// Known Spaces. The Container must belong to the named source Space and
+    /// both Spaces are staged before anything commits, so a rejection leaves
+    /// source and target untouched.
+    ///
+    /// The move forgets the moved windows' Layout Memory facts in both Spaces
+    /// and legalizes the source's Focus Owner. `follow` makes the target the
+    /// current Known Space.
     pub fn move_container_to_space(
         &mut self,
         source_space: SpaceId,
@@ -741,14 +794,35 @@ impl KnownSpaces {
         container_id: ContainerId,
         target_bounds: Rect,
         follow: bool,
-    ) -> bool {
-        if source_space == target_space
-            || !self.spaces.contains_key(&source_space)
-            || !self.spaces.contains_key(&target_space)
-        {
-            return false;
+    ) -> ContainerSpaceMoveOutcome {
+        if source_space == target_space {
+            return ContainerSpaceMoveOutcome::Rejected(ContainerSpaceMoveRejection::SameSpace);
         }
-        match container_id {
+        if !self.spaces.contains_key(&source_space) {
+            return ContainerSpaceMoveOutcome::Rejected(
+                ContainerSpaceMoveRejection::UnknownSourceSpace,
+            );
+        }
+        if !self.spaces.contains_key(&target_space) {
+            return ContainerSpaceMoveOutcome::Rejected(
+                ContainerSpaceMoveRejection::UnknownTargetSpace,
+            );
+        }
+        let in_source = self
+            .spaces
+            .get(&source_space)
+            .and_then(|state| state.container_window_ids(container_id))
+            .is_some();
+        if !in_source {
+            let rejection = if self.container_space(container_id).is_some() {
+                ContainerSpaceMoveRejection::CrossTree
+            } else {
+                ContainerSpaceMoveRejection::NotFound
+            };
+            return ContainerSpaceMoveOutcome::Rejected(rejection);
+        }
+
+        let staged = match container_id {
             ContainerId::Tiling(node_id) => self.move_tiling_container(
                 source_space,
                 target_space,
@@ -759,6 +833,10 @@ impl KnownSpaces {
             ContainerId::Floating(window_id) => {
                 self.move_floating_container(source_space, target_space, window_id, follow)
             }
+        };
+        match staged {
+            Ok(()) => ContainerSpaceMoveOutcome::Moved,
+            Err(rejection) => ContainerSpaceMoveOutcome::Rejected(rejection),
         }
     }
 
@@ -769,47 +847,43 @@ impl KnownSpaces {
         node_id: NodeId,
         target_bounds: Rect,
         follow: bool,
-    ) -> bool {
-        let Some(subtree) = self
-            .spaces
-            .get(&source_space)
-            .and_then(|state| state.tree.find_node(node_id))
-            .cloned()
-        else {
-            return false;
+    ) -> Result<(), ContainerSpaceMoveRejection> {
+        let Some(mut staged_source) = self.spaces.get(&source_space).cloned() else {
+            return Err(ContainerSpaceMoveRejection::UnknownSourceSpace);
         };
-        let Some(staged_target) = self.spaces.get(&target_space) else {
-            return false;
+        let Some(subtree) = staged_source.tree.find_node(node_id).cloned() else {
+            return Err(ContainerSpaceMoveRejection::NotFound);
         };
-        let mut staged_tree = staged_target.tree.clone();
-        if !staged_tree.insert_subtree(subtree, target_bounds) {
-            return false;
+        let moved_windows: Vec<WindowId> = subtree
+            .all_leaves()
+            .into_iter()
+            .map(|(_, window_id)| window_id)
+            .collect();
+        let Some(mut staged_target) = self.spaces.get(&target_space).cloned() else {
+            return Err(ContainerSpaceMoveRejection::UnknownTargetSpace);
+        };
+        if !staged_target.tree.insert_subtree(subtree, target_bounds) {
+            return Err(ContainerSpaceMoveRejection::IncompatibleSubtree);
         }
 
-        let Some(source) = self.spaces.get_mut(&source_space) else {
-            return false;
-        };
-        if source.tree.detach_container(node_id).is_none() {
-            return false;
+        // The subtree came out of the staged source, so detaching it cannot
+        // miss; both Spaces are written only once every step has succeeded.
+        staged_source.tree.detach_container(node_id);
+        for window_id in &moved_windows {
+            staged_source.layout_memory.forget(*window_id);
         }
-        source.layout_memory.clear();
-        let Some(target) = self.spaces.get_mut(&target_space) else {
-            return false;
-        };
-        target.tree = staged_tree;
-        target.focus_owner = FocusOwner::Tiling(node_id);
-        target.layout_memory.clear();
+        staged_source.restore_focus_owner();
+        staged_target.focus_owner = FocusOwner::Tiling(node_id);
+        for window_id in &moved_windows {
+            staged_target.layout_memory.forget(*window_id);
+        }
 
-        if self.current_space == Some(source_space)
-            && !follow
-            && let Some(current) = self.current_state_mut()
-        {
-            current.synchronize_focus_from_tree();
-        }
+        self.spaces.insert(source_space, staged_source);
+        self.spaces.insert(target_space, staged_target);
         if follow {
             self.switch_space(target_space);
         }
-        true
+        Ok(())
     }
 
     fn move_floating_container(
@@ -818,33 +892,40 @@ impl KnownSpaces {
         target_space: SpaceId,
         window_id: WindowId,
         follow: bool,
-    ) -> bool {
-        let Some(source) = self.spaces.get_mut(&source_space) else {
-            return false;
+    ) -> Result<(), ContainerSpaceMoveRejection> {
+        let Some(mut source) = self.spaces.get(&source_space).cloned() else {
+            return Err(ContainerSpaceMoveRejection::UnknownSourceSpace);
         };
         if !source.floating_layer.contains(window_id) {
-            return false;
+            return Err(ContainerSpaceMoveRejection::NotFound);
         }
-        source.floating_layer.remove(window_id);
-        let Some(target) = self.spaces.get_mut(&target_space) else {
-            return false;
+        let Some(mut target) = self.spaces.get(&target_space).cloned() else {
+            return Err(ContainerSpaceMoveRejection::UnknownTargetSpace);
         };
+
+        let was_focused = source.focus_owner == FocusOwner::Floating(window_id);
+        source.floating_layer.remove(window_id);
+        let was_user_floating = source.user_floating.remove(&window_id);
+        source.layout_memory.forget(window_id);
+        if was_focused {
+            source.recover_floating_focus();
+        } else {
+            source.restore_focus_owner();
+        }
+
         target.floating_layer.add(window_id);
+        if was_user_floating {
+            target.user_floating.insert(window_id);
+        }
+        target.layout_memory.forget(window_id);
         target.focus_owner = FocusOwner::Floating(window_id);
 
-        if self.current_space == Some(source_space)
-            && !follow
-            && let Some(current) = self.current_state_mut()
-        {
-            current.recover_floating_focus();
-        }
+        self.spaces.insert(source_space, source);
+        self.spaces.insert(target_space, target);
         if follow {
             self.switch_space(target_space);
-            if let Some(current) = self.current_state_mut() {
-                current.floating_layer.touch_recency(window_id);
-            }
         }
-        true
+        Ok(())
     }
 
     pub fn set_orientation(&mut self, orientation: SplitOrientation) -> Option<bool> {
@@ -1076,8 +1157,8 @@ impl KnownSpaces {
 #[cfg(test)]
 mod tests {
     use super::{
-        ActiveSpaceOutcome, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces,
-        SpaceCreationOutcome,
+        ActiveSpaceOutcome, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
+        KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, SpaceCreationOutcome,
     };
     use crate::{
         ContainerNode, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, FocusCommand,
@@ -1130,6 +1211,57 @@ mod tests {
             KnownSpaceSwitchOutcome::Switched
         );
         spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(9), WindowId(9))));
+        spaces
+    }
+
+    /// A two-level Tree: `NodeId(3)` splits a nested `NodeId(4)` split (windows
+    /// 1 and 2 with their own ratios) from a leaf (window 5).
+    fn nested_split() -> ContainerNode {
+        ContainerNode::split(
+            NodeId(3),
+            SplitOrientation::Horizontal,
+            vec![
+                ContainerNode::split(
+                    NodeId(4),
+                    SplitOrientation::Horizontal,
+                    vec![
+                        ContainerNode::leaf(NodeId(1), WindowId(1)),
+                        ContainerNode::leaf(NodeId(2), WindowId(2)),
+                    ],
+                    Some(vec![0.3, 0.7]),
+                ),
+                ContainerNode::leaf(NodeId(5), WindowId(5)),
+            ],
+            Some(vec![0.4, 0.6]),
+        )
+    }
+
+    /// A world for Container migration: Known Space #1 tiles a nested split
+    /// whose `NodeId(4)` subtree holds windows 1 and 2, Known Space #2 tiles a
+    /// single window, and both Spaces have been laid out. The current Space is
+    /// #1 with the moved subtree focused.
+    fn tiling_migration_world() -> KnownSpaces {
+        let mut desktop = FixedDesktop::default();
+        for window_id in [1, 2, 5, 9] {
+            desktop.record(WindowId(window_id));
+        }
+        let writer = NullWriter;
+        let diagnostics = NullDiagnostics;
+        let mut standins = NullStandIns;
+
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.set_tree_root(Some(nested_split()));
+        spaces.set_focused_node(Some(NodeId(4)));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(9), WindowId(9))));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+
+        spaces.switch_space(SpaceId(1));
         spaces
     }
 
@@ -1336,14 +1468,15 @@ mod tests {
         assert!(!spaces.insert_into_space(SpaceId(2), WindowId(20), bounds()));
         assert!(!spaces.insert_floating_into_space(SpaceId(2), WindowId(20)));
         assert!(!spaces.remove_from_space(SpaceId(2), WindowId(20)));
-        assert!(
-            !spaces.move_container_to_space(
+        assert_eq!(
+            spaces.move_container_to_space(
                 SpaceId(1),
                 SpaceId(2),
                 crate::ContainerId::tiling(NodeId(3)),
                 bounds(),
                 false,
             ),
+            ContainerSpaceMoveOutcome::Rejected(ContainerSpaceMoveRejection::UnknownTargetSpace),
             "an unknown target Known Space is refused, not created on demand"
         );
         assert_eq!(
@@ -1554,6 +1687,398 @@ mod tests {
             spaces.container_space(crate::ContainerId::tiling(NodeId(404))),
             None
         );
+    }
+
+    #[test]
+    fn tiling_container_migration_carries_the_whole_subtree_between_known_spaces() {
+        let mut spaces = tiling_migration_world();
+
+        assert_eq!(
+            spaces.move_container_to_space(
+                SpaceId(1),
+                SpaceId(2),
+                crate::ContainerId::tiling(NodeId(4)),
+                bounds(),
+                false,
+            ),
+            ContainerSpaceMoveOutcome::Moved
+        );
+
+        let target = spaces.view(SpaceId(2)).expect("space 2 is known");
+        assert_eq!(
+            target.tree().all_window_ids(),
+            vec![WindowId(9), WindowId(1), WindowId(2)],
+            "the whole subtree joins the target Tree"
+        );
+        assert_eq!(
+            target
+                .tree()
+                .find_node(NodeId(4))
+                .expect("the moved ContainerID survives")
+                .ratios(),
+            &[0.3, 0.7],
+            "the moved subtree keeps its own ratios"
+        );
+        assert_eq!(
+            spaces.container_space(crate::ContainerId::tiling(NodeId(4))),
+            Some(SpaceId(2)),
+            "the ContainerID locates its new Known Space"
+        );
+        assert_eq!(
+            target.focus_owner(),
+            FocusOwner::Tiling(NodeId(4)),
+            "the moved Container becomes the target's Focus Owner"
+        );
+
+        let source = spaces.view(SpaceId(1)).expect("space 1 is known");
+        assert_eq!(
+            source.tree().all_window_ids(),
+            vec![WindowId(5)],
+            "the source keeps only the containers that stayed"
+        );
+        assert_eq!(
+            source.focus_owner(),
+            FocusOwner::Tiling(NodeId(5)),
+            "the source's Focus Owner recovers to the container that stayed"
+        );
+        assert_eq!(
+            spaces.current_space(),
+            Some(SpaceId(1)),
+            "a move without follow does not switch Known Spaces"
+        );
+
+        assert_eq!(
+            spaces.move_container_to_space(
+                SpaceId(2),
+                SpaceId(1),
+                crate::ContainerId::tiling(NodeId(4)),
+                bounds(),
+                false,
+            ),
+            ContainerSpaceMoveOutcome::Moved,
+            "migration works in both directions"
+        );
+
+        let source = spaces.view(SpaceId(1)).expect("space 1 is known");
+        let mut returned_windows = source.tree().all_window_ids();
+        returned_windows.sort_unstable();
+        assert_eq!(
+            returned_windows,
+            vec![WindowId(1), WindowId(2), WindowId(5)]
+        );
+        assert_eq!(
+            source
+                .tree()
+                .find_node(NodeId(4))
+                .expect("the subtree returns with its ContainerID")
+                .ratios(),
+            &[0.3, 0.7]
+        );
+        assert_eq!(source.focus_owner(), FocusOwner::Tiling(NodeId(4)));
+        assert_eq!(
+            spaces
+                .view(SpaceId(2))
+                .expect("space 2 is known")
+                .tree()
+                .all_window_ids(),
+            vec![WindowId(9)],
+            "the target keeps only its own window after the reverse move"
+        );
+    }
+
+    #[test]
+    fn floating_container_migration_keeps_identity_order_and_focus_memory() {
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(9), WindowId(9))));
+        spaces.add_floating_window(WindowId(70));
+        spaces.add_floating_window(WindowId(71));
+        assert!(spaces.focus_floating_window(WindowId(71)));
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(8), WindowId(8))));
+        spaces.add_floating_window(WindowId(80));
+        spaces.switch_space(SpaceId(1));
+
+        assert_eq!(
+            spaces.move_container_to_space(
+                SpaceId(1),
+                SpaceId(2),
+                crate::ContainerId::floating(WindowId(71)),
+                bounds(),
+                false,
+            ),
+            ContainerSpaceMoveOutcome::Moved
+        );
+
+        let source = spaces.view(SpaceId(1)).expect("space 1 is known");
+        assert_eq!(
+            source.floating_layer().order(),
+            &[WindowId(70)],
+            "the moved container leaves the source layer"
+        );
+        assert_eq!(
+            source.focus_owner(),
+            FocusOwner::Floating(WindowId(70)),
+            "the source's focus recovers to its Floating Layer MRU entry"
+        );
+        assert_eq!(
+            source.user_floating(),
+            &BTreeSet::from([WindowId(70)]),
+            "user-floating intent stays with the Space that keeps the window"
+        );
+
+        let target = spaces.view(SpaceId(2)).expect("space 2 is known");
+        assert_eq!(
+            target.floating_layer().order(),
+            &[WindowId(80), WindowId(71)],
+            "the moved container arrives on top while existing order is preserved"
+        );
+        assert_eq!(
+            target.floating_layer().recency(),
+            &[WindowId(71), WindowId(80)],
+            "the moved container becomes the target's most recent entry"
+        );
+        assert_eq!(target.focus_owner(), FocusOwner::Floating(WindowId(71)));
+        assert!(
+            target.user_floating().contains(&WindowId(71)),
+            "the window keeps its floating classification in the target"
+        );
+        assert!(
+            target.tree().find_leaf(WindowId(71)).is_none(),
+            "a floating container never lands in the target Tree"
+        );
+        assert_eq!(
+            spaces.container_space(crate::ContainerId::floating(WindowId(71))),
+            Some(SpaceId(2)),
+            "the ContainerID locates its new Known Space"
+        );
+
+        assert_eq!(
+            spaces.move_container_to_space(
+                SpaceId(2),
+                SpaceId(1),
+                crate::ContainerId::floating(WindowId(71)),
+                bounds(),
+                true,
+            ),
+            ContainerSpaceMoveOutcome::Moved,
+            "migration works in both directions"
+        );
+        assert_eq!(
+            spaces.current_space(),
+            Some(SpaceId(1)),
+            "follow moves the current Known Space to the target"
+        );
+        let source = spaces.current_view().expect("space 1 is current");
+        assert_eq!(
+            source.floating_layer().order(),
+            &[WindowId(70), WindowId(71)]
+        );
+        assert_eq!(source.focus_owner(), FocusOwner::Floating(WindowId(71)));
+        assert!(
+            source.user_floating().contains(&WindowId(71)),
+            "user-floating intent follows the container back"
+        );
+        assert_eq!(
+            spaces
+                .view(SpaceId(2))
+                .expect("space 2 is known")
+                .floating_layer()
+                .order(),
+            &[WindowId(80)]
+        );
+    }
+
+    #[test]
+    fn rejected_container_migration_leaves_both_known_spaces_untouched() {
+        let mut spaces = tiling_migration_world();
+        let untouched = spaces.clone();
+
+        let rejections = [
+            (
+                SpaceId(1),
+                SpaceId(1),
+                crate::ContainerId::tiling(NodeId(4)),
+                ContainerSpaceMoveRejection::SameSpace,
+            ),
+            (
+                SpaceId(7),
+                SpaceId(2),
+                crate::ContainerId::tiling(NodeId(4)),
+                ContainerSpaceMoveRejection::UnknownSourceSpace,
+            ),
+            (
+                SpaceId(1),
+                SpaceId(7),
+                crate::ContainerId::tiling(NodeId(4)),
+                ContainerSpaceMoveRejection::UnknownTargetSpace,
+            ),
+            (
+                SpaceId(1),
+                SpaceId(2),
+                crate::ContainerId::tiling(NodeId(404)),
+                ContainerSpaceMoveRejection::NotFound,
+            ),
+            (
+                SpaceId(2),
+                SpaceId(1),
+                crate::ContainerId::tiling(NodeId(4)),
+                ContainerSpaceMoveRejection::CrossTree,
+            ),
+            (
+                SpaceId(1),
+                SpaceId(2),
+                crate::ContainerId::floating(WindowId(404)),
+                ContainerSpaceMoveRejection::NotFound,
+            ),
+        ];
+        for (source, target, container_id, rejection) in rejections {
+            assert_eq!(
+                spaces.move_container_to_space(source, target, container_id, bounds(), false),
+                ContainerSpaceMoveOutcome::Rejected(rejection),
+                "{container_id} from {source:?} to {target:?}"
+            );
+            assert_eq!(
+                spaces, untouched,
+                "a rejected migration must not touch source or target"
+            );
+        }
+
+        assert_eq!(
+            spaces.known_spaces(),
+            vec![SpaceId(1), SpaceId(2)],
+            "a rejected migration never creates the named Known Space"
+        );
+        assert_eq!(
+            spaces.container_space(crate::ContainerId::tiling(NodeId(4))),
+            Some(SpaceId(1)),
+            "the rejected Container stays where it was"
+        );
+    }
+
+    #[test]
+    fn a_target_tree_that_refuses_the_subtree_rejects_the_migration() {
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(4), WindowId(1))));
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(4), WindowId(9))));
+        spaces.switch_space(SpaceId(1));
+        let untouched = spaces.clone();
+
+        assert_eq!(
+            spaces.move_container_to_space(
+                SpaceId(1),
+                SpaceId(2),
+                crate::ContainerId::tiling(NodeId(4)),
+                bounds(),
+                false,
+            ),
+            ContainerSpaceMoveOutcome::Rejected(ContainerSpaceMoveRejection::IncompatibleSubtree),
+            "a target Tree that already holds the ContainerID cannot take the subtree"
+        );
+        assert_eq!(spaces, untouched);
+    }
+
+    #[test]
+    fn moving_a_container_forgets_its_layout_facts_in_both_known_spaces() {
+        let mut desktop = FixedDesktop::default();
+        for window_id in [1, 2, 9] {
+            desktop.record(WindowId(window_id));
+        }
+        let writer = NullWriter;
+        let diagnostics = NullDiagnostics;
+        let mut standins = NullStandIns;
+
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.set_tree_root(Some(two_leaf_split([0.5, 0.5])));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(9), WindowId(9))));
+        // Window 1 was laid out in Space #2 during an earlier transient
+        // membership, so the target holds a fact for it that this migration
+        // makes stale.
+        assert!(spaces.insert_into_space(SpaceId(2), WindowId(1), bounds()));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+        assert!(
+            spaces
+                .view(SpaceId(2))
+                .unwrap()
+                .layout_memory()
+                .interaction_rect(WindowId(1))
+                .is_some()
+        );
+        spaces.switch_space(SpaceId(1));
+
+        assert_eq!(
+            spaces.move_container_to_space(
+                SpaceId(1),
+                SpaceId(2),
+                crate::ContainerId::tiling(NodeId(1)),
+                bounds(),
+                false,
+            ),
+            ContainerSpaceMoveOutcome::Moved
+        );
+
+        let source = spaces.view(SpaceId(1)).expect("space 1 is known");
+        assert!(
+            source
+                .layout_memory()
+                .interaction_rect(WindowId(1))
+                .is_none(),
+            "the moved window's fact is forgotten in the source"
+        );
+        assert!(
+            source
+                .layout_memory()
+                .interaction_rect(WindowId(2))
+                .is_some(),
+            "a window that stayed keeps its fact in the source"
+        );
+
+        let target = spaces.view(SpaceId(2)).expect("space 2 is known");
+        assert!(
+            target
+                .layout_memory()
+                .interaction_rect(WindowId(1))
+                .is_none(),
+            "the moved window's stale fact is forgotten in the target"
+        );
+        assert!(
+            target
+                .layout_memory()
+                .interaction_rect(WindowId(9))
+                .is_some(),
+            "an untouched window keeps its fact in the target"
+        );
+    }
+
+    #[test]
+    fn window_lookups_identify_the_known_space_that_owns_a_window() {
+        let spaces = two_space_world();
+
+        assert_eq!(
+            spaces.window_space(WindowId(1)),
+            Some(SpaceId(1)),
+            "a tiled window belongs to the Space whose Tree holds it"
+        );
+        assert_eq!(
+            spaces.window_space(WindowId(70)),
+            Some(SpaceId(1)),
+            "a floating window belongs to the Space whose Floating Layer holds it"
+        );
+        assert_eq!(spaces.window_space(WindowId(9)), Some(SpaceId(2)));
+        assert_eq!(spaces.window_space(WindowId(404)), None);
     }
 
     fn live_window(window_id: WindowId) -> LiveWindow {

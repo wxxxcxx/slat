@@ -4398,13 +4398,16 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
     host.start();
     host.engine.ensure_space(SpaceId(8));
     host.engine.add_floating_window(WindowId(9));
-    assert!(host.engine.move_container_to_space(
-        SpaceId(7),
-        SpaceId(8),
-        spool_domain::ContainerId::floating(WindowId(9)),
-        Rect::new(1000.0, 25.0, 1000.0, 800.0),
-        false,
-    ));
+    assert_eq!(
+        host.engine.move_container_to_space(
+            SpaceId(7),
+            SpaceId(8),
+            spool_domain::ContainerId::floating(WindowId(9)),
+            Rect::new(1000.0, 25.0, 1000.0, 800.0),
+            false,
+        ),
+        spool_domain::ContainerSpaceMoveOutcome::Moved
+    );
 
     let _ = host.request_reconcile();
 
@@ -4436,13 +4439,16 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
     host.start();
     host.engine.ensure_space(SpaceId(8));
     host.engine.add_floating_window(WindowId(9));
-    assert!(host.engine.move_container_to_space(
-        SpaceId(7),
-        SpaceId(8),
-        spool_domain::ContainerId::floating(WindowId(9)),
-        Rect::new(1000.0, 25.0, 1000.0, 800.0),
-        false,
-    ));
+    assert_eq!(
+        host.engine.move_container_to_space(
+            SpaceId(7),
+            SpaceId(8),
+            spool_domain::ContainerId::floating(WindowId(9)),
+            Rect::new(1000.0, 25.0, 1000.0, 800.0),
+            false,
+        ),
+        spool_domain::ContainerSpaceMoveOutcome::Moved
+    );
     world
         .borrow_mut()
         .windows

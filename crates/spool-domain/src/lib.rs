@@ -56,8 +56,8 @@ pub use keybinding::{
     KeyChordError, KeyModifiers,
 };
 pub use known_spaces::{
-    ActiveSpaceOutcome, KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces,
-    SpaceCreationOutcome,
+    ActiveSpaceOutcome, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection, KnownSpaceState,
+    KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, SpaceCreationOutcome,
 };
 pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,

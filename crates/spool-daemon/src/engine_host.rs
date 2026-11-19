@@ -714,7 +714,9 @@ where
         let Some(container_id) = self.focused_container_id() else {
             return ContainerMoveOutcome::NoFocusedContainer;
         };
-        let Some(source_space) = self.engine.current_space() else {
+        // KnownSpaces answers which Known Space owns the Container, so no
+        // multi-tree scan has to guess the source.
+        let Some(source_space) = self.engine.container_space(container_id) else {
             return ContainerMoveOutcome::Failed;
         };
         if source_space == target.space {
@@ -768,16 +770,20 @@ where
                 // The target Space is created only here, once platform
                 // membership confirms the move is real.
                 self.engine.ensure_space(target.space);
-                if !self.engine.move_container_to_space(
-                    source_space,
-                    target.space,
-                    container_id,
-                    target.display.visible_frame,
-                    false,
-                ) {
+                if let spool_domain::ContainerSpaceMoveOutcome::Rejected(rejection) =
+                    self.engine.move_container_to_space(
+                        source_space,
+                        target.space,
+                        container_id,
+                        target.display.visible_frame,
+                        false,
+                    )
+                {
                     self.report_error(
                         "container move commit failed",
-                        "confirmed platform membership did not match engine container".into(),
+                        format!(
+                            "confirmed platform membership did not match engine container: {rejection:?}"
+                        ),
                     );
                     return ContainerMoveOutcome::Failed;
                 }
@@ -1803,12 +1809,18 @@ where
             self.present_focus_backdrop();
             return;
         }
-        let focused_space = self.engine.initialized_spaces().into_iter().find(|space| {
-            self.engine
-                .tree_for_space(*space)
-                .is_some_and(|tree| tree.find_leaf(focused.id()).is_some())
-        });
-        let Some(space) = focused_space else {
+        // KnownSpaces answers which Known Space owns the focused window, so no
+        // per-Space Tree scan has to guess it.
+        let Some(space) = self.engine.window_space(focused.id()) else {
+            self.present_focus_backdrop();
+            return;
+        };
+        let Some(leaf_id) = self
+            .engine
+            .tree_for_space(space)
+            .and_then(|tree| tree.find_leaf(focused.id()))
+            .map(|(leaf_id, _)| leaf_id)
+        else {
             self.present_focus_backdrop();
             return;
         };
@@ -1825,10 +1837,6 @@ where
             self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
-        let Some((leaf_id, _)) = self.engine.model().tree().find_leaf(focused.id()) else {
-            self.present_focus_backdrop();
-            return;
-        };
         self.engine.set_focused_node(Some(leaf_id));
         self.present_focus_backdrop();
     }

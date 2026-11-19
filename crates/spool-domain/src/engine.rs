@@ -1,10 +1,10 @@
 //! Shared engine command entry for daemon and future migrated commands.
 
 use crate::{
-    ContainerId, ContainerNode, ContainerTree, DiagnosticsReporting, FloatingLayer, FocusCommand,
-    FocusDirection, FocusOwner, KnownSpaceSwitchOutcome, KnownSpaces, LayoutConfig, LayoutMemory,
-    LayoutPassReport, LiveWindow, NodeId, Rect, Size, SpaceId, SplitOrientation, StandInPresenter,
-    WindowClass, WindowId, WindowReading, WindowWriting,
+    ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree, DiagnosticsReporting,
+    FloatingLayer, FocusCommand, FocusDirection, FocusOwner, KnownSpaceSwitchOutcome, KnownSpaces,
+    LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, Rect, Size, SpaceId,
+    SplitOrientation, StandInPresenter, WindowClass, WindowId, WindowReading, WindowWriting,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -297,6 +297,14 @@ impl WindowModel {
         self.spaces.container_window_ids(space, container_id)
     }
 
+    pub fn container_space(&self, container_id: ContainerId) -> Option<SpaceId> {
+        self.spaces.container_space(container_id)
+    }
+
+    pub fn window_space(&self, window_id: WindowId) -> Option<SpaceId> {
+        self.spaces.window_space(window_id)
+    }
+
     pub fn move_container_to_space(
         &mut self,
         source_space: SpaceId,
@@ -304,7 +312,7 @@ impl WindowModel {
         container_id: ContainerId,
         target_bounds: Rect,
         follow: bool,
-    ) -> bool {
+    ) -> ContainerSpaceMoveOutcome {
         self.spaces.move_container_to_space(
             source_space,
             target_space,
@@ -569,6 +577,14 @@ impl EngineState {
         self.model.container_window_ids(space, container_id)
     }
 
+    pub fn container_space(&self, container_id: ContainerId) -> Option<SpaceId> {
+        self.model.container_space(container_id)
+    }
+
+    pub fn window_space(&self, window_id: WindowId) -> Option<SpaceId> {
+        self.model.window_space(window_id)
+    }
+
     pub fn move_container_to_space(
         &mut self,
         source_space: SpaceId,
@@ -576,7 +592,7 @@ impl EngineState {
         container_id: ContainerId,
         target_bounds: Rect,
         follow: bool,
-    ) -> bool {
+    ) -> ContainerSpaceMoveOutcome {
         self.model.move_container_to_space(
             source_space,
             target_space,
