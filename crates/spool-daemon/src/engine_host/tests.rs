@@ -1642,12 +1642,24 @@ fn install_drag_tree(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnost
         .set_focused_node(Some(first.id()));
 }
 
+/// A settled layout pass — including the one `start` runs before any test installs
+/// its drag tree — makes every window it wrote report its own `WindowMoved`.
+/// `on_window_fact` absorbs exactly one such echo per window before it can reach a
+/// drag gesture, so spend those echoes here: the next `Moved` for a window models a
+/// genuine native drag.
+fn absorb_settled_layout_echoes(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
+    for window_id in host.engine.model().tree.all_window_ids() {
+        host.on_window_fact(WindowFactChange::Moved(window_id));
+    }
+}
+
 #[test]
 fn layer_order_drives_real_drag_source_and_success_swaps_once() {
     let (mut host, world, _) = host_with_state();
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     let regular_writes_before = world.borrow().writes;
     let interactive_writes_before = world.borrow().interactive_writes;
@@ -1715,6 +1727,7 @@ fn drag_target_prefers_the_latest_window_interaction_rect() {
     install_drag_tree(&mut host);
     host.apply_current_layout();
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
     host.engine.model_mut().tree.config.padding.left = 200.0;
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
@@ -1821,6 +1834,7 @@ fn drag_eligibility_is_independent_of_modifiers_and_does_not_activate_the_target
         host.start();
         install_drag_tree(&mut host);
         let _ = host.scheduler.take_for_tick();
+        absorb_settled_layout_echoes(&mut host);
         world.borrow_mut().activated.clear();
 
         world.borrow_mut().pointer = Point::new(250.0, 400.0);
@@ -1861,6 +1875,7 @@ fn mouse_up_before_adjacent_source_move_still_swaps_once() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -1922,6 +1937,7 @@ fn pending_release_survives_tick_until_adjacent_source_move_arrives() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2002,6 +2018,7 @@ fn real_window_drag_outside_drop_zone_marks_reconcile_without_swap() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2041,6 +2058,7 @@ fn source_move_after_mouse_up_outside_drop_zone_requests_manual_reconcile() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2084,6 +2102,7 @@ fn source_move_after_mouse_up_outside_all_targets_requests_manual_reconcile() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2128,6 +2147,9 @@ fn drag_feedback_switches_between_targets_and_hides_immediately() {
         Box::new(interaction.clone()),
     );
     host.start();
+    // Drained before Window 3 joins the tree: spending an echo for a window that has
+    // none would plant a dirty mark whose tick writes the leaves and re-arms them.
+    absorb_settled_layout_echoes(&mut host);
     let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), WindowId(1));
     let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), WindowId(2));
     let third = spool_domain::ContainerNode::leaf(spool_domain::NodeId(3), WindowId(3));
@@ -2212,6 +2234,7 @@ fn late_source_move_arms_with_latest_drag_pointer_without_reading_global_pointer
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     let down = Point::new(250.0, 400.0);
     world.borrow_mut().pointer = down;
@@ -2251,6 +2274,7 @@ fn consecutive_real_drags_reuse_the_gate_without_arming_from_stale_facts() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2322,6 +2346,7 @@ fn assert_lifecycle_event_cancels_active_drag(event: SystemEvent) {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     let down = Point::new(250.0, 400.0);
     world.borrow_mut().pointer = down;
@@ -2439,6 +2464,7 @@ fn same_source_interactive_geometry_echo_does_not_arm_consecutive_drag() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2529,6 +2555,76 @@ fn settled_layout_writes_suppress_their_own_geometry_echo() {
             .expect("unrelated geometry facts still schedule a reconcile")
             .contains(spool_domain::DirtyReason::WindowMoved)
     );
+}
+
+#[test]
+fn a_settled_layout_echo_does_not_arm_the_next_real_drag() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    // The settled layout pass wrote Window 1, so the first geometry fact for it is
+    // that pass's own echo and must be absorbed instead of arming the gesture.
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    let drag = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = drag;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: drag,
+    });
+    assert!(
+        interaction.targets.borrow().iter().all(Option::is_none),
+        "a settled layout echo must not present drag feedback"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: drag,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "an echo-only movement fact must not produce a swap"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "an echo-only gesture must not mark a manual reconcile"
+    );
+
+    // The echo is spent, so the next same-source fact is a genuine native drag.
+    world.borrow_mut().pointer = down;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    world.borrow_mut().pointer = drag;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: drag,
+    });
+    let target = interaction
+        .targets
+        .borrow()
+        .last()
+        .copied()
+        .flatten()
+        .expect("a genuine same-source move must arm the gesture");
+    assert!(target.drop_active);
 }
 
 #[test]
@@ -2710,6 +2806,7 @@ fn a_vanished_drag_source_clears_feedback_and_releases_its_gate() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
