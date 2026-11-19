@@ -45,6 +45,10 @@
 
 ## Comments
 
+### 2026-11-19 语义更新
+
+`Unconfirmed Give-Up` 与对应的 retry streak 已移除。Manual Reconcile 不再需要清空未确认连击；普通 settled reconcile 会在每一次后续 pass 重新尝试未确认的同一 effect。上面的历史验收记录保留，但不再描述当前实现。
+
 ### 真机回归：Manual Reconcile 必须突破 Unconfirmed Give-Up
 
 现场窗口被外力移动后，连续两趟定时对账对同一个 effect 未确认，进入 `Unconfirmed Give-Up`；随后执行

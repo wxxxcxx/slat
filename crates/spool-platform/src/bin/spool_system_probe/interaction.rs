@@ -969,6 +969,7 @@ fn probe_real_daemon_interactions(
                 if vertical_split { "vertical" } else { "horizontal" }
             ))
         })?;
+        wait_for_daemon_responsive(&socket, Duration::from_secs(5))?;
         let second_end = if vertical_split {
             Point::new(second_start.x, second_start.y + 80.0)
         } else {

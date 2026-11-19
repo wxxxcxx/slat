@@ -1100,7 +1100,7 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
 }
 
 #[test]
-fn manual_reconcile_retries_an_effect_after_timed_unconfirmed_give_up() {
+fn manual_reconcile_corrects_geometry_after_a_transient_clamp() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
     let expected = world.borrow().frames[&WindowId(1)];
@@ -2504,6 +2504,30 @@ fn same_source_interactive_geometry_echo_does_not_arm_consecutive_drag() {
             .take_for_tick()
             .is_none_or(|mark| !mark.contains(spool_domain::DirtyReason::ManualReconcile)),
         "the echo must not create a drag dirty mark"
+    );
+}
+
+#[test]
+fn settled_layout_writes_suppress_their_own_geometry_echo() {
+    let (mut host, _world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    host.apply_current_layout();
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "settled layout writes must absorb their own geometry echoes"
+    );
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(999)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("unrelated geometry facts still schedule a reconcile")
+            .contains(spool_domain::DirtyReason::WindowMoved)
     );
 }
 

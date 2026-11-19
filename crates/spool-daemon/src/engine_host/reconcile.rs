@@ -20,10 +20,10 @@ where
             let now = std::time::Instant::now();
             let window_id = change.window_id();
             let suppress = self
-                .interactive_geometry_echoes
+                .layout_geometry_echoes
                 .get(&window_id)
                 .is_some_and(|until| now <= *until);
-            self.interactive_geometry_echoes.remove(&window_id);
+            self.layout_geometry_echoes.remove(&window_id);
             if suppress {
                 return;
             }
@@ -53,7 +53,7 @@ where
     pub(crate) fn on_tick(&mut self) {
         self.expire_pending_drag_release();
         let now = std::time::Instant::now();
-        self.interactive_geometry_echoes
+        self.layout_geometry_echoes
             .retain(|_, suppress_until| now <= *suppress_until);
         self.poll_session_window_set_if_due();
         self.standins.drain_events();
@@ -75,10 +75,6 @@ where
         let outcome = self.scheduler.request_manual(self.is_enabled());
         if outcome == ManualReconcileOutcome::Ran {
             self.completed_reconciles += 1;
-            self.engine
-                .model_mut()
-                .layout_memory
-                .retry_all_unconfirmed();
             self.sync_windows();
         }
         outcome

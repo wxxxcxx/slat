@@ -84,11 +84,11 @@ _避免_：refresh、reconcile（两者可能保留现有 Container Tree）
 一趟布局对某个窗口要做的写入，约简成"那些写入读到的值"的集合（摆真实窗口的矩形、替身的矩形与离屏矩形、截图目标比例与最佳截图尺寸）。两个相等的 effect 产生同样的写入，所以记录相等、且实时 frame 仍在位时可以整趟跳过。
 _避免_：窗口状态、tile state（那是四态选择，effect 是它的写入投影）
 
-**Unconfirmed Give-Up（未确认停手）**：
-同一条 effect 连续两趟都没能在实时几何上得到确认（读得到却与记录不符，或根本读不到）时，布局不再重写它，并报一条 `error`。退出条件：effect 变化、记录被清、窗口被忘掉，或用户显式执行 Manual Reconcile。
+**Unconfirmed Retry（未确认重试）**：
+当 `lastApplied == effect`，但实时 frame 与 effect 不符或读不到时，布局记录一条 `error`，并在当前 pass 继续重写该 effect。不存在按连续失败次数停手的状态；每个后续 settled layout pass 都会重新核对并重试。effect 变化、记录清理或窗口离开管理集合后，旧重试自然失效。
 报 `error` 而不是 `fault`：系统永久夹住了一次写入，它给的是否定答复，我们的记录没错——措辞按"读不到"与"读到了却不符"分开，见 ADR-0006「修订三」。
-这是对"只看记录"那套方案的受限让步——代价是持续被挪走的窗口不再被自动拉回，见 ADR-0006「修订二」。
-_避免_：放弃窗口、停止重试（两者都比这条规则宽，会盖住"只是这一条 effect 不再写"）
+实时 frame 仍是每次跳过的必要条件，因此 "只看记录" 仍然被否决。代价是永久拒绝同一写入的应用可能让 Spool 随 dirty fact 重复尝试并重复报告；该取舍记录在 ADR-0006「修订五」。
+_避免_：放弃窗口、停止重试、Unconfirmed Give-Up（旧版会永久跳过同一 effect）
 
 ### 四态渲染（Four-State Rendering）
 
@@ -233,11 +233,11 @@ _避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模�
 **Dirty Mark（脏标记）**：
 "世界变了、需要再跑一趟对账"这一个布尔事实。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
 幂等：同一条事件重复到达与到达一次等价。
-**Interactive Geometry Echo** 例外：交互写入自己造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile。
+**Layout Geometry Echo** 例外：Spool 自己的 settled 或 interactive 布局写入造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile。
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
 
-**Interactive Geometry Echo（交互几何回声）**：
-split-handle mouse-up 通过 `place_interactive` / `park_interactive` 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
+**Layout Geometry Echo（布局几何回声）**：
+Spool 自己通过 settled layout 或 split-handle / drag-to-swap 的 interactive commit 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两个：结算中（一次窗口写入正在等落地）与拖拽中（正在拖窗口换位）。
@@ -300,7 +300,7 @@ _避免_：系统工具、基础层（两者没有说明它实现 domain 的 por
 不含任何 Spool 判断。
 
 **Layout Memory（布局记忆）**：
-`LayoutMemory` 保存每个窗口最近一次标准布局得到的 effect、未确认重试计数，以及最近一次成功读取的 `WindowLimits` / live frame。交互快路径使用这些缓存重新选择窗口四态，避免 AX 读取，同时不自造第二套布局策略。
+`LayoutMemory` 保存每个窗口最近一次标准布局得到的 effect，以及最近一次成功读取的 `WindowLimits` / live frame。交互快路径使用这些缓存重新选择窗口四态，避免 AX 读取，同时不自造第二套布局策略。
 _避免_：窗口状态缓存（它只保存布局所需的最近事实，不是 WindowServer 真相源）
 
 **Window Fact Change（窗口事实变化）**：
