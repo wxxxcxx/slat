@@ -224,7 +224,11 @@ pub(super) fn probe_floating(
             "tree-to-floating probe did not report floating".into(),
         ));
     }
-    if conversion.model().tree.all_window_ids().contains(&window_a)
+    if conversion
+        .model()
+        .tree()
+        .all_window_ids()
+        .contains(&window_a)
         || !conversion.model().floating_layer().contains(window_a)
     {
         return Err(ProbeFailure::Failed(
@@ -237,7 +241,11 @@ pub(super) fn probe_floating(
             layer: Some(spool_domain::WindowClass::Tiled)
         }
     ) || conversion.model().floating_layer().contains(window_a)
-        || !conversion.model().tree.all_window_ids().contains(&window_a)
+        || !conversion
+            .model()
+            .tree()
+            .all_window_ids()
+            .contains(&window_a)
     {
         return Err(ProbeFailure::Failed(
             "floating-to-tree probe did not restore one layer ownership".into(),

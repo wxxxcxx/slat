@@ -23,8 +23,8 @@ use spool_domain::{
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
     SyncStep, SystemEventObserving, WindowFilterOptions, WindowId, WindowLayer,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, apply_interactive_layout, apply_layout,
-    resolve_display_target, resolve_space_target, split_handle_placements,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, resolve_display_target,
+    resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -261,7 +261,7 @@ where
             EngineCommandResult::Toggled {
                 tiling_enabled: false,
             } => {
-                self.engine.model_mut().layout_memory.clear();
+                self.engine.model_mut().clear_layout_memory();
                 self.standins.dismiss_all();
                 self.backdrop.present(None, None);
                 self.cancel_all_pointer_interactions();
@@ -403,7 +403,7 @@ where
     }
 
     pub(crate) fn tiled_window_count(&self) -> usize {
-        self.engine.model().tree.all_window_ids().len()
+        self.engine.model().tree().all_window_ids().len()
     }
 
     pub(crate) fn floating_window_count(&self) -> usize {
@@ -457,6 +457,7 @@ where
             .switch_space(resolved.space, &resolved.display.id);
         match outcome {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
+                self.engine.ensure_space(resolved.space);
                 self.engine.switch_space(resolved.space);
                 self.adopt_space_if_needed(resolved.space, &resolved.display);
                 self.apply_layout_for(&resolved.display);
@@ -625,6 +626,7 @@ where
                 previous_system_focus.map(|window_id| (window_id, center));
         }
 
+        self.engine.ensure_space(target_space);
         self.engine.switch_space(target_space);
         for window_id in &vanished_windows {
             self.engine.remove_from_space(target_space, *window_id);
@@ -642,8 +644,7 @@ where
                 .is_some_and(spool_domain::ContainerNode::is_split)
         });
         if let Some(node_id) = restored_split {
-            self.engine.model_mut().tree.set_focused_node(Some(node_id));
-            self.engine.model_mut().synchronize_focus_from_tree();
+            self.engine.set_focused_node(Some(node_id));
         } else if let Some(window_id) = activation_window {
             self.focus_window_in_current_space(window_id);
         }
@@ -765,6 +766,9 @@ where
                 })
                 .count();
             if observed == window_ids.len() {
+                // The target Space is created only here, once platform
+                // membership confirms the move is real.
+                self.engine.ensure_space(target.space);
                 if !self.engine.move_container_to_space(
                     source_space,
                     target.space,
@@ -793,6 +797,7 @@ where
                 if follow {
                     match self.desktop.switch_space(target.space, &target.display.id) {
                         SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
+                            self.engine.ensure_space(target.space);
                             self.engine.switch_space(target.space);
                             self.focus_display_id = Some(target.display.id.clone());
                             self.adopt_space_if_needed(target.space, &target.display);
@@ -867,6 +872,7 @@ where
                     .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
             }
         }
+        self.engine.ensure_space(source_space);
         self.engine.switch_space(source_space);
     }
 
@@ -945,9 +951,8 @@ where
             self.engine.focus_floating_window(window_id);
             return;
         }
-        if let Some((leaf_id, _)) = self.engine.model().tree.find_leaf(window_id) {
-            self.engine.model_mut().tree.set_focused_node(Some(leaf_id));
-            self.engine.model_mut().synchronize_focus_from_tree();
+        if let Some((leaf_id, _)) = self.engine.model().tree().find_leaf(window_id) {
+            self.engine.set_focused_node(Some(leaf_id));
         }
     }
 
@@ -975,13 +980,13 @@ where
             FocusOwner::Tiling(node_id) => self
                 .engine
                 .model()
-                .tree
+                .tree()
                 .find_node(node_id)
-                .map(|node| self.engine.model().tree.descend_focused(node))
+                .map(|node| self.engine.model().tree().descend_focused(node))
                 .and_then(|leaf_id| {
                     self.engine
                         .model()
-                        .tree
+                        .tree()
                         .find_node(leaf_id)
                         .and_then(|node| node.window_id())
                 })
@@ -1049,6 +1054,7 @@ where
             return;
         };
         if let Some(space) = self.read_active_space() {
+            self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
         self.engine.retile(
@@ -1056,7 +1062,7 @@ where
             display.visible_frame,
         );
         self.present_focus_backdrop();
-        let placements = split_handle_placements(&self.engine.model().tree, display.visible_frame);
+        let placements = split_handle_placements(self.engine.model().tree(), display.visible_frame);
         if let Some(space) = self.engine.current_space() {
             self.interaction
                 .update_split_handles_for_space(space, &placements);
@@ -1069,6 +1075,7 @@ where
             return;
         };
         if let Some(space) = self.read_active_space() {
+            self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
         self.engine
@@ -1100,13 +1107,11 @@ where
         self.standins.start();
         self.pointer.start();
         if let Some(space) = self.read_active_space() {
+            self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
         self.engine
-            .model_mut()
-            .tree
             .insert_dwindle(window_ids, display.visible_frame);
-        self.engine.model_mut().synchronize_focus_from_tree();
     }
 
     #[cfg(debug_assertions)]
@@ -1288,6 +1293,7 @@ where
                 .and_then(|display| display.current_space)
             && self.engine.current_space() != Some(space)
         {
+            self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
         for step in SyncStep::steps(membership_changed) {
@@ -1378,11 +1384,12 @@ where
         // alive while switching so returning to a Space can reuse them; only
         // actual removal from the managed roster dismisses a stand-in.
         if self.engine.current_space() != Some(active_space) {
+            self.engine.ensure_space(active_space);
             self.engine.switch_space(active_space);
             self.report_state_transition("space changed", "space", active_space.0.to_string());
         }
 
-        if !self.engine.model().tree.all_window_ids().is_empty() {
+        if !self.engine.model().tree().all_window_ids().is_empty() {
             return;
         }
         let live_windows = match self.current_managed_live_windows(display) {
@@ -1431,7 +1438,7 @@ where
         let mut managed_before = self
             .engine
             .model()
-            .tree
+            .tree()
             .all_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
@@ -1691,17 +1698,12 @@ where
             return;
         }
         let writer = InteractiveWindowWriter(&self.writer);
-        let report = {
-            let model = self.engine.model_mut();
-            apply_interactive_layout(
-                &model.tree,
-                display.visible_frame,
-                &writer,
-                &self.desktop_diagnostics,
-                self.standins.as_mut(),
-                &mut model.layout_memory,
-            )
-        };
+        let report = self.engine.apply_interactive_layout(
+            display.visible_frame,
+            &writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        );
         let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
         for window_id in report.written_windows {
             self.layout_geometry_echoes
@@ -1714,18 +1716,13 @@ where
         if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
-        let report = {
-            let model = self.engine.model_mut();
-            apply_layout(
-                &model.tree,
-                display.visible_frame,
-                &self.desktop,
-                &self.writer,
-                &self.desktop_diagnostics,
-                self.standins.as_mut(),
-                &mut model.layout_memory,
-            )
-        };
+        let report = self.engine.apply_layout(
+            display.visible_frame,
+            &self.desktop,
+            &self.writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        );
         let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
         for window_id in report.written_windows {
             self.layout_geometry_echoes
@@ -1753,7 +1750,7 @@ where
         });
         if let (Some(space), Some(display)) = (space, display) {
             let placements =
-                split_handle_placements(&self.engine.model().tree, display.visible_frame);
+                split_handle_placements(self.engine.model().tree(), display.visible_frame);
             self.interaction
                 .update_split_handles_for_space(space, &placements);
         }
@@ -1781,6 +1778,7 @@ where
                         .and_then(|id| displays.iter().find(|display| &display.id == id))
                         .and_then(|display| display.current_space)
                 {
+                    self.engine.ensure_space(space);
                     self.engine.switch_space(space);
                 }
                 self.present_focus_backdrop();
@@ -1796,7 +1794,7 @@ where
         }
         let owner = self.engine.model().focus_owner();
         if let FocusOwner::Tiling(node_id) = owner
-            && let Some(node) = self.engine.model().tree.find_node(node_id)
+            && let Some(node) = self.engine.model().tree().find_node(node_id)
             && node.is_split()
             && node
                 .all_leaves()
@@ -1825,14 +1823,14 @@ where
             self.focus_display_id = Some(display.id.clone());
         }
         if self.engine.current_space() != Some(space) {
+            self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
-        let Some((leaf_id, _)) = self.engine.model().tree.find_leaf(focused.id()) else {
+        let Some((leaf_id, _)) = self.engine.model().tree().find_leaf(focused.id()) else {
             self.present_focus_backdrop();
             return;
         };
-        self.engine.model_mut().tree.set_focused_node(Some(leaf_id));
-        self.engine.model_mut().synchronize_focus_from_tree();
+        self.engine.set_focused_node(Some(leaf_id));
         self.present_focus_backdrop();
     }
 
@@ -1892,7 +1890,7 @@ where
         };
         let owner = self.engine.model().focus_owner();
         let Some(placement) = FocusBackdropPlacement::for_tree(
-            &self.engine.model().tree,
+            self.engine.model().tree(),
             owner,
             true,
             display.visible_frame,
@@ -1900,7 +1898,7 @@ where
             self.backdrop.present(None, None);
             return;
         };
-        if let Some(node) = self.engine.model().tree.find_node(placement.node_id)
+        if let Some(node) = self.engine.model().tree().find_node(placement.node_id)
             && let Some(window_id) = node
                 .window_id()
                 .or_else(|| node.all_leaves().first().map(|(_, window_id)| *window_id))

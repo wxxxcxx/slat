@@ -104,7 +104,7 @@ where
         let standin = self
             .standins
             .stand_in_at(point)
-            .filter(|window_id| self.engine.model().tree.find_leaf(*window_id).is_some());
+            .filter(|window_id| self.engine.model().tree().find_leaf(*window_id).is_some());
         if let Some(window_id) = standin {
             self.focus_window_in_current_space(window_id);
             self.activate_window(window_id);
@@ -117,7 +117,7 @@ where
         };
         let Some(source_window) = standin.or_else(|| {
             let order = self.desktop.window_ids_at(point).unwrap_or_default();
-            tiled_window_in_layer_order(&order, &self.engine.model().tree)
+            tiled_window_in_layer_order(&order, self.engine.model().tree())
         }) else {
             return;
         };
@@ -131,8 +131,8 @@ where
     fn update_pointer_drag(&mut self, point: spool_domain::Point) {
         if self.split_handle_drag.is_active() {
             if let Some(change) = self.split_handle_drag.drag(point) {
-                let min_size = self.engine.model().tree.config.min_container_size;
-                self.engine.model_mut().tree.adjust_ratio(
+                let min_size = self.engine.model().tree().config.min_container_size;
+                self.engine.adjust_ratio(
                     change.split_id,
                     change.left_child_index,
                     change.delta,
@@ -193,12 +193,9 @@ where
         let swapped = gesture.is_armed()
             && drop_hit
             && target.is_some_and(|hit| {
-                gesture.source_window().is_some_and(|source| {
-                    self.engine
-                        .model_mut()
-                        .tree
-                        .swap_windows(source, hit.window_id)
-                })
+                gesture
+                    .source_window()
+                    .is_some_and(|source| self.engine.swap_windows(source, hit.window_id))
             });
         let missed_real_drag =
             gesture.is_armed() && gesture.source() == DragSource::Real && !swapped;
@@ -226,8 +223,8 @@ where
         let display = self.target_display()?;
         let spec = InteractionPresentationSpec::default();
         drag_target_at(
-            &self.engine.model().tree,
-            &self.engine.model().layout_memory,
+            self.engine.model().tree(),
+            self.engine.model().layout_memory(),
             point,
             source,
             display.frame,
@@ -317,7 +314,7 @@ where
         let Some(display) = self.target_display() else {
             return Vec::new();
         };
-        split_handle_placements(&self.engine.model().tree, display.visible_frame)
+        split_handle_placements(self.engine.model().tree(), display.visible_frame)
     }
 
     pub(super) fn expire_pending_drag_release(&mut self) {

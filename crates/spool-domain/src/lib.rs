@@ -13,6 +13,7 @@ mod focus;
 mod geometry;
 mod ids;
 mod keybinding;
+mod known_spaces;
 mod layout;
 mod navigation;
 mod observation;
@@ -53,6 +54,10 @@ pub use ids::{
 pub use keybinding::{
     HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
     KeyChordError, KeyModifiers,
+};
+pub use known_spaces::{
+    ActiveSpaceOutcome, KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces,
+    SpaceCreationOutcome,
 };
 pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,

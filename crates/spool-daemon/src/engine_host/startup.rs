@@ -34,7 +34,7 @@ where
         .orphan_rescue(|window_id| {
             self.engine
                 .model()
-                .layout_memory
+                .layout_memory()
                 .parks_real_window(window_id)
         })
     }
@@ -44,7 +44,7 @@ where
             return 0;
         }
         let managed = self.engine.model().all_managed_window_ids();
-        let parked = self.engine.model().layout_memory.parked_window_ids();
+        let parked = self.engine.model().layout_memory().parked_window_ids();
         RestoreService::new(
             &self.desktop,
             &self.desktop,
