@@ -29,7 +29,7 @@ struct TestWorld {
     spaces: HashMap<WindowId, Vec<SpaceId>>,
     space: SpaceId,
     reads: usize,
-    live_reads: usize,
+    live_read_ids: Vec<WindowId>,
     limits_reads: usize,
     writes: usize,
     interactive_writes: usize,
@@ -92,7 +92,7 @@ impl WindowReading for TestDesktop {
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let mut world = self.0.borrow_mut();
-        world.live_reads += 1;
+        world.live_read_ids.push(window_id);
         if world.fail_live_window_for == Some(window_id) {
             return Err(ReadError::Unavailable(
                 "synthetic live-window refusal".into(),
@@ -544,7 +544,7 @@ fn host_with_state_components(
         ]),
         space: SpaceId(7),
         reads: 0,
-        live_reads: 0,
+        live_read_ids: Vec::new(),
         limits_reads: 0,
         writes: 0,
         interactive_writes: 0,
@@ -1156,7 +1156,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         spaces: HashMap::from([(first, vec![SpaceId(7)]), (second, vec![SpaceId(8)])]),
         space: SpaceId(7),
         reads: 0,
-        live_reads: 0,
+        live_read_ids: Vec::new(),
         limits_reads: 0,
         writes: 0,
         interactive_writes: 0,
@@ -1663,7 +1663,7 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
 
     let regular_writes_before = world.borrow().writes;
     let interactive_writes_before = world.borrow().interactive_writes;
-    let live_reads_before = world.borrow().live_reads;
+    let live_read_ids_before = world.borrow().live_read_ids.len();
     let limits_reads_before = world.borrow().limits_reads;
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(9001), WindowId(202), WindowId(1)];
@@ -1691,19 +1691,32 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
         host.engine.model().tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
-    assert!(
-        world.borrow().interactive_writes > interactive_writes_before,
-        "the successful drop must use the interactive layout writer"
-    );
     assert_eq!(
         world.borrow().writes,
         regular_writes_before,
         "the successful drop must not run a settled readback layout pass"
     );
     assert_eq!(
-        world.borrow().live_reads,
-        live_reads_before,
-        "the successful drop must not read live AX window facts"
+        world.borrow().interactive_writes - interactive_writes_before,
+        2,
+        "the successful drop must land the swapped tree exactly once, placing each of its two leaves"
+    );
+    // The landing derives every frame from the swapped tree, the screen bounds and
+    // Layout Memory, so it reads no window back. The one live read a drop causes is
+    // `present_focus_backdrop`'s fullscreen probe of the Focus Owner's window
+    // (engine_host.rs `present_focus_backdrop`): that decides whether the bubble is
+    // suppressed over a fullscreen window, which is presentation, not swap readback.
+    // A per-window readback would show up as a read of the other swapped leaf too.
+    let focused = host
+        .engine
+        .model()
+        .focused_window_id()
+        .expect("the swapped tree keeps a Focus Owner");
+    let live_read_ids = world.borrow().live_read_ids.clone();
+    assert_eq!(
+        &live_read_ids[live_read_ids_before..],
+        &[focused],
+        "the successful drop must not read the swapped windows back; only the focus backdrop probe may read live AX facts"
     );
     assert_eq!(
         world.borrow().limits_reads,
