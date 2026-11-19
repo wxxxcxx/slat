@@ -139,6 +139,29 @@ impl KnownSpaceState {
             });
     }
 
+    /// Layout configuration is engine-level, so the Tree of every Known Space
+    /// reads the same configuration. `KnownSpaces` sets it, and no caller edits
+    /// `tree.config` from outside.
+    fn set_config(&mut self, config: LayoutConfig) {
+        self.tree.config = config;
+    }
+
+    /// Drops a window from all five per-Space facts: Tree, Floating Layer,
+    /// Focus Owner, `user_floating` and Layout Memory. Focus is legalized here
+    /// so no caller has to know which owner a removed window invalidates.
+    fn forget_window(&mut self, window_id: WindowId) {
+        let was_focused_float = self.focus_owner == FocusOwner::Floating(window_id);
+        self.tree.remove(window_id);
+        self.floating_layer.remove(window_id);
+        self.user_floating.remove(&window_id);
+        self.layout_memory.forget(window_id);
+        if was_focused_float {
+            self.recover_floating_focus();
+        } else if !self.focus_owner.is_floating() {
+            self.synchronize_focus_from_tree();
+        }
+    }
+
     fn window_ids(&self) -> Vec<WindowId> {
         let mut ids = self.tree.all_window_ids();
         ids.extend(self.floating_layer.order().iter().copied());
@@ -185,8 +208,9 @@ impl<'a> KnownSpaceView<'a> {
         &self.state.floating_layer
     }
 
-    /// The Focus Owner this Space stores. A floating entry that is not in the
-    /// Floating Layer yet is kept: it names the window the user asked to focus.
+    /// The **raw** Focus Owner this Space stores. A floating entry that is not
+    /// in the Floating Layer yet is kept: it names the window the user asked to
+    /// focus. [`KnownSpaces::focus_owner_for_space`] is the legalized read.
     pub fn focus_owner(&self) -> FocusOwner {
         self.state.focus_owner
     }
@@ -245,11 +269,12 @@ impl KnownSpaces {
         &self.config
     }
 
-    /// Layout configuration is engine-level, not per-Space state: every Space
-    /// created afterwards inherits it.
+    /// Layout configuration is engine-level, not per-Space state: every Known
+    /// Space created afterwards inherits it, and every existing Known Space
+    /// adopts it, so no Space keeps a stale configuration.
     pub fn set_config(&mut self, config: LayoutConfig) {
-        if let Some(state) = self.current_state_mut() {
-            state.tree.config = config.clone();
+        for state in self.spaces.values_mut() {
+            state.set_config(config.clone());
         }
         self.config = config;
     }
@@ -326,6 +351,10 @@ impl KnownSpaces {
             .any(|state| state.layout_memory.parks_real_window(window_id))
     }
 
+    /// The **legalized** Focus Owner of a Known Space: the stored owner while
+    /// it still exists, then the Tree's focused node, then the Floating Layer's
+    /// MRU entry. Unlike [`KnownSpaces::focus_owner`] it never reports a stale
+    /// owner, and it answers for any Known Space, not only the current one.
     pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
         self.spaces
             .get(&space)
@@ -413,7 +442,7 @@ impl KnownSpaces {
             })
     }
 
-    /// The current Space's stored Focus Owner, exactly as the command path
+    /// The current Space's **raw** Focus Owner, exactly as the command path
     /// reports it back. Unlike [`KnownSpaces::focus_owner_for_space`] it does not
     /// legalize; commands keep reporting what they just set.
     pub fn focus_owner(&self) -> FocusOwner {
@@ -558,12 +587,7 @@ impl KnownSpaces {
                     state.focus_owner = FocusOwner::Floating(window_id);
                 }
             }
-            WindowClass::Ignored => {
-                state.user_floating.remove(&window_id);
-                state.tree.remove(window_id);
-                state.floating_layer.remove(window_id);
-                state.layout_memory.forget(window_id);
-            }
+            WindowClass::Ignored => state.forget_window(window_id),
         }
 
         if state
@@ -722,29 +746,24 @@ impl KnownSpaces {
         let Some(state) = self.current_state_mut() else {
             return ActiveSpaceOutcome::NoActiveSpace;
         };
-        let was_focused_float = state.focus_owner == FocusOwner::Floating(window_id);
-        state.tree.remove(window_id);
-        state.floating_layer.remove(window_id);
-        state.user_floating.remove(&window_id);
-        state.layout_memory.forget(window_id);
-        if was_focused_float {
-            state.recover_floating_focus();
-        } else if !state.focus_owner.is_floating() {
-            state.synchronize_focus_from_tree();
-        }
+        state.forget_window(window_id);
         ActiveSpaceOutcome::Applied
     }
 
     /// Drops a window from every Known Space except `keep`, so a window that
     /// reappears in one Space cannot linger in the others. All five facts leave
-    /// the Spaces that lose the window; user-floating intent follows it into the
-    /// Space that keeps it.
-    pub fn forget_window_in_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
+    /// the Spaces that lose the window, in the Tree and in the Floating Layer
+    /// alike; user-floating intent follows it into the Space that keeps it.
+    ///
+    /// Reports whether any other Known Space still held the window.
+    pub fn forget_window_in_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) -> bool {
         let mut was_user_floating = false;
+        let mut evicted = false;
         for (space, state) in &mut self.spaces {
             if *space == keep {
                 continue;
             }
+            evicted |= state.contains_window(window_id);
             state.tree.remove(window_id);
             state.floating_layer.remove(window_id);
             state.layout_memory.forget(window_id);
@@ -754,6 +773,7 @@ impl KnownSpaces {
         if was_user_floating && let Some(state) = self.spaces.get_mut(&keep) {
             state.user_floating.insert(window_id);
         }
+        evicted
     }
 
     /// Drops a window from one Known Space. The Tree, Floating Layer, Focus
@@ -763,16 +783,7 @@ impl KnownSpaces {
         let Some(state) = self.spaces.get_mut(&space) else {
             return false;
         };
-        let was_focused_float = state.focus_owner == FocusOwner::Floating(window_id);
-        state.tree.remove(window_id);
-        state.floating_layer.remove(window_id);
-        state.user_floating.remove(&window_id);
-        state.layout_memory.forget(window_id);
-        if was_focused_float {
-            state.recover_floating_focus();
-        } else if !state.focus_owner.is_floating() {
-            state.synchronize_focus_from_tree();
-        }
+        state.forget_window(window_id);
         true
     }
 
@@ -1432,6 +1443,33 @@ mod tests {
         assert_eq!(spaces.current_space(), Some(SpaceId(1)));
         assert_eq!(spaces.known_spaces(), vec![SpaceId(1)]);
         assert!(spaces.view(SpaceId(2)).is_none());
+    }
+
+    #[test]
+    fn a_layout_config_change_reaches_every_known_space() {
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.ensure_space(SpaceId(2));
+
+        let wider_gap = LayoutConfig {
+            gap: 42.0,
+            ..LayoutConfig::default()
+        };
+        spaces.set_config(wider_gap.clone());
+
+        assert_eq!(spaces.config(), &wider_gap);
+        for space in [SpaceId(1), SpaceId(2)] {
+            assert_eq!(
+                spaces
+                    .view(space)
+                    .expect("both Spaces stay known")
+                    .tree()
+                    .config,
+                wider_gap,
+                "layout configuration is engine-level: every Known Space reads it"
+            );
+        }
     }
 
     #[test]

@@ -1464,18 +1464,11 @@ where
         let mut changed = false;
 
         for live in &current_windows {
-            let window_id = live.id();
-            for space in self.engine.initialized_spaces() {
-                if space != current_space
-                    && self
-                        .engine
-                        .tree_for_space(space)
-                        .is_some_and(|tree| tree.find_leaf(window_id).is_some())
-                {
-                    self.engine.remove_from_space(space, window_id);
-                    changed = true;
-                }
-            }
+            // A window that is now current cannot linger in another Known
+            // Space, in that Space's Tree or in its Floating Layer.
+            changed |= self
+                .engine
+                .forget_from_other_spaces(live.id(), current_space);
             self.engine
                 .reconcile_live_window(live, display.visible_frame);
         }

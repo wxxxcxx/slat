@@ -239,15 +239,19 @@ impl EngineState {
         self.spaces.current_view()
     }
 
-    /// The Focus Owner the current Known Space stores, or [`FocusOwner::None`]
-    /// while no Known Space is active.
+    /// The **raw** Focus Owner the current Known Space stores, or
+    /// [`FocusOwner::None`] while no Known Space is active.
     ///
-    /// This is the stored owner, not a legalized one: a command that focused a
-    /// Floating entry reports that entry back even before it enters the layer.
+    /// Raw means exactly what the command path just set: a command that focused
+    /// a Floating entry reports that entry back even before it enters the layer.
+    /// [`EngineState::focus_owner_for_space`] is the legalized read.
     pub fn focus_owner(&self) -> FocusOwner {
         self.spaces.focus_owner()
     }
 
+    /// The **legalized** Focus Owner of a Known Space: the stored owner while it
+    /// still exists, then the Tree's focused node, then the Floating Layer's MRU
+    /// entry. Unlike [`EngineState::focus_owner`] it never reports a stale owner.
     pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
         self.spaces.focus_owner_for_space(space)
     }
@@ -305,8 +309,11 @@ impl EngineState {
         self.spaces.ensure_space(space);
     }
 
-    pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
-        self.spaces.forget_window_in_other_spaces(window_id, keep);
+    /// Drops a window from every Known Space except `keep`; see
+    /// [`KnownSpaces::forget_window_in_other_spaces`]. Reports whether another
+    /// Known Space still held the window.
+    pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) -> bool {
+        self.spaces.forget_window_in_other_spaces(window_id, keep)
     }
 
     pub fn initialized_spaces(&self) -> Vec<SpaceId> {
@@ -360,6 +367,12 @@ impl EngineState {
         )
     }
 
+    /// World-import seam: replaces the current Known Space's Tree outright.
+    ///
+    /// No runtime path may call this. Only `#[cfg(test)]` fixtures and the
+    /// `spool_system_probe` binaries import a whole Tree; production changes a
+    /// Tree through insert, remove, retile and swap behaviour operations.
+    /// `scripts/check-workspace` fails on any other caller.
     pub fn set_tree_root(&mut self, root: Option<ContainerNode>) {
         self.spaces.set_tree_root(root);
     }
@@ -384,16 +397,19 @@ impl EngineState {
         self.spaces.swap_windows(first, second)
     }
 
-    /// Drops the recorded layout facts of every Known Space.
+    /// World-import seam: drops the recorded layout facts of every Known Space.
     ///
-    /// This is the engine-level operation [`EngineCommand::Toggle`] runs when
-    /// tiling is disabled; per-Space cleanup goes through
-    /// [`KnownSpaces::clear_current_layout_memory`] instead.
+    /// No runtime path may call this. Only `#[cfg(test)]` fixtures clear every
+    /// Space at once; production drops one Space's facts through
+    /// [`KnownSpaces::clear_current_layout_memory`] and the global tiling switch
+    /// through the engine command path. `scripts/check-workspace` fails on any
+    /// other caller.
     pub fn clear_layout_memory(&mut self) {
         self.spaces.clear_all_layout_memory();
     }
 
-    /// Layout configuration is engine-level: later Known Spaces inherit it.
+    /// Layout configuration is engine-level: every Known Space observes the new
+    /// configuration, and later Known Spaces inherit it.
     pub fn update_layout_config(&mut self, update: impl FnOnce(&mut LayoutConfig)) {
         let mut config = self.spaces.config().clone();
         update(&mut config);

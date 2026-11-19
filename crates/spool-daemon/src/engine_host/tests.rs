@@ -1178,6 +1178,49 @@ fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
 }
 
 #[test]
+fn reconcile_evicts_a_window_that_floats_in_a_background_known_space() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    // The window belongs to both Spaces, so the background Space keeps it in
+    // its own membership. What reconcile must drop is the stale Floating Layer
+    // entry: the window is showing in the current Space, not there.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(7), SpaceId(8)]);
+    host.start();
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
+        vec![WindowId(1)]
+    );
+
+    host.engine.ensure_space(SpaceId(8));
+    assert!(
+        host.engine
+            .insert_floating_into_initialized_space(SpaceId(8), WindowId(1))
+    );
+    assert!(
+        host.engine
+            .floating_layer_for_space(SpaceId(8))
+            .is_some_and(|layer| layer.contains(WindowId(1)))
+    );
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        host.engine
+            .floating_layer_for_space(SpaceId(8))
+            .is_some_and(|layer| !layer.contains(WindowId(1))),
+        "a window reconciled into the current Known Space must not stay floating in a background one"
+    );
+    assert!(
+        host.engine
+            .contains_window_in_space(SpaceId(7), WindowId(1)),
+        "the current Known Space keeps the window"
+    );
+}
+
+#[test]
 fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
     let (mut host, world, _) = host_with_state();
     host.start();

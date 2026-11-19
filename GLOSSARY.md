@@ -184,7 +184,7 @@ _避免_：拖动重排（这不是 Retile，见 **Retile**）、拖拽移动、
 macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告的 `id64`）标识。每个 Space 拥有独立的容器树。**不要**用序号，序号会随增删变化。
 
 **SpaceTrees（分 Space 树表）**：
-`SpaceID → ContainerTree` 的映射，外加"哪个 Space 当前活动"。保证活动 Space 的树一定存在。
+`KnownSpaces` 持有的单一 canonical 表示：当前 Space（`current_space: Option<SpaceId>`）加一张 `SpaceID → KnownSpaceState` 映射，每个 `KnownSpaceState` 保存该 Space 的完整引擎状态（Container Tree、Floating Layer、Focus Owner、`user_floating` 与 Layout Memory）。活动 Space 只是从这张映射中选中的一项，不再有第二套活动 Space 的 tree/layer/focus 镜像，也不保证"活动 Space 的树一定存在"：当前 Space 可以是空 Known Space，也可以暂时没有。见 ADR-0016。
 
 **Known Space（已知 Space）**：
 Spool 已经为它建立完整引擎状态的 Space。一个 Known Space 拥有自己的 Container Tree、Floating Layer、Focus Owner、`user_floating` 集合与 Layout Memory；当前 Space 只是 Known Spaces 中当前选中的一项。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。

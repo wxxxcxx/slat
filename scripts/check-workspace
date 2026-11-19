@@ -481,6 +481,95 @@ def check_swift_package() -> None:
             fail(f"App daemon control must use Local IPC, not SIGTERM, in {source}")
 
 
+CFG_TEST_ATTRIBUTE = re.compile(r"^\s*#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*$")
+MODULE_ITEM = re.compile(r"^\s*(?:pub\s+)?mod\s+([A-Za-z0-9_]+)\s*([;{])")
+SYSTEM_PROBE_BINARIES = Path("crates/spool-platform/src/bin")
+# Whole-Tree replacement and whole-engine Layout Memory clearing are the
+# world-import seam: they exist so a test fixture or a system probe can build a
+# representative Known Space world in one call. Production changes a Tree or a
+# Space's layout facts through behaviour operations. Each entry names the one
+# delegation that is allowed in production; `None` means the seam has no
+# production caller at all.
+WORLD_IMPORT_SEAMS = {
+    "set_tree_root": "self.spaces.set_tree_root(",
+    "clear_layout_memory": None,
+}
+
+
+def rust_sources() -> list[Path]:
+    return sorted(Path("crates").rglob("*.rs"))
+
+
+def module_file_candidates(source: Path, name: str) -> list[Path]:
+    """Where `mod <name>;` written in `source` resolves to."""
+    candidates = [source.parent / f"{name}.rs"]
+    if source.stem not in {"mod", "lib", "main"}:
+        candidates.append(source.parent / source.stem / f"{name}.rs")
+    return candidates
+
+
+def cfg_test_module_files(sources: list[Path]) -> set[Path]:
+    """Files declared as `#[cfg(test)] mod <name>;` by their parent module."""
+    files: set[Path] = set()
+    for source in sources:
+        lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+        for index, line in enumerate(lines):
+            if not CFG_TEST_ATTRIBUTE.match(line) or index + 1 >= len(lines):
+                continue
+            declaration = MODULE_ITEM.match(lines[index + 1])
+            if not declaration or declaration.group(2) != ";":
+                continue
+            for candidate in module_file_candidates(source, declaration.group(1)):
+                if candidate.is_file():
+                    files.add(candidate)
+    return files
+
+
+def cfg_test_lines(source: Path) -> set[int]:
+    """1-based lines of inline `#[cfg(test)] mod <name> { ... }` items.
+
+    A `#[cfg(test)]` module is the last item of the files that have one, so
+    everything from the attribute to the end of the file is test-only.
+    """
+    lines: set[int] = set()
+    text_lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+    for index, line in enumerate(text_lines):
+        if not CFG_TEST_ATTRIBUTE.match(line) or index + 1 >= len(text_lines):
+            continue
+        declaration = MODULE_ITEM.match(text_lines[index + 1])
+        if not declaration or declaration.group(2) != "{":
+            continue
+        lines.update(range(index + 1, len(text_lines) + 1))
+    return lines
+
+
+def check_world_import_seams() -> None:
+    sources = rust_sources()
+    test_files = cfg_test_module_files(sources)
+    for source in sources:
+        if source.is_relative_to(SYSTEM_PROBE_BINARIES) or source in test_files:
+            continue
+        text = source.read_text(encoding="utf-8", errors="replace")
+        if not any(f".{seam}(" in text for seam in WORLD_IMPORT_SEAMS):
+            continue
+        test_lines = cfg_test_lines(source)
+        for number, line in enumerate(text.splitlines(), 1):
+            stripped = strip_comments(line).strip()
+            for seam, delegation in WORLD_IMPORT_SEAMS.items():
+                if f".{seam}(" not in stripped:
+                    continue
+                if delegation is not None and delegation in stripped:
+                    continue
+                if number in test_lines:
+                    continue
+                fail(
+                    f"world-import seam .{seam}() is called from production code: "
+                    f"{source}:{number}. Only #[cfg(test)] fixtures and the "
+                    f"spool_system_probe binaries may import a whole Known Space "
+                    f"world; production changes state through behavior operations."
+                )
+
+
 def main() -> None:
     root_text = Path("Cargo.toml").read_text(encoding="utf-8")
     if re.search(r"^\[package\]", root_text, re.MULTILINE):
@@ -488,6 +577,7 @@ def main() -> None:
     check_rust_graph()
     check_facades()
     check_window_space_worker_boundary()
+    check_world_import_seams()
     check_swift_package()
     print("workspace checks passed")
 
