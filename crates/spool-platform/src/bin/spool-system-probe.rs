@@ -108,6 +108,7 @@ enum ProbeCase {
     Capture,
     Input,
     InputLatency,
+    EngineLoop,
     Focus,
     Reconcile,
     Restore,
@@ -119,7 +120,7 @@ enum ProbeCase {
 }
 
 impl ProbeCase {
-    const ALL: [Self; 16] = [
+    const ALL: [Self; 17] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -128,6 +129,7 @@ impl ProbeCase {
         Self::Capture,
         Self::Input,
         Self::InputLatency,
+        Self::EngineLoop,
         Self::Focus,
         Self::Reconcile,
         Self::Restore,
@@ -148,6 +150,7 @@ impl ProbeCase {
             Self::Capture => "RM-CAPTURE-001",
             Self::Input => "RM-INPUT-001",
             Self::InputLatency => "RM-PERF-002",
+            Self::EngineLoop => "RM-PERF-003",
             Self::Focus => "RM-FOCUS-001",
             Self::Reconcile => "RM-RECON-001",
             Self::Restore => "RM-RESTORE-001",
@@ -206,6 +209,8 @@ fn print_probe_case_list() {
 
 #[path = "spool_system_probe/display_migration.rs"]
 mod display_migration;
+#[path = "spool_system_probe/engine_loop.rs"]
+mod engine_loop;
 #[path = "spool_system_probe/focus_display.rs"]
 mod focus_display_probes;
 #[path = "spool_system_probe/focus_floating.rs"]
@@ -220,6 +225,7 @@ mod restore_probes;
 mod split_space_move_probes;
 
 use display_migration::probe_container_display_move;
+use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
     assert_eq_rect, assert_readback, container_geometry_for, probe_floating, probe_focus,
@@ -517,7 +523,8 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             "Accessibility is denied to the system probe process".into(),
         ));
     }
-    let requires_screen_capture = case.is_none_or(|case| case == ProbeCase::Capture);
+    let requires_screen_capture =
+        case.is_none_or(|case| matches!(case, ProbeCase::Capture | ProbeCase::EngineLoop));
     if requires_screen_capture && !permissions.screen_capture_granted {
         return Err(ProbeFailure::Permission(
             "Screen Recording is denied to the system probe process".into(),
@@ -844,6 +851,15 @@ fn run_selected_case(
         }
         ProbeCase::InputLatency => {
             probe_interactive_latency(
+                fixture.desktop,
+                fixture.window_ids,
+                fixture.pointer_events,
+                fixture.root,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::EngineLoop => {
+            probe_engine_loop_diagnostics(
                 fixture.desktop,
                 fixture.window_ids,
                 fixture.pointer_events,

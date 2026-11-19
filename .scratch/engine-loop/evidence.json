@@ -1,0 +1,147 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PENDING_CLEAN_RUNTIME",
+  "runtime_commit": null,
+  "development_base_commit": "360cda8512cb8a979c0fddf0f801a778861f47fd",
+  "profiles": {
+    "macos-27": "DEVELOPMENT_OBSERVED",
+    "accessibility": "DEVELOPMENT_OBSERVED",
+    "input-monitoring": "DEVELOPMENT_OBSERVED",
+    "performance-tools": "DEVELOPMENT_OBSERVED",
+    "screen-recording": "DEVELOPMENT_OBSERVED"
+  },
+  "commands": [
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-003 --json",
+      "status": "DEVELOPMENT_PASS",
+      "run_id": "20261119T174537-48688"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
+      "status": "DEVELOPMENT_PASS",
+      "run_id": "20261119T173431-43576"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
+      "status": "DEVELOPMENT_PASS",
+      "run_id": "20261119T173505-43763"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --suite core --json",
+      "status": "DEVELOPMENT_BLOCKED_DUAL_DISPLAY",
+      "run_id": "20261119T173709-44167"
+    },
+    {
+      "command": "./scripts/test-system",
+      "status": "DEVELOPMENT_PASS"
+    },
+    {
+      "command": "./scripts/cleanup-system-probes --check",
+      "status": "DEVELOPMENT_PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261119T174537-48688",
+      "case": "RM-PERF-003",
+      "status": "DEVELOPMENT_PASS",
+      "dirty": true,
+      "manifest": ".build/real-machine-regression/20261119T174537-48688/manifest.json",
+      "evidence": ".build/real-machine-regression/20261119T174537-48688/evidence/engine-loop-diagnostics.json"
+    },
+    {
+      "run_id": "20261119T173431-43576",
+      "case": "RM-INPUT-001",
+      "status": "DEVELOPMENT_PASS",
+      "dirty": true,
+      "manifest": ".build/real-machine-regression/20261119T173431-43576/manifest.json"
+    },
+    {
+      "run_id": "20261119T173505-43763",
+      "case": "RM-PERF-002",
+      "status": "DEVELOPMENT_PASS",
+      "dirty": true,
+      "manifest": ".build/real-machine-regression/20261119T173505-43763/manifest.json"
+    }
+  ],
+  "engine_loop_metrics": {
+    "target_hz": 60,
+    "idle": {
+      "interval_actual_hz": 59.555400647727765,
+      "completed_loops_delta": 122,
+      "overrun_loops_delta": 1,
+      "last_frame_milliseconds": 0.031625,
+      "max_frame_milliseconds": 1550.333959,
+      "layout_reconciles": 0
+    },
+    "real_drag": {
+      "interval_actual_hz": 59.19095999017007,
+      "completed_loops_delta": 84,
+      "overrun_loops_delta": 0,
+      "last_frame_milliseconds": 5.775834,
+      "max_frame_milliseconds": 1550.333959,
+      "layout_reconciles": 2
+    },
+    "ime_auxiliary": {
+      "interval_actual_hz": 59.381050167848755,
+      "completed_loops_delta": 108,
+      "overrun_loops_delta": 0,
+      "last_frame_milliseconds": 0.017249999999999998,
+      "max_frame_milliseconds": 1550.333959,
+      "layout_reconciles": 0,
+      "observation_boundary": "Synthetic nonstandard auxiliary window; real third-party Chinese IME candidates remain human-observable evidence."
+    },
+    "overrun_injection": {
+      "interval_actual_hz": 16.044256200580165,
+      "completed_loops_delta": 54,
+      "overrun_loops_delta": 54,
+      "last_frame_milliseconds": 41.05,
+      "max_frame_milliseconds": 1580.580875,
+      "layout_reconciles": 0,
+      "injection_milliseconds": 40,
+      "reported_actual_hz": 14.101024440630608
+    }
+  },
+  "cpu": {
+    "idle": {
+      "spool_daemon_percent": 1.471388002472714,
+      "window_server_percent": 40.70840140111698
+    },
+    "real_drag": {
+      "spool_daemon_percent": 5.650696042284698,
+      "window_server_percent": 43.79289432737752
+    },
+    "ime_auxiliary": {
+      "spool_daemon_percent": 1.6601869422737563,
+      "window_server_percent": 44.825047441262534
+    },
+    "overrun_injection": {
+      "spool_daemon_percent": 2.3840511450873607,
+      "window_server_percent": 42.614914218228414
+    },
+    "window_server_after_daemon_stop_percent": 48.71665075750586
+  },
+  "profiles_artifacts": {
+    "idle": "engine-loop-idle.sample.txt",
+    "real_drag": "engine-loop-real-drag.sample.txt",
+    "ime_auxiliary": "engine-loop-ime-auxiliary.sample.txt",
+    "overrun_injection": "engine-loop-overrun-injection.sample.txt",
+    "screenshot": "engine-loop-helper.png"
+  },
+  "core_run": {
+    "run_id": "20261119T173709-44167",
+    "status": "BLOCKED",
+    "passed": 15,
+    "blocked": {
+      "RM-FOCUS-002": "focusDisplay requires a second display",
+      "RM-DISPLAY-001": "multi-display restore requires a second display",
+      "RM-DISPLAY-003": "container display move requires a directionally adjacent second display with a user Space"
+    }
+  },
+  "pending_clean_runtime": [
+    "Commit the runtime/test/runbook changes, then rerun RM-PERF-003 and the required cases from the clean worktree.",
+    "Replace development_base_commit/runtime_commit and DEVELOPMENT_PASS statuses with manifest-backed clean PASS evidence.",
+    "Run the core suite on a multi-display profile or retain explicit BLOCKED status for RM-FOCUS-002, RM-DISPLAY-001, and RM-DISPLAY-003.",
+    "Observe a real third-party Chinese IME candidate window if that human-required claim is needed; the automated case only proves a nonstandard auxiliary-window boundary."
+  ]
+}

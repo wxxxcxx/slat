@@ -226,6 +226,17 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：启动临时 daemon，等待 `750ms` 并要求连续三次 `status` RPC 在 `75ms` 内返回；连续拖动同一 split handle 两次。
 - Pass：pre-measurement RPC latency 均不超过 `75ms`；第二次 same-handle drag 在 `500ms` 内产生树变化；测量窗口内没有 settled reconcile 造成的可见重排或失联。
 
+### RM-PERF-003 — Engine Loop cadence and overrun diagnostics
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、input-monitoring、performance-tools、screen-recording
+- Capability：Engine Loop cadence and overrun diagnostics
+- Granularity：Idle, real drag, IME-auxiliary filtering, and deterministic overrun injection share one temporary daemon metrics contract; each phase observes the same Engine Loop cadence capability under controlled load and cannot independently prove target-versus-actual scheduling semantics.
+
+- Method：启动 `loopHz=60` 的临时 daemon，读取 `status.engineLoop`；在空闲状态验证没有 Dirty Mark 时不执行 layout reconcile；再用真实标题栏拖动和一个小型非标准辅助窗口模拟输入法候选窗生命周期，分别记录 cadence、frame time 与 CPU。最后用仅 debug build 可读的 `SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS=40` 显式注入每 Loop 阻塞，验证 `actualHz` 下降、`overrunLoops` 增长且完成数不超过无补帧上限。保存 `sample` profile、daemon/WindowServer CPU、停止 daemon 后的 WindowServer 基线、截图、daemon log 和原始 status 响应。
+- Pass：`targetHz=60`，`actualHz`、`completedLoops`、`overrunLoops`、`lastFrameMilliseconds`、`maxFrameMilliseconds` 均存在且数值有效；空闲 cadence 接近目标且 layout reconcile 增量为 0；真实拖动与非标准 IME 辅助窗口期间 Engine Loop 持续运行；40ms 注入产生可重复 overrun、低于 45Hz 的实际 cadence 和至少 40ms 的最大 Loop 耗时，且没有 catch-up backlog；所有 profile、CPU 基线、截图与原始输出进入 run evidence。
+- Evidence boundary：自动 case 只证明 IME 相关窗口过滤的可执行边界；真实第三方中文输入法与候选窗的人眼/输入源行为仍需人工 observation，不能由 synthetic auxiliary fixture 冒充。
+
 ### RM-INPUT-001 — Global hotkeys, drag swap, split handles, and overlays
 
 - Class：desktop-disruptive

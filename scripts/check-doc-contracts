@@ -17,6 +17,8 @@ RM_RUNNER = ROOT / "scripts/real-machine-regression"
 RM_DOC = ROOT / "docs/agents/real-machine-regression.md"
 RM_BUILD = ROOT / ".build/real-machine-regression"
 REQUIRED_CORE_PROBES = {
+    "RM-PERF-002",
+    "RM-PERF-003",
     "RM-SPACE-001",
     "RM-SPACE-002",
     "RM-DISPLAY-001",

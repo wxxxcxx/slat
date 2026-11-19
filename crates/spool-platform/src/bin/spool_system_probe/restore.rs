@@ -125,7 +125,24 @@ pub(super) fn spawn_probe_daemon_with_windows(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
-    spawn_probe_daemon(daemon, window_ids, root, socket, false)
+    spawn_probe_daemon(daemon, window_ids, root, socket, false, None)
+}
+
+pub(super) fn spawn_probe_daemon_with_engine_loop_stall(
+    daemon: &Path,
+    window_ids: &[WindowId],
+    root: &Path,
+    socket: &Path,
+    stall_milliseconds: u64,
+) -> Result<Child, ProbeFailure> {
+    spawn_probe_daemon(
+        daemon,
+        window_ids,
+        root,
+        socket,
+        false,
+        Some(stall_milliseconds),
+    )
 }
 
 pub(super) fn spawn_focus_display_probe_daemon(
@@ -134,7 +151,7 @@ pub(super) fn spawn_focus_display_probe_daemon(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
-    spawn_probe_daemon(daemon, window_ids, root, socket, true)
+    spawn_probe_daemon(daemon, window_ids, root, socket, true, None)
 }
 
 fn spawn_probe_daemon(
@@ -143,6 +160,7 @@ fn spawn_probe_daemon(
     root: &Path,
     socket: &Path,
     focus_display_probe: bool,
+    engine_loop_stall_milliseconds: Option<u64>,
 ) -> Result<Child, ProbeFailure> {
     let output = std::fs::File::create(root.join("daemon.out"))
         .map_err(|error| format!("create daemon output: {error}"))?;
@@ -165,6 +183,12 @@ fn spawn_probe_daemon(
         );
     if focus_display_probe {
         command.env("SPOOL_FOCUS_DISPLAY_PROBE", "1");
+    }
+    if let Some(milliseconds) = engine_loop_stall_milliseconds {
+        command.env(
+            "SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS",
+            milliseconds.to_string(),
+        );
     }
     command
         .stdin(std::process::Stdio::null())

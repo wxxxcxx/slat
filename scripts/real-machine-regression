@@ -145,6 +145,20 @@ CASES: Tuple[RegressionCase, ...] = (
         exclusive_global_hotkeys=True,
     ),
     RegressionCase(
+        "RM-PERF-003",
+        "Engine Loop cadence and overrun diagnostics",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "input-monitoring", "performance-tools", "screen-recording"),
+        "Verify Engine Loop target/actual cadence, completed and overrun loops, frame-time metrics, idle reconcile avoidance, real-drag and IME-auxiliary behavior, CPU cost, WindowServer baseline, and an explicit debug-only overrun injection.",
+        ("Start a temporary daemon with loopHz=60 and read status.", "Measure idle cadence with no Dirty Mark, then measure a real titlebar drag and an IME-shaped nonstandard auxiliary window lifecycle.", "Run the debug-only system-probe stall injection and verify actual Hz drops, overrun loops rise, and no catch-up backlog appears.", "Preserve sample profiles, CPU readings, the stopped-daemon WindowServer baseline, screenshot, daemon logs, and raw status responses."),
+        ("targetHz is 60 and all six Engine Loop fields are finite and present.", "Idle cadence is near target and performs no layout reconcile; drag and IME-auxiliary phases record cadence and frame metrics without crossing the standard-window filter.", "The injected 40ms per-loop stall produces visible overruns and lower actual Hz without catch-up bursts; release builds ignore the injection.", "Daemon and WindowServer CPU plus the stopped-daemon WindowServer baseline and at least one sample profile are preserved in evidence."),
+        ("Quit the temporary daemons through Local IPC.", "Remove the IME-shaped window fixture.", "Run probe cleanup and verify no helper, socket, daemon, or profile subprocess remains." ),
+        180,
+        granularity_rationale="Idle, real drag, IME-auxiliary filtering, and deterministic overrun injection share one temporary daemon metrics contract; each phase observes the same Engine Loop cadence capability under controlled load and cannot independently prove target-versus-actual scheduling semantics.",
+    ),
+    RegressionCase(
         "RM-INPUT-001",
         "Global hotkeys, drag swap, split handles, and overlays",
         "core",
@@ -630,6 +644,14 @@ def run_probe_case(
         ),
         None,
     )
+    metrics_event = next(
+        (
+            event
+            for event in reversed(events)
+            if event.get("event") == "case_metrics" and event.get("case") == case.case_id
+        ),
+        None,
+    )
     if timed_out:
         status = "FAIL"
         reason = f"timeout after {timeout}s"
@@ -658,6 +680,8 @@ def run_probe_case(
         "duration_seconds": None,
         "evidence": case_evidence,
     }
+    if metrics_event is not None and "metrics" in metrics_event:
+        record["metrics"] = metrics_event["metrics"]
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(f"\n===== {case.case_id} command =====\n")
         handle.write(" ".join(command) + "\n")

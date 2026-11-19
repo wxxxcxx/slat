@@ -1,3 +1,4 @@
+use crate::debug_seam::system_probe_engine_loop_stall;
 use spool_domain::{KeyBinding, PointerEvent, SystemEvent, WindowFactChange};
 use spool_ipc::{EngineLoopStatus, RPCRequest, RPCResponse};
 use spool_platform::{dispatch_after_to_main, dispatch_async_to_main};
@@ -151,6 +152,11 @@ fn run_engine_loop(
     previous_deadline: Instant,
 ) {
     let frame_started_at = Instant::now();
+    if let Some(stall) = system_probe_engine_loop_stall() {
+        // Debug-only system-probe injection. The environment check is compiled
+        // out of release builds, so production scheduling is unchanged.
+        std::thread::sleep(stall);
+    }
     let mut batch = Vec::new();
     let connected = loop {
         match inputs.try_recv() {

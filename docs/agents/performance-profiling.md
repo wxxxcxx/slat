@@ -58,6 +58,14 @@ Use `RM-PERF-002` for split-handle latency. It starts only the temporary daemon 
 
 The runner copies `daemon.log` and `daemon.out` into the run evidence and records their paths in the case result. Inspect those files before re-running a failed gesture.
 
+Use `RM-PERF-003` for Engine Loop cadence. It starts a temporary 60Hz daemon, records idle cadence without a Dirty Mark, a real titlebar drag, and an IME-shaped auxiliary-window lifecycle. It preserves `sample` profiles, daemon and WindowServer CPU, a stopped-daemon WindowServer baseline, a screenshot, daemon logs, and raw `status.engineLoop` responses. The case also launches a second debug-only daemon with `SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS=40` to produce repeatable overruns. The environment seam is compiled only under `debug_assertions`; release builds ignore it.
+
+```shell
+./scripts/real-machine-regression run --case RM-PERF-003 --json
+```
+
+The mechanical evidence is `evidence/engine-loop-diagnostics.json`. A real third-party Chinese IME candidate remains outside automatic observation; the case only proves the nonstandard auxiliary-window filter path.
+
 
 ## Interaction latency budgets
 

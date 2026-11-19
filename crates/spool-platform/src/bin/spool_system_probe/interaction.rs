@@ -1449,7 +1449,7 @@ fn probe_real_daemon_interactions(
     Ok(())
 }
 
-fn stop_probe_daemon(socket: &Path, child: &mut std::process::Child) {
+pub(super) fn stop_probe_daemon(socket: &Path, child: &mut std::process::Child) {
     let _ = send_probe_rpc(
         socket,
         r#"{"id":"handle-daemon-quit","method":"quit"}"#,
@@ -1620,7 +1620,7 @@ pub(super) fn center(rect: Rect) -> Point {
     )
 }
 
-fn titlebar_point(rect: Rect) -> Point {
+pub(super) fn titlebar_point(rect: Rect) -> Point {
     Point::new(
         rect.origin.x + rect.size.width / 2.0,
         rect.origin.y + rect.size.height.min(20.0) / 2.0,
@@ -1682,7 +1682,7 @@ fn post_mouse_sequence_async(
     })
 }
 
-fn post_mouse_drag_hold_async(
+pub(super) fn post_mouse_drag_hold_async(
     down: Point,
     dragged: Point,
     up: Point,

@@ -98,7 +98,7 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 ```lua
 padding = 12
 gap = 12
-loopHz = 60                        -- 1-120 integer; default 60
+loopHz = 60                        -- target loop cadence, 1-120 integer; default 60
 windowCornerRadius = 10
 focusWrapping = "off"            -- off | on | force | workspace
 offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right
@@ -139,6 +139,8 @@ keys = {
 - 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`
 - 每 Space 独立树、对账、代理窗口、崩溃安全：`.scratch/space-isolation/spec.md`
 - 配置的路径、沙箱、回退、CLI 子命令：`.scratch/lua-config/spec.md`
+
+`loopHz` 是 daemon Engine Loop 的目标频率，不是硬实时保证：空闲 Loop 仍会运行以吸收事实并检查 Dirty Mark，但只有 Dirty Mark 存在且 Gate 开放时才执行完整 AX reconcile。主线程被 reconcile 或系统工作阻塞时，实际频率会下降；Spool 不补帧、不拆分 reconcile，也不积压待执行 Loop。修改后需重启 daemon。
 
 ## 代码结构
 

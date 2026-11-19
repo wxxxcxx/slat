@@ -1,5 +1,10 @@
 //! Debug-only deterministic desktop seams shared by startup and engine code.
 
+use std::time::Duration;
+
+#[cfg(debug_assertions)]
+const ENGINE_LOOP_STALL_ENV: &str = "SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS";
+
 pub(crate) fn e2e_empty_desktop() -> bool {
     #[cfg(debug_assertions)]
     {
@@ -37,5 +42,54 @@ pub(crate) fn system_probe_window_ids() -> Option<std::collections::BTreeSet<spo
     #[cfg(not(debug_assertions))]
     {
         None
+    }
+}
+
+/// Explicit system-probe injection for exercising overrun accounting against a
+/// real debug daemon. Release builds always return `None`.
+pub(crate) fn system_probe_engine_loop_stall() -> Option<Duration> {
+    #[cfg(debug_assertions)]
+    {
+        parse_engine_loop_stall(std::env::var(ENGINE_LOOP_STALL_ENV).ok().as_deref())
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+#[cfg(debug_assertions)]
+fn parse_engine_loop_stall(raw: Option<&str>) -> Option<Duration> {
+    let milliseconds = raw?.trim().parse::<u64>().ok()?;
+    (1..=250)
+        .contains(&milliseconds)
+        .then(|| Duration::from_millis(milliseconds))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_engine_loop_stall;
+    use std::time::Duration;
+
+    #[test]
+    fn system_probe_engine_loop_stall_is_bounded_and_explicit() {
+        assert_eq!(
+            parse_engine_loop_stall(Some("40")),
+            Some(Duration::from_millis(40))
+        );
+        assert_eq!(
+            parse_engine_loop_stall(Some(" 250 ")),
+            Some(Duration::from_millis(250))
+        );
+        for invalid in [
+            None,
+            Some(""),
+            Some("0"),
+            Some("251"),
+            Some("-1"),
+            Some("4.5"),
+        ] {
+            assert_eq!(parse_engine_loop_stall(invalid), None, "{invalid:?}");
+        }
     }
 }
