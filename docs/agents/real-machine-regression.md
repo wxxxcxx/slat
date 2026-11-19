@@ -413,9 +413,16 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-PENDING_FINAL_ORCHESTRATION_RUN_ID
-
-The local layout/readback correction is awaiting its clean-runtime evidence pass. This marker is not a PASS.
+- Runtime code commit：`aacf6e681b74ef2c280ed5f0b245ad346689e087`，clean worktree。
+- `RM-SPACE-002`：run `20261120T005842-62116`，PASS，duration `12.721s`，window IDs `168031,168032`。
+- `RM-DISPLAY-003`：run `20261120T005903-62223`，PASS，duration `16.514s`，window IDs `168050`。
+- Full core suite：run `20261120T005355-61128`，18/18 PASS。
+- Core `RM-SPACE-002`：duration `12.486s`，window IDs `167974,167975`。
+- Core `RM-DISPLAY-003`：duration `15.958s`，window IDs `168010`。
+- `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；全部 required profiles PASS。
+- `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
+- 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器分别有 3 个和 2 个 ordinary Space，Accessibility/Screen Recording granted。
+- 证据边界：本次 clean run 覆盖 settled layout readback 重试、Layout Geometry Echo 抑制、连续 split-handle 操作与双显示器 Container 迁移；TextEdit 关闭事件风暴与 ORCA 特定应用场景仍分别记录为 needs-info / ready-for-human。
 
 ### Runtime code commit 与 evidence-only descendant
 
