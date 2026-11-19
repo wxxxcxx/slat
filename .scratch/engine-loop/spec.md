@@ -1,6 +1,6 @@
 # Engine Loop 驱动的 Daemon 调度
 
-> Status: `verification-blocked`
+> Status: `resolved`
 
 ## 问题陈述
 

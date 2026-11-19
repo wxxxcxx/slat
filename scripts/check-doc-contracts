@@ -254,6 +254,7 @@ TICKET_07_PATH = Path(".scratch/container-commands/issues/07-container-commands-
 SPEC_STATUS_PATHS = {
     Path(".scratch/container-commands-hardening/spec.md"),
     Path(".scratch/container-commands/spec.md"),
+    Path(".scratch/engine-loop/spec.md"),
 }
 EVIDENCE_ONLY_PATHS = EVIDENCE_TICKET_PATHS | {
     RM_DOC.relative_to(ROOT),

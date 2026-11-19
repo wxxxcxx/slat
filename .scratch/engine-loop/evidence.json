@@ -1,6 +1,6 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "outcome": "PASS_WITH_HUMAN_OBSERVATION_PENDING",
+  "outcome": "PASS",
   "runtime_commit": "2180695caa41b4f1454b1a8490d9e9a3d85a6fe9",
   "profiles": {
     "macos-27": "PASS",
@@ -135,7 +135,17 @@
     "blocked": {}
   },
   "remaining_boundaries": [
-    "A real third-party Chinese IME candidate window still requires human observation; RM-PERF-003 proves the nonstandard auxiliary-window filter boundary with a synthetic fixture.",
     "The debug-only Engine Loop stall seam has not been exercised in a release build and is recorded as NOT OBSERVED."
+  ],
+  "manual_observations": [
+    {
+      "check": "Real third-party Chinese IME candidate window churn did not create WindowAppeared/WindowVanished or layout dirty marks.",
+      "status": "PASS",
+      "evidence": ".build/real-machine-regression/20261119T214701-manual-ime/evidence/engine-loop-ime-summary.json",
+      "interval_actual_hz": 59.52459016393443,
+      "completed_reconciles_delta": 1,
+      "window_appeared_delta": 0,
+      "window_vanished_delta": 0
+    }
   ]
 }
