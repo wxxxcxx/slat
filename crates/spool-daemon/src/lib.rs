@@ -19,7 +19,9 @@ use spool_config::{load_startup, user_config_path};
 use spool_domain::{
     PointerEventObserving, StandInPresentationSpec, SystemEventObserving, WindowObserving,
 };
-use spool_ipc::{RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer};
+use spool_ipc::{
+    EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer,
+};
 use spool_platform::{
     GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
     SystemFocusBackdrop, SystemInteraction, SystemPointerInput, SystemStandInPresenter,
@@ -233,7 +235,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             let signal_socket_path = run_config.socket_path.clone();
             let hotkeys = hotkeys_for_pump;
             let mut hotkey_sequence = 0_u64;
-            move |input| match input {
+            move |input, engine_loop| match input {
                 MainThreadInput::Rpc(call) => {
                     let is_quit = call.request.typed_method() == Some(RPCMethod::Quit);
                     log_event(
@@ -251,7 +253,8 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "quit_rpc"}),
                         );
                     }
-                    let response = dispatch_value(&call.request, &version, &mut engine);
+                    let response =
+                        dispatch_value(&call.request, &version, &mut engine, engine_loop);
                     if is_quit {
                         log_event(
                             &log_path,
@@ -290,7 +293,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "hotkey_quit"}),
                         );
                     }
-                    let response = dispatch_value(&request, &version, &mut engine);
+                    let response = dispatch_value(&request, &version, &mut engine, engine_loop);
                     log_event(
                         &log_path,
                         &version,
@@ -569,6 +572,29 @@ fn rpc_admission(method: Option<RPCMethod>, settling: bool) -> RpcAdmission {
     RpcAdmission::Busy
 }
 
+fn status_payload(
+    version: &str,
+    tiling_enabled: bool,
+    tiled_count: usize,
+    floating_count: usize,
+    focused_window_id: Option<spool_domain::WindowId>,
+    engine_loop: EngineLoopStatus,
+) -> Value {
+    json!({
+        "daemon": "running",
+        "version": version,
+        "schema": RPC_SCHEMA,
+        "tilingEnabled": tiling_enabled,
+        "managedWindows": (tiled_count + floating_count).to_string(),
+        "tiledWindows": tiled_count.to_string(),
+        "floatingWindows": floating_count.to_string(),
+        "focusedWindowID": focused_window_id
+            .map(|window_id| window_id.0.to_string())
+            .unwrap_or_else(|| "none".into()),
+        "engineLoop": engine_loop,
+    })
+}
+
 fn dispatch_value(
     request: &RPCRequest,
     version: &str,
@@ -577,6 +603,7 @@ fn dispatch_value(
         spool_platform::SystemWindowWriter,
         FileDiagnostics,
     >,
+    engine_loop: EngineLoopStatus,
 ) -> RPCResponse {
     let Some(method) = request.typed_method() else {
         return RPCResponse::failure(
@@ -603,26 +630,17 @@ fn dispatch_value(
         RpcAdmission::Handle => {}
     }
     match method {
-        RPCMethod::Status => {
-            let tiled_count = engine.tiled_window_count();
-            let floating_count = engine.floating_window_count();
-            RPCResponse::success(
-                request.id.clone(),
-                json!({
-                    "daemon": "running",
-                    "version": version,
-                    "schema": RPC_SCHEMA,
-                    "tilingEnabled": engine.is_enabled(),
-                    "managedWindows": (tiled_count + floating_count).to_string(),
-                    "tiledWindows": tiled_count.to_string(),
-                    "floatingWindows": engine.floating_window_count().to_string(),
-                    "focusedWindowID": engine
-                        .focused_window_id()
-                        .map(|window_id| window_id.0.to_string())
-                        .unwrap_or_else(|| "none".into()),
-                }),
-            )
-        }
+        RPCMethod::Status => RPCResponse::success(
+            request.id.clone(),
+            status_payload(
+                version,
+                engine.is_enabled(),
+                engine.tiled_window_count(),
+                engine.floating_window_count(),
+                engine.focused_window_id(),
+                engine_loop,
+            ),
+        ),
         RPCMethod::Reconcile => {
             #[cfg(debug_assertions)]
             if std::env::var_os("SPOOL_E2E_QUEUE_RECONCILE").is_some() {
@@ -1091,12 +1109,45 @@ fn unix_time() -> f64 {
 mod tests {
     use super::{
         RpcAdmission, parse_display_target, parse_follow, parse_space_target, rpc_admission,
-        rpc_response_timeout,
+        rpc_response_timeout, status_payload,
     };
     use serde_json::json;
-    use spool_ipc::RPCMethod;
+    use spool_ipc::{EngineLoopStatus, RPCMethod};
     use std::collections::HashMap;
     use std::time::Duration;
+
+    #[test]
+    fn status_payload_exposes_engine_loop_metrics() {
+        let engine_loop = EngineLoopStatus {
+            target_hz: 60,
+            actual_hz: 59.5,
+            completed_loops: 120,
+            overrun_loops: 3,
+            last_frame_milliseconds: 12.5,
+            max_frame_milliseconds: 31.25,
+        };
+
+        let payload = status_payload(
+            "0.3.0",
+            true,
+            3,
+            1,
+            Some(spool_domain::WindowId(42)),
+            engine_loop,
+        );
+
+        assert_eq!(
+            payload["engineLoop"],
+            json!({
+                "targetHz": 60,
+                "actualHz": 59.5,
+                "completedLoops": 120,
+                "overrunLoops": 3,
+                "lastFrameMilliseconds": 12.5,
+                "maxFrameMilliseconds": 31.25,
+            })
+        );
+    }
 
     #[test]
     fn unknown_method_is_classified_before_the_busy_gate() {

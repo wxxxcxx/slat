@@ -2,7 +2,7 @@ use spool_domain::{
     DisplayAndSpaceReading, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus,
     ReadError, SpaceId, WindowFilterOptions, WindowId, WindowLimits, WindowReading,
 };
-use spool_ipc::RPCResponse;
+use spool_ipc::{EngineLoopStatus, RPCResponse};
 use std::fmt::Write;
 
 #[derive(Debug, Clone)]
@@ -36,6 +36,7 @@ pub(super) struct DaemonDetails {
     pub tiling_enabled: bool,
     pub managed_windows: String,
     pub focused_window: String,
+    pub engine_loop: Option<EngineLoopStatus>,
 }
 
 #[derive(Debug, Clone)]
@@ -106,6 +107,10 @@ pub(super) fn daemon_from_response(response: RPCResponse) -> DaemonStatus {
             .unwrap_or(false),
         managed_windows: string_field(&data, "managedWindows").unwrap_or_else(|| "0".into()),
         focused_window: string_field(&data, "focusedWindowID").unwrap_or_else(|| "none".into()),
+        engine_loop: data
+            .get("engineLoop")
+            .cloned()
+            .and_then(|value| serde_json::from_value(value).ok()),
     }))
 }
 
@@ -175,6 +180,27 @@ pub(super) fn render_status(
             .unwrap();
             writeln!(output, "  - Managed Windows: {}", details.managed_windows).unwrap();
             writeln!(output, "  - Focused Window:  #{}", details.focused_window).unwrap();
+            if let Some(engine_loop) = details.engine_loop {
+                writeln!(
+                    output,
+                    "  - Engine Loop:       {:.1} Hz target / {:.1} Hz actual",
+                    f64::from(engine_loop.target_hz),
+                    engine_loop.actual_hz
+                )
+                .unwrap();
+                writeln!(
+                    output,
+                    "  - Loop Overruns:     {}",
+                    engine_loop.overrun_loops
+                )
+                .unwrap();
+                writeln!(
+                    output,
+                    "  - Max Loop Time:     {:.2} ms",
+                    engine_loop.max_frame_milliseconds
+                )
+                .unwrap();
+            }
         }
         DaemonStatus::Active(Err(error)) => {
             writeln!(
@@ -537,6 +563,7 @@ mod tests {
             tiling_enabled: true,
             managed_windows: "3".into(),
             focused_window: "42".into(),
+            engine_loop: None,
         }));
         let output = render_status(&collect_local(&desktop), &daemon, "/tmp/spool.sock");
         assert!(output.contains("🟢 Active (/tmp/spool.sock)"));
@@ -576,6 +603,79 @@ mod tests {
         );
         assert!(output.contains("No visible application windows detected"));
         assert!(!output.contains("Window list unavailable"));
+    }
+
+    #[test]
+    fn daemon_engine_loop_metrics_are_parsed_and_rendered() {
+        let desktop = FakeDesktop {
+            windows_result: Ok(Vec::new()),
+            accessibility: true,
+        };
+        let response = RPCResponse::success(
+            "status",
+            json!({
+                "version": "0.3.0",
+                "schema": "spool-rpc-v1",
+                "tilingEnabled": true,
+                "managedWindows": "4",
+                "focusedWindowID": "42",
+                "engineLoop": {
+                    "targetHz": 60,
+                    "actualHz": 59.5,
+                    "completedLoops": 120,
+                    "overrunLoops": 3,
+                    "lastFrameMilliseconds": 12.5,
+                    "maxFrameMilliseconds": 31.25
+                }
+            }),
+        );
+
+        let daemon = super::daemon_from_response(response);
+        match &daemon {
+            DaemonStatus::Active(Ok(details)) => {
+                let engine_loop = details.engine_loop.expect("engine loop metrics");
+                assert_eq!(engine_loop.target_hz, 60);
+                assert_eq!(engine_loop.actual_hz, 59.5);
+                assert_eq!(engine_loop.completed_loops, 120);
+                assert_eq!(engine_loop.overrun_loops, 3);
+            }
+            other => panic!("unexpected daemon status: {other:?}"),
+        }
+
+        let output = render_status(&collect_local(&desktop), &daemon, "/tmp/spool.sock");
+        assert!(output.contains("Engine Loop:"));
+        assert!(
+            output.contains("60.0 Hz target / 59.5 Hz actual"),
+            "{output}"
+        );
+        assert!(output.contains("Loop Overruns:"));
+        assert!(output.contains("Max Loop Time:"));
+        assert!(output.contains("31.25 ms"));
+    }
+
+    #[test]
+    fn daemon_payload_without_engine_loop_still_renders_existing_status_fields() {
+        let desktop = FakeDesktop {
+            windows_result: Ok(Vec::new()),
+            accessibility: true,
+        };
+        let response = RPCResponse::success(
+            "status",
+            json!({
+                "version": "0.2.0",
+                "schema": "spool-rpc-v1",
+                "tilingEnabled": false,
+                "managedWindows": "7",
+                "focusedWindowID": "none"
+            }),
+        );
+
+        let daemon = super::daemon_from_response(response);
+        let output = render_status(&collect_local(&desktop), &daemon, "/tmp/spool.sock");
+
+        assert!(output.contains("Version:         0.2.0"));
+        assert!(output.contains("Managed Windows: 7"));
+        assert!(!output.contains("Engine Loop:"));
     }
 
     #[test]

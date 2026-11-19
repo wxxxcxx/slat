@@ -7,6 +7,18 @@ use typeshare::typeshare;
 /// Stable wire schema exposed by `status` and shared contract tests.
 pub const RPC_SCHEMA: &str = "spool-rpc-v1";
 
+/// In-memory daemon scheduling metrics exposed by `status`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EngineLoopStatus {
+    pub target_hz: u32,
+    pub actual_hz: f64,
+    pub completed_loops: u64,
+    pub overrun_loops: u64,
+    pub last_frame_milliseconds: f64,
+    pub max_frame_milliseconds: f64,
+}
+
 #[typeshare]
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RPCRequest {

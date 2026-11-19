@@ -1,5 +1,5 @@
 use spool_domain::{KeyBinding, PointerEvent, SystemEvent, WindowFactChange};
-use spool_ipc::{RPCRequest, RPCResponse};
+use spool_ipc::{EngineLoopStatus, RPCRequest, RPCResponse};
 use spool_platform::{dispatch_after_to_main, dispatch_async_to_main};
 use std::cell::RefCell;
 use std::sync::mpsc::{Receiver, Sender, SyncSender};
@@ -56,18 +56,72 @@ fn coalesce_pointer_motion(inputs: Vec<MainThreadInput>) -> Vec<MainThreadInput>
     coalesced
 }
 
-fn dispatch_loop_batch(inputs: Vec<MainThreadInput>, handler: &mut dyn FnMut(MainThreadInput)) {
+fn dispatch_loop_batch(
+    inputs: Vec<MainThreadInput>,
+    engine_loop: EngineLoopStatus,
+    handler: &mut dyn FnMut(MainThreadInput, EngineLoopStatus),
+) {
     for input in coalesce_pointer_motion(inputs) {
-        handler(input);
+        handler(input, engine_loop);
     }
-    handler(MainThreadInput::LoopBoundary);
+    handler(MainThreadInput::LoopBoundary, engine_loop);
 }
 
 fn loop_interval(loop_hz: u32) -> Duration {
     Duration::from_secs_f64(1.0 / f64::from(loop_hz.clamp(1, 120)))
 }
 
-type InputHandler = Box<dyn FnMut(MainThreadInput)>;
+struct EngineLoopMetrics {
+    target_hz: u32,
+    observed_since: Instant,
+    completed_loops: u64,
+    overrun_loops: u64,
+    last_frame_milliseconds: f64,
+    max_frame_milliseconds: f64,
+}
+
+impl EngineLoopMetrics {
+    fn new(target_hz: u32, observed_since: Instant) -> Self {
+        Self {
+            target_hz,
+            observed_since,
+            completed_loops: 0,
+            overrun_loops: 0,
+            last_frame_milliseconds: 0.0,
+            max_frame_milliseconds: 0.0,
+        }
+    }
+
+    fn record_completed(&mut self, duration: Duration) {
+        let milliseconds = duration.as_secs_f64() * 1_000.0;
+        self.completed_loops += 1;
+        self.last_frame_milliseconds = milliseconds;
+        self.max_frame_milliseconds = self.max_frame_milliseconds.max(milliseconds);
+        if duration > loop_interval(self.target_hz) {
+            self.overrun_loops += 1;
+        }
+    }
+
+    fn status(&self, observed_at: Instant) -> EngineLoopStatus {
+        let observed_seconds = observed_at
+            .saturating_duration_since(self.observed_since)
+            .as_secs_f64();
+        EngineLoopStatus {
+            target_hz: self.target_hz,
+            actual_hz: if observed_seconds > 0.0 {
+                self.completed_loops as f64 / observed_seconds
+            } else {
+                0.0
+            },
+            completed_loops: self.completed_loops,
+            overrun_loops: self.overrun_loops,
+            last_frame_milliseconds: self.last_frame_milliseconds,
+            max_frame_milliseconds: self.max_frame_milliseconds,
+        }
+    }
+}
+
+type InputHandler = Box<dyn FnMut(MainThreadInput, EngineLoopStatus)>;
 type HandlerSlot = RefCell<Option<InputHandler>>;
 
 thread_local! {
@@ -78,19 +132,25 @@ pub(crate) fn start(
     inputs: Receiver<MainThreadInput>,
     input_tx: Sender<MainThreadInput>,
     loop_hz: u32,
-    handler: impl FnMut(MainThreadInput) + 'static,
+    handler: impl FnMut(MainThreadInput, EngineLoopStatus) + 'static,
 ) {
     HANDLER.with(|slot| *slot.borrow_mut() = Some(Box::new(handler)));
     let interval = loop_interval(loop_hz);
-    dispatch_async_to_main(move || run_engine_loop(inputs, input_tx, interval, Instant::now()));
+    let started_at = Instant::now();
+    let metrics = EngineLoopMetrics::new(loop_hz, started_at);
+    dispatch_async_to_main(move || {
+        run_engine_loop(inputs, input_tx, interval, metrics, started_at)
+    });
 }
 
 fn run_engine_loop(
     inputs: Receiver<MainThreadInput>,
     _input_tx: Sender<MainThreadInput>,
     interval: Duration,
+    mut metrics: EngineLoopMetrics,
     previous_deadline: Instant,
 ) {
+    let frame_started_at = Instant::now();
     let mut batch = Vec::new();
     let connected = loop {
         match inputs.try_recv() {
@@ -103,27 +163,40 @@ fn run_engine_loop(
         return;
     }
 
+    let engine_loop = metrics.status(Instant::now());
     HANDLER.with(|slot| {
         if let Some(handler) = slot.borrow_mut().as_mut() {
-            dispatch_loop_batch(batch, handler);
+            dispatch_loop_batch(batch, engine_loop, handler);
         }
     });
 
     let finished_at = Instant::now();
+    metrics.record_completed(finished_at.saturating_duration_since(frame_started_at));
     let next_deadline = next_loop_deadline(previous_deadline, finished_at, interval);
     let delay = next_deadline.saturating_duration_since(finished_at);
     dispatch_after_to_main(delay, move || {
-        run_engine_loop(inputs, _input_tx, interval, next_deadline)
+        run_engine_loop(inputs, _input_tx, interval, metrics, next_deadline)
     });
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        MainThreadInput, coalesce_pointer_motion, dispatch_loop_batch, loop_interval,
-        next_loop_deadline,
+        EngineLoopMetrics, MainThreadInput, coalesce_pointer_motion, dispatch_loop_batch,
+        loop_interval, next_loop_deadline,
     };
     use spool_domain::{Point, PointerEvent, PointerOrigin, WindowFactChange, WindowId};
+
+    fn engine_loop_status() -> spool_ipc::EngineLoopStatus {
+        spool_ipc::EngineLoopStatus {
+            target_hz: 60,
+            actual_hz: 0.0,
+            completed_loops: 0,
+            overrun_loops: 0,
+            last_frame_milliseconds: 0.0,
+            max_frame_milliseconds: 0.0,
+        }
+    }
 
     fn moved(x: f64) -> MainThreadInput {
         MainThreadInput::Pointer(PointerEvent::MouseMoved {
@@ -149,6 +222,25 @@ mod tests {
             | PointerEvent::MouseMoved { point, .. }
             | PointerEvent::MouseUp { point, .. } => (true, Some(*point)),
         }
+    }
+
+    #[test]
+    fn completed_loops_report_the_observed_rate_and_overrun_statistics() {
+        use std::time::{Duration, Instant};
+
+        let started_at = Instant::now();
+        let mut metrics = EngineLoopMetrics::new(60, started_at);
+        metrics.record_completed(Duration::from_millis(25));
+        metrics.record_completed(Duration::from_millis(10));
+
+        let status = metrics.status(started_at + Duration::from_secs(2));
+
+        assert_eq!(status.target_hz, 60);
+        assert_eq!(status.completed_loops, 2);
+        assert_eq!(status.overrun_loops, 1);
+        assert!((status.actual_hz - 1.0).abs() < 1e-9);
+        assert!((status.last_frame_milliseconds - 10.0).abs() < 1e-9);
+        assert!((status.max_frame_milliseconds - 25.0).abs() < 1e-9);
     }
 
     #[test]
@@ -189,7 +281,8 @@ mod tests {
                 moved(2.0),
                 MainThreadInput::WindowFact(WindowFactChange::Appeared(WindowId(7))),
             ],
-            &mut |input| match input {
+            engine_loop_status(),
+            &mut |input, _| match input {
                 MainThreadInput::Pointer(_) => handled.push("pointer"),
                 MainThreadInput::WindowFact(_) => handled.push("fact"),
                 MainThreadInput::LoopBoundary => handled.push("boundary"),
@@ -199,7 +292,7 @@ mod tests {
         assert_eq!(handled, ["pointer", "fact", "boundary"]);
 
         handled.clear();
-        dispatch_loop_batch(Vec::new(), &mut |input| {
+        dispatch_loop_batch(Vec::new(), engine_loop_status(), &mut |input, _| {
             assert!(matches!(input, MainThreadInput::LoopBoundary));
             handled.push("boundary");
         });
