@@ -1,6 +1,6 @@
 # 05: Pointer Interaction 与 system probe 收口
 
-Status: in-review
+Status: claimed
 
 Blocked by: 04 - Reconcile、Startup 与 Restore 使用只读 projection
 

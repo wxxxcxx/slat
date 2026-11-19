@@ -273,3 +273,15 @@ core suite（run `20261120T043323-69784`）：
 3. `clear_layout_memory()` 仍清全部 Known Space，per-Space 清理必须用 `KnownSpaces::clear_current_layout_memory`。
 
 以上都需要改 `EngineCommand`/RPC wire 或另开 ticket，不在本 ticket 范围内。
+
+#### 复核修复后的 evidence 刷新（runtime commit `cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29`）
+
+`90c9653e` 的 evidence 在 review 之后失效：review 在 domain seam 上提出五个 finding，全部在 `cfb47f5a`（`fix(domain): evict floating windows from background spaces and enforce the world-import seam`）修复，因此 `## Current HEAD Evidence`、`.scratch/known-spaces-deepening/evidence.json` 与 rolling mirror `.scratch/container-commands-hardening/evidence.json` 都已按新的冻结 runtime commit 重新转录。
+
+- 跨 Space 驱逐改为走 `KnownSpaces::forget_window_in_other_spaces`：在后台 Space 里浮动的同一窗口会同时从 Floating Layer 与 Tree 移除，`changed` 仍反映是否真的驱逐了东西。
+- `KnownSpaces::set_config` 让每个已存在的 Known Space 都采用 engine 级 `LayoutConfig`，不再只更新当前 Space 而留下过期配置。
+- `set_tree_root` 与 `EngineState::clear_layout_memory` 明确为 world-import seam，`scripts/check-workspace` 在 `#[cfg(test)]` 与 `spool_system_probe` 之外调用即失败。
+- 五事实窗口移除只由 `KnownSpaceState::forget_window` 实现一次，`WindowClass::Ignored` 因此也会修正非 floating 的过期 Focus Owner。
+- `GLOSSARY` 的 `SpaceTrees` 描述 ADR-0016 的单一 canonical map，不再是第二张 active-Space 表。
+
+新 run：core suite `20261120T050959-873`（18/18 PASS，dirty `false`，`git.commit = cfb47f5a`），单 case `RM-SPACE-002` `20261120T051532-2503`、`RM-DISPLAY-003` `20261120T051551-2705`。`cfb47f5a` 没有改动任何 `spool-system-probe` fixture，`90c9653e` 修好的两个夹具原样保留；确定性套件、`./scripts/test-system`、`./scripts/test-e2e`、`./scripts/test-contract`、`./scripts/check` 与 `./scripts/build` 全部 PASS。`human-required` 五个 case 本轮同样没有 prepare/verify，仍不由 agent 认证。

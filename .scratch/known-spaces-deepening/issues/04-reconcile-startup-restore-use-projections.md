@@ -1,6 +1,6 @@
 # 04: Reconcile、Startup 与 Restore 使用只读 projection
 
-Status: in-review
+Status: claimed
 
 Blocked by: 03 - 跨 Space Container 操作与身份定位
 

@@ -1,6 +1,6 @@
 # 03: 跨 Space Container 操作与身份定位
 
-Status: in-review
+Status: claimed
 
 Blocked by: 02 - Engine 命令路径写入 KnownSpaces
 

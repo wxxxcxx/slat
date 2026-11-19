@@ -1,6 +1,6 @@
 # 02: Engine 命令路径写入 KnownSpaces
 
-Status: in-review
+Status: claimed
 
 Blocked by: 01 - KnownSpaces 保存完整 per-Space 状态
 
