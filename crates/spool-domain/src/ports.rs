@@ -141,6 +141,18 @@ pub trait WindowReading {
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError>;
 
+    /// Read a set of live windows. Adapters may batch per-application work;
+    /// the default preserves the single-window capability for fakes.
+    fn live_windows(
+        &self,
+        window_ids: &[WindowId],
+    ) -> Vec<(WindowId, Result<Option<LiveWindow>, ReadError>)> {
+        window_ids
+            .iter()
+            .map(|window_id| (*window_id, self.live_window(*window_id)))
+            .collect()
+    }
+
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError>;
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError>;
@@ -199,8 +211,14 @@ pub trait WindowWriting {
         frame: Rect,
         clamping: bool,
     ) -> Result<(), WindowWriteError>;
+    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.place(window_id, frame, false)
+    }
     fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         self.place(window_id, frame, false)
+    }
+    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.place_interactive(window_id, frame)
     }
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;

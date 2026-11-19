@@ -41,7 +41,7 @@ Spool 管理窗口时的有身份操作单元，只有两种：属于 Container 
 _避免_：窗口（当实际操作对象可能是 split 子树时）
 
 **ContainerID（容器标识）**：
-容器在一次 daemon 会话中的稳定标识，跨所有 Space 的 Tiling Container 与 Floating Container 唯一。容器被销毁或 daemon 重启后失效。只有 Tiling Container 可以参与 swap。
+容器在一次 daemon 会话中的稳定标识，跨所有 Space 的 Tiling Container 与 Floating Container 唯一。容器被销毁或 daemon 重启后失效。只有 Tiling Container 可以参与 swap。方向动作区分两级语义：`swap` 交换 focused Tiling Container 的整棵子树；`swapWindow` 先下沉到窗口 leaf，只交换两个窗口槽位。
 _避免_：WindowID（窗口存在不代表容器级操作身份不变）
 
 **Tiling Container（平铺容器）**：
@@ -217,7 +217,11 @@ _避免_：定时器、sync timer、ticker（那些是它的实现手段，不�
 **Dirty Mark（脏标记）**：
 "世界变了、需要再跑一趟对账"这一个布尔事实。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
 幂等：同一条事件重复到达与到达一次等价。
+**Interactive Geometry Echo** 例外：交互写入自己造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile。
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
+
+**Interactive Geometry Echo（交互几何回声）**：
+split-handle mouse-up 通过 `place_interactive` / `park_interactive` 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两个：结算中（一次窗口写入正在等落地）与拖拽中（正在拖窗口换位）。
@@ -279,23 +283,31 @@ _避免_：系统工具、基础层（两者没有说明它实现 domain 的 por
 `DesktopReading`。回答系统事实的只读 port：窗口、窗口层序、限制、焦点、显示器、Space、指针位置。
 不含任何 Spool 判断。
 
+**Layout Memory（布局记忆）**：
+`LayoutMemory` 保存每个窗口最近一次标准布局得到的 effect、未确认重试计数，以及最近一次成功读取的 `WindowLimits` / live frame。交互快路径使用这些缓存重新选择窗口四态，避免 AX 读取，同时不自造第二套布局策略。
+_避免_：窗口状态缓存（它只保存布局所需的最近事实，不是 WindowServer 真相源）
+
 **Window Fact Change（窗口事实变化）**：
 系统主动报告的一条"某个窗口的事实变了"：出现了、移动了、改变了尺寸、最小化了、从最小化恢复、消失了。
 **只报事实，不报意图**——它不说"该重排"，那是引擎的判断。
-由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。它是 AX 快速路径，不保证覆盖所有应用或所有关闭方式；漏报由 **Session Window Set Observer** 兜底。
+由 `WindowObserving` 推送，与拉取式的 `DesktopReading` 是同一族的两个方向。AX 快速路径排除 Spool 自身 PID，只跟踪可缩放的 Standard Window；输入法候选窗、菜单与辅助浮层由 **Session Window Set Observer** 兜底。它不保证覆盖所有应用或所有关闭方式。
 _避免_：窗口事件、AX 通知（那是实现手段）
+
+**Pointer Event（指针事件）**：
+`PointerEvent`。鼠标 down、drag、move、up 的值类型；除来源（global/local）外，每个事件都携带事件发生时刻的 `CGEvent.location`。daemon 消费事件时不得补读当前鼠标位置。
+_避免_：当前鼠标位置、鼠标状态（混淆了事件事实与消费时事实）
 
 **On-Screen Window Set（在屏窗口集合）**：
 整个用户会话中 `kCGWindowIsOnscreen == true` 的窗口标识并集，覆盖所有显示器和所有 Space 的当前可见结果；不等于单个 Space 的窗口集合，也不说明窗口属于哪块显示器。
 _避免_：当前 Space 窗口列表、屏上窗口（容易读成某一块屏）
 
 **Session Window Set Observer（会话窗口集合观察器）**：
-`SessionWindowSetObserving`。每 1 秒读取整个用户会话的窗口元数据，把窗口出现、消失和 on-screen 变化以非空事实差推给 Core；快照不变不回调，查询失败保留上一份有效快照并留下诊断。
+`SessionWindowSetObserving`。每 1 秒读取整个用户会话的窗口元数据，只统计普通层、至少 50×50 且不属于 Spool 自身的窗口；把窗口出现、消失和 on-screen 变化以非空事实差推给 Core。快照不变不回调，查询失败保留上一份有效快照并留下诊断。
 它只回答窗口存在性与 on-screen 事实，不执行对账；`TilingCoordinator` 收到事实后只置 **Dirty Mark**。
 _避免_：窗口关闭事件（不存在这样的通用公开事件）、轮询对账器（那是 Layout Scheduler 的职责）
 
 **Window Writer（窗口写入器）**：
-`WindowWriting`。以任务为单位的写入 port：`place`/`park`/`raise`/`activate`/`minimize`。
+`WindowWriting`。以任务为单位的写入 port：标准路径 `place`/`park` 包含稳定性与 readback；交互路径 `place_interactive`/`park_interactive` 只写几何、不等待 readback，用于 split-handle mouse-up。交互布局只能依据新树、上一轮 `LayoutMemory` effect 以及缓存的 `WindowLimits` / live frame 计算目标，不得读取 live window 或 size limits；但仍必须重新评估 Normal / Centered / SnapshotProxy / IconOnly，保证替身随约束边界出现和销毁。`raise`/`activate`/`minimize` 保持独立动作。
 停车位几何、离屏角选择、容器降级判定**不在**这里，属引擎策略。
 
 **Stand-In Presenter（替身呈现器）**：

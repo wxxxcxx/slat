@@ -137,13 +137,15 @@ spool display move <left|right|up|down|display-id> [--follow]
 
 每个 action 校验必需/禁止字段；`direction`、`spaceId`、`displayId` 互斥。
 
+`swap` 保持容器语义：交换 focus 所在的整个 Tiling Container 子树。`swapWindow` 是窗口语义：先把 focus 下沉到当前窗口 leaf，再把目标方向上的容器下沉到目标窗口 leaf，只交换两个窗口槽位。默认 `alt+shift+h/l/k/j` 使用 `swapWindow`；需要整棵容器交换时使用 CLI/RPC 的 `swap` 或显式容器 ID。
+
 默认键位：
 
 ```lua
-{ chord = "alt+shift+h", action = "swap", direction = "left" }
-{ chord = "alt+shift+l", action = "swap", direction = "right" }
-{ chord = "alt+shift+k", action = "swap", direction = "up" }
-{ chord = "alt+shift+j", action = "swap", direction = "down" }
+{ chord = "alt+shift+h", action = "swapWindow", direction = "left" }
+{ chord = "alt+shift+l", action = "swapWindow", direction = "right" }
+{ chord = "alt+shift+k", action = "swapWindow", direction = "up" }
+{ chord = "alt+shift+j", action = "swapWindow", direction = "down" }
 { chord = "alt+cmd+left", action = "switchSpace", direction = "prev" }
 { chord = "alt+cmd+right", action = "switchSpace", direction = "next" }
 { chord = "alt+cmd+shift+left", action = "moveContainerToSpace", direction = "prev" }

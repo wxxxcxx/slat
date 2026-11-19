@@ -10,6 +10,7 @@ use objc2_app_kit::{
     NSWorkspaceDidHideApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
     NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidUnhideApplicationNotification,
 };
+use objc2_core_graphics::CGEvent;
 use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
 use spool_domain::{
     KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin, ProcessId, SystemEvent,
@@ -226,21 +227,30 @@ fn dispatch_pointer_event(
     origin: PointerOrigin,
     callback: &mut Box<dyn FnMut(PointerEvent)>,
 ) {
+    let point = event
+        .CGEvent()
+        .map(|event| {
+            let location = CGEvent::location(Some(&event));
+            spool_domain::Point::new(location.x, location.y)
+        })
+        .or_else(|| super::appkit::pointer_location().ok())
+        .unwrap_or_else(|| spool_domain::Point::new(0.0, 0.0));
     match event.r#type() {
         event_type if event_type == NSEventType::LeftMouseDown => {
             callback(PointerEvent::MouseDown {
                 modifiers: key_modifiers(event.modifierFlags()),
                 origin,
+                point,
             })
         }
         event_type if event_type == NSEventType::LeftMouseDragged => {
-            callback(PointerEvent::MouseDragged { origin })
+            callback(PointerEvent::MouseDragged { origin, point })
         }
         event_type if event_type == NSEventType::MouseMoved => {
-            callback(PointerEvent::MouseMoved { origin })
+            callback(PointerEvent::MouseMoved { origin, point })
         }
         event_type if event_type == NSEventType::LeftMouseUp => {
-            callback(PointerEvent::MouseUp { origin })
+            callback(PointerEvent::MouseUp { origin, point })
         }
         _ => {}
     }

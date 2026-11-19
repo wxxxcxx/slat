@@ -37,6 +37,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "lifecycle-shell-v1";
 const MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(3);
+const LONG_MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Clone)]
 pub struct LifecycleConfig {
@@ -156,8 +157,11 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             format!("create interaction overlays: {error}")
         })?;
 
-        let presenter =
-            SystemStandInPresenter::new(SystemDesktop::new(), StandInPresentationSpec::default())?;
+        let standin_presentation = StandInPresentationSpec {
+            corner_radius: engine_config.window_corner_radius,
+            ..StandInPresentationSpec::default()
+        };
+        let presenter = SystemStandInPresenter::new(SystemDesktop::new(), standin_presentation)?;
         let snapshots = ThreadedSnapshotWorker::new(
             engine_config.snapshot_refresh_interval_ms,
             SystemDesktop::new(),
@@ -449,7 +453,9 @@ fn accept_loop(
 
         let request_id = request.id.clone();
         let method = request.method.clone();
-        let is_quit = request.typed_method() == Some(RPCMethod::Quit);
+        let typed_method = request.typed_method();
+        let is_quit = typed_method == Some(RPCMethod::Quit);
+        let response_timeout = rpc_response_timeout(typed_method);
         let (response_tx, response_rx) = mpsc::sync_channel(1);
         if call_tx
             .send(MainThreadInput::Rpc(MainThreadCall {
@@ -463,7 +469,7 @@ fn accept_loop(
             continue;
         }
 
-        let response = match response_rx.recv_timeout(MAIN_THREAD_RPC_TIMEOUT) {
+        let response = match response_rx.recv_timeout(response_timeout) {
             Ok(response) => response,
             Err(error) => RPCResponse::failure(
                 request_id.clone(),
@@ -524,6 +530,20 @@ fn accept_loop(
             );
             std::process::exit(0);
         }
+    }
+}
+
+fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
+    match method {
+        Some(
+            RPCMethod::Reconcile
+            | RPCMethod::Rescue
+            | RPCMethod::SwitchSpace
+            | RPCMethod::MoveContainerToSpace
+            | RPCMethod::MoveContainerToDisplay
+            | RPCMethod::Quit,
+        ) => LONG_MAIN_THREAD_RPC_TIMEOUT,
+        _ => MAIN_THREAD_RPC_TIMEOUT,
     }
 }
 
@@ -710,6 +730,9 @@ fn dispatch_value(
             };
             let command = match swap {
                 SwapRequest::Direction(direction) => spool_domain::EngineCommand::Swap(direction),
+                SwapRequest::WindowDirection(direction) => {
+                    spool_domain::EngineCommand::SwapWindow(direction)
+                }
                 SwapRequest::Containers(container_a, container_b) => {
                     spool_domain::EngineCommand::SwapContainers {
                         container_a,
@@ -847,6 +870,7 @@ fn dispatch_value(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SwapRequest {
     Direction(spool_domain::FocusDirection),
+    WindowDirection(spool_domain::FocusDirection),
     Containers(spool_domain::ContainerId, spool_domain::ContainerId),
 }
 
@@ -860,6 +884,14 @@ fn parse_swap_request(
         return spool_domain::FocusCommand::parse(direction)
             .and_then(spool_domain::FocusCommand::direction)
             .map(SwapRequest::Direction);
+    }
+    if params.len() == 2
+        && params.get("scope").map(String::as_str) == Some("window")
+        && let Some(direction) = params.get("direction")
+    {
+        return spool_domain::FocusCommand::parse(direction)
+            .and_then(spool_domain::FocusCommand::direction)
+            .map(SwapRequest::WindowDirection);
     }
     if params.len() == 2
         && let Some(container_a) = params.get("containerA")
@@ -954,20 +986,7 @@ fn parse_follow(params: Option<&std::collections::HashMap<String, String>>) -> O
 }
 
 fn restore_probe_window_ids() -> Option<Vec<spool_domain::WindowId>> {
-    #[cfg(debug_assertions)]
-    {
-        let raw = std::env::var("SPOOL_SYSTEM_PROBE_WINDOW_IDS").ok()?;
-        let window_ids = raw
-            .split(',')
-            .filter_map(|value| value.trim().parse::<u32>().ok())
-            .map(spool_domain::WindowId)
-            .collect::<Vec<_>>();
-        (!window_ids.is_empty()).then_some(window_ids)
-    }
-    #[cfg(not(debug_assertions))]
-    {
-        None
-    }
+    crate::debug_seam::system_probe_window_ids().map(|window_ids| window_ids.into_iter().collect())
 }
 
 fn restore_probe_target_window() -> Option<(spool_domain::SpaceId, spool_domain::WindowId)> {
@@ -1071,10 +1090,12 @@ fn unix_time() -> f64 {
 mod tests {
     use super::{
         RpcAdmission, parse_display_target, parse_follow, parse_space_target, rpc_admission,
+        rpc_response_timeout,
     };
     use serde_json::json;
     use spool_ipc::RPCMethod;
     use std::collections::HashMap;
+    use std::time::Duration;
 
     #[test]
     fn unknown_method_is_classified_before_the_busy_gate() {
@@ -1196,6 +1217,15 @@ mod tests {
         );
         assert_eq!(
             super::parse_swap_request(Some(&HashMap::from([
+                ("direction".into(), "left".into()),
+                ("scope".into(), "window".into()),
+            ]))),
+            Some(super::SwapRequest::WindowDirection(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+        assert_eq!(
+            super::parse_swap_request(Some(&HashMap::from([
                 ("containerA".into(), "t:1".into()),
                 ("containerB".into(), "t:2".into())
             ]))),
@@ -1236,6 +1266,28 @@ mod tests {
             parse_follow(Some(&HashMap::from([("follow".into(), "yes".into())]))),
             None
         );
+    }
+
+    #[test]
+    fn long_running_rpc_methods_outlive_the_default_main_thread_timeout() {
+        assert_eq!(
+            rpc_response_timeout(Some(RPCMethod::Status)),
+            Duration::from_secs(3)
+        );
+        for method in [
+            RPCMethod::Reconcile,
+            RPCMethod::Rescue,
+            RPCMethod::SwitchSpace,
+            RPCMethod::MoveContainerToSpace,
+            RPCMethod::MoveContainerToDisplay,
+            RPCMethod::Quit,
+        ] {
+            assert_eq!(
+                rpc_response_timeout(Some(method)),
+                Duration::from_secs(30),
+                "{method:?}"
+            );
+        }
     }
 
     #[test]

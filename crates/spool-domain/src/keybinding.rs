@@ -162,6 +162,7 @@ pub enum HotkeyAction {
     ToggleFloating,
     Quit,
     Swap,
+    SwapWindow,
     SwitchSpace,
     MoveContainerToSpace,
     FocusDisplay,
@@ -169,7 +170,7 @@ pub enum HotkeyAction {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 19] = [
+    pub const ALL: [Self; 20] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -185,6 +186,7 @@ impl HotkeyAction {
         Self::ToggleFloating,
         Self::Quit,
         Self::Swap,
+        Self::SwapWindow,
         Self::SwitchSpace,
         Self::MoveContainerToSpace,
         Self::FocusDisplay,
@@ -208,6 +210,7 @@ impl HotkeyAction {
             "toggleFloating" => Some(Self::ToggleFloating),
             "quit" => Some(Self::Quit),
             "swap" => Some(Self::Swap),
+            "swapWindow" => Some(Self::SwapWindow),
             "switchSpace" => Some(Self::SwitchSpace),
             "moveContainerToSpace" => Some(Self::MoveContainerToSpace),
             "focusDisplay" => Some(Self::FocusDisplay),
@@ -233,6 +236,7 @@ impl HotkeyAction {
             Self::ToggleFloating => "toggleFloating",
             Self::Quit => "quit",
             Self::Swap => "swap",
+            Self::SwapWindow => "swapWindow",
             Self::SwitchSpace => "switchSpace",
             Self::MoveContainerToSpace => "moveContainerToSpace",
             Self::FocusDisplay => "focusDisplay",
@@ -249,6 +253,7 @@ pub enum HotkeyCommand {
     ToggleFloating,
     Quit,
     Swap(FocusDirection),
+    SwapWindow(FocusDirection),
     SwitchSpace(SpaceTarget),
     MoveContainerToSpace { target: SpaceTarget, follow: bool },
     FocusDisplay(DisplayTarget),
@@ -419,7 +424,7 @@ impl HotkeyCommand {
                 )?;
                 Self::Quit
             }
-            HotkeyAction::Swap => {
+            HotkeyAction::Swap | HotkeyAction::SwapWindow => {
                 reject_target_kinds(
                     action,
                     has_direction,
@@ -430,7 +435,11 @@ impl HotkeyCommand {
                 let direction = direction.and_then(tree_direction).ok_or_else(|| {
                     command_error(action, "requires direction left|right|up|down")
                 })?;
-                Self::Swap(direction)
+                if action == HotkeyAction::SwapWindow {
+                    Self::SwapWindow(direction)
+                } else {
+                    Self::Swap(direction)
+                }
             }
             HotkeyAction::SwitchSpace => {
                 if has_display_id || has_follow {
@@ -487,6 +496,7 @@ impl HotkeyCommand {
             Self::ToggleFloating => HotkeyAction::ToggleFloating,
             Self::Quit => HotkeyAction::Quit,
             Self::Swap(_) => HotkeyAction::Swap,
+            Self::SwapWindow(_) => HotkeyAction::SwapWindow,
             Self::SwitchSpace(_) => HotkeyAction::SwitchSpace,
             Self::MoveContainerToSpace { .. } => HotkeyAction::MoveContainerToSpace,
             Self::FocusDisplay(_) => HotkeyAction::FocusDisplay,
@@ -504,6 +514,9 @@ impl HotkeyCommand {
             Self::ToggleFloating => "toggleFloating".into(),
             Self::Quit => "quit".into(),
             Self::Swap(direction) => format!("swap direction={}", direction.as_str()),
+            Self::SwapWindow(direction) => {
+                format!("swapWindow direction={}", direction.as_str())
+            }
             Self::SwitchSpace(target) => format!("switchSpace {}", target_summary(target)),
             Self::MoveContainerToSpace { target, follow } => format!(
                 "moveContainerToSpace {}{}",

@@ -56,7 +56,7 @@ pub use keybinding::{
 };
 pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,
-    apply_layout, evaluate_window_state,
+    apply_interactive_layout, apply_layout, evaluate_window_state,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,

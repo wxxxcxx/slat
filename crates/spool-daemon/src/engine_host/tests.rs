@@ -29,6 +29,7 @@ struct TestWorld {
     space: SpaceId,
     reads: usize,
     writes: usize,
+    interactive_writes: usize,
     fail_spaces_for: Option<WindowId>,
     fail_live_window_for: Option<WindowId>,
     clamp_frames_to: Option<Rect>,
@@ -277,6 +278,17 @@ impl WindowWriting for TestWriter {
         Ok(())
     }
 
+    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.interactive_writes += 1;
+        if world.reject_writes_for == Some(window_id) {
+            return Err(WindowWriteError::Platform("synthetic refusal".into()));
+        }
+        let stored_frame = world.clamp_frames_to.unwrap_or(frame);
+        world.frames.insert(window_id, stored_frame);
+        Ok(())
+    }
+
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.0.borrow_mut().raised.push(window_id);
         Ok(())
@@ -316,6 +328,26 @@ struct TestInteraction;
 impl InteractionPresenting for TestInteraction {
     fn present_drag_target(&mut self, _target: Option<Rect>) {}
     fn update_split_handles(&mut self, _placements: &[spool_domain::SplitHandlePlacement]) {}
+    fn set_cursor(&mut self, _cursor: PointerCursor) {}
+}
+
+#[derive(Clone, Default)]
+struct RecordingInteraction {
+    calls: Rc<RefCell<Vec<(SpaceId, usize)>>>,
+}
+
+impl InteractionPresenting for RecordingInteraction {
+    fn present_drag_target(&mut self, _target: Option<Rect>) {}
+    fn update_split_handles(&mut self, placements: &[spool_domain::SplitHandlePlacement]) {
+        self.calls.borrow_mut().push((SpaceId(0), placements.len()));
+    }
+    fn update_split_handles_for_space(
+        &mut self,
+        space: SpaceId,
+        placements: &[spool_domain::SplitHandlePlacement],
+    ) {
+        self.calls.borrow_mut().push((space, placements.len()));
+    }
     fn set_cursor(&mut self, _cursor: PointerCursor) {}
 }
 
@@ -467,6 +499,17 @@ fn host_with_state_and_stand_ins(
     Rc<RefCell<TestWorld>>,
     TestDiagnostics,
 ) {
+    host_with_state_components(stand_ins, Box::new(TestInteraction))
+}
+
+fn host_with_state_components(
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
     let world = TestWorld {
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
         limits: HashMap::from([
@@ -481,6 +524,7 @@ fn host_with_state_and_stand_ins(
         space: SpaceId(7),
         reads: 0,
         writes: 0,
+        interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
         clamp_frames_to: None,
@@ -528,7 +572,7 @@ fn host_with_state_and_stand_ins(
             ui: EngineUiPorts::new(
                 stand_ins,
                 Box::new(TestBackdrop(state.clone())),
-                Box::new(TestInteraction),
+                interaction,
             ),
         },
     );
@@ -585,6 +629,28 @@ fn system_focus_can_adopt_a_window_on_another_visible_display() {
 }
 
 #[test]
+fn session_window_set_poll_ignores_auxiliary_layers_and_tiny_windows() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.poll_session_window_set();
+    let _ = host.scheduler.take_for_tick();
+
+    let mut dock = live_window(WindowId(9));
+    dock.window.layer = WindowLayer::Dock;
+    dock.window.cg_bounds = Some(Rect::new(0.0, 900.0, 1000.0, 180.0));
+    let mut tiny = live_window(WindowId(10));
+    tiny.window.cg_bounds = Some(Rect::new(10.0, 10.0, 40.0, 40.0));
+    world.borrow_mut().windows.extend([dock, tiny]);
+
+    host.poll_session_window_set();
+
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "Dock/menu surfaces and sub-50pt helper windows are not tiling candidates"
+    );
+}
+
+#[test]
 fn session_window_set_poll_marks_only_real_collection_changes() {
     let (mut host, world, _) = host_with_state();
     host.start();
@@ -613,30 +679,24 @@ fn session_window_set_poll_marks_only_real_collection_changes() {
     );
 }
 
-#[test]
-fn each_display_current_visible_space_gets_a_full_layout() {
-    let first = WindowId(41);
-    let second = WindowId(42);
-    let (mut host, world, _) = host_with_state();
-    world.borrow_mut().windows = vec![live_window(first), live_window(second)];
-    world.borrow_mut().spaces =
-        HashMap::from([(first, vec![SpaceId(1)]), (second, vec![SpaceId(2)])]);
-    world.borrow_mut().displays = vec![
+fn two_display_visible_spaces() -> Vec<DisplayInfo> {
+    let spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(1),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(2),
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    vec![
         DisplayInfo {
             id: DisplayId("left".into()),
             frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
             visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
             menu_bar_height: 25.0,
-            spaces: Some(vec![
-                SpaceInfo {
-                    id: SpaceId(1),
-                    kind: SpaceType::UserDesktop,
-                },
-                SpaceInfo {
-                    id: SpaceId(2),
-                    kind: SpaceType::UserDesktop,
-                },
-            ]),
+            spaces: spaces.clone(),
             current_space: Some(SpaceId(1)),
             name: "Left".into(),
             is_active: true,
@@ -646,21 +706,23 @@ fn each_display_current_visible_space_gets_a_full_layout() {
             frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
             visible_frame: Rect::new(1000.0, 0.0, 1200.0, 875.0),
             menu_bar_height: 25.0,
-            spaces: Some(vec![
-                SpaceInfo {
-                    id: SpaceId(1),
-                    kind: SpaceType::UserDesktop,
-                },
-                SpaceInfo {
-                    id: SpaceId(2),
-                    kind: SpaceType::UserDesktop,
-                },
-            ]),
+            spaces,
             current_space: Some(SpaceId(2)),
             name: "Right".into(),
             is_active: false,
         },
-    ];
+    ]
+}
+
+#[test]
+fn each_display_current_visible_space_gets_a_full_layout() {
+    let first = WindowId(41);
+    let second = WindowId(42);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(first), live_window(second)];
+    world.borrow_mut().spaces =
+        HashMap::from([(first, vec![SpaceId(1)]), (second, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = two_display_visible_spaces();
 
     host.start();
 
@@ -668,6 +730,54 @@ fn each_display_current_visible_space_gets_a_full_layout() {
     assert!(world.borrow().frames.contains_key(&second));
     assert!(host.engine.tree_for_space(SpaceId(1)).is_some());
     assert!(host.engine.tree_for_space(SpaceId(2)).is_some());
+}
+
+#[test]
+fn visible_space_sync_restores_handles_for_the_active_space() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let interaction = RecordingInteraction {
+        calls: calls.clone(),
+    };
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+    world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(42))];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(41), vec![SpaceId(1)]),
+        (WindowId(42), vec![SpaceId(2)]),
+    ]);
+    world.borrow_mut().displays = two_display_visible_spaces();
+
+    host.start();
+
+    assert_eq!(
+        calls.borrow().last().map(|(space, _)| *space),
+        Some(SpaceId(1)),
+        "the active display Space is displayed last after multi-display sync"
+    );
+}
+
+#[test]
+fn an_unchanged_two_display_sync_does_not_rewrite_the_same_windows() {
+    let first = WindowId(41);
+    let second = WindowId(42);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(first), live_window(second)];
+    world.borrow_mut().spaces =
+        HashMap::from([(first, vec![SpaceId(1)]), (second, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = two_display_visible_spaces();
+    host.start();
+    let writes_after_start = world.borrow().writes;
+    assert!(writes_after_start > 0);
+    let _ = host.scheduler.take_for_tick();
+
+    host.on_window_fact(WindowFactChange::Moved(first));
+    host.on_tick();
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_after_start,
+        "switching visible Spaces for reconciliation must not discard layout memory"
+    );
 }
 
 #[test]
@@ -856,6 +966,22 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
 }
 
 #[test]
+fn unreadable_visible_window_does_not_prevent_adopting_readable_windows() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().fail_live_window_for = Some(WindowId(1));
+
+    host.start();
+
+    let managed = host.engine.model().all_managed_window_ids();
+    assert!(managed.contains(&WindowId(2)));
+    assert!(diagnostics.0.borrow().iter().any(|event| {
+        event.level == spool_domain::DiagnosticLevel::Error
+            && event.message == "window fact unreadable"
+            && event.fields.get("window") == Some(&"1".into())
+    }));
+}
+
+#[test]
 fn unreadable_space_membership_is_diagnosed_not_treated_as_empty() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
@@ -981,6 +1107,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         space: SpaceId(7),
         reads: 0,
         writes: 0,
+        interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
         clamp_frames_to: None,
@@ -1470,33 +1597,45 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
 
+    let regular_writes_before = world.borrow().writes;
+    let interactive_writes_before = world.borrow().interactive_writes;
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(9001), WindowId(202), WindowId(1)];
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::OPTION,
         origin: PointerOrigin::Global,
+        point: pointer,
     });
-    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
 
     world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDragged {
         origin: PointerOrigin::Global,
+        point: pointer,
     });
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Global,
+        point: pointer,
     });
 
     assert_eq!(
         host.engine.model().tree.all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
-    let mark = host
-        .scheduler
-        .take_for_tick()
-        .expect("the successful drop requests one reconcile");
     assert!(
-        mark.contains(spool_domain::DirtyReason::ManualReconcile),
-        "the tree change must request reconcile exactly through the drag path"
+        world.borrow().interactive_writes > interactive_writes_before,
+        "the successful drop must use the interactive layout writer"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        regular_writes_before,
+        "the successful drop must not run a settled readback layout pass"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the successful drop must not enqueue its own settled reconcile"
     );
 }
 
@@ -1514,13 +1653,17 @@ fn armed_miss_and_unarmed_drag_leave_no_drag_dirty_mark() {
 
         world.borrow_mut().pointer = Point::new(250.0, 400.0);
         world.borrow_mut().layer_order = vec![WindowId(1)];
+        let pointer = world.borrow().pointer;
         host.on_pointer_event(PointerEvent::MouseDown {
             modifiers,
             origin: PointerOrigin::Local,
+            point: pointer,
         });
         world.borrow_mut().pointer = Point::new(1100.0, 400.0);
+        let pointer = world.borrow().pointer;
         host.on_pointer_event(PointerEvent::MouseUp {
             origin: PointerOrigin::Local,
+            point: pointer,
         });
 
         assert_eq!(
@@ -1543,13 +1686,17 @@ fn modifiers_are_latched_at_mouse_down_not_read_at_mouse_up() {
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
+        point: pointer,
     });
     world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Global,
+        point: pointer,
     });
 
     assert_eq!(
@@ -1566,16 +1713,22 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
     host.engine.model_mut().tree.config.gap = 10.0;
     let _ = host.scheduler.take_for_tick();
 
+    let regular_writes_before = world.borrow().writes;
+    let interactive_writes_before = world.borrow().interactive_writes;
     world.borrow_mut().pointer = Point::new(500.0, 400.0);
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
+        point: pointer,
     });
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
 
     world.borrow_mut().pointer = Point::new(600.0, 400.0);
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDragged {
         origin: PointerOrigin::Local,
+        point: pointer,
     });
     let ratios = host.engine.model().tree.root().unwrap().ratios().to_vec();
     assert!(
@@ -1584,14 +1737,39 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
     );
     assert_eq!(ratios[0] + ratios[1], 1.0);
 
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Local,
+        point: pointer,
     });
+    assert!(
+        world.borrow().interactive_writes > interactive_writes_before,
+        "mouse-up must use the no-readback interactive write path"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        regular_writes_before,
+        "mouse-up must not run a settled readback layout pass"
+    );
     assert!(
         host.scheduler
             .take_for_tick()
             .expect("the explicit queued manual reconcile survives the gate")
             .contains(spool_domain::DirtyReason::ManualReconcile)
+    );
+
+    host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(1)));
+    host.on_window_fact(spool_domain::WindowFactChange::Resized(WindowId(2)));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "interactive AX writes must not enqueue their own settled reconcile"
+    );
+    host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(999)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("unrelated geometry facts still schedule a reconcile")
+            .contains(spool_domain::DirtyReason::WindowMoved)
     );
 }
 
@@ -1604,9 +1782,11 @@ fn a_vanished_drag_source_releases_the_gate_without_opening_early_for_another_dr
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
+        point: pointer,
     });
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
 
@@ -1614,7 +1794,43 @@ fn a_vanished_drag_source_releases_the_gate_without_opening_early_for_another_dr
 }
 
 #[test]
-fn a_stand_in_drag_uses_the_same_tree_swap_and_reconcile_request() {
+fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+    };
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    host.start();
+    install_drag_tree(&mut host);
+    let second_leaf = host.engine.model().tree.find_leaf(WindowId(2)).unwrap().0;
+    host.engine
+        .model_mut()
+        .tree
+        .set_focused_node(Some(second_leaf));
+    host.engine.model_mut().synchronize_focus_from_tree();
+    world.borrow_mut().activated.clear();
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order.clear();
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+
+    assert_eq!(host.focused_window_id(), Some(WindowId(1)));
+    assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+}
+
+#[test]
+fn a_stand_in_drag_uses_the_same_tree_swap_and_interactive_layout() {
     let standins = TestStandIns {
         stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
     };
@@ -1623,16 +1839,21 @@ fn a_stand_in_drag_uses_the_same_tree_swap_and_reconcile_request() {
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
 
+    let regular_writes_before = world.borrow().writes;
+    let interactive_writes_before = world.borrow().interactive_writes;
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order.clear();
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::OPTION,
         origin: PointerOrigin::Local,
+        point: pointer,
     });
-    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
     world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Local,
+        point: pointer,
     });
 
     assert_eq!(
@@ -1640,10 +1861,17 @@ fn a_stand_in_drag_uses_the_same_tree_swap_and_reconcile_request() {
         vec![WindowId(2), WindowId(1)]
     );
     assert!(
-        host.scheduler
-            .take_for_tick()
-            .expect("a stand-in swap requests reconcile")
-            .contains(spool_domain::DirtyReason::ManualReconcile)
+        world.borrow().interactive_writes > interactive_writes_before,
+        "a stand-in swap must commit through the interactive layout writer"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        regular_writes_before,
+        "a stand-in swap must not run a settled readback layout pass"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a stand-in swap must not enqueue its own settled reconcile"
     );
 }
 

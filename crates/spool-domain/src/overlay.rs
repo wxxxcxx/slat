@@ -1,9 +1,10 @@
 //! Split-handle geometry and pointer interaction.
 
 use crate::{
-    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
+    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect, SpaceId,
     SplitOrientation,
 };
+use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerCursor {
@@ -17,11 +18,12 @@ pub trait InteractionPresenting {
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);
     fn update_split_handles_for_space(
         &mut self,
-        _space: crate::SpaceId,
+        _space: SpaceId,
         placements: &[SplitHandlePlacement],
     ) {
         self.update_split_handles(placements);
     }
+    fn retain_split_handle_spaces(&mut self, _visible_spaces: &BTreeSet<SpaceId>) {}
     fn set_cursor(&mut self, cursor: PointerCursor);
 }
 
@@ -196,13 +198,13 @@ impl SplitHandleDrag {
                 }
                 (point.x - previous.x) / width
             }
-            // AppKit y grows upward; engine coordinates grow downward.
+            // CGEvent locations and engine coordinates both grow downward.
             SplitOrientation::Vertical => {
                 let height = placement.parent_rect.size.height;
                 if height <= 0.0 {
                     return None;
                 }
-                -(point.y - previous.y) / height
+                (point.y - previous.y) / height
             }
         };
         if delta.abs() <= 0.001 {
@@ -271,7 +273,7 @@ mod tests {
         assert_eq!(handles.len(), 1);
         assert_eq!(handles[0].split_id, NodeId(3));
         assert_eq!(handles[0].left_child_index, 0);
-        assert_eq!(handles[0].gap_rect, Rect::new(498.0, 376.0, 4.0, 48.0));
+        assert_eq!(handles[0].gap_rect, Rect::new(496.0, 368.0, 8.0, 64.0));
         assert_eq!(
             split_handle_at(Point::new(500.0, 400.0), &handles).map(|handle| handle.split_id),
             Some(NodeId(3))
@@ -296,7 +298,7 @@ mod tests {
     }
 
     #[test]
-    fn vertical_drag_delta_uses_the_actual_parent_height() {
+    fn vertical_drag_down_increases_the_top_child_ratio() {
         let mut tree = split_tree();
         tree.set_root(Some(ContainerNode::split(
             NodeId(3),
@@ -314,7 +316,18 @@ mod tests {
         let change = drag
             .drag(Point::new(950.0, 500.0))
             .expect("a vertical drag produces one ratio delta");
-        assert!((change.delta - (-100.0 / 800.0)).abs() < 1e-9, "{change:?}");
+        assert!((change.delta - (100.0 / 800.0)).abs() < 1e-9, "{change:?}");
+        tree.adjust_ratio(
+            change.split_id,
+            change.left_child_index,
+            change.delta,
+            tree.config.min_container_size,
+            change.parent_rect,
+        );
+        assert!(
+            tree.root().unwrap().ratios()[0] > 0.5,
+            "dragging down must enlarge the top child"
+        );
     }
 
     #[test]

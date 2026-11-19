@@ -1,0 +1,70 @@
+# 事件路径不得观察自身，也不得阻塞输入
+
+> Status: Accepted. 2026-11-19.
+
+## Context
+
+真实火焰图和 `sample` 暴露出三个会让 daemon 自我激化、并直接破坏输入延迟的问题：
+
+- AX observer 的初始应用集合包含 Spool daemon 自身。handle、backdrop、stand-in 的透明窗口会持续产生 `AXWindowCreated` / `AXUIElementDestroyed`，又被 daemon 当成用户窗口变化，触发下一轮全量对账。
+- AX observer 注册了每个应用的任意 AX 窗口，包括中文输入法候选窗、菜单和浮层。候选窗随每次按键出现/消失时，会产生 `WindowAppeared` / `WindowVanished`，把布局调度器持续置脏。
+- `PointerEvent` 只携带事件类型，没有携带事件时刻的坐标。daemon 处理排队事件时重新读取当前鼠标位置，导致 down/drag/up 都可能读到最后一个位置，split handle 的 down 因此无法命中。
+- split handle 的 mouse-up 路径调用完整 `apply_layout`，包括逐窗口 AX readback 和重试。它虽然只发生在松手后，却会阻塞主线程，并让下一次拖动的事件排队。
+
+性能判断还必须区分 Spool 与系统其他负载。实测中完全停止 Spool 后，WindowServer 仍可能在约 50% CPU，因此“WindowServer 很高”不能单独证明是 Spool 的回归。
+
+## Decision
+
+### 1. Window observer 的输入范围必须最小化
+
+- `WindowObserving` 不观察 daemon 自身 PID。
+- AX fast path 只注册 `AXStandardWindow` 且可缩放的窗口。输入法候选窗、菜单、对话框和其他辅助 AX 窗口不得触发快速路径的 Dirty Mark。
+- 非标准窗口仍可由每秒一次的 Session Window Set Observer 作为事实兜底发现；该 observer 只统计普通层且至少 50×50 的窗口，并排除 Spool 自身进程。
+
+### 2. Pointer event 必须保存事件时刻的坐标
+
+`PointerEvent` 的 down、drag、move、up 都携带 `Point`。生产 adapter 从对应 `NSEvent.CGEvent().location` 读取坐标；不得在 daemon 消费事件时调用 `NSEvent.mouseLocation()` 补读当前位置。`CGEvent.location` 已经是左上原点、Y 向下的引擎坐标；Split Handle 的垂直位移不再翻转，向下拖动必须增大上方容器比例。
+
+### 3. Handle 必须在多显示器和非激活 App 下可命中
+
+- handle 使用 nonactivating `NSPanel`，内容视图接受 first mouse。
+- 每个可见 Space 的 handle 同时保留；更新一个 Space 不得隐藏另一个可见 Space 的 handle。
+- 可见 bounds 就是唯一 hit bounds。当前产品值为厚 `8pt`、最长 `64pt`、默认 `60%` opacity。
+- 方向 cursor 由 view 的 cursor rect 管理。
+
+### 4. 交互提交不得走 settled readback 路径
+
+拖动过程只更新 domain ratio、拖拽目标 overlay 和窗口树，不写被管理窗口。split-handle mouse-up 与成功的 drag-to-swap drop 都使用 `WindowWriting::place_interactive` / `park_interactive` 做交互式落地，目标只能由新树、屏幕范围、上一轮 `LayoutMemory` effect 以及最近一次标准 layout 缓存的 `WindowLimits` / live frame 推导；不得读取 live window、size limits、等待 AX readback 或执行重试，也不得把成功 drop 重新变成一次立即执行的 settled reconcile。
+
+交互帧仍必须重新执行四态判断：容器跨过窗口最小尺寸时立即呈现 Snapshot/Icon stand-in，回到约束范围内时立即 dismiss 并恢复真实窗口。缓存只消除读取，不消除引擎策略。窗口约束发生变化时由下一次标准 reconcile 更新缓存。
+
+交互写入自身产生的短时 `WindowMoved` / `WindowResized` 是 **Interactive Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则 mouse-up 后 0.3 秒的 settled reconcile 会重新读 AX 并阻塞主线程，让同一把手在数秒内无法再次拖动。抑制只针对刚由交互路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。
+
+这是一项有意的延迟优先策略：交互帧优先保证输入跟手，最终一致性由无关事件、Session Window Set Observer 或 Manual Reconcile 保证。
+
+### 5. 性能回归必须先做基线
+
+性能判断至少记录：
+
+- 当前 daemon 各线程的 `sample` / `samply` profile；
+- daemon CPU；
+- WindowServer CPU；
+- 停止 daemon 后的 WindowServer 基线；
+- 调度器 DirtyReason 与重复窗口事件计数。
+
+Rust daemon 首选 `samply`；需要 SVG 火焰图时使用 `cargo flamegraph`。具体命令和解释流程见 `docs/agents/performance-profiling.md`。
+
+## Considered alternatives
+
+- **继续观察所有 AX 窗口再由引擎过滤**：否决。Dirty Mark 已经发生，过滤太晚；输入法候选窗仍会造成全量对账。
+- **只靠每秒 Session Window Set 取代 AX observer**：否决。会损失 moved/resized/minimized 的快速响应；两类 observer 的职责不同。
+- **拖动期间持续写真实窗口**：否决。会放大输入延迟，并让 proxy 边界发生闪烁。
+- **mouse-up 改成普通后台任务**：否决。窗口/UI 写入仍需要正确的 AppKit/AX 时序；正确做法是缩短主线程路径，而不是把同一重路径移到不明确的线程。
+- **提高 RPC timeout 掩盖阻塞**：否决。输入事件不是 IPC，主线程阻塞仍然存在。
+
+## Consequences
+
+- 非标准 AX 窗口不能触发即时 Dirty Mark；最迟由 Session Window Set Observer 的 1 秒轮询发现。
+- `PointerEvent` 是值类型且包含坐标，测试必须显式构造事件位置。
+- interactive commit 暂时不证明应用是否接受最终 frame。后续事实变化会触发标准布局，Manual Reconcile 仍是强制收敛入口。
+- 性能回归必须提供真实 profile 和系统基线，不能只凭主观“卡/不卡”或单一进程 CPU 下结论。

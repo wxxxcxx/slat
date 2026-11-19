@@ -734,6 +734,7 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             display.frame,
             display.visible_frame,
             &pointer_events,
+            &root,
         )
         .and_then(|_| probe_focus(&desktop, &window_ids, display.visible_frame))
         .and_then(|_| probe_floating(&desktop, &window_ids, display.visible_frame))
@@ -821,6 +822,7 @@ fn run_selected_case(
                 display.frame,
                 display.visible_frame,
                 fixture.pointer_events,
+                fixture.root,
             )?;
             Ok(ProbeOutcome::Passed)
         }

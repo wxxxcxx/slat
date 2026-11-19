@@ -7,6 +7,7 @@ import datetime as dt
 import json
 import os
 import platform
+import re
 import runpy
 import shutil
 import signal
@@ -52,6 +53,7 @@ class RegressionCase:
     cleanup: Tuple[str, ...]
     timeout_seconds: int = 120
     granularity_rationale: Optional[str] = None
+    exclusive_global_hotkeys: bool = False
 
 
 CASES: Tuple[RegressionCase, ...] = (
@@ -136,9 +138,10 @@ CASES: Tuple[RegressionCase, ...] = (
         "probe",
         ("macos-27", "accessibility", "input-monitoring"),
         "Exercise the real event tap, spoofed hardware path, drag target selection, split handles, drag overlay, and tree swap behavior.",
-        ("Verify exact hotkey matching and downstream event consumption.", "Drive a helper-window drag with the real coordinate conversion and SessionEventTap path.", "Inspect split-handle and drag-overlay AppKit attributes."),
-        ("Exact hotkeys are consumed and non-matches pass downstream.", "A successful drop swaps slots; a missed drop leaves the tree unchanged.", "Handles and overlays have the required visibility and attributes."),
+        ("Verify exact hotkey matching and downstream event consumption.", "Drive a helper-window drag with the real coordinate conversion and SessionEventTap path.", "Inspect split-handle and drag-overlay AppKit attributes.", "Drag the same split handle twice and require the second tree change within 500ms.", "Invoke swapWindow on a nested split and verify only two leaf windows exchange slots."),
+        ("Exact hotkeys are consumed and non-matches pass downstream.", "A successful drop swaps slots; a missed drop leaves the tree unchanged.", "Handles and overlays have the required visibility and attributes.", "The second same-handle drag is observable within 500ms.", "swapWindow preserves split structure and exchanges only the focused leaf with the directional target leaf."),
         ("Close overlays and clear handles.", "Kill the helper app."),
+        exclusive_global_hotkeys=True,
     ),
     RegressionCase(
         "RM-FOCUS-001",
@@ -511,6 +514,46 @@ def cleanup_probes(check_only: bool = False) -> Tuple[bool, str]:
     return code == 0, (stdout + stderr).strip()
 
 
+def external_spool_daemons() -> List[Dict[str, Any]]:
+    """Find user-owned daemons that may already consume global hotkeys."""
+    try:
+        result = subprocess.run(
+            ["ps", "-axo", "pid=,command="],
+            cwd=REPO_ROOT,
+            text=True,
+            capture_output=True,
+            timeout=10,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    daemons: List[Dict[str, Any]] = []
+    for line in result.stdout.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        pid_text, _, command = stripped.partition(" ")
+        if not pid_text.isdigit():
+            continue
+        if re.search(r"(?:^|/)spool\s+run(?:\s|$)", command) is None:
+            continue
+        if "real-machine-regression" in command or "spool-system-probe" in command:
+            continue
+        daemons.append({"pid": int(pid_text), "command": command})
+    return daemons
+
+
+def daemon_conflict_reason() -> Optional[str]:
+    daemons = external_spool_daemons()
+    if not daemons:
+        return None
+    rendered = ", ".join(f"pid {entry['pid']}: {entry['command']}" for entry in daemons)
+    return (
+        "an external Spool daemon may already own global hotkeys; "
+        f"quit it before running hotkey-sensitive cases ({rendered})"
+    )
+
+
 def parse_probe_events(stdout: str) -> List[Dict[str, Any]]:
     events: List[Dict[str, Any]] = []
     for line in stdout.splitlines():
@@ -791,6 +834,8 @@ def command_preflight(args: argparse.Namespace) -> int:
         "git": git_state(),
         "environment": environment,
         "permissions": permissions,
+        "daemonConflicts": external_spool_daemons(),
+        "warning": daemon_conflict_reason(),
     }
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -801,6 +846,8 @@ def command_preflight(args: argparse.Namespace) -> int:
         print(f"permissions: {payload['permissions']}")
         if payload["reason"]:
             print(f"reason: {payload['reason']}")
+        if payload.get("warning"):
+            print(f"warning: {payload['warning']}")
     return exit_code_for(record["status"])
 
 
@@ -817,6 +864,7 @@ def command_run(args: argparse.Namespace) -> int:
     log_path = run_dir / "stdout.log"
     manifest_path = run_dir / "manifest.json"
     manifest = new_manifest(run_id_value, "automated", args.suite, args.profile, cases)
+    hotkey_conflict = daemon_conflict_reason()
     artifacts: Dict[str, Any] = {}
     records: List[Dict[str, Any]] = []
     cleanup_failure = False
@@ -855,6 +903,8 @@ def command_run(args: argparse.Namespace) -> int:
                 "reason": preflight_record.get("reason"),
                 "environment": preflight_environment,
                 "permissions": preflight_permissions,
+                "daemonConflicts": external_spool_daemons(),
+                "warning": hotkey_conflict,
             }
             if preflight_environment:
                 artifacts["environment"] = preflight_environment
@@ -875,7 +925,21 @@ def command_run(args: argparse.Namespace) -> int:
                 },
                 args.json,
             )
-            if preflight_failure and case.runner in {"probe", "local-cleanup"}:
+            if (
+                case.exclusive_global_hotkeys
+                and hotkey_conflict is not None
+                and preflight_failure is None
+            ):
+                record = {
+                    "event": "case_result",
+                    "case": case.case_id,
+                    "title": case.title,
+                    "status": "BLOCKED",
+                    "reason": hotkey_conflict,
+                    "execution_class": case.execution_class,
+                    "duration_seconds": 0.0,
+                }
+            elif preflight_failure and case.runner in {"probe", "local-cleanup"}:
                 record = {
                     "event": "case_result",
                     "case": case.case_id,
@@ -934,6 +998,8 @@ def command_run(args: argparse.Namespace) -> int:
                 "reason": environment_record.get("reason") if environment_record else None,
                 "environment": artifacts.get("environment"),
                 "permissions": artifacts.get("permissions"),
+                "daemonConflicts": external_spool_daemons(),
+                "warning": hotkey_conflict,
             }
         manifest["artifacts"].update(artifacts)
         manifest["status"] = overall_status(records)
@@ -1217,6 +1283,7 @@ def command_check(args: argparse.Namespace) -> int:
         "event": "check",
         "status": "PASS" if not errors else "FAIL",
         "errors": errors,
+        "warnings": [warning] if (warning := daemon_conflict_reason()) else [],
         "case_count": len(CASES),
         "core_count": sum(case.suite == "core" for case in CASES),
         "human_count": sum(case.runner == "human" for case in CASES),

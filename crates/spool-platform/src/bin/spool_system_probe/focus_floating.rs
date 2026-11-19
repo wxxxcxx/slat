@@ -275,7 +275,10 @@ pub(super) fn probe_floating(
         observed_move.origin.y
     );
 
-    let requested_resize = FloatingGeometry::resize_target(observed_move, FocusDirection::Down);
+    // The helper can already be at its maximum height after earlier real-write
+    // probes. Shrink instead of growing so this assertion exercises AX resize
+    // without depending on the current frame's remaining headroom.
+    let requested_resize = FloatingGeometry::resize_target(observed_move, FocusDirection::Up);
     writer
         .place(window_a, requested_resize, false)
         .map_err(|error| ProbeFailure::Failed(format!("floating resize write: {error}")))?;

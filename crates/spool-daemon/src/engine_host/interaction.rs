@@ -1,7 +1,7 @@
 use super::EngineHost;
 use spool_domain::{
-    DiagnosticsReporting, DragGesture, DragSource, PointerCursor, PointerEvent, ReconcileGate,
-    SharedDragGate, WindowId, WindowWriting, container_under, split_handle_at,
+    DiagnosticEvent, DiagnosticsReporting, DragGesture, DragSource, PointerCursor, PointerEvent,
+    ReconcileGate, SharedDragGate, WindowId, WindowWriting, container_under, split_handle_at,
     split_handle_placements, tiled_window_in_layer_order,
 };
 
@@ -15,24 +15,85 @@ where
         if !self.desktop_io_enabled || !self.engine.tiling_enabled() {
             return;
         }
+        self.report_probe_pointer_event(&event);
         match event {
-            PointerEvent::MouseDown { modifiers, .. } => {
-                self.begin_pointer_interaction(modifiers);
-            }
-            PointerEvent::MouseMoved { .. } => self.refresh_pointer_cursor(),
-            PointerEvent::MouseDragged { .. } => self.update_pointer_drag(),
-            PointerEvent::MouseUp { .. } => self.end_pointer_interaction(),
+            PointerEvent::MouseDown {
+                modifiers, point, ..
+            } => self.begin_pointer_interaction(point, modifiers),
+            PointerEvent::MouseMoved { point, .. } => self.refresh_pointer_cursor_at(point),
+            PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
+            PointerEvent::MouseUp { point, .. } => self.end_pointer_interaction(point),
         }
     }
 
-    fn begin_pointer_interaction(&mut self, modifiers: spool_domain::KeyModifiers) {
-        let Some(point) = self.pointer_location() else {
-            return;
-        };
+    fn report_probe_pointer_event(&self, event: &PointerEvent) {
+        #[cfg(debug_assertions)]
+        if crate::debug_seam::system_probe_window_ids().is_some() {
+            let point = match event {
+                PointerEvent::MouseDown { point, .. }
+                | PointerEvent::MouseDragged { point, .. }
+                | PointerEvent::MouseMoved { point, .. }
+                | PointerEvent::MouseUp { point, .. } => Some(*point),
+            };
+            let placements = self.current_split_handle_placements();
+            let hit = point
+                .and_then(|point| split_handle_at(point, &placements))
+                .is_some();
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert(
+                "event".into(),
+                match event {
+                    PointerEvent::MouseDown { .. } => "down",
+                    PointerEvent::MouseDragged { .. } => "drag",
+                    PointerEvent::MouseMoved { .. } => "move",
+                    PointerEvent::MouseUp { .. } => "up",
+                }
+                .into(),
+            );
+            fields.insert(
+                "point".into(),
+                point
+                    .map(|point| format!("{:.1},{:.1}", point.x, point.y))
+                    .unwrap_or_else(|| "unreadable".into()),
+            );
+            fields.insert("placements".into(), placements.len().to_string());
+            fields.insert(
+                "handle_rects".into(),
+                placements
+                    .iter()
+                    .map(|placement| {
+                        let rect = placement.gap_rect;
+                        format!(
+                            "{:.1},{:.1},{:.1},{:.1}",
+                            rect.origin.x, rect.origin.y, rect.size.width, rect.size.height
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .join("|"),
+            );
+            fields.insert("hit".into(), hit.to_string());
+            fields.insert(
+                "active".into(),
+                self.split_handle_drag.is_active().to_string(),
+            );
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "probe pointer event",
+                fields,
+                std::collections::BTreeMap::new(),
+            ));
+        }
+    }
+
+    fn begin_pointer_interaction(
+        &mut self,
+        point: spool_domain::Point,
+        modifiers: spool_domain::KeyModifiers,
+    ) {
         let placements = self.current_split_handle_placements();
         if self.split_handle_drag.begin(point, &placements) {
             self.scheduler.set_gate(ReconcileGate::Dragging, false);
-            self.refresh_pointer_cursor();
+            self.refresh_pointer_cursor_at(point);
             return;
         }
 
@@ -40,6 +101,11 @@ where
             .standins
             .stand_in_at(point)
             .filter(|window_id| self.engine.model().tree.find_leaf(*window_id).is_some());
+        if let Some(window_id) = standin {
+            self.focus_window_in_current_space(window_id);
+            self.activate_window(window_id);
+            self.present_focus_backdrop();
+        }
         let source_kind = if standin.is_some() {
             DragSource::StandIn
         } else {
@@ -56,10 +122,7 @@ where
         self.update_drag_preview(point);
     }
 
-    fn update_pointer_drag(&mut self) {
-        let Some(point) = self.pointer_location() else {
-            return;
-        };
+    fn update_pointer_drag(&mut self, point: spool_domain::Point) {
         if self.split_handle_drag.is_active() {
             if let Some(change) = self.split_handle_drag.drag(point) {
                 let min_size = self.engine.model().tree.config.min_container_size;
@@ -80,18 +143,14 @@ where
         } else {
             self.update_drag_preview(point);
         }
-        self.refresh_pointer_cursor();
+        self.refresh_pointer_cursor_at(point);
     }
 
-    fn end_pointer_interaction(&mut self) {
-        let Some(point) = self.pointer_location() else {
-            self.cancel_all_pointer_interactions();
-            return;
-        };
+    fn end_pointer_interaction(&mut self, point: spool_domain::Point) {
         if self.split_handle_drag.end() {
             self.scheduler.set_gate(ReconcileGate::Dragging, true);
-            self.refresh_pointer_cursor();
-            self.apply_current_layout();
+            self.refresh_pointer_cursor_at(point);
+            self.apply_interactive_layout();
             return;
         }
 
@@ -123,10 +182,9 @@ where
             .set_gate(ReconcileGate::Dragging, !self.drag_gate.is_closed());
         self.interaction.present_drag_target(None);
         if swapped {
-            self.scheduler
-                .mark_dirty(spool_domain::DirtyReason::ManualReconcile);
+            self.apply_interactive_layout();
         }
-        self.refresh_pointer_cursor();
+        self.refresh_pointer_cursor_at(point);
     }
 
     fn update_drag_preview(&mut self, point: spool_domain::Point) {
@@ -152,12 +210,11 @@ where
             .present_drag_target(target.map(|hit| hit.rect));
     }
 
-    fn refresh_pointer_cursor(&mut self) {
+    fn refresh_pointer_cursor_at(&mut self, point: spool_domain::Point) {
         let cursor = self
             .split_handle_drag
             .cursor()
             .or_else(|| {
-                let point = self.pointer_location()?;
                 split_handle_at(point, &self.current_split_handle_placements())
                     .map(PointerCursor::for_handle)
             })
@@ -170,16 +227,6 @@ where
             return Vec::new();
         };
         split_handle_placements(&self.engine.model().tree, display.visible_frame)
-    }
-
-    fn pointer_location(&self) -> Option<spool_domain::Point> {
-        match self.desktop.pointer_location() {
-            Ok(point) => Some(point),
-            Err(error) => {
-                self.report_error("pointer location unreadable", error.to_string());
-                None
-            }
-        }
     }
 
     pub(super) fn cancel_drag_for_window(&mut self, window_id: WindowId) {

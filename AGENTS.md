@@ -30,6 +30,10 @@ App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.qu
 
 单上下文（single-context）布局：仓库根目录 `GLOSSARY.md` 加 `docs/adr/`。See `docs/agents/domain.md`.
 
+### Command flow
+
+修改快捷键、RPC 命令、swap/move 语义、pointer interaction 或 interactive layout 前，读 `docs/agents/command-flow.md`。
+
 ### Feature slices
 
 实现跨 crate 或多层能力的 feature 前，读 `docs/agents/feature-slices.md`。Ticket 必须是用户可见的纵向切片；`Requires:` 指定的 environment profile 不可用时保持 blocked，不得把 deterministic tests 写成真机通过。连续 review 发现新的跨模块问题类时，停止打补丁并重新切片。
@@ -52,6 +56,7 @@ cargo test --workspace
 
 修改 `spool-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `spool-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md`，运行 `./scripts/real-machine-regression run --suite core --json`；`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
 修改桌面测试入口或 evidence 契约后，读取 `docs/agents/desktop-testing.md`；所有 desktop-disruptive 入口必须通过共享测试锁串行执行。
+性能回归、输入延迟或持续 Dirty Mark 问题，先读 `docs/agents/performance-profiling.md`；必须同时记录 Spool profile、daemon CPU 和停止 daemon 后的 WindowServer 基线。
 
 覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录。当前账本 `phase = "complete"`，49 个 suite 全部 terminal；删除、合并或改名测试时，必须在同一提交更新账本并写明可执行替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
 

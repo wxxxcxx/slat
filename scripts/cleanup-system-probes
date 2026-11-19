@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 PATTERNS = (
@@ -47,9 +49,58 @@ def matching_processes() -> list[tuple[int, str]]:
     return matches
 
 
+def matching_daemons() -> list[tuple[int, str, str, str]]:
+    output = subprocess.run(
+        ["/bin/ps", "eww", "-axo", "pid=,command="],
+        text=True,
+        capture_output=True,
+        check=True,
+    ).stdout
+    matches: list[tuple[int, str, str, str]] = []
+    for line in output.splitlines():
+        fields = line.strip().split(maxsplit=1)
+        if len(fields) != 2:
+            continue
+        pid_text, command = fields
+        try:
+            pid = int(pid_text)
+        except ValueError:
+            continue
+        if pid == os.getpid() or "cleanup-system-probes" in command:
+            continue
+        daemon = re.match(r"(\S*spool)\s+run(?:\s|$)", command)
+        if daemon is None:
+            continue
+        if "SPOOL_SYSTEM_PROBE_WINDOW_IDS=" not in command and "spool-system-probe-" not in command:
+            continue
+        socket_match = re.search(r"SPOOL_SOCKET_PATH=(\S+)", command)
+        if socket_match is None:
+            continue
+        matches.append((pid, daemon.group(1), socket_match.group(1), command))
+    return matches
+
+
+def quit_daemons(daemons: list[tuple[int, str, str, str]]) -> None:
+    for _, daemon, socket_path, _ in daemons:
+        env = os.environ.copy()
+        env["SPOOL_SOCKET_PATH"] = socket_path
+        subprocess.run(
+            [daemon, "rpc", "quit"],
+            env=env,
+            text=True,
+            capture_output=True,
+            timeout=15,
+            check=False,
+        )
+    if daemons:
+        time.sleep(1)
+
+
 def main() -> int:
     check_only = "--check" in sys.argv[1:]
+    daemons = matching_daemons()
     if not check_only:
+        quit_daemons(daemons)
         for pid, _ in matching_processes():
             try:
                 os.kill(pid, signal.SIGKILL)
@@ -61,18 +112,24 @@ def main() -> int:
                     shutil.rmtree(path, ignore_errors=True)
 
     leftovers = matching_processes()
+    daemon_leftovers = matching_daemons()
     dirs = [
         path
         for prefix in TEMP_PREFIXES
         for path in Path(tempfile.gettempdir()).glob(f"{prefix}*")
     ]
-    if leftovers or dirs:
+    if leftovers or daemon_leftovers or dirs:
         for pid, command in leftovers:
             print(f"orphaned probe process: {pid} {command}", file=sys.stderr)
+        for pid, _, socket_path, command in daemon_leftovers:
+            print(
+                f"orphaned probe daemon: {pid} socket={socket_path} {command}",
+                file=sys.stderr,
+            )
         for path in dirs:
             print(f"orphaned probe path: {path}", file=sys.stderr)
         return 1
-    print("system probe cleanup: no orphaned helpers or temporary bundles")
+    print("system probe cleanup: no orphaned daemons, helpers, or temporary bundles")
     return 0
 
 

@@ -147,6 +147,73 @@ impl WindowReading for SystemDesktop {
         )))
     }
 
+    fn live_windows(
+        &self,
+        window_ids: &[WindowId],
+    ) -> Vec<(WindowId, Result<Option<LiveWindow>, ReadError>)> {
+        if !super::accessibility::accessibility_granted() {
+            return window_ids
+                .iter()
+                .map(|window_id| (*window_id, Err(ReadError::AccessibilityDenied)))
+                .collect();
+        }
+        let mut windows = match super::cg::enumerate_all() {
+            Ok(windows) => windows
+                .into_iter()
+                .map(|window| (window.id, window))
+                .collect::<HashMap<_, _>>(),
+            Err(error) => {
+                return window_ids
+                    .iter()
+                    .map(|window_id| (*window_id, Err(error.clone())))
+                    .collect();
+            }
+        };
+        let mut pids = window_ids
+            .iter()
+            .filter_map(|window_id| windows.get(window_id).map(|window| window.pid))
+            .collect::<Vec<_>>();
+        pids.sort_unstable();
+        pids.dedup();
+        let mut facts_by_pid = HashMap::new();
+        for pid in pids {
+            let result = match super::accessibility::window_elements(pid) {
+                Ok(elements) => {
+                    let mut facts = HashMap::new();
+                    for element in elements {
+                        let Ok(Some(window_id)) = super::accessibility::window_id_of(&element)
+                        else {
+                            continue;
+                        };
+                        if let Ok(window_facts) = super::accessibility::read_facts(&element) {
+                            facts.insert(window_id, window_facts);
+                        }
+                    }
+                    Ok(facts)
+                }
+                Err(error) => Err(error),
+            };
+            facts_by_pid.insert(pid, result);
+        }
+        window_ids
+            .iter()
+            .map(|window_id| {
+                let Some(window) = windows.remove(window_id) else {
+                    return (*window_id, Ok(None));
+                };
+                let result = match facts_by_pid.get(&window.pid) {
+                    Some(Ok(facts)) => Ok(Some(super::accessibility::live_window(
+                        window,
+                        facts.get(window_id),
+                    ))),
+                    Some(Err(error)) => Err(error.clone()),
+                    None => Ok(None),
+                };
+                (*window_id, result)
+            })
+            .collect()
+    }
+
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
         let Some(window) = super::cg::window_by_id(window_id)? else {
             return Err(ReadError::Platform(format!(

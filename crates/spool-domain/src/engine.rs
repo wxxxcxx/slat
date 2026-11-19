@@ -16,6 +16,7 @@ pub enum EngineCommand {
         floating_entry: Option<WindowId>,
     },
     Swap(FocusDirection),
+    SwapWindow(FocusDirection),
     SwapContainers {
         container_a: crate::ContainerId,
         container_b: crate::ContainerId,
@@ -424,7 +425,6 @@ impl WindowModel {
             .remove(&space)
             .unwrap_or_default();
         self.current_space = Some(space);
-        self.layout_memory.clear();
         let remembered = self.space_focus_owners.get(&space).copied();
         self.focus_owner =
             Self::resolve_focus_owner(Some(&self.tree), Some(&self.floating_layer), remembered);
@@ -826,6 +826,48 @@ impl WindowModel {
                             };
                         };
                         self.swap_tiling_container_ids(focused_id, target_id)
+                    }
+                };
+                EngineCommandResult::Swapped { outcome }
+            }
+            EngineCommand::SwapWindow(direction) => {
+                let outcome = match self.focus_owner {
+                    FocusOwner::Floating(_) => {
+                        ContainerSwapOutcome::Rejected(ContainerSwapRejection::UnsupportedContainer)
+                    }
+                    FocusOwner::None => {
+                        ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer)
+                    }
+                    FocusOwner::Tiling(focused_id) => {
+                        let Some(focused) = self.tree.find_node(focused_id) else {
+                            return EngineCommandResult::Swapped {
+                                outcome: ContainerSwapOutcome::Rejected(
+                                    ContainerSwapRejection::NotFound,
+                                ),
+                            };
+                        };
+                        let source_id = self.tree.descend_focused(focused);
+                        let Some(source) = self.tree.find_node(source_id) else {
+                            return EngineCommandResult::Swapped {
+                                outcome: ContainerSwapOutcome::Rejected(
+                                    ContainerSwapRejection::NotFound,
+                                ),
+                            };
+                        };
+                        let Some(target) = self.tree.get_tree_next(source, direction) else {
+                            return EngineCommandResult::Swapped {
+                                outcome: ContainerSwapOutcome::Rejected(
+                                    ContainerSwapRejection::NoNeighbour,
+                                ),
+                            };
+                        };
+                        let target_id = self.tree.descend_focused(target);
+                        let outcome = self.swap_tiling_container_ids(source_id, target_id);
+                        if matches!(outcome, ContainerSwapOutcome::Swapped { .. }) {
+                            self.tree.set_focused_node(Some(source_id));
+                            self.focus_owner = FocusOwner::Tiling(source_id);
+                        }
+                        outcome
                     }
                 };
                 EngineCommandResult::Swapped { outcome }
@@ -1506,6 +1548,28 @@ mod tests {
                 outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::CrossTree),
             }
         );
+    }
+
+    #[test]
+    fn window_swap_descends_focused_split_and_swaps_only_leaf_windows() {
+        let mut engine = focusable_engine();
+        engine.model_mut().tree.set_focused_node(Some(NodeId(4)));
+        engine.model_mut().synchronize_focus_from_tree();
+
+        assert_eq!(
+            engine.execute(EngineCommand::SwapWindow(FocusDirection::Left)),
+            EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Swapped {
+                    container_a: NodeId(2),
+                    container_b: NodeId(1),
+                },
+            }
+        );
+        assert_eq!(
+            engine.model().tree.all_window_ids(),
+            vec![WindowId(2), WindowId(1), WindowId(3)]
+        );
+        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
     }
 
     #[test]

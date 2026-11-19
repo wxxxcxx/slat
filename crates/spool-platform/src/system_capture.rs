@@ -12,11 +12,18 @@ use objc2_screen_capture_kit::{
     SCStreamConfiguration,
 };
 use spool_domain::{Capture, CaptureFailure, WindowId, WindowScreenshot};
+use std::cell::RefCell;
 use std::ptr::NonNull;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CALLBACK_TIMEOUT: Duration = Duration::from_secs(2);
+const SHAREABLE_CONTENT_CACHE_TTL: Duration = Duration::from_secs(10);
+
+thread_local! {
+    static SHAREABLE_CONTENT_CACHE:
+        RefCell<Option<(Instant, Retained<SCShareableContent>)>> = const { RefCell::new(None) };
+}
 
 #[derive(Debug, Default, Clone, Copy)]
 pub struct SystemCapture;
@@ -27,6 +34,40 @@ impl SystemCapture {
     }
 
     fn shareable_content() -> Result<Retained<SCShareableContent>, CaptureFailure> {
+        SHAREABLE_CONTENT_CACHE.with(|cache| {
+            let mut cache = cache.borrow_mut();
+            if let Some((captured_at, content)) = cache.as_ref()
+                && captured_at.elapsed() < SHAREABLE_CONTENT_CACHE_TTL
+            {
+                return Ok(content.clone());
+            }
+            let content = Self::fetch_shareable_content()?;
+            *cache = Some((Instant::now(), content.clone()));
+            Ok(content)
+        })
+    }
+
+    fn invalidate_shareable_content() {
+        SHAREABLE_CONTENT_CACHE.with(|cache| {
+            *cache.borrow_mut() = None;
+        });
+    }
+
+    fn selected_window(
+        content: &SCShareableContent,
+        window_id: WindowId,
+    ) -> Option<Retained<objc2_screen_capture_kit::SCWindow>> {
+        let windows = unsafe { content.windows() };
+        for index in 0..windows.count() {
+            let window = windows.objectAtIndex(index);
+            if unsafe { window.windowID() } == window_id.0 {
+                return Some(window);
+            }
+        }
+        None
+    }
+
+    fn fetch_shareable_content() -> Result<Retained<SCShareableContent>, CaptureFailure> {
         let (tx, rx) = mpsc::sync_channel(1);
         let block = RcBlock::new(
             move |content: *mut SCShareableContent, error: *mut NSError| {
@@ -91,22 +132,20 @@ impl Capture for SystemCapture {
         if !super::cg::screen_capture_granted() {
             return Err(CaptureFailure::PermissionDenied);
         }
-        let content = Self::shareable_content()?;
-        let windows = unsafe { content.windows() };
-        let mut selected = None;
-        for index in 0..windows.count() {
-            let window = windows.objectAtIndex(index);
-            if unsafe { window.windowID() } == window_id.0 {
-                selected = Some(window);
-                break;
+        let mut content = Self::shareable_content()?;
+        let window = match Self::selected_window(&content, window_id) {
+            Some(window) => window,
+            None => {
+                Self::invalidate_shareable_content();
+                content = Self::shareable_content()?;
+                Self::selected_window(&content, window_id).ok_or_else(|| {
+                    CaptureFailure::Unavailable(format!(
+                        "window #{} is not in ScreenCaptureKit shareable content",
+                        window_id.0
+                    ))
+                })?
             }
-        }
-        let window = selected.ok_or_else(|| {
-            CaptureFailure::Unavailable(format!(
-                "window #{} is not in ScreenCaptureKit shareable content",
-                window_id.0
-            ))
-        })?;
+        };
         let filter = unsafe {
             SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window)
         };

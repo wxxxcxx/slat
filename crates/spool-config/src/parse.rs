@@ -461,6 +461,7 @@ mod tests {
               { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
               { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", displayId = "display-uuid" },
               { chord = "alt+shift+h", action = "swap", direction = "left" },
+              { chord = "alt+shift+j", action = "swapWindow", direction = "down" },
             }
             "#,
         )
@@ -491,6 +492,10 @@ mod tests {
             bindings[4].command,
             HotkeyCommand::Swap(FocusDirection::Left)
         );
+        assert_eq!(
+            bindings[5].command,
+            HotkeyCommand::SwapWindow(FocusDirection::Down)
+        );
     }
 
     #[test]
@@ -503,6 +508,7 @@ mod tests {
             r#"keys = { { chord = "alt+1", action = "moveContainerToSpace", spaceId = "368", follow = "yes" } }"#,
             r#"keys = { { chord = "alt+1", action = "focusLeft", direction = "left" } }"#,
             r#"keys = { { chord = "alt+1", action = "swap" } }"#,
+            r#"keys = { { chord = "alt+1", action = "swapWindow" } }"#,
             r#"keys = { { chord = "alt+1", action = "switchSpace", direction = "next", typo = "x" } }"#,
         ] {
             assert!(parse_bindings(source).is_err(), "accepted {source}");

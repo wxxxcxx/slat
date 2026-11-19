@@ -266,21 +266,30 @@ impl LayoutEffect {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LayoutWindowFacts {
+    limits: WindowLimits,
+    live_frame: Option<Rect>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutMemory {
     last_applied: HashMap<WindowId, LayoutEffect>,
     unconfirmed_streak: HashMap<WindowId, u8>,
+    window_facts: HashMap<WindowId, LayoutWindowFacts>,
 }
 
 impl LayoutMemory {
     pub fn clear(&mut self) {
         self.last_applied.clear();
         self.unconfirmed_streak.clear();
+        self.window_facts.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
         self.last_applied.remove(&window_id);
         self.unconfirmed_streak.remove(&window_id);
+        self.window_facts.remove(&window_id);
     }
 
     pub fn retry_all_unconfirmed(&mut self) {
@@ -305,6 +314,26 @@ impl LayoutMemory {
 
     fn record_applied(&mut self, window_id: WindowId, effect: LayoutEffect) {
         self.last_applied.insert(window_id, effect);
+    }
+
+    fn record_window_facts(
+        &mut self,
+        window_id: WindowId,
+        limits: WindowLimits,
+        live_frame: Option<Rect>,
+    ) {
+        self.window_facts
+            .insert(window_id, LayoutWindowFacts { limits, live_frame });
+    }
+
+    fn window_facts(&self, window_id: WindowId) -> Option<LayoutWindowFacts> {
+        self.window_facts.get(&window_id).copied()
+    }
+
+    fn record_live_frame(&mut self, window_id: WindowId, frame: Rect) {
+        if let Some(facts) = self.window_facts.get_mut(&window_id) {
+            facts.live_frame = Some(frame);
+        }
     }
 
     fn streak(&self, window_id: WindowId) -> u8 {
@@ -406,6 +435,7 @@ pub struct LayoutPassReport {
     pub writes: usize,
     pub skipped: usize,
     pub errors: usize,
+    pub written_windows: Vec<WindowId>,
 }
 
 pub fn apply_layout(
@@ -443,7 +473,10 @@ pub fn apply_layout(
             }
         };
         let limits = match desktop.size_limits(window_id) {
-            Ok(limits) => limits,
+            Ok(limits) => {
+                memory.record_window_facts(window_id, limits, live.frame);
+                limits
+            }
             Err(error) => {
                 report_error(
                     diagnostics,
@@ -518,6 +551,7 @@ pub fn apply_layout(
         }
 
         report.writes += 1;
+        report.written_windows.push(window_id);
         apply_effect(
             window_id,
             live.title.as_deref(),
@@ -530,6 +564,83 @@ pub fn apply_layout(
         memory.record_applied(window_id, effect);
     }
 
+    report
+}
+
+/// Apply tree geometry using only the previous layout effect projection. This
+/// path is for continuous pointer interaction: it must not read live window
+/// frames or constraints, and it never waits for AX readback.
+pub fn apply_interactive_layout(
+    tree: &ContainerTree,
+    screen_bounds: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> LayoutPassReport {
+    let layouts = tree.compute_layout(screen_bounds);
+    let mut report = LayoutPassReport {
+        layouts: layouts.clone(),
+        ..LayoutPassReport::default()
+    };
+
+    for (node_id, window_id) in tree.all_leaves() {
+        let Some(container_rect) = layouts.get(&node_id).copied() else {
+            continue;
+        };
+        let previous = memory.last_applied.get(&window_id).copied();
+        let effect = if let Some(facts) = memory.window_facts(window_id) {
+            let state = evaluate_window_state_with_frame(
+                facts.limits,
+                facts.live_frame,
+                container_rect,
+                screen_bounds,
+                &tree.config,
+            );
+            LayoutEffect::from_state(&state)
+        } else {
+            match previous {
+                Some(LayoutEffect::PlaceRealWindow(_)) | None => {
+                    LayoutEffect::PlaceRealWindow(container_rect)
+                }
+                Some(LayoutEffect::SnapshotProxy {
+                    offscreen_rect,
+                    best_capture_size,
+                    ..
+                }) => LayoutEffect::SnapshotProxy {
+                    proxy_rect: container_rect,
+                    offscreen_rect,
+                    target_aspect_ratio: if container_rect.size.height > 0.0 {
+                        container_rect.size.width / container_rect.size.height
+                    } else {
+                        1.0
+                    },
+                    best_capture_size,
+                },
+                Some(LayoutEffect::IconProxy { offscreen_rect, .. }) => LayoutEffect::IconProxy {
+                    proxy_rect: container_rect,
+                    offscreen_rect,
+                },
+            }
+        };
+        if previous == Some(effect) {
+            report.skipped += 1;
+            continue;
+        }
+        report.writes += 1;
+        report.written_windows.push(window_id);
+        apply_effect(
+            window_id,
+            None,
+            effect,
+            writer,
+            diagnostics,
+            standins,
+            &mut report,
+        );
+        memory.record_applied(window_id, effect);
+        memory.record_live_frame(window_id, effect.frame());
+    }
     report
 }
 
@@ -576,7 +687,10 @@ fn in_place(effect: LayoutEffect, live_frame: Option<Rect>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{LayoutMemory, WindowTileState, apply_layout, evaluate_window_state};
+    use super::{
+        LayoutMemory, WindowTileState, apply_interactive_layout, apply_layout,
+        evaluate_window_state,
+    };
     use crate::{
         ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
         DisplayInfo, LayoutConfig, LayoutPadding, LiveWindow, Point, ProcessId, ReadError, Rect,
@@ -827,6 +941,53 @@ mod tests {
         assert_eq!(fixture.state.borrow().writes, vec![(id, container)]);
         assert_eq!(report.writes, 1);
         assert_eq!(fixture.state.borrow().windows[&id].frame, Some(container));
+    }
+
+    #[test]
+    fn interactive_layout_uses_cached_limits_for_standin_transitions() {
+        let id = WindowId(5_200_010);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(600.0),
+                min_height: Some(100.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        let initial_screen = fixture.screen;
+        run(&mut fixture, &mut memory);
+        assert!(fixture.standins.presentations.borrow().is_empty());
+        fixture.standins.dismissals.borrow_mut().clear();
+
+        fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
+        apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        assert!(matches!(
+            fixture.standins.presentations.borrow().last(),
+            Some((window_id, _, StandInContent::Snapshot(None))) if *window_id == id
+        ));
+
+        fixture.screen = initial_screen;
+        apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        assert_eq!(fixture.standins.dismissals.borrow().as_slice(), &[id]);
+        assert_eq!(
+            fixture.state.borrow().windows[&id].frame,
+            Some(Rect::new(12.0, 12.0, 976.0, 776.0))
+        );
     }
 
     #[test]

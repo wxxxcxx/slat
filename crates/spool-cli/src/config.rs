@@ -3,9 +3,10 @@ use std::io::{self, Write};
 
 const CONFIG_USAGE: &str = "Usage:
   spool config path     Print the config file path
-  spool config check    Evaluate the config without touching any file
-  spool config reset    Back up the current config and replace it with the bundled default
-  spool config show     Print the bundled default config";
+  spool config check     Evaluate the config without touching any file
+  spool config effective Print the active config path and resolved keybindings
+  spool config reset     Back up the current config and replace it with the bundled default
+  spool config show      Print the bundled default config";
 
 pub(crate) fn run(args: &[String]) -> i32 {
     if args.len() != 1 {
@@ -22,6 +23,20 @@ pub(crate) fn run(args: &[String]) -> i32 {
         "check" => match check(&path) {
             Ok(_config) => {
                 println!("ok");
+                0
+            }
+            Err(error) => {
+                print_error(&error);
+                1
+            }
+        },
+        "effective" => match check(&path) {
+            Ok(config) => {
+                println!("config: {}", path.display());
+                println!("keys: {}", config.key_bindings.len());
+                for binding in config.key_bindings {
+                    println!("  {} -> {}", binding.chord, binding.command.summary());
+                }
                 0
             }
             Err(error) => {

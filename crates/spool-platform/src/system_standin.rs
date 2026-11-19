@@ -2,8 +2,8 @@
 
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSImage, NSImageView, NSRunningApplication, NSVisualEffectView,
-    NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView, NSRunningApplication,
+    NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use spool_domain::{
@@ -13,13 +13,17 @@ use spool_domain::{
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInWindowAttributes {
     pub window_id: WindowId,
     pub level: i64,
     pub transient: bool,
     pub managed: bool,
     pub can_join_all_spaces: bool,
+    pub corner_radius: f64,
+    pub masks_to_bounds: bool,
+    pub stretches_snapshot: bool,
+    pub snapshot_fills_bounds: bool,
 }
 
 struct StandInWindow {
@@ -53,14 +57,28 @@ impl SystemStandInPresenter {
     }
 
     pub fn window_attributes(&self, stand_in: StandIn) -> Option<StandInWindowAttributes> {
-        let window = &self.windows.get(&stand_in)?.window;
+        let standin = self.windows.get(&stand_in)?;
+        let window = &standin.window;
         let behavior = window.collectionBehavior();
+        let layer = standin.effect_view.layer();
         Some(StandInWindowAttributes {
             window_id: WindowId(window.windowNumber().max(0) as u32),
             level: window.level() as i64,
             transient: behavior.contains(NSWindowCollectionBehavior::Transient),
             managed: behavior.contains(NSWindowCollectionBehavior::Managed),
             can_join_all_spaces: behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
+            corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
+            masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
+            stretches_snapshot: standin.snapshot_view.imageScaling()
+                == NSImageScaling::ScaleAxesIndependently,
+            snapshot_fills_bounds: {
+                let frame = standin.snapshot_view.frame();
+                let bounds = standin.effect_view.bounds();
+                frame.origin.x.abs() < f64::EPSILON
+                    && frame.origin.y.abs() < f64::EPSILON
+                    && (frame.size.width - bounds.size.width).abs() < f64::EPSILON
+                    && (frame.size.height - bounds.size.height).abs() < f64::EPSILON
+            },
         })
     }
 
@@ -120,8 +138,14 @@ impl SystemStandInPresenter {
             effect_view.setMaterial(super::presentation::material(self.presentation.material));
             effect_view.setBlendingMode(super::presentation::blending(self.presentation.blending));
             effect_view.setState(super::presentation::state(self.presentation.state));
+            effect_view.setWantsLayer(true);
+            if let Some(layer) = effect_view.layer() {
+                layer.setMasksToBounds(true);
+                layer.setCornerRadius(self.presentation.corner_radius);
+            }
 
             let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
+            snapshot_view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
             let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
             snapshot_view.setHidden(true);
             effect_view.addSubview(&snapshot_view);
@@ -172,6 +196,10 @@ impl StandInPresenter for SystemStandInPresenter {
             NSSize::new(app_kit_rect.size.width, app_kit_rect.size.height),
         );
         window.effect_view.setFrame(bounds);
+        if let Some(layer) = window.effect_view.layer() {
+            layer.setMasksToBounds(true);
+            layer.setCornerRadius(presentation.corner_radius);
+        }
         window.snapshot_view.setFrame(bounds);
         let icon_side = bounds
             .size

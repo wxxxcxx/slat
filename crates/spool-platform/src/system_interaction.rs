@@ -1,16 +1,87 @@
 //! AppKit drag target and split-handle overlays. All Apple objects stay here.
 
-use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2::{
+    AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::{Allocated, Retained},
+};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSCursor, NSTrackingArea, NSTrackingAreaOptions,
-    NSVisualEffectView, NSWindow, NSWindowStyleMask,
+    NSBackingStoreType, NSColor, NSCursor, NSEvent, NSPanel, NSTrackingArea, NSTrackingAreaOptions,
+    NSView, NSVisualEffectView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
     InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor, Rect, SpaceId,
-    SplitHandlePlacement, needs_placement,
+    SplitHandlePlacement, WindowId, needs_placement,
 };
+use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+
+struct FirstMouseHandleViewIvars {
+    orientation: Cell<spool_domain::SplitOrientation>,
+}
+
+define_class!(
+    // SAFETY: NSView supports subclassing; this view stores only a Copy orientation.
+    #[unsafe(super(NSView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = FirstMouseHandleViewIvars]
+    struct FirstMouseHandleView;
+
+    impl FirstMouseHandleView {
+        #[unsafe(method_id(initWithFrame:orientation:))]
+        fn init_with_frame_orientation(
+            this: Allocated<Self>,
+            frame: NSRect,
+            orientation: isize,
+        ) -> Retained<Self> {
+            let orientation = if orientation == 0 {
+                spool_domain::SplitOrientation::Horizontal
+            } else {
+                spool_domain::SplitOrientation::Vertical
+            };
+            let this = this.set_ivars(FirstMouseHandleViewIvars {
+                orientation: Cell::new(orientation),
+            });
+            unsafe { msg_send![super(this), initWithFrame: frame] }
+        }
+
+        #[unsafe(method(acceptsFirstMouse:))]
+        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
+            true
+        }
+
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool {
+            true
+        }
+
+        #[allow(deprecated)]
+        #[unsafe(method(resetCursorRects))]
+        fn reset_cursor_rects(&self) {
+            unsafe { msg_send![super(self), resetCursorRects] }
+            let cursor = match self.ivars().orientation.get() {
+                spool_domain::SplitOrientation::Horizontal => NSCursor::resizeLeftRightCursor(),
+                spool_domain::SplitOrientation::Vertical => NSCursor::resizeUpDownCursor(),
+            };
+            self.addCursorRect_cursor(self.bounds(), &cursor);
+        }
+    }
+);
+
+impl FirstMouseHandleView {
+    fn with_frame(frame: NSRect, orientation: spool_domain::SplitOrientation) -> Retained<Self> {
+        let view: Allocated<Self> = unsafe { msg_send![Self::class(), alloc] };
+        let raw_orientation = match orientation {
+            spool_domain::SplitOrientation::Horizontal => 0_isize,
+            spool_domain::SplitOrientation::Vertical => 1_isize,
+        };
+        unsafe { msg_send![view, initWithFrame: frame, orientation: raw_orientation] }
+    }
+
+    fn set_orientation(&self, orientation: spool_domain::SplitOrientation) {
+        self.ivars().orientation.set(orientation);
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractionWindowAttributes {
@@ -21,6 +92,9 @@ pub struct InteractionWindowAttributes {
     pub is_visible: bool,
     pub content_bounds: Rect,
     pub tracking_area_rects: Vec<Rect>,
+    pub windowserver_is_onscreen: Option<bool>,
+    pub nonactivating_panel: bool,
+    pub accepts_first_mouse: bool,
 }
 
 impl InteractionWindowAttributes {
@@ -37,9 +111,9 @@ struct HandleKey {
 }
 
 struct SplitHandleWindow {
-    window: Retained<NSWindow>,
-    content: Retained<objc2_app_kit::NSView>,
-    pill: Retained<objc2_app_kit::NSView>,
+    window: Retained<NSPanel>,
+    content: Retained<FirstMouseHandleView>,
+    pill: Retained<NSView>,
     tracking: Option<Retained<NSTrackingArea>>,
     placed_rect: Option<Rect>,
 }
@@ -160,10 +234,12 @@ impl InteractionPresenting for SystemInteraction {
                 left_child_index: placement.left_child_index,
             })
             .collect();
-        // Transient windows in other Spaces stay allocated but hidden. The
-        // current Space's pills are the only visible interaction surfaces.
-        for handle in self.handles.values() {
-            handle.window.orderOut(None);
+        // Refresh only this Space's surfaces. Other visible Spaces keep their
+        // handles until the caller supplies the complete visible-Space set.
+        for (key, handle) in &self.handles {
+            if key.space_id == space_id {
+                handle.window.orderOut(None);
+            }
         }
         for placement in placements {
             let key = HandleKey {
@@ -180,6 +256,10 @@ impl InteractionPresenting for SystemInteraction {
             handle
                 .content
                 .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
+            handle.content.set_orientation(placement.orientation);
+            handle
+                .window
+                .invalidateCursorRectsForView(&handle.content.clone());
             let bounds = handle.content.bounds();
             handle.update_tracking_area(bounds);
             let presentation = self.presentation;
@@ -228,6 +308,14 @@ impl InteractionPresenting for SystemInteraction {
         }
     }
 
+    fn retain_split_handle_spaces(&mut self, visible_spaces: &BTreeSet<SpaceId>) {
+        for (key, handle) in &self.handles {
+            if !visible_spaces.contains(&key.space_id) {
+                handle.window.orderOut(None);
+            }
+        }
+    }
+
     fn set_cursor(&mut self, cursor: PointerCursor) {
         self.cursor = cursor;
         #[allow(deprecated)]
@@ -262,9 +350,8 @@ impl SplitHandleWindow {
         placement: &SplitHandlePlacement,
         presentation: InteractionPresentationSpec,
     ) -> Self {
-        let window = borderless_window(
+        let window = borderless_panel(
             marker,
-            false,
             super::presentation::window_level(presentation.handle_window_level),
         );
         window.setCollectionBehavior(super::presentation::behavior(
@@ -272,11 +359,9 @@ impl SplitHandleWindow {
         ));
         window.setAcceptsMouseMovedEvents(true);
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-        let content =
-            objc2_app_kit::NSView::initWithFrame(objc2_app_kit::NSView::alloc(marker), frame);
+        let content = FirstMouseHandleView::with_frame(frame, placement.orientation);
         content.setWantsLayer(true);
-        let pill =
-            objc2_app_kit::NSView::initWithFrame(objc2_app_kit::NSView::alloc(marker), frame);
+        let pill = NSView::initWithFrame(NSView::alloc(marker), frame);
         pill.setWantsLayer(true);
         if let Some(layer) = pill.layer() {
             layer.setBackgroundColor(Some(
@@ -318,6 +403,28 @@ fn tracking_options() -> NSTrackingAreaOptions {
         | NSTrackingAreaOptions::EnabledDuringMouseDrag
 }
 
+fn borderless_panel(
+    marker: MainThreadMarker,
+    level: objc2_app_kit::NSWindowLevel,
+) -> Retained<NSPanel> {
+    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
+        NSPanel::alloc(marker),
+        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
+        NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
+        NSBackingStoreType::Buffered,
+        false,
+    );
+    panel.setFloatingPanel(true);
+    panel.setBecomesKeyOnlyIfNeeded(true);
+    panel.setWorksWhenModal(true);
+    panel.setOpaque(false);
+    panel.setBackgroundColor(Some(&NSColor::clearColor()));
+    panel.setHasShadow(false);
+    panel.setIgnoresMouseEvents(false);
+    panel.setLevel(level);
+    panel
+}
+
 fn borderless_window(
     marker: MainThreadMarker,
     ignores_mouse_events: bool,
@@ -356,8 +463,9 @@ fn window_attributes(
             )
         },
     );
+    let window_number = window.windowNumber();
     InteractionWindowAttributes {
-        window_number: window.windowNumber(),
+        window_number,
         frame: appkit_rect_to_engine(window.frame()),
         level: window.level(),
         ignores_mouse_events: window.ignoresMouseEvents(),
@@ -375,6 +483,20 @@ fn window_attributes(
             })
             .into_iter()
             .collect(),
+        windowserver_is_onscreen: (window_number > 0)
+            .then(|| {
+                super::cg::window_by_id(WindowId(window_number as u32))
+                    .ok()
+                    .flatten()
+                    .map(|window| window.is_on_screen)
+            })
+            .flatten(),
+        nonactivating_panel: window
+            .styleMask()
+            .contains(NSWindowStyleMask::NonactivatingPanel),
+        accepts_first_mouse: window
+            .contentView()
+            .is_some_and(|content| content.acceptsFirstMouse(None)),
     }
 }
 

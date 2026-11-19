@@ -26,11 +26,12 @@ keys = {
   { chord = "alt+v", action = "toggleFloating" },
   { chord = "alt+q", action = "quit" },
 
-  -- Swap the focused tiling container with its directional neighbour.
-  { chord = "alt+shift+h", action = "swap", direction = "left" },
-  { chord = "alt+shift+l", action = "swap", direction = "right" },
-  { chord = "alt+shift+k", action = "swap", direction = "up" },
-  { chord = "alt+shift+j", action = "swap", direction = "down" },
+  -- Swap the focused window with the nearest window in that direction.
+  -- Use action = "swap" only when you intentionally want whole container subtrees.
+  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
+  { chord = "alt+shift+l", action = "swapWindow", direction = "right" },
+  { chord = "alt+shift+k", action = "swapWindow", direction = "up" },
+  { chord = "alt+shift+j", action = "swapWindow", direction = "down" },
 
   -- Switch the Focus Display between ordinary desktop Spaces.
   { chord = "alt+cmd+left", action = "switchSpace", direction = "prev" },

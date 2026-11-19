@@ -23,13 +23,15 @@ use spool_domain::{
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
     SyncStep, SystemEventObserving, WindowFilterOptions, WindowId, WindowLayer,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, apply_layout, resolve_display_target,
-    resolve_space_target, split_handle_placements,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, apply_interactive_layout, apply_layout,
+    resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
+
+const INTERACTIVE_GEOMETRY_ECHO_WINDOW: Duration = Duration::from_secs(2);
 
 pub(crate) trait EngineDesktop:
     WindowReading
@@ -39,6 +41,43 @@ pub(crate) trait EngineDesktop:
     + SpaceSwitching
     + WindowSpaceMoving
 {
+}
+
+struct InteractiveWindowWriter<'a, W>(&'a W);
+
+impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
+    fn place(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        _clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.0.place_interactive(window_id, frame)
+    }
+
+    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.0.place_interactive(window_id, frame)
+    }
+
+    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.0.park_interactive(window_id, frame)
+    }
+
+    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.0.park_interactive(window_id, frame)
+    }
+
+    fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.0.raise(window_id)
+    }
+
+    fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.0.activate(window_id)
+    }
+
+    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.0.minimize(window_id)
+    }
 }
 
 impl<T> EngineDesktop for T where
@@ -110,6 +149,7 @@ where
     floating_geometry_settling: bool,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
+    interactive_geometry_echoes: BTreeMap<WindowId, Instant>,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
@@ -161,6 +201,7 @@ where
             floating_geometry_settling: false,
             session_window_set: None,
             last_session_poll: None,
+            interactive_geometry_echoes: BTreeMap::new(),
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
@@ -186,11 +227,11 @@ where
                     focused_window: self.engine.focused_window_id(),
                     changed: false,
                 },
-                EngineCommand::Swap(_) | EngineCommand::SwapContainers { .. } => {
-                    EngineCommandResult::Swapped {
-                        outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::Busy),
-                    }
-                }
+                EngineCommand::Swap(_)
+                | EngineCommand::SwapWindow(_)
+                | EngineCommand::SwapContainers { .. } => EngineCommandResult::Swapped {
+                    outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::Busy),
+                },
             };
         }
         let result = self.engine.execute(command);
@@ -1068,7 +1109,7 @@ where
         &self,
         display: &DisplayInfo,
     ) -> Result<Vec<spool_domain::LiveWindow>, String> {
-        self.display_live_windows(display, None, false)
+        self.display_live_windows(display, None, true)
     }
 
     fn display_live_windows(
@@ -1077,6 +1118,7 @@ where
         required_space: Option<spool_domain::SpaceId>,
         tolerate_window_errors: bool,
     ) -> Result<Vec<spool_domain::LiveWindow>, String> {
+        let probe_window_ids = crate::debug_seam::system_probe_window_ids();
         let windows = self
             .desktop
             .windows(
@@ -1085,15 +1127,30 @@ where
             )
             .map_err(|error| error.to_string())?;
         let mut seen = BTreeSet::new();
+        let window_ids = windows
+            .into_iter()
+            .filter(|window| {
+                window.layer == WindowLayer::Normal
+                    && probe_window_ids
+                        .as_ref()
+                        .is_none_or(|ids| ids.contains(&window.id))
+                    && seen.insert(window.id)
+            })
+            .map(|window| window.id)
+            .collect::<Vec<_>>();
         let mut live_windows = Vec::new();
-        for window in windows {
-            if !seen.insert(window.id) {
-                continue;
-            }
-            let live = match self.desktop.live_window(window.id) {
+        for (window_id, live) in self.desktop.live_windows(&window_ids) {
+            let live = match live {
                 Ok(Some(live)) => live,
                 Ok(None) => continue,
-                Err(_) if tolerate_window_errors => continue,
+                Err(error) if tolerate_window_errors => {
+                    self.report_window_error(
+                        "window fact unreadable",
+                        window_id,
+                        error.to_string(),
+                    );
+                    continue;
+                }
                 Err(error) => return Err(error.to_string()),
             };
             if live.window.layer != WindowLayer::Normal
@@ -1104,10 +1161,17 @@ where
                 continue;
             }
             if let Some(space) = required_space {
-                let belongs = match self.desktop.spaces_of_window(window.id) {
+                let belongs = match self.desktop.spaces_of_window(window_id) {
                     Ok(Some(spaces)) => spaces.contains(&space),
                     Ok(None) => false,
-                    Err(_) if tolerate_window_errors => false,
+                    Err(error) if tolerate_window_errors => {
+                        self.report_window_error(
+                            "window Space membership unreadable",
+                            window_id,
+                            error.to_string(),
+                        );
+                        false
+                    }
                     Err(error) => return Err(error.to_string()),
                 };
                 if !belongs {
@@ -1145,6 +1209,10 @@ where
             return;
         }
 
+        let visible_space_ids = visible
+            .iter()
+            .map(|(space, _)| *space)
+            .collect::<BTreeSet<_>>();
         let mut membership_changed = false;
         for (space, display) in visible {
             self.adopt_space_if_needed(space, &display);
@@ -1160,6 +1228,8 @@ where
             }
         }
         self.retain_managed_standins();
+        self.interaction
+            .retain_split_handle_spaces(&visible_space_ids);
         // Processing several visible Spaces temporarily changes the model's
         // current tree. Restore the active display's Space before focus
         // adoption, which may then intentionally move to the focused display.
@@ -1178,6 +1248,10 @@ where
                 self.check_and_update_focus();
             }
         }
+        // Multi-display reconciliation temporarily visits every visible
+        // Space. Restore the active Space's transient interaction windows only
+        // after that traversal and focus adoption are complete.
+        self.present_current_interaction();
     }
 
     fn visible_spaces(&self) -> Result<Vec<(spool_domain::SpaceId, DisplayInfo)>, String> {
@@ -1290,10 +1364,18 @@ where
             .iter()
             .map(spool_domain::LiveWindow::id)
             .collect::<BTreeSet<_>>();
+        let probe_window_ids = crate::debug_seam::system_probe_window_ids();
         let all_open = self
             .desktop
             .windows(WindowFilterOptions::all(), None)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(|window| {
+                probe_window_ids
+                    .as_ref()
+                    .is_none_or(|ids| ids.contains(&window.id))
+            })
+            .collect::<Vec<_>>();
         let all_open_ids = all_open
             .iter()
             .map(|window| window.id)
@@ -1331,6 +1413,7 @@ where
             .difference(&current_ids)
             .copied()
             .collect::<Vec<_>>();
+        let mut readable_missing = Vec::new();
         for window_id in missing {
             if !all_open_ids.contains(&window_id) {
                 let mut fields = BTreeMap::new();
@@ -1345,10 +1428,17 @@ where
                 changed = true;
                 continue;
             }
-
-            let live = match self.desktop.live_window(window_id) {
-                Ok(live) => live,
-                Err(error) => {
+            readable_missing.push(window_id);
+        }
+        let mut missing_live = self
+            .desktop
+            .live_windows(&readable_missing)
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        for window_id in readable_missing {
+            let live = match missing_live.remove(&window_id) {
+                Some(Ok(live)) => live,
+                Some(Err(error)) => {
                     self.report_window_error(
                         "window fact unreadable",
                         window_id,
@@ -1356,6 +1446,7 @@ where
                     );
                     continue;
                 }
+                None => continue,
             };
             let Some(live) = live else {
                 continue;
@@ -1452,8 +1543,17 @@ where
         let initialized = self.engine.initialized_spaces();
         if !initialized.is_empty() {
             let displays = self.desktop.displays().unwrap_or_default();
+            let all_open_ids_for_read = all_open.iter().map(|window| window.id).collect::<Vec<_>>();
+            let all_open_live = self
+                .desktop
+                .live_windows(&all_open_ids_for_read)
+                .into_iter()
+                .filter_map(|(window_id, result)| {
+                    result.ok().flatten().map(|live| (window_id, live))
+                })
+                .collect::<HashMap<_, _>>();
             for window in &all_open {
-                let Ok(Some(live)) = self.desktop.live_window(window.id) else {
+                let Some(live) = all_open_live.get(&window.id) else {
                     continue;
                 };
                 if live.is_hidden || live.is_minimized || live.is_full_screen {
@@ -1532,6 +1632,37 @@ where
         self.apply_layout_for(&display);
     }
 
+    fn apply_interactive_layout(&mut self) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        self.apply_interactive_layout_for(&display);
+    }
+
+    fn apply_interactive_layout_for(&mut self, display: &DisplayInfo) {
+        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
+            return;
+        }
+        let writer = InteractiveWindowWriter(&self.writer);
+        let report = {
+            let model = self.engine.model_mut();
+            apply_interactive_layout(
+                &model.tree,
+                display.visible_frame,
+                &writer,
+                &self.desktop_diagnostics,
+                self.standins.as_mut(),
+                &mut model.layout_memory,
+            )
+        };
+        let suppress_until = Instant::now() + INTERACTIVE_GEOMETRY_ECHO_WINDOW;
+        for window_id in report.written_windows {
+            self.interactive_geometry_echoes
+                .insert(window_id, suppress_until);
+        }
+        self.present_current_interaction();
+    }
+
     fn apply_layout_for(&mut self, display: &DisplayInfo) {
         if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
             return;
@@ -1548,7 +1679,27 @@ where
                 &mut model.layout_memory,
             );
         }
-        if let Some(space) = self.engine.current_space() {
+        self.present_current_interaction();
+    }
+
+    fn present_current_interaction(&mut self) {
+        let space = self.engine.current_space();
+        let display = space.and_then(|space| {
+            self.desktop.displays().ok().and_then(|displays| {
+                displays
+                    .iter()
+                    .find(|display| display.current_space == Some(space))
+                    .or_else(|| {
+                        displays.iter().find(|display| {
+                            display.spaces.as_ref().is_some_and(|spaces| {
+                                spaces.iter().any(|candidate| candidate.id == space)
+                            })
+                        })
+                    })
+                    .cloned()
+            })
+        });
+        if let (Some(space), Some(display)) = (space, display) {
             let placements =
                 split_handle_placements(&self.engine.model().tree, display.visible_frame);
             self.interaction
@@ -1721,11 +1872,15 @@ where
         if !self.desktop_io_enabled {
             return;
         }
-        let Ok(windows) = self.desktop.windows(WindowFilterOptions::all(), None) else {
+        let Ok(windows) = self
+            .desktop
+            .windows(WindowFilterOptions::anywhere_any_window(), None)
+        else {
             return;
         };
         let snapshot = windows
             .into_iter()
+            .filter(|window| window.layer == WindowLayer::Normal)
             .map(|window| (window.id, window.is_on_screen))
             .collect::<BTreeSet<_>>();
         if self.session_window_set.as_ref() != Some(&snapshot) {

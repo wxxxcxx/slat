@@ -10,6 +10,8 @@ if [ -f Cargo.toml ]; then
     ./scripts/check-ipc-schema
 fi
 
-if [ -x ./scripts/test-pre-commit.sh ]; then
+if [ -x ./scripts/check ]; then
+    ./scripts/check
+elif [ -x ./scripts/test-pre-commit.sh ]; then
     ./scripts/test-pre-commit.sh
 fi

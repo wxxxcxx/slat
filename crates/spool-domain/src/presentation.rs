@@ -47,6 +47,7 @@ pub struct StandInPresentationSpec {
     pub window_level: PresentationWindowLevel,
     pub has_shadow: bool,
     pub collection_behavior: PresentationCollectionBehavior,
+    pub corner_radius: f64,
     pub icon_side_fraction: f64,
     pub icon_max_side: f64,
 }
@@ -64,6 +65,7 @@ impl Default for StandInPresentationSpec {
                 ignores_cycle: true,
                 can_join_all_spaces: false,
             },
+            corner_radius: 10.0,
             icon_side_fraction: 0.4,
             icon_max_side: 48.0,
         }
@@ -131,10 +133,10 @@ impl Default for InteractionPresentationSpec {
             fill_alpha: 0.15,
             handle_window_level: PresentationWindowLevel::Floating,
             handle_corner_radius: 2.0,
-            handle_thumb_thickness: 4.0,
-            handle_thumb_max_length: 48.0,
-            handle_thumb_fraction: 0.4,
-            handle_thumb_alpha: 0.45,
+            handle_thumb_thickness: 8.0,
+            handle_thumb_max_length: 64.0,
+            handle_thumb_fraction: 0.5,
+            handle_thumb_alpha: 0.6,
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
                 ignores_cycle: false,
@@ -157,6 +159,7 @@ mod tests {
         assert_eq!(standin.window_level, PresentationWindowLevel::Normal);
         assert!(standin.collection_behavior.transient);
         assert!(!standin.collection_behavior.can_join_all_spaces);
+        assert_eq!(standin.corner_radius, 10.0);
         assert_eq!(standin.icon_side_fraction, 0.4);
         assert_eq!(standin.icon_max_side, 48.0);
 

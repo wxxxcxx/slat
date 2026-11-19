@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CONFIG_USAGE: &str = "Usage:\n  spool config path     Print the config file path\n  spool config check    Evaluate the config without touching any file\n  spool config reset    Back up the current config and replace it with the bundled default\n  spool config show     Print the bundled default config\n";
+const CONFIG_USAGE: &str = "Usage:\n  spool config path     Print the config file path\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config path and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempHome(PathBuf);
@@ -101,12 +101,29 @@ fn check_accepts_valid_files_and_rejects_invalid_files_without_rewriting_them() 
     let path = home.config_path();
     fs::create_dir_all(path.parent().unwrap()).unwrap();
 
-    fs::write(&path, "gap = 21\n").unwrap();
+    fs::write(
+        &path,
+        r#"gap = 21
+keys = {
+  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
+}
+"#,
+    )
+    .unwrap();
     let valid = run(&home, &["config", "check"]);
     assert!(valid.status.success());
     assert_eq!(String::from_utf8(valid.stdout).unwrap(), "ok\n");
     assert!(valid.stderr.is_empty());
-    assert_eq!(fs::read_to_string(&path).unwrap(), "gap = 21\n");
+    let effective = run(&home, &["config", "effective"]);
+    assert!(effective.status.success());
+    assert_eq!(
+        String::from_utf8(effective.stdout).unwrap(),
+        format!(
+            "config: {}\nkeys: 1\n  alt+shift+h -> swapWindow direction=left\n",
+            path.display()
+        )
+    );
+    assert!(effective.stderr.is_empty());
 
     let invalid_source = "gap = 'wide'\n";
     fs::write(&path, invalid_source).unwrap();

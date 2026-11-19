@@ -86,6 +86,12 @@ impl ObserverRuntime {
             .map_err(|error| error.to_string())?;
         let mut appeared = Vec::new();
         for element in elements {
+            let Ok(facts) = accessibility::read_facts(&element) else {
+                continue;
+            };
+            if !is_observable_window(&facts) {
+                continue;
+            }
             let Some(window_id) =
                 accessibility::window_id_of(&element).map_err(|error| error.to_string())?
             else {
@@ -205,7 +211,7 @@ impl SystemWindowObserver {
         for index in 0..applications.count() {
             let application = applications.objectAtIndex(index);
             let pid = application.processIdentifier();
-            if pid > 0 {
+            if should_observe_application(pid) {
                 let pid = ProcessId(pid);
                 if !pids.contains(&pid) {
                     pids.push(pid);
@@ -313,6 +319,18 @@ impl WindowObserving for SystemWindowObserver {
     }
 }
 
+fn is_observable_window(facts: &accessibility::AXWindowFacts) -> bool {
+    facts
+        .subrole
+        .as_deref()
+        .is_some_and(|subrole| subrole.ends_with("StandardWindow"))
+        && facts.is_resizable
+}
+
+fn should_observe_application(pid: i32) -> bool {
+    pid > 0 && pid != std::process::id() as i32
+}
+
 fn add_notification(
     observer: &AXObserver,
     element: &AXUIElement,
@@ -352,5 +370,37 @@ unsafe extern "C-unwind" fn ax_changed(
     let key = unsafe { CFHash(element.as_ptr().cast()) };
     if let Some(runtime) = runtime.upgrade() {
         runtime.borrow_mut().receive(pid, name, window_id, key);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{is_observable_window, should_observe_application};
+    use crate::accessibility::AXWindowFacts;
+
+    #[test]
+    fn window_observation_only_tracks_resizable_standard_windows() {
+        let standard = AXWindowFacts {
+            subrole: Some("AXStandardWindow".into()),
+            is_resizable: true,
+            ..AXWindowFacts::default()
+        };
+        assert!(is_observable_window(&standard));
+        assert!(!is_observable_window(&AXWindowFacts {
+            is_resizable: false,
+            ..standard.clone()
+        }));
+        assert!(!is_observable_window(&AXWindowFacts {
+            subrole: Some("AXDialog".into()),
+            ..standard
+        }));
+    }
+
+    #[test]
+    fn window_observation_excludes_the_daemon_process_itself() {
+        let own_pid = std::process::id() as i32;
+        assert!(!should_observe_application(own_pid));
+        assert!(!should_observe_application(0));
+        assert!(should_observe_application(own_pid.saturating_add(1)));
     }
 }

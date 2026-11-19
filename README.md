@@ -82,6 +82,7 @@ quit              优雅终止守护进程（先把停放窗口移回屏幕）
 rpc <method> [k:v] 直接发一条 JSON-RPC 请求
 config path       打印配置文件路径
 config check      求值配置但不碰任何文件
+config effective  打印当前生效的配置路径与解析后的快捷键
 config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
 ```
@@ -118,10 +119,16 @@ keys = {
   { chord = "alt+g", action = "focusTiling" },
   { chord = "alt+v", action = "toggleFloating" },
   { chord = "alt+q", action = "quit" },
+
+  -- Swap the focused window with the nearest window in that direction.
+  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
+  { chord = "alt+shift+l", action = "swapWindow", direction = "right" },
+  { chord = "alt+shift+k", action = "swapWindow", direction = "up" },
+  { chord = "alt+shift+j", action = "swapWindow", direction = "down" },
 }
 ```
 
-配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config reset` 是显式出路（会先备份现有文件）。
+配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config effective` 展示实际生效的快捷键与动作语义，`spool config reset` 是显式出路（会先备份现有文件）。
 
 字段语义与每条规则的理由见：
 

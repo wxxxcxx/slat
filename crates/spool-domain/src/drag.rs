@@ -8,20 +8,24 @@ pub enum PointerOrigin {
     Local,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum PointerEvent {
     MouseDown {
         modifiers: KeyModifiers,
         origin: PointerOrigin,
+        point: Point,
     },
     MouseDragged {
         origin: PointerOrigin,
+        point: Point,
     },
     MouseMoved {
         origin: PointerOrigin,
+        point: Point,
     },
     MouseUp {
         origin: PointerOrigin,
+        point: Point,
     },
 }
 

@@ -115,7 +115,9 @@ spool-testkit 只通过 dev-dependency 被测试使用
 
 - AppKit 主线程独占 `EngineState` 和所有窗口/Overlay 对象。
 - 不使用 `Arc<Mutex<EngineState>>` 作为全局业务状态。
-- AX 事件在主 run loop 转成纯值。
+- AX 事件在主 run loop 转成纯值。Window observer 排除 daemon 自身 PID，只注册可缩放的 `AXStandardWindow`；输入法候选窗与其它辅助窗口不得触发 AX fast-path Dirty Mark。
+- PointerEvent 的 down/drag/move/up 必须携带事件时刻的 `CGEvent.location`；禁止等 daemon 消费队列时再读当前鼠标位置。
+- split handle mouse-up 使用 interactive geometry write，不做逐窗口 readback/retry；最终一致性交给后续窗口事件或 Manual Reconcile。
 - IPC listener、Capture 和截图 worker 只持有值、命令与通道。
 - IPC 请求在主线程执行 engine command，完成后再写回 response。
 - 平台能力端口为：`WindowReading`、`DisplayAndSpaceReading`、`PointerReading`、`SpaceSwitching`、`WindowWriting`、`WindowObservation`、`Capture`、`DiagnosticsReporting`、`StandInPresenter`。

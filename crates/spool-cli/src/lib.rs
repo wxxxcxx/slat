@@ -869,6 +869,7 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
 Config Commands (operate on ~/.config/spool/init.lua, no daemon needed):
   config path       Print the config file path
   config check      Evaluate the config without touching any file
+  config effective  Print the active config path and resolved keybindings
   config reset      Back up the current config and replace it with the bundled default
   config show       Print the bundled default config
 

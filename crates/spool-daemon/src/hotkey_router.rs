@@ -24,6 +24,13 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
                 direction.as_str().into(),
             )])),
         ),
+        HotkeyCommand::SwapWindow(direction) => (
+            RPCMethod::Swap,
+            Some(HashMap::from([
+                ("direction".into(), direction.as_str().into()),
+                ("scope".into(), "window".into()),
+            ])),
+        ),
         HotkeyCommand::SwitchSpace(target) => {
             (RPCMethod::SwitchSpace, Some(space_target_params(target)))
         }
@@ -178,22 +185,22 @@ mod tests {
             (
                 "alt+shift+h",
                 spool_ipc::RPCMethod::Swap,
-                params(&[("direction", "left")]),
+                params(&[("direction", "left"), ("scope", "window")]),
             ),
             (
                 "alt+shift+l",
                 spool_ipc::RPCMethod::Swap,
-                params(&[("direction", "right")]),
+                params(&[("direction", "right"), ("scope", "window")]),
             ),
             (
                 "alt+shift+k",
                 spool_ipc::RPCMethod::Swap,
-                params(&[("direction", "up")]),
+                params(&[("direction", "up"), ("scope", "window")]),
             ),
             (
                 "alt+shift+j",
                 spool_ipc::RPCMethod::Swap,
-                params(&[("direction", "down")]),
+                params(&[("direction", "down"), ("scope", "window")]),
             ),
             (
                 "alt+cmd+left",

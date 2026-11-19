@@ -110,6 +110,11 @@ impl WindowWriting for SystemWindowWriter {
         })
     }
 
+    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        let element = self.element(window_id)?;
+        Self::run_protocol(&element, frame)
+    }
+
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
         super::accessibility::perform_action(&element, "AXRaise")
