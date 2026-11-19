@@ -893,6 +893,65 @@ fn manual_reconcile_corrects_geometry_before_returning_ran() {
 }
 
 #[test]
+fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    assert!(
+        host.engine
+            .layout_memory_for_space(SpaceId(7))
+            .unwrap()
+            .interaction_rect(WindowId(1))
+            .is_some()
+    );
+
+    for window_id in [WindowId(3), WindowId(4)] {
+        world.borrow_mut().windows.push(live_window(window_id));
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(8)]);
+    }
+    world.borrow_mut().space = SpaceId(8);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    for window_id in [WindowId(3), WindowId(4)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_some()
+        );
+    }
+
+    world.borrow_mut().space = SpaceId(7);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(
+        host.engine.window_ids_for_space(SpaceId(8)),
+        vec![WindowId(3), WindowId(4)],
+        "Manual Reconcile must leave members of an unrelated Known Space alone"
+    );
+    for window_id in [WindowId(3), WindowId(4)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_some(),
+            "Manual Reconcile must not clear an unrelated Known Space's layout facts"
+        );
+    }
+    assert!(
+        host.engine
+            .layout_memory_for_space(SpaceId(7))
+            .unwrap()
+            .interaction_rect(WindowId(1))
+            .is_some(),
+        "the current Known Space keeps its own layout facts"
+    );
+}
+
+#[test]
 fn manual_reconcile_queues_behind_a_gate_and_disabled_does_no_work() {
     let (mut host, world, _) = host_with_state();
     host.start();
@@ -1457,6 +1516,77 @@ fn hidden_and_minimized_managed_windows_are_not_restored() {
     let before = diagnostics.0.borrow().len();
     assert_eq!(host.graceful_restore(), 0);
     assert_eq!(diagnostics.0.borrow().len(), before);
+}
+
+/// A window too large for its display is parked behind a stand-in proxy, which
+/// is the observable fact rescue and shutdown-restore must not mistake for a
+/// foreign orphan.
+fn park_too_large(window_id: WindowId, world: &Rc<RefCell<TestWorld>>) {
+    world.borrow_mut().limits.insert(
+        window_id,
+        WindowLimits {
+            min_width: Some(2_000.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+}
+
+/// Leaves the active display on a Known Space that owns no window, so every
+/// parked window of the engine belongs to a background Known Space.
+fn switch_to_an_empty_background_space(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+) {
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+}
+
+#[test]
+fn rescue_skips_a_parked_window_that_belongs_to_a_background_known_space() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    assert!(host.engine.parks_real_window(WindowId(1)));
+    let parked_frame = world.borrow().frames[&WindowId(1)];
+
+    switch_to_an_empty_background_space(&mut host);
+    assert_eq!(
+        host.engine.parked_window_ids(),
+        vec![WindowId(1)],
+        "a window parked by another Known Space is still this engine's own"
+    );
+
+    let outcome = host.rescue();
+    assert_eq!(outcome, RescueOutcome::new(1, 1, 0, 0));
+    assert_eq!(
+        world.borrow().frames[&WindowId(1)],
+        parked_frame,
+        "rescue must not move a window the engine parked in another Known Space"
+    );
+    assert!(!diagnostics.0.borrow().iter().any(|event| {
+        event.message == "window rescued from offscreen"
+            && event.fields.get("window") == Some(&"1".to_string())
+    }));
+}
+
+#[test]
+fn graceful_restore_restores_parked_windows_of_every_known_space() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+
+    switch_to_an_empty_background_space(&mut host);
+    assert_eq!(host.graceful_restore(), 0);
+    assert!(
+        frame_is_visible(
+            world.borrow().frames[&WindowId(1)],
+            &[Rect::new(0.0, 0.0, 1920.0, 1080.0)]
+        ),
+        "shutdown must restore windows parked by any Known Space, not only the current one"
+    );
 }
 
 #[test]
@@ -3189,6 +3319,70 @@ fn moving_a_split_container_to_hidden_space_keeps_focus_on_the_source_space() {
     assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().spaces[&WindowId(1)], vec![SpaceId(8)]);
     assert_eq!(world.borrow().spaces[&WindowId(2)], vec![SpaceId(8)]);
+}
+
+#[test]
+fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let before = host.engine.window_ids_for_space(SpaceId(7));
+    assert_eq!(before, vec![WindowId(1), WindowId(2)]);
+    let root_id = host.engine.model().tree().root().unwrap().id();
+    host.engine.set_focused_node(Some(root_id));
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert!(host.engine.window_ids_for_space(SpaceId(7)).is_empty());
+    assert_eq!(host.engine.window_ids_for_space(SpaceId(8)), before);
+    for window_id in [WindowId(1), WindowId(2)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(7))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_none(),
+            "a window that left a Known Space keeps no layout fact there"
+        );
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_none(),
+            "the target forgets the rect the window had before it arrived"
+        );
+    }
+
+    world.borrow_mut().space = SpaceId(8);
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(8));
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(
+        host.engine.window_ids_for_space(SpaceId(8)),
+        before,
+        "the target's membership survives its first layout pass"
+    );
+    for window_id in [WindowId(1), WindowId(2)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_some(),
+            "the target's layout pass records the moved windows"
+        );
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(7))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_none(),
+            "the source stays clean after the target lays the windows out"
+        );
+    }
 }
 
 #[test]

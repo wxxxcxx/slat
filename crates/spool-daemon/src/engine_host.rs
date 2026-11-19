@@ -1394,7 +1394,11 @@ where
             self.report_state_transition("space changed", "space", active_space.0.to_string());
         }
 
-        if !self.engine.model().tree().all_window_ids().is_empty() {
+        if self
+            .engine
+            .tree_for_space(active_space)
+            .is_some_and(|tree| !tree.all_window_ids().is_empty())
+        {
             return;
         }
         let live_windows = match self.current_managed_live_windows(display) {
@@ -1440,14 +1444,13 @@ where
             .map(|window| window.id)
             .collect::<BTreeSet<_>>();
 
-        let mut managed_before = self
+        let managed_before = self
             .engine
-            .model()
-            .tree()
-            .all_window_ids()
+            .current_space()
+            .map(|space| self.engine.window_ids_for_space(space))
+            .unwrap_or_default()
             .into_iter()
             .collect::<BTreeSet<_>>();
-        managed_before.extend(self.engine.model().floating_layer().order().iter().copied());
         let mut changed = false;
 
         for live in &current_windows {
@@ -1662,7 +1665,7 @@ where
             }
         }
 
-        let managed_ids = self.engine.model().all_managed_window_ids();
+        let managed_ids = self.engine.managed_window_ids();
         self.observe_managed_applications(&managed_ids);
         Ok(changed)
     }
@@ -1961,8 +1964,7 @@ where
     fn retain_managed_standins(&mut self) {
         let keep = self
             .engine
-            .model()
-            .all_managed_window_ids()
+            .managed_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
         self.standins.retain_presented(&keep);

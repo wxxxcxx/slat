@@ -31,20 +31,15 @@ where
             &self.desktop_diagnostics,
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .orphan_rescue(|window_id| {
-            self.engine
-                .model()
-                .layout_memory()
-                .parks_real_window(window_id)
-        })
+        .orphan_rescue(|window_id| self.engine.parks_real_window(window_id))
     }
 
     pub(crate) fn graceful_restore(&mut self) -> usize {
         if !self.desktop_io_enabled {
             return 0;
         }
-        let managed = self.engine.model().all_managed_window_ids();
-        let parked = self.engine.model().layout_memory().parked_window_ids();
+        let managed = self.engine.managed_window_ids();
+        let parked = self.engine.parked_window_ids();
         RestoreService::new(
             &self.desktop,
             &self.desktop,

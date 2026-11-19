@@ -247,6 +247,19 @@ impl WindowModel {
         self.spaces.floating_layer_for_space(space)
     }
 
+    pub fn layout_memory_for_space(&self, space: SpaceId) -> Option<&LayoutMemory> {
+        self.spaces.layout_memory_for_space(space)
+    }
+
+    /// Parked windows of every Known Space, not only the current one.
+    pub fn parked_window_ids(&self) -> Vec<WindowId> {
+        self.spaces.parked_window_ids()
+    }
+
+    pub fn parks_real_window(&self, window_id: WindowId) -> bool {
+        self.spaces.parks_real_window(window_id)
+    }
+
     pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
         self.spaces.focus_owner_for_space(space)
     }
@@ -516,6 +529,23 @@ impl EngineState {
 
     pub fn floating_layer_for_space(&self, space: SpaceId) -> Option<&FloatingLayer> {
         self.model.floating_layer_for_space(space)
+    }
+
+    pub fn layout_memory_for_space(&self, space: SpaceId) -> Option<&LayoutMemory> {
+        self.model.layout_memory_for_space(space)
+    }
+
+    /// Windows managed by any Known Space, in either layer.
+    pub fn managed_window_ids(&self) -> Vec<WindowId> {
+        self.model.all_managed_window_ids()
+    }
+
+    pub fn parked_window_ids(&self) -> Vec<WindowId> {
+        self.model.parked_window_ids()
+    }
+
+    pub fn parks_real_window(&self, window_id: WindowId) -> bool {
+        self.model.parks_real_window(window_id)
     }
 
     pub fn window_ids_for_space(&self, space: SpaceId) -> Vec<WindowId> {

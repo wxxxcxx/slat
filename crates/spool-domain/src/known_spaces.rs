@@ -305,6 +305,27 @@ impl KnownSpaces {
         self.spaces.get(&space).map(|state| &state.floating_layer)
     }
 
+    pub fn layout_memory_for_space(&self, space: SpaceId) -> Option<&LayoutMemory> {
+        self.spaces.get(&space).map(|state| &state.layout_memory)
+    }
+
+    /// Windows that any Known Space's Layout Memory recorded as parked behind a
+    /// stand-in proxy. Rescue and restore ask this instead of assuming the
+    /// current Space owns every parked window.
+    pub fn parked_window_ids(&self) -> Vec<WindowId> {
+        let mut ids = BTreeSet::new();
+        for state in self.spaces.values() {
+            ids.extend(state.layout_memory.parked_window_ids());
+        }
+        ids.into_iter().collect()
+    }
+
+    pub fn parks_real_window(&self, window_id: WindowId) -> bool {
+        self.spaces
+            .values()
+            .any(|state| state.layout_memory.parks_real_window(window_id))
+    }
+
     pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
         self.spaces
             .get(&space)
@@ -541,6 +562,7 @@ impl KnownSpaces {
                 state.user_floating.remove(&window_id);
                 state.tree.remove(window_id);
                 state.floating_layer.remove(window_id);
+                state.layout_memory.forget(window_id);
             }
         }
 
@@ -714,8 +736,9 @@ impl KnownSpaces {
     }
 
     /// Drops a window from every Known Space except `keep`, so a window that
-    /// reappears in one Space cannot linger in the others. User-floating intent
-    /// follows the window into the Space that keeps it.
+    /// reappears in one Space cannot linger in the others. All five facts leave
+    /// the Spaces that lose the window; user-floating intent follows it into the
+    /// Space that keeps it.
     pub fn forget_window_in_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
         let mut was_user_floating = false;
         for (space, state) in &mut self.spaces {
@@ -725,7 +748,7 @@ impl KnownSpaces {
             state.tree.remove(window_id);
             state.floating_layer.remove(window_id);
             state.layout_memory.forget(window_id);
-            was_user_floating |= state.user_floating.contains(&window_id);
+            was_user_floating |= state.user_floating.remove(&window_id);
             state.restore_focus_owner();
         }
         if was_user_floating && let Some(state) = self.spaces.get_mut(&keep) {
@@ -733,6 +756,9 @@ impl KnownSpaces {
         }
     }
 
+    /// Drops a window from one Known Space. The Tree, Floating Layer, Focus
+    /// Owner, user-floating intent and Layout Memory of that Space stop naming
+    /// the window; other Known Spaces are untouched.
     pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) -> bool {
         let Some(state) = self.spaces.get_mut(&space) else {
             return false;
@@ -740,6 +766,7 @@ impl KnownSpaces {
         let was_focused_float = state.focus_owner == FocusOwner::Floating(window_id);
         state.tree.remove(window_id);
         state.floating_layer.remove(window_id);
+        state.user_floating.remove(&window_id);
         state.layout_memory.forget(window_id);
         if was_focused_float {
             state.recover_floating_focus();
@@ -1163,8 +1190,9 @@ mod tests {
     use crate::{
         ContainerNode, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, FocusCommand,
         FocusOwner, LayoutConfig, LiveWindow, NodeId, Point, ReadError, Rect, SpaceId,
-        SplitOrientation, StandIn, StandInContent, StandInPresenter, Window, WindowFilterOptions,
-        WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError, WindowWriting,
+        SplitOrientation, StandIn, StandInContent, StandInPresenter, Window, WindowClass,
+        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
+        WindowWriting,
     };
     use std::collections::BTreeSet;
 
@@ -2081,6 +2109,230 @@ mod tests {
         assert_eq!(spaces.window_space(WindowId(404)), None);
     }
 
+    /// Known Space #1 tiles windows 1 and 2, floats window 70 with user-floating
+    /// intent and the Floating focus; Known Space #2 tiles window 9.
+    /// Both Spaces have been laid out, so both own Layout Memory facts.
+    fn two_laid_out_spaces_world() -> KnownSpaces {
+        let mut desktop = FixedDesktop::default();
+        for window_id in [1, 2, 9, 70] {
+            desktop.record(WindowId(window_id));
+        }
+        let writer = NullWriter;
+        let diagnostics = NullDiagnostics;
+        let mut standins = NullStandIns;
+
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.set_tree_root(Some(two_leaf_split([0.5, 0.5])));
+        spaces.add_floating_window(WindowId(70));
+        spaces.focus_floating_window(WindowId(70));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(9), WindowId(9))));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+
+        spaces.switch_space(SpaceId(1));
+        spaces
+    }
+
+    #[test]
+    fn a_window_that_leaves_other_known_spaces_takes_its_user_floating_intent_with_it() {
+        let mut spaces = two_laid_out_spaces_world();
+        assert_eq!(
+            spaces.view(SpaceId(1)).unwrap().focus_owner(),
+            FocusOwner::Floating(WindowId(70))
+        );
+
+        spaces.forget_window_in_other_spaces(WindowId(70), SpaceId(2));
+
+        let first = spaces.view(SpaceId(1)).unwrap();
+        assert!(
+            !first.floating_layer().contains(WindowId(70)),
+            "the window leaves the Floating Layer of the Space that lost it"
+        );
+        assert!(
+            first.user_floating().is_empty(),
+            "the window leaves the user-floating intent of the Space that lost it"
+        );
+        assert_ne!(
+            first.focus_owner(),
+            FocusOwner::Floating(WindowId(70)),
+            "the Focus Owner of the Space that lost the window is legalized"
+        );
+        assert_eq!(
+            spaces.view(SpaceId(2)).unwrap().user_floating(),
+            &BTreeSet::from([WindowId(70)]),
+            "the user-floating intent follows the window into the Space that keeps it"
+        );
+    }
+
+    #[test]
+    fn a_window_that_leaves_other_known_spaces_takes_its_layout_facts_with_it() {
+        let mut spaces = two_laid_out_spaces_world();
+        assert!(
+            spaces
+                .view(SpaceId(1))
+                .unwrap()
+                .layout_memory()
+                .interaction_rect(WindowId(1))
+                .is_some()
+        );
+
+        spaces.forget_window_in_other_spaces(WindowId(1), SpaceId(2));
+
+        let first = spaces.view(SpaceId(1)).unwrap();
+        assert_eq!(
+            first.tree().all_window_ids(),
+            vec![WindowId(2)],
+            "the window leaves the Tree of the Space that lost it"
+        );
+        assert!(
+            first
+                .layout_memory()
+                .interaction_rect(WindowId(1))
+                .is_none(),
+            "the window leaves the Layout Memory of the Space that lost it"
+        );
+        assert!(
+            first
+                .layout_memory()
+                .interaction_rect(WindowId(2))
+                .is_some(),
+            "a window that stayed keeps its layout fact"
+        );
+        assert_ne!(
+            first.focus_owner(),
+            FocusOwner::Tiling(NodeId(1)),
+            "the Focus Owner no longer names the container that left"
+        );
+        assert!(
+            spaces
+                .view(SpaceId(2))
+                .unwrap()
+                .layout_memory()
+                .interaction_rect(WindowId(9))
+                .is_some(),
+            "the Space that keeps the window is untouched"
+        );
+    }
+
+    #[test]
+    fn removing_a_window_from_one_known_space_clears_all_five_facts_there() {
+        let mut spaces = two_laid_out_spaces_world();
+
+        assert!(spaces.remove_from_space(SpaceId(1), WindowId(70)));
+
+        let first = spaces.view(SpaceId(1)).unwrap();
+        assert!(!first.floating_layer().contains(WindowId(70)));
+        assert!(
+            first.user_floating().is_empty(),
+            "a removed window must not keep user-floating intent"
+        );
+        assert_ne!(first.focus_owner(), FocusOwner::Floating(WindowId(70)));
+        assert!(
+            first
+                .layout_memory()
+                .interaction_rect(WindowId(70))
+                .is_none()
+        );
+        assert!(
+            spaces.view(SpaceId(2)).unwrap().user_floating().is_empty(),
+            "removing a window from one Space moves no intent into another"
+        );
+
+        assert!(spaces.remove_from_space(SpaceId(1), WindowId(1)));
+        let first = spaces.view(SpaceId(1)).unwrap();
+        assert_eq!(first.tree().all_window_ids(), vec![WindowId(2)]);
+        assert!(
+            first
+                .layout_memory()
+                .interaction_rect(WindowId(1))
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn an_ignored_window_leaves_no_layout_fact_behind() {
+        let mut desktop = FixedDesktop::default();
+        desktop.record(WindowId(1));
+        let writer = NullWriter;
+        let diagnostics = NullDiagnostics;
+        let mut standins = NullStandIns;
+
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(1), WindowId(1))));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+        assert!(
+            spaces
+                .current_view()
+                .unwrap()
+                .layout_memory()
+                .interaction_rect(WindowId(1))
+                .is_some()
+        );
+
+        let mut gone = live_window(WindowId(1));
+        gone.window.is_on_screen = false;
+        assert_eq!(
+            spaces.reconcile_live_window(&gone, bounds()),
+            Some(WindowClass::Ignored)
+        );
+
+        let view = spaces.view(SpaceId(1)).unwrap();
+        assert!(view.tree().all_window_ids().is_empty());
+        assert!(!view.floating_layer().contains(WindowId(1)));
+        assert!(view.user_floating().is_empty());
+        assert!(
+            view.layout_memory().interaction_rect(WindowId(1)).is_none(),
+            "a window that is no longer managed leaves no layout fact"
+        );
+    }
+
+    #[test]
+    fn parked_windows_are_reported_across_every_known_space() {
+        let mut desktop = FixedDesktop::default();
+        desktop.record_parked(WindowId(1));
+        desktop.record_parked(WindowId(9));
+        let writer = NullWriter;
+        let diagnostics = NullDiagnostics;
+        let mut standins = NullStandIns;
+
+        let mut spaces = KnownSpaces::new(LayoutConfig::default());
+        spaces.ensure_space(SpaceId(1));
+        spaces.switch_space(SpaceId(1));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(1), WindowId(1))));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.set_tree_root(Some(ContainerNode::leaf(NodeId(9), WindowId(9))));
+        spaces.apply_layout(bounds(), &desktop, &writer, &diagnostics, &mut standins);
+
+        assert!(
+            spaces
+                .current_view()
+                .unwrap()
+                .layout_memory()
+                .parks_real_window(WindowId(9)),
+            "the current Space parks its own window"
+        );
+        assert!(
+            spaces.parks_real_window(WindowId(1)),
+            "a window parked behind another Known Space is still this engine's own"
+        );
+        assert_eq!(
+            spaces.parked_window_ids(),
+            vec![WindowId(1), WindowId(9)],
+            "every Known Space's parked windows are reported together"
+        );
+        assert!(!spaces.parks_real_window(WindowId(2)));
+    }
+
     fn live_window(window_id: WindowId) -> LiveWindow {
         LiveWindow {
             window: Window {
@@ -2106,11 +2358,26 @@ mod tests {
     #[derive(Default)]
     struct FixedDesktop {
         live: Vec<LiveWindow>,
+        limits: std::collections::BTreeMap<WindowId, WindowLimits>,
     }
 
     impl FixedDesktop {
         fn record(&mut self, window_id: WindowId) {
             self.live.push(live_window(window_id));
+        }
+
+        /// A window whose minimum size exceeds the test screen, so the layout
+        /// has to park it behind a stand-in proxy instead of placing it.
+        fn record_parked(&mut self, window_id: WindowId) {
+            self.record(window_id);
+            self.limits.insert(
+                window_id,
+                WindowLimits {
+                    min_width: Some(2_000.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            );
         }
     }
 
@@ -2131,8 +2398,12 @@ mod tests {
                 .cloned())
         }
 
-        fn size_limits(&self, _window_id: WindowId) -> Result<WindowLimits, ReadError> {
-            Ok(WindowLimits::unconstrained())
+        fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
+            Ok(self
+                .limits
+                .get(&window_id)
+                .copied()
+                .unwrap_or(WindowLimits::unconstrained()))
         }
 
         fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
