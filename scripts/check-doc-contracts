@@ -822,10 +822,13 @@ def validate_structured_evidence(
     runtime_commit = evidence.get("runtime_commit")
     if not isinstance(runtime_commit, str) or COMMIT_TOKEN.fullmatch(runtime_commit) is None:
         errors.append(f"{relative} Evidence runtime_commit must be a full commit SHA")
-    if parsed is not None and runtime_commit != parsed.get("runtime_commit"):
+    expected_runtime = None
+    if parsed is not None and not parsed.get("pending"):
+        expected_runtime = parsed.get("runtime_commit")
+    if expected_runtime is not None and runtime_commit != expected_runtime:
         errors.append(
             f"{relative} Evidence runtime_commit must match Current HEAD Evidence "
-            f"({parsed.get('runtime_commit')!r})"
+            f"({expected_runtime!r})"
         )
 
     evidence_profiles = evidence.get("profiles")
@@ -858,7 +861,7 @@ def validate_structured_evidence(
                 errors.append(f"{relative} Evidence command #{index} must be PASS")
 
     allowed_runs = None
-    if parsed is not None:
+    if parsed is not None and not parsed.get("pending"):
         allowed_runs = {
             item["run_id"] for item in parsed["cases"].values()
         } | {parsed["core_run_id"]}

@@ -1,10 +1,12 @@
 # 01: Engine Loop 单周期调度与 loopHz
 
-Status: claimed
+Status: resolved
 
 Blocked by: none
 
 Requires: none
+
+Evidence: .scratch/engine-loop/evidence-runtime.json
 
 **需要构建：** daemon 使用单一 Engine Loop 消费异步事实。每个 Loop 先吸收当前输入，再合并连续 pointer motion，随后检查一次 Dirty Mark；Gate 开放时在当前 Loop 内完成一次 reconcile。用户可以用 `loopHz` 配置目标频率，默认 60Hz；Loop 超时不补帧、不拆分 reconcile、不产生跨周期 continuation。
 

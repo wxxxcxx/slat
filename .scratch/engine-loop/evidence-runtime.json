@@ -1,0 +1,60 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "scope": "Engine Loop interface, runtime diagnostics, and targeted real-machine interaction cases. Full-spec dual-display and human IME observations remain tracked separately in evidence.json.",
+  "runtime_commit": "4648614fc5fbf1303f8b43b3f443e508e7744ac0",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-system",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-003 --json",
+      "status": "PASS",
+      "run_id": "20261119T184708-72728"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
+      "status": "PASS",
+      "run_id": "20261119T184745-72947"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
+      "status": "PASS",
+      "run_id": "20261119T184818-73087"
+    },
+    {
+      "command": "./scripts/cleanup-system-probes --check",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261119T184708-72728",
+      "case": "RM-PERF-003",
+      "status": "PASS",
+      "dirty": false
+    },
+    {
+      "run_id": "20261119T184745-72947",
+      "case": "RM-INPUT-001",
+      "status": "PASS",
+      "dirty": false
+    },
+    {
+      "run_id": "20261119T184818-73087",
+      "case": "RM-PERF-002",
+      "status": "PASS",
+      "dirty": false
+    }
+  ]
+}

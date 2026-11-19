@@ -1,10 +1,12 @@
 # 02: Engine Loop 运行诊断
 
-Status: claimed
+Status: resolved
 
 Blocked by: 01 - Engine Loop 单周期调度与 loopHz
 
 Requires: none
+
+Evidence: .scratch/engine-loop/evidence-runtime.json
 
 **需要构建：** daemon 在内存中记录 Engine Loop 的运行指标，并通过 `status` 暴露；CLI `status` 展示实际频率、超时次数和最大 Loop 耗时。观测保持轻量，不每 Loop 写日志，也不改变 Loop 调度行为。
 

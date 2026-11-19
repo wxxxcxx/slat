@@ -489,6 +489,29 @@ def test_manual_evidence_can_replace_run_ids_for_non_container_tickets():
     ) == []
 
 
+def test_pending_global_evidence_allows_ticket_local_manifest_evidence():
+    contract = evidence_contract()
+    evidence = valid_structured_evidence()
+    evidence["runtime_commit"] = "a" * 40
+    evidence["runs"] = [
+        {
+            "run_id": "20261119T184708-72728",
+            "case": "RM-PERF-003",
+            "status": "PASS",
+            "dirty": False,
+        }
+    ]
+
+    errors = contract["validate_structured_evidence"](
+        Path(".scratch/engine-loop/issues/01-engine-loop-single-cycle-loop-hz.md"),
+        evidence,
+        (),
+        {"pending": True, "section": "PENDING_FINAL_ORCHESTRATION_RUN_ID"},
+    )
+
+    assert errors == [], errors
+
+
 def test_manifest_case_must_match_cases_jsonl_and_documented_case():
     contract = evidence_contract()
     evidence = {"status": "PASS", "duration_seconds": 11.448}
@@ -601,6 +624,7 @@ if __name__ == "__main__":
     test_profile_entry_with_blocked_status_is_rejected()
     test_requires_none_skips_profile_pass_requirements()
     test_manual_evidence_can_replace_run_ids_for_non_container_tickets()
+    test_pending_global_evidence_allows_ticket_local_manifest_evidence()
     test_manifest_case_must_match_cases_jsonl_and_documented_case()
     test_single_case_manifest_and_jsonl_collections_must_match()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
