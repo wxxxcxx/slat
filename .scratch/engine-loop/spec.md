@@ -122,8 +122,11 @@ Spool 当前由独立的事件入口和周期性 Dirty Mark 检查共同驱动�
 - `overrunLoops`
 - `lastFrameMilliseconds`
 - `maxFrameMilliseconds`
+- `maxFrameMillisecondsScope`（稳定值 `daemonLifetime`）
+- `completedReconciles`
+- `dirtyReasonCounts`（按 DirtyReason 的生命周期累计计数）
 
-统计使用内存中的轻量计数，不每 Loop 写日志。指标中的 “frame” 指 Engine Loop 耗时，不是窗口几何；对外字段可沿用游戏引擎语境，但文档需要说明区别。
+统计使用内存中的轻量计数，不每 Loop 写日志。指标中的 “frame” 指 Engine Loop 耗时，不是窗口几何；对外字段可沿用游戏引擎语境，但文档需要说明区别。`actualHz`、`completedReconciles`、`dirtyReasonCounts` 与 `maxFrameMilliseconds` 都是 daemon 生命周期累计值，真机场景必须使用 before/after delta，不得把 lifetime max 当作单场景最大值。
 
 ### 兼容边界
 

@@ -2,8 +2,8 @@
 
 use spool_domain::WindowReading;
 use spool_domain::{
-    Capture, CaptureFailure, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    SnapshotTarget, WindowId, WindowScreenshot, WindowWriting,
+    Capture, CaptureFailure, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, Rect,
+    SnapshotTarget, WindowId, WindowScreenshot,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -16,6 +16,9 @@ pub(crate) struct RefreshTarget {
     target: SnapshotTarget,
     generation: u64,
     last_captured_ratio: Option<f64>,
+    resized_ratio: Option<f64>,
+    resize_requested: bool,
+    title: Option<String>,
 }
 
 impl RefreshTarget {
@@ -43,12 +46,20 @@ impl RefreshTarget {
             target,
             generation,
             last_captured_ratio: None,
+            resized_ratio: None,
+            resize_requested: false,
+            title: None,
         }
     }
 }
 
 #[derive(Debug, Clone)]
 pub(crate) enum SnapshotWorkerEvent {
+    ResizeRequest {
+        window_id: WindowId,
+        generation: u64,
+        frame: Rect,
+    },
     Ready {
         window_id: WindowId,
         generation: u64,
@@ -68,7 +79,8 @@ pub(crate) enum SnapshotWorkerEvent {
 impl SnapshotWorkerEvent {
     pub(crate) fn window_id(&self) -> WindowId {
         match self {
-            Self::Ready { window_id, .. }
+            Self::ResizeRequest { window_id, .. }
+            | Self::Ready { window_id, .. }
             | Self::PermissionDenied { window_id, .. }
             | Self::Unavailable { window_id, .. } => *window_id,
         }
@@ -76,42 +88,107 @@ impl SnapshotWorkerEvent {
 
     pub(crate) fn generation(&self) -> u64 {
         match self {
-            Self::Ready { generation, .. }
+            Self::ResizeRequest { generation, .. }
+            | Self::Ready { generation, .. }
             | Self::PermissionDenied { generation, .. }
             | Self::Unavailable { generation, .. } => *generation,
         }
     }
 }
 
-pub(crate) fn refresh_target<D, W, C, G>(
+pub(crate) fn refresh_target<D, C, G>(
     target: &mut RefreshTarget,
     desktop: &D,
-    writer: &W,
     capture: &C,
     diagnostics: &G,
 ) -> Option<SnapshotWorkerEvent>
 where
     D: WindowReading,
-    W: WindowWriting,
     C: Capture,
     G: DiagnosticsReporting,
 {
     let live = desktop.live_window(target.window_id).ok().flatten()?;
+    target.title = live.title.clone();
     let needs_resize = target
-        .last_captured_ratio
+        .resized_ratio
         .is_none_or(|ratio| (ratio - target.target.target_aspect_ratio).abs() > 0.02);
-    if needs_resize && let Some(origin) = live.frame.map(|frame| frame.origin) {
-        let frame = spool_domain::Rect::new(
-            origin.x,
-            origin.y,
-            target.target.best_capture_size.width,
-            target.target.best_capture_size.height,
-        );
-        if let Err(error) = writer.place(target.window_id, frame, false) {
-            report_write_refusal(diagnostics, target.window_id, &error, live.title.as_deref());
-        }
+    if needs_resize && !target.resize_requested {
+        let origin = live.frame?.origin;
+        target.resize_requested = true;
+        return Some(SnapshotWorkerEvent::ResizeRequest {
+            window_id: target.window_id,
+            generation: target.generation,
+            frame: Rect::new(
+                origin.x,
+                origin.y,
+                target.target.best_capture_size.width,
+                target.target.best_capture_size.height,
+            ),
+        });
+    }
+    if target.resize_requested {
+        return None;
     }
 
+    capture_target(target, capture, diagnostics)
+}
+
+pub(crate) fn finish_resize<D, C, G>(
+    target: &mut RefreshTarget,
+    result: Result<(), String>,
+    desktop: &D,
+    capture: &C,
+    diagnostics: &G,
+) -> Option<SnapshotWorkerEvent>
+where
+    D: WindowReading,
+    C: Capture,
+    G: DiagnosticsReporting,
+{
+    target.resize_requested = false;
+    target.resized_ratio = Some(target.target.target_aspect_ratio);
+    let write_succeeded = result.is_ok();
+    if let Err(reason) = result {
+        report_write_refusal(
+            diagnostics,
+            target.window_id,
+            &reason,
+            target.title.as_deref(),
+        );
+    }
+    if write_succeeded {
+        let deadline = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < deadline {
+            if desktop
+                .live_window(target.window_id)
+                .ok()
+                .flatten()
+                .and_then(|window| window.frame)
+                .is_some_and(|frame| {
+                    frame.size.height > 0.0
+                        && ((frame.size.width / frame.size.height)
+                            - target.target.target_aspect_ratio)
+                            .abs()
+                            <= 0.02
+                })
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+    capture_target(target, capture, diagnostics)
+}
+
+fn capture_target<C, G>(
+    target: &mut RefreshTarget,
+    capture: &C,
+    diagnostics: &G,
+) -> Option<SnapshotWorkerEvent>
+where
+    C: Capture,
+    G: DiagnosticsReporting,
+{
     match capture.capture(target.window_id) {
         Ok(screenshot) => {
             target.last_captured_ratio = Some(target.target.target_aspect_ratio);
@@ -155,7 +232,7 @@ where
 fn report_write_refusal(
     diagnostics: &dyn DiagnosticsReporting,
     window_id: WindowId,
-    error: &spool_domain::WindowWriteError,
+    reason: &str,
     title: Option<&str>,
 ) {
     let mut private_fields = BTreeMap::new();
@@ -165,7 +242,7 @@ fn report_write_refusal(
     diagnostics.report(DiagnosticEvent::new(
         DiagnosticLevel::Error,
         "window write refused",
-        diagnostic_fields(window_id, Some(&error.to_string())),
+        diagnostic_fields(window_id, Some(reason)),
         private_fields,
     ));
 }
@@ -188,11 +265,15 @@ enum SnapshotCommand {
     Unregister {
         window_id: WindowId,
     },
+    ResizeResult {
+        window_id: WindowId,
+        generation: u64,
+        result: Result<(), String>,
+    },
 }
 
-pub(crate) struct ThreadedSnapshotWorker<D, W, C, G> {
+pub(crate) struct ThreadedSnapshotWorker<D, C, G> {
     desktop: D,
-    writer: W,
     capture: C,
     diagnostics: G,
     refresh_interval: Duration,
@@ -202,24 +283,16 @@ pub(crate) struct ThreadedSnapshotWorker<D, W, C, G> {
     join: Option<JoinHandle<()>>,
 }
 
-impl<D, W, C, G> ThreadedSnapshotWorker<D, W, C, G>
+impl<D, C, G> ThreadedSnapshotWorker<D, C, G>
 where
     D: WindowReading + Clone + Send + 'static,
-    W: WindowWriting + Clone + Send + 'static,
     C: Capture + Clone + Send + 'static,
     G: DiagnosticsReporting + Clone + Send + 'static,
 {
-    pub(crate) fn new(
-        refresh_interval_ms: i64,
-        desktop: D,
-        writer: W,
-        capture: C,
-        diagnostics: G,
-    ) -> Self {
+    pub(crate) fn new(refresh_interval_ms: i64, desktop: D, capture: C, diagnostics: G) -> Self {
         let (event_tx, event_rx) = mpsc::channel();
         Self {
             desktop,
-            writer,
             capture,
             diagnostics,
             refresh_interval: Duration::from_millis(refresh_interval_ms.max(50) as u64),
@@ -236,21 +309,12 @@ where
         }
         let (command_tx, command_rx) = mpsc::channel();
         let desktop = self.desktop.clone();
-        let writer = self.writer.clone();
         let capture = self.capture.clone();
         let diagnostics = self.diagnostics.clone();
         let events = self.event_tx.clone();
         let interval = self.refresh_interval;
         self.join = Some(thread::spawn(move || {
-            run_worker(
-                command_rx,
-                events,
-                desktop,
-                writer,
-                capture,
-                diagnostics,
-                interval,
-            );
+            run_worker(command_rx, events, desktop, capture, diagnostics, interval);
         }));
         self.command_tx = Some(command_tx);
     }
@@ -278,22 +342,35 @@ where
         }
     }
 
+    pub(crate) fn resize_completed(
+        &self,
+        window_id: WindowId,
+        generation: u64,
+        result: Result<(), String>,
+    ) {
+        if let Some(sender) = &self.command_tx {
+            let _ = sender.send(SnapshotCommand::ResizeResult {
+                window_id,
+                generation,
+                result,
+            });
+        }
+    }
+
     pub(crate) fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
         self.event_rx.try_iter().collect()
     }
 }
 
-fn run_worker<D, W, C, G>(
+fn run_worker<D, C, G>(
     commands: Receiver<SnapshotCommand>,
     events: Sender<SnapshotWorkerEvent>,
     desktop: D,
-    writer: W,
     capture: C,
     diagnostics: G,
     interval: Duration,
 ) where
     D: WindowReading,
-    W: WindowWriting,
     C: Capture,
     G: DiagnosticsReporting,
 {
@@ -308,9 +385,7 @@ fn run_worker<D, W, C, G>(
                 target,
             }) => {
                 let mut target = RefreshTarget::with_target(window_id, generation, target);
-                if let Some(event) =
-                    refresh_target(&mut target, &desktop, &writer, &capture, &diagnostics)
-                {
+                if let Some(event) = refresh_target(&mut target, &desktop, &capture, &diagnostics) {
                     let _ = events.send(event);
                 }
                 targets.insert(window_id, target);
@@ -318,43 +393,43 @@ fn run_worker<D, W, C, G>(
             Ok(SnapshotCommand::Unregister { window_id }) => {
                 targets.remove(&window_id);
             }
+            Ok(SnapshotCommand::ResizeResult {
+                window_id,
+                generation,
+                result,
+            }) => {
+                let Some(target) = targets.get_mut(&window_id) else {
+                    continue;
+                };
+                if target.generation != generation {
+                    continue;
+                }
+                if let Some(event) = finish_resize(target, result, &desktop, &capture, &diagnostics)
+                {
+                    let _ = events.send(event);
+                }
+            }
             Err(mpsc::RecvTimeoutError::Timeout) => {
-                refresh_all(
-                    &mut targets,
-                    &desktop,
-                    &writer,
-                    &capture,
-                    &diagnostics,
-                    &events,
-                );
+                refresh_all(&mut targets, &desktop, &capture, &diagnostics, &events);
                 next_refresh = Instant::now() + interval;
             }
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         }
         if Instant::now() >= next_refresh {
-            refresh_all(
-                &mut targets,
-                &desktop,
-                &writer,
-                &capture,
-                &diagnostics,
-                &events,
-            );
+            refresh_all(&mut targets, &desktop, &capture, &diagnostics, &events);
             next_refresh = Instant::now() + interval;
         }
     }
 }
 
-fn refresh_all<D, W, C, G>(
+fn refresh_all<D, C, G>(
     targets: &mut BTreeMap<WindowId, RefreshTarget>,
     desktop: &D,
-    writer: &W,
     capture: &C,
     diagnostics: &G,
     events: &Sender<SnapshotWorkerEvent>,
 ) where
     D: WindowReading,
-    W: WindowWriting,
     C: Capture,
     G: DiagnosticsReporting,
 {
@@ -363,7 +438,7 @@ fn refresh_all<D, W, C, G>(
         let Some(target) = targets.get_mut(&window_id) else {
             continue;
         };
-        if let Some(event) = refresh_target(target, desktop, writer, capture, diagnostics) {
+        if let Some(event) = refresh_target(target, desktop, capture, diagnostics) {
             let _ = events.send(event);
         }
     }
@@ -371,12 +446,11 @@ fn refresh_all<D, W, C, G>(
 
 #[cfg(test)]
 mod tests {
-    use super::{RefreshTarget, refresh_target};
+    use super::{RefreshTarget, finish_resize, refresh_target};
     use spool_domain::{
         Capture, CaptureFailure, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
         LiveWindow, Point, ProcessId, ReadError, Rect, Size, SnapshotTarget, Window,
         WindowFilterOptions, WindowId, WindowLayer, WindowReading, WindowScreenshot,
-        WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
     use std::sync::{Arc, Condvar, Mutex};
@@ -412,34 +486,6 @@ mod tests {
 
         fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
             Ok(Vec::new())
-        }
-    }
-
-    struct Writer {
-        writes: RefCell<Vec<Rect>>,
-    }
-
-    impl WindowWriting for Writer {
-        fn place(
-            &self,
-            _window_id: WindowId,
-            frame: Rect,
-            _clamping: bool,
-        ) -> Result<(), WindowWriteError> {
-            self.writes.borrow_mut().push(frame);
-            Ok(())
-        }
-
-        fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
-            Ok(())
-        }
-
-        fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
-            Ok(())
-        }
-
-        fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
-            Ok(())
         }
     }
 
@@ -501,12 +547,9 @@ mod tests {
     }
 
     #[test]
-    fn a_ratio_change_resizes_the_parked_window_before_capture() {
+    fn a_ratio_change_requests_a_main_thread_resize_before_capture() {
         let desktop = Desktop {
-            live: live(Rect::new(1919.0, 1079.0, 1200.0, 800.0)),
-        };
-        let writer = Writer {
-            writes: RefCell::new(Vec::new()),
+            live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
         };
         let capture = Shot {
             outcome: Ok(screenshot()),
@@ -520,26 +563,32 @@ mod tests {
             Size::new(800.0, 400.0),
         );
 
-        let event = refresh_target(&mut target, &desktop, &writer, &capture, &diagnostics);
+        let event = refresh_target(&mut target, &desktop, &capture, &diagnostics);
 
-        assert_eq!(
-            writer.writes.borrow().as_slice(),
-            &[Rect::new(1919.0, 1079.0, 800.0, 400.0)]
-        );
+        assert!(matches!(
+            event,
+            Some(super::SnapshotWorkerEvent::ResizeRequest {
+                ref frame,
+                generation: 1,
+                ..
+            }) if *frame == Rect::new(1919.0, 1079.0, 800.0, 400.0)
+        ));
+        assert_eq!(*capture.captures.borrow(), 0);
+        assert_eq!(target.last_captured_ratio, None);
+
+        let event = finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
         assert!(matches!(
             event,
             Some(super::SnapshotWorkerEvent::Ready { .. })
         ));
+        assert_eq!(*capture.captures.borrow(), 1);
         assert_eq!(target.last_captured_ratio, Some(2.0));
     }
 
     #[test]
     fn permission_denial_is_distinguishable_and_does_not_update_the_captured_ratio() {
         let desktop = Desktop {
-            live: live(Rect::new(1919.0, 1079.0, 1200.0, 800.0)),
-        };
-        let writer = Writer {
-            writes: RefCell::new(Vec::new()),
+            live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
         };
         let capture = Shot {
             outcome: Err(CaptureFailure::PermissionDenied),
@@ -553,8 +602,13 @@ mod tests {
             Size::new(800.0, 400.0),
         );
 
-        let event = refresh_target(&mut target, &desktop, &writer, &capture, &diagnostics);
+        let event = refresh_target(&mut target, &desktop, &capture, &diagnostics);
 
+        assert!(matches!(
+            event,
+            Some(super::SnapshotWorkerEvent::ResizeRequest { .. })
+        ));
+        let event = finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
         assert!(matches!(
             event,
             Some(super::SnapshotWorkerEvent::PermissionDenied { generation: 1, .. })
@@ -570,9 +624,6 @@ mod tests {
         let desktop = Desktop {
             live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
         };
-        let writer = Writer {
-            writes: RefCell::new(Vec::new()),
-        };
         let capture = Shot {
             outcome: Ok(screenshot()),
             captures: RefCell::new(0),
@@ -584,11 +635,20 @@ mod tests {
             1,
             Size::new(800.0, 400.0),
         );
-        refresh_target(&mut target, &desktop, &writer, &capture, &diagnostics);
+        let first = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+        assert!(matches!(
+            first,
+            Some(super::SnapshotWorkerEvent::ResizeRequest { .. })
+        ));
+        assert_eq!(*capture.captures.borrow(), 0);
 
-        refresh_target(&mut target, &desktop, &writer, &capture, &diagnostics);
+        finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
+        let second = refresh_target(&mut target, &desktop, &capture, &diagnostics);
 
-        assert_eq!(writer.writes.borrow().len(), 1);
+        assert!(matches!(
+            second,
+            Some(super::SnapshotWorkerEvent::Ready { .. })
+        ));
         assert_eq!(*capture.captures.borrow(), 2);
     }
 
@@ -617,29 +677,6 @@ mod tests {
         }
         fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
             Ok(Vec::new())
-        }
-    }
-
-    #[derive(Clone, Default)]
-    struct SendWriter;
-
-    impl WindowWriting for SendWriter {
-        fn place(
-            &self,
-            _window_id: WindowId,
-            _frame: Rect,
-            _clamping: bool,
-        ) -> Result<(), WindowWriteError> {
-            Ok(())
-        }
-        fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
-            Ok(())
-        }
-        fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
-            Ok(())
-        }
-        fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
-            Ok(())
         }
     }
 
@@ -695,7 +732,6 @@ mod tests {
             SendDesktop(Arc::new(Mutex::new(live(Rect::new(
                 0.0, 0.0, 800.0, 400.0,
             ))))),
-            SendWriter,
             capture,
             SendDiagnostics,
         );
@@ -710,6 +746,27 @@ mod tests {
             },
         );
         assert!(register_started.elapsed() < Duration::from_millis(100));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut resize_request = None;
+        while Instant::now() < deadline && resize_request.is_none() {
+            resize_request = worker
+                .drain_events()
+                .into_iter()
+                .find_map(|event| match event {
+                    super::SnapshotWorkerEvent::ResizeRequest {
+                        window_id,
+                        generation,
+                        frame,
+                    } => Some((window_id, generation, frame)),
+                    _ => None,
+                });
+            if resize_request.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let (window_id, generation, frame) =
+            resize_request.expect("resize request before background capture");
+        worker.resize_completed(window_id, generation, Ok(()));
         let (lock, condvar) = &*started;
         let mut began = lock.lock().unwrap();
         while !*began {
@@ -738,5 +795,6 @@ mod tests {
         worker.stop();
         assert!(ready);
         assert!(!captured_on_main.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(frame, Rect::new(0.0, 0.0, 800.0, 400.0));
     }
 }

@@ -4,15 +4,15 @@
 
 mod debug_seam;
 mod engine_host;
+mod engine_loop;
 mod hotkey_router;
-mod rpc_pump;
 mod snapshot_worker;
 mod standin_host;
 
 use debug_seam::e2e_empty_desktop;
 use engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
+use engine_loop::{MainThreadCall, MainThreadInput};
 use hotkey_router::request_for_binding;
-use rpc_pump::{MainThreadCall, MainThreadInput};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
@@ -167,14 +167,17 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         let snapshots = ThreadedSnapshotWorker::new(
             engine_config.snapshot_refresh_interval_ms,
             SystemDesktop::new(),
-            SystemWindowWriter::new(),
             SystemCapture::new(),
             FileDiagnostics::new(
                 run_config.log_path.clone(),
                 spool_domain::DiagnosticCategory::Capture,
             ),
         );
-        let standins = ManagedStandIns::new(Box::new(presenter), Box::new(snapshots));
+        let standins = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(snapshots),
+            Box::new(SystemWindowWriter::new()),
+        );
         let hotkey_bindings = engine_config.key_bindings.clone();
         let loop_hz = engine_config.loop_hz;
         let mut engine = EngineHost::new(
@@ -229,7 +232,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             }
         })));
         let hotkeys_for_pump = Rc::clone(&hotkeys);
-        rpc_pump::start(call_rx, call_tx.clone(), loop_hz, {
+        engine_loop::start(call_rx, call_tx.clone(), loop_hz, {
             let log_path = run_config.log_path.clone();
             let version = run_config.version.clone();
             let signal_socket_path = run_config.socket_path.clone();
@@ -572,14 +575,24 @@ fn rpc_admission(method: Option<RPCMethod>, settling: bool) -> RpcAdmission {
     RpcAdmission::Busy
 }
 
-fn status_payload(
-    version: &str,
+struct DaemonStatusSnapshot {
+    version: String,
     tiling_enabled: bool,
     tiled_count: usize,
     floating_count: usize,
     focused_window_id: Option<spool_domain::WindowId>,
     engine_loop: EngineLoopStatus,
-) -> Value {
+}
+
+fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
+    let DaemonStatusSnapshot {
+        version,
+        tiling_enabled,
+        tiled_count,
+        floating_count,
+        focused_window_id,
+        engine_loop,
+    } = snapshot;
     json!({
         "daemon": "running",
         "version": version,
@@ -603,7 +616,7 @@ fn dispatch_value(
         spool_platform::SystemWindowWriter,
         FileDiagnostics,
     >,
-    engine_loop: EngineLoopStatus,
+    engine_loop: &EngineLoopStatus,
 ) -> RPCResponse {
     let Some(method) = request.typed_method() else {
         return RPCResponse::failure(
@@ -632,14 +645,14 @@ fn dispatch_value(
     match method {
         RPCMethod::Status => RPCResponse::success(
             request.id.clone(),
-            status_payload(
-                version,
-                engine.is_enabled(),
-                engine.tiled_window_count(),
-                engine.floating_window_count(),
-                engine.focused_window_id(),
-                engine_loop,
-            ),
+            status_payload(DaemonStatusSnapshot {
+                version: version.to_string(),
+                tiling_enabled: engine.is_enabled(),
+                tiled_count: engine.tiled_window_count(),
+                floating_count: engine.floating_window_count(),
+                focused_window_id: engine.focused_window_id(),
+                engine_loop: engine.engine_loop_status(engine_loop.clone()),
+            }),
         ),
         RPCMethod::Reconcile => {
             #[cfg(debug_assertions)]
@@ -1108,8 +1121,8 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        RpcAdmission, parse_display_target, parse_follow, parse_space_target, rpc_admission,
-        rpc_response_timeout, status_payload,
+        DaemonStatusSnapshot, RpcAdmission, parse_display_target, parse_follow, parse_space_target,
+        rpc_admission, rpc_response_timeout, status_payload,
     };
     use serde_json::json;
     use spool_ipc::{EngineLoopStatus, RPCMethod};
@@ -1125,16 +1138,22 @@ mod tests {
             overrun_loops: 3,
             last_frame_milliseconds: 12.5,
             max_frame_milliseconds: 31.25,
+            max_frame_milliseconds_scope: "daemonLifetime".into(),
+            dirty_reason_counts: std::collections::BTreeMap::from([
+                ("windowAppeared".into(), 2),
+                ("windowVanished".into(), 1),
+            ]),
+            completed_reconciles: 7,
         };
 
-        let payload = status_payload(
-            "0.3.0",
-            true,
-            3,
-            1,
-            Some(spool_domain::WindowId(42)),
+        let payload = status_payload(DaemonStatusSnapshot {
+            version: "0.3.0".into(),
+            tiling_enabled: true,
+            tiled_count: 3,
+            floating_count: 1,
+            focused_window_id: Some(spool_domain::WindowId(42)),
             engine_loop,
-        );
+        });
 
         assert_eq!(
             payload["engineLoop"],
@@ -1145,6 +1164,12 @@ mod tests {
                 "overrunLoops": 3,
                 "lastFrameMilliseconds": 12.5,
                 "maxFrameMilliseconds": 31.25,
+                "maxFrameMillisecondsScope": "daemonLifetime",
+                "dirtyReasonCounts": {
+                    "windowAppeared": 2,
+                    "windowVanished": 1,
+                },
+                "completedReconciles": 7,
             })
         );
     }

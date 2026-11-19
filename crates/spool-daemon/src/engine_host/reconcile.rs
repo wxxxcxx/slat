@@ -59,13 +59,14 @@ where
         self.standins.drain_events();
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.report_state_transition(
-                "layout scheduler tick",
+                "engine loop reconcile",
                 "reasons",
                 mark.reasons()
                     .map(|reason| format!("{reason:?}"))
                     .collect::<Vec<_>>()
                     .join(","),
             );
+            self.completed_reconciles += 1;
             self.sync_windows();
         }
     }
@@ -73,6 +74,7 @@ where
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {
         let outcome = self.scheduler.request_manual(self.is_enabled());
         if outcome == ManualReconcileOutcome::Ran {
+            self.completed_reconciles += 1;
             self.engine
                 .model_mut()
                 .layout_memory

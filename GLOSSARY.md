@@ -203,12 +203,21 @@ _避免_：全局重排（它不重建 Container Tree）
 当前接收显示器级焦点命令、并作为相对 Space 切换默认作用域的显示器。焦点容器有可读显示器归属时以它为准；否则回退到系统报告的 active display。
 _避免_：主显示器（它同时描述菜单栏归属，不等同于键盘焦点）
 
-**Reconcile / Sync Tick（对账 / 对账节拍）**：
+**Engine Loop（引擎循环）**：
+daemon 主线程唯一的调度周期。异步来源只把 pointer、窗口事实、系统事件、RPC 与后台结果排入输入队列；每个 Loop 依次 drain 当前输入、合并连续 pointer motion、吸收窗口事实与交互结果，在 **Loop Boundary** 检查一次 **Dirty Mark**，Gate 开放时在同一 Loop 内完成一次 **Reconcile / presentation**，然后按 deadline 安排下一次 Loop。目标频率由 `loopHz` 控制，默认 60Hz、合法范围 1–120Hz；它是目标调度频率，不是硬实时保证。
+Loop 超时不补帧、不积压 pending Loop，也不把一次 reconcile 拆到多个 Loop 或后台 continuation。
+_避免_：ticker、0.3 秒 scheduler tick、每 Loop 强制全量 AX reconcile（前两者是旧实现，最后一项违背 Dirty Mark 语义）
+
+**Loop Boundary（循环边界）**：
+一个 Engine Loop 已吸收完本批输入、尚未执行本帧 reconcile 的唯一边界。Loop Boundary 每帧最多请求一次 Layout Scheduler 的 Dirty Mark；Gate 关闭时标记保留到后续 Loop。
+_避免_：source callback、AX callback（它们只能提交事实，不能直接执行对账）
+
+**Reconcile（对账）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Container Tree 及其布局形状，只修正成员、焦点与几何。
-什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实或 **Session Window Set Observer** 置脏后，scheduler 定时器每 0.3 秒查一次标记。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口。
+什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Engine Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 Loop 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口。
 
 **Manual Reconcile（手动对账）**：
-用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile / Sync Tick。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Container Tree，也不绕过 Gate。
+用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Container Tree，也不绕过 Gate。
 
 **Orphan Rescue（孤儿召回）**：
 启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。
@@ -217,9 +226,9 @@ _避免_：主显示器（它同时描述菜单栏归属，不等同于键盘焦
 正常退出前把所有离屏停放的窗口移回可视区域。
 
 **Layout Scheduler（布局调度器）**：
-决定"现在该不该跑一趟对账"的唯一地方。持有脏标记与闸门，定时器每 0.3 秒查一次；AX 快速路径、Session Window Set Observer 与 Manual Reconcile 都只向它提供输入。
-它只回答"什么时候跑"，跑什么由对账步骤表决定。
-_避免_：定时器、sync timer、ticker（那些是它的实现手段，不是它）
+决定"这个 Engine Loop 该不该跑一趟对账"的唯一地方。持有脏标记、DirtyReason 计数与闸门；AX 快速路径、Session Window Set Observer、系统事件与 Manual Reconcile 都只向它提供输入。它不拥有时钟，也不安排下一次 Loop；Engine Loop 在 Loop Boundary 调用它，并在 Gate 开放时取走当前标记。
+它只回答"现在该不该跑"，跑什么由对账步骤表决定。
+_避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模型；当前 cadence 由 Engine Loop 的 `loopHz` 决定）
 
 **Dirty Mark（脏标记）**：
 "世界变了、需要再跑一趟对账"这一个布尔事实。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
@@ -232,7 +241,7 @@ split-handle mouse-up 通过 `place_interactive` / `park_interactive` 写入真�
 
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两个：结算中（一次窗口写入正在等落地）与拖拽中（正在拖窗口换位）。
-闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟定时器看到它。
+闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Engine Loop 的 Loop Boundary 看到它。
 这是"该做的事不会丢失"的唯一保证；丢掉标记的表现是某次变化永久不被处理。
 
 **Local IPC（本地 IPC 套接字）**：

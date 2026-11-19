@@ -1,6 +1,6 @@
 //! Dirty marks, reconciliation gates, scheduler state, and loop-boundary ordering.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DirtyReason {
     Startup,
@@ -19,6 +19,29 @@ pub enum DirtyReason {
     DisplaysChanged,
     SessionWindowSetChanged,
     ManualReconcile,
+}
+
+impl DirtyReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Startup => "startup",
+            Self::WindowAppeared => "windowAppeared",
+            Self::WindowMoved => "windowMoved",
+            Self::WindowResized => "windowResized",
+            Self::WindowMinimized => "windowMinimized",
+            Self::WindowRestored => "windowRestored",
+            Self::WindowVanished => "windowVanished",
+            Self::ApplicationActivated => "applicationActivated",
+            Self::ApplicationLaunched => "applicationLaunched",
+            Self::ApplicationTerminated => "applicationTerminated",
+            Self::ApplicationHidden => "applicationHidden",
+            Self::ApplicationUnhidden => "applicationUnhidden",
+            Self::SpaceChanged => "spaceChanged",
+            Self::DisplaysChanged => "displaysChanged",
+            Self::SessionWindowSetChanged => "sessionWindowSetChanged",
+            Self::ManualReconcile => "manualReconcile",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -71,6 +94,7 @@ impl ManualReconcileOutcome {
 pub struct ReconcileScheduler {
     dirty: DirtyMark,
     closed_gates: BTreeSet<ReconcileGate>,
+    dirty_reason_counts: BTreeMap<DirtyReason, u64>,
 }
 
 impl Default for ReconcileScheduler {
@@ -84,11 +108,13 @@ impl ReconcileScheduler {
         Self {
             dirty: DirtyMark::default(),
             closed_gates: BTreeSet::new(),
+            dirty_reason_counts: BTreeMap::new(),
         }
     }
 
     pub fn mark_dirty(&mut self, reason: DirtyReason) {
         self.dirty.insert(reason);
+        *self.dirty_reason_counts.entry(reason).or_default() += 1;
     }
 
     pub fn set_gate(&mut self, gate: ReconcileGate, open: bool) {
@@ -101,6 +127,10 @@ impl ReconcileScheduler {
 
     pub fn gates_open(&self) -> bool {
         self.closed_gates.is_empty()
+    }
+
+    pub fn dirty_reason_counts(&self) -> &BTreeMap<DirtyReason, u64> {
+        &self.dirty_reason_counts
     }
 
     /// Clears the mark before the caller executes the flush. Facts arriving
@@ -122,6 +152,10 @@ impl ReconcileScheduler {
             return ManualReconcileOutcome::Queued;
         }
         self.dirty = DirtyMark::default();
+        *self
+            .dirty_reason_counts
+            .entry(DirtyReason::ManualReconcile)
+            .or_default() += 1;
         ManualReconcileOutcome::Ran
     }
 }
@@ -159,6 +193,21 @@ mod tests {
             scheduler.take_for_tick().is_none(),
             "duplicate facts coalesce"
         );
+    }
+
+    #[test]
+    fn dirty_reason_counts_survive_flush_and_count_repeated_fact_churn() {
+        let mut scheduler = ReconcileScheduler::new();
+        scheduler.mark_dirty(DirtyReason::WindowAppeared);
+        scheduler.mark_dirty(DirtyReason::WindowVanished);
+        scheduler.mark_dirty(DirtyReason::WindowAppeared);
+        let _ = scheduler.take_for_tick();
+
+        scheduler.mark_dirty(DirtyReason::WindowAppeared);
+
+        let counts = scheduler.dirty_reason_counts();
+        assert_eq!(counts.get(&DirtyReason::WindowAppeared), Some(&3));
+        assert_eq!(counts.get(&DirtyReason::WindowVanished), Some(&1));
     }
 
     #[test]

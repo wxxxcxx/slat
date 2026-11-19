@@ -23,7 +23,7 @@ ADR-0010 否决自动轮询的前提是：事件驱动足够覆盖窗口生命�
 3. 把每次成功读取压成 `WindowID → isOnScreen` 快照；合法空集合也是成功快照。
 4. 快照不变时不回调；出现、消失与 on-screen 变化只在事实差非空时交给 Core。
 5. 查询失败时保留上一份有效快照、不回调、不产生空集合，并报告一条可诊断错误；连续失败不刷屏。
-6. `TilingCoordinator` 的回调只调用 `LayoutScheduler.setNeedsLayout()`，不直接执行 `Reconcile / Sync Tick`。0.3 秒的 scheduler 节拍、Gate 与 Dirty Mark 合并规则都不变。
+6. `TilingCoordinator` 的回调只调用 `LayoutScheduler.setNeedsLayout()`，不直接执行 `Reconcile`。下一次 Engine Loop 在 drain 完本批事实后，于唯一的 Loop Boundary 检查 Dirty Mark；Gate 开放时在该 Loop 内完成 reconcile。目标调度频率由用户配置 `loopHz` 控制，默认 60Hz、合法范围 1–120Hz，不再是独立的 0.3 秒 scheduler 节拍。
 7. 现有 AX 窗口事实仍是快速路径；Session Window Set 是漏报兜底，不是替代品。
 
 ## Scope
@@ -45,6 +45,6 @@ ADR-0010 否决自动轮询的前提是：事件驱动足够覆盖窗口生命�
 ## Consequences
 
 - 空闲 daemon 每秒多一次全会话 `CGWindowListCopyWindowInfo`；成本随窗口总数、WindowServer 唤醒和能耗变化，必须由真机验收持续观察。
-- 窗口集合变化最迟约 1 秒置脏，再按现有 0.3 秒 scheduler 节拍合并执行；不承诺亚秒级响应。
+- 窗口集合变化最迟约 1 秒置脏，再由下一次 Engine Loop 在 Loop Boundary 吸收并执行；`loopHz` 是调度机会的目标频率，不是硬实时保证，也不承诺固定亚秒级响应。
 - 查询失败必须保留旧快照，不能把“读不到”解释成“窗口全关”；否则一次系统查询失败会误删树成员。
-- 文档不再承诺漏报只能靠 Manual Reconcile，也不承诺 0.3 秒自动发现；用户可见的自动恢复上限是轮询加 scheduler 节拍。
+- 文档不再承诺漏报只能靠 Manual Reconcile，也不承诺固定 0.3 秒自动发现；用户可见的自动恢复延迟由 1 秒轮询窗口与下一次 Engine Loop 调度机会共同决定，主线程超时时实际频率自然下降且不补帧。

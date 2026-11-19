@@ -42,7 +42,7 @@ pub(super) struct DaemonDetails {
 #[derive(Debug, Clone)]
 pub(super) enum DaemonStatus {
     NotRunning,
-    Active(Result<DaemonDetails, String>),
+    Active(Result<Box<DaemonDetails>, String>),
 }
 
 pub(super) fn collect_local<D>(desktop: &D) -> LocalStatus
@@ -98,7 +98,7 @@ pub(super) fn daemon_from_response(response: RPCResponse) -> DaemonStatus {
         Some(data) => data,
         None => return DaemonStatus::Active(Err("status returned no payload".into())),
     };
-    DaemonStatus::Active(Ok(DaemonDetails {
+    DaemonStatus::Active(Ok(Box::new(DaemonDetails {
         version: string_field(&data, "version").unwrap_or_else(|| "?".into()),
         schema: string_field(&data, "schema").unwrap_or_else(|| "?".into()),
         tiling_enabled: data
@@ -111,7 +111,7 @@ pub(super) fn daemon_from_response(response: RPCResponse) -> DaemonStatus {
             .get("engineLoop")
             .cloned()
             .and_then(|value| serde_json::from_value(value).ok()),
-    }))
+    })))
 }
 
 fn string_field(data: &serde_json::Value, key: &str) -> Option<String> {
@@ -180,7 +180,7 @@ pub(super) fn render_status(
             .unwrap();
             writeln!(output, "  - Managed Windows: {}", details.managed_windows).unwrap();
             writeln!(output, "  - Focused Window:  #{}", details.focused_window).unwrap();
-            if let Some(engine_loop) = details.engine_loop {
+            if let Some(engine_loop) = &details.engine_loop {
                 writeln!(
                     output,
                     "  - Engine Loop:       {:.1} Hz target / {:.1} Hz actual",
@@ -196,8 +196,14 @@ pub(super) fn render_status(
                 .unwrap();
                 writeln!(
                     output,
-                    "  - Max Loop Time:     {:.2} ms",
+                    "  - Max Loop Time:     {:.2} ms (daemon lifetime)",
                     engine_loop.max_frame_milliseconds
+                )
+                .unwrap();
+                writeln!(
+                    output,
+                    "  - Completed Reconciles: {}",
+                    engine_loop.completed_reconciles
                 )
                 .unwrap();
             }
@@ -557,14 +563,14 @@ mod tests {
             windows_result: Ok(vec![(window, live, limits)]),
             accessibility: true,
         };
-        let daemon = DaemonStatus::Active(Ok(DaemonDetails {
+        let daemon = DaemonStatus::Active(Ok(Box::new(DaemonDetails {
             version: "0.5.0".into(),
             schema: spool_ipc::RPC_SCHEMA.into(),
             tiling_enabled: true,
             managed_windows: "3".into(),
             focused_window: "42".into(),
             engine_loop: None,
-        }));
+        })));
         let output = render_status(&collect_local(&desktop), &daemon, "/tmp/spool.sock");
         assert!(output.contains("🟢 Active (/tmp/spool.sock)"));
         assert!(output.contains("Version:         0.5.0"));
@@ -625,7 +631,13 @@ mod tests {
                     "completedLoops": 120,
                     "overrunLoops": 3,
                     "lastFrameMilliseconds": 12.5,
-                    "maxFrameMilliseconds": 31.25
+                    "maxFrameMilliseconds": 31.25,
+                    "maxFrameMillisecondsScope": "daemonLifetime",
+                    "dirtyReasonCounts": {
+                        "windowAppeared": 2,
+                        "windowVanished": 1
+                    },
+                    "completedReconciles": 7
                 }
             }),
         );
@@ -633,11 +645,17 @@ mod tests {
         let daemon = super::daemon_from_response(response);
         match &daemon {
             DaemonStatus::Active(Ok(details)) => {
-                let engine_loop = details.engine_loop.expect("engine loop metrics");
+                let engine_loop = details.engine_loop.as_ref().expect("engine loop metrics");
                 assert_eq!(engine_loop.target_hz, 60);
                 assert_eq!(engine_loop.actual_hz, 59.5);
                 assert_eq!(engine_loop.completed_loops, 120);
                 assert_eq!(engine_loop.overrun_loops, 3);
+                assert_eq!(engine_loop.max_frame_milliseconds_scope, "daemonLifetime");
+                assert_eq!(
+                    engine_loop.dirty_reason_counts.get("windowAppeared"),
+                    Some(&2)
+                );
+                assert_eq!(engine_loop.completed_reconciles, 7);
             }
             other => panic!("unexpected daemon status: {other:?}"),
         }
@@ -651,6 +669,8 @@ mod tests {
         assert!(output.contains("Loop Overruns:"));
         assert!(output.contains("Max Loop Time:"));
         assert!(output.contains("31.25 ms"));
+        assert!(output.contains("daemon lifetime"), "{output}");
+        assert!(output.contains("Completed Reconciles: 7"), "{output}");
     }
 
     #[test]
@@ -676,6 +696,37 @@ mod tests {
         assert!(output.contains("Version:         0.2.0"));
         assert!(output.contains("Managed Windows: 7"));
         assert!(!output.contains("Engine Loop:"));
+    }
+
+    #[test]
+    fn older_engine_loop_payload_defaults_new_diagnostic_fields() {
+        let response = RPCResponse::success(
+            "status",
+            json!({
+                "version": "0.3.0",
+                "tilingEnabled": true,
+                "managedWindows": "4",
+                "focusedWindowID": "none",
+                "engineLoop": {
+                    "targetHz": 60,
+                    "actualHz": 59.5,
+                    "completedLoops": 120,
+                    "overrunLoops": 3,
+                    "lastFrameMilliseconds": 12.5,
+                    "maxFrameMilliseconds": 31.25
+                }
+            }),
+        );
+
+        match super::daemon_from_response(response) {
+            DaemonStatus::Active(Ok(details)) => {
+                let engine_loop = details.engine_loop.as_ref().expect("engine loop metrics");
+                assert_eq!(engine_loop.max_frame_milliseconds_scope, "daemonLifetime");
+                assert!(engine_loop.dirty_reason_counts.is_empty());
+                assert_eq!(engine_loop.completed_reconciles, 0);
+            }
+            other => panic!("unexpected daemon status: {other:?}"),
+        }
     }
 
     #[test]

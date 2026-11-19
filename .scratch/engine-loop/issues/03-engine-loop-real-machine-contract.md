@@ -24,11 +24,11 @@ Evidence: .scratch/engine-loop/evidence.json
 
 当前 worktree 与 run 均为 dirty development evidence，不是 clean runtime closeout：
 
-- `RM-PERF-003`：run `20261119T174537-48688`，PASS，duration `27.761s`；idle `59.56Hz`、0 次 layout reconcile、daemon CPU `1.47%`、WindowServer CPU `40.71%`；真实拖动 `59.19Hz`、max frame `1550.33ms`（包含启动 reconcile）；IME 形态非标准辅助窗 `59.38Hz`、0 次 layout reconcile；40ms debug-only 注入 `16.04Hz`、连续 `54` 次 overrun、last frame `41.05ms`；停止 daemon 后 WindowServer 基线 `48.72%`。
-- `RM-INPUT-001`：run `20261119T173431-43576`，PASS。
-- `RM-PERF-002`：run `20261119T173505-43763`，PASS。
-- `./scripts/test-system`：PASS。
-- core suite：run `20261119T173709-44167`，15 PASS，3 BLOCKED；`RM-FOCUS-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003` 因当前只有单显示器而 BLOCKED。
+- `RM-PERF-003`：run `20261119T183318-66570`，PASS，duration `28.287s`。正常 fixture 只写 `keys = {}` 并省略 `loopHz`，结构化 status 仍报告 `targetHz=60`。idle `59.31Hz`、`completedReconciles +0`、`dirtyReasonCounts` delta 为空、daemon CPU `1.48%`、WindowServer CPU `45.77%`；真实拖动 `52.59Hz`、2 次 completed reconcile、`windowAppeared/windowVanished` delta 均为 0；IME 形态辅助窗 `59.57Hz`、`completedReconciles +0`、appeared/vanished delta 为 0；40ms debug-only 注入 `5.30Hz`、18/18 loops overrun、last frame `41.04ms`、lifetime max `1608.68ms` 且 before/after growth 为 0ms（startup high-watermark 已高于注入场景，证据明确标注 lifetime 语义）；停止 daemon 后 WindowServer 基线 `47.76%`。`release_build_stall_injection` 为 `NOT OBSERVED`。
+- `RM-INPUT-001`：run `20261119T183404-66811`，PASS。
+- `RM-PERF-002`：run `20261119T183436-66936`，PASS。
+- `./scripts/test-system`：PASS；一次前置失败暴露 snapshot resize 若在主线程等待 readback 会阻塞后续 handle drag，已改为主线程 `park_interactive` 请求-回执 + worker 后台等待 resize 可见后再截图，复跑 PASS。
+- core suite：run `20261119T183458-67061`，15 PASS，3 BLOCKED；`RM-FOCUS-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003` 因当前只有单显示器而 BLOCKED。
 - `./scripts/cleanup-system-probes --check`：PASS。
 
-仍待 clean runtime commit 完成：machine-readable evidence 的 `runtime_commit`、干净 manifest、真实第三方中文输入法候选窗人工 observation，以及 core suite 的 dual-display BLOCKED cases。
+仍待 clean runtime commit 完成：machine-readable evidence 的 `runtime_commit`、干净 manifest、真实第三方中文输入法候选窗人工 observation，以及 core suite 的 dual-display BLOCKED cases。本票保持 claimed，`Current HEAD Evidence` 仍为 `PENDING_FINAL_ORCHESTRATION_RUN_ID`，这些 development PASS 不替代 clean closeout。

@@ -12,13 +12,13 @@ pub(crate) trait SnapshotRuntime {
     fn stop(&mut self);
     fn register(&self, window_id: WindowId, generation: u64, target: SnapshotTarget);
     fn unregister(&self, window_id: WindowId);
+    fn resize_completed(&self, window_id: WindowId, generation: u64, result: Result<(), String>);
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent>;
 }
 
-impl<D, W, C, G> SnapshotRuntime for ThreadedSnapshotWorker<D, W, C, G>
+impl<D, C, G> SnapshotRuntime for ThreadedSnapshotWorker<D, C, G>
 where
     D: WindowReading + Clone + Send + 'static,
-    W: WindowWriting + Clone + Send + 'static,
     C: Capture + Clone + Send + 'static,
     G: DiagnosticsReporting + Clone + Send + 'static,
 {
@@ -36,6 +36,10 @@ where
 
     fn unregister(&self, window_id: WindowId) {
         ThreadedSnapshotWorker::unregister(self, window_id);
+    }
+
+    fn resize_completed(&self, window_id: WindowId, generation: u64, result: Result<(), String>) {
+        ThreadedSnapshotWorker::resize_completed(self, window_id, generation, result);
     }
 
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
@@ -57,6 +61,7 @@ pub(crate) trait EngineStandIns: StandInPresenter {
 pub(crate) struct ManagedStandIns {
     presenter: Box<dyn StandInPresenter>,
     snapshots: Box<dyn SnapshotRuntime>,
+    writer: Box<dyn WindowWriting>,
     presented_rects: BTreeMap<WindowId, Rect>,
     snapshot_targets: BTreeMap<WindowId, (u64, SnapshotTarget)>,
     next_generation: u64,
@@ -66,10 +71,12 @@ impl ManagedStandIns {
     pub(crate) fn new(
         presenter: Box<dyn StandInPresenter>,
         snapshots: Box<dyn SnapshotRuntime>,
+        writer: Box<dyn WindowWriting>,
     ) -> Self {
         Self {
             presenter,
             snapshots,
+            writer,
             presented_rects: BTreeMap::new(),
             snapshot_targets: BTreeMap::new(),
             next_generation: 0,
@@ -143,10 +150,20 @@ impl EngineStandIns for ManagedStandIns {
             if *generation != event.generation() {
                 continue;
             }
+            if let SnapshotWorkerEvent::ResizeRequest { frame, .. } = event {
+                let result = self
+                    .writer
+                    .park_interactive(window_id, frame)
+                    .map_err(|error| error.to_string());
+                self.snapshots
+                    .resize_completed(window_id, *generation, result);
+                continue;
+            }
             let Some(rect) = self.presented_rects.get(&window_id).copied() else {
                 continue;
             };
             match event {
+                SnapshotWorkerEvent::ResizeRequest { .. } => unreachable!(),
                 SnapshotWorkerEvent::Ready { screenshot, .. } => {
                     self.presenter.present(
                         window_id,
@@ -201,7 +218,7 @@ mod tests {
     use crate::snapshot_worker::SnapshotWorkerEvent;
     use spool_domain::{
         Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, WindowId,
-        WindowScreenshot,
+        WindowScreenshot, WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -227,7 +244,10 @@ mod tests {
         events: RefCell<Vec<SnapshotWorkerEvent>>,
         registrations: RefCell<Vec<(WindowId, u64)>>,
         unregistered: RefCell<Vec<WindowId>>,
+        resize_results: RefCell<Vec<RecordedResizeResult>>,
     }
+
+    type RecordedResizeResult = (WindowId, u64, Result<(), String>);
 
     impl SnapshotRuntime for Rc<RefCell<Runtime>> {
         fn start(&mut self) {}
@@ -241,8 +261,50 @@ mod tests {
         fn unregister(&self, window_id: WindowId) {
             self.borrow_mut().unregistered.borrow_mut().push(window_id);
         }
+        fn resize_completed(
+            &self,
+            window_id: WindowId,
+            generation: u64,
+            result: Result<(), String>,
+        ) {
+            self.borrow_mut()
+                .resize_results
+                .borrow_mut()
+                .push((window_id, generation, result));
+        }
         fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
             std::mem::take(&mut *self.borrow().events.borrow_mut())
+        }
+    }
+
+    #[derive(Clone, Default)]
+    struct RecordingWriter {
+        writes: Rc<RefCell<Vec<(std::thread::ThreadId, WindowId, Rect)>>>,
+    }
+
+    impl WindowWriting for RecordingWriter {
+        fn place(
+            &self,
+            window_id: WindowId,
+            frame: Rect,
+            _clamping: bool,
+        ) -> Result<(), WindowWriteError> {
+            self.writes
+                .borrow_mut()
+                .push((std::thread::current().id(), window_id, frame));
+            Ok(())
+        }
+
+        fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+
+        fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+
+        fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
         }
     }
 
@@ -255,6 +317,55 @@ mod tests {
     }
 
     #[test]
+    fn resize_requests_are_written_on_the_calling_engine_loop_thread() {
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let writer = RecordingWriter::default();
+        let writes = writer.writes.clone();
+        let mut managed = ManagedStandIns::new(
+            Box::new(Presenter {
+                events: Rc::default(),
+                dismissed: Rc::default(),
+            }),
+            Box::new(runtime.clone()),
+            Box::new(writer),
+        );
+        let window_id = WindowId(59);
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::ResizeRequest {
+                window_id,
+                generation,
+                frame: Rect::new(1919.0, 1079.0, 800.0, 400.0),
+            });
+
+        let engine_loop_thread = std::thread::current().id();
+        managed.drain_events();
+
+        assert_eq!(
+            writes.borrow().as_slice(),
+            &[(
+                engine_loop_thread,
+                window_id,
+                Rect::new(1919.0, 1079.0, 800.0, 400.0)
+            )]
+        );
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[(window_id, generation, Ok(()))]
+        );
+    }
+
+    #[test]
     fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
         let presented = Rc::new(RefCell::new(Vec::new()));
         let dismissed = Rc::new(RefCell::new(Vec::new()));
@@ -263,7 +374,11 @@ mod tests {
             dismissed,
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(Box::new(presenter), Box::new(runtime.clone()));
+        let mut managed = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(runtime.clone()),
+            Box::new(RecordingWriter::default()),
+        );
         let window_id = WindowId(60);
         managed.present(
             window_id,
@@ -316,7 +431,11 @@ mod tests {
             dismissed: dismissed.clone(),
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(Box::new(presenter), Box::new(runtime.clone()));
+        let mut managed = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(runtime.clone()),
+            Box::new(RecordingWriter::default()),
+        );
         let window_id = WindowId(61);
         managed.present(
             window_id,
@@ -365,7 +484,11 @@ mod tests {
             dismissed: Rc::default(),
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(Box::new(presenter), Box::new(runtime.clone()));
+        let mut managed = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(runtime.clone()),
+            Box::new(RecordingWriter::default()),
+        );
         let window_id = WindowId(62);
         managed.present(
             window_id,

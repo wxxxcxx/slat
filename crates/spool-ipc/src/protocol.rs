@@ -1,14 +1,14 @@
 //! JSON-RPC-shaped DTOs shared by the Rust daemon and generated Swift client.
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use typeshare::typeshare;
 
 /// Stable wire schema exposed by `status` and shared contract tests.
 pub const RPC_SCHEMA: &str = "spool-rpc-v1";
 
 /// In-memory daemon scheduling metrics exposed by `status`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EngineLoopStatus {
     pub target_hz: u32,
@@ -17,6 +17,16 @@ pub struct EngineLoopStatus {
     pub overrun_loops: u64,
     pub last_frame_milliseconds: f64,
     pub max_frame_milliseconds: f64,
+    #[serde(default = "daemon_lifetime_scope")]
+    pub max_frame_milliseconds_scope: String,
+    #[serde(default)]
+    pub dirty_reason_counts: BTreeMap<String, u64>,
+    #[serde(default)]
+    pub completed_reconciles: u64,
+}
+
+fn daemon_lifetime_scope() -> String {
+    "daemonLifetime".into()
 }
 
 #[typeshare]

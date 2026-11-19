@@ -7,6 +7,7 @@ use super::restore_probes::{
 };
 use super::*;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs::File;
 use std::process::{Child, Command, Stdio};
 
@@ -24,6 +25,12 @@ struct EngineLoopMetrics {
     overrun_loops: u64,
     last_frame_milliseconds: f64,
     max_frame_milliseconds: f64,
+    #[serde(default)]
+    max_frame_milliseconds_scope: String,
+    #[serde(default)]
+    dirty_reason_counts: BTreeMap<String, u64>,
+    #[serde(default)]
+    completed_reconciles: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -66,7 +73,14 @@ struct ScenarioReport {
     daemon_cpu: CpuUsage,
     window_server_cpu: CpuUsage,
     profile: ProfileArtifact,
-    layout_reconciles: u64,
+    completed_reconciles_delta: u64,
+    dirty_reason_counts_delta: BTreeMap<String, u64>,
+    window_appeared_delta: u64,
+    window_vanished_delta: u64,
+    last_frame_milliseconds_after: f64,
+    max_frame_milliseconds_after: f64,
+    max_frame_milliseconds_growth: f64,
+    max_frame_milliseconds_scope: &'static str,
     notes: String,
 }
 
@@ -75,11 +89,13 @@ struct EngineLoopDiagnostics {
     schema: &'static str,
     case_id: &'static str,
     window_ids: Vec<u32>,
+    normal_config: &'static str,
     idle: ScenarioReport,
     real_drag: ScenarioReport,
     ime_auxiliary: ScenarioReport,
     overrun_injection: ScenarioReport,
     window_server_baseline_after_daemon_stop: CpuUsage,
+    release_build_stall_injection: &'static str,
     screenshot: String,
     artifact: String,
 }
@@ -108,7 +124,7 @@ pub(super) fn probe_engine_loop_diagnostics(
     let normal_root = root.join("engine-loop-normal");
     fs::create_dir_all(&normal_root)
         .map_err(|error| ProbeFailure::Failed(format!("create engine-loop fixture: {error}")))?;
-    fs::write(normal_root.join("init.lua"), "keys = {}\nloopHz = 60\n")
+    fs::write(normal_root.join("init.lua"), "keys = {}\n")
         .map_err(|error| ProbeFailure::Failed(format!("write engine-loop config: {error}")))?;
     let normal_socket = probe_socket_path("engine-loop-normal");
     let normal_result = (|| {
@@ -171,11 +187,13 @@ pub(super) fn probe_engine_loop_diagnostics(
         schema: "spool-engine-loop-diagnostics-v1",
         case_id: ENGINE_LOOP_CASE_ID,
         window_ids: window_ids.iter().map(|window| window.0).collect(),
+        normal_config: "keys only; loopHz omitted to exercise the bundled default",
         idle,
         real_drag,
         ime_auxiliary,
         overrun_injection,
         window_server_baseline_after_daemon_stop: window_server_baseline,
+        release_build_stall_injection: "NOT OBSERVED",
         screenshot: screenshot
             .file_name()
             .unwrap_or_default()
@@ -196,22 +214,19 @@ pub(super) fn probe_engine_loop_diagnostics(
     emit_probe_event(&metrics_event.to_string());
 
     probe_log!(
-        "engine_loop_case=pass windows:{},{},{} idle_hz:{:.2} idle_overruns:{} drag_hz:{:.2} drag_max_ms:{:.2} ime_hz:{:.2} overrun_hz:{:.2} overrun_loops:{} max_ms:{:.2} spool_cpu:{:.2}% windowserver_cpu:{:.2}% windowserver_baseline:{:.2}% evidence:{}",
+        "engine_loop_case=pass windows:{},{},{} idle_hz:{:.2} idle_overruns:{} drag_hz:{:.2} drag_last_ms:{:.2} ime_hz:{:.2} overrun_hz:{:.2} overrun_loops:{} max_lifetime_ms:{:.2} max_lifetime_growth_ms:{:.2} spool_cpu:{:.2}% windowserver_cpu:{:.2}% windowserver_baseline:{:.2}% release_build_stall_injection:NOT_OBSERVED evidence:{}",
         window_ids[0].0,
         window_ids[1].0,
         window_ids[2].0,
         report.idle.interval_actual_hz,
         report.idle.overrun_loops_delta,
         report.real_drag.interval_actual_hz,
-        report.real_drag.status_after.metrics.max_frame_milliseconds,
+        report.real_drag.last_frame_milliseconds_after,
         report.ime_auxiliary.interval_actual_hz,
         report.overrun_injection.interval_actual_hz,
         report.overrun_injection.overrun_loops_delta,
-        report
-            .overrun_injection
-            .status_after
-            .metrics
-            .max_frame_milliseconds,
+        report.overrun_injection.max_frame_milliseconds_after,
+        report.overrun_injection.max_frame_milliseconds_growth,
         report.idle.daemon_cpu.percent,
         report.idle.window_server_cpu.percent,
         report.window_server_baseline_after_daemon_stop.percent,
@@ -240,11 +255,10 @@ fn run_normal_daemon_scenarios(
     pump_main_loop(Duration::from_millis(350));
     wait_for_daemon_responsive(socket, Duration::from_secs(5))?;
     pump_main_loop(Duration::from_millis(750));
-    wait_for_stable_layout_ticks(&root.join("daemon.log"), Duration::from_secs(1))?;
+    wait_for_stable_reconciles(socket, Duration::from_secs(1))?;
 
     let idle = run_idle_scenario(
         socket,
-        &root.join("daemon.log"),
         daemon_child.id() as i32,
         window_server_pid,
         evidence_dir,
@@ -255,17 +269,15 @@ fn run_normal_daemon_scenarios(
         window_ids[0],
         pointer_events,
         socket,
-        root,
         daemon_child.id() as i32,
         window_server_pid,
         evidence_dir,
     )?;
     pump_main_loop(Duration::from_millis(500));
-    wait_for_stable_layout_ticks(&root.join("daemon.log"), Duration::from_secs(1))?;
+    wait_for_stable_reconciles(socket, Duration::from_secs(1))?;
     let ime_auxiliary = run_ime_auxiliary_scenario(
         desktop,
         socket,
-        root,
         daemon_child.id() as i32,
         window_server_pid,
         evidence_dir,
@@ -275,12 +287,10 @@ fn run_normal_daemon_scenarios(
 
 fn run_idle_scenario(
     socket: &Path,
-    layout_path: &Path,
     daemon_pid: i32,
     window_server_pid: i32,
     evidence_dir: &Path,
 ) -> Result<ScenarioReport, ProbeFailure> {
-    let layout_before = count_layout_reconciles(layout_path)?;
     let started = Instant::now();
     let profile = ProfileProcess::start(daemon_pid, evidence_dir, "engine-loop-idle")?;
     let cpu_start = CpuPair::read(daemon_pid, window_server_pid)?;
@@ -290,7 +300,6 @@ fn run_idle_scenario(
     let duration = started.elapsed().as_secs_f64();
     let cpu = cpu_start.finish(daemon_pid, window_server_pid)?;
     let profile = profile.finish()?;
-    let layout_after = count_layout_reconciles(layout_path)?;
     let report = build_scenario(
         "idle",
         duration,
@@ -299,25 +308,27 @@ fn run_idle_scenario(
         cpu.0,
         cpu.1,
         profile,
-        layout_after.saturating_sub(layout_before),
-        "no Dirty Mark; loop cadence must remain near target without AX reconcile".into(),
+        "no Dirty Mark; loop cadence must remain near target without AX reconcile; loopHz was omitted from the fixture and came from the bundled default".into(),
     );
     validate_normal_scenario(&report, 45.0)?;
-    if report.layout_reconciles != 0 {
+    if report.completed_reconciles_delta != 0 {
         return Err(ProbeFailure::Failed(format!(
-            "idle Engine Loop ran {} layout reconciles without a Dirty Mark",
-            report.layout_reconciles
+            "idle Engine Loop completed {} reconciles without a Dirty Mark",
+            report.completed_reconciles_delta
         )));
     }
     probe_log!(
-        "engine_loop_idle=pass target:{}hz interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max:{:.2}ms reconciles:0",
+        "engine_loop_idle=pass target:{}hz interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max_lifetime:{:.2}ms reconciles:+{} window_appeared:+{} window_vanished:+{}",
         report.status_after.metrics.target_hz,
         report.interval_actual_hz,
         report.status_after.metrics.actual_hz,
         report.completed_loops_delta,
         report.overrun_loops_delta,
-        report.status_after.metrics.last_frame_milliseconds,
-        report.status_after.metrics.max_frame_milliseconds,
+        report.last_frame_milliseconds_after,
+        report.max_frame_milliseconds_after,
+        report.completed_reconciles_delta,
+        report.window_appeared_delta,
+        report.window_vanished_delta,
     );
     Ok(report)
 }
@@ -328,7 +339,6 @@ fn run_real_drag_scenario(
     window_id: WindowId,
     pointer_events: &Arc<Mutex<Vec<PointerEvent>>>,
     socket: &Path,
-    root: &Path,
     daemon_pid: i32,
     window_server_pid: i32,
     evidence_dir: &Path,
@@ -348,8 +358,6 @@ fn run_real_drag_scenario(
     }
     let start = titlebar_point(frame);
     let end = Point::new(start.x + 38.0, start.y + 18.0);
-    let layout_path = root.join("daemon.log");
-    let layout_before = count_layout_reconciles(&layout_path)?;
     let pointer_before = pointer_events.lock().expect("pointer event lock").len();
     let started = Instant::now();
     let profile = ProfileProcess::start(daemon_pid, evidence_dir, "engine-loop-real-drag")?;
@@ -369,15 +377,14 @@ fn run_real_drag_scenario(
         .live_window(window_id)
         .map_err(|error| ProbeFailure::Failed(format!("held drag read: {error}")))?
         .and_then(|window| window.frame);
-    let status_after = query_status(socket, "drag-held", started)?;
-    let duration = started.elapsed().as_secs_f64();
     let cpu = cpu_start.finish(daemon_pid, window_server_pid)?;
     let _ = release.send(());
     let _ = poster.join();
     pump_main_loop(Duration::from_millis(300));
     wait_for_daemon_responsive(socket, Duration::from_secs(5))?;
     let profile = profile.finish()?;
-    let layout_after = count_layout_reconciles(&layout_path)?;
+    let status_after = query_status(socket, "drag-after-release", started)?;
+    let duration = started.elapsed().as_secs_f64();
     let events = pointer_events.lock().expect("pointer event lock")[pointer_before..].to_vec();
     let has_down = events
         .iter()
@@ -408,18 +415,20 @@ fn run_real_drag_scenario(
         cpu.0,
         cpu.1,
         profile,
-        layout_after.saturating_sub(layout_before),
-        "real unmodified titlebar drag; mouse remained down while status was sampled".into(),
+        "real unmodified titlebar drag; status includes release and bounded settle".into(),
     );
     validate_normal_scenario(&report, 30.0)?;
     probe_log!(
-        "engine_loop_real_drag=pass interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max:{:.2}ms source:{:?}->{:?}",
+        "engine_loop_real_drag=pass interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max_lifetime:{:.2}ms reconciles:+{} window_appeared:+{} window_vanished:+{} source:{:?}->{:?}",
         report.interval_actual_hz,
         report.status_after.metrics.actual_hz,
         report.completed_loops_delta,
         report.overrun_loops_delta,
-        report.status_after.metrics.last_frame_milliseconds,
-        report.status_after.metrics.max_frame_milliseconds,
+        report.last_frame_milliseconds_after,
+        report.max_frame_milliseconds_after,
+        report.completed_reconciles_delta,
+        report.window_appeared_delta,
+        report.window_vanished_delta,
         frame,
         held_frame,
     );
@@ -429,7 +438,6 @@ fn run_real_drag_scenario(
 fn run_ime_auxiliary_scenario(
     desktop: &SystemDesktop,
     socket: &Path,
-    root: &Path,
     daemon_pid: i32,
     window_server_pid: i32,
     evidence_dir: &Path,
@@ -437,8 +445,6 @@ fn run_ime_auxiliary_scenario(
     let marker = MainThreadMarker::new().ok_or_else(|| {
         ProbeFailure::Failed("IME fixture requires the AppKit main thread".into())
     })?;
-    let layout_path = root.join("daemon.log");
-    let layout_before = count_layout_reconciles(&layout_path)?;
     let started = Instant::now();
     let profile = ProfileProcess::start(daemon_pid, evidence_dir, "engine-loop-ime-auxiliary")?;
     let cpu_start = CpuPair::read(daemon_pid, window_server_pid)?;
@@ -490,14 +496,13 @@ fn run_ime_auxiliary_scenario(
         candidate.setFrameOrigin(NSPoint::new(220.0 + offset, 220.0));
         pump_main_loop(Duration::from_millis(30));
     }
-    let status_after = query_status(socket, "ime-auxiliary", started)?;
-    let duration = started.elapsed().as_secs_f64();
     let cpu = cpu_start.finish(daemon_pid, window_server_pid)?;
     candidate.close();
     pump_main_loop(Duration::from_millis(250));
     wait_for_daemon_responsive(socket, Duration::from_secs(5))?;
     let profile = profile.finish()?;
-    let layout_after = count_layout_reconciles(&layout_path)?;
+    let status_after = query_status(socket, "ime-after-close", started)?;
+    let duration = started.elapsed().as_secs_f64();
     let report = build_scenario(
         "ime_auxiliary",
         duration,
@@ -506,28 +511,30 @@ fn run_ime_auxiliary_scenario(
         cpu.0,
         cpu.1,
         profile,
-        layout_after.saturating_sub(layout_before),
         format!(
             "synthetic nonstandard auxiliary window #{}; actual third-party Chinese IME candidate input remains human-observable evidence",
             candidate_id.0
         ),
     );
     validate_normal_scenario(&report, 30.0)?;
-    if report.layout_reconciles != 0 {
+    if report.completed_reconciles_delta != 0 {
         return Err(ProbeFailure::Failed(format!(
-            "IME-shaped auxiliary window caused {} layout reconciles",
-            report.layout_reconciles
+            "IME-shaped auxiliary window caused {} completed reconciles",
+            report.completed_reconciles_delta
         )));
     }
     probe_log!(
-        "engine_loop_ime_auxiliary=pass window:{} interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max:{:.2}ms reconciles:0 boundary:synthetic-nonstandard",
+        "engine_loop_ime_auxiliary=pass window:{} interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max_lifetime:{:.2}ms reconciles:+{} window_appeared:+{} window_vanished:+{} boundary:synthetic-nonstandard",
         candidate_id.0,
         report.interval_actual_hz,
         report.status_after.metrics.actual_hz,
         report.completed_loops_delta,
         report.overrun_loops_delta,
-        report.status_after.metrics.last_frame_milliseconds,
-        report.status_after.metrics.max_frame_milliseconds,
+        report.last_frame_milliseconds_after,
+        report.max_frame_milliseconds_after,
+        report.completed_reconciles_delta,
+        report.window_appeared_delta,
+        report.window_vanished_delta,
     );
     Ok(report)
 }
@@ -547,8 +554,6 @@ fn run_overrun_scenario(
     )?;
     pump_main_loop(Duration::from_millis(500));
     let daemon_pid = daemon_child.id() as i32;
-    let layout_path = root.join("daemon.log");
-    let layout_before = count_layout_reconciles(&layout_path)?;
     let started = Instant::now();
     let profile = ProfileProcess::start(daemon_pid, evidence_dir, "engine-loop-overrun-injection")?;
     let cpu_start = CpuPair::read(daemon_pid, window_server_pid)?;
@@ -558,8 +563,7 @@ fn run_overrun_scenario(
     let duration = started.elapsed().as_secs_f64();
     let cpu = cpu_start.finish(daemon_pid, window_server_pid)?;
     let profile = profile.finish()?;
-    let layout_after = count_layout_reconciles(&layout_path)?;
-    let report = build_scenario(
+    let mut report = build_scenario(
         "overrun_injection",
         duration,
         status_before,
@@ -567,10 +571,16 @@ fn run_overrun_scenario(
         cpu.0,
         cpu.1,
         profile,
-        layout_after.saturating_sub(layout_before),
         format!(
-            "debug-only SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS={ENGINE_LOOP_STALL_MILLISECONDS}; release builds ignore the injection"
+            "debug-only SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS={ENGINE_LOOP_STALL_MILLISECONDS}; release-build stall-injection behavior was not run"
         ),
+    );
+    report.notes = format!(
+        "{}; maxFrameMilliseconds is daemon-lifetime scoped: before={:.2}ms after={:.2}ms growth={:.2}ms; injected last-frame is the primary scene-local stall observation",
+        report.notes,
+        report.status_before.metrics.max_frame_milliseconds,
+        report.max_frame_milliseconds_after,
+        report.max_frame_milliseconds_growth,
     );
     if report.status_after.metrics.target_hz != 60 {
         return Err(ProbeFailure::Failed(format!(
@@ -584,19 +594,22 @@ fn run_overrun_scenario(
             report.overrun_loops_delta
         )));
     }
+    validate_no_window_transition_churn((
+        report.window_appeared_delta,
+        report.window_vanished_delta,
+    ))?;
     if report.interval_actual_hz >= 45.0 {
         return Err(ProbeFailure::Failed(format!(
             "overrun fixture actual cadence stayed at {:.2}Hz, expected a visible drop below 45Hz",
             report.interval_actual_hz
         )));
     }
-    if report.status_after.metrics.last_frame_milliseconds < 35.0
-        || report.status_after.metrics.max_frame_milliseconds < 40.0
-    {
+    if report.last_frame_milliseconds_after < 35.0 {
         return Err(ProbeFailure::Failed(format!(
-            "overrun fixture did not expose injected frame time: last={:.2}ms max={:.2}ms",
-            report.status_after.metrics.last_frame_milliseconds,
-            report.status_after.metrics.max_frame_milliseconds,
+            "overrun fixture did not expose injected last-frame cost: last={:.2}ms max_lifetime_before={:.2}ms max_lifetime_after={:.2}ms",
+            report.last_frame_milliseconds_after,
+            report.status_before.metrics.max_frame_milliseconds,
+            report.max_frame_milliseconds_after,
         )));
     }
     let maximum_no_catch_up_loops = (duration * 75.0).ceil() as u64;
@@ -607,13 +620,14 @@ fn run_overrun_scenario(
         )));
     }
     probe_log!(
-        "engine_loop_overrun_injection=pass interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max:{:.2}ms injection_ms:{} release_ignored:true",
+        "engine_loop_overrun_injection=pass interval:{:.2}hz status_actual:{:.2}hz completed:+{} overruns:+{} last:{:.2}ms max_lifetime:{:.2}ms max_lifetime_growth:{:.2}ms injection_ms:{} release_build_stall_injection:NOT_OBSERVED",
         report.interval_actual_hz,
         report.status_after.metrics.actual_hz,
         report.completed_loops_delta,
         report.overrun_loops_delta,
-        report.status_after.metrics.last_frame_milliseconds,
-        report.status_after.metrics.max_frame_milliseconds,
+        report.last_frame_milliseconds_after,
+        report.max_frame_milliseconds_after,
+        report.max_frame_milliseconds_growth,
         ENGINE_LOOP_STALL_MILLISECONDS,
     );
     Ok(report)
@@ -628,7 +642,6 @@ fn build_scenario(
     daemon_cpu: CpuUsage,
     window_server_cpu: CpuUsage,
     profile: ProfileArtifact,
-    layout_reconciles: u64,
     notes: String,
 ) -> ScenarioReport {
     let completed_loops_delta = after
@@ -639,6 +652,22 @@ fn build_scenario(
         .metrics
         .overrun_loops
         .saturating_sub(before.metrics.overrun_loops);
+    let completed_reconciles_delta = after
+        .metrics
+        .completed_reconciles
+        .saturating_sub(before.metrics.completed_reconciles);
+    let dirty_reason_counts_delta = dirty_reason_delta(
+        &before.metrics.dirty_reason_counts,
+        &after.metrics.dirty_reason_counts,
+    );
+    let (window_appeared_delta, window_vanished_delta) = window_transition_deltas(
+        &before.metrics.dirty_reason_counts,
+        &after.metrics.dirty_reason_counts,
+    );
+    let last_frame_milliseconds_after = after.metrics.last_frame_milliseconds;
+    let max_frame_milliseconds_after = after.metrics.max_frame_milliseconds;
+    let max_frame_milliseconds_growth =
+        (max_frame_milliseconds_after - before.metrics.max_frame_milliseconds).max(0.0);
     ScenarioReport {
         name: name.into(),
         duration_seconds,
@@ -650,9 +679,51 @@ fn build_scenario(
         daemon_cpu,
         window_server_cpu,
         profile,
-        layout_reconciles,
+        completed_reconciles_delta,
+        dirty_reason_counts_delta,
+        window_appeared_delta,
+        window_vanished_delta,
+        last_frame_milliseconds_after,
+        max_frame_milliseconds_after,
+        max_frame_milliseconds_growth,
+        max_frame_milliseconds_scope: "daemonLifetime",
         notes,
     }
+}
+
+fn dirty_reason_delta(
+    before: &BTreeMap<String, u64>,
+    after: &BTreeMap<String, u64>,
+) -> BTreeMap<String, u64> {
+    after
+        .iter()
+        .filter_map(|(reason, count)| {
+            let delta = count.saturating_sub(*before.get(reason).unwrap_or(&0));
+            (delta > 0).then_some((reason.clone(), delta))
+        })
+        .collect()
+}
+
+fn window_transition_deltas(
+    before: &BTreeMap<String, u64>,
+    after: &BTreeMap<String, u64>,
+) -> (u64, u64) {
+    let delta = dirty_reason_delta(before, after);
+    (
+        delta.get("windowAppeared").copied().unwrap_or(0),
+        delta.get("windowVanished").copied().unwrap_or(0),
+    )
+}
+
+fn validate_no_window_transition_churn(
+    (window_appeared_delta, window_vanished_delta): (u64, u64),
+) -> Result<(), ProbeFailure> {
+    if window_appeared_delta > 0 || window_vanished_delta > 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "window fact churn detected: WindowAppeared +{window_appeared_delta}, WindowVanished +{window_vanished_delta}; inspect self/IME/auxiliary window filtering"
+        )));
+    }
+    Ok(())
 }
 
 fn validate_normal_scenario(report: &ScenarioReport, minimum_hz: f64) -> Result<(), ProbeFailure> {
@@ -679,6 +750,10 @@ fn validate_normal_scenario(report: &ScenarioReport, minimum_hz: f64) -> Result<
             report.name, report.overrun_loops_delta, report.completed_loops_delta, allowed_overruns
         )));
     }
+    validate_no_window_transition_churn((
+        report.window_appeared_delta,
+        report.window_vanished_delta,
+    ))?;
     Ok(())
 }
 
@@ -691,6 +766,7 @@ fn validate_metrics(snapshot: &StatusSnapshot) -> Result<(), ProbeFailure> {
         || metrics.last_frame_milliseconds <= 0.0
         || metrics.max_frame_milliseconds <= 0.0
         || metrics.max_frame_milliseconds < metrics.last_frame_milliseconds
+        || metrics.max_frame_milliseconds_scope != "daemonLifetime"
     {
         return Err(ProbeFailure::Failed(format!(
             "{} exposed invalid Engine Loop metrics: {metrics:?}",
@@ -721,6 +797,28 @@ fn query_status(
                 "{label} status omitted data.engineLoop: {raw_response}"
             ))
         })?;
+    let metrics_object = metrics_value.as_object().ok_or_else(|| {
+        ProbeFailure::Failed(format!(
+            "{label} status engineLoop was not an object: {raw_response}"
+        ))
+    })?;
+    for field in [
+        "targetHz",
+        "actualHz",
+        "completedLoops",
+        "overrunLoops",
+        "lastFrameMilliseconds",
+        "maxFrameMilliseconds",
+        "maxFrameMillisecondsScope",
+        "dirtyReasonCounts",
+        "completedReconciles",
+    ] {
+        if !metrics_object.contains_key(field) {
+            return Err(ProbeFailure::Failed(format!(
+                "{label} status engineLoop omitted {field}: {raw_response}"
+            )));
+        }
+    }
     let metrics = serde_json::from_value::<EngineLoopMetrics>(metrics_value).map_err(|error| {
         ProbeFailure::Failed(format!(
             "decode {label} Engine Loop metrics: {error}: {raw_response}"
@@ -736,32 +834,27 @@ fn query_status(
     Ok(snapshot)
 }
 
-fn count_layout_reconciles(path: &Path) -> Result<u64, ProbeFailure> {
-    let text = fs::read_to_string(path).map_err(|error| {
-        ProbeFailure::Failed(format!("read daemon log {}: {error}", path.display()))
-    })?;
-    Ok(text.matches(r#""message":"layout scheduler tick""#).count() as u64)
-}
-
-fn wait_for_stable_layout_ticks(path: &Path, stable_for: Duration) -> Result<u64, ProbeFailure> {
+fn wait_for_stable_reconciles(socket: &Path, stable_for: Duration) -> Result<u64, ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(6);
-    let mut last = count_layout_reconciles(path)?;
+    let started = Instant::now();
+    let initial = query_status(socket, "quiescence", started)?;
+    let mut last = initial.metrics.completed_reconciles;
     let mut unchanged_since = Instant::now();
     while Instant::now() < deadline {
         pump_main_loop(Duration::from_millis(100));
-        let current = count_layout_reconciles(path)?;
+        let current = query_status(socket, "quiescence", started)?
+            .metrics
+            .completed_reconciles;
         if current != last {
             last = current;
             unchanged_since = Instant::now();
         } else if unchanged_since.elapsed() >= stable_for {
-            probe_log!("engine_loop_layout_quiescent=pass reconciles:{last}");
+            probe_log!("engine_loop_reconcile_quiescent=pass completed_reconciles:{last}");
             return Ok(current);
         }
     }
     Err(ProbeFailure::Failed(format!(
-        "daemon layout did not remain quiescent for {stable_for:?}: {} log {}",
-        count_layout_reconciles(path)?,
-        path.display()
+        "daemon reconciles did not remain quiescent for {stable_for:?}; status completedReconciles kept changing"
     )))
 }
 
@@ -1025,7 +1118,8 @@ fn capture_window(window_id: WindowId, path: &Path) -> Result<(), ProbeFailure> 
 
 #[cfg(test)]
 mod tests {
-    use super::parse_ps_cpu_time;
+    use super::{parse_ps_cpu_time, validate_no_window_transition_churn, window_transition_deltas};
+    use std::collections::BTreeMap;
 
     #[test]
     fn cpu_time_parser_handles_macos_ps_formats() {
@@ -1036,5 +1130,19 @@ mod tests {
         assert_eq!(parse_ps_cpu_time("2380:30.10"), Some(142830.1));
         assert_eq!(parse_ps_cpu_time("not-time"), None);
         assert_eq!(parse_ps_cpu_time("1:99.00"), None);
+    }
+
+    #[test]
+    fn repeated_window_appeared_and_vanished_fact_churn_is_a_failure() {
+        let before = BTreeMap::from([("windowAppeared".into(), 4), ("windowVanished".into(), 4)]);
+        let after = BTreeMap::from([("windowAppeared".into(), 9), ("windowVanished".into(), 8)]);
+
+        let deltas = window_transition_deltas(&before, &after);
+
+        assert_eq!(deltas, (5, 4));
+        let error = validate_no_window_transition_churn(deltas).unwrap_err();
+        let message = format!("{error:?}");
+        assert!(message.contains("WindowAppeared"), "{message}");
+        assert!(message.contains("WindowVanished"), "{message}");
     }
 }

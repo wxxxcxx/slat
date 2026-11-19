@@ -59,8 +59,8 @@ fn coalesce_pointer_motion(inputs: Vec<MainThreadInput>) -> Vec<MainThreadInput>
 
 fn dispatch_loop_batch(
     inputs: Vec<MainThreadInput>,
-    engine_loop: EngineLoopStatus,
-    handler: &mut dyn FnMut(MainThreadInput, EngineLoopStatus),
+    engine_loop: &EngineLoopStatus,
+    handler: &mut dyn FnMut(MainThreadInput, &EngineLoopStatus),
 ) {
     for input in coalesce_pointer_motion(inputs) {
         handler(input, engine_loop);
@@ -118,11 +118,14 @@ impl EngineLoopMetrics {
             overrun_loops: self.overrun_loops,
             last_frame_milliseconds: self.last_frame_milliseconds,
             max_frame_milliseconds: self.max_frame_milliseconds,
+            max_frame_milliseconds_scope: "daemonLifetime".into(),
+            dirty_reason_counts: Default::default(),
+            completed_reconciles: 0,
         }
     }
 }
 
-type InputHandler = Box<dyn FnMut(MainThreadInput, EngineLoopStatus)>;
+type InputHandler = Box<dyn FnMut(MainThreadInput, &EngineLoopStatus)>;
 type HandlerSlot = RefCell<Option<InputHandler>>;
 
 thread_local! {
@@ -133,7 +136,7 @@ pub(crate) fn start(
     inputs: Receiver<MainThreadInput>,
     input_tx: Sender<MainThreadInput>,
     loop_hz: u32,
-    handler: impl FnMut(MainThreadInput, EngineLoopStatus) + 'static,
+    handler: impl FnMut(MainThreadInput, &EngineLoopStatus) + 'static,
 ) {
     HANDLER.with(|slot| *slot.borrow_mut() = Some(Box::new(handler)));
     let interval = loop_interval(loop_hz);
@@ -172,7 +175,7 @@ fn run_engine_loop(
     let engine_loop = metrics.status(Instant::now());
     HANDLER.with(|slot| {
         if let Some(handler) = slot.borrow_mut().as_mut() {
-            dispatch_loop_batch(batch, engine_loop, handler);
+            dispatch_loop_batch(batch, &engine_loop, handler);
         }
     });
 
@@ -201,6 +204,9 @@ mod tests {
             overrun_loops: 0,
             last_frame_milliseconds: 0.0,
             max_frame_milliseconds: 0.0,
+            max_frame_milliseconds_scope: "daemonLifetime".into(),
+            dirty_reason_counts: Default::default(),
+            completed_reconciles: 0,
         }
     }
 
@@ -287,7 +293,7 @@ mod tests {
                 moved(2.0),
                 MainThreadInput::WindowFact(WindowFactChange::Appeared(WindowId(7))),
             ],
-            engine_loop_status(),
+            &engine_loop_status(),
             &mut |input, _| match input {
                 MainThreadInput::Pointer(_) => handled.push("pointer"),
                 MainThreadInput::WindowFact(_) => handled.push("fact"),
@@ -298,7 +304,7 @@ mod tests {
         assert_eq!(handled, ["pointer", "fact", "boundary"]);
 
         handled.clear();
-        dispatch_loop_batch(Vec::new(), engine_loop_status(), &mut |input, _| {
+        dispatch_loop_batch(Vec::new(), &engine_loop_status(), &mut |input, _| {
             assert!(matches!(input, MainThreadInput::LoopBoundary));
             handled.push("boundary");
         });

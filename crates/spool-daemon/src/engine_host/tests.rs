@@ -606,6 +606,34 @@ fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
 }
 
 #[test]
+fn engine_loop_status_includes_dirty_reason_counts_and_completed_reconciles() {
+    let mut host = host();
+    host.scheduler
+        .mark_dirty(spool_domain::DirtyReason::WindowAppeared);
+    host.scheduler
+        .mark_dirty(spool_domain::DirtyReason::WindowAppeared);
+    host.scheduler
+        .mark_dirty(spool_domain::DirtyReason::WindowVanished);
+    host.on_tick();
+
+    let status = host.engine_loop_status(spool_ipc::EngineLoopStatus {
+        target_hz: 60,
+        actual_hz: 59.0,
+        completed_loops: 10,
+        overrun_loops: 0,
+        last_frame_milliseconds: 1.0,
+        max_frame_milliseconds: 2.0,
+        max_frame_milliseconds_scope: "daemonLifetime".into(),
+        dirty_reason_counts: Default::default(),
+        completed_reconciles: 0,
+    });
+
+    assert_eq!(status.dirty_reason_counts.get("windowAppeared"), Some(&2));
+    assert_eq!(status.dirty_reason_counts.get("windowVanished"), Some(&1));
+    assert_eq!(status.completed_reconciles, 1);
+}
+
+#[test]
 fn system_focus_can_adopt_a_window_on_another_visible_display() {
     let left = WindowId(51);
     let right = WindowId(52);

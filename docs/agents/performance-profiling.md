@@ -13,7 +13,8 @@
 2. 记录 15 秒 daemon 与 WindowServer CPU。
 3. 用 `sample` 或 `samply` 记录空闲、连续拖动、中文输入三个场景。
 4. 停止 Spool daemon，重复 WindowServer 基线。
-5. 按相同输入重放，比较 profile 和 DirtyReason 计数。
+5. 按相同输入重放，比较 profile、`status.engineLoop.dirtyReasonCounts` 与 `completedReconciles` 的 delta。
+6. 对 `WindowAppeared` / `WindowVanished` 单独做重复循环检查；正常空闲、真实拖动与 IME 辅助窗阶段新增任一计数都应失败，不能从人类日志文案猜测是否发生了 reconcile。
 6. 只有 Spool 的 profile/CPU 相对基线有可重复增量时，才把回归归因给 Spool。
 
 ```shell
@@ -41,10 +42,11 @@ cargo flamegraph --pid "$pid"
 ## Interpretation rules
 
 - WindowServer 高 CPU 不等于 Spool 回归；必须有停止 daemon 的对照。
-- `on_tick → sync_windows → reconcile_membership → AXWindows` 长时间占主导，通常表示 Dirty Mark 被高频事件或自身 overlay 激化。
+- `LoopBoundary → sync_windows → reconcile_membership → AXWindows` 长时间占主导，通常表示 Dirty Mark 被高频事件或自身 overlay 激化。
 - `snapshot_worker → SystemCapture → ScreenCaptureKit` 占主导时，检查 proxy 数量、截图周期和 SCShareableContent 缓存。
 - `apply_layout → AXUIElementSetAttributeValue / readback` 出现在 pointer down/drag 路径，是输入延迟回归。
-- 重复 `WindowAppeared` / `WindowVanished` 必须检查 AX observer 是否观察了自身、输入法候选窗或辅助层窗口。
+- `dirtyReasonCounts` 中重复的 `windowAppeared` / `windowVanished` 必须检查 AX observer 是否观察了自身、输入法候选窗或辅助层窗口。RM-PERF-003 以结构化 status delta 判定，不匹配 daemon 的人类日志正文。
+- `maxFrameMilliseconds`、`actualHz` 与 `completedReconciles` 都是 daemon 生命周期累计值。场景证据必须记录 before/after snapshot 和 delta；stall 场景可以验证 lifetime max 的增长，但不能把 lifetime max 当成该场景自己的最大值。
 
 Profile 产物写入 `.build/profiles/`，不提交生成文件。
 
@@ -58,7 +60,9 @@ Use `RM-PERF-002` for split-handle latency. It starts only the temporary daemon 
 
 The runner copies `daemon.log` and `daemon.out` into the run evidence and records their paths in the case result. Inspect those files before re-running a failed gesture.
 
-Use `RM-PERF-003` for Engine Loop cadence. It starts a temporary 60Hz daemon, records idle cadence without a Dirty Mark, a real titlebar drag, and an IME-shaped auxiliary-window lifecycle. It preserves `sample` profiles, daemon and WindowServer CPU, a stopped-daemon WindowServer baseline, a screenshot, daemon logs, and raw `status.engineLoop` responses. The case also launches a second debug-only daemon with `SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS=40` to produce repeatable overruns. The environment seam is compiled only under `debug_assertions`; release builds ignore it.
+Use `RM-PERF-003` for Engine Loop cadence. Its normal fixture deliberately omits `loopHz`; `targetHz=60` must therefore come through the bundled/default configuration path. The case records idle cadence without a Dirty Mark, a real titlebar drag, and an IME-shaped auxiliary-window lifecycle. It preserves `sample` profiles, daemon and WindowServer CPU, a stopped-daemon WindowServer baseline, a screenshot, daemon logs, raw `status.engineLoop` responses, DirtyReason count deltas, `completedReconciles` deltas, and the `WindowAppeared`/`WindowVanished` churn check.
+
+The case also launches a second debug-only daemon with an explicit `loopHz=60` and `SPOOL_SYSTEM_PROBE_ENGINE_LOOP_STALL_MS=40` to produce repeatable overruns. It verifies the injected last-frame cost and records daemon-lifetime `maxFrameMilliseconds` before/after. Growth can be zero when the startup high-watermark already exceeds the injected scene, so that maximum is never described as scene-local. Release-build behavior for the debug-only stall seam is `NOT OBSERVED`; this run does not claim release injection was tested or ignored.
 
 ```shell
 ./scripts/real-machine-regression run --case RM-PERF-003 --json

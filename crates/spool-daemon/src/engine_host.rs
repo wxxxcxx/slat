@@ -139,6 +139,7 @@ where
     pointer: Box<dyn PointerEventObserving>,
     standins: Box<dyn EngineStandIns>,
     scheduler: ReconcileScheduler,
+    completed_reconciles: u64,
     managed_processes: Vec<ProcessId>,
     backdrop: Box<dyn FocusBackdropPresenting>,
     interaction: Box<dyn InteractionPresenting>,
@@ -199,6 +200,7 @@ where
             pointer,
             standins: ui.standins,
             scheduler: ReconcileScheduler::new(),
+            completed_reconciles: 0,
             managed_processes: Vec::new(),
             backdrop: ui.backdrop,
             interaction: ui.interaction,
@@ -407,6 +409,20 @@ where
 
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
         self.engine.focused_window_id()
+    }
+
+    pub(crate) fn engine_loop_status(
+        &self,
+        mut status: spool_ipc::EngineLoopStatus,
+    ) -> spool_ipc::EngineLoopStatus {
+        status.dirty_reason_counts = self
+            .scheduler
+            .dirty_reason_counts()
+            .iter()
+            .map(|(reason, count)| (reason.as_str().into(), *count))
+            .collect();
+        status.completed_reconciles = self.completed_reconciles;
+        status
     }
     pub(crate) fn switch_space_target(&mut self, target: SpaceTarget) -> SpaceSwitchCommandOutcome {
         let displays = match self.desktop.displays() {

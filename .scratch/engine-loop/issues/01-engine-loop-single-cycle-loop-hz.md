@@ -22,6 +22,6 @@ Requires: none
 
 ## Answer
 
-Ticket 01 已打通 daemon 单一 Engine Loop：所有异步来源只向主线程输入队列提交值；Loop 在 AppKit 主线程 drain 当前输入，连续 `MouseMoved`/`MouseDragged` 合并为最后一个坐标，`MouseDown`/`MouseUp` 与非 pointer 输入保持边界和顺序，随后通过每 Loop 唯一的 Loop Boundary 检查一次 Dirty Mark 并在同一 Loop 内完成现有 reconcile。`loopHz` 默认 60，配置解析只接受 1–120 整数。下一次 deadline 使用 `max(previous_deadline + interval, finished_at)`，超时不补帧且不产生 backlog。
+Ticket 01 已打通 daemon 单一 Engine Loop：所有异步来源只向主线程输入队列提交值；Loop 在 AppKit 主线程 drain 当前输入，连续 `MouseMoved`/`MouseDragged` 合并为最后一个坐标，`MouseDown`/`MouseUp` 与非 pointer 输入保持边界和顺序，随后通过每 Loop 唯一的 Loop Boundary 检查一次 Dirty Mark 并在同一 Loop 内完成现有 reconcile。Snapshot worker 只在后台读取窗口事实并截图；需要 resize 时发出请求值，由同一 Engine Loop/AppKit 主线程执行 `WindowWriter::place` 并通过请求-回执让 worker 继续截图。`loopHz` 默认 60，配置解析只接受 1–120 整数。下一次 deadline 使用 `max(previous_deadline + interval, finished_at)`，超时不补帧且不产生 backlog。
 
-验证：`cargo test -p spool-config parse::tests`、`cargo test -p spool-daemon rpc_pump::tests`、`cargo test -p spool-daemon engine_host::tests`、`cargo test -p spool-domain`、`cargo check --workspace --all-targets`、`swift test --package-path .`、`./scripts/check-ledger --worktree`、`./scripts/check`、`./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e` 与 `./scripts/build` 均 PASS。真实机 Engine Loop/status evidence 留给 ticket 03，本票未声明真机通过。
+验证：`cargo test -p spool-config parse::tests`、`cargo test -p spool-daemon engine_loop::tests`、`cargo test -p spool-daemon engine_host::tests`、`cargo test -p spool-domain`、`cargo check --workspace --all-targets`、`swift test --package-path .`、`./scripts/check-ledger --worktree`、`./scripts/check`、`./scripts/test-fast`、`./scripts/test-contract`、`./scripts/test-e2e` 与 `./scripts/build` 均 PASS。真实机 Engine Loop/status evidence 留给 ticket 03，本票未声明真机通过。
