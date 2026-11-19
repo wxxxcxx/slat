@@ -35,7 +35,7 @@ pub use drag::{
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
-    LayoutCommandStatus, WindowModel,
+    LayoutCommandStatus,
 };
 pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
 pub use floating_geometry::{

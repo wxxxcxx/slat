@@ -1,4 +1,4 @@
-//! Shared engine command entry for daemon and future migrated commands.
+//! The engine command entry and the engine-level facts around [`KnownSpaces`].
 
 use crate::{
     ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree, DiagnosticsReporting,
@@ -99,50 +99,25 @@ pub enum EngineCommandResult {
     },
 }
 
-/// Empty read-only projections that answer reads while no Known Space is active.
+/// The engine's command entry and the owner of engine-level facts.
 ///
-/// They exist only so legacy callers that always had a Tree, Floating Layer and
-/// Layout Memory keep working; nothing is ever written to them.
+/// Per-Space state — Container Tree, Floating Layer, Focus Owner,
+/// `user_floating` and Layout Memory — lives in [`KnownSpaces`] and nowhere
+/// else. This type adds only the tiling switch and the screen bounds used by
+/// commands that carry no geometry. Reads go through
+/// [`EngineState::current_space_view`] or a named projection; writes go through
+/// [`KnownSpaces`] behavior operations, so there is no mutable accessor for a
+/// Known Space's state.
 #[derive(Debug, Clone, PartialEq)]
-struct NoSpaceProjection {
-    tree: ContainerTree,
-    floating_layer: FloatingLayer,
-    layout_memory: LayoutMemory,
-}
-
-impl NoSpaceProjection {
-    fn new(config: LayoutConfig) -> Self {
-        Self {
-            tree: ContainerTree::new(config),
-            floating_layer: FloatingLayer::new(),
-            layout_memory: LayoutMemory::default(),
-        }
-    }
-}
-
-/// Compatibility adapter over [`KnownSpaces`].
-///
-/// Per-Space Tree, Floating Layer, Focus Owner, `user_floating` and Layout
-/// Memory live in [`KnownSpaces`] and nowhere else. This type adds only the
-/// engine-level tiling switch, the screen bounds used by commands that carry no
-/// geometry, and empty projections for reads that happen before any Known Space
-/// is active.
-///
-/// It is not a command entry: [`EngineState::execute`] runs commands against
-/// [`KnownSpaces`] directly. The adapter stays for callers that still read and
-/// write single-Space state through it.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WindowModel {
+pub struct EngineState {
     spaces: KnownSpaces,
     tiling_enabled: bool,
     screen_bounds: Rect,
-    no_space: NoSpaceProjection,
 }
 
-impl WindowModel {
+impl EngineState {
     pub fn new(config: LayoutConfig) -> Self {
         Self {
-            no_space: NoSpaceProjection::new(config.clone()),
             spaces: KnownSpaces::new(config),
             tiling_enabled: true,
             screen_bounds: Rect::default(),
@@ -153,34 +128,62 @@ impl WindowModel {
         self.tiling_enabled
     }
 
-    /// The current Known Space's Tree, or an empty Tree while none is active.
-    pub fn tree(&self) -> &ContainerTree {
-        self.spaces
-            .current_view()
-            .map(|view| view.tree())
-            .unwrap_or(&self.no_space.tree)
-    }
-
-    pub fn layout_memory(&self) -> &LayoutMemory {
-        self.spaces
-            .current_view()
-            .map(|view| view.layout_memory())
-            .unwrap_or(&self.no_space.layout_memory)
-    }
-
-    pub fn floating_layer(&self) -> &FloatingLayer {
-        self.spaces
-            .current_view()
-            .map(|view| view.floating_layer())
-            .unwrap_or(&self.no_space.floating_layer)
-    }
-
-    /// Layout configuration is engine-level: later Known Spaces inherit it.
-    pub fn update_layout_config(&mut self, update: impl FnOnce(&mut LayoutConfig)) {
-        let mut config = self.spaces.config().clone();
-        update(&mut config);
-        self.no_space.tree.config = config.clone();
-        self.spaces.set_config(config);
+    /// Runs one user command.
+    ///
+    /// Every per-Space read and write below goes through a [`KnownSpaces`]
+    /// behavior operation. The only facts this method keeps for itself are the
+    /// engine-level ones: the global tiling switch and the screen bounds a
+    /// command carries no geometry for.
+    pub fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
+        match command {
+            EngineCommand::Toggle => {
+                self.tiling_enabled = !self.tiling_enabled;
+                if !self.tiling_enabled {
+                    self.spaces.clear_all_layout_memory();
+                }
+                EngineCommandResult::Toggled {
+                    tiling_enabled: self.tiling_enabled,
+                }
+            }
+            EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
+                layer: self.spaces.toggle_floating(self.screen_bounds),
+            },
+            EngineCommand::Layout(orientation) => EngineCommandResult::Layout {
+                status: if self.spaces.set_orientation(orientation) == Some(true) {
+                    LayoutCommandStatus::Changed
+                } else {
+                    LayoutCommandStatus::Unchanged
+                },
+                orientation,
+            },
+            EngineCommand::Focus {
+                command,
+                floating_entry,
+            } => {
+                let changed = self
+                    .spaces
+                    .focus_command(command, floating_entry)
+                    .unwrap_or(false);
+                EngineCommandResult::Focused {
+                    command,
+                    owner: self.spaces.focus_owner(),
+                    focused_window: self.spaces.focused_window_id(),
+                    changed,
+                }
+            }
+            EngineCommand::Swap(direction) => EngineCommandResult::Swapped {
+                outcome: self.spaces.swap_focused(direction),
+            },
+            EngineCommand::SwapWindow(direction) => EngineCommandResult::Swapped {
+                outcome: self.spaces.swap_focused_window(direction),
+            },
+            EngineCommand::SwapContainers {
+                container_a,
+                container_b,
+            } => EngineCommandResult::Swapped {
+                outcome: self.spaces.swap_containers(container_a, container_b),
+            },
+        }
     }
 
     pub fn retile(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
@@ -197,13 +200,6 @@ impl WindowModel {
         self.spaces.add_floating_window(window_id);
     }
 
-    pub fn reconcile_live_window(&mut self, live: &LiveWindow, screen_bounds: Rect) -> WindowClass {
-        self.screen_bounds = screen_bounds;
-        self.spaces
-            .reconcile_live_window(live, screen_bounds)
-            .unwrap_or(WindowClass::Ignored)
-    }
-
     pub fn touch_floating_recency(&mut self, window_id: WindowId) {
         self.spaces.touch_floating_recency(window_id);
     }
@@ -216,28 +212,44 @@ impl WindowModel {
         self.spaces.focused_window_id()
     }
 
-    pub fn focus_owner(&self) -> FocusOwner {
-        self.spaces.focus_owner()
-    }
-
     pub fn remove_window(&mut self, window_id: WindowId) {
         self.spaces.remove_window(window_id);
+    }
+
+    pub fn reconcile_live_window(&mut self, live: &LiveWindow, screen_bounds: Rect) -> WindowClass {
+        self.screen_bounds = screen_bounds;
+        self.spaces
+            .reconcile_live_window(live, screen_bounds)
+            .unwrap_or(WindowClass::Ignored)
     }
 
     pub fn current_space(&self) -> Option<SpaceId> {
         self.spaces.current_space()
     }
 
-    pub fn ensure_space(&mut self, space: SpaceId) {
-        self.spaces.ensure_space(space);
+    /// Read-only projection of the current Known Space: its Tree, Floating
+    /// Layer, Focus Owner, `user_floating` set and Layout Memory.
+    ///
+    /// Pointer interaction, the focus bubble and the system probe read the Space
+    /// they act on here. `None` means no Known Space is active, so there is no
+    /// Tree to hit-test and no Layout Memory to resolve a Drop Zone from; callers
+    /// decide what a pointer event means in that state instead of inspecting an
+    /// empty projection that pretends to be Space.
+    pub fn current_space_view(&self) -> Option<KnownSpaceView<'_>> {
+        self.spaces.current_view()
     }
 
-    pub fn switch_space(&mut self, space: SpaceId) -> KnownSpaceSwitchOutcome {
-        self.spaces.switch_space(space)
+    /// The Focus Owner the current Known Space stores, or [`FocusOwner::None`]
+    /// while no Known Space is active.
+    ///
+    /// This is the stored owner, not a legalized one: a command that focused a
+    /// Floating entry reports that entry back even before it enters the layer.
+    pub fn focus_owner(&self) -> FocusOwner {
+        self.spaces.focus_owner()
     }
 
-    pub fn initialized_spaces(&self) -> Vec<SpaceId> {
-        self.spaces.known_spaces()
+    pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
+        self.spaces.focus_owner_for_space(space)
     }
 
     pub fn tree_for_space(&self, space: SpaceId) -> Option<&ContainerTree> {
@@ -252,17 +264,17 @@ impl WindowModel {
         self.spaces.layout_memory_for_space(space)
     }
 
-    /// Parked windows of every Known Space, not only the current one.
+    /// Windows managed by any Known Space, in either layer.
+    pub fn managed_window_ids(&self) -> Vec<WindowId> {
+        self.spaces.managed_window_ids()
+    }
+
     pub fn parked_window_ids(&self) -> Vec<WindowId> {
         self.spaces.parked_window_ids()
     }
 
     pub fn parks_real_window(&self, window_id: WindowId) -> bool {
         self.spaces.parks_real_window(window_id)
-    }
-
-    pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
-        self.spaces.focus_owner_for_space(space)
     }
 
     pub fn window_ids_for_space(&self, space: SpaceId) -> Vec<WindowId> {
@@ -285,8 +297,20 @@ impl WindowModel {
         self.spaces.insert_floating_into_space(space, window_id)
     }
 
+    pub fn switch_space(&mut self, space: SpaceId) -> KnownSpaceSwitchOutcome {
+        self.spaces.switch_space(space)
+    }
+
+    pub fn ensure_space(&mut self, space: SpaceId) {
+        self.spaces.ensure_space(space);
+    }
+
     pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
         self.spaces.forget_window_in_other_spaces(window_id, keep);
+    }
+
+    pub fn initialized_spaces(&self) -> Vec<SpaceId> {
+        self.spaces.known_spaces()
     }
 
     pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) {
@@ -336,15 +360,6 @@ impl WindowModel {
         )
     }
 
-    /// Membership across every Known Space's Tree and Floating Layer.
-    pub fn all_managed_window_ids(&self) -> Vec<WindowId> {
-        self.spaces.managed_window_ids()
-    }
-
-    pub fn contains_window(&self, window_id: WindowId) -> bool {
-        self.spaces.contains_window(window_id)
-    }
-
     pub fn set_tree_root(&mut self, root: Option<ContainerNode>) {
         self.spaces.set_tree_root(root);
     }
@@ -369,321 +384,20 @@ impl WindowModel {
         self.spaces.swap_windows(first, second)
     }
 
+    /// Drops the recorded layout facts of every Known Space.
+    ///
+    /// This is the engine-level operation [`EngineCommand::Toggle`] runs when
+    /// tiling is disabled; per-Space cleanup goes through
+    /// [`KnownSpaces::clear_current_layout_memory`] instead.
     pub fn clear_layout_memory(&mut self) {
         self.spaces.clear_all_layout_memory();
     }
 
-    pub fn apply_layout(
-        &mut self,
-        screen_bounds: Rect,
-        desktop: &dyn WindowReading,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
-        self.spaces
-            .apply_layout(screen_bounds, desktop, writer, diagnostics, standins)
-    }
-
-    pub fn apply_interactive_layout(
-        &mut self,
-        screen_bounds: Rect,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
-        self.spaces
-            .apply_interactive_layout(screen_bounds, writer, diagnostics, standins)
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct EngineState {
-    model: WindowModel,
-}
-
-impl EngineState {
-    pub fn new(config: LayoutConfig) -> Self {
-        Self {
-            model: WindowModel::new(config),
-        }
-    }
-
-    pub const fn tiling_enabled(&self) -> bool {
-        self.model.tiling_enabled()
-    }
-
-    pub fn model(&self) -> &WindowModel {
-        &self.model
-    }
-
-    pub fn model_mut(&mut self) -> &mut WindowModel {
-        &mut self.model
-    }
-
-    /// Runs one user command.
-    ///
-    /// Every per-Space read and write below goes through a [`KnownSpaces`]
-    /// behavior operation. The two facts the command path still takes from the
-    /// compatibility adapter are engine-level ones: the global tiling switch and
-    /// the screen bounds a command carries no geometry for.
-    pub fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
-        let WindowModel {
-            spaces,
-            tiling_enabled,
-            screen_bounds,
-            ..
-        } = &mut self.model;
-        match command {
-            EngineCommand::Toggle => {
-                *tiling_enabled = !*tiling_enabled;
-                if !*tiling_enabled {
-                    spaces.clear_all_layout_memory();
-                }
-                EngineCommandResult::Toggled {
-                    tiling_enabled: *tiling_enabled,
-                }
-            }
-            EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
-                layer: spaces.toggle_floating(*screen_bounds),
-            },
-            EngineCommand::Layout(orientation) => EngineCommandResult::Layout {
-                status: if spaces.set_orientation(orientation) == Some(true) {
-                    LayoutCommandStatus::Changed
-                } else {
-                    LayoutCommandStatus::Unchanged
-                },
-                orientation,
-            },
-            EngineCommand::Focus {
-                command,
-                floating_entry,
-            } => {
-                let changed = spaces
-                    .focus_command(command, floating_entry)
-                    .unwrap_or(false);
-                EngineCommandResult::Focused {
-                    command,
-                    owner: spaces.focus_owner(),
-                    focused_window: spaces.focused_window_id(),
-                    changed,
-                }
-            }
-            EngineCommand::Swap(direction) => EngineCommandResult::Swapped {
-                outcome: spaces.swap_focused(direction),
-            },
-            EngineCommand::SwapWindow(direction) => EngineCommandResult::Swapped {
-                outcome: spaces.swap_focused_window(direction),
-            },
-            EngineCommand::SwapContainers {
-                container_a,
-                container_b,
-            } => EngineCommandResult::Swapped {
-                outcome: spaces.swap_containers(container_a, container_b),
-            },
-        }
-    }
-
-    pub fn retile(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
-        self.model.retile(window_ids, screen_bounds);
-    }
-
-    pub fn insert_dwindle(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
-        self.model.insert_dwindle(window_ids, screen_bounds);
-    }
-
-    pub fn add_floating_window(&mut self, window_id: WindowId) {
-        self.model.add_floating_window(window_id);
-    }
-
-    pub fn touch_floating_recency(&mut self, window_id: WindowId) {
-        self.model.touch_floating_recency(window_id);
-    }
-
-    pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
-        self.model.focus_floating_window(window_id)
-    }
-
-    pub fn focused_window_id(&self) -> Option<WindowId> {
-        self.model.focused_window_id()
-    }
-
-    pub fn remove_window(&mut self, window_id: WindowId) {
-        self.model.remove_window(window_id);
-    }
-
-    pub fn reconcile_live_window(&mut self, live: &LiveWindow, screen_bounds: Rect) -> WindowClass {
-        self.model.reconcile_live_window(live, screen_bounds)
-    }
-
-    pub fn current_space(&self) -> Option<SpaceId> {
-        self.model.current_space()
-    }
-
-    /// Read-only projection of the current Known Space: its Tree, Floating
-    /// Layer, Focus Owner, `user_floating` set and Layout Memory.
-    ///
-    /// Pointer interaction, the focus bubble and the system probe read the Space
-    /// they act on here. `None` means no Known Space is active, so there is no
-    /// Tree to hit-test and no Layout Memory to resolve a Drop Zone from; callers
-    /// decide what a pointer event means in that state instead of inspecting an
-    /// empty projection that pretends to be Space.
-    pub fn current_space_view(&self) -> Option<KnownSpaceView<'_>> {
-        self.model.spaces.current_view()
-    }
-
-    /// The Focus Owner the current Known Space stores, or [`FocusOwner::None`]
-    /// while no Known Space is active.
-    ///
-    /// This is the stored owner, not a legalized one: a command that focused a
-    /// Floating entry reports that entry back even before it enters the layer.
-    pub fn focus_owner(&self) -> FocusOwner {
-        self.model.spaces.focus_owner()
-    }
-
-    pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
-        self.model.focus_owner_for_space(space)
-    }
-
-    pub fn tree_for_space(&self, space: SpaceId) -> Option<&ContainerTree> {
-        self.model.tree_for_space(space)
-    }
-
-    pub fn floating_layer_for_space(&self, space: SpaceId) -> Option<&FloatingLayer> {
-        self.model.floating_layer_for_space(space)
-    }
-
-    pub fn layout_memory_for_space(&self, space: SpaceId) -> Option<&LayoutMemory> {
-        self.model.layout_memory_for_space(space)
-    }
-
-    /// Windows managed by any Known Space, in either layer.
-    pub fn managed_window_ids(&self) -> Vec<WindowId> {
-        self.model.all_managed_window_ids()
-    }
-
-    pub fn parked_window_ids(&self) -> Vec<WindowId> {
-        self.model.parked_window_ids()
-    }
-
-    pub fn parks_real_window(&self, window_id: WindowId) -> bool {
-        self.model.parks_real_window(window_id)
-    }
-
-    pub fn window_ids_for_space(&self, space: SpaceId) -> Vec<WindowId> {
-        self.model.window_ids_for_space(space)
-    }
-
-    pub fn contains_window_in_space(&self, space: SpaceId, window_id: WindowId) -> bool {
-        self.model.contains_window_in_space(space, window_id)
-    }
-
-    pub fn is_floating_container(&self, window_id: WindowId) -> bool {
-        self.model.is_floating_container(window_id)
-    }
-
-    pub fn insert_floating_into_initialized_space(
-        &mut self,
-        space: SpaceId,
-        window_id: WindowId,
-    ) -> bool {
-        self.model
-            .insert_floating_into_initialized_space(space, window_id)
-    }
-
-    pub fn switch_space(&mut self, space: SpaceId) -> KnownSpaceSwitchOutcome {
-        self.model.switch_space(space)
-    }
-
-    pub fn ensure_space(&mut self, space: SpaceId) {
-        self.model.ensure_space(space);
-    }
-
-    pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
-        self.model.forget_from_other_spaces(window_id, keep);
-    }
-
-    pub fn initialized_spaces(&self) -> Vec<SpaceId> {
-        self.model.initialized_spaces()
-    }
-
-    pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) {
-        self.model.remove_from_space(space, window_id);
-    }
-
-    pub fn insert_into_initialized_space(
-        &mut self,
-        space: SpaceId,
-        window_id: WindowId,
-        screen_bounds: Rect,
-    ) -> bool {
-        self.model
-            .insert_into_initialized_space(space, window_id, screen_bounds)
-    }
-
-    pub fn container_window_ids(
-        &self,
-        space: SpaceId,
-        container_id: ContainerId,
-    ) -> Option<Vec<WindowId>> {
-        self.model.container_window_ids(space, container_id)
-    }
-
-    pub fn container_space(&self, container_id: ContainerId) -> Option<SpaceId> {
-        self.model.container_space(container_id)
-    }
-
-    pub fn window_space(&self, window_id: WindowId) -> Option<SpaceId> {
-        self.model.window_space(window_id)
-    }
-
-    pub fn move_container_to_space(
-        &mut self,
-        source_space: SpaceId,
-        target_space: SpaceId,
-        container_id: ContainerId,
-        target_bounds: Rect,
-        follow: bool,
-    ) -> ContainerSpaceMoveOutcome {
-        self.model.move_container_to_space(
-            source_space,
-            target_space,
-            container_id,
-            target_bounds,
-            follow,
-        )
-    }
-
-    pub fn set_tree_root(&mut self, root: Option<ContainerNode>) {
-        self.model.set_tree_root(root);
-    }
-
-    pub fn set_focused_node(&mut self, node_id: Option<NodeId>) {
-        self.model.set_focused_node(node_id);
-    }
-
-    pub fn adjust_ratio(
-        &mut self,
-        split_id: NodeId,
-        child_index: usize,
-        delta: f64,
-        min_size: Size,
-        parent_rect: Rect,
-    ) {
-        self.model
-            .adjust_ratio(split_id, child_index, delta, min_size, parent_rect);
-    }
-
-    pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {
-        self.model.swap_windows(first, second)
-    }
-
-    pub fn clear_layout_memory(&mut self) {
-        self.model.clear_layout_memory();
-    }
-
+    /// Layout configuration is engine-level: later Known Spaces inherit it.
     pub fn update_layout_config(&mut self, update: impl FnOnce(&mut LayoutConfig)) {
-        self.model.update_layout_config(update);
+        let mut config = self.spaces.config().clone();
+        update(&mut config);
+        self.spaces.set_config(config);
     }
 
     pub fn apply_layout(
@@ -694,7 +408,7 @@ impl EngineState {
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
     ) -> LayoutPassReport {
-        self.model
+        self.spaces
             .apply_layout(screen_bounds, desktop, writer, diagnostics, standins)
     }
 
@@ -705,7 +419,7 @@ impl EngineState {
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
     ) -> LayoutPassReport {
-        self.model
+        self.spaces
             .apply_interactive_layout(screen_bounds, writer, diagnostics, standins)
     }
 }
@@ -718,8 +432,9 @@ mod tests {
     };
     use crate::{
         ContainerId, ContainerNode, FocusCommand, FocusDirection, FocusOwner,
-        KnownSpaceSwitchOutcome, LayoutConfig, LiveWindow, NodeId, Point, Rect, Size, SpaceId,
-        SplitOrientation, WindowClass, WindowId, drag_target_at, split_handle_placements,
+        KnownSpaceSwitchOutcome, KnownSpaceView, LayoutConfig, LiveWindow, NodeId, Point, Rect,
+        Size, SpaceId, SplitOrientation, WindowClass, WindowId, drag_target_at,
+        split_handle_placements,
     };
 
     /// A Known Space must be created before it can become current.
@@ -728,6 +443,16 @@ mod tests {
         engine.ensure_space(space);
         engine.switch_space(space);
         engine
+    }
+
+    /// The current Known Space projection a command test observes.
+    ///
+    /// Every scenario below builds its Space before it reads, so a missing
+    /// projection is a broken setup rather than an expected state.
+    fn view(engine: &EngineState) -> KnownSpaceView<'_> {
+        engine
+            .current_space_view()
+            .expect("the scenario created a Known Space before reading")
     }
 
     #[test]
@@ -769,10 +494,7 @@ mod tests {
                 orientation: SplitOrientation::Vertical,
             }
         );
-        assert_eq!(
-            engine.model().tree().root().unwrap().ratios(),
-            &[0.25, 0.75]
-        );
+        assert_eq!(view(&engine).tree().root().unwrap().ratios(), &[0.25, 0.75]);
         assert_eq!(
             engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
             EngineCommandResult::Layout {
@@ -798,7 +520,7 @@ mod tests {
         engine.ensure_space(SpaceId(2));
         engine.switch_space(SpaceId(2));
         assert_eq!(engine.current_space(), Some(SpaceId(2)));
-        assert!(engine.model().tree().all_window_ids().is_empty());
+        assert!(view(&engine).tree().all_window_ids().is_empty());
         engine.insert_into_initialized_space(
             SpaceId(2),
             WindowId(3),
@@ -807,7 +529,7 @@ mod tests {
 
         engine.switch_space(SpaceId(1));
         assert_eq!(engine.current_space(), Some(SpaceId(1)));
-        assert_eq!(engine.model().tree().root(), Some(&root));
+        assert_eq!(view(&engine).tree().root(), Some(&root));
         assert_eq!(
             engine.tree_for_space(SpaceId(2)).unwrap().all_window_ids(),
             vec![WindowId(3)]
@@ -878,7 +600,7 @@ mod tests {
                 ..
             }
         ));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(3)));
+        assert_eq!(engine.focus_owner(), FocusOwner::Tiling(NodeId(3)));
     }
 
     #[test]
@@ -939,13 +661,13 @@ mod tests {
         let mut engine = focusable_engine();
         focus(&mut engine, FocusCommand::Right);
         engine.remove_window(WindowId(2));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(1)));
+        assert_eq!(engine.focus_owner(), FocusOwner::Tiling(NodeId(1)));
 
         engine.remove_window(WindowId(1));
         engine.remove_window(WindowId(3));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::None);
+        assert_eq!(engine.focus_owner(), FocusOwner::None);
         assert_eq!(engine.focused_window_id(), None);
-        assert!(engine.model().tree().root().is_none());
+        assert!(view(&engine).tree().root().is_none());
     }
 
     #[test]
@@ -954,9 +676,9 @@ mod tests {
         focus(&mut engine, FocusCommand::Right);
         engine.ensure_space(SpaceId(2));
         engine.switch_space(SpaceId(2));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::None);
+        assert_eq!(engine.focus_owner(), FocusOwner::None);
         engine.switch_space(SpaceId(1));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
+        assert_eq!(engine.focus_owner(), FocusOwner::Tiling(NodeId(2)));
     }
 
     #[test]
@@ -1019,12 +741,9 @@ mod tests {
                 layer: Some(WindowClass::Floating),
             }
         );
-        assert!(engine.model().tree().all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(55)]);
-        assert_eq!(
-            engine.model().focus_owner(),
-            FocusOwner::Floating(WindowId(55))
-        );
+        assert!(view(&engine).tree().all_window_ids().is_empty());
+        assert_eq!(view(&engine).floating_layer().order(), &[WindowId(55)]);
+        assert_eq!(engine.focus_owner(), FocusOwner::Floating(WindowId(55)));
 
         assert_eq!(
             engine.execute(EngineCommand::ToggleFloating),
@@ -1032,8 +751,8 @@ mod tests {
                 layer: Some(WindowClass::Tiled),
             }
         );
-        assert_eq!(engine.model().tree().all_window_ids(), vec![WindowId(55)]);
-        assert!(engine.model().floating_layer().is_empty());
+        assert_eq!(view(&engine).tree().all_window_ids(), vec![WindowId(55)]);
+        assert!(view(&engine).floating_layer().is_empty());
         assert_eq!(engine.focused_window_id(), Some(WindowId(55)));
     }
 
@@ -1043,16 +762,10 @@ mod tests {
         engine.add_floating_window(WindowId(1));
         engine.add_floating_window(WindowId(2));
         focus(&mut engine, FocusCommand::Floating);
-        assert_eq!(
-            engine.model().focus_owner(),
-            FocusOwner::Floating(WindowId(2))
-        );
+        assert_eq!(engine.focus_owner(), FocusOwner::Floating(WindowId(2)));
 
         engine.remove_window(WindowId(2));
-        assert_eq!(
-            engine.model().focus_owner(),
-            FocusOwner::Floating(WindowId(1))
-        );
+        assert_eq!(engine.focus_owner(), FocusOwner::Floating(WindowId(1)));
         assert_eq!(engine.focused_window_id(), Some(WindowId(1)));
     }
 
@@ -1063,7 +776,7 @@ mod tests {
         engine.add_floating_window(WindowId(77));
         focus(&mut engine, FocusCommand::Floating);
         engine.remove_window(WindowId(77));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
+        assert_eq!(engine.focus_owner(), FocusOwner::Tiling(NodeId(2)));
         assert_eq!(engine.focused_window_id(), Some(WindowId(2)));
     }
 
@@ -1145,10 +858,10 @@ mod tests {
             }
         );
         assert_eq!(
-            engine.model().tree().all_window_ids(),
+            view(&engine).tree().all_window_ids(),
             vec![WindowId(2), WindowId(1), WindowId(3)]
         );
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
+        assert_eq!(engine.focus_owner(), FocusOwner::Tiling(NodeId(2)));
     }
 
     #[test]
@@ -1164,7 +877,7 @@ mod tests {
             }
         );
         assert_eq!(
-            engine.model().tree().all_window_ids(),
+            view(&engine).tree().all_window_ids(),
             vec![WindowId(2), WindowId(3), WindowId(1)]
         );
 
@@ -1181,7 +894,7 @@ mod tests {
             }
         );
         assert_eq!(
-            engine.model().tree().all_window_ids(),
+            view(&engine).tree().all_window_ids(),
             vec![WindowId(2), WindowId(1), WindowId(3)]
         );
     }
@@ -1217,16 +930,16 @@ mod tests {
             engine.reconcile_live_window(&dialog, bounds),
             WindowClass::Floating
         );
-        assert!(engine.model().tree().all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+        assert!(view(&engine).tree().all_window_ids().is_empty());
+        assert_eq!(view(&engine).floating_layer().order(), &[WindowId(1)]);
 
         let standard = live_window(WindowId(2), Some(&["AX", "StandardWindow"].concat()), true);
         assert_eq!(
             engine.reconcile_live_window(&standard, bounds),
             WindowClass::Tiled
         );
-        assert_eq!(engine.model().tree().all_window_ids(), vec![WindowId(2)]);
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+        assert_eq!(view(&engine).tree().all_window_ids(), vec![WindowId(2)]);
+        assert_eq!(view(&engine).floating_layer().order(), &[WindowId(1)]);
     }
 
     #[test]
@@ -1235,12 +948,12 @@ mod tests {
         let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
         let standard = live_window(WindowId(1), Some(&["AX", "StandardWindow"].concat()), true);
         engine.reconcile_live_window(&standard, bounds);
-        assert_eq!(engine.model().tree().all_window_ids(), vec![WindowId(1)]);
+        assert_eq!(view(&engine).tree().all_window_ids(), vec![WindowId(1)]);
 
         let dialog = live_window(WindowId(1), Some(&["AX", "Dialog"].concat()), true);
         engine.reconcile_live_window(&dialog, bounds);
-        assert!(engine.model().tree().all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+        assert!(view(&engine).tree().all_window_ids().is_empty());
+        assert_eq!(view(&engine).floating_layer().order(), &[WindowId(1)]);
     }
 
     #[test]
@@ -1250,14 +963,14 @@ mod tests {
         let standard = live_window(WindowId(1), Some(&["AX", "StandardWindow"].concat()), true);
         engine.reconcile_live_window(&standard, bounds);
         engine.execute(EngineCommand::ToggleFloating);
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+        assert_eq!(view(&engine).floating_layer().order(), &[WindowId(1)]);
 
         assert_eq!(
             engine.reconcile_live_window(&standard, bounds),
             WindowClass::Floating
         );
-        assert!(engine.model().tree().all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+        assert!(view(&engine).tree().all_window_ids().is_empty());
+        assert_eq!(view(&engine).floating_layer().order(), &[WindowId(1)]);
     }
 
     #[test]
@@ -1266,13 +979,12 @@ mod tests {
         engine.ensure_space(SpaceId(2));
         engine.switch_space(SpaceId(2));
         engine.add_floating_window(WindowId(8));
-        assert!(engine.model().tree().all_window_ids().is_empty());
+        assert!(view(&engine).tree().all_window_ids().is_empty());
         assert_eq!(
-            engine.model().all_managed_window_ids(),
-            vec![WindowId(1), WindowId(2), WindowId(3), WindowId(8)]
+            engine.managed_window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(3), WindowId(8)],
+            "membership spans every Known Space and both layers"
         );
-        assert!(engine.model().contains_window(WindowId(2)));
-        assert!(engine.model().contains_window(WindowId(8)));
     }
 
     /// Every command that needs the current Known Space reports a value instead
@@ -1384,7 +1096,7 @@ mod tests {
                 orientation: SplitOrientation::Vertical,
             }
         );
-        let current = engine.model().tree().root().expect("the split survives");
+        let current = view(&engine).tree().root().expect("the split survives");
         assert_eq!(current.orientation(), Some(SplitOrientation::Vertical));
         assert_eq!(current.ratios(), &[0.5, 0.5]);
     }
@@ -1425,12 +1137,12 @@ mod tests {
             }
         );
         assert_eq!(
-            engine.model().tree().all_window_ids(),
+            view(&engine).tree().all_window_ids(),
             vec![WindowId(1)],
             "the focused window left this Space's Tree"
         );
         assert_eq!(
-            engine.model().floating_layer().order(),
+            view(&engine).floating_layer().order(),
             &[WindowId(2)],
             "it floats in this Space's Floating Layer"
         );
@@ -1453,10 +1165,10 @@ mod tests {
             }
         );
         assert_eq!(
-            engine.model().tree().all_window_ids(),
+            view(&engine).tree().all_window_ids(),
             vec![WindowId(1), WindowId(2)]
         );
-        assert!(engine.model().floating_layer().is_empty());
+        assert!(view(&engine).floating_layer().is_empty());
 
         assert_eq!(
             engine.switch_space(SpaceId(2)),
