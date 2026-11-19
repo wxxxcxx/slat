@@ -1,10 +1,6 @@
-//! Dirty marks, reconciliation gates, scheduler state, and sync-tick ordering.
+//! Dirty marks, reconciliation gates, scheduler state, and loop-boundary ordering.
 
 use std::collections::BTreeSet;
-use std::time::Duration;
-
-pub const DEFAULT_RECONCILE_INTERVAL: Duration = Duration::from_millis(300);
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum DirtyReason {
     Startup,
@@ -73,7 +69,6 @@ impl ManualReconcileOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReconcileScheduler {
-    interval: Duration,
     dirty: DirtyMark,
     closed_gates: BTreeSet<ReconcileGate>,
 }
@@ -87,14 +82,9 @@ impl Default for ReconcileScheduler {
 impl ReconcileScheduler {
     pub fn new() -> Self {
         Self {
-            interval: DEFAULT_RECONCILE_INTERVAL,
             dirty: DirtyMark::default(),
             closed_gates: BTreeSet::new(),
         }
-    }
-
-    pub const fn interval(&self) -> Duration {
-        self.interval
     }
 
     pub fn mark_dirty(&mut self, reason: DirtyReason) {
@@ -154,17 +144,11 @@ impl SyncStep {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        DEFAULT_RECONCILE_INTERVAL, DirtyReason, ManualReconcileOutcome, ReconcileGate,
-        ReconcileScheduler, SyncStep,
-    };
-    use std::time::Duration;
+    use super::{DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep};
 
     #[test]
-    fn events_only_mark_dirty_and_the_default_tick_is_three_tenths() {
+    fn events_only_mark_dirty_until_flush() {
         let mut scheduler = ReconcileScheduler::new();
-        assert_eq!(scheduler.interval(), Duration::from_millis(300));
-        assert_eq!(scheduler.interval(), DEFAULT_RECONCILE_INTERVAL);
         assert!(scheduler.take_for_tick().is_none());
 
         scheduler.mark_dirty(DirtyReason::WindowMoved);

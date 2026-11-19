@@ -98,6 +98,7 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 ```lua
 padding = 12
 gap = 12
+loopHz = 60                        -- 1-120 integer; default 60
 windowCornerRadius = 10
 focusWrapping = "off"            -- off | on | force | workspace
 offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right

@@ -14,6 +14,7 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
     let built_in = LayoutConfig::default();
     let padding = read_padding(&globals, built_in.padding)?;
     let gap = read_number(&globals, "gap")?.unwrap_or(built_in.gap);
+    let loop_hz = read_loop_hz(&globals)?.unwrap_or(built_in.loop_hz);
     let backdrop_spread = read_number(&globals, "backdropSpread")?.unwrap_or_else(|| gap / 2.0);
     let offscreen_corner = read_offscreen_corner(&globals)?.unwrap_or(built_in.offscreen_corner);
     let icon_only_threshold =
@@ -30,6 +31,7 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
     Ok(LayoutConfig {
         padding,
         gap,
+        loop_hz,
         backdrop_spread,
         offscreen_corner,
         icon_only_threshold,
@@ -120,6 +122,18 @@ fn read_whole_number(globals: &Table, name: &str) -> Result<Option<i64>, ConfigE
         )));
     }
     Ok(Some(number as i64))
+}
+
+fn read_loop_hz(globals: &Table) -> Result<Option<u32>, ConfigError> {
+    let Some(value) = read_whole_number(globals, "loopHz")? else {
+        return Ok(None);
+    };
+    if !(1..=120).contains(&value) {
+        return Err(prefixed(format!(
+            "loopHz is {value}, expected an integer from 1 through 120"
+        )));
+    }
+    Ok(Some(value as u32))
 }
 
 fn read_table_number(table: &Table, field: &str) -> Result<Option<f64>, ConfigError> {
@@ -337,6 +351,7 @@ mod tests {
             }
         );
         assert_eq!(config.gap, 12.0);
+        assert_eq!(config.loop_hz, 60);
         assert_eq!(config.backdrop_spread, 6.0);
         assert_eq!(config.focus_wrapping, FocusWrapping::Off);
         assert_eq!(config.icon_only_threshold, defaults.icon_only_threshold);
@@ -346,6 +361,30 @@ mod tests {
         assert_eq!(config.offscreen_corner, defaults.offscreen_corner);
         assert_eq!(config.key_bindings.len(), 28);
         assert_eq!(config.key_bindings[0].command, HotkeyCommand::Reconcile);
+    }
+
+    #[test]
+    fn loop_hz_defaults_to_60_and_only_accepts_integers_from_1_through_120() {
+        assert_eq!(parse_source("", "config.lua").unwrap().loop_hz, 60);
+        assert_eq!(parse_source("loopHz = 1", "config.lua").unwrap().loop_hz, 1);
+        assert_eq!(
+            parse_source("loopHz = 30", "config.lua").unwrap().loop_hz,
+            30
+        );
+        assert_eq!(
+            parse_source("loopHz = 120", "config.lua").unwrap().loop_hz,
+            120
+        );
+        for source in [
+            "loopHz = 0",
+            "loopHz = -1",
+            "loopHz = 121",
+            "loopHz = 30.5",
+            "loopHz = '60'",
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err();
+            assert!(error.to_string().contains("loopHz"), "{source}: {error}");
+        }
     }
 
     #[test]

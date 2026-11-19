@@ -83,8 +83,7 @@ pub use presentation::{
     PresentationWindowLevel, StandInPresentationSpec,
 };
 pub use reconcile::{
-    DEFAULT_RECONCILE_INTERVAL, DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate,
-    ReconcileScheduler, SyncStep,
+    DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,
 };
 pub use restore::{
     RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE, RescueOutcome, RescueSummary,

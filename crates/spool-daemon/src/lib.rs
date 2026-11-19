@@ -174,6 +174,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         );
         let standins = ManagedStandIns::new(Box::new(presenter), Box::new(snapshots));
         let hotkey_bindings = engine_config.key_bindings.clone();
+        let loop_hz = engine_config.loop_hz;
         let mut engine = EngineHost::new(
             engine_config,
             EngineHostDependencies {
@@ -226,7 +227,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             }
         })));
         let hotkeys_for_pump = Rc::clone(&hotkeys);
-        rpc_pump::start(call_rx, call_tx.clone(), {
+        rpc_pump::start(call_rx, call_tx.clone(), loop_hz, {
             let log_path = run_config.log_path.clone();
             let version = run_config.version.clone();
             let signal_socket_path = run_config.socket_path.clone();
@@ -372,7 +373,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     );
                     std::process::exit(0);
                 }
-                MainThreadInput::Tick => engine.on_tick(),
+                MainThreadInput::LoopBoundary => engine.on_tick(),
             }
         });
 

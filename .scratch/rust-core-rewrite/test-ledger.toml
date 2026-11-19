@@ -251,7 +251,7 @@ legacy_declaration_count = 12
 contracts = ["layoutschedulertests-1"]
 owner = "20"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/reconcile.rs dirty mark, two gates, manual request, mid-flush survival, and 0.3s interval tests", "crates/spool-daemon/src/engine_host.rs tick-driven reconcile tests" ]
+replacement = [ "crates/spool-domain/src/reconcile.rs dirty mark, two gates, manual request, and mid-flush survival tests; the scheduler no longer owns a clock because Engine Loop owns cadence", "renamed test identity: crates/spool-domain/src/reconcile.rs::events_only_mark_dirty_and_the_default_tick_is_three_tenths -> crates/spool-domain/src/reconcile.rs::events_only_mark_dirty_until_flush", "crates/spool-daemon/src/engine_host.rs Loop-boundary reconcile tests", "crates/spool-daemon/src/rpc_pump.rs single-cycle loop, pointer coalescing, deadline, and one-dirty-boundary tests" ]
 evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e" ]
 coverage_retained = true
 

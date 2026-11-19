@@ -65,6 +65,7 @@ impl FocusWrapping {
 pub struct LayoutConfig {
     pub padding: LayoutPadding,
     pub gap: f64,
+    pub loop_hz: u32,
     pub backdrop_spread: f64,
     pub offscreen_corner: OffscreenCorner,
     pub icon_only_threshold: crate::Size,
@@ -80,6 +81,7 @@ impl Default for LayoutConfig {
         Self {
             padding: LayoutPadding::default(),
             gap: 12.0,
+            loop_hz: 60,
             backdrop_spread: 6.0,
             offscreen_corner: OffscreenCorner::BottomRight,
             icon_only_threshold: crate::Size::new(200.0, 150.0),
