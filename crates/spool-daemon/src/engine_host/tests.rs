@@ -2,16 +2,17 @@ use super::{EngineHost, EngineHostDependencies, EngineUiPorts};
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
-    DisplayInfo, DragSwapPlacement, EngineCommand, EngineCommandResult, FocusBackdropPlacement,
-    FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
-    InteractionPresenting, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point, PointerCursor,
-    PointerEvent, PointerOrigin, PointerReading, PointerWriting, ProcessId, ReadError,
-    ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation,
-    StandIn, StandInContent, StandInPresenter, Window, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
+    ContainerId, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
+    DisplayFocusOutcome, DisplayId, DisplayInfo, DragSwapPlacement, EngineCommand,
+    EngineCommandResult, FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand,
+    FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting, LayoutConfig, LiveWindow,
+    ManualReconcileOutcome, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading,
+    PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome,
+    SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
+    SpaceSwitching, SpaceType, SplitOrientation, StandIn, StandInContent, StandInPresenter, Window,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
 };
 use spool_testkit::{FakePointerInput, FakeSystemEvents};
 use std::cell::RefCell;
@@ -641,34 +642,33 @@ fn system_focus_can_adopt_a_window_on_another_visible_display() {
     world.borrow_mut().windows = vec![live_window(left), live_window(right)];
     world.borrow_mut().spaces =
         HashMap::from([(left, vec![SpaceId(1)]), (right, vec![SpaceId(2)])]);
-    world.borrow_mut().displays = vec![
-        DisplayInfo {
-            id: DisplayId("left".into()),
-            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(1),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(1)),
-            name: "Left".into(),
-            is_active: true,
-        },
-        DisplayInfo {
-            id: DisplayId("right".into()),
-            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
-            visible_frame: Rect::new(1000.0, 0.0, 1200.0, 875.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(2),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(2)),
-            name: "Right".into(),
-            is_active: false,
-        },
-    ];
+    let left_display = DisplayInfo {
+        id: DisplayId("left".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(1),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(1)),
+        name: "Left".into(),
+        is_active: true,
+    };
+    let right_display = DisplayInfo {
+        id: DisplayId("right".into()),
+        frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+        visible_frame: Rect::new(1000.0, 0.0, 1200.0, 875.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(2),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(2)),
+        name: "Right".into(),
+        is_active: false,
+    };
+    world.borrow_mut().displays = vec![left_display.clone(), right_display.clone()];
     host.start();
     world.borrow_mut().focused_window = Some(right);
 
@@ -3561,34 +3561,33 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
         (WindowId(1), vec![SpaceId(7)]),
         (WindowId(2), vec![SpaceId(8)]),
     ]);
-    world.borrow_mut().displays = vec![
-        DisplayInfo {
-            id: DisplayId("left".into()),
-            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(7),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(7)),
-            name: "Left".into(),
-            is_active: true,
-        },
-        DisplayInfo {
-            id: DisplayId("right".into()),
-            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
-            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(8),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(8)),
-            name: "Right".into(),
-            is_active: false,
-        },
-    ];
+    let left_display = DisplayInfo {
+        id: DisplayId("left".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(7)),
+        name: "Left".into(),
+        is_active: true,
+    };
+    let right_display = DisplayInfo {
+        id: DisplayId("right".into()),
+        frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+        visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(8),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(8)),
+        name: "Right".into(),
+        is_active: false,
+    };
+    world.borrow_mut().displays = vec![left_display.clone(), right_display.clone()];
     host.start();
 
     let outcome = host.focus_display_target(spool_domain::DisplayTarget::Direction(
@@ -3693,34 +3692,33 @@ fn focus_display_skips_a_candidate_that_vanishes_before_activation() {
         (WindowId(9), vec![SpaceId(8)]),
     ]);
     world.borrow_mut().vanish_activation_for = Some(WindowId(9));
-    world.borrow_mut().displays = vec![
-        DisplayInfo {
-            id: DisplayId("left".into()),
-            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(7),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(7)),
-            name: "Left".into(),
-            is_active: true,
-        },
-        DisplayInfo {
-            id: DisplayId("right".into()),
-            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
-            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(8),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(8)),
-            name: "Right".into(),
-            is_active: false,
-        },
-    ];
+    let left_display = DisplayInfo {
+        id: DisplayId("left".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(7)),
+        name: "Left".into(),
+        is_active: true,
+    };
+    let right_display = DisplayInfo {
+        id: DisplayId("right".into()),
+        frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+        visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(8),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(8)),
+        name: "Right".into(),
+        is_active: false,
+    };
+    world.borrow_mut().displays = vec![left_display.clone(), right_display.clone()];
     host.start();
     world.borrow_mut().activated.clear();
 
@@ -4701,12 +4699,13 @@ fn moving_a_floating_container_across_displays_preserves_relative_position() {
     let (mut host, world, _) = host_with_state();
     let mut floating = live_window(WindowId(9));
     floating.subrole = Some(["AX", "Dialog"].concat());
-    floating.frame = Some(Rect::new(100.0, 100.0, 400.0, 300.0));
+    let original_frame = Rect::new(700.0, 100.0, 400.0, 300.0);
+    floating.frame = Some(original_frame);
     world.borrow_mut().windows.push(floating);
     world
         .borrow_mut()
         .frames
-        .insert(WindowId(9), Rect::new(100.0, 100.0, 400.0, 300.0));
+        .insert(WindowId(9), original_frame);
     world
         .borrow_mut()
         .spaces
@@ -4740,19 +4739,36 @@ fn moving_a_floating_container_across_displays_preserves_relative_position() {
         },
     ];
     host.start();
+    let displays = world.borrow().displays.clone();
+    let left_display = displays[0].clone();
+    let right_display = displays[1].clone();
     host.engine.ensure_space(SpaceId(8));
     host.engine.add_floating_window(WindowId(9));
     host.engine.focus_floating_window(WindowId(9));
 
     let outcome = host.move_focused_container_to_display(
-        spool_domain::DisplayTarget::Direction(FocusDirection::Right),
-        false,
+        spool_domain::DisplayTarget::Id(DisplayId("right".into())),
+        true,
     );
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(
         world.borrow().frames[&WindowId(9)],
-        Rect::new(1160.0, 130.0, 400.0, 300.0)
+        Rect::new(1800.0, 130.0, 400.0, 300.0)
+    );
+
+    let return_frame = host
+        .floating_frame_for_transfer(
+            ContainerId::floating(WindowId(9)),
+            &right_display,
+            &left_display,
+        )
+        .expect("return transfer remains readable")
+        .expect("floating window returns a frame")
+        .1;
+    assert_eq!(
+        return_frame, original_frame,
+        "an unchanged round trip must restore the original display geometry after clamping"
     );
 }
 

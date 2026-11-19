@@ -1,4 +1,5 @@
 use super::*;
+use crate::interaction_probes::wait_for_daemon_responsive;
 use crate::restore_probes::{
     send_probe_rpc, spawn_probe_daemon_with_windows, wait_for_child_exit, wait_for_live_socket,
     wait_for_log_stage,
@@ -94,7 +95,7 @@ pub(super) fn probe_container_display_move(
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
         .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
-    let original_frame = desktop
+    let pre_daemon_frame = desktop
         .live_window(window_id)
         .map_err(|error| ProbeFailure::Failed(format!("source floating frame: {error}")))?
         .and_then(|window| window.frame)
@@ -121,6 +122,9 @@ pub(super) fn probe_container_display_move(
             "run_loop_enter",
             Duration::from_secs(3),
         )?;
+        wait_for_daemon_responsive(&socket, Duration::from_secs(5))?;
+        let floating_baseline_frame =
+            read_floating_frame(desktop, window_id, "daemon-stabilized baseline")?;
         let toggle = send_probe_rpc(
             &socket,
             r#"{"id":"display-move-floating","method":"toggleFloating"}"#,
@@ -147,7 +151,7 @@ pub(super) fn probe_container_display_move(
                 restore_target: DisplayMoveTarget::Direction(restore_direction),
                 source_space,
                 target_space,
-                verify_original_restore: Some(original_frame),
+                verify_original_restore: Some(floating_baseline_frame),
             },
         )?;
         let exact_target_expected = run_floating_display_move_cycle(
@@ -165,7 +169,7 @@ pub(super) fn probe_container_display_move(
                 restore_target: DisplayMoveTarget::Id(&source_display.id),
                 source_space,
                 target_space,
-                verify_original_restore: None,
+                verify_original_restore: Some(floating_baseline_frame),
             },
         )?;
 
@@ -198,7 +202,7 @@ pub(super) fn probe_container_display_move(
         let _ = child.wait();
     }
     let _ = desktop.move_windows_to_space(&[window_id], source_space);
-    let _ = SystemWindowWriter::new().place(window_id, original_frame, false);
+    let _ = SystemWindowWriter::new().place(window_id, pre_daemon_frame, false);
     result.map(|_| ProbeOutcome::Passed)
 }
 
@@ -299,20 +303,15 @@ fn run_floating_display_move_cycle(
         cycle.source_space,
         &restore_follow_label,
     )?;
+    let expected_return_frame = cycle
+        .verify_original_restore
+        .unwrap_or(expected_restore_frame);
     wait_for_floating_frame(
         desktop,
         window_id,
-        expected_restore_frame,
+        expected_return_frame,
         &format!("{restore_label} geometry"),
     )?;
-    if let Some(original_frame) = cycle.verify_original_restore {
-        wait_for_floating_frame(
-            desktop,
-            window_id,
-            original_frame,
-            &format!("{restore_label} original geometry"),
-        )?;
-    }
     verify_floating_container(socket, cycle.source_space, window_id, &restore_label)?;
     Ok(expected_target_frame)
 }

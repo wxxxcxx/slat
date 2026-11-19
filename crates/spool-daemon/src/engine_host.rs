@@ -149,6 +149,7 @@ where
     split_handle_drag: SplitHandleDrag,
     desktop_io_enabled: bool,
     floating_geometry_settling: bool,
+    floating_display_returns: BTreeMap<(WindowId, DisplayId), FloatingDisplayReturn>,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
     interactive_geometry_echoes: BTreeMap<WindowId, Instant>,
@@ -162,6 +163,12 @@ const DRAG_RELEASE_FACT_WINDOW: Duration = Duration::from_millis(500);
 struct PendingDragRelease {
     gesture: DragGesture,
     expires_at: Instant,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct FloatingDisplayReturn {
+    transferred_frame: Rect,
+    original_frame: Rect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -210,6 +217,7 @@ where
             split_handle_drag: SplitHandleDrag::default(),
             desktop_io_enabled: true,
             floating_geometry_settling: false,
+            floating_display_returns: BTreeMap::new(),
             session_window_set: None,
             last_session_poll: None,
             interactive_geometry_echoes: BTreeMap::new(),
@@ -863,7 +871,7 @@ where
     }
 
     fn floating_frame_for_transfer(
-        &self,
+        &mut self,
         container_id: ContainerId,
         source_display: &DisplayInfo,
         target_display: &DisplayInfo,
@@ -890,6 +898,13 @@ where
         if new.size.width <= 0.0 || new.size.height <= 0.0 {
             return Err((window_id, "target display visibleFrame is invalid".into()));
         }
+        if let Some(return_frame) = self
+            .floating_display_returns
+            .remove(&(window_id, target_display.id.clone()))
+            && spool_domain::FloatingGeometry::rects_equal(frame, return_frame.transferred_frame)
+        {
+            return Ok(Some((window_id, return_frame.original_frame)));
+        }
         let center_x = frame.origin.x + frame.size.width / 2.0;
         let center_y = frame.origin.y + frame.size.height / 2.0;
         let rel_x = (center_x - old.origin.x) / old.size.width;
@@ -912,10 +927,17 @@ where
                 new.origin.y + new.size.height - frame.size.height,
             )
         };
-        Ok(Some((
-            window_id,
-            Rect::new(x, y, frame.size.width, frame.size.height),
-        )))
+        let transferred = Rect::new(x, y, frame.size.width, frame.size.height);
+        if !spool_domain::FloatingGeometry::rects_equal(frame, transferred) {
+            self.floating_display_returns.insert(
+                (window_id, source_display.id.clone()),
+                FloatingDisplayReturn {
+                    transferred_frame: transferred,
+                    original_frame: frame,
+                },
+            );
+        }
+        Ok(Some((window_id, transferred)))
     }
 
     fn focus_window_in_current_space(&mut self, window_id: WindowId) {
