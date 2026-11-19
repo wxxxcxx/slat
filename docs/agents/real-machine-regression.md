@@ -413,9 +413,49 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-PENDING_FINAL_ORCHESTRATION_RUN_ID
+- Runtime code commit：`90c9653e6ff22a42ddcb9a67132368e5e57820bf`，clean worktree。
+- `RM-SPACE-002`：run `20261120T043758-71129`，PASS，duration `11.559s`，window IDs `169395,169396`。
+- `RM-DISPLAY-003`：run `20261120T043816-71304`，PASS，duration `15.163s`，window IDs `169417`。
+- Full core suite：run `20261120T043323-69784`，18/18 PASS。
+- Core `RM-SPACE-002`：duration `11.09s`，window IDs `169333,169334`。
+- Core `RM-DISPLAY-003`：duration `14.836s`，window IDs `169372`。
 
-The Known Spaces architecture document checkpoint intentionally precedes the runtime implementation. This marker is not a PASS and must be replaced by final clean-runtime manifests before closeout.
+Fact sources: `.build/real-machine-regression/20261120T043323-69784/`, `.build/real-machine-regression/20261120T043758-71129/`, `.build/real-machine-regression/20261120T043816-71304/`. All three manifests record `git.commit = 90c9653e6ff22a42ddcb9a67132368e5e57820bf` and `dirty = false`.
+
+Environment: macOS `27.0.1` (`26A434`), `arm64`, host `orca`; 2 displays, active display `E92F715F-CCDC-44E8-9CFF-F80F7B16005A` with 3 ordinary Spaces (active Space 1), second display `37D8832A-2D66-02CA-B9F7-8F30A301B230` with 2; Accessibility and Screen Recording granted to the probe process; consuming `CGEventTap` established and exact hotkeys consumed (`RM-EVT-001`, `RM-INPUT-001`, `RM-PERF-002`).
+
+Core suite case results (`./scripts/real-machine-regression run --suite core --json`, run `20261120T043323-69784`, 260s wall clock):
+
+| Case | Result | Duration | Window IDs |
+| --- | --- | --- | --- |
+| `RM-ENV-001` | PASS | 0.590s | — |
+| `RM-EVT-001` | PASS | 7.690s | — |
+| `RM-AX-001` | PASS | 6.463s | — |
+| `RM-DESKTOP-001` | PASS | 6.603s | — |
+| `RM-WRITE-001` | PASS | 6.699s | — |
+| `RM-CAPTURE-001` | PASS | 6.890s | capture of helper window in run `evidence/` |
+| `RM-PERF-002` | PASS | 19.564s | — |
+| `RM-PERF-003` | PASS | 28.009s | `169162,169163,169164,169165` |
+| `RM-INPUT-001` | PASS | 35.458s | — |
+| `RM-FOCUS-001` | PASS | 11.000s | — |
+| `RM-FOCUS-002` | PASS | 7.593s | — |
+| `RM-RECON-001` | PASS | 6.634s | — |
+| `RM-RESTORE-001` | PASS | 71.264s | — |
+| `RM-CLEANUP-001` | PASS | 0.195s | — |
+| `RM-SPACE-001` | PASS | 8.756s | — |
+| `RM-SPACE-002` | PASS | 11.090s | `169333,169334` |
+| `RM-DISPLAY-001` | PASS | 6.942s | — |
+| `RM-DISPLAY-003` | PASS | 14.836s | `169372` |
+
+Engine Loop metrics for that run (`evidence/engine-loop-diagnostics.json`): `targetHz = 60` through the omitted-`loopHz` default path; idle interval `59.04Hz` with 0 completed reconciles and no window appear/vanish churn; real title-bar drag interval `30.31Hz` with 1 reconcile; synthetic IME-shaped auxiliary window interval `59.25Hz` with 0 reconciles; injected 40ms per-loop stall `15.14Hz` with 53 overruns and a `41.08ms` injected last frame. Release-build stall injection remains `NOT OBSERVED`.
+
+Evidence boundary:
+
+- Agent-verified: every automatic `core` case above, the deterministic suites (`cargo test --workspace`, `swift test --package-path .`, `./scripts/check`, `./scripts/test-fast`, `./scripts/test-contract`, `./scripts/test-e2e`), the real system probe (`./scripts/test-system`), and `./scripts/build`. Focus, floating, Space switch, cross-Space move, Manual Reconcile, Restore, Drag to Swap and split handles have no user-visible regression against this runtime commit.
+- Human-verified: nothing was certified in this closeout. `human-required` cases (`RM-VISUAL-001`, `RM-VISUAL-002`, `RM-DRAG-001`, `RM-DISPLAY-002`, `RM-FAIL-001`) were not prepared or verified because this ticket requires no physical-input, visual-observation or system-settings profile; an agent may not certify them.
+- `RM-FOCUS-001` proves real `AXRaise` acceptance, bubble placement and daemon projection agreement; visible WindowServer stacking and bubble material stay with `RM-VISUAL-002`.
+- `RM-PERF-003` real-drag cadence is marginal on this machine: `29.74Hz` in the failing run `20261120T040540-52416` at the previous commit `80f314e2c002481011e2819d2c5f182c757d25e5` (below the `30..=75Hz` band), `30.26Hz` standalone in `20261120T041417-56157`, and `30.31Hz` in the recorded core run. The band and the probe were left unchanged; treat the margin, not a green exit code, as the finding.
+- Runtime commit `90c9653e6ff22a42ddcb9a67132368e5e57820bf` follows `80f314e2c002481011e2819d2c5f182c757d25e5` and repairs only two `spool-system-probe` fixtures broken by `c5eebddf`: `interaction.rs` now installs an equal three-child split through `EngineState::set_tree_root` instead of dwindling the same three windows (dwindle cut children to 278pt, below the fixture windows' 320pt minimum width, so the non-clamping writes could never read back), and `focus_floating.rs` `focus_onto_the_parent_split` now states per call site which container the Parent step must reach instead of requiring the root twice. Both are probe defects, not product behavior: `focus_commands_share_the_engine_entry_and_maintain_one_owner` already pins the pair step to the split.
 
 ### Runtime code commit 与 evidence-only descendant
 

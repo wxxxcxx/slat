@@ -1,6 +1,6 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "runtime_commit": "aacf6e681b74ef2c280ed5f0b245ad346689e087",
+  "runtime_commit": "90c9653e6ff22a42ddcb9a67132368e5e57820bf",
   "outcome": "PASS",
   "profiles": {
     "macos-27": "PASS",
@@ -19,12 +19,12 @@
     {
       "command": "./scripts/real-machine-regression run --case RM-SPACE-002 --json",
       "status": "PASS",
-      "run_id": "20261120T005842-62116"
+      "run_id": "20261120T043758-71129"
     },
     {
       "command": "./scripts/real-machine-regression run --case RM-DISPLAY-003 --json",
       "status": "PASS",
-      "run_id": "20261120T005903-62223"
+      "run_id": "20261120T043816-71304"
     },
     {
       "command": "./scripts/test-system",
@@ -33,31 +33,31 @@
     {
       "command": "./scripts/real-machine-regression run --suite core --json",
       "status": "PASS",
-      "run_id": "20261120T005355-61128"
+      "run_id": "20261120T043323-69784"
     }
   ],
   "runs": [
     {
-      "run_id": "20261120T005842-62116",
+      "run_id": "20261120T043758-71129",
       "case": "RM-SPACE-002",
       "status": "PASS",
-      "duration_seconds": 12.721,
+      "duration_seconds": 11.559,
       "window_ids": [
-        "168031",
-        "168032"
+        "169395",
+        "169396"
       ]
     },
     {
-      "run_id": "20261120T005903-62223",
+      "run_id": "20261120T043816-71304",
       "case": "RM-DISPLAY-003",
       "status": "PASS",
-      "duration_seconds": 16.514,
+      "duration_seconds": 15.163,
       "window_ids": [
-        "168050"
+        "169417"
       ]
     },
     {
-      "run_id": "20261120T005355-61128",
+      "run_id": "20261120T043323-69784",
       "case": "core",
       "status": "PASS",
       "passed": 18,
@@ -66,18 +66,18 @@
         {
           "case": "RM-SPACE-002",
           "status": "PASS",
-          "duration_seconds": 12.486,
+          "duration_seconds": 11.09,
           "window_ids": [
-            "167974",
-            "167975"
+            "169333",
+            "169334"
           ]
         },
         {
           "case": "RM-DISPLAY-003",
           "status": "PASS",
-          "duration_seconds": 15.958,
+          "duration_seconds": 14.836,
           "window_ids": [
-            "168010"
+            "169372"
           ]
         }
       ]
