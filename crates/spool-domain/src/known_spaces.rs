@@ -345,6 +345,9 @@ impl KnownSpaces {
         }
     }
 
+    /// The current Space's stored Focus Owner, exactly as the command path
+    /// reports it back. Unlike [`KnownSpaces::focus_owner_for_space`] it does not
+    /// legalize; commands keep reporting what they just set.
     pub fn focus_owner(&self) -> FocusOwner {
         self.current_state()
             .map(|state| state.focus_owner)

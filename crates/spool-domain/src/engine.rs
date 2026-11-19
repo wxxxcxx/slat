@@ -126,6 +126,10 @@ impl NoSpaceProjection {
 /// engine-level tiling switch, the screen bounds used by commands that carry no
 /// geometry, and empty projections for reads that happen before any Known Space
 /// is active.
+///
+/// It is not a command entry: [`EngineState::execute`] runs commands against
+/// [`KnownSpaces`] directly. The adapter stays for callers that still read and
+/// write single-Space state through it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct WindowModel {
     spaces: KnownSpaces,
@@ -369,58 +373,6 @@ impl WindowModel {
         self.spaces
             .apply_interactive_layout(screen_bounds, writer, diagnostics, standins)
     }
-
-    fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
-        match command {
-            EngineCommand::Toggle => {
-                self.tiling_enabled = !self.tiling_enabled;
-                if !self.tiling_enabled {
-                    self.spaces.clear_all_layout_memory();
-                }
-                EngineCommandResult::Toggled {
-                    tiling_enabled: self.tiling_enabled,
-                }
-            }
-            EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
-                layer: self.spaces.toggle_floating(self.screen_bounds),
-            },
-            EngineCommand::Layout(orientation) => EngineCommandResult::Layout {
-                status: if self.spaces.set_orientation(orientation) == Some(true) {
-                    LayoutCommandStatus::Changed
-                } else {
-                    LayoutCommandStatus::Unchanged
-                },
-                orientation,
-            },
-            EngineCommand::Focus {
-                command,
-                floating_entry,
-            } => {
-                let changed = self
-                    .spaces
-                    .focus_command(command, floating_entry)
-                    .unwrap_or(false);
-                EngineCommandResult::Focused {
-                    command,
-                    owner: self.spaces.focus_owner(),
-                    focused_window: self.spaces.focused_window_id(),
-                    changed,
-                }
-            }
-            EngineCommand::Swap(direction) => EngineCommandResult::Swapped {
-                outcome: self.spaces.swap_focused(direction),
-            },
-            EngineCommand::SwapWindow(direction) => EngineCommandResult::Swapped {
-                outcome: self.spaces.swap_focused_window(direction),
-            },
-            EngineCommand::SwapContainers {
-                container_a,
-                container_b,
-            } => EngineCommandResult::Swapped {
-                outcome: self.spaces.swap_containers(container_a, container_b),
-            },
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -447,8 +399,67 @@ impl EngineState {
         &mut self.model
     }
 
+    /// Runs one user command.
+    ///
+    /// Every per-Space read and write below goes through a [`KnownSpaces`]
+    /// behavior operation. The two facts the command path still takes from the
+    /// compatibility adapter are engine-level ones: the global tiling switch and
+    /// the screen bounds a command carries no geometry for.
     pub fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
-        self.model.execute(command)
+        let WindowModel {
+            spaces,
+            tiling_enabled,
+            screen_bounds,
+            ..
+        } = &mut self.model;
+        match command {
+            EngineCommand::Toggle => {
+                *tiling_enabled = !*tiling_enabled;
+                if !*tiling_enabled {
+                    spaces.clear_all_layout_memory();
+                }
+                EngineCommandResult::Toggled {
+                    tiling_enabled: *tiling_enabled,
+                }
+            }
+            EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
+                layer: spaces.toggle_floating(*screen_bounds),
+            },
+            EngineCommand::Layout(orientation) => EngineCommandResult::Layout {
+                status: if spaces.set_orientation(orientation) == Some(true) {
+                    LayoutCommandStatus::Changed
+                } else {
+                    LayoutCommandStatus::Unchanged
+                },
+                orientation,
+            },
+            EngineCommand::Focus {
+                command,
+                floating_entry,
+            } => {
+                let changed = spaces
+                    .focus_command(command, floating_entry)
+                    .unwrap_or(false);
+                EngineCommandResult::Focused {
+                    command,
+                    owner: spaces.focus_owner(),
+                    focused_window: spaces.focused_window_id(),
+                    changed,
+                }
+            }
+            EngineCommand::Swap(direction) => EngineCommandResult::Swapped {
+                outcome: spaces.swap_focused(direction),
+            },
+            EngineCommand::SwapWindow(direction) => EngineCommandResult::Swapped {
+                outcome: spaces.swap_focused_window(direction),
+            },
+            EngineCommand::SwapContainers {
+                container_a,
+                container_b,
+            } => EngineCommandResult::Swapped {
+                outcome: spaces.swap_containers(container_a, container_b),
+            },
+        }
     }
 
     pub fn retile(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
@@ -638,8 +649,9 @@ mod tests {
         EngineState, LayoutCommandStatus,
     };
     use crate::{
-        ContainerNode, FocusCommand, FocusDirection, FocusOwner, LayoutConfig, LiveWindow, NodeId,
-        Rect, SpaceId, SplitOrientation, WindowClass, WindowId,
+        ContainerId, ContainerNode, FocusCommand, FocusDirection, FocusOwner,
+        KnownSpaceSwitchOutcome, LayoutConfig, LiveWindow, NodeId, Rect, SpaceId, SplitOrientation,
+        WindowClass, WindowId,
     };
 
     /// A Known Space must be created before it can become current.
@@ -1193,5 +1205,260 @@ mod tests {
         );
         assert!(engine.model().contains_window(WindowId(2)));
         assert!(engine.model().contains_window(WindowId(8)));
+    }
+
+    /// Every command that needs the current Known Space reports a value instead
+    /// of creating one, and no command may populate Known Spaces on its own.
+    #[test]
+    fn commands_that_need_an_active_known_space_report_a_result_and_create_none() {
+        let mut engine = EngineState::new(LayoutConfig::default());
+        assert_eq!(engine.current_space(), None);
+
+        assert_eq!(
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::ToggledFloating { layer: None }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
+            EngineCommandResult::Layout {
+                status: LayoutCommandStatus::Unchanged,
+                orientation: SplitOrientation::Vertical,
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::Focus {
+                command: FocusCommand::Right,
+                floating_entry: None,
+            }),
+            EngineCommandResult::Focused {
+                command: FocusCommand::Right,
+                owner: FocusOwner::None,
+                focused_window: None,
+                changed: false,
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::Swap(FocusDirection::Right)),
+            EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer),
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::SwapWindow(FocusDirection::Right)),
+            EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer),
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::SwapContainers {
+                container_a: ContainerId::tiling(NodeId(1)),
+                container_b: ContainerId::tiling(NodeId(2)),
+            }),
+            EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NotFound),
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::Toggle),
+            EngineCommandResult::Toggled {
+                tiling_enabled: false
+            }
+        );
+
+        assert!(
+            engine.initialized_spaces().is_empty(),
+            "no command may create a Known Space"
+        );
+        assert_eq!(engine.current_space(), None);
+    }
+
+    /// `Layout` reports the status of the current Known Space's own Tree: a
+    /// split in a neighbouring Space must not make this Space look orientable.
+    #[test]
+    fn layout_status_comes_from_the_current_known_space_tree() {
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut engine = EngineState::new(LayoutConfig::default());
+        engine.ensure_space(SpaceId(1));
+        engine.switch_space(SpaceId(1));
+        engine.retile(&[WindowId(1)], bounds);
+
+        engine.ensure_space(SpaceId(2));
+        engine.switch_space(SpaceId(2));
+        engine.retile(&[WindowId(9), WindowId(10)], bounds);
+
+        engine.switch_space(SpaceId(1));
+        assert_eq!(
+            engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
+            EngineCommandResult::Layout {
+                status: LayoutCommandStatus::Unchanged,
+                orientation: SplitOrientation::Vertical,
+            },
+            "a single leaf cannot change orientation"
+        );
+        assert_eq!(
+            engine.tree_for_space(SpaceId(2)).unwrap().all_window_ids(),
+            vec![WindowId(9), WindowId(10)],
+            "the neighbouring Space keeps its Tree"
+        );
+
+        engine.retile(&[WindowId(1), WindowId(2)], bounds);
+        assert_eq!(
+            engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
+            EngineCommandResult::Layout {
+                status: LayoutCommandStatus::Changed,
+                orientation: SplitOrientation::Vertical,
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
+            EngineCommandResult::Layout {
+                status: LayoutCommandStatus::Unchanged,
+                orientation: SplitOrientation::Vertical,
+            }
+        );
+        let current = engine.model().tree().root().expect("the split survives");
+        assert_eq!(current.orientation(), Some(SplitOrientation::Vertical));
+        assert_eq!(current.ratios(), &[0.5, 0.5]);
+    }
+
+    /// Focus and the Tiling/Floating toggle act on the current Known Space's own
+    /// Tree, Floating Layer and Focus Owner, and leave the other Space alone.
+    #[test]
+    fn focus_and_floating_commands_run_inside_the_current_known_space() {
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut engine = EngineState::new(LayoutConfig::default());
+        engine.ensure_space(SpaceId(1));
+        engine.switch_space(SpaceId(1));
+        engine.retile(&[WindowId(1), WindowId(2)], bounds);
+
+        engine.ensure_space(SpaceId(2));
+        engine.switch_space(SpaceId(2));
+        engine.retile(&[WindowId(9), WindowId(10)], bounds);
+        let other_space_windows = engine.window_ids_for_space(SpaceId(2));
+        let other_space_focus = engine.focus_owner_for_space(SpaceId(2));
+
+        engine.switch_space(SpaceId(1));
+        assert!(matches!(
+            engine.execute(EngineCommand::Focus {
+                command: FocusCommand::Right,
+                floating_entry: None,
+            }),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Tiling(_),
+                focused_window: Some(WindowId(2)),
+                changed: true,
+                ..
+            }
+        ));
+        assert_eq!(
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::ToggledFloating {
+                layer: Some(WindowClass::Floating),
+            }
+        );
+        assert_eq!(
+            engine.model().tree().all_window_ids(),
+            vec![WindowId(1)],
+            "the focused window left this Space's Tree"
+        );
+        assert_eq!(
+            engine.model().floating_layer().order(),
+            &[WindowId(2)],
+            "it floats in this Space's Floating Layer"
+        );
+        assert_eq!(engine.focused_window_id(), Some(WindowId(2)));
+        assert_eq!(
+            engine.window_ids_for_space(SpaceId(2)),
+            other_space_windows,
+            "the neighbouring Space keeps its members"
+        );
+        assert_eq!(
+            engine.focus_owner_for_space(SpaceId(2)),
+            other_space_focus,
+            "the neighbouring Space keeps its Focus Owner"
+        );
+
+        assert_eq!(
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::ToggledFloating {
+                layer: Some(WindowClass::Tiled),
+            }
+        );
+        assert_eq!(
+            engine.model().tree().all_window_ids(),
+            vec![WindowId(1), WindowId(2)]
+        );
+        assert!(engine.model().floating_layer().is_empty());
+
+        assert_eq!(
+            engine.switch_space(SpaceId(2)),
+            KnownSpaceSwitchOutcome::Switched
+        );
+        assert_eq!(engine.focused_window_id(), Some(WindowId(9)));
+    }
+
+    /// Swap commands answer with the same rejections while their container
+    /// identity now comes from the Known Space that owns it.
+    #[test]
+    fn swap_commands_report_known_space_rejections() {
+        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut engine = EngineState::new(LayoutConfig::default());
+        engine.ensure_space(SpaceId(1));
+        engine.switch_space(SpaceId(1));
+        engine.retile(&[WindowId(1), WindowId(2)], bounds);
+        engine.ensure_space(SpaceId(2));
+        engine.switch_space(SpaceId(2));
+        engine.retile(&[WindowId(9)], bounds);
+        engine.switch_space(SpaceId(1));
+
+        let current_node = engine
+            .tree_for_space(SpaceId(1))
+            .unwrap()
+            .find_leaf(WindowId(1))
+            .expect("the current Space owns that leaf")
+            .0;
+        let other_space_node = engine
+            .tree_for_space(SpaceId(2))
+            .unwrap()
+            .find_leaf(WindowId(9))
+            .expect("the neighbouring Space owns that leaf")
+            .0;
+        assert_eq!(
+            engine.execute(EngineCommand::SwapContainers {
+                container_a: ContainerId::tiling(current_node),
+                container_b: ContainerId::tiling(other_space_node),
+            }),
+            EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::CrossTree),
+            }
+        );
+
+        engine.add_floating_window(WindowId(70));
+        assert!(matches!(
+            engine.execute(EngineCommand::Focus {
+                command: FocusCommand::Floating,
+                floating_entry: Some(WindowId(70)),
+            }),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Floating(WindowId(70)),
+                ..
+            }
+        ));
+        assert_eq!(
+            engine.execute(EngineCommand::Swap(FocusDirection::Right)),
+            EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Rejected(
+                    ContainerSwapRejection::UnsupportedContainer,
+                ),
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::SwapWindow(FocusDirection::Right)),
+            EngineCommandResult::Swapped {
+                outcome: ContainerSwapOutcome::Rejected(
+                    ContainerSwapRejection::UnsupportedContainer,
+                ),
+            }
+        );
     }
 }

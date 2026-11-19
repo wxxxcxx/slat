@@ -261,7 +261,6 @@ where
             EngineCommandResult::Toggled {
                 tiling_enabled: false,
             } => {
-                self.engine.model_mut().clear_layout_memory();
                 self.standins.dismiss_all();
                 self.backdrop.present(None, None);
                 self.cancel_all_pointer_interactions();
