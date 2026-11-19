@@ -413,16 +413,9 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Runtime code commit：`2180695caa41b4f1454b1a8490d9e9a3d85a6fe9`，clean worktree。
-- `RM-SPACE-002`：run `20261119T212501-4804`，PASS，duration `12.821s`，window IDs `166451,166452`。
-- `RM-DISPLAY-003`：run `20261119T212522-4926`，PASS，duration `16.381s`，window IDs `166473`。
-- Full core suite：run `20261119T212018-3473`，18/18 PASS。
-- Core `RM-SPACE-002`：duration `12.496s`，window IDs `166389,166390`。
-- Core `RM-DISPLAY-003`：duration `16.056s`，window IDs `166428`。
-- `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；全部 required profiles PASS。
-- `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
-- 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器分别有 3 个和 2 个 ordinary Space，Accessibility/Screen Recording granted。
-- 证据边界：`RM-FOCUS-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003` 已在双屏环境 PASS；真实第三方中文输入法候选窗的人工 observation 仍记录在 Engine Loop ticket 03，不冒充自动 evidence。
+PENDING_FINAL_ORCHESTRATION_RUN_ID
+
+The Known Spaces architecture document checkpoint intentionally precedes the runtime implementation. This marker is not a PASS and must be replaced by final clean-runtime manifests before closeout.
 
 ### Runtime code commit 与 evidence-only descendant
 

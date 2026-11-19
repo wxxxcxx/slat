@@ -187,7 +187,8 @@ macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告�
 `SpaceID → ContainerTree` 的映射，外加"哪个 Space 当前活动"。保证活动 Space 的树一定存在。
 
 **Known Space（已知 Space）**：
-Spool 已经为它创建过 `ContainerTree` 的 Space。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
+Spool 已经为它建立完整引擎状态的 Space。一个 Known Space 拥有自己的 Container Tree、Floating Layer、Focus Owner、`user_floating` 集合与 Layout Memory；当前 Space 只是 Known Spaces 中当前选中的一项。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
+_避免_：Managed Space（会误解为其中所有窗口都受管）、Workspace（与 i3 workspace 和 macOS Space 混淆）、Tracked Space（没有说明 Spool 持有完整状态）
 
 **Visible Space（可见 Space）**：
 某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。每个 Visible Space 只有一个 owner display，其几何取该屏的 `visibleFrame`；同一 Space 出现在多块屏时，活动显示器优先，否则取显示器列表中的第一块。
