@@ -31,7 +31,7 @@ use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-const INTERACTIVE_GEOMETRY_ECHO_WINDOW: Duration = Duration::from_secs(2);
+const LAYOUT_GEOMETRY_ECHO_WINDOW: Duration = Duration::from_secs(2);
 
 pub(crate) trait EngineDesktop:
     WindowReading
@@ -152,7 +152,7 @@ where
     floating_display_returns: BTreeMap<(WindowId, DisplayId), FloatingDisplayReturn>,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
-    interactive_geometry_echoes: BTreeMap<WindowId, Instant>,
+    layout_geometry_echoes: BTreeMap<WindowId, Instant>,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
@@ -220,7 +220,7 @@ where
             floating_display_returns: BTreeMap::new(),
             session_window_set: None,
             last_session_poll: None,
-            interactive_geometry_echoes: BTreeMap::new(),
+            layout_geometry_echoes: BTreeMap::new(),
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
@@ -1702,9 +1702,9 @@ where
                 &mut model.layout_memory,
             )
         };
-        let suppress_until = Instant::now() + INTERACTIVE_GEOMETRY_ECHO_WINDOW;
+        let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
         for window_id in report.written_windows {
-            self.interactive_geometry_echoes
+            self.layout_geometry_echoes
                 .insert(window_id, suppress_until);
         }
         self.present_current_interaction();
@@ -1714,9 +1714,9 @@ where
         if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
-        {
+        let report = {
             let model = self.engine.model_mut();
-            let _ = apply_layout(
+            apply_layout(
                 &model.tree,
                 display.visible_frame,
                 &self.desktop,
@@ -1724,7 +1724,12 @@ where
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
                 &mut model.layout_memory,
-            );
+            )
+        };
+        let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
+        for window_id in report.written_windows {
+            self.layout_geometry_echoes
+                .insert(window_id, suppress_until);
         }
         self.present_current_interaction();
     }

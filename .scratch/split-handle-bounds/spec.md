@@ -34,7 +34,7 @@
 7. Pointer down/drag/up 使用事件发生时的 `CGEvent.location`，不得在 daemon 消费事件时补读当前鼠标位置。
 8. 拖拽过程只做几何预览：更新容器树比例、Split Handle 和焦点气泡，不写任何被管理窗口。mouse-up 使用 `place_interactive` / `park_interactive` 做交互式落地：目标只能由新树、屏幕范围、上一轮 `LayoutMemory` effect 及其缓存的 `WindowLimits` / live frame 推导，不得读取 live window、size limits、等待 AX readback 或执行 settled retry。必须用缓存约束重新评估 Normal / Centered / SnapshotProxy / IconOnly，保证跨过窗口最小/最大尺寸时替身能立即出现，回到约束内时替身能立即销毁。应用拒绝、clamp、移动或关闭窗口时，由后续无关 AX/system event 或 Manual Reconcile 负责最终收敛。
 9. 拖拽方向必须跟手：水平分隔向右拖动增大左子容器比例；垂直分隔向下拖动增大上子容器比例。`CGEvent.location` 已是左上原点、Y 向下的引擎坐标，不得再次翻转垂直位移。
-10. 交互写入自身产生的短时 `WindowMoved` / `WindowResized` 是 **Interactive Geometry Echo**，不得再次触发 settled reconcile；无关窗口的几何事实仍必须正常置脏。
+10. Spool 自身 settled 或 interactive 布局写入产生的短时 `WindowMoved` / `WindowResized` 是 **Layout Geometry Echo**，不得再次触发 settled reconcile；无关窗口的几何事实仍必须正常置脏。
 11. 每个可见 Space 独立保存并同时显示自己的把手窗口；更新一个 Space 不得隐藏另一个可见 Space 的把手。不可见 Space 的窗口保留复用但隐藏。
 12. Space 的树清空或某个边界消失时，立即移除该 Space 对应的把手；已不可见的 Space 在下一次可见时对账。
 13. 暂停和退出仍隐藏或销毁全部把手。

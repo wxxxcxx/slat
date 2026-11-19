@@ -11,8 +11,6 @@ pub const ORIGIN_TOLERANCE: f64 = 1.0;
 pub const SIZE_TOLERANCE: f64 = 2.0;
 const MAX_CONSTRAINT_SENTINEL: f64 = 50_000.0;
 const MINIMUM_SIZE_SHRINK_SLACK: f64 = 8.0;
-const UNCONFIRMED_RETRY_LIMIT: u8 = 2;
-const UNKNOWN_CONSTRAINT_RETRY_LIMIT: u8 = 5;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowTileState {
@@ -275,25 +273,18 @@ struct LayoutWindowFacts {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutMemory {
     last_applied: HashMap<WindowId, LayoutEffect>,
-    unconfirmed_streak: HashMap<WindowId, u8>,
     window_facts: HashMap<WindowId, LayoutWindowFacts>,
 }
 
 impl LayoutMemory {
     pub fn clear(&mut self) {
         self.last_applied.clear();
-        self.unconfirmed_streak.clear();
         self.window_facts.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
         self.last_applied.remove(&window_id);
-        self.unconfirmed_streak.remove(&window_id);
         self.window_facts.remove(&window_id);
-    }
-
-    pub fn retry_all_unconfirmed(&mut self) {
-        self.unconfirmed_streak.clear();
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -342,27 +333,6 @@ impl LayoutMemory {
         if let Some(facts) = self.window_facts.get_mut(&window_id) {
             facts.live_frame = Some(frame);
         }
-    }
-
-    fn streak(&self, window_id: WindowId) -> u8 {
-        self.unconfirmed_streak
-            .get(&window_id)
-            .copied()
-            .unwrap_or(0)
-    }
-
-    fn record_unconfirmed(&mut self, window_id: WindowId, retry_limit: u8) -> bool {
-        let streak = self.streak(window_id);
-        if streak >= retry_limit {
-            return false;
-        }
-        let next = streak + 1;
-        self.unconfirmed_streak.insert(window_id, next);
-        next == retry_limit
-    }
-
-    fn clear_unconfirmed(&mut self, window_id: WindowId) {
-        self.unconfirmed_streak.remove(&window_id);
     }
 }
 
@@ -505,11 +475,6 @@ pub fn apply_layout(
             &tree.config,
         );
         let effect = LayoutEffect::from_state(&state);
-        let constraint_retry_limit = if limits.any_unknown() {
-            UNKNOWN_CONSTRAINT_RETRY_LIMIT
-        } else {
-            UNCONFIRMED_RETRY_LIMIT
-        };
         let last_applied = memory.last_applied.get(&window_id).copied();
         let live_frame = if last_applied == Some(effect) {
             live.frame
@@ -518,27 +483,19 @@ pub fn apply_layout(
         };
 
         if last_applied == Some(effect) && !in_place(effect, live_frame) {
-            if memory.streak(window_id) >= constraint_retry_limit {
-                continue;
-            }
-            if memory.record_unconfirmed(window_id, constraint_retry_limit) {
-                let message = if live_frame.is_none() {
-                    "window frame unreadable on consecutive passes"
-                } else {
-                    "window frame not as requested on consecutive passes"
-                };
-                report_error(
-                    diagnostics,
-                    message,
-                    window_id,
-                    String::new(),
-                    None,
-                    &mut report,
-                );
-                continue;
-            }
-        } else {
-            memory.clear_unconfirmed(window_id);
+            let message = if live_frame.is_none() {
+                "window frame unreadable on consecutive passes"
+            } else {
+                "window frame not as requested on consecutive passes"
+            };
+            report_error(
+                diagnostics,
+                message,
+                window_id,
+                String::new(),
+                None,
+                &mut report,
+            );
         }
 
         if last_applied == Some(effect) && in_place(effect, live_frame) {
@@ -701,10 +658,9 @@ mod tests {
     };
     use crate::{
         ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
-        DisplayInfo, LayoutConfig, LayoutPadding, LiveWindow, Point, ProcessId, ReadError, Rect,
-        SnapshotTarget, SpaceId, StandIn, StandInContent, StandInPresenter, Window,
-        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
-        WindowWriting,
+        LayoutConfig, LayoutPadding, LiveWindow, Point, ProcessId, ReadError, Rect, SnapshotTarget,
+        StandIn, StandInContent, StandInPresenter, Window, WindowFilterOptions, WindowId,
+        WindowLayer, WindowLimits, WindowReading, WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
     use std::collections::HashMap;
@@ -1159,62 +1115,61 @@ mod tests {
     }
 
     #[test]
-    fn an_unreadable_frame_gives_up_with_the_unreadable_message() {
+    fn an_unreadable_frame_is_retried_on_every_pass() {
         let id = WindowId(5_300_004);
         let mut fixture = fixture(id, WindowLimits::unconstrained());
         fixture.state.borrow_mut().unreadable_frame = true;
         let mut memory = LayoutMemory::default();
 
-        for _ in 0..4 {
-            run(&mut fixture, &mut memory);
-        }
+        let reports = (0..4)
+            .map(|_| run(&mut fixture, &mut memory))
+            .collect::<Vec<_>>();
 
-        assert!(fixture.state.borrow().writes.len() <= 2);
+        assert!(reports.iter().all(|report| report.writes == 1));
+        assert_eq!(fixture.state.borrow().writes.len(), 4);
         let events = fixture.diagnostics.events.borrow();
         let count = events
             .iter()
             .filter(|event| event.message == "window frame unreadable on consecutive passes")
             .count();
-        assert_eq!(count, 1, "events: {events:?}");
+        assert_eq!(
+            count, 3,
+            "every pass after the initial write retries: {events:?}"
+        );
     }
 
     #[test]
-    fn a_persistently_mismatched_frame_gives_up_and_reports_once() {
+    fn a_persistently_mismatched_frame_is_retried_until_the_clamp_clears() {
         let id = WindowId(5_300_003);
         let mut fixture = fixture(id, WindowLimits::unconstrained());
         fixture.state.borrow_mut().clamped_width = Some(930.0);
         let mut memory = LayoutMemory::default();
 
-        for _ in 0..4 {
-            run(&mut fixture, &mut memory);
-        }
+        let reports = (0..4)
+            .map(|_| run(&mut fixture, &mut memory))
+            .collect::<Vec<_>>();
 
-        assert!(fixture.state.borrow().writes.len() <= 2);
+        assert!(reports.iter().all(|report| report.writes == 1));
+        assert_eq!(fixture.state.borrow().writes.len(), 4);
         let events = fixture.diagnostics.events.borrow();
-        let give_up = events
+        let retries = events
             .iter()
             .filter(|event| event.message == "window frame not as requested on consecutive passes")
             .count();
-        assert_eq!(give_up, 1);
-        assert!(
-            memory.streak(id) == super::UNCONFIRMED_RETRY_LIMIT,
-            "the give-up limit is reached exactly once"
+        assert_eq!(
+            retries, 3,
+            "every pass after the initial write retries and remains visible"
         );
         drop(events);
 
-        let _unused = (
-            DisplayId::default(),
-            SpaceId::default(),
-            DisplayInfo {
-                id: DisplayId::default(),
-                frame: Rect::default(),
-                visible_frame: Rect::default(),
-                menu_bar_height: 0.0,
-                spaces: None,
-                current_space: None,
-                name: String::new(),
-                is_active: true,
-            },
+        fixture.state.borrow_mut().clamped_width = None;
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.writes, 1);
+        assert_eq!(
+            fixture.state.borrow().windows[&id].frame,
+            Some(Rect::new(12.0, 12.0, 976.0, 776.0)),
+            "the first pass after the transient clamp clears must correct the frame"
         );
     }
 

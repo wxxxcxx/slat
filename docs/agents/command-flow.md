@@ -103,7 +103,7 @@ Important invariants:
 - Content drag without a same-source window-move fact never arms, shows no Spool feedback, swaps nothing, and creates no drag dirty mark.
 - Handle interaction never performs live AX reads, readback waits, or settled retries.
 - Interactive layout still re-evaluates Normal / Centered / SnapshotProxy / IconOnly from cached constraints.
-- AX geometry facts caused by the interactive writes are absorbed as Interactive Geometry Echo before they can arm a drag.
+- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can arm a drag or schedule another settled reconcile.
 - A late same-source MouseMoved refreshes the target preview immediately from the gesture's latest pointer event, never from a global pointer reread.
 - Application termination and Space/display changes cancel active or pending pointer gestures, hide target feedback, restore the cursor, and release their drag gates.
 - If an interaction leaves an unrelated geometry fact dirty, the LoopBoundary after that pointer batch schedules the settled reconcile; sources never reconcile directly.
