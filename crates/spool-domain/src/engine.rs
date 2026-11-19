@@ -2,9 +2,10 @@
 
 use crate::{
     ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree, DiagnosticsReporting,
-    FloatingLayer, FocusCommand, FocusDirection, FocusOwner, KnownSpaceSwitchOutcome, KnownSpaces,
-    LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, Rect, Size, SpaceId,
-    SplitOrientation, StandInPresenter, WindowClass, WindowId, WindowReading, WindowWriting,
+    FloatingLayer, FocusCommand, FocusDirection, FocusOwner, KnownSpaceSwitchOutcome,
+    KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId,
+    Rect, Size, SpaceId, SplitOrientation, StandInPresenter, WindowClass, WindowId, WindowReading,
+    WindowWriting,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -519,6 +520,27 @@ impl EngineState {
         self.model.current_space()
     }
 
+    /// Read-only projection of the current Known Space: its Tree, Floating
+    /// Layer, Focus Owner, `user_floating` set and Layout Memory.
+    ///
+    /// Pointer interaction, the focus bubble and the system probe read the Space
+    /// they act on here. `None` means no Known Space is active, so there is no
+    /// Tree to hit-test and no Layout Memory to resolve a Drop Zone from; callers
+    /// decide what a pointer event means in that state instead of inspecting an
+    /// empty projection that pretends to be Space.
+    pub fn current_space_view(&self) -> Option<KnownSpaceView<'_>> {
+        self.model.spaces.current_view()
+    }
+
+    /// The Focus Owner the current Known Space stores, or [`FocusOwner::None`]
+    /// while no Known Space is active.
+    ///
+    /// This is the stored owner, not a legalized one: a command that focused a
+    /// Floating entry reports that entry back even before it enters the layer.
+    pub fn focus_owner(&self) -> FocusOwner {
+        self.model.spaces.focus_owner()
+    }
+
     pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
         self.model.focus_owner_for_space(space)
     }
@@ -696,8 +718,8 @@ mod tests {
     };
     use crate::{
         ContainerId, ContainerNode, FocusCommand, FocusDirection, FocusOwner,
-        KnownSpaceSwitchOutcome, LayoutConfig, LiveWindow, NodeId, Rect, SpaceId, SplitOrientation,
-        WindowClass, WindowId,
+        KnownSpaceSwitchOutcome, LayoutConfig, LiveWindow, NodeId, Point, Rect, Size, SpaceId,
+        SplitOrientation, WindowClass, WindowId, drag_target_at, split_handle_placements,
     };
 
     /// A Known Space must be created before it can become current.
@@ -1506,5 +1528,105 @@ mod tests {
                 ),
             }
         );
+    }
+
+    /// Two windows side by side under one horizontal split.
+    fn horizontal_pair(
+        root_id: NodeId,
+        left_id: NodeId,
+        right_id: NodeId,
+        left: WindowId,
+        right: WindowId,
+    ) -> ContainerNode {
+        ContainerNode::split(
+            root_id,
+            SplitOrientation::Horizontal,
+            vec![
+                ContainerNode::leaf(left_id, left),
+                ContainerNode::leaf(right_id, right),
+            ],
+            Some(vec![0.5, 0.5]),
+        )
+    }
+
+    #[test]
+    fn pointer_reads_resolve_against_the_current_known_space_projection() {
+        let bounds = Rect::new(0.0, 0.0, 1_000.0, 800.0);
+        let drop_zone = Size::new(80.0, 80.0);
+        let mut engine = engine_in_space(SpaceId(7));
+        engine.set_tree_root(Some(horizontal_pair(
+            NodeId(10),
+            NodeId(11),
+            NodeId(12),
+            WindowId(1),
+            WindowId(2),
+        )));
+
+        engine.ensure_space(SpaceId(8));
+        engine.switch_space(SpaceId(8));
+        engine.set_tree_root(Some(horizontal_pair(
+            NodeId(20),
+            NodeId(21),
+            NodeId(22),
+            WindowId(3),
+            WindowId(4),
+        )));
+        engine.set_focused_node(Some(NodeId(21)));
+
+        let before = engine.clone();
+        let view = engine
+            .current_space_view()
+            .expect("the current Known Space is readable");
+        assert_eq!(view.tree().all_window_ids(), vec![WindowId(3), WindowId(4)]);
+        assert_eq!(
+            view.layout_memory(),
+            engine.layout_memory_for_space(SpaceId(8)).unwrap()
+        );
+        assert_eq!(view.focus_owner(), FocusOwner::Tiling(NodeId(21)));
+        assert_eq!(engine.focus_owner(), FocusOwner::Tiling(NodeId(21)));
+        assert_eq!(
+            engine, before,
+            "reading the projection must not change the engine"
+        );
+
+        // Drag to Swap resolves its Drop Zone through the projection, so a pointer
+        // over the background Space's first slot belongs to the current Space.
+        let target = drag_target_at(
+            view.tree(),
+            view.layout_memory(),
+            Point::new(100.0, 100.0),
+            WindowId(99),
+            bounds,
+            bounds,
+            drop_zone,
+        )
+        .expect("the current Space's first slot is a drop target");
+        assert_eq!(target.window_id, WindowId(3));
+
+        // Split handles come from the same projection and follow the switch.
+        assert_eq!(split_handle_placements(view.tree(), bounds).len(), 1);
+
+        engine.switch_space(SpaceId(7));
+        let view = engine.current_space_view().unwrap();
+        assert_eq!(view.tree().all_window_ids(), vec![WindowId(1), WindowId(2)]);
+        assert_eq!(
+            drag_target_at(
+                view.tree(),
+                view.layout_memory(),
+                Point::new(100.0, 100.0),
+                WindowId(99),
+                bounds,
+                bounds,
+                drop_zone,
+            )
+            .expect("the background Space keeps its own drop target")
+            .window_id,
+            WindowId(1)
+        );
+
+        // No active Known Space means no projection at all, not an empty one.
+        let empty = EngineState::new(LayoutConfig::default());
+        assert!(empty.current_space_view().is_none());
+        assert_eq!(empty.focus_owner(), FocusOwner::None);
     }
 }

@@ -242,7 +242,7 @@ where
                 },
                 EngineCommand::Focus { command, .. } => EngineCommandResult::Focused {
                     command,
-                    owner: self.engine.model().focus_owner(),
+                    owner: self.engine.focus_owner(),
                     focused_window: self.engine.focused_window_id(),
                     changed: false,
                 },
@@ -271,7 +271,7 @@ where
                 if let Some(window_id) = self.focused_window_id() {
                     self.activate_window(window_id);
                 }
-                if self.engine.model().focus_owner().is_floating() {
+                if self.engine.focus_owner().is_floating() {
                     self.raise_floating_windows();
                 }
                 self.present_focus_backdrop();
@@ -329,7 +329,7 @@ where
         if !self.desktop_io_enabled {
             return None;
         }
-        let window_id = self.engine.model().focus_owner().floating_window_id()?;
+        let window_id = self.engine.focus_owner().floating_window_id()?;
         let live = self.desktop.live_window(window_id).ok().flatten()?;
         if (resize && !live.is_resizable) || (!resize && !live.is_movable) {
             return Some(GeometryOutcome::Refused);
@@ -402,16 +402,23 @@ where
     }
 
     pub(crate) fn tiled_window_count(&self) -> usize {
-        self.engine.model().tree().all_window_ids().len()
+        self.engine
+            .current_space_view()
+            .map_or(0, |view| view.tree().all_window_ids().len())
     }
 
     pub(crate) fn floating_window_count(&self) -> usize {
-        self.engine.model().floating_layer().len()
+        self.engine
+            .current_space_view()
+            .map_or(0, |view| view.floating_layer().len())
     }
 
     #[cfg(test)]
     pub(crate) fn floating_order(&self) -> Vec<WindowId> {
-        self.engine.model().floating_layer().order().to_vec()
+        self.engine
+            .current_space_view()
+            .map(|view| view.floating_layer().order().to_vec())
+            .unwrap_or_default()
     }
 
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
@@ -851,7 +858,7 @@ where
     }
 
     fn focused_container_id(&self) -> Option<ContainerId> {
-        match self.engine.model().focus_owner() {
+        match self.engine.focus_owner() {
             FocusOwner::Tiling(node_id) => Some(ContainerId::tiling(node_id)),
             FocusOwner::Floating(window_id) => Some(ContainerId::floating(window_id)),
             FocusOwner::None => None,
@@ -952,11 +959,14 @@ where
     }
 
     fn focus_window_in_current_space(&mut self, window_id: WindowId) {
-        if self.engine.model().floating_layer().contains(window_id) {
+        let Some(view) = self.engine.current_space_view() else {
+            return;
+        };
+        if view.floating_layer().contains(window_id) {
             self.engine.focus_floating_window(window_id);
             return;
         }
-        if let Some((leaf_id, _)) = self.engine.model().tree().find_leaf(window_id) {
+        if let Some((leaf_id, _)) = view.tree().find_leaf(window_id) {
             self.engine.set_focused_node(Some(leaf_id));
         }
     }
@@ -978,22 +988,18 @@ where
     }
 
     fn focus_display(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
-        let focused_spaces = match self.engine.model().focus_owner() {
+        let focused_spaces = match self.engine.focus_owner() {
             FocusOwner::Floating(window_id) => {
                 self.desktop.spaces_of_window(window_id).ok().flatten()
             }
             FocusOwner::Tiling(node_id) => self
                 .engine
-                .model()
-                .tree()
-                .find_node(node_id)
-                .map(|node| self.engine.model().tree().descend_focused(node))
-                .and_then(|leaf_id| {
-                    self.engine
-                        .model()
-                        .tree()
-                        .find_node(leaf_id)
-                        .and_then(|node| node.window_id())
+                .current_space_view()
+                .and_then(|view| {
+                    let tree = view.tree();
+                    let node = tree.find_node(node_id)?;
+                    let leaf_id = tree.descend_focused(node);
+                    tree.find_node(leaf_id)?.window_id()
                 })
                 .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten()),
             FocusOwner::None => None,
@@ -1067,7 +1073,11 @@ where
             display.visible_frame,
         );
         self.present_focus_backdrop();
-        let placements = split_handle_placements(self.engine.model().tree(), display.visible_frame);
+        let placements = self
+            .engine
+            .current_space_view()
+            .map(|view| split_handle_placements(view.tree(), display.visible_frame))
+            .unwrap_or_default();
         if let Some(space) = self.engine.current_space() {
             self.interaction
                 .update_split_handles_for_space(space, &placements);
@@ -1757,8 +1767,11 @@ where
             })
         });
         if let (Some(space), Some(display)) = (space, display) {
-            let placements =
-                split_handle_placements(self.engine.model().tree(), display.visible_frame);
+            let placements = self
+                .engine
+                .current_space_view()
+                .map(|view| split_handle_placements(view.tree(), display.visible_frame))
+                .unwrap_or_default();
             self.interaction
                 .update_split_handles_for_space(space, &placements);
         }
@@ -1794,15 +1807,22 @@ where
             }
         }
         self.suppressed_system_focus = None;
-        if self.engine.model().floating_layer().contains(focused.id()) {
+        let floating_focused = self
+            .engine
+            .current_space_view()
+            .is_some_and(|view| view.floating_layer().contains(focused.id()));
+        if floating_focused {
             self.engine.focus_floating_window(focused.id());
             self.raise_floating_windows();
             self.present_focus_backdrop();
             return;
         }
-        let owner = self.engine.model().focus_owner();
+        let owner = self.engine.focus_owner();
         if let FocusOwner::Tiling(node_id) = owner
-            && let Some(node) = self.engine.model().tree().find_node(node_id)
+            && let Some(node) = self
+                .engine
+                .current_space_view()
+                .and_then(|view| view.tree().find_node(node_id))
             && node.is_split()
             && node
                 .all_leaves()
@@ -1870,10 +1890,9 @@ where
     fn raise_floating_windows(&self) {
         let order = self
             .engine
-            .model()
-            .floating_layer()
-            .raise_sequence()
-            .to_vec();
+            .current_space_view()
+            .map(|view| view.floating_layer().raise_sequence().to_vec())
+            .unwrap_or_default();
         for window_id in order {
             if let Err(error) = self.writer.raise(window_id) {
                 self.report_window_error(
@@ -1898,17 +1917,20 @@ where
             self.backdrop.present(None, None);
             return;
         };
-        let owner = self.engine.model().focus_owner();
+        let Some(view) = self.engine.current_space_view() else {
+            self.backdrop.present(None, None);
+            return;
+        };
         let Some(placement) = FocusBackdropPlacement::for_tree(
-            self.engine.model().tree(),
-            owner,
+            view.tree(),
+            view.focus_owner(),
             true,
             display.visible_frame,
         ) else {
             self.backdrop.present(None, None);
             return;
         };
-        if let Some(node) = self.engine.model().tree().find_node(placement.node_id)
+        if let Some(node) = view.tree().find_node(placement.node_id)
             && let Some(window_id) = node
                 .window_id()
                 .or_else(|| node.all_leaves().first().map(|(_, window_id)| *window_id))

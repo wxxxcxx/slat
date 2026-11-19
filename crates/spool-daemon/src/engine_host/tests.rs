@@ -1925,6 +1925,158 @@ fn drag_target_prefers_the_latest_window_interaction_rect() {
 }
 
 #[test]
+fn a_drop_zone_resolves_and_lands_inside_the_current_known_space_only() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    let background_tree = host.engine.tree_for_space(SpaceId(7)).unwrap().clone();
+    let background_memory = host
+        .engine
+        .layout_memory_for_space(SpaceId(7))
+        .unwrap()
+        .clone();
+
+    // The active display moves to a second Known Space that owns its own pair, so
+    // the engine holds two Known Spaces with different Trees and Layout Memories.
+    for window_id in [WindowId(3), WindowId(4)] {
+        world.borrow_mut().windows.push(live_window(window_id));
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(8)]);
+    }
+    world.borrow_mut().space = SpaceId(8);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(3)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        interaction.targets.borrow().last().copied().flatten(),
+        Some(DragSwapPlacement {
+            target_rect: Rect::new(500.0, 25.0, 500.0, 750.0),
+            drop_zone: Rect::new(590.0, 300.0, 320.0, 200.0),
+            drop_active: true,
+        }),
+        "the Drop Zone comes from the current Known Space's Tree and Layout Memory"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(4), WindowId(3)],
+        "the drop swaps the current Known Space's two leaf slots"
+    );
+    assert_eq!(
+        host.engine.tree_for_space(SpaceId(7)),
+        Some(&background_tree),
+        "a drop never rewrites the Tree of a background Known Space"
+    );
+    assert_eq!(
+        host.engine.layout_memory_for_space(SpaceId(7)),
+        Some(&background_memory),
+        "a drop never records layout facts in a background Known Space"
+    );
+}
+
+#[test]
+fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    // A second Known Space whose split sits at a quarter of the visible frame:
+    // the same pointer is over its handle and over the background Space's first
+    // window, so only a projection read of the current Space can find it.
+    let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(21), WindowId(3));
+    let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(22), WindowId(4));
+    let current_root = spool_domain::ContainerNode::split(
+        spool_domain::NodeId(23),
+        SplitOrientation::Horizontal,
+        vec![first, second],
+        Some(vec![0.25, 0.75]),
+    );
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    host.engine.set_tree_root(Some(current_root));
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(370.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+
+    assert!(
+        host.drag.is_none(),
+        "a pointer over the current Space's handle never starts a window drag"
+    );
+    let current_ratios = host
+        .engine
+        .tree_for_space(SpaceId(8))
+        .unwrap()
+        .root()
+        .unwrap()
+        .ratios()
+        .to_vec();
+    assert!(
+        current_ratios[0] > 0.25 && current_ratios[1] < 0.75,
+        "the ratio change lands in the current Known Space: {current_ratios:?}"
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(7))
+            .unwrap()
+            .root()
+            .unwrap()
+            .ratios(),
+        &[0.5, 0.5],
+        "a handle drag never adjusts a background Known Space's ratios"
+    );
+}
+
+#[test]
 fn pointer_drag_without_a_tree_source_never_enters_the_swap_path() {
     let interaction = RecordingDragInteraction::default();
     let (mut host, world, _) = host_with_state_components(

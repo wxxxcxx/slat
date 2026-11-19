@@ -3,6 +3,7 @@ use super::restore_probes::{
     wait_for_live_socket, wait_for_log_stage,
 };
 use super::*;
+use crate::focus_floating_probes::probe_engine;
 use spool_domain::{ProcessId, WindowLayer};
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -220,6 +221,60 @@ pub(super) fn pump_main_loop(duration: Duration) {
     }
 }
 
+/// The current Known Space's Tree. Every interaction read in this probe goes
+/// through this projection, so the probe can never hit-test a Tree the engine
+/// does not own.
+fn projected_tree(engine: &EngineState) -> Result<&ContainerTree, ProbeFailure> {
+    engine
+        .current_space_view()
+        .map(|view| view.tree())
+        .ok_or_else(|| ProbeFailure::Failed("the probe engine has no current Known Space".into()))
+}
+
+/// Window rects of the current Known Space's Tree computed over `bounds`.
+fn projected_layouts(
+    engine: &EngineState,
+    bounds: Rect,
+) -> Result<Vec<(WindowId, Rect)>, ProbeFailure> {
+    let tree = projected_tree(engine)?;
+    let layouts = tree.compute_layout(bounds);
+    tree.all_leaves()
+        .into_iter()
+        .map(|(node_id, window_id)| {
+            let rect = layouts.get(&node_id).copied().ok_or_else(|| {
+                ProbeFailure::Failed(format!(
+                    "{window_id:?} has no container in the projected layout"
+                ))
+            })?;
+            Ok((window_id, rect))
+        })
+        .collect()
+}
+
+fn projected_rect(
+    placements: &[(WindowId, Rect)],
+    window_id: WindowId,
+) -> Result<Rect, ProbeFailure> {
+    placements
+        .iter()
+        .find_map(|(candidate, rect)| (*candidate == window_id).then_some(*rect))
+        .ok_or_else(|| {
+            ProbeFailure::Failed(format!(
+                "{window_id:?} has no container in the current Known Space"
+            ))
+        })
+}
+
+/// The ratio of `index`'s child in the current Known Space's root split.
+fn projected_root_ratio(engine: &EngineState, index: usize) -> Result<f64, ProbeFailure> {
+    projected_tree(engine)?
+        .root()
+        .and_then(|root| root.ratios().get(index).copied())
+        .ok_or_else(|| {
+            ProbeFailure::Failed("the current Known Space has no root ratio to read".into())
+        })
+}
+
 pub(super) fn probe_drag_swap_and_overlays(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
@@ -257,33 +312,22 @@ pub(super) fn probe_drag_swap_and_overlays(
         min_container_size: spool_domain::Size::new(100.0, 100.0),
         ..LayoutConfig::default()
     };
-    let mut tree = ContainerTree::new(config);
-    let leaf_a = ContainerNode::leaf(NodeId(21), window_a);
-    let leaf_b = ContainerNode::leaf(NodeId(22), window_b);
-    let leaf_c = ContainerNode::leaf(NodeId(23), window_c);
-    let tree_root = ContainerNode::split(
-        NodeId(24),
-        SplitOrientation::Horizontal,
-        vec![leaf_a.clone(), leaf_b.clone(), leaf_c.clone()],
-        Some(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
-    );
-    tree.set_root(Some(tree_root));
-    tree.set_focused_node(Some(leaf_a.id()));
+    // The lane is drained into the current Known Space through the production
+    // tiling operation. The probe never owns a second ContainerTree: window rects
+    // and container identities come back from the read-only projection.
+    let mut engine = probe_engine(config);
+    engine.retile(&[window_a, window_b, window_c], lane);
+    let lane_placements = projected_layouts(&engine, lane)?;
 
     let writer = SystemWindowWriter::new();
-    let layouts = tree.compute_layout(lane);
-    for (window_id, node_id) in [
-        (window_a, leaf_a.id()),
-        (window_b, leaf_b.id()),
-        (window_c, leaf_c.id()),
-    ] {
+    for (window_id, rect) in &lane_placements {
         writer
-            .place(window_id, layouts[&node_id], false)
+            .place(*window_id, *rect, false)
             .map_err(|error| ProbeFailure::Failed(format!("place drag helper: {error}")))?;
     }
     pump_main_loop(Duration::from_millis(250));
 
-    let source_rect = layouts[&leaf_a.id()];
+    let source_rect = projected_rect(&lane_placements, window_a)?;
     let source_point = center(source_rect);
     let standin_presentation = StandInPresentationSpec::default();
     let mut standin = SystemStandInPresenter::new(SystemDesktop::new(), standin_presentation)
@@ -305,9 +349,10 @@ pub(super) fn probe_drag_swap_and_overlays(
     let layer_order = desktop
         .window_ids_at(source_point)
         .map_err(|error| ProbeFailure::Failed(format!("drag target layer order: {error}")))?;
-    let picked = tiled_window_in_layer_order(&layer_order, &tree).ok_or_else(|| {
-        ProbeFailure::Failed("real layer order contained no current tree member".into())
-    })?;
+    let picked =
+        tiled_window_in_layer_order(&layer_order, projected_tree(&engine)?).ok_or_else(|| {
+            ProbeFailure::Failed("real layer order contained no current tree member".into())
+        })?;
     if picked != window_a {
         return Err(ProbeFailure::Failed(format!(
             "drag target picked #{}, expected #{}; layer order={layer_order:?}",
@@ -334,7 +379,7 @@ pub(super) fn probe_drag_swap_and_overlays(
         interaction_spec.swap_drop_zone_height,
     );
     let mut interaction = SystemInteraction::new(interaction_spec).map_err(ProbeFailure::Failed)?;
-    let placements = split_handle_placements(&tree, lane);
+    let placements = split_handle_placements(projected_tree(&engine)?, lane);
     if placements.len() < 2 {
         return Err(ProbeFailure::Failed(format!(
             "three-child split should expose two handles, got {}",
@@ -407,15 +452,16 @@ pub(super) fn probe_drag_swap_and_overlays(
     let ratio_change = handle_drag.drag(actual_handle_end).ok_or_else(|| {
         ProbeFailure::Failed("real split handle drag produced no ratio delta".into())
     })?;
-    let before_ratio = tree.root().unwrap().ratios()[0];
-    tree.adjust_ratio(
+    let before_ratio = projected_root_ratio(&engine, 0)?;
+    let min_size = projected_tree(&engine)?.config.min_container_size;
+    engine.adjust_ratio(
         ratio_change.split_id,
         ratio_change.left_child_index,
         ratio_change.delta,
-        tree.config.min_container_size,
+        min_size,
         ratio_change.parent_rect,
     );
-    let after_ratio = tree.root().unwrap().ratios()[0];
+    let after_ratio = projected_root_ratio(&engine, 0)?;
     if !after_ratio.is_finite() || after_ratio <= before_ratio || !handle_drag.end() {
         return Err(ProbeFailure::Failed(format!(
             "split ratio did not follow the real drag: {before_ratio} -> {after_ratio}"
@@ -426,15 +472,20 @@ pub(super) fn probe_drag_swap_and_overlays(
     );
 
     interaction.update_split_handles(&placements);
-    let drag_target = drag_target_at(
-        &tree,
-        &LayoutMemory::default(),
-        center(layouts[&leaf_b.id()]),
-        window_a,
-        display_frame,
-        lane,
-        drop_zone_size,
-    )
+    let drag_target = {
+        let view = engine.current_space_view().ok_or_else(|| {
+            ProbeFailure::Failed("the probe engine lost its current Known Space".into())
+        })?;
+        drag_target_at(
+            view.tree(),
+            view.layout_memory(),
+            center(projected_rect(&lane_placements, window_b)?),
+            window_a,
+            display_frame,
+            lane,
+            drop_zone_size,
+        )
+    }
     .ok_or_else(|| ProbeFailure::Failed("drag overlay hit no target".into()))?;
     interaction.present_drag_target(Some(DragSwapPlacement {
         target_rect: drag_target.target_rect,
@@ -496,7 +547,7 @@ pub(super) fn probe_drag_swap_and_overlays(
 
     // An unmodified drag over WindowServer-visible helper windows completes a swap.
     let before_drag_events = pointer_events.lock().expect("pointer event lock").len();
-    let drop_point = center(layouts[&leaf_b.id()]);
+    let drop_point = center(projected_rect(&lane_placements, window_b)?);
     let swap_poster =
         post_mouse_sequence_async(source_point, drop_point, drop_point, CGEventFlags::empty());
     wait_for_pointer_event(pointer_events, before_drag_events, |event| {
@@ -534,25 +585,30 @@ pub(super) fn probe_drag_swap_and_overlays(
     let drop = desktop
         .pointer_location()
         .map_err(|error| ProbeFailure::Failed(format!("real drop pointer: {error}")))?;
-    let target = drag_target_at(
-        &tree,
-        &LayoutMemory::default(),
-        drop,
-        window_a,
-        display_frame,
-        lane,
-        drop_zone_size,
-    )
+    let target = {
+        let view = engine.current_space_view().ok_or_else(|| {
+            ProbeFailure::Failed("the probe engine lost its current Known Space".into())
+        })?;
+        drag_target_at(
+            view.tree(),
+            view.layout_memory(),
+            drop,
+            window_a,
+            display_frame,
+            lane,
+            drop_zone_size,
+        )
+    }
     .ok_or_else(|| ProbeFailure::Failed("real drag drop hit no container".into()))?;
     if target.window_id != window_b
         || !target.drop_zone.contains(drop)
-        || !tree.swap_windows(window_a, target.window_id)
+        || !engine.swap_windows(window_a, target.window_id)
     {
         return Err(ProbeFailure::Failed(
             "real drag success did not swap the expected tree slots".into(),
         ));
     }
-    let swapped_order = tree.all_window_ids();
+    let swapped_order = projected_tree(&engine)?.all_window_ids();
     if swapped_order.first() != Some(&window_b) || swapped_order.get(1) != Some(&window_a) {
         return Err(ProbeFailure::Failed(format!(
             "real drag swap order mismatch: {swapped_order:?}"
@@ -564,17 +620,15 @@ pub(super) fn probe_drag_swap_and_overlays(
         window_b.0
     );
 
-    let mut miss_tree = tree.clone();
-    miss_tree.set_root(tree.root().cloned());
-    let before_miss = miss_tree.all_window_ids();
-    let miss_target_rect = layouts[&leaf_b.id()];
+    let before_miss = projected_tree(&engine)?.all_window_ids();
+    let miss_target_rect = projected_rect(&lane_placements, window_b)?;
     let miss_point = Point::new(
         miss_target_rect.origin.x + 2.0,
         miss_target_rect.origin.y + 2.0,
     );
     let before_miss_events = pointer_events.lock().expect("pointer event lock").len();
     let miss_poster = post_mouse_sequence_async(
-        center(layouts[&leaf_a.id()]),
+        center(projected_rect(&lane_placements, window_a)?),
         miss_point,
         miss_point,
         CGEventFlags::empty(),
@@ -586,27 +640,34 @@ pub(super) fn probe_drag_swap_and_overlays(
     let miss_pointer = desktop
         .pointer_location()
         .map_err(|error| ProbeFailure::Failed(format!("missed drop pointer: {error}")))?;
-    let miss_target = drag_target_at(
-        &miss_tree,
-        &LayoutMemory::default(),
-        miss_pointer,
-        window_a,
-        display_frame,
-        lane,
-        drop_zone_size,
-    );
-    let outside_target = drag_target_at(
-        &miss_tree,
-        &LayoutMemory::default(),
-        Point::new(lane.origin.x + 5.0, lane.origin.y + 5.0),
-        window_a,
-        display_frame,
-        lane,
-        drop_zone_size,
-    );
+    let (miss_target, outside_target) = {
+        let view = engine.current_space_view().ok_or_else(|| {
+            ProbeFailure::Failed("the probe engine lost its current Known Space".into())
+        })?;
+        (
+            drag_target_at(
+                view.tree(),
+                view.layout_memory(),
+                miss_pointer,
+                window_a,
+                display_frame,
+                lane,
+                drop_zone_size,
+            ),
+            drag_target_at(
+                view.tree(),
+                view.layout_memory(),
+                Point::new(lane.origin.x + 5.0, lane.origin.y + 5.0),
+                window_a,
+                display_frame,
+                lane,
+                drop_zone_size,
+            ),
+        )
+    };
     if miss_target.is_none_or(|target| target.drop_zone.contains(miss_pointer))
         || outside_target.is_some()
-        || miss_tree.all_window_ids() != before_miss
+        || projected_tree(&engine)?.all_window_ids() != before_miss
     {
         return Err(ProbeFailure::Failed(
             "real drag miss unexpectedly armed a Drop Zone or changed the tree".into(),
@@ -652,47 +713,49 @@ fn probe_standin_proxy_drop_zone(
         min_container_size: spool_domain::Size::new(100.0, 100.0),
         ..LayoutConfig::default()
     };
-    let mut tree = ContainerTree::new(config);
-    let leaves = window_ids[..3]
-        .iter()
-        .enumerate()
-        .map(|(index, window_id)| ContainerNode::leaf(NodeId(31 + index as u64), *window_id))
-        .collect::<Vec<_>>();
-    let source_leaf = leaves[0].clone();
-    let target_leaf = leaves[1].clone();
-    let root = ContainerNode::split(
-        NodeId(34),
-        SplitOrientation::Horizontal,
-        leaves,
-        Some(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
-    );
-    tree.set_root(Some(root));
-    tree.set_focused_node(Some(source_leaf.id()));
+    // The probe lays the fixture out through the production layout pass of the
+    // current Known Space, so the cached interaction rects, the stand-in proxies
+    // and the swap all belong to a Tree the engine owns.
+    let mut engine = probe_engine(config);
+    engine.retile(&window_ids[..3], lane);
 
     let writer = SystemWindowWriter::new();
     let diagnostics = ProbeDiagnostics::default();
     let presentation = StandInPresentationSpec::default();
     let mut standins = SystemStandInPresenter::new(SystemDesktop::new(), presentation)
         .map_err(ProbeFailure::Failed)?;
-    let mut memory = LayoutMemory::default();
-    let initial_layouts = tree.compute_layout(lane);
-    let initial = apply_layout(
-        &tree,
-        lane,
-        desktop,
-        &writer,
-        &diagnostics,
-        &mut standins,
-        &mut memory,
-    );
+    let initial = engine.apply_layout(lane, desktop, &writer, &diagnostics, &mut standins);
     if initial.errors != 0 {
         return Err(ProbeFailure::Failed(format!(
             "stand-in proxy layout reported errors: {initial:?}"
         )));
     }
 
-    let proxy_rect = memory.interaction_rect(target_window).ok_or_else(|| {
+    let (proxy_rect, source_rect, target_node) = {
+        let view = engine.current_space_view().ok_or_else(|| {
+            ProbeFailure::Failed("the stand-in probe lost its Known Space".into())
+        })?;
+        let target_node = view
+            .tree()
+            .find_leaf(target_window)
+            .map(|(node_id, _)| node_id);
+        let source_node = view
+            .tree()
+            .find_leaf(source_window)
+            .map(|(node_id, _)| node_id);
+        (
+            view.layout_memory().interaction_rect(target_window),
+            view.layout_memory()
+                .interaction_rect(source_window)
+                .or_else(|| source_node.and_then(|node_id| initial.layouts.get(&node_id).copied())),
+            target_node,
+        )
+    };
+    let proxy_rect = proxy_rect.ok_or_else(|| {
         ProbeFailure::Failed("the stand-in target had no cached interaction rect".into())
+    })?;
+    let target_node = target_node.ok_or_else(|| {
+        ProbeFailure::Failed("the stand-in target was not a container in the current Tree".into())
     })?;
     let actual_proxy_rect = standins.window_frame(target_window).ok_or_else(|| {
         ProbeFailure::Failed("the real AppKit stand-in frame was unavailable".into())
@@ -704,12 +767,9 @@ fn probe_standin_proxy_drop_zone(
         )));
     }
 
-    let source_rect = memory
-        .interaction_rect(source_window)
-        .or_else(|| initial_layouts.get(&source_leaf.id()).copied())
-        .ok_or_else(|| {
-            ProbeFailure::Failed("stand-in source interaction rect unavailable".into())
-        })?;
+    let source_rect = source_rect.ok_or_else(|| {
+        ProbeFailure::Failed("stand-in source interaction rect unavailable".into())
+    })?;
     let down = center(source_rect);
     let mut gesture = DragGesture::begin(DragSource::StandIn, Some(source_window), down);
     gesture.update_pointer(Point::new(down.x + 7.9, down.y));
@@ -731,9 +791,14 @@ fn probe_standin_proxy_drop_zone(
         ));
     }
 
-    let target_node = target_leaf.id();
-    tree.config.padding.left += 48.0;
-    let current_container = tree.compute_layout(lane)[&target_node];
+    engine.update_layout_config(|config| config.padding.left += 48.0);
+    let current_container = projected_tree(&engine)?
+        .compute_layout(lane)
+        .get(&target_node)
+        .copied()
+        .ok_or_else(|| {
+            ProbeFailure::Failed("the stand-in target has no container in the new layout".into())
+        })?;
     if rect_close(current_container, proxy_rect, 0.1) {
         return Err(ProbeFailure::Failed(
             "proxy probe did not make the cached rect differ from the current container".into(),
@@ -743,15 +808,20 @@ fn probe_standin_proxy_drop_zone(
     let spec = spool_domain::InteractionPresentationSpec::default();
     let drop_zone_size = Size::new(spec.swap_drop_zone_width, spec.swap_drop_zone_height);
     let drop = center(proxy_rect);
-    let target = drag_target_at(
-        &tree,
-        &memory,
-        drop,
-        source_window,
-        display_frame,
-        lane,
-        drop_zone_size,
-    )
+    let target = {
+        let view = engine.current_space_view().ok_or_else(|| {
+            ProbeFailure::Failed("the stand-in probe lost its Known Space".into())
+        })?;
+        drag_target_at(
+            view.tree(),
+            view.layout_memory(),
+            drop,
+            source_window,
+            display_frame,
+            lane,
+            drop_zone_size,
+        )
+    }
     .ok_or_else(|| ProbeFailure::Failed("cached stand-in proxy hit no target".into()))?;
     let expected_drop_zone = spool_domain::centered_drop_zone(proxy_rect, drop_zone_size);
     if target.window_id != target_window
@@ -763,12 +833,12 @@ fn probe_standin_proxy_drop_zone(
             "stand-in proxy target mismatch: target={target:?} proxy={proxy_rect:?} expected_drop_zone={expected_drop_zone:?}"
         )));
     }
-    if !tree.swap_windows(source_window, target.window_id) {
+    if !engine.swap_windows(source_window, target.window_id) {
         return Err(ProbeFailure::Failed(
             "stand-in proxy drop did not swap the two leaf slots".into(),
         ));
     }
-    let swapped_order = tree.all_window_ids();
+    let swapped_order = projected_tree(&engine)?.all_window_ids();
     if swapped_order.first() != Some(&target_window)
         || swapped_order.get(1) != Some(&source_window)
         || swapped_order.get(2) != Some(&window_ids[2])
@@ -777,15 +847,7 @@ fn probe_standin_proxy_drop_zone(
             "stand-in proxy swap changed the wrong slots: {swapped_order:?}"
         )));
     }
-    let swapped = apply_layout(
-        &tree,
-        lane,
-        desktop,
-        &writer,
-        &diagnostics,
-        &mut standins,
-        &mut memory,
-    );
+    let swapped = engine.apply_layout(lane, desktop, &writer, &diagnostics, &mut standins);
     if swapped.errors != 0 {
         return Err(ProbeFailure::Failed(format!(
             "stand-in proxy swap layout reported errors: {swapped:?}"
