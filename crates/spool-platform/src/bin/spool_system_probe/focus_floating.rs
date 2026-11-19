@@ -304,11 +304,40 @@ pub(super) fn probe_floating(
         observed_resize.origin.y
     );
 
-    let clamped_request = Rect::new(
-        observed_resize.origin.x,
-        observed_resize.origin.y,
-        MIN_SIZE - 100.0,
+    // Earlier screen-boundary moves can leave the helper exactly at its minimum
+    // width. A second below-minimum request is then genuinely refused rather than
+    // clamped, so establish a known above-minimum baseline before asserting clamp.
+    let clamp_baseline_request = Rect::new(
+        screen.origin.x + 20.0,
+        screen.origin.y + 20.0,
+        MIN_SIZE + 100.0,
         observed_resize.size.height,
+    );
+    writer
+        .place(window_a, clamp_baseline_request, false)
+        .map_err(|error| ProbeFailure::Failed(format!("floating clamp baseline write: {error}")))?;
+    let clamp_baseline = desktop
+        .live_window(window_a)
+        .map_err(|error| {
+            ProbeFailure::Failed(format!("floating clamp baseline readback: {error}"))
+        })?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| {
+            ProbeFailure::Failed("floating clamp baseline frame was unreadable".into())
+        })?;
+    let clamp_baseline_outcome =
+        FloatingGeometry::outcome(observed_resize, clamp_baseline_request, clamp_baseline);
+    if clamp_baseline_outcome != GeometryOutcome::Applied {
+        return Err(ProbeFailure::Failed(format!(
+            "real floating clamp baseline was not applied: {clamp_baseline_outcome}"
+        )));
+    }
+
+    let clamped_request = Rect::new(
+        clamp_baseline.origin.x,
+        clamp_baseline.origin.y,
+        MIN_SIZE - 100.0,
+        clamp_baseline.size.height,
     );
     let _ = writer.place(window_a, clamped_request, false);
     let clamped_observed = desktop
@@ -317,7 +346,7 @@ pub(super) fn probe_floating(
         .and_then(|window| window.frame)
         .ok_or_else(|| ProbeFailure::Failed("floating clamp frame was unreadable".into()))?;
     let clamp_outcome =
-        FloatingGeometry::outcome(observed_resize, clamped_request, clamped_observed);
+        FloatingGeometry::outcome(clamp_baseline, clamped_request, clamped_observed);
     let GeometryOutcome::Clamped(_) = clamp_outcome else {
         return Err(ProbeFailure::Failed(format!(
             "real below-minimum resize did not report a clamp: {clamp_outcome}"

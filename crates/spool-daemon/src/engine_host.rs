@@ -143,6 +143,7 @@ where
     backdrop: Box<dyn FocusBackdropPresenting>,
     interaction: Box<dyn InteractionPresenting>,
     drag: Option<DragGesture>,
+    pending_drag_release: Option<PendingDragRelease>,
     drag_gate: SharedDragGate,
     split_handle_drag: SplitHandleDrag,
     desktop_io_enabled: bool,
@@ -153,6 +154,13 @@ where
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
+}
+
+const DRAG_RELEASE_FACT_WINDOW: Duration = Duration::from_millis(500);
+
+struct PendingDragRelease {
+    gesture: DragGesture,
+    expires_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,6 +203,7 @@ where
             backdrop: ui.backdrop,
             interaction: ui.interaction,
             drag: None,
+            pending_drag_release: None,
             drag_gate: SharedDragGate::default(),
             split_handle_drag: SplitHandleDrag::default(),
             desktop_io_enabled: true,

@@ -3,7 +3,7 @@ use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
-    DisplayInfo, EngineCommand, EngineCommandResult, FocusBackdropPlacement,
+    DisplayInfo, DragSwapPlacement, EngineCommand, EngineCommandResult, FocusBackdropPlacement,
     FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
     InteractionPresenting, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point, PointerCursor,
     PointerEvent, PointerOrigin, PointerReading, PointerWriting, ProcessId, ReadError,
@@ -28,6 +28,8 @@ struct TestWorld {
     spaces: HashMap<WindowId, Vec<SpaceId>>,
     space: SpaceId,
     reads: usize,
+    live_reads: usize,
+    limits_reads: usize,
     writes: usize,
     interactive_writes: usize,
     fail_spaces_for: Option<WindowId>,
@@ -88,7 +90,8 @@ impl WindowReading for TestDesktop {
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
-        let world = self.0.borrow();
+        let mut world = self.0.borrow_mut();
+        world.live_reads += 1;
         if world.fail_live_window_for == Some(window_id) {
             return Err(ReadError::Unavailable(
                 "synthetic live-window refusal".into(),
@@ -106,9 +109,9 @@ impl WindowReading for TestDesktop {
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
-        Ok(self
-            .0
-            .borrow()
+        let mut world = self.0.borrow_mut();
+        world.limits_reads += 1;
+        Ok(world
             .limits
             .get(&window_id)
             .copied()
@@ -326,9 +329,26 @@ impl FocusBackdropPresenting for TestBackdrop {
 struct TestInteraction;
 
 impl InteractionPresenting for TestInteraction {
-    fn present_drag_target(&mut self, _target: Option<Rect>) {}
+    fn present_drag_target(&mut self, _target: Option<DragSwapPlacement>) {}
     fn update_split_handles(&mut self, _placements: &[spool_domain::SplitHandlePlacement]) {}
     fn set_cursor(&mut self, _cursor: PointerCursor) {}
+}
+
+#[derive(Clone, Default)]
+struct RecordingDragInteraction {
+    targets: Rc<RefCell<Vec<Option<DragSwapPlacement>>>>,
+    cursors: Rc<RefCell<Vec<PointerCursor>>>,
+}
+
+impl InteractionPresenting for RecordingDragInteraction {
+    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>) {
+        self.targets.borrow_mut().push(target);
+    }
+
+    fn update_split_handles(&mut self, _placements: &[spool_domain::SplitHandlePlacement]) {}
+    fn set_cursor(&mut self, cursor: PointerCursor) {
+        self.cursors.borrow_mut().push(cursor);
+    }
 }
 
 #[derive(Clone, Default)]
@@ -337,7 +357,7 @@ struct RecordingInteraction {
 }
 
 impl InteractionPresenting for RecordingInteraction {
-    fn present_drag_target(&mut self, _target: Option<Rect>) {}
+    fn present_drag_target(&mut self, _target: Option<DragSwapPlacement>) {}
     fn update_split_handles(&mut self, placements: &[spool_domain::SplitHandlePlacement]) {
         self.calls.borrow_mut().push((SpaceId(0), placements.len()));
     }
@@ -523,6 +543,8 @@ fn host_with_state_components(
         ]),
         space: SpaceId(7),
         reads: 0,
+        live_reads: 0,
+        limits_reads: 0,
         writes: 0,
         interactive_writes: 0,
         fail_spaces_for: None,
@@ -1106,6 +1128,8 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         spaces: HashMap::from([(first, vec![SpaceId(7)]), (second, vec![SpaceId(8)])]),
         space: SpaceId(7),
         reads: 0,
+        live_reads: 0,
+        limits_reads: 0,
         writes: 0,
         interactive_writes: 0,
         fail_spaces_for: None,
@@ -1599,14 +1623,17 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
 
     let regular_writes_before = world.borrow().writes;
     let interactive_writes_before = world.borrow().interactive_writes;
+    let live_reads_before = world.borrow().live_reads;
+    let limits_reads_before = world.borrow().limits_reads;
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(9001), WindowId(202), WindowId(1)];
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: spool_domain::KeyModifiers::OPTION,
+        modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Global,
         point: pointer,
     });
+    host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(1)));
 
     world.borrow_mut().pointer = Point::new(750.0, 400.0);
     let pointer = world.borrow().pointer;
@@ -1633,6 +1660,16 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
         regular_writes_before,
         "the successful drop must not run a settled readback layout pass"
     );
+    assert_eq!(
+        world.borrow().live_reads,
+        live_reads_before,
+        "the successful drop must not read live AX window facts"
+    );
+    assert_eq!(
+        world.borrow().limits_reads,
+        limits_reads_before,
+        "the successful drop must not read AX size limits"
+    );
     assert!(
         host.scheduler.take_for_tick().is_none(),
         "the successful drop must not enqueue its own settled reconcile"
@@ -1640,45 +1677,219 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
 }
 
 #[test]
-fn armed_miss_and_unarmed_drag_leave_no_drag_dirty_mark() {
+fn drag_target_prefers_the_latest_window_interaction_rect() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    host.apply_current_layout();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.model_mut().tree.config.padding.left = 200.0;
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    world.borrow_mut().pointer = Point::new(550.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    let target = interaction
+        .targets
+        .borrow()
+        .last()
+        .copied()
+        .flatten()
+        .expect("the previous right-window interaction rect remains the target");
+    assert_eq!(target.target_rect, Rect::new(500.0, 25.0, 500.0, 750.0));
+    assert_eq!(target.drop_zone, Rect::new(590.0, 300.0, 320.0, 200.0));
+    assert!(!target.drop_active);
+
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        interaction.targets.borrow().last().copied().flatten(),
+        Some(DragSwapPlacement {
+            drop_active: true,
+            ..target
+        })
+    );
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(interaction.targets.borrow().last().copied(), Some(None));
+}
+
+#[test]
+fn pointer_drag_without_a_tree_source_never_enters_the_swap_path() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(9001)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)]
+    );
+    assert!(
+        interaction.targets.borrow().iter().all(Option::is_none),
+        "an unmanaged source must not present drag feedback"
+    );
+    assert!(host.scheduler.take_for_tick().is_none());
+}
+
+#[test]
+fn drag_eligibility_is_independent_of_modifiers_and_does_not_activate_the_target() {
     for modifiers in [
-        spool_domain::KeyModifiers::OPTION,
-        spool_domain::KeyModifiers::COMMAND | spool_domain::KeyModifiers::OPTION,
         spool_domain::KeyModifiers::empty(),
+        spool_domain::KeyModifiers::OPTION,
+        spool_domain::KeyModifiers::COMMAND,
+        spool_domain::KeyModifiers::SHIFT,
+        spool_domain::KeyModifiers::CONTROL,
     ] {
         let (mut host, world, _) = host_with_state();
         host.start();
         install_drag_tree(&mut host);
         let _ = host.scheduler.take_for_tick();
+        world.borrow_mut().activated.clear();
 
         world.borrow_mut().pointer = Point::new(250.0, 400.0);
         world.borrow_mut().layer_order = vec![WindowId(1)];
         let pointer = world.borrow().pointer;
         host.on_pointer_event(PointerEvent::MouseDown {
             modifiers,
-            origin: PointerOrigin::Local,
+            origin: PointerOrigin::Global,
             point: pointer,
         });
-        world.borrow_mut().pointer = Point::new(1100.0, 400.0);
+        host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+        world.borrow_mut().pointer = Point::new(750.0, 400.0);
         let pointer = world.borrow().pointer;
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Global,
+            point: pointer,
+        });
         host.on_pointer_event(PointerEvent::MouseUp {
-            origin: PointerOrigin::Local,
+            origin: PointerOrigin::Global,
             point: pointer,
         });
 
         assert_eq!(
             host.engine.model().tree.all_window_ids(),
-            vec![WindowId(1), WindowId(2)]
+            vec![WindowId(2), WindowId(1)],
+            "modifiers must not change drag-to-swap eligibility: {modifiers:?}"
         );
         assert!(
-            host.scheduler.take_for_tick().is_none(),
-            "an unarmed or missed drop has no tree change to reconcile"
+            world.borrow().activated.is_empty(),
+            "drag-to-swap must not activate the target for {modifiers:?}"
         );
     }
 }
 
 #[test]
-fn modifiers_are_latched_at_mouse_down_not_read_at_mouse_up() {
+fn mouse_up_before_adjacent_source_move_still_swaps_once() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "mouse-up alone must not commit before the source move fact arrives"
+    );
+
+    let regular_writes_before = world.borrow().writes;
+    let interactive_writes_before = world.borrow().interactive_writes;
+    world.borrow_mut().activated.clear();
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)]
+    );
+    assert_eq!(
+        world.borrow().interactive_writes,
+        interactive_writes_before + 2,
+        "one two-leaf interactive layout pass must place both swapped leaves"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        regular_writes_before,
+        "the reordered event pair must not trigger settled readback"
+    );
+    assert!(
+        world.borrow().activated.is_empty(),
+        "the adjacent source move must not activate either application"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the qualifying adjacent move must commit without a settled reconcile"
+    );
+}
+
+#[test]
+fn pending_release_survives_tick_until_adjacent_source_move_arrives() {
     let (mut host, world, _) = host_with_state();
     host.start();
     install_drag_tree(&mut host);
@@ -1694,6 +1905,91 @@ fn modifiers_are_latched_at_mouse_down_not_read_at_mouse_up() {
     });
     world.borrow_mut().pointer = Point::new(750.0, 400.0);
     let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    host.on_tick();
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)],
+        "a tick must not erase the adjacent source-move ordering fact"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the pending release must commit interactively without a settled reconcile"
+    );
+}
+
+#[test]
+fn unresolved_release_without_a_source_move_does_not_leave_the_gate_closed() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    host.on_tick();
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "a later source move must not revive a resolved release"
+    );
+    assert_eq!(
+        host.request_reconcile(),
+        ManualReconcileOutcome::Ran,
+        "an unresolved release must release the drag gate promptly"
+    );
+}
+
+#[test]
+fn real_window_drag_outside_drop_zone_marks_reconcile_without_swap() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    world.borrow_mut().pointer = Point::new(550.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Global,
         point: pointer,
@@ -1702,6 +1998,585 @@ fn modifiers_are_latched_at_mouse_down_not_read_at_mouse_up() {
     assert_eq!(
         host.engine.model().tree.all_window_ids(),
         vec![WindowId(1), WindowId(2)]
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("a real drag miss must reconcile the moved window")
+            .contains(spool_domain::DirtyReason::ManualReconcile)
+    );
+}
+
+#[test]
+fn source_move_after_mouse_up_outside_drop_zone_requests_manual_reconcile() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(550.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "a release outside the Drop Zone must not swap"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect(
+                "a moved real source must be reconciled even when the move fact follows mouse-up"
+            )
+            .contains(spool_domain::DirtyReason::ManualReconcile)
+    );
+}
+
+#[test]
+fn source_move_after_mouse_up_outside_all_targets_requests_manual_reconcile() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(500.0, 790.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    host.on_tick();
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "a release outside every target must not swap"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("a moved real source must reconcile even outside all targets")
+            .contains(spool_domain::DirtyReason::ManualReconcile)
+    );
+}
+
+#[test]
+fn drag_feedback_switches_between_targets_and_hides_immediately() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), WindowId(1));
+    let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), WindowId(2));
+    let third = spool_domain::ContainerNode::leaf(spool_domain::NodeId(3), WindowId(3));
+    let root = spool_domain::ContainerNode::split(
+        spool_domain::NodeId(4),
+        SplitOrientation::Horizontal,
+        vec![first.clone(), second.clone(), third.clone()],
+        Some(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
+    );
+    host.engine.model_mut().tree.set_root(Some(root));
+    host.engine
+        .model_mut()
+        .tree
+        .set_focused_node(Some(first.id()));
+    host.engine.model_mut().layout_memory = Default::default();
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(160.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    world.borrow_mut().pointer = Point::new(500.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        interaction
+            .targets
+            .borrow()
+            .last()
+            .copied()
+            .flatten()
+            .map(|target| target.target_rect.origin.x),
+        Some(333.3333333333333)
+    );
+
+    world.borrow_mut().pointer = Point::new(830.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        interaction
+            .targets
+            .borrow()
+            .last()
+            .copied()
+            .flatten()
+            .map(|target| target.target_rect.origin.x),
+        Some(666.6666666666666)
+    );
+
+    world.borrow_mut().pointer = Point::new(160.0, 790.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        interaction.targets.borrow().last().copied(),
+        Some(None),
+        "leaving the target rect must hide feedback before mouse-up"
+    );
+}
+
+#[test]
+fn late_source_move_arms_with_latest_drag_pointer_without_reading_global_pointer() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    let latest_drag = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = latest_drag;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: latest_drag,
+    });
+    assert_eq!(interaction.targets.borrow().last().copied(), Some(None));
+
+    // If the handler falls back to the desktop's current pointer, this value
+    // would resolve no target. The late move must instead use the latest event.
+    world.borrow_mut().pointer = Point::new(100.0, 790.0);
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    let target = interaction
+        .targets
+        .borrow()
+        .last()
+        .copied()
+        .flatten()
+        .expect("a late same-source move arms the gesture and refreshes target feedback");
+    assert!(target.drop_active);
+    assert!((target.target_rect.origin.x - 500.0).abs() < 0.1);
+}
+
+#[test]
+fn consecutive_real_drags_reuse_the_gate_without_arming_from_stale_facts() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)]
+    );
+
+    world.borrow_mut().pointer = Point::new(550.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(2)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)],
+        "a stale fact for the previous source must not arm the next real drag"
+    );
+
+    // The first fact for Window 2 is the previous interactive write's echo and
+    // must be absorbed. The following same-source fact belongs to this gesture.
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "the next gesture must commit once its own source moves after the echo"
+    );
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+}
+
+fn assert_lifecycle_event_cancels_active_drag(event: SystemEvent) {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    let drag = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = drag;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: drag,
+    });
+    assert!(
+        interaction
+            .targets
+            .borrow()
+            .last()
+            .copied()
+            .flatten()
+            .is_some()
+    );
+
+    interaction.targets.borrow_mut().clear();
+    interaction.cursors.borrow_mut().clear();
+    host.on_system_event(event);
+
+    assert_eq!(
+        interaction.targets.borrow().last().copied(),
+        Some(None),
+        "{event:?} must hide target feedback"
+    );
+    assert_eq!(
+        interaction.cursors.borrow().last().copied(),
+        Some(PointerCursor::Arrow),
+        "{event:?} must restore the pointer cursor"
+    );
+    assert_eq!(
+        host.request_reconcile(),
+        ManualReconcileOutcome::Ran,
+        "{event:?} must release the drag gate"
+    );
+}
+
+#[test]
+fn application_termination_cancels_active_drag_and_releases_its_gate() {
+    assert_lifecycle_event_cancels_active_drag(SystemEvent::ApplicationTerminated(ProcessId(9)));
+}
+
+#[test]
+fn space_and_display_changes_cancel_active_drag_and_release_its_gate() {
+    assert_lifecycle_event_cancels_active_drag(SystemEvent::SpaceChanged);
+    assert_lifecycle_event_cancels_active_drag(SystemEvent::DisplaysChanged);
+}
+
+#[test]
+fn system_lifecycle_events_discard_pending_real_drag_release() {
+    for event in [
+        SystemEvent::ApplicationTerminated(ProcessId(9)),
+        SystemEvent::SpaceChanged,
+        SystemEvent::DisplaysChanged,
+    ] {
+        let (mut host, world, _) = host_with_state();
+        host.start();
+        install_drag_tree(&mut host);
+        let _ = host.scheduler.take_for_tick();
+
+        let down = Point::new(250.0, 400.0);
+        world.borrow_mut().pointer = down;
+        world.borrow_mut().layer_order = vec![WindowId(1)];
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::empty(),
+            origin: PointerOrigin::Global,
+            point: down,
+        });
+        let release = Point::new(550.0, 400.0);
+        world.borrow_mut().pointer = release;
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Global,
+            point: release,
+        });
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Global,
+            point: release,
+        });
+
+        host.on_system_event(event);
+        host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+        let mark = host
+            .scheduler
+            .take_for_tick()
+            .expect("the late move fact remains a normal geometry dirty mark");
+        assert!(
+            !mark.contains(spool_domain::DirtyReason::ManualReconcile),
+            "{event:?} must discard the pending drag instead of completing it as a miss"
+        );
+        assert_eq!(
+            host.engine.model().tree.all_window_ids(),
+            vec![WindowId(1), WindowId(2)]
+        );
+    }
+}
+
+#[test]
+fn same_source_interactive_geometry_echo_does_not_arm_consecutive_drag() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let first_down = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: first_down,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    let first_drop = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = first_drop;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: first_drop,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: first_drop,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)]
+    );
+
+    interaction.targets.borrow_mut().clear();
+    let second_down = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = second_down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: second_down,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    let second_drag = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = second_drag;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: second_drag,
+    });
+
+    assert!(
+        interaction.targets.borrow().iter().all(Option::is_none),
+        "the previous interactive write's same-source geometry echo must not arm the next drag"
+    );
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)]
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: second_drag,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)],
+        "an echo-only movement fact must not produce a swap"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_none_or(|mark| !mark.contains(spool_domain::DirtyReason::ManualReconcile)),
+        "the echo must not create a drag dirty mark"
+    );
+}
+
+#[test]
+fn vanishing_pending_release_does_not_cancel_the_next_producer() {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(2), Rect::new(500.0, 25.0, 500.0, 750.0))),
+    };
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    world.borrow_mut().layer_order.clear();
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)],
+        "vanishing the previous source must not release the active stand-in producer"
+    );
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+}
+
+#[test]
+fn content_drag_without_window_movement_does_not_swap_or_mark() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)]
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "content drag must remain entirely native"
+    );
+    assert!(
+        interaction.targets.borrow().iter().all(Option::is_none),
+        "content drag must not present swap feedback"
     );
 }
 
@@ -1774,8 +2649,12 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
 }
 
 #[test]
-fn a_vanished_drag_source_releases_the_gate_without_opening_early_for_another_drag() {
-    let (mut host, world, _) = host_with_state();
+fn a_vanished_drag_source_clears_feedback_and_releases_its_gate() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
@@ -1788,8 +2667,32 @@ fn a_vanished_drag_source_releases_the_gate_without_opening_early_for_another_dr
         origin: PointerOrigin::Global,
         point: pointer,
     });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert!(
+        interaction
+            .targets
+            .borrow()
+            .last()
+            .copied()
+            .flatten()
+            .is_some()
+    );
+    interaction.cursors.borrow_mut().clear();
+
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
 
+    assert_eq!(interaction.targets.borrow().last().copied(), Some(None));
+    assert_eq!(
+        interaction.cursors.borrow().last().copied(),
+        Some(PointerCursor::Arrow),
+        "cancelling the source producer must clear its cursor"
+    );
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
 }
 
@@ -1830,6 +2733,235 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
 }
 
 #[test]
+fn standin_drag_below_eight_points_never_arms_or_swaps() {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+    };
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(standins), Box::new(interaction.clone()));
+    host.start();
+    install_drag_tree(&mut host);
+    host.apply_current_layout();
+    let _ = host.scheduler.take_for_tick();
+
+    let interactive_writes_before = world.borrow().interactive_writes;
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(999)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: down,
+    });
+    let below_threshold = Point::new(257.9, 400.0);
+    world.borrow_mut().pointer = below_threshold;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: below_threshold,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: below_threshold,
+    });
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "7.9pt must remain below the stand-in arm threshold"
+    );
+    assert!(
+        interaction.targets.borrow().iter().all(Option::is_none),
+        "an unarmed stand-in must not present target feedback"
+    );
+    assert_eq!(
+        world.borrow().interactive_writes,
+        interactive_writes_before,
+        "an unarmed stand-in must not commit an interactive layout"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "an unarmed stand-in miss must not reconcile"
+    );
+}
+
+#[test]
+fn standin_drag_inside_target_frame_but_outside_drop_zone_is_a_non_reconciling_miss() {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+    };
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(standins), Box::new(interaction.clone()));
+    host.start();
+    install_drag_tree(&mut host);
+    host.apply_current_layout();
+    let _ = host.scheduler.take_for_tick();
+
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(999)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: down,
+    });
+    let target_frame_only = Point::new(550.0, 400.0);
+    world.borrow_mut().pointer = target_frame_only;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: target_frame_only,
+    });
+    let target = interaction
+        .targets
+        .borrow()
+        .last()
+        .copied()
+        .flatten()
+        .expect("the adjacent leaf's outer frame is visible");
+    assert!(!target.drop_active);
+    assert!(!target.drop_zone.contains(target_frame_only));
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: target_frame_only,
+    });
+
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)]
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a stand-in miss must not request a settled Manual Reconcile"
+    );
+}
+
+#[test]
+fn standin_target_uses_cached_proxy_rect_and_the_shared_fixed_drop_zone() {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+    };
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(standins), Box::new(interaction.clone()));
+    host.start();
+    install_drag_tree(&mut host);
+    world.borrow_mut().limits.insert(
+        WindowId(2),
+        WindowLimits {
+            min_width: Some(1_500.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.apply_current_layout();
+    let _ = host.scheduler.take_for_tick();
+
+    host.engine.model_mut().tree.config.padding.left = 200.0;
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(999)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: down,
+    });
+    let proxy_only = Point::new(520.0, 400.0);
+    world.borrow_mut().pointer = proxy_only;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: proxy_only,
+    });
+    let target = interaction
+        .targets
+        .borrow()
+        .last()
+        .copied()
+        .flatten()
+        .expect("the cached stand-in proxy accepts target hits");
+    assert_eq!(target.target_rect, Rect::new(500.0, 25.0, 500.0, 750.0));
+    assert_eq!(target.drop_zone, Rect::new(590.0, 300.0, 320.0, 200.0));
+    assert!(!target.drop_active);
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: proxy_only,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "the outer proxy frame alone is not a valid drop"
+    );
+    assert!(host.scheduler.take_for_tick().is_none());
+
+    world.borrow_mut().pointer = down;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: down,
+    });
+    let drop = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = drop;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: drop,
+    });
+    let target = interaction
+        .targets
+        .borrow()
+        .last()
+        .copied()
+        .flatten()
+        .expect("the cached proxy remains the target on the drop");
+    assert!(target.drop_active);
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: drop,
+    });
+    assert_eq!(
+        host.engine.model().tree.all_window_ids(),
+        vec![WindowId(2), WindowId(1)]
+    );
+}
+
+#[test]
+fn an_active_drag_producer_is_not_replaced_by_a_second_mouse_down() {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(1), Rect::new(500.0, 25.0, 500.0, 750.0))),
+    };
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let real_down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = real_down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: real_down,
+    });
+    let standin_down = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = standin_down;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: standin_down,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: standin_down,
+    });
+
+    assert_eq!(
+        host.request_reconcile(),
+        ManualReconcileOutcome::Ran,
+        "a second producer must not replace the active drag and leave its shared gate closed"
+    );
+}
+
+#[test]
 fn a_stand_in_drag_uses_the_same_tree_swap_and_interactive_layout() {
     let standins = TestStandIns {
         stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
@@ -1845,7 +2977,7 @@ fn a_stand_in_drag_uses_the_same_tree_swap_and_interactive_layout() {
     world.borrow_mut().layer_order.clear();
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
-        modifiers: spool_domain::KeyModifiers::OPTION,
+        modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: pointer,
     });

@@ -13,8 +13,15 @@ pub enum PointerCursor {
     VerticalResize,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DragSwapPlacement {
+    pub target_rect: Rect,
+    pub drop_zone: Rect,
+    pub drop_active: bool,
+}
+
 pub trait InteractionPresenting {
-    fn present_drag_target(&mut self, target: Option<Rect>);
+    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>);
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);
     fn update_split_handles_for_space(
         &mut self,

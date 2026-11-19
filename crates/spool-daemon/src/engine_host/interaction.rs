@@ -1,8 +1,9 @@
 use super::EngineHost;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, DragGesture, DragSource, PointerCursor, PointerEvent,
-    ReconcileGate, SharedDragGate, WindowId, WindowWriting, container_under, split_handle_at,
-    split_handle_placements, tiled_window_in_layer_order,
+    DiagnosticEvent, DiagnosticsReporting, DragGesture, DragSource, DragSwapPlacement,
+    InteractionPresentationSpec, PointerCursor, PointerEvent, ReconcileGate, SharedDragGate, Size,
+    WindowId, WindowWriting, drag_target_at, split_handle_at, split_handle_placements,
+    tiled_window_in_layer_order,
 };
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -17,9 +18,10 @@ where
         }
         self.report_probe_pointer_event(&event);
         match event {
-            PointerEvent::MouseDown {
-                modifiers, point, ..
-            } => self.begin_pointer_interaction(point, modifiers),
+            PointerEvent::MouseDown { point, .. } => {
+                self.finish_pending_drag_as_miss();
+                self.begin_pointer_interaction(point);
+            }
             PointerEvent::MouseMoved { point, .. } => self.refresh_pointer_cursor_at(point),
             PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
             PointerEvent::MouseUp { point, .. } => self.end_pointer_interaction(point),
@@ -85,11 +87,13 @@ where
         }
     }
 
-    fn begin_pointer_interaction(
-        &mut self,
-        point: spool_domain::Point,
-        modifiers: spool_domain::KeyModifiers,
-    ) {
+    fn begin_pointer_interaction(&mut self, point: spool_domain::Point) {
+        // A second mouse-down cannot replace a producer that still owns part of
+        // the shared drag gate. Losing that producer would leave reconcile
+        // gated indefinitely after the visible gesture ends.
+        if self.drag.is_some() || self.split_handle_drag.is_active() {
+            return;
+        }
         let placements = self.current_split_handle_placements();
         if self.split_handle_drag.begin(point, &placements) {
             self.scheduler.set_gate(ReconcileGate::Dragging, false);
@@ -111,11 +115,13 @@ where
         } else {
             DragSource::Real
         };
-        let source_window = standin.or_else(|| {
+        let Some(source_window) = standin.or_else(|| {
             let order = self.desktop.window_ids_at(point).unwrap_or_default();
             tiled_window_in_layer_order(&order, &self.engine.model().tree)
-        });
-        let gesture = DragGesture::begin(source_kind, source_window, modifiers);
+        }) else {
+            return;
+        };
+        let gesture = DragGesture::begin(source_kind, Some(source_window), point);
         self.drag = Some(gesture);
         self.drag_gate.begin(source_kind);
         self.scheduler.set_gate(ReconcileGate::Dragging, false);
@@ -141,6 +147,9 @@ where
                 self.present_focus_backdrop();
             }
         } else {
+            if let Some(gesture) = self.drag.as_mut() {
+                gesture.update_pointer(point);
+            }
             self.update_drag_preview(point);
         }
         self.refresh_pointer_cursor_at(point);
@@ -154,20 +163,35 @@ where
             return;
         }
 
-        let Some(gesture) = self.drag.take() else {
+        let Some(mut gesture) = self.drag.take() else {
             return;
         };
-        let target = gesture.source_window().and_then(|source| {
-            let display = self.target_display()?;
-            container_under(
-                &self.engine.model().tree,
-                point,
-                source,
-                display.frame,
-                display.visible_frame,
-            )
-        });
+        gesture.release(point);
+        if gesture.source() == DragSource::Real && !gesture.is_armed() && gesture.pointer_moved() {
+            // AXWindowMoved and NSEvent mouse-up may be delivered by different
+            // event sources in either order. The native drag producer ends at
+            // mouse-up, so release its gate immediately while retaining only
+            // the released gesture for the adjacent source-move fact.
+            self.drag = None;
+            self.pending_drag_release = Some(super::PendingDragRelease {
+                gesture,
+                expires_at: std::time::Instant::now() + super::DRAG_RELEASE_FACT_WINDOW,
+            });
+            self.drag_gate.end(DragSource::Real);
+            self.scheduler
+                .set_gate(ReconcileGate::Dragging, !self.drag_gate.is_closed());
+            self.interaction.present_drag_target(None);
+            self.refresh_pointer_cursor_at(point);
+            return;
+        }
+        self.complete_pointer_drag(gesture, point);
+    }
+
+    fn complete_pointer_drag(&mut self, gesture: DragGesture, point: spool_domain::Point) {
+        let target = self.drag_target_for(gesture, point);
+        let drop_hit = target.is_some_and(|hit| hit.drop_zone.contains(point));
         let swapped = gesture.is_armed()
+            && drop_hit
             && target.is_some_and(|hit| {
                 gesture.source_window().is_some_and(|source| {
                     self.engine
@@ -176,10 +200,16 @@ where
                         .swap_windows(source, hit.window_id)
                 })
             });
-
+        let missed_real_drag =
+            gesture.is_armed() && gesture.source() == DragSource::Real && !swapped;
+        self.drag = None;
         self.drag_gate.end(gesture.source());
         self.scheduler
             .set_gate(ReconcileGate::Dragging, !self.drag_gate.is_closed());
+        if missed_real_drag {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::ManualReconcile);
+        }
         self.interaction.present_drag_target(None);
         if swapped {
             self.apply_interactive_layout();
@@ -187,27 +217,88 @@ where
         self.refresh_pointer_cursor_at(point);
     }
 
-    fn update_drag_preview(&mut self, point: spool_domain::Point) {
-        let Some(gesture) = self.drag else {
-            return;
-        };
-        let Some(source) = gesture.source_window().filter(|_| gesture.is_armed()) else {
-            self.interaction.present_drag_target(None);
-            return;
-        };
-        let Some(display) = self.target_display() else {
-            self.interaction.present_drag_target(None);
-            return;
-        };
-        let target = container_under(
+    fn drag_target_for(
+        &self,
+        gesture: DragGesture,
+        point: spool_domain::Point,
+    ) -> Option<spool_domain::DragTarget> {
+        let source = gesture.source_window()?;
+        let display = self.target_display()?;
+        let spec = InteractionPresentationSpec::default();
+        drag_target_at(
             &self.engine.model().tree,
+            &self.engine.model().layout_memory,
             point,
             source,
             display.frame,
             display.visible_frame,
-        );
+            Size::new(spec.swap_drop_zone_width, spec.swap_drop_zone_height),
+        )
+    }
+
+    pub(super) fn finish_pending_drag_as_miss(&mut self) {
+        let Some(pending) = self.pending_drag_release.take() else {
+            return;
+        };
+        let gesture = pending.gesture;
+        let Some(released_at) = gesture.released_at() else {
+            return;
+        };
+        self.complete_pointer_drag(gesture, released_at);
+    }
+
+    fn update_drag_preview(&mut self, point: spool_domain::Point) {
+        let Some(gesture) = self.drag else {
+            return;
+        };
+        if !gesture.is_armed() {
+            self.interaction.present_drag_target(None);
+            return;
+        }
+        let target = self.drag_target_for(gesture, point);
         self.interaction
-            .present_drag_target(target.map(|hit| hit.rect));
+            .present_drag_target(target.map(|hit| DragSwapPlacement {
+                target_rect: hit.target_rect,
+                drop_zone: hit.drop_zone,
+                drop_active: hit.drop_zone.contains(point),
+            }));
+    }
+
+    pub(super) fn note_drag_window_moved(&mut self, window_id: WindowId) -> bool {
+        if let Some(gesture) = self.drag.as_mut() {
+            if gesture.source() != DragSource::Real || gesture.source_window() != Some(window_id) {
+                return false;
+            }
+            gesture.note_window_moved(window_id);
+            let released_at = gesture.released_at();
+            let preview_at =
+                released_at.or_else(|| gesture.is_armed().then_some(gesture.latest_pointer()));
+            if let Some(released_at) = released_at {
+                let gesture = self
+                    .drag
+                    .take()
+                    .expect("the qualifying drag gesture remains active");
+                self.complete_pointer_drag(gesture, released_at);
+            } else if let Some(preview_at) = preview_at {
+                self.update_drag_preview(preview_at);
+            }
+            return true;
+        }
+
+        let Some(pending) = self.pending_drag_release.take() else {
+            return false;
+        };
+        let mut gesture = pending.gesture;
+        if gesture.source_window() != Some(window_id) {
+            self.pending_drag_release = Some(pending);
+            return false;
+        }
+        gesture.note_window_moved(window_id);
+        let released_at = gesture
+            .released_at()
+            .expect("a pending drag release retains its mouse-up point");
+        self.complete_pointer_drag(gesture, released_at);
+        true
     }
 
     fn refresh_pointer_cursor_at(&mut self, point: spool_domain::Point) {
@@ -229,7 +320,24 @@ where
         split_handle_placements(&self.engine.model().tree, display.visible_frame)
     }
 
+    pub(super) fn expire_pending_drag_release(&mut self) {
+        if self
+            .pending_drag_release
+            .as_ref()
+            .is_some_and(|pending| std::time::Instant::now() >= pending.expires_at)
+        {
+            self.pending_drag_release = None;
+        }
+    }
+
     pub(super) fn cancel_drag_for_window(&mut self, window_id: WindowId) {
+        if self
+            .pending_drag_release
+            .as_ref()
+            .is_some_and(|pending| pending.gesture.source_window() == Some(window_id))
+        {
+            self.pending_drag_release = None;
+        }
         let Some(gesture) = self.drag else {
             return;
         };
@@ -241,10 +349,12 @@ where
         self.scheduler
             .set_gate(ReconcileGate::Dragging, !self.drag_gate.is_closed());
         self.interaction.present_drag_target(None);
+        self.interaction.set_cursor(PointerCursor::Arrow);
     }
 
     pub(super) fn cancel_all_pointer_interactions(&mut self) {
         self.drag = None;
+        self.pending_drag_release = None;
         self.drag_gate = SharedDragGate::default();
         self.split_handle_drag.end();
         self.scheduler.set_gate(ReconcileGate::Dragging, true);

@@ -217,14 +217,23 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：抓取 helper 窗口，保存 PNG 到 evidence，呈现 production stand-in，读取 AppKit attributes 和 Space membership，然后连续 dismiss 两次。
 - Pass：截图非空且像素尺寸非零；stand-in 为 level 0、transient、非 managed、非 all-Spaces；第二次 dismiss 幂等；证据文件保留。
 
+### RM-PERF-002 — Interactive pointer latency
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、input-monitoring
+- Capability：Interactive pointer latency
+
+- Method：启动临时 daemon，等待 `750ms` 并要求连续三次 `status` RPC 在 `75ms` 内返回；连续拖动同一 split handle 两次。
+- Pass：pre-measurement RPC latency 均不超过 `75ms`；第二次 same-handle drag 在 `500ms` 内产生树变化；测量窗口内没有 settled reconcile 造成的可见重排或失联。
+
 ### RM-INPUT-001 — Global hotkeys, drag swap, split handles, and overlays
 
 - Class：desktop-disruptive
 - Profile：macos-27、accessibility、input-monitoring
 - Capability：Global hotkeys, drag swap, split handles, and overlays
 
-- Method：验证 exact hotkey、downstream event consumption、合成硬件路径的 mouse down/drag/up、drag target、split handle 和 overlay。
-- Pass：精确热键只派发一次并被消费；非精确组合仍下传；成功 drop 只换一次槽位；miss 不改变树；handle/overlay 的 frame、level、cursor 和可见性符合 specs。
+- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，进入目标完整外框和固定 `320×200pt` 中央 Drop Zone 后松手，并反向恢复；拖动 helper 内容区域跨越窗口；在目标外框内、Drop Zone 外松手；另验证 split handle、目标 overlay 的 frame/level/可见性、外框透明度和 Drop Zone inactive/active fill。
+- Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动在目标范围显示不遮挡内容的透明外框与固定 Drop Zone，目标内容在 Zone 外保持清晰且不能出现 full-window material/blur；进入 Zone 后 active fill 提亮，且只在 Zone 内松手时换一次槽位，并在 mouse-up 后 `300ms` 内产生树变化；内容拖动不移动源窗口、不换树、不显示 Spool 目标 UI，deterministic daemon 场景同时证明没有 drag Dirty Mark；Zone 外松手不换树且移动过的真实源窗口被 reconcile 回原槽位；第二次 same-handle drag 在 `500ms` 内产生树变化；split handle 与 overlay 属性符合 specs。
 
 ### RM-FOCUS-001 — Focus, focus backdrop, and floating layer
 
@@ -379,8 +388,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、chrome、physical-input
 - Capability：Physical Chrome drag and tab merge
 
-- Method：人类先无修饰拖动 Chrome 标签/窗口，再按住 Cmd+Alt 拖动窗口；Agent 在操作前后读取树与窗口事实。
-- Pass：无修饰拖动不被 Spool 打断，Chrome 原生合并成功；Cmd+Alt 只在 mouse-up 后交换一次；无 stuck dragging gate。
+- Method：人类在 macOS 27 的 Chrome profile 中无修饰拖动标签到另一 Chrome 窗口并确认原生合并；再无修饰拖动 Chrome 窗口标题栏到另一受管窗口中央固定 `320×200pt` Drop Zone，观察完整目标外框和 active Drop Zone 后松手；随后在目标外框内、Drop Zone 外重复一次。Agent 在操作前后读取树、窗口与前台应用事实。
+- Pass：Chrome 原生标签合并不被 Spool 干扰；只有 Drop Zone 内松手交换一次，Zone 外松手不交换并恢复源槽位；普通点击/拖动不隐藏前台应用，daemon 不执行 unhide 补偿，目标应用未被 Spool 激活，且无 stuck Drag Gate。
 
 ### RM-DISPLAY-002 — Physical display plug, unplug, and cross-display focus
 
@@ -393,16 +402,9 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Runtime code commit：`5b59760264533acf62d4df23fc4a17254127ed66`，clean worktree。
-- `RM-SPACE-002`：run `20261118T183753-21994`，PASS，duration `11.828s`，window IDs `151744,151745`。
-- `RM-DISPLAY-003`：run `20261118T183814-22108`，PASS，duration `16.73s`，window IDs `151766`。
-- Full core suite：run `20261118T184552-24085`，16/16 PASS。
-- Core `RM-SPACE-002`：duration `11.548s`，window IDs `152551,152552`。
-- Core `RM-DISPLAY-003`：duration `16.163s`，window IDs `152590`。
-- `./scripts/feature-preflight --deep --json`：PASS，`blocked = []`；全部 required profiles PASS。
-- `./scripts/test-system`：PASS，`system_probe=passed`，cleanup 无残留。
-- 环境：macOS 27.0.1 build 26A434，arm64，双显示器，两块显示器各 2 个 ordinary Space，Accessibility/Screen Recording granted。
-- 证据边界：private bridge、Space/Display membership/focus 与 helper cleanup 由上述真实 run 覆盖；signal/timeout/非法协议、真实 kill/reap 后的迟到 reader `Finished` 收集以及 malformed/unsupported versus missing Mach-O symbol planning 由确定性进程/capability tests 覆盖，未声称人为破坏真实系统 ABI。
+PENDING_FINAL_ORCHESTRATION_RUN_ID
+
+Runtime changes are intentionally waiting for the clean-runtime-commit evidence pass. This marker is not a PASS and must be replaced with the final manifests and Current HEAD Evidence before closeout.
 
 ### Runtime code commit 与 evidence-only descendant
 

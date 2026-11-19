@@ -1,5 +1,8 @@
 # 替身窗口与启动平铺：本轮真机观察的缺陷
 
+> **历史文档（superseded，2026-11-19）：** 下表与后续 ticket 中的 `Option` / `cmd+alt` 拖换位行为是历史记录。当前换位使用普通无修饰原生拖动和固定中央 Drop Zone，且不读写 `AXHidden`；见 [ADR 0015](../../docs/adr/0015-native-window-drag-swap-uses-an-explicit-drop-zone.md)。
+
+
 > **Status:** `resolved`（01–04 全部 resolved 并已真机验证；05、06 是从验证结果里长出的新缺陷，另行处理）
 > **来源：** 2026-11-11 在真机（macOS 27.0.1、单屏 1920×1080）上跑 `swift run spool run` 之后观察到的五个现象。每个现象都先做了一次只读探针，再判定根因；探针脚本与输出记录在各 ticket 的"背景"一节。
 
@@ -138,7 +141,7 @@
 | 05 | **resolved** | 救援不再把 spool 自己停出去的窗口当孤儿；`FloatingLayer.invalidate` 连成员一起清 |
 | 07 | **resolved** | 对账节拍改成「定时器 + 脏标记 + 事件源」 |
 | 06 | **resolved** | **需重写**：根因被实测推翻（不是"读得太早"，是系统永久夹住写入）；改为"拒绝写入报 `error` 而非 `fault`" |
-| 08 | **resolved** | `Option` 拖真实窗口换位（依赖 07；2026-11-14 起由 `cmd+alt` 改为仅 `Option`） |
+| 08 | **resolved / historical** | `Option` 拖真实窗口换位（依赖 07；2026-11-14 起由 `cmd+alt` 改为仅 `Option`）。2026-11-19 起 superseded：普通无修饰拖动 + 固定中央 Drop Zone。 |
 | 09 | **resolved** | `gracefulRestore()` 漏掉一半停放窗口，而 `spool quit` 报告成功 |
 
 09 之后另开了一张票，它不在上表里，因为它是这一轮验证**自己长出来**的：

@@ -1,5 +1,8 @@
 # Manual Reconcile、窗口层序与拖动手势规格（07/08 返工）
 
+> **历史文档（superseded，2026-11-19）：** 本文中的 `ModifierDragSwap`、按下时 `cmd+alt` 资格与整窗口命中语义仅记录旧实现。当前 Drag to Swap 不要求修饰键，使用普通无修饰拖动、同源窗口移动事实和固定中央 Drop Zone；见 [ADR 0015](../../docs/adr/0015-native-window-drag-swap-uses-an-explicit-drop-zone.md)。
+
+
 > **Status:** `resolved`
 > **来源：** 对 `standin-spaces` 分支 07、08 两张已关闭 ticket 的代码评审，以及评审后由维护者逐题确认的裁决。
 

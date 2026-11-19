@@ -1,17 +1,18 @@
 //! AppKit/NSWorkspace notifications that represent system-wide fact changes.
 
 use block2::RcBlock;
-use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{MainThreadMarker, rc::Retained};
 use objc2_app_kit::{
     NSApplicationDidChangeScreenParametersNotification, NSEvent, NSEventMask, NSEventModifierFlags,
-    NSEventType, NSRunningApplication, NSWorkspace, NSWorkspaceActiveSpaceDidChangeNotification,
-    NSWorkspaceApplicationKey, NSWorkspaceDidActivateApplicationNotification,
-    NSWorkspaceDidHideApplicationNotification, NSWorkspaceDidLaunchApplicationNotification,
-    NSWorkspaceDidTerminateApplicationNotification, NSWorkspaceDidUnhideApplicationNotification,
+    NSEventType, NSRunningApplication, NSScreen, NSWorkspace,
+    NSWorkspaceActiveSpaceDidChangeNotification, NSWorkspaceApplicationKey,
+    NSWorkspaceDidActivateApplicationNotification, NSWorkspaceDidHideApplicationNotification,
+    NSWorkspaceDidLaunchApplicationNotification, NSWorkspaceDidTerminateApplicationNotification,
+    NSWorkspaceDidUnhideApplicationNotification,
 };
 use objc2_core_graphics::CGEvent;
-use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol};
+use objc2_foundation::{NSNotification, NSNotificationCenter, NSObjectProtocol, NSPoint};
 use spool_domain::{
     KeyModifiers, PointerEvent, PointerEventObserving, PointerOrigin, ProcessId, SystemEvent,
     SystemEventObserving,
@@ -227,14 +228,9 @@ fn dispatch_pointer_event(
     origin: PointerOrigin,
     callback: &mut Box<dyn FnMut(PointerEvent)>,
 ) {
-    let point = event
-        .CGEvent()
-        .map(|event| {
-            let location = CGEvent::location(Some(&event));
-            spool_domain::Point::new(location.x, location.y)
-        })
-        .or_else(|| super::appkit::pointer_location().ok())
-        .unwrap_or_else(|| spool_domain::Point::new(0.0, 0.0));
+    let Some(point) = pointer_event_location(event, origin) else {
+        return;
+    };
     match event.r#type() {
         event_type if event_type == NSEventType::LeftMouseDown => {
             callback(PointerEvent::MouseDown {
@@ -254,6 +250,46 @@ fn dispatch_pointer_event(
         }
         _ => {}
     }
+}
+
+fn pointer_event_location(event: &NSEvent, origin: PointerOrigin) -> Option<spool_domain::Point> {
+    if let Some(event) = event.CGEvent() {
+        let location = CGEvent::location(Some(&event));
+        return finite_point(location.x, location.y);
+    }
+
+    let marker = MainThreadMarker::new()?;
+    let screens = NSScreen::screens(marker);
+    if screens.count() == 0 {
+        return None;
+    }
+    let primary_frame = screens.objectAtIndex(0).frame();
+    let flip_height = primary_frame.origin.y + primary_frame.size.height;
+    let window_origin = match origin {
+        PointerOrigin::Global => None,
+        PointerOrigin::Local => Some(event.window(marker)?.frame().origin),
+    };
+    engine_event_point(event.locationInWindow(), window_origin, flip_height)
+}
+
+fn engine_event_point(
+    location: NSPoint,
+    window_origin: Option<NSPoint>,
+    flip_height: f64,
+) -> Option<spool_domain::Point> {
+    if !location.x.is_finite()
+        || !location.y.is_finite()
+        || !flip_height.is_finite()
+        || window_origin.is_some_and(|origin| !origin.x.is_finite() || !origin.y.is_finite())
+    {
+        return None;
+    }
+    let origin = window_origin.unwrap_or(NSPoint::new(0.0, 0.0));
+    finite_point(location.x + origin.x, flip_height - (location.y + origin.y))
+}
+
+fn finite_point(x: f64, y: f64) -> Option<spool_domain::Point> {
+    (x.is_finite() && y.is_finite()).then_some(spool_domain::Point::new(x, y))
 }
 
 fn key_modifiers(flags: NSEventModifierFlags) -> KeyModifiers {
@@ -285,3 +321,38 @@ fn application_pid(notification: &NSNotification) -> Option<ProcessId> {
 
 #[allow(dead_code)]
 const _: Option<fn(SystemEvent)> = None;
+
+#[cfg(test)]
+mod tests {
+    use super::engine_event_point;
+    use objc2_foundation::NSPoint;
+    use spool_domain::Point;
+
+    #[test]
+    fn ns_event_point_uses_event_time_location_and_flips_to_engine_coordinates() {
+        assert_eq!(
+            engine_event_point(NSPoint::new(300.0, 700.0), None, 1_000.0),
+            Some(Point::new(300.0, 300.0))
+        );
+        assert_eq!(
+            engine_event_point(
+                NSPoint::new(50.0, 20.0),
+                Some(NSPoint::new(100.0, 200.0)),
+                1_000.0
+            ),
+            Some(Point::new(150.0, 780.0))
+        );
+    }
+
+    #[test]
+    fn missing_or_nonfinite_ns_event_location_is_dropped() {
+        assert_eq!(
+            engine_event_point(NSPoint::new(0.0, 0.0), None, f64::NAN),
+            None
+        );
+        assert_eq!(
+            engine_event_point(NSPoint::new(f64::NAN, 0.0), None, 1_000.0),
+            None
+        );
+    }
+}

@@ -103,14 +103,15 @@ impl Default for FocusBackdropPresentationSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
-    pub material: PresentationMaterial,
-    pub blending: PresentationBlending,
-    pub state: PresentationState,
     pub window_level: PresentationWindowLevel,
     pub corner_radius: f64,
     pub border_width: f64,
     pub accent_color: PresentationColor,
-    pub fill_alpha: f64,
+    pub swap_drop_zone_width: f64,
+    pub swap_drop_zone_height: f64,
+    pub swap_drop_zone_corner_radius: f64,
+    pub swap_drop_zone_fill_alpha: f64,
+    pub swap_drop_zone_active_fill_alpha: f64,
     pub handle_window_level: PresentationWindowLevel,
     pub handle_corner_radius: f64,
     pub handle_thumb_thickness: f64,
@@ -123,14 +124,15 @@ pub struct InteractionPresentationSpec {
 impl Default for InteractionPresentationSpec {
     fn default() -> Self {
         Self {
-            material: PresentationMaterial::HudWindow,
-            blending: PresentationBlending::BehindWindow,
-            state: PresentationState::Active,
             window_level: PresentationWindowLevel::Floating,
             corner_radius: 12.0,
             border_width: 2.0,
             accent_color: PresentationColor::Accent,
-            fill_alpha: 0.15,
+            swap_drop_zone_width: 320.0,
+            swap_drop_zone_height: 200.0,
+            swap_drop_zone_corner_radius: 10.0,
+            swap_drop_zone_fill_alpha: 0.12,
+            swap_drop_zone_active_fill_alpha: 0.28,
             handle_window_level: PresentationWindowLevel::Floating,
             handle_corner_radius: 2.0,
             handle_thumb_thickness: 8.0,
@@ -175,6 +177,8 @@ mod tests {
         let interaction = InteractionPresentationSpec::default();
         assert_eq!(interaction.corner_radius, 12.0);
         assert_eq!(interaction.accent_color, PresentationColor::Accent);
+        assert_eq!(interaction.swap_drop_zone_width, 320.0);
+        assert_eq!(interaction.swap_drop_zone_height, 200.0);
         assert!(!interaction.collection_behavior.can_join_all_spaces);
     }
 }

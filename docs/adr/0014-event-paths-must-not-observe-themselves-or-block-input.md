@@ -38,6 +38,8 @@
 
 交互帧仍必须重新执行四态判断：容器跨过窗口最小尺寸时立即呈现 Snapshot/Icon stand-in，回到约束范围内时立即 dismiss 并恢复真实窗口。缓存只消除读取，不消除引擎策略。窗口约束发生变化时由下一次标准 reconcile 更新缓存。
 
+不得为 drag-to-swap 激活目标应用、调用 application unhide 或写入 `AXHidden`。普通原生拖动由应用和 macOS 持有；`Option` 不再是换位修饰键。相关产品边界见 ADR 0015。
+
 交互写入自身产生的短时 `WindowMoved` / `WindowResized` 是 **Interactive Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则 mouse-up 后 0.3 秒的 settled reconcile 会重新读 AX 并阻塞主线程，让同一把手在数秒内无法再次拖动。抑制只针对刚由交互路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。
 
 这是一项有意的延迟优先策略：交互帧优先保证输入跟手，最终一致性由无关事件、Session Window Set Observer 或 Manual Reconcile 保证。

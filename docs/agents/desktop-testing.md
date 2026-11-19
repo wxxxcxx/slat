@@ -12,3 +12,17 @@ A runtime code commit is the manifest's clean `git.commit`. Later evidence-only 
 Run one synthetic pointer gesture at a time. A gesture includes its own down, drag, up, and any post-up observation. Do not start a second async gesture until the first gesture's handle, overlay, or tree fact is observable; otherwise event order becomes nondeterministic and the probe can report a false failure.
 
 The system probe serializes its built-in mouse sequence helpers with a shared lock. New probe entry points that synthesize pointer input must use the same lock or a blocking sequence helper.
+
+When a primary probe case fails, the runner force-cleans probe-owned daemons and helpers before deciding the cleanup result. If that forced cleanup succeeds, the primary failure remains the only FAIL and the repair is recorded in `cleanupWarnings`; `RM-CLEANUP-001` fails only when residue remains after forced cleanup.
+
+
+## Latency measurement baseline
+
+Before measuring an interactive latency, drain the daemon's current geometry work and prove it is responsive:
+
+1. wait at least `750ms` after the previous state-mutating action;
+2. issue three lightweight `status` RPCs;
+3. require every response within `75ms`;
+4. only then synthesize the measured pointer gesture.
+
+Run the performance probe before later RPC operations that change tree geometry. A settled reconcile from an earlier scenario must not be included in the next gesture's latency.

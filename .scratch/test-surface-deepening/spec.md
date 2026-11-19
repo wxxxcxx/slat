@@ -1,5 +1,8 @@
 # Test Surface Deepening 规格（测试迁移账本）
 
+> **历史文档（superseded，2026-11-19）：** 拖动迁移表中的 `ModifierDragSwap` / `cmd+alt` 名称只记录当时的测试迁移；当前行为不读取修饰键，已由 ordinary native drag + fixed Drop Zone 契约替代，见 [ADR 0015](../../docs/adr/0015-native-window-drag-swap-uses-an-explicit-drop-zone.md)。
+
+
 > **Status:** `resolved`
 > **终态（2026-11-13）：** 50/50 个旧 suite 均已获得终态去向；迁移账本守恒 481 条旧声明，测试面冻结为 **250 个 `@Test` 声明 / 44 个 suite**。这是逐契约审计后的观测值，不是 KPI。
 > **来源：** 2026-11-13 对当前测试基线、`.scratch/architecture-reset/spec.md` 的 R10 以及维护者“测试用例太多”的判断所做的代码库设计盘点。

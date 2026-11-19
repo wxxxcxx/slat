@@ -34,6 +34,10 @@ App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.qu
 
 修改快捷键、RPC 命令、swap/move 语义、pointer interaction 或 interactive layout 前，读 `docs/agents/command-flow.md`。
 
+### Commit workflow
+
+提交 runtime 代码或修改 real-machine evidence 前，读 `docs/agents/commit-workflow.md`。
+
 ### Feature slices
 
 实现跨 crate 或多层能力的 feature 前，读 `docs/agents/feature-slices.md`。Ticket 必须是用户可见的纵向切片；`Requires:` 指定的 environment profile 不可用时保持 blocked，不得把 deterministic tests 写成真机通过。连续 review 发现新的跨模块问题类时，停止打补丁并重新切片。

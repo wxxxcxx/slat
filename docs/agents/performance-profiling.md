@@ -48,6 +48,16 @@ cargo flamegraph --pid "$pid"
 
 Profile 产物写入 `.build/profiles/`，不提交生成文件。
 
+## Targeted real-machine case
+
+Use `RM-PERF-002` for split-handle latency. It starts only the temporary daemon fixture needed for successive drags of the same handle, so it is faster than rerunning all of `RM-INPUT-001`. Drag-to-swap latency remains part of `RM-INPUT-001`.
+
+```shell
+./scripts/real-machine-regression run --case RM-PERF-002 --json
+```
+
+The runner copies `daemon.log` and `daemon.out` into the run evidence and records their paths in the case result. Inspect those files before re-running a failed gesture.
+
 
 ## Interaction latency budgets
 
@@ -56,7 +66,8 @@ For pointer and split-handle paths, assert a user-visible wall-clock budget. A r
 Current RM-INPUT-001 contract:
 
 - consecutive same-handle drag: the second result must become observable within `500ms`;
-- successful Option drag-to-swap: the tree change must become observable within `300ms` after mouse-up, both on the initial drop and on an immediate reverse drag;
+- successful ordinary native titlebar drag-to-swap: the pointer uses no modifiers, the destination shows the full interaction rect and fixed `320x200pt` Drop Zone, and the tree change must become observable within `300ms` after a release inside the Drop Zone, both on the initial drop and on an immediate reverse drag;
 - the probe must wait for a real handle/tree fact, not a fixed sleep;
+- before measuring, wait `750ms` and require three consecutive `status` RPCs within `75ms`; log `daemon_quiescent=pass` with the maximum RPC latency;
 - the daemon must remain responsive during the interval;
 - a profile or log showing a settled reconcile between gestures is a regression.

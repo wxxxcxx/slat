@@ -19,26 +19,39 @@ where
         ) {
             let now = std::time::Instant::now();
             let window_id = change.window_id();
-            if self
+            let suppress = self
                 .interactive_geometry_echoes
                 .get(&window_id)
-                .is_some_and(|until| now <= *until)
-            {
+                .is_some_and(|until| now <= *until);
+            self.interactive_geometry_echoes.remove(&window_id);
+            if suppress {
                 return;
             }
-            self.interactive_geometry_echoes.remove(&window_id);
+        }
+        if let WindowFactChange::Moved(window_id) = change
+            && self.note_drag_window_moved(window_id)
+        {
+            return;
         }
         self.scheduler.mark_dirty(change.dirty_reason());
     }
 
     pub(crate) fn on_system_event(&mut self, event: SystemEvent) {
-        if let SystemEvent::ApplicationTerminated(pid) = event {
-            self.observer.remove_application(pid);
+        match event {
+            SystemEvent::ApplicationTerminated(pid) => {
+                self.observer.remove_application(pid);
+                self.cancel_all_pointer_interactions();
+            }
+            SystemEvent::SpaceChanged | SystemEvent::DisplaysChanged => {
+                self.cancel_all_pointer_interactions();
+            }
+            _ => {}
         }
         self.scheduler.mark_dirty(event.dirty_reason());
     }
 
     pub(crate) fn on_tick(&mut self) {
+        self.expire_pending_drag_release();
         let now = std::time::Instant::now();
         self.interactive_geometry_echoes
             .retain(|_, suppress_until| now <= *suppress_until);

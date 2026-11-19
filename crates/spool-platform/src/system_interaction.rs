@@ -6,12 +6,12 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSCursor, NSEvent, NSPanel, NSTrackingArea, NSTrackingAreaOptions,
-    NSView, NSVisualEffectView, NSWindow, NSWindowStyleMask,
+    NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
-    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor, Rect, SpaceId,
-    SplitHandlePlacement, WindowId, needs_placement,
+    DragSwapPlacement, InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor,
+    Rect, SpaceId, SplitHandlePlacement, WindowId, needs_placement,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -122,9 +122,9 @@ struct SplitHandleWindow {
 pub struct SystemInteraction {
     marker: MainThreadMarker,
     drag_window: Retained<NSWindow>,
-    drag_effect: Retained<NSVisualEffectView>,
+    drag_frame: Retained<NSView>,
     drag_aura: Retained<objc2_app_kit::NSView>,
-    drag_placed_rect: Option<Rect>,
+    drag_placed: Option<DragSwapPlacement>,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
     cursor: PointerCursor,
     presentation: InteractionPresentationSpec,
@@ -144,39 +144,39 @@ impl SystemInteraction {
             presentation.collection_behavior,
         ));
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-        let drag_effect =
-            NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), frame);
-        drag_effect.setMaterial(super::presentation::material(presentation.material));
-        drag_effect.setBlendingMode(super::presentation::blending(presentation.blending));
-        drag_effect.setState(super::presentation::state(presentation.state));
-        drag_effect.setWantsLayer(true);
-        if let Some(layer) = drag_effect.layer() {
+        let drag_frame = NSView::initWithFrame(NSView::alloc(marker), frame);
+        drag_frame.setWantsLayer(true);
+        if let Some(layer) = drag_frame.layer() {
             layer.setCornerRadius(presentation.corner_radius);
             layer.setMasksToBounds(true);
+            layer.setBorderWidth(presentation.border_width);
+            let accent = super::presentation::color(presentation.accent_color);
+            layer.setBorderColor(Some(&accent.CGColor()));
+            layer.setBackgroundColor(Some(&NSColor::clearColor().CGColor()));
         }
         let drag_aura =
             objc2_app_kit::NSView::initWithFrame(objc2_app_kit::NSView::alloc(marker), frame);
         drag_aura.setWantsLayer(true);
         if let Some(layer) = drag_aura.layer() {
-            layer.setCornerRadius(presentation.corner_radius);
+            layer.setCornerRadius(presentation.swap_drop_zone_corner_radius);
             layer.setMasksToBounds(true);
             layer.setBorderWidth(presentation.border_width);
             let accent = super::presentation::color(presentation.accent_color);
             layer.setBorderColor(Some(&accent.CGColor()));
             layer.setBackgroundColor(Some(
                 &accent
-                    .colorWithAlphaComponent(presentation.fill_alpha)
+                    .colorWithAlphaComponent(presentation.swap_drop_zone_fill_alpha)
                     .CGColor(),
             ));
         }
-        drag_effect.addSubview(&drag_aura);
-        drag_window.setContentView(Some(&drag_effect));
+        drag_frame.addSubview(&drag_aura);
+        drag_window.setContentView(Some(&drag_frame));
         Ok(Self {
             marker,
             drag_window,
-            drag_effect,
+            drag_frame,
             drag_aura,
-            drag_placed_rect: None,
+            drag_placed: None,
             handles: BTreeMap::new(),
             cursor: PointerCursor::Arrow,
             presentation,
@@ -185,6 +185,29 @@ impl SystemInteraction {
 
     pub fn drag_overlay_attributes(&self) -> InteractionWindowAttributes {
         window_attributes(&self.drag_window, None)
+    }
+
+    pub fn drag_drop_zone_fill_alpha(&self) -> Option<f64> {
+        let color = self.drag_aura.layer()?.backgroundColor()?;
+        Some(objc2_core_graphics::CGColor::alpha(Some(&color)))
+    }
+
+    pub fn drag_target_frame_fill_alpha(&self) -> Option<f64> {
+        let color = self.drag_frame.layer()?.backgroundColor()?;
+        Some(objc2_core_graphics::CGColor::alpha(Some(&color)))
+    }
+
+    pub fn drag_drop_zone_frame(&self) -> Option<Rect> {
+        let target = self.drag_placed?;
+        let local = self.drag_aura.frame();
+        Some(Rect::new(
+            target.target_rect.origin.x + local.origin.x,
+            target.target_rect.origin.y + target.target_rect.size.height
+                - local.origin.y
+                - local.size.height,
+            local.size.width,
+            local.size.height,
+        ))
     }
 
     pub fn split_handle_attributes(&self) -> Vec<InteractionWindowAttributes> {
@@ -200,20 +223,45 @@ impl SystemInteraction {
 }
 
 impl InteractionPresenting for SystemInteraction {
-    fn present_drag_target(&mut self, target: Option<Rect>) {
+    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>) {
         let Some(target) = target else {
             self.drag_window.orderOut(None);
             return;
         };
-        if !needs_placement(self.drag_placed_rect, self.drag_window.isVisible(), target) {
+        if !needs_placement(
+            self.drag_placed.map(|placed| placed.target_rect),
+            self.drag_window.isVisible(),
+            target.target_rect,
+        ) && self.drag_placed == Some(target)
+        {
             return;
         }
-        self.drag_placed_rect = Some(target);
-        let frame = engine_rect_to_appkit(target);
+        self.drag_placed = Some(target);
+        let frame = engine_rect_to_appkit(target.target_rect);
         self.drag_window.setFrame_display(frame, true);
-        self.drag_effect
+        self.drag_frame
             .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
-        self.drag_aura.setFrame(self.drag_effect.bounds());
+        let drop_local = Rect::new(
+            target.drop_zone.origin.x - target.target_rect.origin.x,
+            target.target_rect.size.height
+                - (target.drop_zone.origin.y - target.target_rect.origin.y)
+                - target.drop_zone.size.height,
+            target.drop_zone.size.width,
+            target.drop_zone.size.height,
+        );
+        self.drag_aura.setFrame(NSRect::new(
+            NSPoint::new(drop_local.origin.x, drop_local.origin.y),
+            NSSize::new(drop_local.size.width, drop_local.size.height),
+        ));
+        if let Some(layer) = self.drag_aura.layer() {
+            let accent = super::presentation::color(self.presentation.accent_color);
+            let alpha = if target.drop_active {
+                self.presentation.swap_drop_zone_active_fill_alpha
+            } else {
+                self.presentation.swap_drop_zone_fill_alpha
+            };
+            layer.setBackgroundColor(Some(&accent.colorWithAlphaComponent(alpha).CGColor()));
+        }
         self.drag_window.orderFrontRegardless();
     }
 

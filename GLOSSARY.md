@@ -162,14 +162,21 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 **Window Facts（分类事实）**：
 分类只依赖的三个值：窗口层号、是否在屏、AX subrole。把它们从活窗口里抽出来，是为了让分类变成纯函数、无需真实窗口即可测试。
 
+**Native Window Drag（原生窗口拖动）**：
+由应用和 macOS 自己拥有的普通鼠标拖动，包括窗口移动、内容拖动、文本选择和 Chrome 标签转移。Spool 被动观察，不消费、不改写鼠标事件。
+
+**Swap Candidate（换位候选）**：
+一次从受管窗口开始的普通拖动。真实窗口只有在同一窗口报告 `AXWindowMoved` 且指针离开按下点超过 `8pt` 后才成为 armed candidate；stand-in 没有原生窗口移动，按指针位移 arm。
+
+**Window Interaction Rect（窗口交互范围）**：
+用户实际看到并可交互的目标窗口范围。Normal/Centered 使用最新布局 effect 的真实窗口 frame；Snapshot/Icon stand-in 使用 proxy rect。
+
+**Swap Drop Zone（换位投放区）**：
+Window Interaction Rect 中央的固定 `320×200pt` 区域，逐轴 clamp 到目标可见范围。真窗口和 stand-in 使用同一规则。
+
 **Drag to Swap（拖拽交换）**：
-把一个窗口拖到另一个容器上再松手，交换两者**在树里的槽位**（比例留在槽位上，树形不变）。两条路径，判据相同、入口不同：
-
-- **拖替身**：按住 `Option` 拖 Spool 自己的代理窗口，拖动期间在目标容器背后显示预览气泡，松手时按光标位置判定。
-- **拖真实窗口**：按住 `Option` 拖一扇真窗口（`ModifierDragSwap`），松手时按光标位置判定。
-
-两条路径都只认按下那一刻的修饰键。不按修饰键时，替身拖动与真实窗口拖动都只关闭 `dragging` Gate，不显示换位预览、不换树，也不从手势本身额外置脏。两条**不能合并**成一个手势：判据的输入仍不一样——替身通过 Spool 自己的窗口事件上报，真实窗口通过全局鼠标监视器与窗口层序识别；但换位门槛必须一致，否则同一个普通拖动会因窗口当前是否降级成替身而表现不同。
-_避免_：拖动重排（这不是 Retile，见 **Retile**）、拖拽移动
+一个 armed Swap Candidate 进入另一个 leaf 的 Window Interaction Rect 后显示不遮挡内容的目标外框和 Swap Drop Zone；目标内、Drop Zone 外的窗口内容保持清晰，不使用 full-window material 或模糊层。仅在 Drop Zone 内松手时交换两个 window leaf 的槽位，比例和树形不变。区域外松手不交换，由后续 reconcile 把真实窗口收回原 tiling 槽位。悬停 Chunk 之外的普通拖动不显示 Spool UI，也不置脏。
+_避免_：拖动重排（这不是 Retile，见 **Retile**）、拖拽移动、Option 拖拽交换
 
 ### 空间、屏幕与对账（Space / Display / Reconciliation）
 

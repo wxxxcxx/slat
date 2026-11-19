@@ -131,15 +131,29 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Remove any remaining stand-in window.", "Verify no helper process remains."),
     ),
     RegressionCase(
+        "RM-PERF-002",
+        "Interactive pointer latency",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "input-monitoring"),
+        "Measure real-daemon responsiveness for a second consecutive drag of the same split handle.",
+        ("Wait for a quiescent daemon baseline.", "Drag the same split handle twice.", "Observe the second tree/ratio change."),
+        ("Three pre-measurement status RPCs return within 75ms.", "The second same-handle drag is observable within 500ms.", "No settled reconcile causes a visible re-layout or unresponsive interval between the measured gestures."),
+        ("Quit the temporary daemon.", "Kill the helper app."),
+        90,
+        exclusive_global_hotkeys=True,
+    ),
+    RegressionCase(
         "RM-INPUT-001",
         "Global hotkeys, drag swap, split handles, and overlays",
         "core",
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "input-monitoring"),
-        "Exercise the real event tap, spoofed hardware path, drag target selection, split handles, drag overlay, and tree swap behavior.",
-        ("Verify exact hotkey matching and downstream event consumption.", "Drive a helper-window drag with the real coordinate conversion and SessionEventTap path.", "Inspect split-handle and drag-overlay AppKit attributes.", "Drag the same split handle twice and require the second tree change within 500ms.", "Invoke swapWindow on a nested split and verify only two leaf windows exchange slots."),
-        ("Exact hotkeys are consumed and non-matches pass downstream.", "A successful drop swaps slots; a missed drop leaves the tree unchanged.", "Handles and overlays have the required visibility and attributes.", "The second same-handle drag is observable within 500ms.", "swapWindow preserves split structure and exchanges only the focused leaf with the directional target leaf."),
+        "Exercise the real event tap, spoofed hardware path, unmodified titlebar and content drags, explicit Drop Zone, split handles, overlays, and tree swap behavior.",
+        ("Verify exact hotkey matching and downstream event consumption.", "Drive an unmodified real titlebar drag through the coordinate conversion and SessionEventTap path; observe the full target interaction rect and fixed central Drop Zone, then release inside it and reverse the gesture.", "Drag helper content across windows; verify it does not arm, move the source, change the tree, or show target UI.", "Inspect split-handle and drag-overlay AppKit attributes, including inactive and active Drop Zone fills.", "Release a real titlebar drag inside the target interaction rect but outside the Drop Zone and verify no swap plus source reconcile.", "Drag the same split handle twice and require the second tree change within 500ms.", "Require each in-Zone drag-to-swap tree change to become observable within 300ms after mouse-up.", "Invoke swapWindow on a nested split and verify only two leaf windows exchange slots."),
+        ("Exact hotkeys are consumed and non-matches pass downstream.", "The ordinary unmodified titlebar drag shows the full target interaction rect and fixed 320x200pt Drop Zone; the in-Zone release swaps slots once and the reverse restores them.", "Content drag leaves the source window and tree unchanged, shows no Spool target UI, and the deterministic daemon scenario records no drag Dirty Mark.", "The 320x200pt zone is centered and clamped to the target rect, with inactive and active AppKit fills matching the presentation spec.", "An outside-Zone release leaves the tree unchanged and reconciles the moved real source to its tile.", "Handles and overlays have the required visibility and attributes; the second same-handle drag is observable within 500ms.", "Each in-Zone drag-to-swap tree change is observable within 300ms after mouse-up.", "swapWindow preserves split structure and exchanges only the focused leaf with the directional target leaf."),
         ("Close overlays and clear handles.", "Kill the helper app."),
         exclusive_global_hotkeys=True,
     ),
@@ -339,9 +353,9 @@ CASES: Tuple[RegressionCase, ...] = (
         "human-required",
         "human",
         ("macos-27", "chrome", "physical-input"),
-        "Verify an unmodified physical drag does not interrupt Chrome's native tab/window merge and Cmd+Alt drag swaps only after mouse-up.",
-        ("Open at least two Chrome windows and multiple tabs.", "Perform an unmodified drag between Chrome windows.", "Repeat with Cmd+Alt held from mouse-down."),
-        ("Chrome completes its native drag behavior without Spool interference.", "Cmd+Alt drag leaves the tree unchanged until mouse-up, then swaps once.", "No duplicate swap or stuck dragging gate remains."),
+        "Verify an unmodified physical Chrome tab drag preserves Chrome's native merge, and a Chrome titlebar drag swaps only when released inside the explicit fixed Drop Zone.",
+        ("Open at least two Chrome windows and multiple tabs.", "Perform an unmodified physical tab drag between Chrome windows and confirm the native merge.", "Drag a Chrome titlebar without modifiers into another managed window's full interaction rect, observe the fixed 320x200pt central Drop Zone and its active fill, then release inside it.", "Repeat the titlebar drag and release inside the target interaction rect but outside the Drop Zone."),
+        ("Chrome completes its native tab merge without Spool interference.", "Only the in-Drop-Zone release swaps once; the outside-Zone release does not swap and restores the source slot.", "No foreground app is hidden or activated by Spool, no unhide compensation occurs, and no stuck Drag Gate remains."),
         ("Restore Chrome windows.", "Run cleanup check."),
         300,
     ),
@@ -579,6 +593,7 @@ def run_probe_case(
     environment["SPOOL_SYSTEM_PROBE_EVIDENCE_DIR"] = str(evidence_dir)
     command = [str(PROBE), "--case", case.case_id, "--json"]
     timeout = timeout_seconds or case.timeout_seconds
+    started_at = time.time()
     process = subprocess.Popen(
         command,
         cwd=REPO_ROOT,
@@ -627,6 +642,11 @@ def run_probe_case(
     else:
         status = "FAIL"
         reason = f"probe exited {process.returncode} without a case_result event"
+    case_evidence = sorted(
+        str(path.relative_to(evidence_dir.parent))
+        for path in evidence_dir.rglob("*")
+        if path.is_file() and path.stat().st_mtime >= started_at - 1.0
+    )
     record = {
         "event": "case_result",
         "case": case.case_id,
@@ -636,6 +656,7 @@ def run_probe_case(
         "execution_class": case.execution_class,
         "exit_code": process.returncode,
         "duration_seconds": None,
+        "evidence": case_evidence,
     }
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(f"\n===== {case.case_id} command =====\n")
@@ -730,6 +751,7 @@ def new_manifest(
         "profile": profile,
         "status": "RUNNING",
         "preflight": None,
+        "cleanupWarnings": [],
         "started_at": now_iso(),
         "finished_at": None,
         "git": git_state(),
@@ -868,6 +890,7 @@ def command_run(args: argparse.Namespace) -> int:
     artifacts: Dict[str, Any] = {}
     records: List[Dict[str, Any]] = []
     cleanup_failure = False
+    cleanup_warnings: List[str] = []
     preflight_failure: Optional[str] = None
     try:
         initial_ok, initial_detail = cleanup_probes()
@@ -962,14 +985,20 @@ def command_run(args: argparse.Namespace) -> int:
                         f"\n===== cleanup check after {case.case_id} =====\n{cleanup_detail}\n"
                     )
                 if not cleanup_ok:
-                    cleanup_failure = True
-                    _, forced_detail = cleanup_probes()
+                    forced_ok, forced_detail = cleanup_probes()
                     with log_path.open("a", encoding="utf-8") as handle:
                         handle.write(
                             f"\n===== forced cleanup after {case.case_id} =====\n"
                             f"{forced_detail}\n"
                         )
-                    break
+                    if forced_ok:
+                        cleanup_warnings.append(
+                            f"{case.case_id}: forced cleanup repaired probe residue: "
+                            f"{cleanup_detail}"
+                        )
+                    else:
+                        cleanup_failure = True
+                        break
         if cleanup_failure:
             cleanup_case = case_by_id("RM-CLEANUP-001")
             failure = {
@@ -977,7 +1006,7 @@ def command_run(args: argparse.Namespace) -> int:
                 "case": cleanup_case.case_id,
                 "title": cleanup_case.title,
                 "status": "FAIL",
-                "reason": "probe cleanup check failed",
+                "reason": f"probe cleanup check failed: {cleanup_detail}",
                 "execution_class": cleanup_case.execution_class,
                 "duration_seconds": 0.0,
             }
@@ -1002,6 +1031,7 @@ def command_run(args: argparse.Namespace) -> int:
                 "warning": hotkey_conflict,
             }
         manifest["artifacts"].update(artifacts)
+        manifest["cleanupWarnings"] = cleanup_warnings
         manifest["status"] = overall_status(records)
         manifest["finished_at"] = now_iso()
         write_json(manifest_path, manifest)
@@ -1215,6 +1245,7 @@ def command_check(args: argparse.Namespace) -> int:
     if len(ids) != len(set(ids)):
         errors.append("case IDs are not unique")
     required_core_probe_ids = {
+        "RM-PERF-002",
         "RM-SPACE-001",
         "RM-SPACE-002",
         "RM-FOCUS-002",

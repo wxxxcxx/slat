@@ -18,17 +18,18 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
     Capture, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticsReporting,
-    DisplayAndSpaceReading, DragGesture, DragSource, EngineCommand, EngineCommandResult,
-    EngineState, FloatingGeometry, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
-    FocusOwner, GeometryOutcome, HotkeyAction, InteractionPresenting, KeyBinding, KeyChord,
-    LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, NodeId, PermissionReading,
-    Point, PointerCursor, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading,
-    ReconcileScheduler, Rect, RestoreService, SnapshotTarget, SpaceSwitchOutcome, SpaceSwitching,
-    SplitHandleDrag, SplitOrientation, StandIn, StandInContent, StandInPresentationSpec,
-    StandInPresenter, SystemEvent, SystemEventObserving, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowObserving, WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting,
-    apply_layout, container_under, evaluate_window_state, frame_is_visible, is_offscreen,
-    split_handle_placements, tiled_window_in_layer_order,
+    DisplayAndSpaceReading, DragGesture, DragSource, DragSwapPlacement, EngineCommand,
+    EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
+    FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction,
+    InteractionPresenting, KeyBinding, KeyChord, LayoutConfig, LayoutMemory, LayoutPadding,
+    ManualReconcileOutcome, NodeId, PermissionReading, Point, PointerCursor, PointerEvent,
+    PointerEventObserving, PointerOrigin, PointerReading, ReconcileScheduler, Rect, RestoreService,
+    Size, SnapshotTarget, SpaceSwitchOutcome, SpaceSwitching, SplitHandleDrag, SplitOrientation,
+    StandIn, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
+    SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
+    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, apply_layout, drag_target_at,
+    evaluate_window_state, frame_is_visible, is_offscreen, split_handle_placements,
+    tiled_window_in_layer_order,
 };
 use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
@@ -106,6 +107,7 @@ enum ProbeCase {
     Write,
     Capture,
     Input,
+    InputLatency,
     Focus,
     Reconcile,
     Restore,
@@ -117,7 +119,7 @@ enum ProbeCase {
 }
 
 impl ProbeCase {
-    const ALL: [Self; 15] = [
+    const ALL: [Self; 16] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -125,6 +127,7 @@ impl ProbeCase {
         Self::Write,
         Self::Capture,
         Self::Input,
+        Self::InputLatency,
         Self::Focus,
         Self::Reconcile,
         Self::Restore,
@@ -144,6 +147,7 @@ impl ProbeCase {
             Self::Write => "RM-WRITE-001",
             Self::Capture => "RM-CAPTURE-001",
             Self::Input => "RM-INPUT-001",
+            Self::InputLatency => "RM-PERF-002",
             Self::Focus => "RM-FOCUS-001",
             Self::Reconcile => "RM-RECON-001",
             Self::Restore => "RM-RESTORE-001",
@@ -222,8 +226,8 @@ use focus_floating_probes::{
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
-    center, fact_kind, post_mouse_pair_async, probe_drag_swap_and_overlays, probe_mouse_monitors,
-    pump_main_loop,
+    center, fact_kind, post_mouse_pair_async, probe_drag_swap_and_overlays,
+    probe_interactive_latency, probe_mouse_monitors, pump_main_loop,
 };
 use restore_probes::{
     ProbeDiagnostics, ProbeStandIns, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
@@ -344,7 +348,39 @@ impl Drop for ProbeCleanup {
         if let Some(pid) = pid {
             kill_helper_for_root(pid, &self.root);
         }
+        persist_daemon_artifacts(&self.root);
         let _ = fs::remove_dir_all(&self.root);
+    }
+}
+
+fn persist_daemon_artifacts(root: &Path) {
+    let Some(evidence_dir) = std::env::var_os(EVIDENCE_DIR_ENV).map(PathBuf::from) else {
+        return;
+    };
+    if fs::create_dir_all(&evidence_dir).is_err() {
+        return;
+    }
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(directory) = pending.pop() {
+        let Ok(entries) = fs::read_dir(directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+                continue;
+            };
+            if name != "daemon.log" && name != "daemon.out" {
+                continue;
+            }
+            let relative = path.strip_prefix(root).unwrap_or(&path);
+            let artifact_name = relative.to_string_lossy().replace('/', "-");
+            let _ = fs::copy(&path, evidence_dir.join(artifact_name));
+        }
     }
 }
 
@@ -803,6 +839,15 @@ fn run_selected_case(
                 fixture.window_ids[0],
                 fixture.helper_pid,
                 fixture.pointer_events,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::InputLatency => {
+            probe_interactive_latency(
+                fixture.desktop,
+                fixture.window_ids,
+                fixture.pointer_events,
+                fixture.root,
             )?;
             Ok(ProbeOutcome::Passed)
         }

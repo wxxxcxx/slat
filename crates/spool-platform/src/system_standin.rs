@@ -82,6 +82,28 @@ impl SystemStandInPresenter {
         })
     }
 
+    pub fn window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        let displays = self.desktop.displays().ok()?;
+        let flip_height = displays
+            .iter()
+            .find(|candidate| candidate.frame.origin.x == 0.0 && candidate.frame.origin.y == 0.0)
+            .map(|candidate| candidate.frame.origin.y + candidate.frame.size.height)
+            .or_else(|| {
+                displays
+                    .iter()
+                    .find(|display| display.is_active)
+                    .or_else(|| displays.first())
+                    .map(|display| display.frame.origin.y + display.frame.size.height)
+            })?;
+        let frame = self.windows.get(&stand_in)?.window.frame();
+        Some(Rect::new(
+            frame.origin.x,
+            flip_height - frame.origin.y - frame.size.height,
+            frame.size.width,
+            frame.size.height,
+        ))
+    }
+
     pub fn presented_count(&self) -> usize {
         self.windows.len()
     }

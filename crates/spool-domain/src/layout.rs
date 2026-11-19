@@ -312,6 +312,14 @@ impl LayoutMemory {
             .is_some_and(|effect| effect.parks_real_window())
     }
 
+    pub fn interaction_rect(&self, window_id: WindowId) -> Option<Rect> {
+        match self.last_applied.get(&window_id)? {
+            LayoutEffect::PlaceRealWindow(frame) => Some(*frame),
+            LayoutEffect::SnapshotProxy { proxy_rect, .. }
+            | LayoutEffect::IconProxy { proxy_rect, .. } => Some(*proxy_rect),
+        }
+    }
+
     fn record_applied(&mut self, window_id: WindowId, effect: LayoutEffect) {
         self.last_applied.insert(window_id, effect);
     }

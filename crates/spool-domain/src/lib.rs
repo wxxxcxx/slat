@@ -30,7 +30,7 @@ pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
 pub use drag::{
     DragGesture, DragSource, DragTarget, PointerEvent, PointerOrigin, SharedDragGate,
-    container_under, tiled_window_in_layer_order,
+    centered_drop_zone, drag_target_at, tiled_window_in_layer_order,
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
@@ -68,8 +68,8 @@ pub use observation::{
     WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
-    InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement,
-    split_handle_at, split_handle_placements,
+    DragSwapPlacement, InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag,
+    SplitHandlePlacement, split_handle_at, split_handle_placements,
 };
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,

@@ -90,9 +90,11 @@ swift run spool-windowserver-lab \
 
 ## 真机功能 A/B（多显示器 + stand-in）
 
+> **历史记录（superseded，2026-11-19）：** 本节保留当时 `⌘⌥` 拖动换位的观测事实。当前契约已改为普通无修饰原生拖动、真实窗口同源移动事实和固定中央 Swap Drop Zone，见 [ADR 0015](../adr/0015-native-window-drag-swap-uses-an-explicit-drop-zone.md)。
+
 2026-11-14 在 Built-in Retina + Mi Monitor 上，用 3+3 个 TextEdit 窗口验证：
 
-- auto 与 forced-public 都通过屏内 `⌘⌥` 拖动换位；
+- 当时 auto 与 forced-public 都通过屏内 `⌘⌥` 拖动换位；该触发方式现已废止；
 - 无修饰拖动后立即 Manual Reconcile，2ms 采样均只有被拖走位置与目标容器两个 frame；
 - 最小化、应用隐藏、非当前 Space、固定尺寸 Calculator 均按预期释放/恢复成员；
 - Chrome 最小宽 626pt，在 465×507 容器中生成 Spool stand-in；真实窗口仅保留 1×46px 屏外交叠，关闭 Chrome 后 stand-in 被清理。
