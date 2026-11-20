@@ -324,7 +324,7 @@ _避免_：当前 Space 窗口列表、屏上窗口（容易读成某一块屏�
 _避免_：窗口关闭事件（不存在这样的通用公开事件）、轮询对账器（那是 Layout Scheduler 的职责）
 
 **Window Writer（窗口写入器）**：
-`WindowWriting`。以任务为单位的写入 port：标准路径 `place`/`park` 包含稳定性与 readback；交互路径 `place_interactive`/`park_interactive` 只写几何、不等待 readback，用于 split-handle mouse-up。交互布局只能依据新树、上一轮 `LayoutMemory` effect 以及缓存的 `WindowLimits` / live frame 计算目标，不得读取 live window 或 size limits；但仍必须重新评估 Normal / Centered / SnapshotProxy / IconOnly，保证替身随约束边界出现和销毁。`raise`/`activate`/`minimize` 保持独立动作。
+`WindowWriting`。以任务为单位的写入 port：`place`/`park` 与 `place_interactive`/`park_interactive` 都只发出写入请求就返回，不读回、不重试、不睡眠（ADR-0014 §4）。所以被应用拒绝的写入不在同一趟内被判定，通常要等下一次布局趟次读到真实矩形、发现与记录的 effect 不符（见 Unconfirmed Retry）才被重写；若之后没有脏事实，窗口就可能停在错误位置。交互布局只能依据新树、上一轮 `LayoutMemory` effect 以及缓存的 `WindowLimits` / live frame 计算目标，不得读取 live window 或 size limits；但仍必须重新评估 Normal / Centered / SnapshotProxy / IconOnly，保证替身随约束边界出现和销毁。`raise`/`activate`/`minimize` 保持独立动作。
 停车位几何、离屏角选择、容器降级判定**不在**这里，属引擎策略。
 
 **Stand-In Presenter（替身呈现器）**：

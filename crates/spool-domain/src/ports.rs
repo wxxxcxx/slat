@@ -42,7 +42,6 @@ pub enum WindowWriteError {
     AccessibilityDenied,
     WindowNotFound(WindowId),
     Platform(String),
-    NotApplied(Rect),
 }
 
 impl std::fmt::Display for WindowWriteError {
@@ -55,11 +54,6 @@ impl std::fmt::Display for WindowWriteError {
                 write!(formatter, "window #{} no longer exists", window_id.0)
             }
             Self::Platform(message) => formatter.write_str(message),
-            Self::NotApplied(frame) => write!(
-                formatter,
-                "window did not read back as requested at {:.1},{:.1} {:.1}x{:.1}",
-                frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
-            ),
         }
     }
 }

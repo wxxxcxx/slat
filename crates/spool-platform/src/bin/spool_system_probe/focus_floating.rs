@@ -38,34 +38,118 @@ pub(super) fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -
         .unwrap_or_default()
 }
 
-pub(super) fn assert_readback(
+const WRITE_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
+const WRITE_SETTLE_INTERVAL: Duration = Duration::from_millis(50);
+
+pub(super) fn observed_frame(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    label: &str,
+) -> Result<Rect, ProbeFailure> {
+    desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} frame read: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| ProbeFailure::Failed(format!("{label} frame was unreadable")))
+}
+
+pub(super) fn frame_matches(actual: Rect, expected: Rect) -> bool {
+    (actual.origin.x - expected.origin.x).abs() <= spool_domain::ORIGIN_TOLERANCE
+        && (actual.origin.y - expected.origin.y).abs() <= spool_domain::ORIGIN_TOLERANCE
+        && (actual.size.width - expected.size.width).abs() <= spool_domain::SIZE_TOLERANCE
+        && (actual.size.height - expected.size.height).abs() <= spool_domain::SIZE_TOLERANCE
+}
+
+/// Observe the live frame until `accept` holds, or the settle timeout expires.
+///
+/// A geometry write is a request (ADR-0014 §4), so a probe cannot assert
+/// convergence in the pass that issued it. Polling here belongs to the probe
+/// only: it stands in for the next layout pass reading live frames, never for a
+/// confirmation wait inside the engine.
+fn wait_for_frame(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    label: &str,
+    mut accept: impl FnMut(Rect) -> bool,
+) -> Result<Option<Rect>, ProbeFailure> {
+    let deadline = Instant::now() + WRITE_SETTLE_TIMEOUT;
+    loop {
+        let observed = observed_frame(desktop, window_id, label)?;
+        if accept(observed) {
+            return Ok(Some(observed));
+        }
+        if Instant::now() >= deadline {
+            return Ok(None);
+        }
+        thread::sleep(WRITE_SETTLE_INTERVAL);
+    }
+}
+
+/// Wait for the frame the previous pass recorded; `false` means the application
+/// has not applied it yet and the caller still owes it a next pass.
+pub(super) fn settle_frame(
     desktop: &SystemDesktop,
     window_id: WindowId,
     expected: Rect,
     label: &str,
-) -> Result<(), ProbeFailure> {
-    let actual = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("{label} readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed(format!("{label} readback frame was unreadable")))?;
-    if (actual.origin.x - expected.origin.x).abs() > spool_domain::ORIGIN_TOLERANCE
-        || (actual.origin.y - expected.origin.y).abs() > spool_domain::ORIGIN_TOLERANCE
-        || (actual.size.width - expected.size.width).abs() > spool_domain::SIZE_TOLERANCE
-        || (actual.size.height - expected.size.height).abs() > spool_domain::SIZE_TOLERANCE
-    {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} AX readback mismatch: expected {expected:?}, got {actual:?}"
-        )));
+) -> Result<bool, ProbeFailure> {
+    let observed = wait_for_frame(desktop, window_id, label, |actual| {
+        frame_matches(actual, expected)
+    })?;
+    if let Some(observed) = observed {
+        log_observed_frame("write_applied", label, observed);
+        return Ok(true);
     }
+    Ok(false)
+}
+
+/// Issue one write request, then play the next layout pass: observe the live
+/// frame, and rewrite once when the application did not apply the first request.
+pub(super) fn request_write_until_applied(
+    desktop: &SystemDesktop,
+    writer: &SystemWindowWriter,
+    window_id: WindowId,
+    frame: Rect,
+    label: &str,
+) -> Result<(), ProbeFailure> {
+    writer
+        .place(window_id, frame, false)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} write request: {error}")))?;
+    if settle_frame(desktop, window_id, frame, label)? {
+        return Ok(());
+    }
+    let observed = observed_frame(desktop, window_id, label)?;
     probe_log!(
-        "write_readback={label} frame:{:.0}x{:.0} at {:.0},{:.0}",
-        actual.size.width,
-        actual.size.height,
-        actual.origin.x,
-        actual.origin.y
+        "write_conflict={label} requested:{:.0}x{:.0} at {:.0},{:.0} observed:{:.0}x{:.0} at {:.0},{:.0}",
+        frame.size.width,
+        frame.size.height,
+        frame.origin.x,
+        frame.origin.y,
+        observed.size.width,
+        observed.size.height,
+        observed.origin.x,
+        observed.origin.y
     );
-    Ok(())
+    writer
+        .place(window_id, frame, false)
+        .map_err(|error| ProbeFailure::Failed(format!("{label} rewrite request: {error}")))?;
+    if settle_frame(desktop, window_id, frame, label)? {
+        return Ok(());
+    }
+    let observed = observed_frame(desktop, window_id, label)?;
+    Err(ProbeFailure::Failed(format!(
+        "{label} frame did not reach {frame:?} after two requests, observed {observed:?}"
+    )))
+}
+
+fn log_observed_frame(event: &str, label: &str, frame: Rect) {
+    probe_log!(
+        "{event}={label} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        frame.size.width,
+        frame.size.height,
+        frame.origin.x,
+        frame.origin.y
+    );
 }
 
 pub(super) fn assert_eq_rect(

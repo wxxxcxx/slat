@@ -227,7 +227,8 @@ use display_migration::probe_container_display_move;
 use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
-    assert_eq_rect, assert_readback, container_geometry_for, probe_floating, probe_focus,
+    assert_eq_rect, container_geometry_for, observed_frame, probe_floating, probe_focus,
+    request_write_until_applied, settle_frame,
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
@@ -1636,10 +1637,7 @@ fn probe_window_writes(
             "Normal probe selected the wrong state: {normal_state:?}"
         )));
     }
-    writer
-        .place(window_id, normal_container, false)
-        .map_err(|error| ProbeFailure::Failed(format!("Normal place: {error}")))?;
-    assert_readback(desktop, window_id, normal_container, "Normal")?;
+    request_write_until_applied(desktop, &writer, window_id, normal_container, "Normal")?;
     probe_log!(
         "write_state=Normal frame:{:.0}x{:.0} at {:.0},{:.0}",
         normal_container.size.width,
@@ -1682,10 +1680,7 @@ fn probe_window_writes(
             "Centered state mutated its container geometry".into(),
         ));
     }
-    writer
-        .place(window_id, frame, false)
-        .map_err(|error| ProbeFailure::Failed(format!("Centered place: {error}")))?;
-    assert_readback(desktop, window_id, frame, "Centered")?;
+    request_write_until_applied(desktop, &writer, window_id, frame, "Centered")?;
     let after = container_geometry_for(window_id, centered_container);
     assert_eq_rect(after, before, "Centered container after write")?;
     probe_log!(
@@ -1709,14 +1704,8 @@ fn probe_window_writes(
             "minimum-clamp probe selected the wrong state: {minimum_state:?}"
         )));
     };
-    writer
-        .place(window_id, frame, false)
-        .map_err(|error| ProbeFailure::Failed(format!("minimum-clamp place: {error}")))?;
-    let clamped = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("minimum readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("minimum-clamp frame was unreadable".into()))?;
+    request_write_until_applied(desktop, &writer, window_id, frame, "minimum-clamp")?;
+    let clamped = observed_frame(desktop, window_id, "minimum-clamp")?;
     if clamped.size.width + spool_domain::SIZE_TOLERANCE < MIN_SIZE {
         return Err(ProbeFailure::Failed(format!(
             "system minimum clamp was not observed: {:?}",
@@ -1827,30 +1816,42 @@ fn probe_manual_reconcile(
     let mut memory = LayoutMemory::default();
     let diagnostics = ProbeDiagnostics::default();
     let mut standins = ProbeStandIns;
-    let report = apply_layout(
-        &tree,
-        manual_container,
-        desktop,
-        writer,
-        &diagnostics,
-        &mut standins,
-        &mut memory,
-    );
-    if report.errors != 0 {
+    let mut applied = false;
+    for pass in 1..=2 {
+        let report = apply_layout(
+            &tree,
+            manual_container,
+            desktop,
+            writer,
+            &diagnostics,
+            &mut standins,
+            &mut memory,
+        );
+        if report.errors != 0 && pass == 1 {
+            return Err(ProbeFailure::Failed(format!(
+                "manual reconcile layout reported {} errors",
+                report.errors
+            )));
+        }
+        if settle_frame(desktop, window_id, expected, "ManualReconcile")? {
+            probe_log!(
+                "manual_reconcile=ran passes:{pass} window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
+                window_id.0,
+                expected.size.width,
+                expected.size.height,
+                expected.origin.x,
+                expected.origin.y
+            );
+            applied = true;
+            break;
+        }
+    }
+    if !applied {
+        let observed = observed_frame(desktop, window_id, "ManualReconcile")?;
         return Err(ProbeFailure::Failed(format!(
-            "manual reconcile layout reported {} errors",
-            report.errors
+            "manual reconcile left the window at {observed:?} instead of {expected:?} after two passes"
         )));
     }
-    assert_readback(desktop, window_id, expected, "ManualReconcile")?;
-    probe_log!(
-        "manual_reconcile=ran window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
-        window_id.0,
-        expected.size.width,
-        expected.size.height,
-        expected.origin.x,
-        expected.origin.y
-    );
     Ok(())
 }
 

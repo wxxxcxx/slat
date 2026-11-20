@@ -673,6 +673,7 @@ mod tests {
         writes: Vec<(WindowId, Rect)>,
         events: Vec<String>,
         reject_writes: bool,
+        rejected_window: Option<WindowId>,
         clamped_width: Option<f64>,
         unreadable_frame: bool,
     }
@@ -695,6 +696,10 @@ mod tests {
         }
 
         fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+            self.0
+                .borrow_mut()
+                .events
+                .push(format!("read:frame:{}", window_id.0));
             let world = self.0.borrow();
             Ok(world.windows.get(&window_id).cloned().map(|mut live| {
                 if world.unreadable_frame {
@@ -705,9 +710,12 @@ mod tests {
         }
 
         fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
-            Ok(self
-                .0
-                .borrow()
+            self.0
+                .borrow_mut()
+                .events
+                .push(format!("read:limits:{}", window_id.0));
+            let world = self.0.borrow();
+            Ok(world
                 .limits
                 .get(&window_id)
                 .copied()
@@ -735,7 +743,7 @@ mod tests {
             let mut state = self.0.borrow_mut();
             state.writes.push((window_id, frame));
             state.events.push(format!("write:{}", window_id.0));
-            if state.reject_writes {
+            if state.reject_writes || state.rejected_window == Some(window_id) {
                 return Err(WindowWriteError::Platform("synthetic refusal".into()));
             }
             let mut applied = frame;
@@ -827,6 +835,10 @@ mod tests {
     }
 
     fn fixture(window_id: WindowId, limits: WindowLimits) -> Fixture {
+        fixture_for(&[window_id], limits)
+    }
+
+    fn fixture_for(window_ids: &[WindowId], limits: WindowLimits) -> Fixture {
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
         let config = LayoutConfig {
             padding: LayoutPadding {
@@ -839,30 +851,15 @@ mod tests {
             ..LayoutConfig::default()
         };
         let mut tree = ContainerTree::new(config);
-        tree.insert_dwindle(&[window_id], screen);
-        let window = Window {
-            id: window_id,
-            pid: ProcessId(999),
-            app_name: Some("Synthetic".into()),
-            layer: WindowLayer::Normal,
-            is_on_screen: true,
-            snapshot: None,
-            cg_bounds: Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
-        };
-        let live = LiveWindow {
-            window,
-            frame: Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
-            title: Some("Synthetic".into()),
-            subrole: Some(["AX", "StandardWindow"].concat()),
-            is_movable: true,
-            is_resizable: true,
-            is_minimized: false,
-            is_full_screen: false,
-            is_hidden: false,
-        };
+        tree.insert_dwindle(window_ids, screen);
         let state = Rc::new(RefCell::new(DesktopState::default()));
-        state.borrow_mut().windows.insert(window_id, live);
-        state.borrow_mut().limits.insert(window_id, limits);
+        for window_id in window_ids {
+            state
+                .borrow_mut()
+                .windows
+                .insert(*window_id, live_window(*window_id));
+            state.borrow_mut().limits.insert(*window_id, limits);
+        }
         Fixture {
             tree,
             desktop: FakeDesktop(state.clone()),
@@ -871,6 +868,28 @@ mod tests {
             standins: RecordingStandIns::attached(state.clone()),
             state,
             screen,
+        }
+    }
+
+    fn live_window(window_id: WindowId) -> LiveWindow {
+        LiveWindow {
+            window: Window {
+                id: window_id,
+                pid: ProcessId(999),
+                app_name: Some("Synthetic".into()),
+                layer: WindowLayer::Normal,
+                is_on_screen: true,
+                snapshot: None,
+                cg_bounds: Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
+            },
+            frame: Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
+            title: Some("Synthetic".into()),
+            subrole: Some(["AX", "StandardWindow"].concat()),
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
         }
     }
 
@@ -1067,6 +1086,78 @@ mod tests {
             Some(title)
         );
         assert!(!error.fields.contains_key("title"));
+    }
+
+    #[test]
+    fn a_write_is_one_request_without_a_readback() {
+        let id = WindowId(5_300_201);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.writes, 1);
+        let events = fixture.state.borrow().events.clone();
+        let geometry = events
+            .iter()
+            .filter(|event| event.starts_with("read:") || event.starts_with("write:"))
+            .cloned()
+            .collect::<Vec<_>>();
+        assert_eq!(
+            geometry,
+            vec![
+                format!("read:frame:{}", id.0),
+                format!("read:limits:{}", id.0),
+                format!("write:{}", id.0),
+            ],
+            "a pass reads the live frame once per leaf before the write and never reads it back"
+        );
+    }
+
+    #[test]
+    fn a_refused_write_is_reported_and_the_pass_keeps_writing_the_rest() {
+        let (refused, accepted) = (WindowId(5_300_202), WindowId(5_300_203));
+        let mut fixture = fixture_for(&[refused, accepted], WindowLimits::unconstrained());
+        fixture.state.borrow_mut().rejected_window = Some(refused);
+        let mut memory = LayoutMemory::default();
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.written_windows, vec![refused, accepted]);
+        assert_eq!(report.errors, 1);
+        let events = fixture.diagnostics.events.borrow();
+        let refusal = events
+            .iter()
+            .find(|event| event.message == "window write refused")
+            .expect("a refused write stays visible");
+        assert_eq!(
+            refusal.fields.get("window").map(String::as_str),
+            Some("5300202")
+        );
+        drop(events);
+        assert_eq!(
+            fixture.state.borrow().windows[&refused].frame,
+            Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
+            "the refusing application keeps its own frame"
+        );
+
+        fixture.state.borrow_mut().rejected_window = None;
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.written_windows, vec![refused]);
+        assert!(
+            fixture
+                .diagnostics
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event.message == "window frame not as requested on consecutive passes"),
+            "the next pass observes the refused frame instead of a same-pass confirmation"
+        );
+        assert_eq!(
+            fixture.state.borrow().windows[&refused].frame,
+            Some(Rect::new(12.0, 12.0, 482.0, 776.0))
+        );
     }
 
     #[test]

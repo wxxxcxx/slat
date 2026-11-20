@@ -114,8 +114,8 @@ CASES: Tuple[RegressionCase, ...] = (
         "probe",
         ("macos-27", "accessibility", "skylight"),
         "Write real AX geometry and verify Normal, Centered, minimum clamp, Snapshot Proxy, and Icon-Only selection.",
-        ("Write Normal and Centered frames to the helper.", "Request a frame below the application minimum.", "Evaluate proxy and icon-only states from the real constraints."),
-        ("Readback stays within domain tolerances.", "The system clamp is observed without mutating container geometry.", "Both proxy states are selected for their intended containers."),
+        ("Issue Normal and Centered write requests and rewrite once when the live frame disagrees.", "Request a frame below the application minimum.", "Evaluate proxy and icon-only states from the real constraints."),
+        ("Both write requests are issued and the live frame reaches the requested geometry after at most one rewrite.", "The system clamp is observed without mutating container geometry.", "Both proxy states are selected for their intended containers."),
         ("Move/dismiss helper-owned windows through normal probe cleanup.",),
     ),
     RegressionCase(

@@ -205,8 +205,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、skylight
 - Capability：Geometry writes, readback, clamps, and four-state selection
 
-- Method：向 helper 写入 Normal 和 Centered frame，请求低于最小尺寸的 frame，再用真实 constraints 评估 Snapshot Proxy 与 Icon-Only。
-- Pass：所有 readback 在 domain tolerance 内；系统最小值夹取被观察到；写入不改变 container geometry；两个 proxy 状态被正确选中。
+- Method：向 helper 发出 Normal 和 Centered frame 的写入请求；每次请求后读取真实 frame，若与请求不符则再发一次（充当下一趟布局的重写），并在 2 秒内等待 frame 收敛；随后请求低于最小尺寸的 frame 并等待真实 frame 离开上一状态；再用真实 constraints 评估 Snapshot Proxy 与 Icon-Only。
+- Pass：两条写入请求都已发出，且在请求或其后一次重写后落入 domain tolerance；低于最小尺寸的请求被系统夹到不小于最小值；写入不改变 container geometry；两个 proxy 状态被正确选中。写入本身不等待确认，因此这里判定的是「请求已发出」加「下一趟能观察到不符并重写」，不是同趟内收敛。
 
 ### RM-CAPTURE-001 — ScreenCaptureKit and stand-in lifecycle
 
@@ -413,49 +413,9 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Current HEAD Evidence
 
-- Runtime code commit：`cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29`，clean worktree。
-- `RM-SPACE-002`：run `20261120T051532-2503`，PASS，duration `11.587s`，window IDs `169829,169830`。
-- `RM-DISPLAY-003`：run `20261120T051551-2705`，PASS，duration `14.826s`，window IDs `169851`。
-- Full core suite：run `20261120T050959-873`，18/18 PASS。
-- Core `RM-SPACE-002`：duration `11.009s`，window IDs `169767,169768`。
-- Core `RM-DISPLAY-003`：duration `14.542s`，window IDs `169806`。
+PENDING_FINAL_ORCHESTRATION_RUN_ID
 
-Fact sources: `.build/real-machine-regression/20261120T050959-873/`, `.build/real-machine-regression/20261120T051532-2503/`, `.build/real-machine-regression/20261120T051551-2705/`. All three manifests record `git.commit = cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29` and `dirty = false`.
-
-Environment: macOS `27.0.1` (`26A434`), `arm64`, host `orca`; 2 displays, active display `E92F715F-CCDC-44E8-9CFF-F80F7B16005A` with 3 ordinary Spaces (active Space 1), second display `37D8832A-2D66-02CA-B9F7-8F30A301B230` with 2; Accessibility and Screen Recording granted to the probe process; consuming `CGEventTap` established and exact hotkeys consumed (`RM-EVT-001`, `RM-INPUT-001`, `RM-PERF-002`).
-
-Core suite case results (`./scripts/real-machine-regression run --suite core --json`, run `20261120T050959-873`, 259s wall clock):
-
-| Case | Result | Duration | Window IDs |
-| --- | --- | --- | --- |
-| `RM-ENV-001` | PASS | 0.493s | — |
-| `RM-EVT-001` | PASS | 7.559s | — |
-| `RM-AX-001` | PASS | 6.513s | — |
-| `RM-DESKTOP-001` | PASS | 6.535s | — |
-| `RM-WRITE-001` | PASS | 6.558s | — |
-| `RM-CAPTURE-001` | PASS | 6.874s | capture of helper window `169549` in run `evidence/` |
-| `RM-PERF-002` | PASS | 19.516s | — |
-| `RM-PERF-003` | PASS | 28.087s | `169596,169597,169598,169599` |
-| `RM-INPUT-001` | PASS | 35.545s | — |
-| `RM-FOCUS-001` | PASS | 10.983s | — |
-| `RM-FOCUS-002` | PASS | 7.581s | — |
-| `RM-RECON-001` | PASS | 6.707s | — |
-| `RM-RESTORE-001` | PASS | 71.266s | — |
-| `RM-CLEANUP-001` | PASS | 0.193s | — |
-| `RM-SPACE-001` | PASS | 8.770s | — |
-| `RM-SPACE-002` | PASS | 11.009s | `169767,169768` |
-| `RM-DISPLAY-001` | PASS | 7.026s | — |
-| `RM-DISPLAY-003` | PASS | 14.542s | `169806` |
-
-Engine Loop metrics for that run (`evidence/engine-loop-diagnostics.json`): `targetHz = 60` through the omitted-`loopHz` default path; idle interval `57.19Hz` with 0 completed reconciles and no window appear/vanish churn; real title-bar drag interval `30.26Hz` with 1 reconcile; synthetic IME-shaped auxiliary window interval `59.25Hz` with 0 reconciles; injected 40ms per-loop stall `15.06Hz` with 53 overruns and a `40.46ms` injected last frame. Release-build stall injection remains `NOT OBSERVED`.
-
-Evidence boundary:
-
-- Agent-verified: every automatic `core` case above, the deterministic suites (`cargo test --workspace`, `swift test --package-path .`, `./scripts/check`, `./scripts/test-fast`, `./scripts/test-contract`, `./scripts/test-e2e`), the real system probe (`./scripts/test-system`), and `./scripts/build`. Focus, floating, Space switch, cross-Space move, Manual Reconcile, Restore, Drag to Swap and split handles have no user-visible regression against this runtime commit.
-- Human-verified: nothing was certified in this closeout. `human-required` cases (`RM-VISUAL-001`, `RM-VISUAL-002`, `RM-DRAG-001`, `RM-DISPLAY-002`, `RM-FAIL-001`) were not prepared or verified because this ticket requires no physical-input, visual-observation or system-settings profile; an agent may not certify them.
-- `RM-FOCUS-001` proves real `AXRaise` acceptance, bubble placement and daemon projection agreement; visible WindowServer stacking and bubble material stay with `RM-VISUAL-002`.
-- `RM-PERF-003` real-drag cadence is marginal on this machine: `29.74Hz` in the failing run `20261120T040540-52416` at `80f314e2c002481011e2819d2c5f182c757d25e5` (below the `30..=75Hz` band), `30.26Hz` standalone in `20261120T041417-56157`, `30.31Hz` in the previous core run `20261120T043323-69784` at `90c9653e6ff22a42ddcb9a67132368e5e57820bf`, and `30.26Hz` in the recorded core run. The band and the probe were left unchanged; treat the margin, not a green exit code, as the finding. Idle cadence also differs run to run (`59.04Hz` previously, `57.19Hz` here) without a completed reconcile or window appear/vanish fact, which points at host load rather than engine work.
-- Runtime commit `cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29` follows `90c9653e6ff22a42ddcb9a67132368e5e57820bf` and fixes five review findings on the domain seam: reconcile's cross-Space eviction now goes through `KnownSpaces::forget_window_in_other_spaces`, so a window that floats in a background Space is dropped from that Floating Layer as well as its Tree; `KnownSpaces::set_config` makes every already-created Known Space adopt the engine-level `LayoutConfig` instead of only the current one; `set_tree_root` and `EngineState::clear_layout_memory` are declared world-import seams that `scripts/check-workspace` rejects outside `#[cfg(test)]` and the `spool_system_probe` binaries; the five-fact window removal is owned once by `KnownSpaceState::forget_window`, which also legalizes a non-floating stale Focus Owner; and `GLOSSARY` `SpaceTrees` describes ADR-0016's single canonical map. No `spool-system-probe` fixture changed, so the fixtures repaired by `90c9653e` are unchanged here.
+The write-protocol-without-readback checkpoint intentionally precedes the clean real-machine run for this runtime commit. This marker is not a PASS: the section records no run ID, manifest, or case result, so `scripts/check-doc-contracts` skips the core suite, `RM-SPACE-002` and `RM-DISPLAY-003` run cross-checks. The evidence refresh agent must replace this section with clean-runtime manifests for this commit's SHA before closeout.
 
 ### Runtime code commit 与 evidence-only descendant
 
