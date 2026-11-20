@@ -9,10 +9,6 @@
   },
   "commands": [
     {
-      "command": "./scripts/real-machine-regression run --case RM-PERF-003 --json",
-      "status": "PASS"
-    },
-    {
       "command": "./scripts/check",
       "status": "PASS"
     }
@@ -53,7 +49,10 @@
       "pass_margin_hz": 0.26,
       "pass_margin_in_blocking_frame_milliseconds": "~15",
       "steady_rate_outside_the_blocking_frame_hz": "57-60",
-      "blocking_frame_milliseconds_measured": [1506.5, 1570.61],
+      "blocking_frame_milliseconds_measured": [
+        1506.5,
+        1570.61
+      ],
       "blocking_frame_share_of_phase_window": "0.47",
       "stopped_daemon_window_server_baseline_spread_percent": "4.96-32.80",
       "real_drag_cadence_spread_hz": "30.26-30.98"
@@ -184,7 +183,8 @@
       "docs/agents/real-machine-regression.md, .scratch/known-spaces-deepening/evidence.json and .scratch/container-commands-hardening/evidence.json were not touched.",
       "Release-build behaviour of the debug-only stall seam remains NOT OBSERVED.",
       "A real third-party Chinese IME candidate remains outside automatic observation."
-    ]
+    ],
+    "command_note": "The diagnostic command `./scripts/real-machine-regression run --case RM-PERF-003 --json` was run three times for this ticket and is deliberately NOT listed as a PASS command: runs 20261120T155823-99714 and 20261120T160313-2185 passed at 30.98 Hz and 30.50 Hz, while run 20261120T160520-3185 failed at 16.18 Hz. Recording the command as PASS would have hidden the failure that produced the verdict. All three samples are in `samples_standalone`."
   },
   "scope_note": "This ticket produces a diagnosis, not product behaviour, so it runs no new evidence run: it re-mines the recorded core run's engine-loop-diagnostics.json plus the in-suite manifests, and adds standalone RM-PERF-003 observations labelled as diagnosis samples rather than evidence. The three listed runs are the repository's current evidence baseline; no runtime path changed at cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29.",
   "remaining_boundaries": [
