@@ -2,7 +2,7 @@
 
 Status: claimed
 
-Blocked by: none
+Blocked by: 02 - 接回第二块屏后完成 68312ab3 的真机收尾
 
 Requires: macos-27, accessibility, screen-recording
 
