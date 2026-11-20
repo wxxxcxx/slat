@@ -1,0 +1,195 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "performance-tools": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-003 --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261120T050959-873",
+      "case": "core",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261120T050959-873/manifest.json"
+    },
+    {
+      "run_id": "20261120T051532-2503",
+      "case": "RM-SPACE-002",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261120T051532-2503/manifest.json"
+    },
+    {
+      "run_id": "20261120T051551-2705",
+      "case": "RM-DISPLAY-003",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261120T051551-2705/manifest.json"
+    }
+  ],
+  "diagnosis": {
+    "ticket": ".scratch/residual-runtime-risks/issues/03-rm-perf-003-cadence-diagnosis.md",
+    "question": "Is the RM-PERF-003 real-drag cadence at the 30Hz floor a measurement-window problem or an engine regression?",
+    "verdict": "engine-regression",
+    "verdict_detail": "A single blocking Engine Loop frame on the post-release layout-write path lasts 1.5-1.6s and occupies roughly half of the ~3.2s real-drag phase window. completedLoops/duration therefore reports ~30Hz while the loop actually sustains 57-60Hz before, during and after the drag hold. No warm-up prefix exists; the reported figure equals delta/duration to 1e-9, so it is not a measurement artefact.",
+    "deciding_numbers": {
+      "reported_equals_delta_over_duration": true,
+      "denominator_bias_from_pre_status_before_setup_ms": "10-24",
+      "denominator_bias_percent": 0.3,
+      "loop_quantisation_at_floor_hz": "1/3.2387 = 0.31",
+      "pass_margin_hz": 0.26,
+      "pass_margin_in_blocking_frame_milliseconds": "~15",
+      "steady_rate_outside_the_blocking_frame_hz": "57-60",
+      "blocking_frame_milliseconds_measured": [1506.5, 1570.61],
+      "blocking_frame_share_of_phase_window": "0.47",
+      "stopped_daemon_window_server_baseline_spread_percent": "4.96-32.80",
+      "real_drag_cadence_spread_hz": "30.26-30.98"
+    },
+    "blocking_frame_hotspots": {
+      "sample": "external /usr/bin/sample <daemon> 2 1 taken across the drag release of standalone run 20261120T160313-2185",
+      "main_thread_samples": 1527,
+      "in_run_engine_loop": 1126,
+      "in_on_tick_sync_windows_sync_visible_spaces_apply_layout_chain": 1073,
+      "sleeping_in_run_settled_protocol": 660,
+      "sleeping_in_wait_for_readback": 336,
+      "in_cg_window_by_id_windowserver_enumeration_during_readback": 89,
+      "code": "crates/spool-platform/src/system_window_writer.rs"
+    },
+    "samples_in_suite": [
+      {
+        "run_id": "20261120T005355-61128",
+        "runtime_commit": "aacf6e681b74ef2c280ed5f0b245ad346689e087",
+        "displays": 2,
+        "interval_actual_hz": 30.4131,
+        "completed_loops_delta": 99,
+        "duration_seconds": 3.2552,
+        "delta_over_duration": 30.4131,
+        "overrun_loops_delta": 3,
+        "completed_reconciles_delta": 1,
+        "daemon_cpu_percent": 5.75,
+        "daemon_cpu_seconds": 0.08,
+        "daemon_cpu_wall_seconds": 1.392,
+        "window_server_cpu_percent": 36.65,
+        "window_server_stopped_daemon_baseline_percent": 32.804,
+        "idle_interval_actual_hz": 57.8133
+      },
+      {
+        "run_id": "20261120T043323-69784",
+        "runtime_commit": "90c9653e6ff22a42ddcb9a67132368e5e57820bf",
+        "displays": 2,
+        "interval_actual_hz": 30.3087,
+        "completed_loops_delta": 98,
+        "duration_seconds": 3.2334,
+        "delta_over_duration": 30.3087,
+        "overrun_loops_delta": 1,
+        "completed_reconciles_delta": 1,
+        "daemon_cpu_percent": 5.81,
+        "daemon_cpu_seconds": 0.08,
+        "daemon_cpu_wall_seconds": 1.378,
+        "window_server_cpu_percent": 41.36,
+        "window_server_stopped_daemon_baseline_percent": 5.957,
+        "idle_interval_actual_hz": 59.038
+      },
+      {
+        "run_id": "20261120T050959-873",
+        "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
+        "displays": 2,
+        "interval_actual_hz": 30.2594,
+        "completed_loops_delta": 98,
+        "duration_seconds": 3.2387,
+        "delta_over_duration": 30.2594,
+        "overrun_loops_delta": 3,
+        "completed_reconciles_delta": 1,
+        "daemon_cpu_percent": 5.78,
+        "daemon_cpu_seconds": 0.08,
+        "daemon_cpu_wall_seconds": 1.385,
+        "window_server_cpu_percent": 43.33,
+        "window_server_stopped_daemon_baseline_percent": 4.961,
+        "idle_interval_actual_hz": 57.195
+      },
+      {
+        "run_id": "20261120T040540-52416",
+        "runtime_commit": "80f314e2c002481011e2819d2c5f182c757d25e5",
+        "displays": 2,
+        "interval_actual_hz": 29.74,
+        "status": "FAIL",
+        "note": "Only the Hz value survives in docs/agents/real-machine-regression.md; .build/real-machine-regression/20261120T040540-52416/ is gone, so its delta, duration, CPU and baseline cannot be re-read."
+      }
+    ],
+    "samples_standalone": [
+      {
+        "run_id": "20261120T155823-99714",
+        "displays": 1,
+        "instrumentation": "external status poller every ~50ms",
+        "interval_actual_hz": 30.9782,
+        "completed_loops_delta": 99,
+        "duration_seconds": 3.1958,
+        "delta_over_duration": 30.9782,
+        "overrun_loops_delta": 3,
+        "completed_reconciles_delta": 1,
+        "blocking_frame_milliseconds": 1506.5,
+        "daemon_cpu_percent": 12.34,
+        "daemon_cpu_seconds": 0.17,
+        "daemon_cpu_wall_seconds": 1.378,
+        "window_server_cpu_percent": 56.62,
+        "window_server_stopped_daemon_baseline_percent": 28.376,
+        "idle_interval_actual_hz": 57.2987
+      },
+      {
+        "run_id": "20261120T160313-2185",
+        "displays": 1,
+        "instrumentation": "external status poller every ~50ms plus external 2s stack sample across the release",
+        "interval_actual_hz": 30.4954,
+        "completed_loops_delta": 100,
+        "duration_seconds": 3.2792,
+        "delta_over_duration": 30.4954,
+        "overrun_loops_delta": 3,
+        "completed_reconciles_delta": 1,
+        "blocking_frame_milliseconds": 1570.61,
+        "daemon_cpu_percent": 13.24,
+        "daemon_cpu_seconds": 0.18,
+        "daemon_cpu_wall_seconds": 1.359,
+        "window_server_cpu_percent": 58.13,
+        "window_server_stopped_daemon_baseline_percent": 28.992,
+        "idle_interval_actual_hz": 59.4787
+      },
+      {
+        "run_id": "20261120T160520-3185",
+        "displays": 1,
+        "instrumentation": "none",
+        "interval_actual_hz": 16.18,
+        "status": "FAIL",
+        "reason": "real_drag interval cadence 16.18Hz fell outside 30..=75Hz",
+        "note": "The probe reports only the derived Hz when the drag phase fails, so delta/duration are not recoverable. With the ~58Hz steady rate this failure implies roughly 2.4s of blocking inside a ~3.3s window.",
+        "idle_interval_actual_hz": 59.5
+      }
+    ],
+    "environment_note": "The three in-suite samples were recorded on the 2-display topology published in Current HEAD Evidence. This ticket's own runs saw a 1-display topology (built-in display 37D8832A-2D66-02CA-B9F7-8F30A301B230, 4 ordinary Spaces); the external display was already absent before the first diagnostic run. The same blocking frame appears in both topologies, so the frame - not the topology - sets the reported cadence.",
+    "proposal": "Optimisation ticket, not this one: the settled write ladder in crates/spool-platform/src/system_window_writer.rs sleeps 2 x 200ms per retry round (two rounds) plus a 200ms readback poll and a full CGWindowListCopyWindowInfo enumeration per readback attempt, all on the Engine Loop thread; give the ladder one total budget and take the readback enumeration off the loop thread.",
+    "boundaries": [
+      "The 30..=75 band, the probe, and all product code were left unchanged; no retries were added.",
+      "docs/agents/real-machine-regression.md, .scratch/known-spaces-deepening/evidence.json and .scratch/container-commands-hardening/evidence.json were not touched.",
+      "Release-build behaviour of the debug-only stall seam remains NOT OBSERVED.",
+      "A real third-party Chinese IME candidate remains outside automatic observation."
+    ]
+  },
+  "scope_note": "This ticket produces a diagnosis, not product behaviour, so it runs no new evidence run: it re-mines the recorded core run's engine-loop-diagnostics.json plus the in-suite manifests, and adds standalone RM-PERF-003 observations labelled as diagnosis samples rather than evidence. The three listed runs are the repository's current evidence baseline; no runtime path changed at cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29.",
+  "remaining_boundaries": [
+    "The 1.5s blocking frame is not fixed here: it needs its own optimisation ticket against crates/spool-platform/src/system_window_writer.rs.",
+    "A failing real_drag phase prints only the derived Hz, so a failed run cannot be decomposed after the fact; the recorded 29.74Hz failure lost its delta, duration and CPU with its .build directory.",
+    "The probe's own sample profile starts at the drag scenario's beginning and lasts 1s, so it never covers the release frame that decides the number."
+  ]
+}
