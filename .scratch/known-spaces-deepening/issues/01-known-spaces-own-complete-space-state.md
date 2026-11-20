@@ -1,10 +1,12 @@
 # 01: KnownSpaces 保存完整 per-Space 状态
 
-Status: claimed
+Status: resolved
 
 Blocked by: none
 
 Requires: none
+
+Evidence: .scratch/known-spaces-deepening/evidence.json
 
 **需要构建：** 引入 `KnownSpaces` 与 `KnownSpaceState`，让每个 Known Space 完整拥有自己的 Container Tree、Floating Layer、Focus Owner、`user_floating` 与 Layout Memory。显式创建和切换 Known Space 后，这五类状态必须完整保存与恢复；旧 facade 可以暂时作为兼容 adapter，但不得继续拥有第二份状态真相。
 

@@ -1,10 +1,12 @@
 # 02: Engine 命令路径写入 KnownSpaces
 
-Status: claimed
+Status: resolved
 
 Blocked by: 01 - KnownSpaces 保存完整 per-Space 状态
 
 Requires: none
+
+Evidence: .scratch/known-spaces-deepening/evidence.json
 
 **需要构建：** `EngineState` 继续作为用户命令入口，但 Focus、Floating、Layout、Swap、Toggle 等命令全部通过 KnownSpaces 的行为操作执行。单 Space 内的命令不再经过 `model_mut()` 或可变 Tree/Focus 旁路，现有命令 outcome 与用户可见行为保持不变。
 

@@ -1,10 +1,12 @@
 # 04: Reconcile、Startup 与 Restore 使用只读 projection
 
-Status: claimed
+Status: resolved
 
 Blocked by: 03 - 跨 Space Container 操作与身份定位
 
 Requires: none
+
+Evidence: .scratch/known-spaces-deepening/evidence.json
 
 **需要构建：** member reconcile、布局准备、startup、shutdown 与 restore 通过 KnownSpaces 的只读 projection 和 typed 行为操作访问 Known Space。窗口移除、插入、Space 创建和 Layout Memory 清理不再越过 seam 直接修改内部状态。
 

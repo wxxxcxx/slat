@@ -1,10 +1,12 @@
 # 05: Pointer Interaction 与 system probe 收口
 
-Status: claimed
+Status: resolved
 
 Blocked by: 04 - Reconcile、Startup 与 Restore 使用只读 projection
 
 Requires: none
+
+Evidence: .scratch/known-spaces-deepening/evidence.json
 
 **需要构建：** Drag to Swap、split handle、Drop Zone、Overlay 与 system probe 使用 KnownSpaces 的只读 Tree 与 Layout Memory projection；ratio 调整和 leaf swap 通过 KnownSpaces 行为操作完成，不再直接读写 `WindowModel` 的内部状态。
 
