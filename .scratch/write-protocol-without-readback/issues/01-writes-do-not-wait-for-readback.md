@@ -92,3 +92,92 @@ Evidence: .scratch/write-protocol-without-readback/evidence.json
 ### 变更文件
 
 `crates/spool-platform/src/system_window_writer.rs`（只发请求）、`crates/spool-domain/src/ports.rs`（删除 `NotApplied`）、`crates/spool-domain/src/layout.rs`（两个确定性测试 + 可计数 fake）、`crates/spool-platform/src/bin/spool-system-probe.rs` 与 `spool_system_probe/focus_floating.rs`（`assert_readback` 换成 `observed_frame` / `frame_matches` / `settle_frame` / `request_write_until_applied`）、`GLOSSARY.md`、`docs/adr/0008-…md`、`docs/agents/real-machine-regression.md`、`scripts/real-machine-regression`（`RM-WRITE-001` 的 method/pass 文案）。
+
+### Closeout 状态：BLOCKED（真机等待第二块显示器；本票不转 resolved）
+
+本票的代码、文档与确定性验收已满足，但 `docs/agents/real-machine-regression.md` 的 `## Current HEAD Evidence` 仍保留 `PENDING_FINAL_ORCHESTRATION_RUN_ID`。原因不是 runtime 变化有缺陷，而是本机当前只有一块显示器：`multi-display` 与 `display_move_targets` 这两个环境 profile 缺失，core suite 无法在 `68312ab3` 上取得全 PASS 的 closeout 证据。**因此本票保持 `Status: claimed`**，没有 evidence-only PASS 提交，也没有任何 `.scratch/*/evidence.json` 被改指向本 commit。
+
+#### 本次在 `68312ab3d2ac4a05037e89a1430c1e88ea1f9bf8` 上的重跑（clean worktree，所有 manifest `git.commit = 68312ab3…`、`dirty = false`）
+
+| 命令 | exit | 真实结果 |
+| --- | --- | --- |
+| `./scripts/real-machine-regression preflight --json` | 0 | `display_count = 1`（内建 `37D8832A-2D66-02CA-B9F7-8F30A301B230`），4 个普通 Space，active Space 1，Accessibility 与 Screen Recording 均 granted |
+| `./scripts/feature-preflight --deep --json` | 0 | `accessibility` / `screen_capture` / `active_multi_space` / `window_space_write` 为 PASS；`multi_display`、`display_move_targets` 为 **BLOCKED** |
+| `./scripts/real-machine-regression run --suite core --json` | 3 | run `20261120T172502-48706`，**15 PASS + 3 BLOCKED**，suite 状态 `BLOCKED` |
+| `./scripts/real-machine-regression run --case RM-SPACE-002 --json` | 0 | run `20261120T173526-52288`，PASS，`12.525s`，window IDs `170720,170721` |
+| `./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` | 3 | run `20261120T173550-52590`，**BLOCKED**，`7.037s`，无 window ID（`container display move requires a directionally adjacent second display with a user Space`） |
+| `cargo test --workspace` | 0 | 23 个 `test result: ok` |
+| `swift test --package-path .` | 0 | 12 个 Swift test 通过 |
+| `./scripts/check` | 0 | `document contracts passed`（marker 存在，evidence 契约被短路，**不算真机证据**） |
+| `./scripts/test-fast` | 0 | 通过 |
+| `./scripts/test-contract` | 0 | `IPC contract checks passed` |
+| `./scripts/test-e2e` | 0 | `Rust-only lifecycle E2E checks passed` |
+| `./scripts/test-system` | 0 | `system_probe=passed`；cleanup 无残留 |
+| `./scripts/build` | 0 | staged Swift App 与 Rust daemon 到 `.build/product` |
+| `./scripts/cleanup-system-probes --check` | 0 | 无孤儿 daemon / helper / 临时 bundle |
+
+#### core suite 的 18 个 case（run `20261120T172502-48706`）
+
+| Case | 结果 | duration | 备注 |
+| --- | --- | --- | --- |
+| `RM-ENV-001` | PASS | 0.559s | |
+| `RM-EVT-001` | PASS | 8.311s | |
+| `RM-AX-001` | PASS | 6.945s | |
+| `RM-DESKTOP-001` | PASS | 7.159s | |
+| `RM-WRITE-001` | PASS | 7.176s | 断言改为「请求已发出」后的真机确认 |
+| `RM-CAPTURE-001` | PASS | 7.504s | helper window `170453` 截图 |
+| `RM-PERF-002` | PASS | 11.683s | |
+| `RM-PERF-003` | PASS | 23.769s | window IDs `170488,170489,170490,170491` |
+| `RM-INPUT-001` | PASS | 22.158s | |
+| `RM-FOCUS-001` | PASS | 10.051s | |
+| `RM-FOCUS-002` | **BLOCKED** | 6.816s | `focusDisplay requires a second display` |
+| `RM-RECON-001` | PASS | 7.198s | |
+| `RM-RESTORE-001` | PASS | 75.420s | |
+| `RM-CLEANUP-001` | PASS | 0.452s | |
+| `RM-SPACE-001` | PASS | 8.902s | |
+| `RM-SPACE-002` | PASS | 11.883s | window IDs `170618,170619` |
+| `RM-DISPLAY-001` | **BLOCKED** | 6.753s | `multi-display restore requires a second display` |
+| `RM-DISPLAY-003` | **BLOCKED** | 6.727s | `container display move requires a directionally adjacent second display with a user Space` |
+
+#### 本票真正关心的数字（第三次独立采样，仍然是同一结论）
+
+`RM-PERF-003` 在同一次 core run 里（`evidence/engine-loop-diagnostics.json`）：
+
+| 指标 | before（`cfb47f5a`，core suite） | 本票单例 run `20261120T171714-44045`（`68312ab3`） | 本次 core run（`68312ab3`） |
+| --- | --- | --- | --- |
+| real-drag `interval_actual_hz` | 30.26 | 54.0848 | **49.5896** |
+| real-drag `lastFrameMilliseconds` | 1570.61 | 0.5840 | **0.2335** |
+| real-drag `overrun_loops_delta` | 3 | 2 | 4 |
+| real-drag `completed_reconciles_delta` | 1 | 1 | 2 |
+| daemon 生命周期 `maxFrameMilliseconds` 增长 | 4–18 ms 量级 | 0.0 | **0.0**（`389.5457` 恒定） |
+| daemon CPU | 5.78% | 10.18% | 9.43% |
+| WindowServer CPU | 43.33% | 40.71% | 40.61% |
+| 停 daemon 后 WindowServer 基线 | 4.961% | 16.91% | 16.42% |
+
+同一次 run 的其他阶段：idle `59.49 Hz`（`completedReconciles` 增量 0）、IME 辅助窗 `59.36 Hz`、40 ms 注入 `21.20 Hz` 且注入帧 `41.0366 ms`、`overrun delta = 48`。`release_build_stall_injection` 仍为 `NOT OBSERVED`。`30..=75` 区间、重试次数、Engine Loop 频率目标、Gate、Dirty Mark 与 Reconcile 调度全部未改。
+
+结论不变：松手后的秒级单帧消失（`1570.61 ms → 0.2335 ms`，生命周期 max 增长 0），real-drag 平均频率从贴着 30 Hz 下限升到 `49–54 Hz`，而且这次是在**完整 core suite**（不是单例采样）里复现的。
+
+#### 哪些是「真机证明」，哪些只是「确定性证明」
+
+真机证明（`68312ab3`，clean worktree）：
+
+- `place` 不再造成松手后的秒级阻塞：`RM-PERF-003` 在 core suite 中 real-drag `49.59 Hz`、`lastFrameMilliseconds 0.2335 ms`、生命周期 max 增长 `0.0`；`RM-WRITE-001`（写入请求路径）与 `RM-RECON-001` 在该 commit 上 PASS。
+- 写入请求本身失败仍被诊断、且不阻止同一趟其余窗口继续写入：由 `./scripts/test-system`（`write_applied=Normal/Centered/minimum-clamp`、`system_clamp`、`manual_reconcile=ran passes:1`）与 `cargo test --workspace` 覆盖的路径行为一致，未见回归。
+- 其余 15 个自动 case 在 `68312ab3` 上没有回归（`RM-ENV-001`…`RM-SPACE-002` 全部 PASS）。
+
+仅确定性证明（**不是**真机结论）：
+
+- **「被拒写入由下一次布局趟次发现并重写」。** `RM-WRITE-001` 本次仍只走到请求路径：stdout 只有 `write_applied=Normal / Centered / minimum-clamp` / `ManualReconcile`，没有 `write_conflict=` 行，应用接受了每一次请求，**重写分支没有真的触发**。该分支只在 `crates/spool-domain/src/layout.rs::tests::a_refused_write_is_reported_and_the_pass_keeps_writing_the_rest` 里被固定。
+- **「窗口停在错误位置多久」。** 「写入被拒且之后没有任何脏事实」的真机场景没有构造，所以「没有下一趟就没有修正」这条代价仍只有推理支撑。
+- adapter 内部不再睡眠：睡眠与回读代码已删除（编译期事实 + `clippy -D warnings`），仓库没有可注入的 AX seam，因此没有「adapter 不睡眠」的直接确定性断言。
+- `human-required` case（`RM-VISUAL-001`、`RM-VISUAL-002`、`RM-DRAG-001`、`RM-DISPLAY-002`、`RM-FAIL-001`）没有 prepare/verify，未计入任何结论；真实第三方中文输入法候选窗仍待人工观察；release build 的 stall 注入仍为 `NOT OBSERVED`。
+
+#### 关闭本票的确切前置条件（写给下一个人）
+
+1. 接上第二块显示器，使 `./scripts/feature-preflight --deep --json` 的 `multi_display` 与 `display_move_targets` 变为 PASS（`display_count >= 2`）。
+2. 在干净的 `68312ab3` 工作树上重跑 `./scripts/real-machine-regression run --suite core --json`、`run --case RM-SPACE-002 --json`、`run --case RM-DISPLAY-003 --json`，三个 manifest 均须 `PASS`、`git.commit = 68312ab3…`、`dirty = false`。
+3. 用这三个 manifest 整段替换 `## Current HEAD Evidence`，并按 manifest 里的每 case duration 与 window ID 刷新本票 `.scratch/write-protocol-without-readback/evidence.json` 以及 `container-commands-hardening`、`known-spaces-deepening`、`residual-runtime-risks` 三份 evidence 的 `runtime_commit` 与 `runs`。
+4. 只有在 `./scripts/check` 在**没有** pending marker 的状态下 exit 0 之后，才把本票改为 `Status: resolved`。
+
+不要为了让契约通过而放宽 `RM-PERF-003` 的 `30..=75` 区间、加重试、或改 `scripts/check-doc-contracts` 的断言。

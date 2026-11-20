@@ -415,7 +415,13 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID
 
-The write-protocol-without-readback checkpoint intentionally precedes the clean real-machine run for this runtime commit. This marker is not a PASS: the section records no run ID, manifest, or case result, so `scripts/check-doc-contracts` skips the core suite, `RM-SPACE-002` and `RM-DISPLAY-003` run cross-checks. The evidence refresh agent must replace this section with clean-runtime manifests for this commit's SHA before closeout.
+The write-protocol-without-readback checkpoint intentionally precedes the clean real-machine run for this runtime commit. This marker is not a PASS: the section records no contract-satisfying core suite, so `scripts/check-doc-contracts` skips the core suite, `RM-SPACE-002` and `RM-DISPLAY-003` cross-checks.
+
+Closeout is blocked on hardware, not on the runtime change. The host has one display (`display_count = 1`, built-in `37D8832A-2D66-02CA-B9F7-8F30A301B230`, 4 ordinary Spaces), so `./scripts/feature-preflight --deep --json` reports `multi_display` and `display_move_targets` as `BLOCKED`. Core run `20261120T172502-48706` at `68312ab3d2ac4a05037e89a1430c1e88ea1f9bf8` (`dirty = false`) therefore returned 15 PASS + 3 BLOCKED and suite status `BLOCKED`: `RM-FOCUS-002` (`focusDisplay requires a second display`), `RM-DISPLAY-001` (`multi-display restore requires a second display`) and `RM-DISPLAY-003` (`container display move requires a directionally adjacent second display with a user Space`). The write-protocol cases passed in that run: `RM-WRITE-001` (7.176s), `RM-RECON-001` (7.198s) and `RM-PERF-003` (23.769s, real_drag `49.59Hz` with `lastFrameMilliseconds = 0.2335ms`, lifetime `maxFrameMilliseconds` growth `0.0`).
+
+Standalone runs at the same commit: `RM-SPACE-002` run `20261120T173526-52288` PASS, duration `12.525s`, window IDs `170720,170721`; `RM-DISPLAY-003` run `20261120T173550-52590` BLOCKED with no window IDs. In the core run, `RM-SPACE-002` PASSed in `11.883s` with window IDs `170618,170619` and `RM-DISPLAY-003` was BLOCKED in `6.727s`.
+
+Closing this runtime commit requires reconnecting a second display, re-running `./scripts/real-machine-regression run --suite core --json` plus `./scripts/real-machine-regression run --case RM-SPACE-002 --json` and `./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` against `68312ab3d2ac4a05037e89a1430c1e88ea1f9bf8`, and only then replacing this section with a PASS core suite and refreshing the four `spool-feature-evidence-v1` documents. No evidence-only PASS commit was made: no `.scratch/*/evidence.json` was re-pointed at this commit, and `./scripts/check` passes only because this marker short-circuits the evidence contract.
 
 ### Runtime code commit 与 evidence-only descendant
 
