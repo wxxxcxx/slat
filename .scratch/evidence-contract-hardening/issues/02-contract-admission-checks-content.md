@@ -37,3 +37,4 @@ Evidence: .scratch/evidence-contract-hardening/evidence.json
 未勾选的两项都与同一处阻塞有关："runbook 的描述与实现判定一致"和"允许字段集合与 runbook 措辞逐字一致"。`docs/agents/real-machine-regression.md` 里那句摘要（票据只允许改 Status、验收框、Answer）位于 `## Current HEAD Evidence` 之外，在纯证据后继提交里被冻结；要改它必须走新的 runtime commit 并重跑真机。因此本票停在 `claimed`，把该句对齐挂到 `residual-runtime-risks/01` 的 runtime commit 上，避免为一句文档单独缴一次真机税。
 
 顺带记录一个此前判断错误的修正：本票原先的理由写的是"实现只按路径判断、没有内容级检查"，这是错的——`validate_evidence_content()` 一直在做内容比较。真正的问题是新文件没有旧副本、以及文案与允许集合不一致。
+该文档对齐已登记为 `residual-runtime-risks/01` 的验收项，落地后本票的最后两项即可勾掉。

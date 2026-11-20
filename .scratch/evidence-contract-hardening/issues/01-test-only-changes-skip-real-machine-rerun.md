@@ -34,3 +34,4 @@ Evidence: .scratch/evidence-contract-hardening/evidence.json
 未完成的一项：验收框"提交工作流文档对该规则的描述与实现一致"没有勾选。`docs/agents/commit-workflow.md` 写的是"runtime commit 包含 tests"，与本次新规则直接矛盾，但该文件不在 `POST_RUNTIME_CONTRACT_PATHS` 内，在纯证据后继提交里改它会被守卫拒绝。要让那句话与新规则一致，必须走一个新的 runtime commit 并重跑真机。因此把权威描述先落在允许改的 `docs/agents/issue-tracker.md`，并把这句对齐挂到 `residual-runtime-risks/01` 已有的 runtime commit 上，不为此单独多跑一轮真机。
 
 本票因此在 `claimed`，等那次 runtime commit 落地后勾掉最后一项即可 `resolved`。
+该文档对齐已登记为 `residual-runtime-risks/01` 的验收项，不再靠记忆传递。

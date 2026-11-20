@@ -14,6 +14,8 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 
 修复方向是区分"尝试写入"与"确认生效"，抑制只吃后者。**不得**取消抑制本身——它是 ADR-0014 明确要求的，取消会重新引入自激式布局回声。
 
+本票同时是契约文档对齐的载体：那两处措辞位于纯证据后继提交的冻结范围内，只能随 runtime commit 修改，因此搭本票这一趟，而不为两句文档单独缴一次真机税。
+
 **为什么需要真机**：这条路径的最终证据是真实窗口写入被拒后能否恢复到正确位置，只有真机系统探针能证明；确定性测试只能证明抑制表内容正确。
 
 - [ ] 写入被拒绝时，该窗口的下一个真实移动事实仍产生脏标记
@@ -21,3 +23,5 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 - [ ] 新增确定性测试覆盖"写入被拒 → 之后一次真实移动 → 出现脏标记"
 - [ ] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-WRITE-001` 与 `RM-RECON-001` 通过
 - [ ] 证据文件与 runbook 的当前证据小节记录本次运行
+- [ ] 同一 runtime commit 内对齐契约文档：把 `docs/agents/commit-workflow.md` 里"runtime commit 包含 tests"改为与纯测试豁免一致（`#[cfg(test)]` 代码改动不算 runtime commit），并把 `docs/agents/real-machine-regression.md` 的票据权限摘要改成指向 `docs/agents/issue-tracker.md` 的权威清单
+- [ ] 上述对齐落地后，把 `evidence-contract-hardening` 的 01 与 02 各剩一项勾掉并置 `resolved`
