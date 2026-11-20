@@ -33,3 +33,21 @@
 - **frontier**：扫描 `.scratch/<effort>/issues/`，取未关闭、未阻塞、未被认领的文件，编号最小者优先
 - **认领**：动工前先写 `Status: claimed` 并保存
 - **解决**：在 `## Answer` 标题下追加答案，置 `Status: resolved`，再把一条上下文指针（摘要加链接）追加到 `map.md` 的 Decisions-so-far
+
+## 证据契约允许改什么（authoritative）
+
+真机运行记录（`## Current HEAD Evidence` 里那个 runtime commit）之后，只允许**纯证据后继提交**。允许改动的字段集合由 `scripts/check-doc-contracts` 的 `post_runtime_allowed_changes()` 单点定义，失败信息也引用它；本文与它必须一致：
+
+| 路径 | 允许改动 |
+| --- | --- |
+| `.scratch/<feature>/issues/*.md` | `Status:`、`Evidence:`、验收框状态、`## Answer` |
+| `docs/agents/real-machine-regression.md` | 只允许 `## Current HEAD Evidence` 小节 |
+| `.scratch/<feature>/spec.md`（closeout 名单内） | 只允许 `Status:` |
+| `.scratch/<feature>/evidence.json` | 只需保持 schema 合法 |
+| 新建的 ticket／spec | 允许；它在 runtime commit 上不存在，因此不可能改写已冻结内容 |
+| `crates/` 下纯 `#[cfg(test)]` 代码 | 允许；判定要求整份 diff 都落在测试模块内，包括 `#[cfg(test)] mod tests;` 声明的子模块文件 |
+
+两条推论值得记住：
+
+- `Evidence:` 属于允许字段——把 `Evidence:` 补进一张漏写的 ticket 是合法收尾，不需要新 runtime commit。
+- 任何改动**生产**代码的提交都是新的 runtime commit，必须重跑所需真机用例并更新 `## Current HEAD Evidence`；不存在只改代码不重跑真机的合法路径。

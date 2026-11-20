@@ -474,6 +474,33 @@ def normalize_spec_status(text: str):
     )
 
 
+POST_RUNTIME_ALLOWED_CHANGES = {
+    "ticket": "Status, Evidence, acceptance boxes, and ## Answer",
+    "runbook": "## Current HEAD Evidence",
+    "spec": "Status",
+    "evidence": "a schema-valid evidence document",
+}
+
+
+def post_runtime_allowed_changes(path) -> str:
+    """The single statement of what an evidence-only descendant may change.
+
+    This is the authoritative list: the runbook, `docs/agents/issue-tracker.md`
+    and the failure messages below must not restate a different set.
+    """
+
+    path = Path(path)
+    if path == RM_DOC.relative_to(ROOT):
+        return POST_RUNTIME_ALLOWED_CHANGES["runbook"]
+    if is_evidence_json_path(path):
+        return POST_RUNTIME_ALLOWED_CHANGES["evidence"]
+    if is_ticket_path(path):
+        return POST_RUNTIME_ALLOWED_CHANGES["ticket"]
+    if is_spec_path(path):
+        return POST_RUNTIME_ALLOWED_CHANGES["spec"]
+    return ""
+
+
 def validate_evidence_content(path: Path, before: str, after: str):
     path = Path(path)
     if path == RM_DOC.relative_to(ROOT):
@@ -490,7 +517,8 @@ def validate_evidence_content(path: Path, before: str, after: str):
             return ["runbook must contain exactly one Current HEAD Evidence section"]
         if before_normalized != after_normalized:
             return [
-                "runbook changed outside Current HEAD Evidence in an evidence-only descendant"
+                "runbook changed outside Current HEAD Evidence in an evidence-only "
+                f"descendant; allowed: {post_runtime_allowed_changes(path)}"
             ]
         return []
     if is_evidence_json_path(path):
@@ -513,7 +541,10 @@ def validate_evidence_content(path: Path, before: str, after: str):
         ):
             return ["spec closeout status must be resolved"]
         if before_normalized != after_normalized:
-            return ["spec changed outside Status in an evidence-only descendant"]
+            return [
+                "spec changed outside Status in an evidence-only descendant; "
+                f"allowed: {post_runtime_allowed_changes(path)}"
+            ]
         return []
     if is_ticket_path(path):
         if "## Answer" not in after:
@@ -524,8 +555,8 @@ def validate_evidence_content(path: Path, before: str, after: str):
             return ["ticket must contain exactly one valid Status line"]
         if before_normalized != after_normalized:
             return [
-                "ticket changed outside Status, Evidence, acceptance boxes, or Answer "
-                "in an evidence-only descendant"
+                "ticket changed outside its allowed fields in an evidence-only "
+                f"descendant; allowed: {post_runtime_allowed_changes(path)}"
             ]
         return []
     return [f"{path} is not an evidence-only ticket or runbook path"]
@@ -545,19 +576,133 @@ def validate_missing_runtime_copy(path: Path) -> list:
         return []
     return [f"{path} must exist at the runtime code commit"]
 
+HUNK_HEADER = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+
+
+def cfg_test_regions(lines) -> list:
+    """Line ranges (1-based, inclusive) that live inside a `#[cfg(test)]` item."""
+
+    regions = []
+    index = 0
+    while index < len(lines):
+        if re.match(r"^\s*#\[cfg\(test\)\]", lines[index]) is None:
+            index += 1
+            continue
+        depth = 0
+        started = False
+        cursor = index
+        while cursor < len(lines):
+            for character in lines[cursor]:
+                if character == "{":
+                    depth += 1
+                    started = True
+                elif character == "}" and started:
+                    depth -= 1
+            if started and depth <= 0:
+                regions.append((index + 1, cursor + 1))
+                break
+            cursor += 1
+        index = cursor + 1
+    return regions
+
+
+def is_test_module_file(path) -> bool:
+    """True when `path` is a module declared only by `#[cfg(test)] mod <stem>;`."""
+
+    path = Path(path)
+    if path.name in {"mod.rs", "lib.rs", "main.rs"}:
+        return False
+    pattern = re.compile(
+        rf"#\[cfg\(test\)\]\s*(?:\r?\n\s*)?mod\s+{re.escape(path.stem)}\s*;"
+    )
+    parents = [path.parent.with_name(f"{path.parent.name}.rs"), path.parent / "mod.rs"]
+    for parent in parents:
+        candidate = ROOT / parent
+        if candidate.is_file() and pattern.search(candidate.read_text(encoding="utf-8")):
+            return True
+    return False
+
+
+def changed_line_ranges(runtime_commit: str, path):
+    """Changed line ranges (1-based, inclusive) in the old and new file."""
+
+    diff = subprocess.run(
+        ["git", "diff", "-U0", f"{runtime_commit}..HEAD", "--", str(path)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+    )
+    old_ranges = []
+    new_ranges = []
+    for line in diff.stdout.splitlines():
+        header = HUNK_HEADER.match(line)
+        if header is None:
+            continue
+        old_start = int(header.group(1))
+        old_count = int(header.group(2) if header.group(2) is not None else 1)
+        new_start = int(header.group(3))
+        new_count = int(header.group(4) if header.group(4) is not None else 1)
+        if old_count:
+            old_ranges.append((old_start, old_start + old_count - 1))
+        if new_count:
+            new_ranges.append((new_start, new_start + new_count - 1))
+    return old_ranges, new_ranges
+
+
+def ranges_inside(ranges, regions) -> bool:
+    for start, end in ranges:
+        if not any(first <= start and end <= last for first, last in regions):
+            return False
+    return True
+
+
+def path_change_is_test_only(runtime_commit: str, path) -> bool:
+    """True when every changed line of `path` sits in `#[cfg(test)]` code."""
+
+    path = Path(path)
+    if is_test_module_file(path):
+        return True
+    old_ranges, new_ranges = changed_line_ranges(runtime_commit, path)
+    if not old_ranges and not new_ranges:
+        return False
+    current = ROOT / path
+    if new_ranges:
+        if not current.is_file():
+            return False
+        new_regions = cfg_test_regions(current.read_text(encoding="utf-8").splitlines())
+        if not ranges_inside(new_ranges, new_regions):
+            return False
+    if old_ranges:
+        previous = subprocess.run(
+            ["git", "show", f"{runtime_commit}:{path}"],
+            cwd=ROOT,
+            text=True,
+            capture_output=True,
+        )
+        if previous.returncode != 0:
+            return False
+        old_regions = cfg_test_regions(previous.stdout.splitlines())
+        if not ranges_inside(old_ranges, old_regions):
+            return False
+    return True
+
+
 def validate_evidence_descendant(runtime_commit: str, current_commit: str, paths):
     if runtime_commit == current_commit:
         return []
     errors = []
     for raw_path in paths:
         path = Path(raw_path)
-        if not is_allowed_post_runtime_path(path):
-            errors.append(
-                f"{path} changed after runtime code commit {runtime_commit}; "
-                "only ticket status/evidence fields, Current HEAD Evidence, and the "
-                "document-contract checker/tests may change without rerunning "
-                "real-machine evidence"
-            )
+        if is_allowed_post_runtime_path(path):
+            continue
+        if path.suffix == ".rs" and path_change_is_test_only(runtime_commit, path):
+            continue
+        errors.append(
+            f"{path} changed after runtime code commit {runtime_commit}; "
+            "only ticket status/evidence fields, Current HEAD Evidence, "
+            "test-only Rust changes, and the document-contract checker/tests may "
+            "change without rerunning real-machine evidence"
+        )
     return errors
 
 

@@ -1,6 +1,6 @@
 # 02: 契约准入按内容判定，与 runbook 描述一致
 
-Status: ready-for-agent
+Status: claimed
 
 Blocked by: 01 - 纯测试改动不再触发真机重跑
 
@@ -18,10 +18,22 @@ Evidence: .scratch/evidence-contract-hardening/evidence.json
 
 第 1 项已在登记本票之前紧急修复（守卫新增"缺失 runtime 旧副本只对票据放行"的判定与契约测试），因为放任 `main` 变红不可接受；本票仍需完成第 2、3 项的收口，并为第 1 项补上 spec 路径的同类情形。
 
-- [ ] 修改票据的 `Status`、验收框、`## Answer` 通过
-- [ ] 修改票据正文其他部分被拒，并给出允许范围的说明
-- [ ] 修改 runbook 的 `## Current HEAD Evidence` 通过
-- [ ] 修改 runbook 的其他小节被拒，并给出允许范围的说明
+- [x] 修改票据的 `Status`、验收框、`## Answer` 通过
+- [x] 修改票据正文其他部分被拒，并给出允许范围的说明
+- [x] 修改 runbook 的 `## Current HEAD Evidence` 通过
+- [x] 修改 runbook 的其他小节被拒，并给出允许范围的说明
 - [ ] runbook 的描述与实现判定一致，且契约测试对上述四种情况各有一个断言
-- [ ] 运行时代码之后新建的票据与新建的 spec 被允许，且契约测试覆盖"新建文件在 runtime commit 上没有旧副本"这一情形
+- [x] 运行时代码之后新建的票据与新建的 spec 被允许，且契约测试覆盖"新建文件在 runtime commit 上没有旧副本"这一情形
 - [ ] 实现允许的字段集合（包含 `Evidence:`）与 runbook 措辞逐字一致，二者由同一处事实驱动
+
+## Answer
+
+已落地的部分：
+
+- `post_runtime_allowed_changes()` 成为允许改动的**单点定义**（票据 = `Status`、`Evidence`、验收框、`## Answer`；runbook = 仅 `## Current HEAD Evidence`；spec = 仅 `Status`；证据文件 = 保持 schema 合法）。`validate_evidence_content()` 的四条失败信息都改为引用它，因此失败时会直接告诉维护者允许范围，而不是让他去读代码。
+- 新建实体规则：`validate_missing_runtime_copy()` 只对票据放行"runtime commit 上不存在旧副本"，其它证据类路径缺失旧副本仍然报错——避免用宽容把内容检查整体废掉。新建 spec 由 `is_allowed_post_runtime_path()` 放行，已有契约测试断言。
+- 权威清单写进 `docs/agents/issue-tracker.md`（该路径允许在纯证据后继提交里修改），并附两条推论：`Evidence:` 属于允许字段；改生产代码必然是新的 runtime commit。
+
+未勾选的两项都与同一处阻塞有关："runbook 的描述与实现判定一致"和"允许字段集合与 runbook 措辞逐字一致"。`docs/agents/real-machine-regression.md` 里那句摘要（票据只允许改 Status、验收框、Answer）位于 `## Current HEAD Evidence` 之外，在纯证据后继提交里被冻结；要改它必须走新的 runtime commit 并重跑真机。因此本票停在 `claimed`，把该句对齐挂到 `residual-runtime-risks/01` 的 runtime commit 上，避免为一句文档单独缴一次真机税。
+
+顺带记录一个此前判断错误的修正：本票原先的理由写的是"实现只按路径判断、没有内容级检查"，这是错的——`validate_evidence_content()` 一直在做内容比较。真正的问题是新文件没有旧副本、以及文案与允许集合不一致。

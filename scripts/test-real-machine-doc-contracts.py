@@ -134,6 +134,59 @@ def test_missing_runtime_copy_is_allowed_only_for_new_tickets():
     )
     assert rejected, "a missing runbook copy must not be tolerated"
 
+    assert contract["is_allowed_post_runtime_path"](
+        Path(".scratch/evidence-contract-hardening/spec.md")
+    ), "a spec created after the runtime commit must be allowed"
+
+def test_cfg_test_regions_cover_block_and_inline_modules():
+    contract = evidence_contract()
+    lines = [
+        "fn production() {}",
+        "#[cfg(test)]",
+        "mod tests {",
+        "    fn helper() {}",
+        "}",
+        "fn more_production() {}",
+        "#[cfg(test)] mod inline { fn probe() {} }",
+    ]
+
+    regions = contract["cfg_test_regions"](lines)
+
+    assert regions == [(2, 5), (7, 7)], regions
+    assert contract["ranges_inside"]([(3, 4)], regions)
+    assert not contract["ranges_inside"]([(1, 1)], regions), "production line reported as test"
+    assert not contract["ranges_inside"](
+        [(4, 6)], regions
+    ), "a change straddling the test module boundary must not be test-only"
+
+
+def test_test_module_files_are_recognised_from_their_parent_declaration():
+    contract = evidence_contract()
+
+    assert contract["is_test_module_file"](
+        Path("crates/spool-daemon/src/engine_host/tests.rs")
+    ), "a module declared by #[cfg(test)] mod tests; is a test file"
+    assert not contract["is_test_module_file"](
+        Path("crates/spool-daemon/src/engine_host.rs")
+    ), "the declaring parent also holds production code"
+    assert not contract["is_test_module_file"](Path("crates/spool-domain/src/lib.rs"))
+
+
+def test_post_runtime_allowed_changes_states_one_rule():
+    contract = evidence_contract()
+
+    ticket = contract["post_runtime_allowed_changes"](
+        Path(".scratch/known-spaces-deepening/issues/08-resolve-known-spaces-tickets.md")
+    )
+    assert "Evidence" in ticket, ticket
+    assert "Answer" in ticket, ticket
+
+    runbook = contract["post_runtime_allowed_changes"](
+        Path("docs/agents/real-machine-regression.md")
+    )
+    assert runbook == "## Current HEAD Evidence", runbook
+
+
 
 def test_evidence_content_allows_only_ticket_evidence_fields():
     contract = evidence_contract()
@@ -224,9 +277,9 @@ unchanged body
     changed_body = before.replace("unchanged body", "changed body")
 
     errors = contract["validate_evidence_content"](path, before, changed_acceptance)
-    assert any("outside Status, Evidence, acceptance boxes, or Answer" in error for error in errors), errors
+    assert any("allowed: Status, Evidence, acceptance boxes, and ## Answer" in error for error in errors), errors
     errors = contract["validate_evidence_content"](path, before, changed_body)
-    assert any("outside Status, Evidence, acceptance boxes, or Answer" in error for error in errors), errors
+    assert any("allowed: Status, Evidence, acceptance boxes, and ## Answer" in error for error in errors), errors
 
 
 def test_evidence_content_allows_only_current_head_evidence_in_runbook():
