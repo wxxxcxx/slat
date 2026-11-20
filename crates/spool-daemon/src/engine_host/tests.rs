@@ -4,15 +4,15 @@ use spool_domain::SystemEvent;
 use spool_domain::{
     ContainerId, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
     DisplayFocusOutcome, DisplayId, DisplayInfo, DragSwapPlacement, EngineCommand,
-    EngineCommandResult, FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand,
-    FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting, LayoutConfig, LiveWindow,
-    ManualReconcileOutcome, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading,
-    PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome,
-    SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
-    SpaceSwitching, SpaceType, SplitOrientation, StandIn, StandInContent, StandInPresenter, Window,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
+    EngineCommandResult, EngineState, FocusBackdropPlacement, FocusBackdropPresenting,
+    FocusCommand, FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting,
+    KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point, PointerCursor,
+    PointerEvent, PointerOrigin, PointerReading, PointerWriting, ProcessId, ReadError,
+    ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation,
+    StandIn, StandInContent, StandInPresenter, Window, WindowFactChange, WindowFilterOptions,
+    WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
 };
 use spool_testkit::{FakePointerInput, FakeSystemEvents};
 use std::cell::RefCell;
@@ -29,7 +29,7 @@ struct TestWorld {
     spaces: HashMap<WindowId, Vec<SpaceId>>,
     space: SpaceId,
     reads: usize,
-    live_reads: usize,
+    live_read_ids: Vec<WindowId>,
     limits_reads: usize,
     writes: usize,
     interactive_writes: usize,
@@ -92,7 +92,7 @@ impl WindowReading for TestDesktop {
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let mut world = self.0.borrow_mut();
-        world.live_reads += 1;
+        world.live_read_ids.push(window_id);
         if world.fail_live_window_for == Some(window_id) {
             return Err(ReadError::Unavailable(
                 "synthetic live-window refusal".into(),
@@ -544,7 +544,7 @@ fn host_with_state_components(
         ]),
         space: SpaceId(7),
         reads: 0,
-        live_reads: 0,
+        live_read_ids: Vec::new(),
         limits_reads: 0,
         writes: 0,
         interactive_writes: 0,
@@ -604,6 +604,144 @@ fn host_with_state_components(
 
 fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
     host_with_state().0
+}
+
+// ---------------------------------------------------------------------------
+// Test-only Known Space fixture
+//
+// An EngineHost scenario needs a representative Known Space world before it can
+// exercise user-visible behaviour: specific ContainerIDs and ratios, a focused
+// Container, recorded layout facts. Production offers those only through the
+// behaviour operations on `EngineState`, so the tests below never build a world
+// inline — they declare a `KnownSpaceWorld` and import it in one call. This
+// section is compiled only inside `#[cfg(test)] mod tests` and is unreachable
+// from production code.
+// ---------------------------------------------------------------------------
+
+/// One focus move of an imported world.
+enum WorldFocus {
+    /// Focus this Container.
+    Container(spool_domain::NodeId),
+    /// Focus the Container that holds this window in the world's Tree.
+    Window(WindowId),
+    /// Focus the root Container of the world's Tree, which is how a
+    /// cross-Space move picks up a whole Tree.
+    TreeRoot,
+}
+
+/// A complete Known Space world for one scenario.
+struct KnownSpaceWorld {
+    /// The Known Space to create and activate; `None` keeps the current one.
+    space: Option<SpaceId>,
+    tree: Option<spool_domain::ContainerNode>,
+    /// Focus moves applied in order after the Tree is installed. Each one is a
+    /// user focus move, so the Tree's MRU order ends up as the sequence says.
+    focus: Vec<WorldFocus>,
+    /// Drop the Space's recorded layout facts after the import.
+    forget_layout_facts: bool,
+}
+
+impl KnownSpaceWorld {
+    /// The world of the Known Space the host already activated.
+    fn current() -> Self {
+        Self {
+            space: None,
+            tree: None,
+            focus: Vec::new(),
+            forget_layout_facts: false,
+        }
+    }
+
+    /// The world of `space`, created and activated by the import.
+    fn in_space(space: SpaceId) -> Self {
+        Self {
+            space: Some(space),
+            ..Self::current()
+        }
+    }
+
+    fn tiled(mut self, tree: spool_domain::ContainerNode) -> Self {
+        self.tree = Some(tree);
+        self
+    }
+
+    fn focused_on(mut self, container: spool_domain::NodeId) -> Self {
+        self.focus.push(WorldFocus::Container(container));
+        self
+    }
+
+    fn focused_on_window(mut self, window: WindowId) -> Self {
+        self.focus.push(WorldFocus::Window(window));
+        self
+    }
+
+    fn focused_on_root(mut self) -> Self {
+        self.focus.push(WorldFocus::TreeRoot);
+        self
+    }
+
+    /// Scenarios that reason about the writes a layout pass makes start from a
+    /// Space with no layout facts, so nothing they assert was already settled.
+    fn without_layout_facts(mut self) -> Self {
+        self.forget_layout_facts = true;
+        self
+    }
+}
+
+/// Imports `world` in one call.
+fn import_world(engine: &mut EngineState, world: KnownSpaceWorld) {
+    if let Some(space) = world.space {
+        engine.ensure_space(space);
+        engine.switch_space(space);
+    }
+    if let Some(tree) = world.tree {
+        engine.set_tree_root(Some(tree));
+    }
+    for focus in world.focus {
+        let container = match focus {
+            WorldFocus::Container(container) => container,
+            WorldFocus::Window(window) => {
+                current_view(engine)
+                    .tree()
+                    .find_leaf(window)
+                    .expect("the imported Tree holds the window to focus")
+                    .0
+            }
+            WorldFocus::TreeRoot => current_view(engine)
+                .tree()
+                .root()
+                .expect("a TreeRoot world imports a Tree")
+                .id(),
+        };
+        engine.set_focused_node(Some(container));
+    }
+    if world.forget_layout_facts {
+        engine.clear_layout_memory();
+    }
+}
+
+/// Read-only projection of the host's current Known Space.
+///
+/// Every scenario below builds its world before it reads, so a missing Space is
+/// a broken fixture rather than an expected state.
+fn current_view(engine: &EngineState) -> KnownSpaceView<'_> {
+    engine
+        .current_space_view()
+        .expect("the fixture left a Known Space active")
+}
+
+/// The two-leaf world every Drag to Swap scenario starts from: windows 1 and 2
+/// side by side under one horizontal split.
+fn drag_tree() -> spool_domain::ContainerNode {
+    spool_domain::ContainerNode::split(
+        spool_domain::NodeId(3),
+        SplitOrientation::Horizontal,
+        vec![
+            spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), WindowId(1)),
+            spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), WindowId(2)),
+        ],
+        Some(vec![0.5, 0.5]),
+    )
 }
 
 #[test]
@@ -836,7 +974,7 @@ fn startup_builds_the_current_space_tree_in_active_order() {
     host.start();
     assert_eq!(host.tiled_window_count(), 2);
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
     assert_eq!(host.focused_window_id(), Some(WindowId(1)));
@@ -874,11 +1012,13 @@ fn toggle_and_layout_share_the_engine_command_entry() {
 fn manual_reconcile_corrects_geometry_before_returning_ran() {
     let (mut host, world, _) = host_with_state();
     host.start();
-    let leaf_id = host.engine.model().tree.find_leaf(WindowId(1)).unwrap().0;
-    let expected = host
-        .engine
-        .model()
-        .tree
+    let leaf_id = current_view(&host.engine)
+        .tree()
+        .find_leaf(WindowId(1))
+        .unwrap()
+        .0;
+    let expected = current_view(&host.engine)
+        .tree()
         .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&leaf_id];
     let displaced = Rect::new(
         expected.origin.x + 120.0,
@@ -890,6 +1030,65 @@ fn manual_reconcile_corrects_geometry_before_returning_ran() {
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(world.borrow().frames[&WindowId(1)], expected);
+}
+
+#[test]
+fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    assert!(
+        host.engine
+            .layout_memory_for_space(SpaceId(7))
+            .unwrap()
+            .interaction_rect(WindowId(1))
+            .is_some()
+    );
+
+    for window_id in [WindowId(3), WindowId(4)] {
+        world.borrow_mut().windows.push(live_window(window_id));
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(8)]);
+    }
+    world.borrow_mut().space = SpaceId(8);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    for window_id in [WindowId(3), WindowId(4)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_some()
+        );
+    }
+
+    world.borrow_mut().space = SpaceId(7);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(
+        host.engine.window_ids_for_space(SpaceId(8)),
+        vec![WindowId(3), WindowId(4)],
+        "Manual Reconcile must leave members of an unrelated Known Space alone"
+    );
+    for window_id in [WindowId(3), WindowId(4)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_some(),
+            "Manual Reconcile must not clear an unrelated Known Space's layout facts"
+        );
+    }
+    assert!(
+        host.engine
+            .layout_memory_for_space(SpaceId(7))
+            .unwrap()
+            .interaction_rect(WindowId(1))
+            .is_some(),
+        "the current Known Space keeps its own layout facts"
+    );
 }
 
 #[test]
@@ -940,7 +1139,7 @@ fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
     let (mut host, world, _) = host_with_state();
     host.start();
     assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
-    let space_one_tree = host.engine.model().tree.clone();
+    let space_one_tree = current_view(&host.engine).tree().clone();
 
     for window_id in [WindowId(3), WindowId(4)] {
         world.borrow_mut().windows.push(live_window(window_id));
@@ -953,26 +1152,72 @@ fn switching_spaces_keeps_each_tree_and_ratios_then_reconciles_new_members() {
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(3), WindowId(4)]
     );
 
-    let root = host.engine.model().tree.root().unwrap().clone();
+    let root = current_view(&host.engine).tree().root().unwrap().clone();
     world.borrow_mut().windows.push(live_window(WindowId(5)));
     world
         .borrow_mut()
         .spaces
         .insert(WindowId(5), vec![SpaceId(8)]);
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    assert_eq!(host.engine.model().tree.root().unwrap().id(), root.id());
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().root().unwrap().id(),
+        root.id()
+    );
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(3), WindowId(5), WindowId(4)]
     );
 
     world.borrow_mut().space = SpaceId(7);
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    assert_eq!(host.engine.model().tree, space_one_tree);
+    assert_eq!(current_view(&host.engine).tree(), &space_one_tree);
+}
+
+#[test]
+fn reconcile_evicts_a_window_that_floats_in_a_background_known_space() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    // The window belongs to both Spaces, so the background Space keeps it in
+    // its own membership. What reconcile must drop is the stale Floating Layer
+    // entry: the window is showing in the current Space, not there.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(7), SpaceId(8)]);
+    host.start();
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
+        vec![WindowId(1)]
+    );
+
+    host.engine.ensure_space(SpaceId(8));
+    assert!(
+        host.engine
+            .insert_floating_into_initialized_space(SpaceId(8), WindowId(1))
+    );
+    assert!(
+        host.engine
+            .floating_layer_for_space(SpaceId(8))
+            .is_some_and(|layer| layer.contains(WindowId(1)))
+    );
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        host.engine
+            .floating_layer_for_space(SpaceId(8))
+            .is_some_and(|layer| !layer.contains(WindowId(1))),
+        "a window reconciled into the current Known Space must not stay floating in a background one"
+    );
+    assert!(
+        host.engine
+            .contains_window_in_space(SpaceId(7), WindowId(1)),
+        "the current Known Space keeps the window"
+    );
 }
 
 #[test]
@@ -983,10 +1228,8 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
     world.borrow_mut().windows[0].window.is_on_screen = false;
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        !host
-            .engine
-            .model()
-            .tree
+        !current_view(&host.engine)
+            .tree()
             .all_window_ids()
             .contains(&WindowId(1))
     );
@@ -995,9 +1238,8 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
     world.borrow_mut().windows[0].window.is_on_screen = true;
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        host.engine
-            .model()
-            .tree
+        current_view(&host.engine)
+            .tree()
             .all_window_ids()
             .contains(&WindowId(1))
     );
@@ -1006,10 +1248,8 @@ fn hidden_and_minimized_windows_release_their_slot_and_rejoin() {
     world.borrow_mut().windows[0].window.is_on_screen = false;
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        !host
-            .engine
-            .model()
-            .tree
+        !current_view(&host.engine)
+            .tree()
             .all_window_ids()
             .contains(&WindowId(1))
     );
@@ -1022,7 +1262,7 @@ fn unreadable_visible_window_does_not_prevent_adopting_readable_windows() {
 
     host.start();
 
-    let managed = host.engine.model().all_managed_window_ids();
+    let managed = host.engine.managed_window_ids();
     assert!(managed.contains(&WindowId(2)));
     assert!(diagnostics.0.borrow().iter().any(|event| {
         event.level == spool_domain::DiagnosticLevel::Error
@@ -1039,9 +1279,8 @@ fn unreadable_space_membership_is_diagnosed_not_treated_as_empty() {
     world.borrow_mut().windows[0].window.is_on_screen = false;
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(
-        host.engine
-            .model()
-            .tree
+        current_view(&host.engine)
+            .tree()
             .all_window_ids()
             .contains(&WindowId(1)),
         "a read failure is not evidence that the window left"
@@ -1064,11 +1303,12 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
         children: vec![leaf_a.clone(), leaf_b],
         ratios: vec![0.35, 0.65],
     };
-    host.engine.model_mut().tree.set_root(Some(root.clone()));
-    let initial_expected = host
-        .engine
-        .model()
-        .tree
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().tiled(root.clone()),
+    );
+    let initial_expected = current_view(&host.engine)
+        .tree()
         .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&leaf_a.id()];
     world.borrow_mut().frames.insert(
         WindowId(1),
@@ -1086,15 +1326,22 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
         .insert(WindowId(3), vec![SpaceId(7)]);
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
-    let current_root = host.engine.model().tree.root().unwrap();
+    let current_root = current_view(&host.engine).tree().root().unwrap();
     assert_eq!(current_root.id(), root.id());
     assert_eq!(current_root.ratios(), &[0.35, 0.65]);
-    assert!(host.engine.model().tree.find_leaf(WindowId(3)).is_some());
-    let corrected_leaf = host.engine.model().tree.find_leaf(WindowId(1)).unwrap().0;
-    let corrected = host
-        .engine
-        .model()
-        .tree
+    assert!(
+        current_view(&host.engine)
+            .tree()
+            .find_leaf(WindowId(3))
+            .is_some()
+    );
+    let corrected_leaf = current_view(&host.engine)
+        .tree()
+        .find_leaf(WindowId(1))
+        .unwrap()
+        .0;
+    let corrected = current_view(&host.engine)
+        .tree()
         .compute_layout(Rect::new(0.0, 25.0, 1000.0, 750.0))[&corrected_leaf];
     assert_eq!(world.borrow().frames[&WindowId(1)], corrected);
 }
@@ -1156,7 +1403,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         spaces: HashMap::from([(first, vec![SpaceId(7)]), (second, vec![SpaceId(8)])]),
         space: SpaceId(7),
         reads: 0,
-        live_reads: 0,
+        live_read_ids: Vec::new(),
         limits_reads: 0,
         writes: 0,
         interactive_writes: 0,
@@ -1242,12 +1489,7 @@ fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
         },
     );
     host.start();
-    assert!(
-        host.engine
-            .model()
-            .layout_memory
-            .parks_real_window(WindowId(1))
-    );
+    assert!(host.engine.parks_real_window(WindowId(1)));
 
     let orphan = live_window(WindowId(9));
     world.borrow_mut().windows.push(orphan);
@@ -1459,6 +1701,77 @@ fn hidden_and_minimized_managed_windows_are_not_restored() {
     assert_eq!(diagnostics.0.borrow().len(), before);
 }
 
+/// A window too large for its display is parked behind a stand-in proxy, which
+/// is the observable fact rescue and shutdown-restore must not mistake for a
+/// foreign orphan.
+fn park_too_large(window_id: WindowId, world: &Rc<RefCell<TestWorld>>) {
+    world.borrow_mut().limits.insert(
+        window_id,
+        WindowLimits {
+            min_width: Some(2_000.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+}
+
+/// Leaves the active display on a Known Space that owns no window, so every
+/// parked window of the engine belongs to a background Known Space.
+fn switch_to_an_empty_background_space(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+) {
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+}
+
+#[test]
+fn rescue_skips_a_parked_window_that_belongs_to_a_background_known_space() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    assert!(host.engine.parks_real_window(WindowId(1)));
+    let parked_frame = world.borrow().frames[&WindowId(1)];
+
+    switch_to_an_empty_background_space(&mut host);
+    assert_eq!(
+        host.engine.parked_window_ids(),
+        vec![WindowId(1)],
+        "a window parked by another Known Space is still this engine's own"
+    );
+
+    let outcome = host.rescue();
+    assert_eq!(outcome, RescueOutcome::new(1, 1, 0, 0));
+    assert_eq!(
+        world.borrow().frames[&WindowId(1)],
+        parked_frame,
+        "rescue must not move a window the engine parked in another Known Space"
+    );
+    assert!(!diagnostics.0.borrow().iter().any(|event| {
+        event.message == "window rescued from offscreen"
+            && event.fields.get("window") == Some(&"1".to_string())
+    }));
+}
+
+#[test]
+fn graceful_restore_restores_parked_windows_of_every_known_space() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+
+    switch_to_an_empty_background_space(&mut host);
+    assert_eq!(host.graceful_restore(), 0);
+    assert!(
+        frame_is_visible(
+            world.borrow().frames[&WindowId(1)],
+            &[Rect::new(0.0, 0.0, 1920.0, 1080.0)]
+        ),
+        "shutdown must restore windows parked by any Known Space, not only the current one"
+    );
+}
+
 #[test]
 fn shutdown_restores_once_and_reuses_the_same_result() {
     let (mut host, world, diagnostics) = host_with_state();
@@ -1500,7 +1813,13 @@ fn focus_command_activates_the_winner_and_presents_the_same_owner() {
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
         last.as_ref().map(|placement| placement.node_id),
-        Some(host.engine.model().tree.find_leaf(WindowId(2)).unwrap().0)
+        Some(
+            current_view(&host.engine)
+                .tree()
+                .find_leaf(WindowId(2))
+                .unwrap()
+                .0
+        )
     );
 
     host.execute(EngineCommand::Toggle);
@@ -1627,19 +1946,23 @@ fn active_floating_settle_rejects_reentrant_focus_toggle_and_geometry() {
 }
 
 fn install_drag_tree(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
-    let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), WindowId(1));
-    let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), WindowId(2));
-    let root = spool_domain::ContainerNode::split(
-        spool_domain::NodeId(3),
-        SplitOrientation::Horizontal,
-        vec![first.clone(), second],
-        Some(vec![0.5, 0.5]),
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(drag_tree())
+            .focused_on_window(WindowId(1)),
     );
-    host.engine.model_mut().tree.set_root(Some(root));
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(first.id()));
+}
+
+/// A settled layout pass — including the one `start` runs before any test installs
+/// its drag tree — makes every window it wrote report its own `WindowMoved`.
+/// `on_window_fact` absorbs exactly one such echo per window before it can reach a
+/// drag gesture, so spend those echoes here: the next `Moved` for a window models a
+/// genuine native drag.
+fn absorb_settled_layout_echoes(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
+    for window_id in current_view(&host.engine).tree().all_window_ids() {
+        host.on_window_fact(WindowFactChange::Moved(window_id));
+    }
 }
 
 #[test]
@@ -1648,10 +1971,14 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
+    // The drained echoes are themselves facts; take the tick they mark dirty so the
+    // counts below still describe the drop and nothing else.
+    let _ = host.scheduler.take_for_tick();
 
     let regular_writes_before = world.borrow().writes;
     let interactive_writes_before = world.borrow().interactive_writes;
-    let live_reads_before = world.borrow().live_reads;
+    let live_read_ids_before = world.borrow().live_read_ids.len();
     let limits_reads_before = world.borrow().limits_reads;
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(9001), WindowId(202), WindowId(1)];
@@ -1676,12 +2003,8 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
-    );
-    assert!(
-        world.borrow().interactive_writes > interactive_writes_before,
-        "the successful drop must use the interactive layout writer"
     );
     assert_eq!(
         world.borrow().writes,
@@ -1689,9 +2012,25 @@ fn layer_order_drives_real_drag_source_and_success_swaps_once() {
         "the successful drop must not run a settled readback layout pass"
     );
     assert_eq!(
-        world.borrow().live_reads,
-        live_reads_before,
-        "the successful drop must not read live AX window facts"
+        world.borrow().interactive_writes - interactive_writes_before,
+        2,
+        "the successful drop must land the swapped tree exactly once, placing each of its two leaves"
+    );
+    // The landing derives every frame from the swapped tree, the screen bounds and
+    // Layout Memory, so it reads no window back. The one live read a drop causes is
+    // `present_focus_backdrop`'s fullscreen probe of the Focus Owner's window
+    // (engine_host.rs `present_focus_backdrop`): that decides whether the bubble is
+    // suppressed over a fullscreen window, which is presentation, not swap readback.
+    // A per-window readback would show up as a read of the other swapped leaf too.
+    let focused = host
+        .engine
+        .focused_window_id()
+        .expect("the swapped tree keeps a Focus Owner");
+    let live_read_ids = world.borrow().live_read_ids.clone();
+    assert_eq!(
+        &live_read_ids[live_read_ids_before..],
+        &[focused],
+        "the successful drop must not read the swapped windows back; only the focus backdrop probe may read live AX facts"
     );
     assert_eq!(
         world.borrow().limits_reads,
@@ -1715,7 +2054,9 @@ fn drag_target_prefers_the_latest_window_interaction_rect() {
     install_drag_tree(&mut host);
     host.apply_current_layout();
     let _ = host.scheduler.take_for_tick();
-    host.engine.model_mut().tree.config.padding.left = 200.0;
+    absorb_settled_layout_echoes(&mut host);
+    host.engine
+        .update_layout_config(|config| config.padding.left = 200.0);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -1768,6 +2109,159 @@ fn drag_target_prefers_the_latest_window_interaction_rect() {
 }
 
 #[test]
+fn a_drop_zone_resolves_and_lands_inside_the_current_known_space_only() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    let background_tree = host.engine.tree_for_space(SpaceId(7)).unwrap().clone();
+    let background_memory = host
+        .engine
+        .layout_memory_for_space(SpaceId(7))
+        .unwrap()
+        .clone();
+
+    // The active display moves to a second Known Space that owns its own pair, so
+    // the engine holds two Known Spaces with different Trees and Layout Memories.
+    for window_id in [WindowId(3), WindowId(4)] {
+        world.borrow_mut().windows.push(live_window(window_id));
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(8)]);
+    }
+    world.borrow_mut().space = SpaceId(8);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    world.borrow_mut().layer_order = vec![WindowId(3)];
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
+    world.borrow_mut().pointer = Point::new(750.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+    assert_eq!(
+        interaction.targets.borrow().last().copied().flatten(),
+        Some(DragSwapPlacement {
+            target_rect: Rect::new(500.0, 25.0, 500.0, 750.0),
+            drop_zone: Rect::new(590.0, 300.0, 320.0, 200.0),
+            drop_active: true,
+        }),
+        "the Drop Zone comes from the current Known Space's Tree and Layout Memory"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: pointer,
+    });
+
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(4), WindowId(3)],
+        "the drop swaps the current Known Space's two leaf slots"
+    );
+    assert_eq!(
+        host.engine.tree_for_space(SpaceId(7)),
+        Some(&background_tree),
+        "a drop never rewrites the Tree of a background Known Space"
+    );
+    assert_eq!(
+        host.engine.layout_memory_for_space(SpaceId(7)),
+        Some(&background_memory),
+        "a drop never records layout facts in a background Known Space"
+    );
+}
+
+#[test]
+fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    // A second Known Space whose split sits at a quarter of the visible frame:
+    // the same pointer is over its handle and over the background Space's first
+    // window, so only a projection read of the current Space can find it.
+    let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(21), WindowId(3));
+    let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(22), WindowId(4));
+    let current_root = spool_domain::ContainerNode::split(
+        spool_domain::NodeId(23),
+        SplitOrientation::Horizontal,
+        vec![first, second],
+        Some(vec![0.25, 0.75]),
+    );
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::in_space(SpaceId(8)).tiled(current_root),
+    );
+
+    world.borrow_mut().pointer = Point::new(250.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+    world.borrow_mut().pointer = Point::new(370.0, 400.0);
+    let pointer = world.borrow().pointer;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: pointer,
+    });
+
+    assert!(
+        host.drag.is_none(),
+        "a pointer over the current Space's handle never starts a window drag"
+    );
+    let current_ratios = host
+        .engine
+        .tree_for_space(SpaceId(8))
+        .unwrap()
+        .root()
+        .unwrap()
+        .ratios()
+        .to_vec();
+    assert!(
+        current_ratios[0] > 0.25 && current_ratios[1] < 0.75,
+        "the ratio change lands in the current Known Space: {current_ratios:?}"
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(7))
+            .unwrap()
+            .root()
+            .unwrap()
+            .ratios(),
+        &[0.5, 0.5],
+        "a handle drag never adjusts a background Known Space's ratios"
+    );
+}
+
+#[test]
 fn pointer_drag_without_a_tree_source_never_enters_the_swap_path() {
     let interaction = RecordingDragInteraction::default();
     let (mut host, world, _) = host_with_state_components(
@@ -1798,7 +2292,7 @@ fn pointer_drag_without_a_tree_source_never_enters_the_swap_path() {
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
     assert!(
@@ -1821,6 +2315,7 @@ fn drag_eligibility_is_independent_of_modifiers_and_does_not_activate_the_target
         host.start();
         install_drag_tree(&mut host);
         let _ = host.scheduler.take_for_tick();
+        absorb_settled_layout_echoes(&mut host);
         world.borrow_mut().activated.clear();
 
         world.borrow_mut().pointer = Point::new(250.0, 400.0);
@@ -1844,7 +2339,7 @@ fn drag_eligibility_is_independent_of_modifiers_and_does_not_activate_the_target
         });
 
         assert_eq!(
-            host.engine.model().tree.all_window_ids(),
+            current_view(&host.engine).tree().all_window_ids(),
             vec![WindowId(2), WindowId(1)],
             "modifiers must not change drag-to-swap eligibility: {modifiers:?}"
         );
@@ -1861,6 +2356,7 @@ fn mouse_up_before_adjacent_source_move_still_swaps_once() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -1882,7 +2378,7 @@ fn mouse_up_before_adjacent_source_move_still_swaps_once() {
         point: pointer,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)],
         "mouse-up alone must not commit before the source move fact arrives"
     );
@@ -1893,7 +2389,7 @@ fn mouse_up_before_adjacent_source_move_still_swaps_once() {
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
     assert_eq!(
@@ -1922,6 +2418,7 @@ fn pending_release_survives_tick_until_adjacent_source_move_arrives() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -1946,7 +2443,7 @@ fn pending_release_survives_tick_until_adjacent_source_move_arrives() {
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)],
         "a tick must not erase the adjacent source-move ordering fact"
     );
@@ -1985,7 +2482,7 @@ fn unresolved_release_without_a_source_move_does_not_leave_the_gate_closed() {
     host.on_tick();
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)],
         "a later source move must not revive a resolved release"
     );
@@ -2002,6 +2499,7 @@ fn real_window_drag_outside_drop_zone_marks_reconcile_without_swap() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2024,7 +2522,7 @@ fn real_window_drag_outside_drop_zone_marks_reconcile_without_swap() {
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
     assert!(
@@ -2041,6 +2539,7 @@ fn source_move_after_mouse_up_outside_drop_zone_requests_manual_reconcile() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2064,7 +2563,7 @@ fn source_move_after_mouse_up_outside_drop_zone_requests_manual_reconcile() {
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)],
         "a release outside the Drop Zone must not swap"
     );
@@ -2084,6 +2583,7 @@ fn source_move_after_mouse_up_outside_all_targets_requests_manual_reconcile() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2108,7 +2608,7 @@ fn source_move_after_mouse_up_outside_all_targets_requests_manual_reconcile() {
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)],
         "a release outside every target must not swap"
     );
@@ -2128,6 +2628,9 @@ fn drag_feedback_switches_between_targets_and_hides_immediately() {
         Box::new(interaction.clone()),
     );
     host.start();
+    // Drained before Window 3 joins the tree: spending an echo for a window that has
+    // none would plant a dirty mark whose tick writes the leaves and re-arms them.
+    absorb_settled_layout_echoes(&mut host);
     let first = spool_domain::ContainerNode::leaf(spool_domain::NodeId(1), WindowId(1));
     let second = spool_domain::ContainerNode::leaf(spool_domain::NodeId(2), WindowId(2));
     let third = spool_domain::ContainerNode::leaf(spool_domain::NodeId(3), WindowId(3));
@@ -2137,12 +2640,13 @@ fn drag_feedback_switches_between_targets_and_hides_immediately() {
         vec![first.clone(), second.clone(), third.clone()],
         Some(vec![1.0 / 3.0, 1.0 / 3.0, 1.0 / 3.0]),
     );
-    host.engine.model_mut().tree.set_root(Some(root));
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(first.id()));
-    host.engine.model_mut().layout_memory = Default::default();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(root)
+            .focused_on(first.id())
+            .without_layout_facts(),
+    );
     let _ = host.scheduler.take_for_tick();
 
     world.borrow_mut().pointer = Point::new(160.0, 400.0);
@@ -2212,6 +2716,7 @@ fn late_source_move_arms_with_latest_drag_pointer_without_reading_global_pointer
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     let down = Point::new(250.0, 400.0);
     world.borrow_mut().pointer = down;
@@ -2251,6 +2756,7 @@ fn consecutive_real_drags_reuse_the_gate_without_arming_from_stale_facts() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2272,7 +2778,7 @@ fn consecutive_real_drags_reuse_the_gate_without_arming_from_stale_facts() {
         point: pointer,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
 
@@ -2292,7 +2798,7 @@ fn consecutive_real_drags_reuse_the_gate_without_arming_from_stale_facts() {
         point: pointer,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)],
         "a stale fact for the previous source must not arm the next real drag"
     );
@@ -2306,7 +2812,7 @@ fn consecutive_real_drags_reuse_the_gate_without_arming_from_stale_facts() {
         point: pointer,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)],
         "the next gesture must commit once its own source moves after the echo"
     );
@@ -2322,6 +2828,7 @@ fn assert_lifecycle_event_cancels_active_drag(event: SystemEvent) {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     let down = Point::new(250.0, 400.0);
     world.borrow_mut().pointer = down;
@@ -2423,7 +2930,7 @@ fn system_lifecycle_events_discard_pending_real_drag_release() {
             "{event:?} must discard the pending drag instead of completing it as a miss"
         );
         assert_eq!(
-            host.engine.model().tree.all_window_ids(),
+            current_view(&host.engine).tree().all_window_ids(),
             vec![WindowId(1), WindowId(2)]
         );
     }
@@ -2439,6 +2946,7 @@ fn same_source_interactive_geometry_echo_does_not_arm_consecutive_drag() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2460,7 +2968,7 @@ fn same_source_interactive_geometry_echo_does_not_arm_consecutive_drag() {
         point: first_drop,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
 
@@ -2486,7 +2994,7 @@ fn same_source_interactive_geometry_echo_does_not_arm_consecutive_drag() {
         "the previous interactive write's same-source geometry echo must not arm the next drag"
     );
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
 
@@ -2495,7 +3003,7 @@ fn same_source_interactive_geometry_echo_does_not_arm_consecutive_drag() {
         point: second_drag,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)],
         "an echo-only movement fact must not produce a swap"
     );
@@ -2529,6 +3037,76 @@ fn settled_layout_writes_suppress_their_own_geometry_echo() {
             .expect("unrelated geometry facts still schedule a reconcile")
             .contains(spool_domain::DirtyReason::WindowMoved)
     );
+}
+
+#[test]
+fn a_settled_layout_echo_does_not_arm_the_next_real_drag() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    // The settled layout pass wrote Window 1, so the first geometry fact for it is
+    // that pass's own echo and must be absorbed instead of arming the gesture.
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    let drag = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = drag;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: drag,
+    });
+    assert!(
+        interaction.targets.borrow().iter().all(Option::is_none),
+        "a settled layout echo must not present drag feedback"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: drag,
+    });
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "an echo-only movement fact must not produce a swap"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "an echo-only gesture must not mark a manual reconcile"
+    );
+
+    // The echo is spent, so the next same-source fact is a genuine native drag.
+    world.borrow_mut().pointer = down;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    world.borrow_mut().pointer = drag;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: drag,
+    });
+    let target = interaction
+        .targets
+        .borrow()
+        .last()
+        .copied()
+        .flatten()
+        .expect("a genuine same-source move must arm the gesture");
+    assert!(target.drop_active);
 }
 
 #[test]
@@ -2581,7 +3159,7 @@ fn vanishing_pending_release_does_not_cancel_the_next_producer() {
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)],
         "vanishing the previous source must not release the active stand-in producer"
     );
@@ -2619,7 +3197,7 @@ fn content_drag_without_window_movement_does_not_swap_or_mark() {
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
     assert!(
@@ -2637,7 +3215,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
     let (mut host, world, _) = host_with_state();
     host.start();
     install_drag_tree(&mut host);
-    host.engine.model_mut().tree.config.gap = 10.0;
+    host.engine.update_layout_config(|config| config.gap = 10.0);
     let _ = host.scheduler.take_for_tick();
 
     let regular_writes_before = world.borrow().writes;
@@ -2657,7 +3235,12 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         origin: PointerOrigin::Local,
         point: pointer,
     });
-    let ratios = host.engine.model().tree.root().unwrap().ratios().to_vec();
+    let ratios = current_view(&host.engine)
+        .tree()
+        .root()
+        .unwrap()
+        .ratios()
+        .to_vec();
     assert!(
         ratios[0] > 0.5 && ratios[1] < 0.5,
         "ratios must follow the drag: {ratios:?}"
@@ -2710,6 +3293,7 @@ fn a_vanished_drag_source_clears_feedback_and_releases_its_gate() {
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    absorb_settled_layout_echoes(&mut host);
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
     world.borrow_mut().layer_order = vec![WindowId(1)];
@@ -2755,13 +3339,13 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
     };
     let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
     host.start();
-    install_drag_tree(&mut host);
-    let second_leaf = host.engine.model().tree.find_leaf(WindowId(2)).unwrap().0;
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(second_leaf));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(drag_tree())
+            .focused_on_window(WindowId(1))
+            .focused_on_window(WindowId(2)),
+    );
     world.borrow_mut().activated.clear();
     let _ = host.scheduler.take_for_tick();
 
@@ -2818,7 +3402,7 @@ fn standin_drag_below_eight_points_never_arms_or_swaps() {
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)],
         "7.9pt must remain below the stand-in arm threshold"
     );
@@ -2880,7 +3464,7 @@ fn standin_drag_inside_target_frame_but_outside_drop_zone_is_a_non_reconciling_m
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)]
     );
     assert!(
@@ -2910,7 +3494,8 @@ fn standin_target_uses_cached_proxy_rect_and_the_shared_fixed_drop_zone() {
     host.apply_current_layout();
     let _ = host.scheduler.take_for_tick();
 
-    host.engine.model_mut().tree.config.padding.left = 200.0;
+    host.engine
+        .update_layout_config(|config| config.padding.left = 200.0);
     let down = Point::new(250.0, 400.0);
     world.borrow_mut().pointer = down;
     world.borrow_mut().layer_order = vec![WindowId(999)];
@@ -2940,7 +3525,7 @@ fn standin_target_uses_cached_proxy_rect_and_the_shared_fixed_drop_zone() {
         point: proxy_only,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(1), WindowId(2)],
         "the outer proxy frame alone is not a valid drop"
     );
@@ -2971,7 +3556,7 @@ fn standin_target_uses_cached_proxy_rect_and_the_shared_fixed_drop_zone() {
         point: drop,
     });
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
 }
@@ -3041,7 +3626,7 @@ fn a_stand_in_drag_uses_the_same_tree_swap_and_interactive_layout() {
     });
 
     assert_eq!(
-        host.engine.model().tree.all_window_ids(),
+        current_view(&host.engine).tree().all_window_ids(),
         vec![WindowId(2), WindowId(1)]
     );
     assert!(
@@ -3064,17 +3649,23 @@ fn moving_a_split_container_to_hidden_space_keeps_focus_on_the_source_space() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
-    let windows = host.engine.model().tree.all_window_ids();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
+    let windows = current_view(&host.engine).tree().all_window_ids();
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
-    assert!(host.engine.model().tree.all_window_ids().is_empty());
+    assert!(
+        current_view(&host.engine)
+            .tree()
+            .all_window_ids()
+            .is_empty()
+    );
     assert_eq!(
         host.engine
             .tree_for_space(SpaceId(8))
@@ -3082,9 +3673,75 @@ fn moving_a_split_container_to_hidden_space_keeps_focus_on_the_source_space() {
             .all_window_ids(),
         windows
     );
-    assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
+    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().spaces[&WindowId(1)], vec![SpaceId(8)]);
     assert_eq!(world.borrow().spaces[&WindowId(2)], vec![SpaceId(8)]);
+}
+
+#[test]
+fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let before = host.engine.window_ids_for_space(SpaceId(7));
+    assert_eq!(before, vec![WindowId(1), WindowId(2)]);
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
+
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+
+    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
+    assert!(host.engine.window_ids_for_space(SpaceId(7)).is_empty());
+    assert_eq!(host.engine.window_ids_for_space(SpaceId(8)), before);
+    for window_id in [WindowId(1), WindowId(2)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(7))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_none(),
+            "a window that left a Known Space keeps no layout fact there"
+        );
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_none(),
+            "the target forgets the rect the window had before it arrived"
+        );
+    }
+
+    world.borrow_mut().space = SpaceId(8);
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(8));
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(
+        host.engine.window_ids_for_space(SpaceId(8)),
+        before,
+        "the target's membership survives its first layout pass"
+    );
+    for window_id in [WindowId(1), WindowId(2)] {
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(8))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_some(),
+            "the target's layout pass records the moved windows"
+        );
+        assert!(
+            host.engine
+                .layout_memory_for_space(SpaceId(7))
+                .unwrap()
+                .interaction_rect(window_id)
+                .is_none(),
+            "the source stays clean after the target lays the windows out"
+        );
+    }
 }
 
 #[test]
@@ -3092,10 +3749,11 @@ fn moving_a_split_container_submits_the_complete_window_batch_once() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
-    let windows = host.engine.model().tree.all_window_ids();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
+    let windows = current_view(&host.engine).tree().all_window_ids();
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
@@ -3123,19 +3781,18 @@ fn moving_a_split_into_a_nonempty_target_tree_inserts_without_retiling() {
         WindowId(3),
         Rect::new(0.0, 25.0, 1000.0, 750.0),
     ));
-    let source_root = host.engine.model().tree.root().unwrap().clone();
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(source_root.id()));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    let source_root = current_view(&host.engine).tree().root().unwrap().clone();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on(source_root.id()),
+    );
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
-    assert!(host.engine.model().tree.root().is_none());
-    assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
+    assert!(current_view(&host.engine).tree().root().is_none());
+    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
     let target = host.engine.tree_for_space(SpaceId(8)).unwrap();
     let root = target.root().unwrap();
     assert_eq!(root.ratios(), &[0.5, 0.5]);
@@ -3182,9 +3839,10 @@ fn moving_a_split_with_desktop_io_disabled_does_not_adopt_unrelated_windows() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
     host.disable_desktop_io_for_e2e();
     world.borrow_mut().windows.push(live_window(WindowId(3)));
     world
@@ -3196,7 +3854,12 @@ fn moving_a_split_with_desktop_io_disabled_does_not_adopt_unrelated_windows() {
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
-    assert!(host.engine.model().tree.all_window_ids().is_empty());
+    assert!(
+        current_view(&host.engine)
+            .tree()
+            .all_window_ids()
+            .is_empty()
+    );
 }
 
 #[test]
@@ -3212,7 +3875,12 @@ fn moving_with_follow_switches_to_the_target_space_and_focuses_the_container() {
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
     assert_eq!(host.focused_window_id(), Some(focused));
-    assert!(host.engine.model().tree.all_window_ids().contains(&focused));
+    assert!(
+        current_view(&host.engine)
+            .tree()
+            .all_window_ids()
+            .contains(&focused)
+    );
     assert_eq!(world.borrow().space, SpaceId(8));
 }
 
@@ -3221,10 +3889,11 @@ fn partial_window_space_move_immediately_reconciles_actual_membership() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
-    let before = host.engine.model().tree.all_window_ids();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
+    let before = current_view(&host.engine).tree().all_window_ids();
     world.borrow_mut().move_window_limit = Some(1);
 
     let outcome =
@@ -3232,7 +3901,10 @@ fn partial_window_space_move_immediately_reconciles_actual_membership() {
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Partial);
     assert_eq!(before.len(), 2);
-    assert_eq!(host.engine.model().tree.all_window_ids(), vec![WindowId(2)]);
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
+        vec![WindowId(2)]
+    );
     assert_eq!(
         host.engine
             .tree_for_space(SpaceId(8))
@@ -3252,10 +3924,11 @@ fn source_target_transient_membership_is_partial_not_committed_as_a_full_move() 
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
-    let before = host.engine.model().tree.all_window_ids();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
+    let before = current_view(&host.engine).tree().all_window_ids();
     world.borrow_mut().window_move_memberships = Some(HashMap::from([
         (WindowId(1), vec![SpaceId(7), SpaceId(8)]),
         (WindowId(2), vec![SpaceId(8)]),
@@ -3265,7 +3938,10 @@ fn source_target_transient_membership_is_partial_not_committed_as_a_full_move() 
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Partial);
-    assert_eq!(host.engine.model().tree.all_window_ids(), vec![WindowId(1)]);
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
+        vec![WindowId(1)]
+    );
     assert!(
         host.engine
             .tree_for_space(SpaceId(8))
@@ -3281,10 +3957,11 @@ fn source_removed_target_present_membership_commits_the_full_move() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
-    let before = host.engine.model().tree.all_window_ids();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
+    let before = current_view(&host.engine).tree().all_window_ids();
     world.borrow_mut().window_move_memberships = Some(HashMap::from([
         (WindowId(1), vec![SpaceId(8)]),
         (WindowId(2), vec![SpaceId(8)]),
@@ -3294,7 +3971,12 @@ fn source_removed_target_present_membership_commits_the_full_move() {
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
-    assert!(host.engine.model().tree.all_window_ids().is_empty());
+    assert!(
+        current_view(&host.engine)
+            .tree()
+            .all_window_ids()
+            .is_empty()
+    );
     assert_eq!(
         host.engine
             .tree_for_space(SpaceId(8))
@@ -3309,10 +3991,11 @@ fn indeterminate_window_space_move_still_requires_membership_readback() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
-    let before = host.engine.model().tree.all_window_ids();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
+    let before = current_view(&host.engine).tree().all_window_ids();
     world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Indeterminate;
 
     let outcome =
@@ -3333,9 +4016,10 @@ fn indeterminate_partial_membership_is_not_committed_as_a_full_move() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
     world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Indeterminate;
     world.borrow_mut().move_window_limit = Some(1);
 
@@ -3350,7 +4034,10 @@ fn indeterminate_partial_membership_is_not_committed_as_a_full_move() {
             .all_window_ids(),
         vec![WindowId(1)]
     );
-    assert_eq!(host.engine.model().tree.all_window_ids(), vec![WindowId(2)]);
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
+        vec![WindowId(2)]
+    );
 }
 
 #[test]
@@ -3361,7 +4048,7 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
 
     for outcome in [SpaceSwitchOutcome::Failed, SpaceSwitchOutcome::Unsupported] {
         let current_space = host.engine.current_space();
-        let tree = host.engine.model().tree.clone();
+        let tree = current_view(&host.engine).tree().clone();
         let activated = world.borrow().activated.clone();
         let writes = world.borrow().writes;
         world.borrow_mut().switch_space_outcome = outcome;
@@ -3371,7 +4058,7 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
             SpaceSwitchCommandOutcome::from(outcome)
         );
         assert_eq!(host.engine.current_space(), current_space);
-        assert_eq!(host.engine.model().tree, tree);
+        assert_eq!(current_view(&host.engine).tree(), &tree);
         assert_eq!(world.borrow().activated, activated);
         assert_eq!(world.borrow().writes, writes);
         assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(7)));
@@ -3383,14 +4070,14 @@ fn unsupported_window_space_bridge_does_not_mutate_the_container_tree() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let before = host.engine.model().tree.all_window_ids();
+    let before = current_view(&host.engine).tree().all_window_ids();
     world.borrow_mut().window_move_outcome = WindowSpaceMoveOutcome::Unsupported;
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Unsupported);
-    assert_eq!(host.engine.model().tree.all_window_ids(), before);
+    assert_eq!(current_view(&host.engine).tree().all_window_ids(), before);
 }
 
 #[test]
@@ -3501,6 +4188,7 @@ fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
 
+    host.engine.ensure_space(SpaceId(8));
     host.engine.switch_space(SpaceId(8));
     host.engine.retile(
         &[WindowId(3), WindowId(4)],
@@ -3515,9 +4203,10 @@ fn switch_space_target_activates_the_active_leaf_of_remembered_split_focus() {
         floating_entry: None,
     });
     assert!(matches!(
-        host.engine.model().focus_owner(),
-        FocusOwner::Tiling(node_id) if host.engine.model().tree.find_node(node_id).is_some_and(|node| node.is_split())
+        host.engine.focus_owner(),
+        FocusOwner::Tiling(node_id) if current_view(&host.engine).tree().find_node(node_id).is_some_and(|node| node.is_split())
     ));
+    host.engine.ensure_space(SpaceId(7));
     host.engine.switch_space(SpaceId(7));
     let activated_before_switch = world.borrow().activated.len();
 
@@ -3918,7 +4607,7 @@ fn focus_display_all_vanished_candidates_fall_back_to_pointer_only() {
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
     assert!(world.borrow().activated.is_empty());
     assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
+    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
     assert!(
         host.engine
             .tree_for_space(SpaceId(8))
@@ -3973,11 +4662,13 @@ fn focus_display_upserts_a_new_frontmost_window_into_an_existing_target_tree() {
         },
     ];
     host.start();
+    host.engine.ensure_space(SpaceId(8));
     host.engine.switch_space(SpaceId(8));
     host.engine.retile(
         &[WindowId(2), WindowId(3)],
         Rect::new(1000.0, 25.0, 1200.0, 850.0),
     );
+    host.engine.ensure_space(SpaceId(7));
     host.engine.switch_space(SpaceId(7));
     world.borrow_mut().activated.clear();
 
@@ -4041,12 +4732,14 @@ fn focus_display_activates_the_frontmost_managed_window_in_the_target_space() {
         },
     ];
     host.start();
+    host.engine.ensure_space(SpaceId(8));
     host.engine.switch_space(SpaceId(8));
     host.engine.retile(
         &[WindowId(2), WindowId(3)],
         Rect::new(0.0, 0.0, 1000.0, 750.0),
     );
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    host.engine.ensure_space(SpaceId(7));
     host.engine.switch_space(SpaceId(7));
     world.borrow_mut().activated.clear();
 
@@ -4080,6 +4773,7 @@ fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
         floating_entry: None,
     });
 
+    host.engine.ensure_space(SpaceId(8));
     host.engine.switch_space(SpaceId(8));
     host.engine.retile(
         &[WindowId(3), WindowId(4)],
@@ -4089,6 +4783,7 @@ fn tree_payload_reports_remembered_focus_for_each_initialized_space() {
         command: FocusCommand::Right,
         floating_entry: None,
     });
+    host.engine.ensure_space(SpaceId(7));
     host.engine.switch_space(SpaceId(7));
 
     let payload = host.tree_payload();
@@ -4119,6 +4814,7 @@ fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
 
     let (mut host, _, _) = host_with_state();
     host.start();
+    host.engine.ensure_space(SpaceId(8));
     host.engine.switch_space(SpaceId(8));
     host.engine.retile(
         &[WindowId(3), WindowId(4)],
@@ -4128,6 +4824,7 @@ fn tree_payload_falls_back_when_hidden_space_focused_container_is_removed() {
         command: FocusCommand::Right,
         floating_entry: None,
     });
+    host.engine.ensure_space(SpaceId(7));
     host.engine.switch_space(SpaceId(7));
     host.engine.remove_from_space(SpaceId(8), WindowId(4));
 
@@ -4194,14 +4891,17 @@ fn moving_a_floating_container_to_another_space_keeps_it_floating() {
     host.start();
     host.engine.add_floating_window(WindowId(9));
     host.engine.focus_floating_window(WindowId(9));
-    host.engine.model_mut().synchronize_focus_from_tree();
     host.engine.focus_floating_window(WindowId(9));
 
     let outcome =
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
-    assert!(!host.engine.model().floating_layer().contains(WindowId(9)));
+    assert!(
+        !current_view(&host.engine)
+            .floating_layer()
+            .contains(WindowId(9))
+    );
     assert!(
         host.engine
             .floating_layer_for_space(SpaceId(8))
@@ -4240,7 +4940,7 @@ fn follow_failure_after_full_move_keeps_engine_on_source_and_reports_moved_follo
         1
     );
     assert_eq!(
-        host.engine.model().tree.all_window_ids().len(),
+        current_view(&host.engine).tree().all_window_ids().len(),
         1,
         "source must retain only the windows that were not moved"
     );
@@ -4251,9 +4951,10 @@ fn following_a_moved_split_container_activates_a_descendant_window() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
     world.borrow_mut().activated.clear();
 
     let outcome =
@@ -4282,13 +4983,16 @@ fn hidden_space_floating_containers_stay_out_of_the_tiling_tree_during_reconcile
     host.start();
     host.engine.ensure_space(SpaceId(8));
     host.engine.add_floating_window(WindowId(9));
-    assert!(host.engine.move_container_to_space(
-        SpaceId(7),
-        SpaceId(8),
-        spool_domain::ContainerId::floating(WindowId(9)),
-        Rect::new(1000.0, 25.0, 1000.0, 800.0),
-        false,
-    ));
+    assert_eq!(
+        host.engine.move_container_to_space(
+            SpaceId(7),
+            SpaceId(8),
+            spool_domain::ContainerId::floating(WindowId(9)),
+            Rect::new(1000.0, 25.0, 1000.0, 800.0),
+            false,
+        ),
+        spool_domain::ContainerSpaceMoveOutcome::Moved
+    );
 
     let _ = host.request_reconcile();
 
@@ -4320,13 +5024,16 @@ fn hidden_space_floating_containers_are_removed_when_their_window_closes() {
     host.start();
     host.engine.ensure_space(SpaceId(8));
     host.engine.add_floating_window(WindowId(9));
-    assert!(host.engine.move_container_to_space(
-        SpaceId(7),
-        SpaceId(8),
-        spool_domain::ContainerId::floating(WindowId(9)),
-        Rect::new(1000.0, 25.0, 1000.0, 800.0),
-        false,
-    ));
+    assert_eq!(
+        host.engine.move_container_to_space(
+            SpaceId(7),
+            SpaceId(8),
+            spool_domain::ContainerId::floating(WindowId(9)),
+            Rect::new(1000.0, 25.0, 1000.0, 800.0),
+            false,
+        ),
+        spool_domain::ContainerSpaceMoveOutcome::Moved
+    );
     world
         .borrow_mut()
         .windows
@@ -4417,7 +5124,7 @@ fn returning_to_a_space_restores_its_floating_focus() {
     host.engine.add_floating_window(WindowId(77));
     host.engine.focus_floating_window(WindowId(77));
     assert_eq!(
-        host.engine.model().focus_owner(),
+        host.engine.focus_owner(),
         FocusOwner::Floating(WindowId(77))
     );
 
@@ -4432,7 +5139,7 @@ fn returning_to_a_space_restores_its_floating_focus() {
     );
 
     assert_eq!(
-        host.engine.model().focus_owner(),
+        host.engine.focus_owner(),
         FocusOwner::Floating(WindowId(77))
     );
     assert_eq!(
@@ -4447,8 +5154,8 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
     host.start();
     world.borrow_mut().focused_window = Some(WindowId(1));
     let current_space = host.engine.current_space();
-    let focus_owner = host.engine.model().focus_owner();
-    let tree = host.engine.model().tree.clone();
+    let focus_owner = host.engine.focus_owner();
+    let tree = current_view(&host.engine).tree().clone();
     let activated = world.borrow().activated.clone();
     let pointer = world.borrow().pointer;
     let writes = world.borrow().writes;
@@ -4461,8 +5168,8 @@ fn focus_display_direction_on_single_display_returns_no_neighbour() {
         DisplayFocusOutcome::NoNeighbour
     );
     assert_eq!(host.engine.current_space(), current_space);
-    assert_eq!(host.engine.model().focus_owner(), focus_owner);
-    assert_eq!(host.engine.model().tree, tree);
+    assert_eq!(host.engine.focus_owner(), focus_owner);
+    assert_eq!(current_view(&host.engine).tree(), &tree);
     assert_eq!(world.borrow().activated, activated);
     assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
     assert_eq!(world.borrow().pointer, pointer);
@@ -4532,7 +5239,7 @@ fn focus_display_empty_target_warps_pointer_and_persists_for_relative_space_swit
         DisplayFocusOutcome::Focused
     );
     assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
-    assert_eq!(host.engine.model().focus_owner(), FocusOwner::None);
+    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
     assert_eq!(world.borrow().focused_window, Some(WindowId(1)));
     assert_eq!(world.borrow().activated, activated_before_focus);
     assert_eq!(world.borrow().pointer, Point::new(1600.0, 450.0));
@@ -4615,9 +5322,9 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             _ => unreachable!(),
         }
         let current_space = host.engine.current_space();
-        let focus_owner = host.engine.model().focus_owner();
-        let tree = host.engine.model().tree.clone();
-        let floating_order = host.engine.model().floating_layer().order().to_vec();
+        let focus_owner = host.engine.focus_owner();
+        let tree = current_view(&host.engine).tree().clone();
+        let floating_order = current_view(&host.engine).floating_layer().order().to_vec();
         let remembered_focus = host
             .engine
             .initialized_spaces()
@@ -4637,10 +5344,10 @@ fn focus_display_activation_and_pointer_failures_leave_local_state_unchanged() {
             DisplayFocusOutcome::Failed
         );
         assert_eq!(host.engine.current_space(), current_space);
-        assert_eq!(host.engine.model().focus_owner(), focus_owner);
-        assert_eq!(host.engine.model().tree, tree);
+        assert_eq!(host.engine.focus_owner(), focus_owner);
+        assert_eq!(current_view(&host.engine).tree(), &tree);
         assert_eq!(
-            host.engine.model().floating_layer().order(),
+            current_view(&host.engine).floating_layer().order(),
             floating_order.as_slice()
         );
         assert_eq!(
@@ -4711,10 +5418,7 @@ fn focus_display_activates_floating_container_when_target_tree_is_empty() {
         )),
         spool_domain::DisplayFocusOutcome::Focused
     );
-    assert_eq!(
-        host.engine.model().focus_owner(),
-        FocusOwner::Floating(WindowId(9))
-    );
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Floating(WindowId(9)));
     assert_eq!(world.borrow().activated.last(), Some(&WindowId(9)));
 }
 
@@ -4852,26 +5556,22 @@ fn focus_display_split_falls_back_to_a_live_sibling_leaf() {
         },
     ];
     host.start();
-    host.engine.switch_space(SpaceId(8));
-    let root = spool_domain::ContainerNode::split(
-        spool_domain::NodeId(500),
-        spool_domain::SplitOrientation::Horizontal,
-        vec![
-            spool_domain::ContainerNode::leaf(spool_domain::NodeId(501), WindowId(1)),
-            spool_domain::ContainerNode::leaf(spool_domain::NodeId(502), WindowId(2)),
-        ],
-        Some(vec![0.5, 0.5]),
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::in_space(SpaceId(8))
+            .tiled(spool_domain::ContainerNode::split(
+                spool_domain::NodeId(500),
+                spool_domain::SplitOrientation::Horizontal,
+                vec![
+                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(501), WindowId(1)),
+                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(502), WindowId(2)),
+                ],
+                Some(vec![0.5, 0.5]),
+            ))
+            .focused_on(spool_domain::NodeId(502))
+            .focused_on(spool_domain::NodeId(500)),
     );
-    host.engine.model_mut().tree.set_root(Some(root));
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(spool_domain::NodeId(502)));
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(spool_domain::NodeId(500)));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    host.engine.ensure_space(SpaceId(7));
     host.engine.switch_space(SpaceId(7));
     world.borrow_mut().vanish_activation_for = Some(WindowId(2));
     world.borrow_mut().activated.clear();
@@ -4944,26 +5644,22 @@ fn focus_display_activates_an_active_leaf_when_target_focus_is_split() {
     ]);
     host.start();
     host.engine.ensure_space(SpaceId(8));
-    host.engine.switch_space(SpaceId(8));
-    let root = spool_domain::ContainerNode::split(
-        spool_domain::NodeId(500),
-        spool_domain::SplitOrientation::Horizontal,
-        vec![
-            spool_domain::ContainerNode::leaf(spool_domain::NodeId(501), WindowId(1)),
-            spool_domain::ContainerNode::leaf(spool_domain::NodeId(502), WindowId(2)),
-        ],
-        Some(vec![0.5, 0.5]),
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::in_space(SpaceId(8))
+            .tiled(spool_domain::ContainerNode::split(
+                spool_domain::NodeId(500),
+                spool_domain::SplitOrientation::Horizontal,
+                vec![
+                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(501), WindowId(1)),
+                    spool_domain::ContainerNode::leaf(spool_domain::NodeId(502), WindowId(2)),
+                ],
+                Some(vec![0.5, 0.5]),
+            ))
+            .focused_on(spool_domain::NodeId(502))
+            .focused_on(spool_domain::NodeId(500)),
     );
-    host.engine.model_mut().tree.set_root(Some(root));
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(spool_domain::NodeId(502)));
-    host.engine
-        .model_mut()
-        .tree
-        .set_focused_node(Some(spool_domain::NodeId(500)));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    host.engine.ensure_space(SpaceId(7));
     host.engine.switch_space(SpaceId(7));
     world.borrow_mut().activated.clear();
 
@@ -4974,7 +5670,7 @@ fn focus_display_activates_an_active_leaf_when_target_focus_is_split() {
         spool_domain::DisplayFocusOutcome::Focused
     );
     assert_eq!(
-        host.engine.model().focus_owner(),
+        host.engine.focus_owner(),
         FocusOwner::Tiling(spool_domain::NodeId(500))
     );
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
@@ -5014,7 +5710,11 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
             .all_window_ids()
             .is_empty()
     );
-    assert!(!host.engine.model().floating_layer().contains(WindowId(9)));
+    assert!(
+        !current_view(&host.engine)
+            .floating_layer()
+            .contains(WindowId(9))
+    );
 }
 
 #[test]
@@ -5080,9 +5780,10 @@ fn paused_partial_move_still_performs_membership_reconcile() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
-    let root_id = host.engine.model().tree.root().unwrap().id();
-    host.engine.model_mut().tree.set_focused_node(Some(root_id));
-    host.engine.model_mut().synchronize_focus_from_tree();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current().focused_on_root(),
+    );
     let _ = host.execute(EngineCommand::Toggle);
     assert!(!host.engine.tiling_enabled());
     world.borrow_mut().move_window_limit = Some(1);
@@ -5091,7 +5792,10 @@ fn paused_partial_move_still_performs_membership_reconcile() {
         host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
 
     assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Partial);
-    assert_eq!(host.engine.model().tree.all_window_ids(), vec![WindowId(2)]);
+    assert_eq!(
+        current_view(&host.engine).tree().all_window_ids(),
+        vec![WindowId(2)]
+    );
     assert_eq!(
         host.engine
             .tree_for_space(SpaceId(8))
