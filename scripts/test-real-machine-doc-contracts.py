@@ -119,6 +119,22 @@ def test_evidence_descendant_may_only_change_evidence_documents():
     assert any("scripts/test-e2e" in error and "runtime code" in error for error in errors), errors
 
 
+def test_missing_runtime_copy_is_allowed_only_for_new_tickets():
+    contract = evidence_contract()
+
+    assert (
+        contract["validate_missing_runtime_copy"](
+            Path(".scratch/known-spaces-deepening/issues/07-human-required-acceptance.md")
+        )
+        == []
+    ), "a ticket created after the runtime commit has no frozen content to rewrite"
+
+    rejected = contract["validate_missing_runtime_copy"](
+        Path("docs/agents/real-machine-regression.md")
+    )
+    assert rejected, "a missing runbook copy must not be tolerated"
+
+
 def test_evidence_content_allows_only_ticket_evidence_fields():
     contract = evidence_contract()
     path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")

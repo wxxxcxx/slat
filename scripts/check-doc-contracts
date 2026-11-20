@@ -531,6 +531,20 @@ def validate_evidence_content(path: Path, before: str, after: str):
     return [f"{path} is not an evidence-only ticket or runbook path"]
 
 
+def validate_missing_runtime_copy(path: Path) -> list:
+    """Decide what a path that does not exist at the runtime commit means.
+
+    A ticket created after the runtime commit has no frozen content to compare
+    against, so it cannot have rewritten a closed-out Status, Evidence field,
+    acceptance box or Answer. Every other evidence-only path must already exist
+    at the runtime commit; treating a missing copy as tolerant would silently
+    drop the content check.
+    """
+
+    if is_ticket_path(Path(path)):
+        return []
+    return [f"{path} must exist at the runtime code commit"]
+
 def validate_evidence_descendant(runtime_commit: str, current_commit: str, paths):
     if runtime_commit == current_commit:
         return []
@@ -1016,9 +1030,12 @@ def check_real_machine_evidence_contract() -> None:
             if is_evidence_json_path(path):
                 result.stdout = ""
             else:
-                errors.append(
-                    f"cannot read {raw_path} at runtime code commit: {result.stderr.strip()}"
-                )
+                missing_errors = validate_missing_runtime_copy(path)
+                if missing_errors:
+                    errors.extend(missing_errors)
+                    errors.append(
+                        f"cannot read {raw_path} at runtime code commit: {result.stderr.strip()}"
+                    )
                 continue
         try:
             current_text = (ROOT / path).read_text(encoding="utf-8")
