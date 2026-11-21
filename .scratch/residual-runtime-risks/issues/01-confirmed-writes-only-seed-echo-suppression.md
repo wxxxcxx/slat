@@ -18,9 +18,9 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 
 **为什么需要真机**：这条路径的最终证据是真实窗口写入被拒后能否恢复到正确位置，只有真机系统探针能证明；确定性测试只能证明抑制表内容正确。
 
-- [ ] 写入被拒绝时，该窗口的下一个真实移动事实仍产生脏标记
-- [ ] 写入确认生效时，回声抑制行为与现在一致，既有回声测试全部通过
-- [ ] 新增确定性测试覆盖"写入被拒 → 之后一次真实移动 → 出现脏标记"
+- [x] 写入被拒绝时，该窗口的下一个真实移动事实仍产生脏标记
+- [x] 写入确认生效时，回声抑制行为与现在一致，既有回声测试全部通过
+- [x] 新增确定性测试覆盖"写入被拒 → 之后一次真实移动 → 出现脏标记"
 - [ ] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-WRITE-001` 与 `RM-RECON-001` 通过
 - [ ] 证据文件与 runbook 的当前证据小节记录本次运行
 - [x] 在冻结的 runtime commit 或其祖先内对齐契约文档：把 `docs/agents/commit-workflow.md` 里"runtime commit 包含 tests"改为与纯测试豁免一致（`#[cfg(test)]` 代码改动不算 runtime commit），并把 `docs/agents/real-machine-regression.md` 的票据权限摘要改成指向 `docs/agents/issue-tracker.md` 的权威清单
@@ -29,3 +29,11 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 ## Comments
 
 - 分诊（2026-11-21）：这一项要求的文档对齐已在 runbook 处于 pending（无任何已记录 runtime commit）时完成，因此下一份基线天然包含它，不需要与本票的生产代码改动挤在同一个提交里。`docs/agents/commit-workflow.md` 已把“runtime commit 包含 tests”改为与 `#[cfg(test)]` 纯测试豁免一致；`docs/agents/real-machine-regression.md` 的票据权限摘要已改为指向 `docs/agents/issue-tracker.md` 的权威清单。本票因此只剩生产代码改动与真机 core 证据。
+
+## Answer
+
+实现已落在 runtime commit `b08aafc6`：`LayoutPassReport.written_windows` 保留“尝试写入”语义，新增 `accepted_windows` 只收集 `WindowWriting::place` / `park` 返回 `Ok` 的窗口；settled 与 interactive 两条布局路径都只让 `accepted_windows` 种下 Layout Geometry Echo 抑制。被拒绝的写入仍产生原有诊断，且不再吞掉该窗口下一次真实 `WindowMoved`。
+
+确定性测试覆盖：拒绝写入后下一次 `Moved` 产生 `WindowMoved` 脏标记；混合拒绝/成功报告只接受成功窗口；interactive 拒绝不进入 `accepted_windows`；既有成功写入 echo suppression 仍通过。
+
+证据边界：ADR-0008 已取消 readback，所以这里的“成功”只表示写入请求由 `WindowWriting` 返回 `Ok`，不声称已经读回确认最终 frame。真机 core run `20261121T141738-72572` 中 `RM-WRITE-001`（6.552s）与 `RM-RECON-001`（6.505s）PASS；但该 full-core 运行另有 4 个与外部常驻 daemon 冲突相关的 FAIL，因此不能作为完整当前证据，票据继续保持 `claimed`。
