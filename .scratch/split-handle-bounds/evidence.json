@@ -1,11 +1,12 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "runtime_commit": "5b59760264533acf62d4df23fc4a17254127ed66",
+  "runtime_commit": "a8a3a90fd02d2cb1b0a4eaf34e684cd4e3febc92",
   "outcome": "PASS",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
-    "skylight": "PASS"
+    "skylight": "PASS",
+    "screen-recording": "PASS"
   },
   "commands": [
     {
@@ -19,6 +20,19 @@
     {
       "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
       "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-system",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
+      "status": "PASS",
+      "run_id": "20261121T154949-5731"
     }
   ],
   "runs": [
@@ -28,6 +42,22 @@
       "status": "PASS",
       "duration_seconds": 11.838,
       "dirty": false
+    },
+    {
+      "run_id": "20261121T154922-5541",
+      "case": "RM-INPUT-001",
+      "status": "PASS",
+      "duration_seconds": 21.086,
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261121T154922-5541/manifest.json"
+    },
+    {
+      "run_id": "20261121T154949-5731",
+      "case": "RM-PERF-002",
+      "status": "PASS",
+      "duration_seconds": 10.824,
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261121T154949-5731/manifest.json"
     }
   ],
   "manual_observations": [
@@ -41,5 +71,10 @@
       "status": "PASS",
       "detail": "stand-in replaced by the final real-window frame without a transition"
     }
+  ],
+  "scope_note": "runtime commit a8a3a90f adds deterministic retry diagnostics for persistent frame mismatches. RM-INPUT-001 and RM-PERF-002 PASS on that clean commit, proving the automated three-window split-handle path and consecutive handle drag. They do not substitute for the remaining real ORCA/Ghostty frame-tolerance observation.",
+  "remaining_boundaries": [
+    "Automated split-handle probes prove ratio changes, consecutive-drag latency, overlays, and retry diagnostics, but do not prove ORCA and Ghostty settle within the 2pt tolerance.",
+    "The exact ORCA/Ghostty three-window scenario and a second consecutive handle drag without the historical 400pt/127pt hole remain unverified."
   ]
 }
