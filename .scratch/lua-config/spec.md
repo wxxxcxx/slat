@@ -16,7 +16,7 @@
 
 配置改成一段 Lua 脚本 `~/.config/spool/init.lua`，字段直接写成全局变量。
 
-- **一份默认文件是唯一真值源。** 随包提供 `default.lua`；首次启动时复制成用户配置。28 条默认快捷键只存在于这个文件里，Swift 侧的内置默认是空列表。
+- **一份默认文件是唯一真值源。** 随包提供 `default.lua`；首次启动时复制成用户配置。40 条默认快捷键只存在于这个文件里，Swift 侧的内置默认是空列表。
 - **沙箱化求值。** 清掉 `coroutine` / `pcall` / `xpcall` / `error`，再加 instruction 与墙钟双预算。
 - **整份回退。** 配置任何一处非法都放弃整份配置、用内置默认继续启动，并在 stderr 打一行带行列号的错误。
 - **四个 CLI 子命令**满足"看路径、验证、重置、看默认"。
@@ -25,7 +25,7 @@
 
 1. 作为一个新装用户，我想要第一次启动时自动得到一个带完整默认值的配置文件，以便我能直接改而不是从空白开始。
 2. 作为一个已有配置的用户，我想要升级后我的文件不被覆盖，以便不会丢掉我的调整。
-3. 作为一个改键位的用户，我想要在配置文件里看到全部 28 个默认键位，以便我改数值而不是猜字段名。
+3. 作为一个改键位的用户，我想要在配置文件里看到全部 40 个默认键位，以便我改数值而不是猜字段名。
 4. 作为一个要禁用所有快捷键的用户，我想要把它写成空表后真的没有快捷键，以便不被"默认值"意外恢复。
 5. 作为一个写错语法的用户，我想要 stderr 有一行带我文件名与行号的错误，以便我知道错在哪。
 6. 作为一个写错字段类型的用户，我想要整份配置被放弃、程序仍用默认值启动，以便程序不会带着半套配置运行。
@@ -67,12 +67,12 @@
 
 ### §2 默认配置的内容
 
-默认文件包含全部配置字段的当前值，以及 28 条快捷键。原有 12 条保持原行为，新增 16 条覆盖容器交换、Space/Display 切换与迁移；这些默认值都只存在于随包文件中，用户可直接修改。
+默认文件包含全部配置字段的当前值，以及 40 条快捷键。Window Chain 方向导航、链序端点、方向 swap、首尾 insert、Space/Display 切换与迁移均由同一配置面驱动；这些默认值都只存在于随包文件中，用户可直接修改。
 
 **§2.1 `keys` 表的形状。** 每一项是 `{ chord = "<组合>", action = "<动作名>" }`。
 
 **§2.2 快捷键的内置默认是空列表。** 这一点与原设计的一处表述容易混淆，需要分清两个层次：
-- **随包默认文件**写出 28 个键位 —— 这是"新装用户拿到什么文件"。
+- **随包默认文件**写出 40 个键位 —— 这是"新装用户拿到什么文件"。
 - **Swift 侧的内置默认值**是空列表 —— 这是"配置加载失败时的兜底"。
 
 让兜底为空是 fail-safe：用户写空表或配置写坏时，不该被 Swift 里硬编码的默认值意外恢复快捷键，也避免"Swift 硬编码 + Lua 文件"双源漂移。
@@ -155,30 +155,31 @@
 
 **§7.8 命中即返回 `nil` 吞掉事件。** 事件回调在命中绑定后必须返回 `nil`，阻止同一组合继续派发给系统。判据：`⌥⌘H` 是 macOS 的「隐藏其他应用」，不吞掉的话用户按「向左选择窗口」会顺带把其他应用藏起来。
 
-**§7.9 默认快捷键表。** 空列表是 fail-safe（见 §2.2），下表是内置 `default.lua` 当前写出的 28 条，只作行为参照，**不是 Swift 里的兜底值**：
+**§7.9 默认快捷键表。** 空列表是 fail-safe（见 §2.2），下表是内置 `default.lua` 当前写出的 40 条，只作行为参照，**不是 Swift 里的兜底值**：
 
 | 组合 | 动作 | 说明 |
 | :--- | :--- | :--- |
 | `⌥R` | Reconcile | 手工执行全局成员对账与可见 Space 完整对账 |
-| `⌥H` | Focus Left | 向左选择窗口 |
-| `⌥L` | Focus Right | 向右选择窗口 |
-| `⌥K` | Focus Up | 向上选择窗口 |
-| `⌥J` | Focus Down | 向下选择窗口 |
-| `⌥P` | Focus Parent | 聚焦祖先 split 容器 |
-| `⌥C` | Focus Child | 聚焦子叶容器 |
-| `⌥T` | Toggle Tiling | 开启 / 暂停平铺管理 |
-| `⌥F` | Focus Floating | 聚焦最近使用的浮动窗口 |
-| `⌥G` | Focus Tiling | 回到平铺层焦点 |
-| `⌥V` | Toggle Floating | 在树与浮动层之间移动当前窗口 |
-| `⌥Q` | Quit & Restore | 优雅复原所有离屏窗口后退出 |
-| `⌥⇧H` | Swap Left | 当前平铺容器与左侧邻居交换 |
-| `⌥⇧L` | Swap Right | 当前平铺容器与右侧邻居交换 |
-| `⌥⇧K` | Swap Up | 当前平铺容器与上方邻居交换 |
-| `⌥⇧J` | Swap Down | 当前平铺容器与下方邻居交换 |
-| `⌥⌘←` | Switch Space Prev | Focus Display 切换到上一个普通 Space |
-| `⌥⌘→` | Switch Space Next | Focus Display 切换到下一个普通 Space |
-| `⌥⌘⇧←` | Move Container Space Prev | 容器移到上一个 Space，不跟随 |
-| `⌥⌘⇧→` | Move Container Space Next | 容器移到下一个 Space，不跟随 |
+| `⌥H` | Focus Left | 在当前 Window Chain 内向左聚焦 |
+| `⌥L` | Focus Right | 在当前 Window Chain 内向右聚焦 |
+| `⌥K` | Focus Up | 在当前 Window Chain 内向上聚焦 |
+| `⌥J` | Focus Down | 在当前 Window Chain 内向下聚焦 |
+| `⌥Home` | Focus First | 聚焦 Window Chain 首端 |
+| `⌥End` | Focus Last | 聚焦 Window Chain 末端 |
+| `⌥F` | Toggle Window Layer | 切换焦点窗口的平铺/浮动状态 |
+| `⌥G` | Focus Other Layer | 在平铺域与浮动域之间切换焦点 |
+| `⌥⇧H` | Swap Left | 与左侧链内相邻窗口交换内容 |
+| `⌥⇧L` | Swap Right | 与右侧链内相邻窗口交换内容 |
+| `⌥⇧K` | Swap Up | 与上方链内相邻窗口交换内容 |
+| `⌥⇧J` | Swap Down | 与下方链内相邻窗口交换内容 |
+| `⌥⇧Home` | Insert First | 把焦点窗口移到链首 |
+| `⌥⇧End` | Insert Last | 把焦点窗口移到链尾 |
+| `⌥[` | Switch Space Prev | Focus Display 切换到上一个普通 Space |
+| `⌥]` | Switch Space Next | Focus Display 切换到下一个普通 Space |
+| `⌥⇧[` | Move Container Space Prev | 容器移到上一个 Space，不跟随 |
+| `⌥⇧]` | Move Container Space Next | 容器移到下一个 Space，不跟随 |
+| `⌥1`…`⌥6` | Switch Space 1…6 | 切换到指定普通 Space |
+| `⌥⇧1`…`⌥⇧6` | Move Container Space 1…6 | 容器移到指定 Space，不跟随 |
 | `⌃⌥H` | Focus Display Left | 焦点切到左侧显示器 |
 | `⌃⌥L` | Focus Display Right | 焦点切到右侧显示器 |
 | `⌃⌥K` | Focus Display Up | 焦点切到上方显示器 |
@@ -187,6 +188,7 @@
 | `⌃⌥⇧L` | Move Container Display Right | 容器移到右侧显示器，不跟随 |
 | `⌃⌥⇧K` | Move Container Display Up | 容器移到上方显示器，不跟随 |
 | `⌃⌥⇧J` | Move Container Display Down | 容器移到下方显示器，不跟随 |
+| `⌃⌥⇧⌘Q` | Quit & Restore | 优雅复原所有离屏窗口后退出 |
 
 回环行为由 `focusWrapping` 决定（见焦点导航规格 §2），与键位无关。若用户把 `focusWrapping` 设成 `off`，边界处按键不产生任何效果。
 ### §8 实现约束（每份相关任务书都要抄进去）

@@ -331,15 +331,21 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
         navMenu.addItem(NSMenuItem.separator())
 
-        let parentItem = NSMenuItem(title: "Focus Parent (Wrap Bubble)", action: #selector(focusParent), keyEquivalent: "p")
-        parentItem.keyEquivalentModifierMask = [.option, .command]
-        parentItem.target = self
-        navMenu.addItem(parentItem)
+        let previousItem = NSMenuItem(title: "Focus Previous", action: #selector(focusPrevious), keyEquivalent: "")
+        previousItem.target = self
+        navMenu.addItem(previousItem)
 
-        let childItem = NSMenuItem(title: "Focus Child", action: #selector(focusChild), keyEquivalent: "c")
-        childItem.keyEquivalentModifierMask = [.option, .command]
-        childItem.target = self
-        navMenu.addItem(childItem)
+        let nextItem = NSMenuItem(title: "Focus Next", action: #selector(focusNext), keyEquivalent: "")
+        nextItem.target = self
+        navMenu.addItem(nextItem)
+
+        let firstItem = NSMenuItem(title: "Focus First", action: #selector(focusFirst), keyEquivalent: "")
+        firstItem.target = self
+        navMenu.addItem(firstItem)
+
+        let lastItem = NSMenuItem(title: "Focus Last", action: #selector(focusLast), keyEquivalent: "")
+        lastItem.target = self
+        navMenu.addItem(lastItem)
 
         navMenu.addItem(NSMenuItem.separator())
 
@@ -353,12 +359,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         focusTileItem.target = self
         navMenu.addItem(focusTileItem)
 
-        let toggleFloatItem = NSMenuItem(title: "Toggle Floating", action: #selector(toggleFloatingWindowAction), keyEquivalent: "v")
-        toggleFloatItem.keyEquivalentModifierMask = [.option, .command]
-        toggleFloatItem.target = self
-        navMenu.addItem(toggleFloatItem)
+        for (title, action) in [
+            ("Swap Focused Left", #selector(swapFocusedLeft)),
+            ("Swap Focused Right", #selector(swapFocusedRight)),
+            ("Swap Focused Up", #selector(swapFocusedUp)),
+            ("Swap Focused Down", #selector(swapFocusedDown)),
+            ("Move Focused to First Slot", #selector(moveFocusedToFirstSlot)),
+            ("Move Focused to Last Slot", #selector(moveFocusedToLastSlot)),
+        ] {
+            let item = NSMenuItem(title: title, action: action, keyEquivalent: "")
+            item.target = self
+            navMenu.addItem(item)
+        }
 
-        let navSubmenuItem = NSMenuItem(title: "Tree Navigation", action: nil, keyEquivalent: "")
+        let navSubmenuItem = NSMenuItem(title: "Window Chain", action: nil, keyEquivalent: "")
         navSubmenuItem.submenu = navMenu
         menu.addItem(navSubmenuItem)
 
@@ -422,17 +436,25 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 .menu("Enable Tiling"),
                 .rpc(.moveWindow, ["direction": "right"]),
                 .rpc(.resizeWindow, ["direction": "left"]),
-                .rpc(.swap, ["windowA": "1", "windowB": "2"]),
-                .rpc(.layout, ["orientation": "horizontal"]),
+                .rpc(.swap, ["containerA": "t:1", "containerB": "t:2"]),
+                .rpc(.layout, ["operation": "swap", "direction": "left"]),
+                .rpc(.layout, ["operation": "insert", "edge": "last"]),
                 .menu("Focus Left"),
                 .menu("Focus Right"),
                 .menu("Focus Up"),
                 .menu("Focus Down"),
-                .menu("Focus Parent (Wrap Bubble)"),
-                .menu("Focus Child"),
+                .menu("Focus Previous"),
+                .menu("Focus Next"),
+                .menu("Focus First"),
+                .menu("Focus Last"),
                 .menu("Focus Floating Window"),
                 .menu("Focus Tiling Window"),
-                .menu("Toggle Floating"),
+                .menu("Swap Focused Left"),
+                .menu("Swap Focused Right"),
+                .menu("Swap Focused Up"),
+                .menu("Swap Focused Down"),
+                .menu("Move Focused to First Slot"),
+                .menu("Move Focused to Last Slot"),
                 .menu("Rescue Offscreen Windows"),
                 .rpc(.status, nil),
                 .menu("Stop Daemon"),
@@ -625,12 +647,20 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         send(.focus, ["direction": "down"])
     }
 
-    @objc private func focusParent() {
-        send(.focus, ["direction": "parent"])
+    @objc private func focusPrevious() {
+        send(.focus, ["direction": "prev"])
     }
 
-    @objc private func focusChild() {
-        send(.focus, ["direction": "child"])
+    @objc private func focusNext() {
+        send(.focus, ["direction": "next"])
+    }
+
+    @objc private func focusFirst() {
+        send(.focus, ["direction": "first"])
+    }
+
+    @objc private func focusLast() {
+        send(.focus, ["direction": "last"])
     }
 
     @objc private func focusFloatingWindow() {
@@ -641,8 +671,28 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         send(.focus, ["direction": "tiling"])
     }
 
-    @objc private func toggleFloatingWindowAction() {
-        send(.toggleFloating)
+    @objc private func swapFocusedLeft() {
+        send(.layout, ["operation": "swap", "direction": "left"])
+    }
+
+    @objc private func swapFocusedRight() {
+        send(.layout, ["operation": "swap", "direction": "right"])
+    }
+
+    @objc private func swapFocusedUp() {
+        send(.layout, ["operation": "swap", "direction": "up"])
+    }
+
+    @objc private func swapFocusedDown() {
+        send(.layout, ["operation": "swap", "direction": "down"])
+    }
+
+    @objc private func moveFocusedToFirstSlot() {
+        send(.layout, ["operation": "insert", "edge": "first"])
+    }
+
+    @objc private func moveFocusedToLastSlot() {
+        send(.layout, ["operation": "insert", "edge": "last"])
     }
 
     @objc private func rescueWindows() {

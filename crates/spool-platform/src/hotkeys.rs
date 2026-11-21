@@ -45,6 +45,23 @@ impl ModifierSnapshot {
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
+
+    pub const fn from_key_modifiers(modifiers: KeyModifiers) -> Self {
+        let mut bits = 0;
+        if modifiers.contains(KeyModifiers::COMMAND) {
+            bits |= Self::COMMAND;
+        }
+        if modifiers.contains(KeyModifiers::OPTION) {
+            bits |= Self::OPTION;
+        }
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            bits |= Self::CONTROL;
+        }
+        if modifiers.contains(KeyModifiers::SHIFT) {
+            bits |= Self::SHIFT;
+        }
+        Self(bits)
+    }
 }
 
 trait SessionTapBackend {

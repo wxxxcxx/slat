@@ -60,9 +60,11 @@ crates/spool-config/resources/default.lua
 ```
 
 - Focus Owner stores a tiled `WindowID`; the current slot's one-window leaf is the concrete tiling container until chain item container extensions exist.
-- `swap` therefore swaps the subtree selected by the focused slot; explicit tiling `ContainerID`s may select a derived multi-window subtree.
-- `swapWindow` always swaps only two window slots. With a window focus in the current chain, its observable slot result matches `swap`; the distinction remains for explicit container IDs and the upcoming chain command slice.
-- `spool swap ...` and RPC `swap` keep container semantics unless `scope=window` is present.
+- Directional focus walks only the current Window Chain. A Floating Layer focus makes directional and prev/next focus a no-op; `first`/`last` explicitly enter the chain's endpoints.
+- `alt+g` toggles focus between the tiling and floating layers, while `alt+f` toggles the focused window's layer membership.
+- The finalized hotkey swap calls `layout` with `operation=swap` and swaps the focused window's content with its directional chain neighbour. The Slot Profile and slot geometry do not move.
+- `spool layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
+- Legacy `spool swap ...` and RPC `swap` retain explicit ContainerID compatibility, while `spool layout swap` is the Window Chain command shared by finalized hotkeys and the CLI.
 - `config show` prints the bundled default; `config effective` prints the active user configuration after parsing and defaulting.
 
 Minimum verification for a new action or scope:

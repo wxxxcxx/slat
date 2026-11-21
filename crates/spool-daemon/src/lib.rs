@@ -692,39 +692,29 @@ fn dispatch_value(
             ),
         },
         RPCMethod::Layout => {
-            let params = request.params.as_ref();
-            let Some(raw_orientation) = params.and_then(|params| params.get("orientation")) else {
+            let Some(layout) = parse_layout_request(request.params.as_ref()) else {
                 return RPCResponse::failure(
                     request.id.clone(),
-                    "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'",
+                    "Layout requires 'operation' = 'swap' or 'insert' with a valid target",
                 );
             };
-            let Some(orientation) = spool_domain::SplitOrientation::parse(raw_orientation) else {
-                return RPCResponse::failure(
-                    request.id.clone(),
-                    format!(
-                        "Invalid orientation '{raw_orientation}'. Expected 'horizontal' or 'vertical'"
-                    ),
-                );
+            let command = match layout {
+                LayoutRequest::Swap(direction) => spool_domain::EngineCommand::Swap(direction),
+                LayoutRequest::InsertWindow { window_id, slot } => {
+                    spool_domain::EngineCommand::Insert { window_id, slot }
+                }
+                LayoutRequest::InsertFocused(edge) => {
+                    spool_domain::EngineCommand::InsertFocused(edge)
+                }
             };
-            match engine.execute(spool_domain::EngineCommand::Layout(orientation)) {
-                spool_domain::EngineCommandResult::Layout {
-                    status,
-                    orientation,
-                } => RPCResponse::success(
-                    request.id.clone(),
-                    json!({
-                        "status": status.as_str(),
-                        "orientation": match orientation {
-                            spool_domain::SplitOrientation::Horizontal => "horizontal",
-                            spool_domain::SplitOrientation::Vertical => "vertical",
-                        },
-                    }),
-                ),
-                _ => RPCResponse::failure(
-                    request.id.clone(),
-                    "Layout command returned a non-layout result",
-                ),
+            match engine.execute(command) {
+                spool_domain::EngineCommandResult::Swapped { outcome } => {
+                    RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
+                }
+                spool_domain::EngineCommandResult::Inserted { outcome } => {
+                    RPCResponse::success(request.id.clone(), insert_outcome_payload(outcome))
+                }
+                _ => RPCResponse::failure(request.id.clone(), "Layout returned an invalid result"),
             }
         }
         RPCMethod::Focus => {
@@ -770,7 +760,7 @@ fn dispatch_value(
             let command = match swap {
                 SwapRequest::Direction(direction) => spool_domain::EngineCommand::Swap(direction),
                 SwapRequest::WindowDirection(direction) => {
-                    spool_domain::EngineCommand::SwapWindow(direction)
+                    spool_domain::EngineCommand::Swap(direction)
                 }
                 SwapRequest::Containers(container_a, container_b) => {
                     spool_domain::EngineCommand::SwapContainers {
@@ -911,6 +901,47 @@ enum SwapRequest {
     Direction(spool_domain::FocusDirection),
     WindowDirection(spool_domain::FocusDirection),
     Containers(spool_domain::ContainerId, spool_domain::ContainerId),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LayoutRequest {
+    Swap(spool_domain::FocusDirection),
+    InsertWindow {
+        window_id: spool_domain::WindowId,
+        slot: usize,
+    },
+    InsertFocused(spool_domain::ChainEdge),
+}
+
+fn parse_layout_request(
+    params: Option<&std::collections::HashMap<String, String>>,
+) -> Option<LayoutRequest> {
+    let params = params?;
+    match (params.get("operation").map(String::as_str), params.len()) {
+        (Some("swap"), 2) => params
+            .get("direction")
+            .and_then(|direction| spool_domain::FocusCommand::parse(direction))
+            .and_then(spool_domain::FocusCommand::direction)
+            .map(LayoutRequest::Swap),
+        (Some("insert"), 3) => {
+            let window_id = spool_domain::WindowId(params.get("windowId")?.parse().ok()?);
+            let slot = params.get("slot")?.parse().ok()?;
+            Some(LayoutRequest::InsertWindow { window_id, slot })
+        }
+        (Some("insert"), 2) => match params.get("edge").map(String::as_str) {
+            Some("first") => Some(LayoutRequest::InsertFocused(spool_domain::ChainEdge::First)),
+            Some("last") => Some(LayoutRequest::InsertFocused(spool_domain::ChainEdge::Last)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn insert_outcome_payload(outcome: Result<usize, spool_domain::WindowInsertError>) -> Value {
+    match outcome {
+        Ok(slot) => json!({"status": "inserted", "slot": slot}),
+        Err(error) => json!({"outcome": error.as_str()}),
+    }
 }
 
 fn parse_swap_request(
@@ -1332,6 +1363,63 @@ mod tests {
             HashMap::from([("containerA".into(), "t:1".into())]),
         ] {
             assert_eq!(super::parse_swap_request(Some(&mixed)), None);
+        }
+    }
+
+    #[test]
+    fn layout_parameters_are_typed_swap_or_insert_requests() {
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "swap".into()),
+                ("direction".into(), "left".into()),
+            ]))),
+            Some(super::LayoutRequest::Swap(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("windowId".into(), "42".into()),
+                ("slot".into(), "3".into()),
+            ]))),
+            Some(super::LayoutRequest::InsertWindow {
+                window_id: spool_domain::WindowId(42),
+                slot: 3,
+            })
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("edge".into(), "last".into()),
+            ]))),
+            Some(super::LayoutRequest::InsertFocused(
+                spool_domain::ChainEdge::Last
+            ))
+        );
+        for invalid in [
+            HashMap::new(),
+            HashMap::from([("direction".into(), "left".into())]),
+            HashMap::from([
+                ("operation".into(), "swap".into()),
+                ("direction".into(), "diagonal".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("windowId".into(), "not-a-window".into()),
+                ("slot".into(), "3".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("windowId".into(), "42".into()),
+                ("slot".into(), "-1".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("edge".into(), "middle".into()),
+            ]),
+        ] {
+            assert_eq!(super::parse_layout_request(Some(&invalid)), None);
         }
     }
 

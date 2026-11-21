@@ -105,7 +105,7 @@ fn check_accepts_valid_files_and_rejects_invalid_files_without_rewriting_them() 
         &path,
         r#"gap = 21
 keys = {
-  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
+  { chord = "alt+shift+h", action = "swap", direction = "left" },
 }
 "#,
     )
@@ -119,7 +119,7 @@ keys = {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nkeys: 1\n  alt+shift+h -> swapWindow direction=left\n",
+            "config: {}\nkeys: 1\n  alt+shift+h -> swap direction=left\n",
             path.display()
         )
     );

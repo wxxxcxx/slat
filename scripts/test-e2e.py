@@ -413,7 +413,7 @@ def read_json_lines(path: Path) -> list[dict]:
 
 
 def real_app_menu_all_actions(root: Path) -> None:
-    """Drive every real App menu action and all 11 RPCs over the staged Rust UDS."""
+    """Drive every real App menu action and the App-visible RPC surface over the staged Rust UDS."""
     socket_path = root / "spool.sock"
     log_path = root / "daemon.log"
     report_path = root / "app-report.jsonl"
@@ -449,11 +449,18 @@ def real_app_menu_all_actions(root: Path) -> None:
             "Focus Right",
             "Focus Up",
             "Focus Down",
-            "Focus Parent (Wrap Bubble)",
-            "Focus Child",
+            "Focus Previous",
+            "Focus Next",
+            "Focus First",
+            "Focus Last",
             "Focus Floating Window",
             "Focus Tiling Window",
-            "Toggle Floating",
+            "Swap Focused Left",
+            "Swap Focused Right",
+            "Swap Focused Up",
+            "Swap Focused Down",
+            "Move Focused to First Slot",
+            "Move Focused to Last Slot",
             "Rescue Offscreen Windows",
             "Stop Daemon",
             "Start Daemon",
@@ -502,7 +509,6 @@ def real_app_menu_all_actions(root: Path) -> None:
             "quit",
             "moveWindow",
             "resizeWindow",
-            "toggleFloating",
         }
         if methods != expected_methods:
             raise AssertionError(
@@ -711,20 +717,43 @@ def command_surface(binary: Path, root: Path) -> None:
     check("toggle enabled", ["toggle"], {"tiling": True}, stdout="Enabled")
     check("toggle paused", ["toggle"], {"tiling": False}, stdout="Paused")
     check(
-        "layout changed",
-        ["layout", "horizontal"],
-        {"status": "changed", "orientation": "horizontal"},
-        stdout="Flipped orientation chain",
-        params={"orientation": "horizontal"},
+        "layout swap",
+        ["layout", "swap", "right"],
+        {"status": "swapped", "containerA": "t:101", "containerB": "t:102"},
+        stdout="Swapped chain windows",
+        params={"operation": "swap", "direction": "right"},
     )
     check(
-        "layout unchanged",
-        ["layout", "vertical"],
-        {"status": "unchanged", "orientation": "vertical"},
-        stdout="Layout unchanged",
-        params={"orientation": "vertical"},
+        "layout swap no neighbour",
+        ["layout", "swap", "left"],
+        {"outcome": "noNeighbour"},
+        stdout="no window in that direction",
+        params={"operation": "swap", "direction": "left"},
     )
-    for direction in ("left", "right", "up", "down", "parent", "child", "next", "prev", "floating", "tiling"):
+    check(
+        "layout insert",
+        ["layout", "insert", "42", "3"],
+        {"status": "inserted", "slot": 3},
+        stdout="Inserted window #42 at slot 3",
+        params={"operation": "insert", "windowId": "42", "slot": "3"},
+    )
+    check(
+        "layout insert unknown window",
+        ["layout", "insert", "99", "0"],
+        {"outcome": "unknownWindow"},
+        stdout="unknownWindow",
+        params={"operation": "insert", "windowId": "99", "slot": "0"},
+        expected_code=1,
+    )
+    check(
+        "layout insert invalid slot",
+        ["layout", "insert", "42", "99"],
+        {"outcome": "invalidSlot"},
+        stdout="invalidSlot",
+        params={"operation": "insert", "windowId": "42", "slot": "99"},
+        expected_code=1,
+    )
+    for direction in ("left", "right", "up", "down", "first", "last", "next", "prev", "floating", "tiling"):
         check(
             f"focus {direction}",
             ["focus", direction],
@@ -852,8 +881,12 @@ def command_surface(binary: Path, root: Path) -> None:
 
     argument_failures = (
         ["layout"],
-        ["layout", "diagonal"],
-        ["layout", "horizontal", "extra"],
+        ["layout", "swap"],
+        ["layout", "swap", "diagonal"],
+        ["layout", "swap", "left", "extra"],
+        ["layout", "insert", "not-a-window", "0"],
+        ["layout", "insert", "42", "not-a-slot"],
+        ["layout", "insert", "42"],
         ["focus"],
         ["swap"],
         ["swap", "diagonal"],
@@ -876,7 +909,8 @@ def command_surface(binary: Path, root: Path) -> None:
         ["reconcile"],
         ["toggle"],
         ["toggleFloating"],
-        ["layout", "horizontal"],
+        ["layout", "swap", "left"],
+        ["layout", "insert", "42", "0"],
         ["focus", "right"],
         ["focus", "floating"],
         ["focus", "tiling"],
@@ -926,7 +960,8 @@ def cli_surface(binary: Path, root: Path) -> None:
         ["config", "check", "extra"],
         ["config", "reset", "extra"],
         ["config", "show", "extra"],
-        ["layout", "horizontal", "extra"],
+        ["layout", "swap", "diagonal"],
+        ["layout", "insert", "42"],
     ):
         code, output, error = capture([str(binary), *args], env)
         if code != 1 or error or not output:
@@ -993,8 +1028,11 @@ def rpc_matrix(binary: Path, root: Path) -> None:
             ("swap", {"containerA": "t:1"}),
             ("swap", {"containerA": "not-a-container", "containerB": "t:2"}),
             ("layout", None),
-            ("layout", {"orientation": "diagonal"}),
-            ("layout", {"orientation": "horizontal"}),
+            ("layout", {"operation": "swap", "direction": "diagonal"}),
+            ("layout", {"operation": "swap", "direction": "left"}),
+            ("layout", {"operation": "insert", "windowId": "42", "slot": "0"}),
+            ("layout", {"operation": "insert", "edge": "first"}),
+            ("layout", {"operation": "insert", "windowId": "not-a-window", "slot": "0"}),
             ("rescue", None),
             ("retile", {"direction": "left"}),
             ("status", None),
@@ -1071,29 +1109,38 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         enabled = rpc(socket_path, "toggle", "engine-toggle-on")
         assert enabled["success"] is True and enabled["data"] == {"tiling": True}
 
-        unchanged = rpc(
+        no_focus_swap = rpc(
             socket_path,
             "layout",
-            "engine-layout",
-            params={"orientation": "horizontal"},
+            "engine-layout-swap",
+            params={"operation": "swap", "direction": "left"},
         )
-        assert unchanged["success"] is True
-        assert unchanged["data"] == {"status": "unchanged", "orientation": "horizontal"}
+        assert no_focus_swap["success"] is True
+        assert no_focus_swap["data"] == {"outcome": "noFocusedContainer"}
+
+        unknown_insert = rpc(
+            socket_path,
+            "layout",
+            "engine-layout-insert",
+            params={"operation": "insert", "windowId": "42", "slot": "0"},
+        )
+        assert unknown_insert["success"] is True
+        assert unknown_insert["data"] == {"outcome": "noActiveSpace"}
 
         invalid = rpc(
             socket_path,
             "layout",
             "engine-layout-invalid",
-            params={"orientation": "diagonal"},
+            params={"operation": "swap", "direction": "diagonal"},
         )
         assert invalid["success"] is False
         assert invalid["error"] == (
-            "Invalid orientation 'diagonal'. Expected 'horizontal' or 'vertical'"
+            "Layout requires 'operation' = 'swap' or 'insert' with a valid target"
         )
         missing = rpc(socket_path, "layout", "engine-layout-missing")
         assert missing["success"] is False
         assert missing["error"] == (
-            "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'"
+            "Layout requires 'operation' = 'swap' or 'insert' with a valid target"
         )
 
         no_neighbour = rpc(
@@ -1169,9 +1216,10 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         sequence = (
             ("right", "2"),
             ("down", "3"),
-            ("parent", "none"),
-            ("child", "3"),
+            ("first", "1"),
+            ("last", "3"),
             ("prev", "2"),
+            ("next", "3"),
             ("left", "1"),
             ("floating", "1"),
             ("tiling", "1"),
@@ -1202,13 +1250,26 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             "error": "Unknown focus direction 'diagonal'",
         }
 
+        for index, direction in enumerate(("parent", "child")):
+            removed = rpc(
+                socket_path,
+                "focus",
+                f"focus-removed-{index}",
+                params={"direction": direction},
+            )
+            assert removed == {
+                "id": f"focus-removed-{index}",
+                "success": False,
+                "error": f"Unknown focus direction '{direction}'",
+            }
+
         cli = run([str(binary), "focus", "right"], env=env)
         assert "✅ Focus shifted right. Current focused window: #2" in cli.stdout
         no_neighbour = rpc(
             socket_path,
-            "swap",
+            "layout",
             "swap-no-neighbour",
-            params={"direction": "right"},
+            params={"operation": "swap", "direction": "right"},
         )
         assert no_neighbour == {
             "id": "swap-no-neighbour",
@@ -1217,15 +1278,39 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         }
         swapped = rpc(
             socket_path,
-            "swap",
+            "layout",
             "swap-direction",
-            params={"direction": "left"},
+            params={"operation": "swap", "direction": "left"},
         )
         assert swapped["id"] == "swap-direction"
         assert swapped["success"] is True
         assert swapped["data"]["status"] == "swapped"
         assert swapped["data"]["containerA"].startswith("t:")
         assert swapped["data"]["containerB"].startswith("t:")
+
+        inserted = rpc(
+            socket_path,
+            "layout",
+            "insert-exact",
+            params={"operation": "insert", "windowId": "3", "slot": "0"},
+        )
+        assert inserted == {
+            "id": "insert-exact",
+            "success": True,
+            "data": {"status": "inserted", "slot": 0},
+        }
+        inserted_cli = run([str(binary), "layout", "insert", "3", "0"], env=env)
+        assert "✅ Inserted window #3 at slot 0." in inserted_cli.stdout
+        unknown_code, unknown_output, unknown_error = capture(
+            [str(binary), "layout", "insert", "999", "0"], env
+        )
+        assert unknown_code == 1 and not unknown_error
+        assert "unknownWindow" in unknown_output
+        invalid_code, invalid_output, invalid_error = capture(
+            [str(binary), "layout", "insert", "3", "99"], env
+        )
+        assert invalid_code == 1 and not invalid_error
+        assert "invalidSlot" in invalid_output
 
         tree = rpc(socket_path, "tree", "tree-focus")
         assert tree["success"] is True
@@ -1437,6 +1522,10 @@ def config_surface(binary: Path, root: Path) -> None:
     if written != default_path.read_bytes():
         raise AssertionError("config reset did not write the bundled default byte-for-byte")
     check(["config", "check"], 0, "ok")
+    effective = check(["config", "effective"], 0, "keys: 40")
+    for removed in ("alt+p ", "alt+c ", "alt+v ", "alt+t "):
+        if removed in effective[1]:
+            raise AssertionError(f"obsolete default chord remained active: {removed!r}")
 
 
 def deterministic_standin_slices() -> None:
@@ -1531,7 +1620,7 @@ def main() -> int:
         real_app_exit_owned_daemon_over_ipc(directories["app-exit-owned"])
         print("Real SpoolApp exit preserves an external daemon: ok")
         real_app_exit_preserves_external_daemon(directories["app-exit-external"])
-        print("Real SpoolApp menu actions and all 11 RPC methods: ok")
+        print("Real SpoolApp menu actions and App-visible RPC methods: ok")
         real_app_menu_all_actions(directories["app-menu"])
         print("Real SpoolApp three-second status timeout: ok")
         real_app_status_timeout(directories["app-timeout"])
@@ -1539,7 +1628,7 @@ def main() -> int:
         command_surface(binary, directories["commands"])
         print("Rust CLI help/version/argument/rpc surfaces: ok")
         cli_surface(binary, directories["commands"])
-        print("All 11 RPC methods plus unknown method over real Rust UDS: ok")
+        print("RPC methods plus unknown method over real Rust UDS: ok")
         rpc_matrix(binary, directories["rpc-matrix"])
         print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
         rust_engine_uds_round_trip(binary, directories["engine"])

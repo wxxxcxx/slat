@@ -359,7 +359,37 @@ mod tests {
         assert_eq!(config.window_corner_radius, 10.0);
         assert_eq!(config.snapshot_refresh_interval_ms, 500);
         assert_eq!(config.offscreen_corner, defaults.offscreen_corner);
-        assert_eq!(config.key_bindings.len(), 28);
+        assert_eq!(config.key_bindings.len(), 40);
+        let chords = config
+            .key_bindings
+            .iter()
+            .map(|binding| binding.chord.to_string())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            config
+                .key_bindings
+                .iter()
+                .map(|binding| binding.chord)
+                .collect::<std::collections::HashSet<_>>()
+                .len(),
+            40
+        );
+        for required in [
+            "alt+home",
+            "alt+end",
+            "alt+shift+home",
+            "alt+shift+end",
+            "alt+leftbracket",
+            "alt+rightbracket",
+            "alt+shift+leftbracket",
+            "alt+shift+rightbracket",
+            "ctrl+alt+shift+cmd+q",
+        ] {
+            assert!(chords.iter().any(|chord| chord == required), "{required}");
+        }
+        for removed in ["alt+p", "alt+c", "alt+v", "alt+t"] {
+            assert!(!chords.iter().any(|chord| chord == removed));
+        }
         assert_eq!(config.key_bindings[0].command, HotkeyCommand::Reconcile);
     }
 
@@ -500,7 +530,7 @@ mod tests {
               { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
               { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", displayId = "display-uuid" },
               { chord = "alt+shift+h", action = "swap", direction = "left" },
-              { chord = "alt+shift+j", action = "swapWindow", direction = "down" },
+              { chord = "alt+shift+j", action = "swap", direction = "down" },
             }
             "#,
         )
@@ -533,7 +563,7 @@ mod tests {
         );
         assert_eq!(
             bindings[5].command,
-            HotkeyCommand::SwapWindow(FocusDirection::Down)
+            HotkeyCommand::Swap(FocusDirection::Down)
         );
     }
 

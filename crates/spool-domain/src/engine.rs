@@ -3,43 +3,31 @@
 use std::collections::BTreeMap;
 
 use crate::{
-    ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree, DiagnosticsReporting,
-    FloatingLayer, FocusCommand, FocusDirection, FocusOwner, KnownSpaceSwitchOutcome,
-    KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId,
-    Rect, Size, SpaceId, SplitOrientation, StandInPresenter, WindowClass, WindowId, WindowReading,
-    WindowWriting,
+    ChainEdge, ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree,
+    DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner,
+    KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory,
+    LayoutPassReport, LiveWindow, NodeId, Rect, Size, SpaceId, StandInPresenter, WindowClass,
+    WindowId, WindowInsertError, WindowReading, WindowWriting,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineCommand {
     Toggle,
     ToggleFloating,
-    Layout(SplitOrientation),
     Focus {
         command: FocusCommand,
         floating_entry: Option<WindowId>,
     },
     Swap(FocusDirection),
-    SwapWindow(FocusDirection),
     SwapContainers {
         container_a: crate::ContainerId,
         container_b: crate::ContainerId,
     },
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutCommandStatus {
-    Changed,
-    Unchanged,
-}
-
-impl LayoutCommandStatus {
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Changed => "changed",
-            Self::Unchanged => "unchanged",
-        }
-    }
+    Insert {
+        window_id: WindowId,
+        slot: usize,
+    },
+    InsertFocused(ChainEdge),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,10 +74,6 @@ pub enum EngineCommandResult {
     ToggledFloating {
         layer: Option<WindowClass>,
     },
-    Layout {
-        status: LayoutCommandStatus,
-        orientation: SplitOrientation,
-    },
     Focused {
         command: FocusCommand,
         owner: FocusOwner,
@@ -98,6 +82,9 @@ pub enum EngineCommandResult {
     },
     Swapped {
         outcome: ContainerSwapOutcome,
+    },
+    Inserted {
+        outcome: Result<usize, WindowInsertError>,
     },
 }
 
@@ -157,14 +144,6 @@ impl EngineState {
             EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
                 layer: self.spaces.toggle_floating(self.screen_bounds),
             },
-            EngineCommand::Layout(orientation) => EngineCommandResult::Layout {
-                status: if self.spaces.set_orientation(orientation) == Some(true) {
-                    LayoutCommandStatus::Changed
-                } else {
-                    LayoutCommandStatus::Unchanged
-                },
-                orientation,
-            },
             EngineCommand::Focus {
                 command,
                 floating_entry,
@@ -183,14 +162,17 @@ impl EngineState {
             EngineCommand::Swap(direction) => EngineCommandResult::Swapped {
                 outcome: self.spaces.swap_focused(direction),
             },
-            EngineCommand::SwapWindow(direction) => EngineCommandResult::Swapped {
-                outcome: self.spaces.swap_focused_window(direction),
-            },
             EngineCommand::SwapContainers {
                 container_a,
                 container_b,
             } => EngineCommandResult::Swapped {
                 outcome: self.spaces.swap_containers(container_a, container_b),
+            },
+            EngineCommand::Insert { window_id, slot } => EngineCommandResult::Inserted {
+                outcome: self.spaces.insert_window(window_id, slot),
+            },
+            EngineCommand::InsertFocused(edge) => EngineCommandResult::Inserted {
+                outcome: self.spaces.insert_focused_at_edge(edge),
             },
         }
     }
@@ -493,11 +475,8 @@ impl EngineState {
 
 #[cfg(test)]
 mod tests {
-    use super::{EngineCommand, EngineCommandResult, EngineState, LayoutCommandStatus};
-    use crate::{
-        FocusCommand, FocusOwner, LayoutConfig, Rect, SpaceId, SplitOrientation, WindowClass,
-        WindowId,
-    };
+    use super::{EngineCommand, EngineCommandResult, EngineState};
+    use crate::{FocusCommand, FocusOwner, LayoutConfig, Rect, SpaceId, WindowClass, WindowId};
 
     fn engine() -> EngineState {
         let mut engine = EngineState::new(LayoutConfig::default());
@@ -529,19 +508,12 @@ mod tests {
     }
 
     #[test]
-    fn fixed_chain_orientation_makes_the_legacy_layout_command_a_noop() {
-        let mut engine = engine();
-        assert_eq!(
-            engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
-            EngineCommandResult::Layout {
-                status: LayoutCommandStatus::Unchanged,
-                orientation: SplitOrientation::Vertical,
-            }
-        );
+    fn window_chain_has_a_fixed_orientation_and_slot_profile() {
+        let engine = engine();
         let view = engine.current_space_view().unwrap();
         assert_eq!(
             view.spine_tree().root().unwrap().orientation(),
-            Some(SplitOrientation::Horizontal)
+            Some(crate::SplitOrientation::Horizontal)
         );
         assert_eq!(view.slot_profile().ratio(0), crate::DEFAULT_SLOT_RATIO);
     }

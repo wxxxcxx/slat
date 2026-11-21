@@ -15,32 +15,45 @@ focusWrapping = "off"
 -- Set keys = {} to have no global hotkeys at all.
 keys = {
   { chord = "alt+r", action = "reconcile" },
+
+  -- Focus within the current Window Chain.
   { chord = "alt+h", action = "focusLeft" },
   { chord = "alt+l", action = "focusRight" },
   { chord = "alt+k", action = "focusUp" },
   { chord = "alt+j", action = "focusDown" },
-  { chord = "alt+p", action = "focusParent" },
-  { chord = "alt+c", action = "focusChild" },
-  { chord = "alt+t", action = "toggleTiling" },
-  { chord = "alt+f", action = "focusFloating" },
-  { chord = "alt+g", action = "focusTiling" },
-  { chord = "alt+v", action = "toggleFloating" },
-  { chord = "alt+q", action = "quit" },
+  { chord = "alt+home", action = "focusFirst" },
+  { chord = "alt+end", action = "focusLast" },
 
-  -- Swap the focused window with the nearest window in that direction.
-  -- Use action = "swap" only when you intentionally want whole container subtrees.
-  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
-  { chord = "alt+shift+l", action = "swapWindow", direction = "right" },
-  { chord = "alt+shift+k", action = "swapWindow", direction = "up" },
-  { chord = "alt+shift+j", action = "swapWindow", direction = "down" },
+  -- Toggle the focused window between layers and move focus between layers.
+  { chord = "alt+f", action = "toggleWindowLayer" },
+  { chord = "alt+g", action = "focusOtherLayer" },
 
-  -- Switch the Focus Display between ordinary desktop Spaces.
-  { chord = "alt+cmd+left", action = "switchSpace", direction = "prev" },
-  { chord = "alt+cmd+right", action = "switchSpace", direction = "next" },
+  -- Swap the focused window's content with its directional chain neighbour.
+  { chord = "alt+shift+h", action = "swap", direction = "left" },
+  { chord = "alt+shift+l", action = "swap", direction = "right" },
+  { chord = "alt+shift+k", action = "swap", direction = "up" },
+  { chord = "alt+shift+j", action = "swap", direction = "down" },
+  { chord = "alt+shift+home", action = "insertFirst" },
+  { chord = "alt+shift+end", action = "insertLast" },
 
-  -- Move the focused container to another Space without following it.
-  { chord = "alt+cmd+shift+left", action = "moveContainerToSpace", direction = "prev" },
-  { chord = "alt+cmd+shift+right", action = "moveContainerToSpace", direction = "next" },
+  -- Switch and move between ordinary desktop Spaces.
+  { chord = "alt+[", action = "switchSpace", direction = "prev" },
+  { chord = "alt+]", action = "switchSpace", direction = "next" },
+  { chord = "alt+shift+[", action = "moveContainerToSpace", direction = "prev" },
+  { chord = "alt+shift+]", action = "moveContainerToSpace", direction = "next" },
+
+  { chord = "alt+1", action = "switchSpace", spaceId = "1" },
+  { chord = "alt+2", action = "switchSpace", spaceId = "2" },
+  { chord = "alt+3", action = "switchSpace", spaceId = "3" },
+  { chord = "alt+4", action = "switchSpace", spaceId = "4" },
+  { chord = "alt+5", action = "switchSpace", spaceId = "5" },
+  { chord = "alt+6", action = "switchSpace", spaceId = "6" },
+  { chord = "alt+shift+1", action = "moveContainerToSpace", spaceId = "1" },
+  { chord = "alt+shift+2", action = "moveContainerToSpace", spaceId = "2" },
+  { chord = "alt+shift+3", action = "moveContainerToSpace", spaceId = "3" },
+  { chord = "alt+shift+4", action = "moveContainerToSpace", spaceId = "4" },
+  { chord = "alt+shift+5", action = "moveContainerToSpace", spaceId = "5" },
+  { chord = "alt+shift+6", action = "moveContainerToSpace", spaceId = "6" },
 
   -- Move keyboard focus between displays.
   { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
@@ -53,4 +66,6 @@ keys = {
   { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", direction = "right" },
   { chord = "ctrl+alt+shift+k", action = "moveContainerToDisplay", direction = "up" },
   { chord = "ctrl+alt+shift+j", action = "moveContainerToDisplay", direction = "down" },
+
+  { chord = "ctrl+alt+shift+cmd+q", action = "quit" },
 }

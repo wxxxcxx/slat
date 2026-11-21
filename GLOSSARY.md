@@ -1,6 +1,6 @@
 # Spool
 
-macOS 平铺窗口管理器：把窗口放进一棵 i3 风格的容器树，按树形与比例分配屏幕，窗口装不下时降级为代理窗口。
+macOS 平铺窗口管理器：每个 Known Space 用 Window Chain + Slot Profile 决定槽位顺序与比例，每趟布局临时重建 Spine Tree；窗口装不下时降级为代理窗口。
 
 ## 语言
 
@@ -164,10 +164,16 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 分割把手药丸条的可见区域，同时也是它接收 hover、cursor 与拖动输入的唯一区域。它不是 Gap：Gap 较窄时，把手边界可以覆盖到两侧窗口上。
 
 **Focus Parent / Focus Child**：
-可编辑 Container Tree 时代的历史命令。Window Chain 是唯一平铺真值时，链没有可聚焦的父 split 或子 container；当前保留解析兼容但为 no-op，链序导航切片会移除这两个命令。焦点气泡只围绕具体 Window Chain 槽位。
+可编辑 Container Tree 时代的历史命令。Window Chain 是唯一平铺真值时，链没有可聚焦的父 split 或子 container；当前配置解析与焦点 RPC 都拒绝这两个名字。焦点气泡只围绕具体 Window Chain 槽位。
 
 **Focus Wrapping（回环策略）**：
 方向聚焦走到边界之后的四档行为：`off` 停住、`on` 回环到本层候选、`force` 强制留在当前父容器内、`workspace` 单屏等价于 `on`。
+
+**Focus Other Layer（切换焦点层）**：
+在 Window Chain 与 Floating Layer 的焦点之间切换。平铺焦点进入最近使用的浮窗；浮动焦点回到平铺链。
+
+**Toggle Window Layer（切换窗口层）**：
+把当前焦点窗口在 Window Chain 与 Floating Layer 之间移动，并保持焦点在该窗口上。
 
 **Manual Focus Cooldown（手动焦点保护期）**：
 用户手动转移焦点后的 600ms。期内后台轮询不得把焦点判回旧窗口。

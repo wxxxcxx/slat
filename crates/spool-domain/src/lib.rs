@@ -40,7 +40,6 @@ pub use drag::{
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
-    LayoutCommandStatus,
 };
 pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
 pub use floating_geometry::{
@@ -61,9 +60,9 @@ pub use keybinding::{
     KeyChordError, KeyModifiers,
 };
 pub use known_spaces::{
-    ActiveSpaceOutcome, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection, KnownSpaceState,
-    KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LiveWindowReconcileOutcome,
-    SpaceCreationOutcome,
+    ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
+    KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces,
+    LiveWindowReconcileOutcome, SpaceCreationOutcome, WindowInsertError,
 };
 pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,

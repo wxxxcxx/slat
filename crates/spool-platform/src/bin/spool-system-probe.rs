@@ -236,7 +236,7 @@ use interaction_probes::{
 use restore_probes::{
     ProbeDiagnostics, ProbeStandIns, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
 };
-use split_space_move_probes::probe_split_container_space_move;
+use split_space_move_probes::probe_window_chain_space_move;
 
 fn main() {
     if let Some(code) = spool_platform::run_window_space_worker_if_requested() {
@@ -942,7 +942,7 @@ fn run_selected_case(
             })
         }
         ProbeCase::WindowSpace => {
-            probe_split_container_space_move(fixture.desktop, fixture.window_ids, fixture.root)
+            probe_window_chain_space_move(fixture.desktop, fixture.window_ids, fixture.root)
         }
         ProbeCase::Display => {
             let displays = fixture

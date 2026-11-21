@@ -302,16 +302,16 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：切换到一个不同的 managed Space，读回 current/active Space，再切回原 Space。
 - Pass：目标 Space 成为 current 与 active；原 Space 恢复。单 Space profile 是 `BLOCKED`。
 
-### RM-SPACE-002 — Two-window Container Space move and restore
+### RM-SPACE-002 — Window Chain Space move and restore
 
 - Class：desktop-disruptive
 - Profile：macos-27、accessibility、multi-space、skylight
-- Capability：Two-window Container Space move and restore
+- Capability：Window Chain Space move and restore
 - Granularity：Move and restore are two phases of the same reversible capability; the restore phase proves ownership without introducing a second user-visible command or independently actionable behavior.
-- Spec basis：`.scratch/container-commands/spec.md` 的“跨 Space / 显示器移动”要求整个子树迁移、membership 完整后提交、目标树 no-Retile 接纳和源焦点回退；恢复阶段复用同一命令，证明本次 case 未遗留用户可见副作用，不是另一个独立能力。
+- Spec basis：`.scratch/chain-layout/spec.md` 的“跨 Space / 显示器移动继续以 Window Chain 工作”要求移动后目标链接纳窗口、源链后继接管焦点，并使用同一命令恢复；恢复阶段证明本次 case 未遗留用户可见副作用。
 
-- Method：让真实 daemon 管理一个两窗口 Tiling split 和一个非空目标 Space leaf，聚焦 split 根容器后只发送一次默认 `follow=false` 的 `moveContainerToSpace`；读回两个叶子窗口的 membership、目标与源树结构和 daemon 当前 Space，再切到目标 Space 把同一 split 整体移回并切回源 Space。
-- Pass：两个叶子都进入目标 Space 且从源 Space 移除；目标既存 leaf 保持原 ContainerID/WindowID，新父 split 以 50/50 接纳完整 incoming split，且其 ContainerID、orientation、ratio 与两个叶子组成保持不变，证明没有 Retile；完整根移除后源焦点为 `none`，daemon 仍停留源 Space；恢复后两个 membership、源 split 树和目标原 leaf 恢复，最终只观察到一次 forward 与一次 restore 的 `moveContainerToSpace` 请求。单 Space 或 bridge 不可用时是 `BLOCKED`，不是 `PASS`。
+- Method：让真实 daemon 管理一条两窗口 Window Chain 和一个非空目标 Space，聚焦链首窗口后发送一次默认 `follow=false` 的 `moveContainerToSpace`；读回窗口 membership、源/目标链内容和 daemon 当前 Space，再切到目标 Space 把该窗口移回并切回源 Space。
+- Pass：链首窗口进入目标 Space 且从源 Space 移除，源链只剩后继并获得焦点，目标保留既有窗口并接纳移动窗口；daemon 默认仍停留源 Space。恢复后两个窗口都回到源 Known Space，目标恢复原成员，最终只观察到一次 forward 与一次 restore 的 `moveContainerToSpace` 请求。单 Space 或 bridge 不可用时是 `BLOCKED`，不是 `PASS`。
 
 ### RM-DISPLAY-001 — Multi-display restore ownership
 

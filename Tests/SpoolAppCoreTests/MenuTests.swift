@@ -144,23 +144,20 @@ struct MenuTests {
         #expect(externalTransport.requests.isEmpty)
     }
 
-    @Test("toggle, floating, and rescue menu items use the canonical RPC methods")
+    @Test("toggle and rescue menu items use the canonical RPC methods")
     func directActionMenuItemsSendRPC() throws {
         let transport = RecordingMenuRPCTransport()
         let delegate = AppDelegate(transport: transport)
         let menu = delegate.makeMenu()
 
         performMenuItem("Enable Tiling", in: menu)
-        let navigation = try #require(menu.items.first { $0.title == "Tree Navigation" }?.submenu)
-        performMenuItem("Toggle Floating", in: navigation)
         performMenuItem("Rescue Offscreen Windows", in: menu)
 
         #expect(transport.requests.map(\.method) == [
             RPCMethod.toggle.rawValue,
-            RPCMethod.toggleFloating.rawValue,
             RPCMethod.rescue.rawValue,
         ])
-        #expect(transport.timeouts == [3, 3, 3])
+        #expect(transport.timeouts == [3, 3])
         #expect(menu.items.contains { $0.title == "Quit Spool" && $0.action != nil })
     }
 
@@ -169,14 +166,16 @@ struct MenuTests {
         let transport = RecordingMenuRPCTransport()
         let delegate = AppDelegate(transport: transport)
         let menu = delegate.makeMenu()
-        let navigation = try #require(menu.items.first { $0.title == "Tree Navigation" }?.submenu)
+        let navigation = try #require(menu.items.first { $0.title == "Window Chain" }?.submenu)
         let actions = [
             ("Focus Left", "left"),
             ("Focus Right", "right"),
             ("Focus Up", "up"),
             ("Focus Down", "down"),
-            ("Focus Parent (Wrap Bubble)", "parent"),
-            ("Focus Child", "child"),
+            ("Focus Previous", "prev"),
+            ("Focus Next", "next"),
+            ("Focus First", "first"),
+            ("Focus Last", "last"),
             ("Focus Floating Window", "floating"),
             ("Focus Tiling Window", "tiling"),
         ]
@@ -187,6 +186,29 @@ struct MenuTests {
 
         #expect(transport.requests.map(\.method) == Array(repeating: RPCMethod.focus.rawValue, count: actions.count))
         #expect(transport.requests.compactMap { $0.params?["direction"] } == actions.map(\.1))
+    }
+
+    @Test("chain reorder menu actions use the layout RPC")
+    func chainReorderMenuItemsSendLayoutRPC() throws {
+        let transport = RecordingMenuRPCTransport()
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+        let navigation = try #require(menu.items.first { $0.title == "Window Chain" }?.submenu)
+        let actions = [
+            ("Swap Focused Left", ["operation": "swap", "direction": "left"]),
+            ("Swap Focused Right", ["operation": "swap", "direction": "right"]),
+            ("Swap Focused Up", ["operation": "swap", "direction": "up"]),
+            ("Swap Focused Down", ["operation": "swap", "direction": "down"]),
+            ("Move Focused to First Slot", ["operation": "insert", "edge": "first"]),
+            ("Move Focused to Last Slot", ["operation": "insert", "edge": "last"]),
+        ]
+
+        for (title, _) in actions {
+            performMenuItem(title, in: navigation)
+        }
+
+        #expect(transport.requests.map(\.method) == Array(repeating: RPCMethod.layout.rawValue, count: actions.count))
+        #expect(transport.requests.compactMap(\.params) == actions.map(\.1))
     }
 
     private func performMenuItem(_ title: String, in menu: NSMenu) {

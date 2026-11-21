@@ -5,7 +5,7 @@
 mod config;
 mod status;
 
-use spool_domain::{ContainerId, RescueOutcome, RescueSummary, SplitOrientation};
+use spool_domain::{ContainerId, RescueOutcome, RescueSummary};
 use spool_ipc::{RPCMethod, RPCRequest, RpcClient};
 use spool_platform::SystemDesktop;
 use status::{DaemonStatus, collect_local, daemon_from_response, render_status};
@@ -153,7 +153,7 @@ fn swap(args: &[String]) -> i32 {
 fn focus(args: &[String]) -> i32 {
     let Some(direction) = args.first() else {
         println!(
-            "Error: Missing direction. Expected: left, right, up, down, parent, child, next, prev"
+            "Error: Missing direction. Expected: left, right, up, down, first, last, next, prev"
         );
         return 1;
     };
@@ -604,24 +604,57 @@ fn toggle() -> i32 {
 }
 
 const LAYOUT_USAGE: &str = "Usage:
-  spool layout <orient>         Flip the focused container's orientation chain:
-                                horizontal | vertical";
+  spool layout swap <dir>              Swap focused window with its directional chain neighbour:
+                                       left | right | up | down (aliases h | l | k | j)
+  spool layout insert <window-id> <slot> Move an existing Window Chain entry to an exact slot";
 
 fn layout(args: &[String]) -> i32 {
-    let Some(word) = args.first() else {
+    if requests_help(args) {
+        println!("{LAYOUT_USAGE}");
+        return 0;
+    }
+
+    let Some(operation) = args.first().map(String::as_str) else {
         println!("{LAYOUT_USAGE}");
         return 1;
     };
-    if args.len() != 1 || SplitOrientation::parse(word).is_none() {
-        println!("{LAYOUT_USAGE}");
-        return 1;
-    }
-
     let mut request = request(RPCMethod::Layout);
-    request.params = Some(std::collections::HashMap::from([(
-        "orientation".into(),
-        word.clone(),
-    )]));
+    match operation {
+        "swap" if args.len() == 2 => {
+            let Some(direction) = spool_domain::FocusCommand::parse(&args[1])
+                .and_then(spool_domain::FocusCommand::direction)
+            else {
+                println!("{LAYOUT_USAGE}");
+                return 1;
+            };
+            request.params = Some(std::collections::HashMap::from([
+                ("operation".into(), "swap".into()),
+                ("direction".into(), direction.as_str().into()),
+            ]));
+        }
+        "insert" if args.len() == 3 => {
+            let Ok(window_id) = args[1].parse::<u32>() else {
+                println!(
+                    "Invalid window ID '{}'; expected an unsigned integer",
+                    args[1]
+                );
+                return 1;
+            };
+            let Ok(slot) = args[2].parse::<usize>() else {
+                println!("Invalid slot '{}'; expected an unsigned integer", args[2]);
+                return 1;
+            };
+            request.params = Some(std::collections::HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("windowId".into(), window_id.to_string()),
+                ("slot".into(), slot.to_string()),
+            ]));
+        }
+        _ => {
+            println!("{LAYOUT_USAGE}");
+            return 1;
+        }
+    }
     let client = RpcClient::new(socket_path());
     let response = match client.call(request, Duration::from_secs(3)) {
         Ok(response) => response,
@@ -632,30 +665,57 @@ fn layout(args: &[String]) -> i32 {
             return 0;
         }
     };
-    if response.success {
-        let data = response.data.unwrap_or_default();
-        let status = data
-            .get("status")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or("");
-        let orientation = data
-            .get("orientation")
-            .and_then(serde_json::Value::as_str)
-            .unwrap_or(word);
-        if status == "unchanged" {
-            println!(
-                "↔️  Layout unchanged: focused container's ancestor split is already {orientation}."
-            );
-        } else {
-            println!("✅ Flipped orientation chain for focused container (target: {orientation}).");
-        }
-    } else {
+    if !response.success {
         println!(
             "❌ Failed: {}",
             response.error.unwrap_or_else(|| "Unknown error".into())
         );
+        return 1;
     }
-    0
+
+    let data = response.data.unwrap_or_default();
+    let status = data
+        .get("status")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let outcome = data
+        .get("outcome")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    match (operation, status, outcome) {
+        ("swap", "swapped", _) => {
+            let container_a = data
+                .get("containerA")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("?");
+            let container_b = data
+                .get("containerB")
+                .and_then(serde_json::Value::as_str)
+                .unwrap_or("?");
+            println!("✅ Swapped chain windows {container_a} and {container_b}.");
+            0
+        }
+        ("swap", _, "noNeighbour") => {
+            println!("↔️  Layout swap: no window in that direction.");
+            0
+        }
+        ("insert", "inserted", _) => {
+            let slot = data
+                .get("slot")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or_default();
+            println!("✅ Inserted window #{} at slot {slot}.", args[1]);
+            0
+        }
+        (_, _, outcome) if !outcome.is_empty() => {
+            println!("❌ Layout {operation}: {outcome}");
+            1
+        }
+        _ => {
+            println!("❌ Layout {operation}: missing or invalid response status");
+            1
+        }
+    }
 }
 
 fn reconcile() -> i32 {
@@ -846,14 +906,14 @@ Daemon Commands:
 
 CLI -> Local IPC / RPC Commands (interacts with running daemon):
   status            Check daemon status, system permissions, and managed window constraints
-  focus <dir>       Move focus: left | right | up | down | parent | child | next | prev
+  focus <dir>       Move focus: left | right | up | down | first | last | next | prev
   focus floating    Move focus into the floating layer (most recently used float)
   focus tiling      Move focus back to the tiling layer
   move <dir>        Nudge the focused floating window 20px: left | right | up | down
   resize <dir>      Grow/shrink the focused floating window 20px: left | right | up | down
   reconcile         Reconcile system facts without rebuilding the existing layout (default: ⌥⌘R)
   toggle            Toggle tiling on/off (enable / pause)
-  toggleFloating    Toggle the focused window between the tiling tree and the floating layer
+  toggleFloating    Toggle the focused window between the Window Chain and Floating Layer
   rescue            Recall all offscreen windows back to screen center
   swap <dir>        Swap the focused tiling container with its nearest directional neighbour
   swap <id1> <id2>  Swap two tiling container subtrees by ContainerID
@@ -862,7 +922,8 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   space move <t>    Move Focused Container to a Space; optional --follow
   display focus <t> Focus a Display: left | right | up | down | <display-id>
   display move <t>  Move Focused Container to a Display; optional --follow
-  layout <orient>   Flip the focused container's orientation chain: horizontal | vertical
+  layout swap <dir> Swap focused window with its directional Window Chain neighbour
+  layout insert <id> <slot> Move an existing Window Chain entry to an exact slot
   quit              Gracefully terminate the running daemon
   rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
 
@@ -899,6 +960,12 @@ mod tests {
                 "display move {help}"
             );
             assert_eq!(tree(&[help.to_string()]), 0, "tree {help}");
+            assert_eq!(layout(&[help.to_string()]), 0, "layout {help}");
+            assert_eq!(
+                layout(&["swap".to_string(), help.to_string()]),
+                0,
+                "layout swap {help}"
+            );
         }
     }
 }

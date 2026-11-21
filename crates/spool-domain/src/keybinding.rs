@@ -152,17 +152,19 @@ pub enum HotkeyAction {
     FocusRight,
     FocusUp,
     FocusDown,
-    FocusParent,
-    FocusChild,
     FocusNext,
     FocusPrev,
+    FocusFirst,
+    FocusLast,
+    InsertFirst,
+    InsertLast,
     ToggleTiling,
     FocusFloating,
     FocusTiling,
-    ToggleFloating,
+    FocusOtherLayer,
+    ToggleWindowLayer,
     Quit,
     Swap,
-    SwapWindow,
     SwitchSpace,
     MoveContainerToSpace,
     FocusDisplay,
@@ -170,23 +172,25 @@ pub enum HotkeyAction {
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 22] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
         Self::FocusUp,
         Self::FocusDown,
-        Self::FocusParent,
-        Self::FocusChild,
         Self::FocusNext,
         Self::FocusPrev,
+        Self::FocusFirst,
+        Self::FocusLast,
+        Self::InsertFirst,
+        Self::InsertLast,
         Self::ToggleTiling,
         Self::FocusFloating,
         Self::FocusTiling,
-        Self::ToggleFloating,
+        Self::FocusOtherLayer,
+        Self::ToggleWindowLayer,
         Self::Quit,
         Self::Swap,
-        Self::SwapWindow,
         Self::SwitchSpace,
         Self::MoveContainerToSpace,
         Self::FocusDisplay,
@@ -200,17 +204,19 @@ impl HotkeyAction {
             "focusRight" => Some(Self::FocusRight),
             "focusUp" => Some(Self::FocusUp),
             "focusDown" => Some(Self::FocusDown),
-            "focusParent" => Some(Self::FocusParent),
-            "focusChild" => Some(Self::FocusChild),
             "focusNext" => Some(Self::FocusNext),
             "focusPrev" => Some(Self::FocusPrev),
+            "focusFirst" => Some(Self::FocusFirst),
+            "focusLast" => Some(Self::FocusLast),
+            "insertFirst" => Some(Self::InsertFirst),
+            "insertLast" => Some(Self::InsertLast),
             "toggleTiling" => Some(Self::ToggleTiling),
             "focusFloating" => Some(Self::FocusFloating),
             "focusTiling" => Some(Self::FocusTiling),
-            "toggleFloating" => Some(Self::ToggleFloating),
+            "focusOtherLayer" => Some(Self::FocusOtherLayer),
+            "toggleWindowLayer" => Some(Self::ToggleWindowLayer),
             "quit" => Some(Self::Quit),
             "swap" => Some(Self::Swap),
-            "swapWindow" => Some(Self::SwapWindow),
             "switchSpace" => Some(Self::SwitchSpace),
             "moveContainerToSpace" => Some(Self::MoveContainerToSpace),
             "focusDisplay" => Some(Self::FocusDisplay),
@@ -226,17 +232,19 @@ impl HotkeyAction {
             Self::FocusRight => "focusRight",
             Self::FocusUp => "focusUp",
             Self::FocusDown => "focusDown",
-            Self::FocusParent => "focusParent",
-            Self::FocusChild => "focusChild",
             Self::FocusNext => "focusNext",
             Self::FocusPrev => "focusPrev",
+            Self::FocusFirst => "focusFirst",
+            Self::FocusLast => "focusLast",
+            Self::InsertFirst => "insertFirst",
+            Self::InsertLast => "insertLast",
             Self::ToggleTiling => "toggleTiling",
             Self::FocusFloating => "focusFloating",
             Self::FocusTiling => "focusTiling",
-            Self::ToggleFloating => "toggleFloating",
+            Self::FocusOtherLayer => "focusOtherLayer",
+            Self::ToggleWindowLayer => "toggleWindowLayer",
             Self::Quit => "quit",
             Self::Swap => "swap",
-            Self::SwapWindow => "swapWindow",
             Self::SwitchSpace => "switchSpace",
             Self::MoveContainerToSpace => "moveContainerToSpace",
             Self::FocusDisplay => "focusDisplay",
@@ -250,14 +258,15 @@ pub enum HotkeyCommand {
     Reconcile,
     Focus(FocusCommand),
     ToggleTiling,
-    ToggleFloating,
+    ToggleWindowLayer,
     Quit,
     Swap(FocusDirection),
-    SwapWindow(FocusDirection),
     SwitchSpace(SpaceTarget),
     MoveContainerToSpace { target: SpaceTarget, follow: bool },
     FocusDisplay(DisplayTarget),
     MoveContainerToDisplay { target: DisplayTarget, follow: bool },
+    InsertFirst,
+    InsertLast,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -334,26 +343,6 @@ impl HotkeyCommand {
                 )?;
                 Self::Focus(FocusCommand::Down)
             }
-            HotkeyAction::FocusParent => {
-                reject_extra(
-                    action,
-                    has_direction,
-                    has_space_id,
-                    has_display_id,
-                    has_follow,
-                )?;
-                Self::Focus(FocusCommand::Parent)
-            }
-            HotkeyAction::FocusChild => {
-                reject_extra(
-                    action,
-                    has_direction,
-                    has_space_id,
-                    has_display_id,
-                    has_follow,
-                )?;
-                Self::Focus(FocusCommand::Child)
-            }
             HotkeyAction::FocusNext => {
                 reject_extra(
                     action,
@@ -373,6 +362,46 @@ impl HotkeyCommand {
                     has_follow,
                 )?;
                 Self::Focus(FocusCommand::Prev)
+            }
+            HotkeyAction::FocusFirst => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::First)
+            }
+            HotkeyAction::FocusLast => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Last)
+            }
+            HotkeyAction::InsertFirst => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::InsertFirst
+            }
+            HotkeyAction::InsertLast => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::InsertLast
             }
             HotkeyAction::ToggleTiling => {
                 reject_extra(
@@ -404,7 +433,7 @@ impl HotkeyCommand {
                 )?;
                 Self::Focus(FocusCommand::Tiling)
             }
-            HotkeyAction::ToggleFloating => {
+            HotkeyAction::FocusOtherLayer => {
                 reject_extra(
                     action,
                     has_direction,
@@ -412,7 +441,17 @@ impl HotkeyCommand {
                     has_display_id,
                     has_follow,
                 )?;
-                Self::ToggleFloating
+                Self::Focus(FocusCommand::ToggleLayer)
+            }
+            HotkeyAction::ToggleWindowLayer => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::ToggleWindowLayer
             }
             HotkeyAction::Quit => {
                 reject_extra(
@@ -424,7 +463,7 @@ impl HotkeyCommand {
                 )?;
                 Self::Quit
             }
-            HotkeyAction::Swap | HotkeyAction::SwapWindow => {
+            HotkeyAction::Swap => {
                 reject_target_kinds(
                     action,
                     has_direction,
@@ -435,11 +474,7 @@ impl HotkeyCommand {
                 let direction = direction.and_then(tree_direction).ok_or_else(|| {
                     command_error(action, "requires direction left|right|up|down")
                 })?;
-                if action == HotkeyAction::SwapWindow {
-                    Self::SwapWindow(direction)
-                } else {
-                    Self::Swap(direction)
-                }
+                Self::Swap(direction)
             }
             HotkeyAction::SwitchSpace => {
                 if has_display_id || has_follow {
@@ -486,21 +521,23 @@ impl HotkeyCommand {
             Self::Focus(FocusCommand::Right) => HotkeyAction::FocusRight,
             Self::Focus(FocusCommand::Up) => HotkeyAction::FocusUp,
             Self::Focus(FocusCommand::Down) => HotkeyAction::FocusDown,
-            Self::Focus(FocusCommand::Parent) => HotkeyAction::FocusParent,
-            Self::Focus(FocusCommand::Child) => HotkeyAction::FocusChild,
             Self::Focus(FocusCommand::Next) => HotkeyAction::FocusNext,
             Self::Focus(FocusCommand::Prev) => HotkeyAction::FocusPrev,
+            Self::Focus(FocusCommand::First) => HotkeyAction::FocusFirst,
+            Self::Focus(FocusCommand::Last) => HotkeyAction::FocusLast,
             Self::Focus(FocusCommand::Floating) => HotkeyAction::FocusFloating,
             Self::Focus(FocusCommand::Tiling) => HotkeyAction::FocusTiling,
+            Self::Focus(FocusCommand::ToggleLayer) => HotkeyAction::FocusOtherLayer,
             Self::ToggleTiling => HotkeyAction::ToggleTiling,
-            Self::ToggleFloating => HotkeyAction::ToggleFloating,
+            Self::ToggleWindowLayer => HotkeyAction::ToggleWindowLayer,
             Self::Quit => HotkeyAction::Quit,
             Self::Swap(_) => HotkeyAction::Swap,
-            Self::SwapWindow(_) => HotkeyAction::SwapWindow,
             Self::SwitchSpace(_) => HotkeyAction::SwitchSpace,
             Self::MoveContainerToSpace { .. } => HotkeyAction::MoveContainerToSpace,
             Self::FocusDisplay(_) => HotkeyAction::FocusDisplay,
             Self::MoveContainerToDisplay { .. } => HotkeyAction::MoveContainerToDisplay,
+            Self::InsertFirst => HotkeyAction::InsertFirst,
+            Self::InsertLast => HotkeyAction::InsertLast,
         }
     }
 
@@ -511,12 +548,9 @@ impl HotkeyCommand {
                 format!("{} direction={}", self.action().as_str(), command.as_str())
             }
             Self::ToggleTiling => "toggleTiling".into(),
-            Self::ToggleFloating => "toggleFloating".into(),
+            Self::ToggleWindowLayer => "toggleWindowLayer".into(),
             Self::Quit => "quit".into(),
             Self::Swap(direction) => format!("swap direction={}", direction.as_str()),
-            Self::SwapWindow(direction) => {
-                format!("swapWindow direction={}", direction.as_str())
-            }
             Self::SwitchSpace(target) => format!("switchSpace {}", target_summary(target)),
             Self::MoveContainerToSpace { target, follow } => format!(
                 "moveContainerToSpace {}{}",
@@ -531,6 +565,8 @@ impl HotkeyCommand {
                 display_target_summary(target),
                 if *follow { " follow=true" } else { "" }
             ),
+            Self::InsertFirst => "insertFirst".into(),
+            Self::InsertLast => "insertLast".into(),
         }
     }
 }
@@ -762,16 +798,20 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
             ("right", 124),
             ("down", 125),
             ("up", 126),
+            ("home", 115),
+            ("end", 119),
         ] {
             table.insert(name, (name, code));
         }
         table
     });
 
-    KEY_TABLE
-        .get(name)
-        .copied()
-        .or_else(|| (name == "esc").then_some(("escape", 53)))
+    KEY_TABLE.get(name).copied().or(match name {
+        "esc" => Some(("escape", 53)),
+        "[" => Some(("leftbracket", 33)),
+        "]" => Some(("rightbracket", 30)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
@@ -815,6 +855,8 @@ mod tests {
             "right",
             "up",
             "down",
+            "home",
+            "end",
             "space",
             "tab",
             "return",
@@ -871,6 +913,12 @@ mod tests {
         assert_eq!(KeyChord::parse("up").unwrap().key_code, 126);
         assert_eq!(KeyChord::parse("minus").unwrap().key_code, 27);
         assert_eq!(KeyChord::parse("rightbracket").unwrap().key_code, 30);
+        assert_eq!(KeyChord::parse("[").unwrap().key_name, "leftbracket");
+        assert_eq!(KeyChord::parse("[").unwrap().key_code, 33);
+        assert_eq!(KeyChord::parse("]").unwrap().key_name, "rightbracket");
+        assert_eq!(KeyChord::parse("]").unwrap().key_code, 30);
+        assert_eq!(KeyChord::parse("home").unwrap().key_code, 115);
+        assert_eq!(KeyChord::parse("end").unwrap().key_code, 119);
         assert_eq!(KeyChord::parse("grave").unwrap().key_code, 50);
     }
 
@@ -909,6 +957,47 @@ mod tests {
     fn every_action_round_trips() {
         for action in HotkeyAction::ALL {
             assert_eq!(HotkeyAction::parse(action.as_str()), Some(action));
+        }
+    }
+
+    #[test]
+    fn chain_edge_actions_parse_without_legacy_target_fields() {
+        assert_eq!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::parse("insertFirst").unwrap(),
+                None,
+                None,
+                None,
+                None,
+            ),
+            Ok(HotkeyCommand::InsertFirst)
+        );
+        assert_eq!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::parse("insertLast").unwrap(),
+                None,
+                None,
+                None,
+                None,
+            ),
+            Ok(HotkeyCommand::InsertLast)
+        );
+        assert!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::parse("insertFirst").unwrap(),
+                Some("left"),
+                None,
+                None,
+                None,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn removed_tree_and_toggle_floating_actions_are_not_parseable() {
+        for action in ["focusParent", "focusChild", "toggleFloating"] {
+            assert_eq!(HotkeyAction::parse(action), None, "{action}");
         }
     }
 

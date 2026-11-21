@@ -65,12 +65,13 @@ pub enum FocusCommand {
     Right,
     Up,
     Down,
-    Parent,
-    Child,
     Next,
     Prev,
+    First,
+    Last,
     Floating,
     Tiling,
+    ToggleLayer,
 }
 
 impl FocusCommand {
@@ -80,12 +81,13 @@ impl FocusCommand {
             "right" | "l" => Some(Self::Right),
             "up" | "k" => Some(Self::Up),
             "down" | "j" => Some(Self::Down),
-            "parent" | "p" => Some(Self::Parent),
-            "child" | "c" => Some(Self::Child),
             "next" | "n" => Some(Self::Next),
             "prev" => Some(Self::Prev),
+            "first" | "home" => Some(Self::First),
+            "last" | "end" => Some(Self::Last),
             "floating" | "float" => Some(Self::Floating),
             "tiling" | "tile" => Some(Self::Tiling),
+            "togglelayer" => Some(Self::ToggleLayer),
             _ => None,
         }
     }
@@ -96,12 +98,13 @@ impl FocusCommand {
             Self::Right => "right",
             Self::Up => "up",
             Self::Down => "down",
-            Self::Parent => "parent",
-            Self::Child => "child",
             Self::Next => "next",
             Self::Prev => "prev",
+            Self::First => "first",
+            Self::Last => "last",
             Self::Floating => "floating",
             Self::Tiling => "tiling",
+            Self::ToggleLayer => "toggleLayer",
         }
     }
 
@@ -111,12 +114,13 @@ impl FocusCommand {
             Self::Right => Some(FocusDirection::Right),
             Self::Up => Some(FocusDirection::Up),
             Self::Down => Some(FocusDirection::Down),
-            Self::Parent
-            | Self::Child
-            | Self::Next
+            Self::Next
             | Self::Prev
+            | Self::First
+            | Self::Last
             | Self::Floating
-            | Self::Tiling => None,
+            | Self::Tiling
+            | Self::ToggleLayer => None,
         }
     }
 }
@@ -244,10 +248,6 @@ mod tests {
             ("k", FocusCommand::Up),
             ("down", FocusCommand::Down),
             ("j", FocusCommand::Down),
-            ("parent", FocusCommand::Parent),
-            ("p", FocusCommand::Parent),
-            ("child", FocusCommand::Child),
-            ("c", FocusCommand::Child),
             ("next", FocusCommand::Next),
             ("n", FocusCommand::Next),
             ("prev", FocusCommand::Prev),
@@ -255,6 +255,7 @@ mod tests {
             ("float", FocusCommand::Floating),
             ("tiling", FocusCommand::Tiling),
             ("tile", FocusCommand::Tiling),
+            ("toggleLayer", FocusCommand::ToggleLayer),
         ] {
             assert_eq!(FocusCommand::parse(word), Some(command));
             assert_eq!(

@@ -238,21 +238,22 @@ where
                 EngineCommand::ToggleFloating => {
                     EngineCommandResult::ToggledFloating { layer: None }
                 }
-                EngineCommand::Layout(orientation) => EngineCommandResult::Layout {
-                    status: spool_domain::LayoutCommandStatus::Unchanged,
-                    orientation,
-                },
                 EngineCommand::Focus { command, .. } => EngineCommandResult::Focused {
                     command,
                     owner: self.engine.focus_owner(),
                     focused_window: self.engine.focused_window_id(),
                     changed: false,
                 },
-                EngineCommand::Swap(_)
-                | EngineCommand::SwapWindow(_)
-                | EngineCommand::SwapContainers { .. } => EngineCommandResult::Swapped {
-                    outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::Busy),
-                },
+                EngineCommand::Swap(_) | EngineCommand::SwapContainers { .. } => {
+                    EngineCommandResult::Swapped {
+                        outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::Busy),
+                    }
+                }
+                EngineCommand::Insert { .. } | EngineCommand::InsertFocused(_) => {
+                    EngineCommandResult::Inserted {
+                        outcome: Err(spool_domain::WindowInsertError::Busy),
+                    }
+                }
             };
         }
         let result = self.engine.execute(command);
@@ -281,29 +282,34 @@ where
             EngineCommandResult::ToggledFloating { layer: None } => {
                 self.present_focus_backdrop();
             }
-            EngineCommandResult::Layout {
-                status: spool_domain::LayoutCommandStatus::Changed,
-                ..
-            } => self.apply_current_layout(),
-            EngineCommandResult::Layout { .. } => {}
             EngineCommandResult::Focused {
+                command,
                 focused_window,
                 owner,
-                ..
+                changed,
             } => {
-                if let Some(window_id) = focused_window {
-                    self.activate_window(window_id);
+                let apply_focus = changed
+                    || matches!(
+                        command,
+                        spool_domain::FocusCommand::Floating | spool_domain::FocusCommand::Tiling
+                    );
+                if apply_focus {
+                    if let Some(window_id) = focused_window {
+                        self.activate_window(window_id);
+                    }
+                    if owner.is_floating() {
+                        self.raise_floating_windows();
+                    }
+                    self.present_focus_backdrop();
                 }
-                if owner.is_floating() {
-                    self.raise_floating_windows();
-                }
-                self.present_focus_backdrop();
             }
             EngineCommandResult::Swapped { outcome } => {
                 if matches!(outcome, ContainerSwapOutcome::Swapped { .. }) {
                     self.apply_current_layout();
                 }
             }
+            EngineCommandResult::Inserted { outcome: Ok(_) } => self.apply_current_layout(),
+            EngineCommandResult::Inserted { outcome: Err(_) } => {}
         }
         result
     }

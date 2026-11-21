@@ -1,6 +1,6 @@
 # 03: Window Chain 导航与重排命令贯通
 
-Status: ready-for-agent
+Status: claimed
 
 Blocked by: 02 - 窗口离开屏幕后按原槽位恢复
 

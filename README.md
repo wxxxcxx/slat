@@ -6,15 +6,15 @@ macOS 平铺窗口管理器
 
 </div>
 
-Spool 把窗口放进一棵 i3 风格的容器树：树的形状决定屏幕怎么切分，比例决定每个容器分到多少。窗口自身的尺寸限制只影响它的渲染方式，不影响几何 —— 装不下的窗口降级为代理，网格绝不因此错位。
+Spool 用每个 Known Space 的 Window Chain + Slot Profile 保存平铺真值：链决定窗口顺序，槽位比例决定屏幕怎么切分；每趟布局从这里临时重建 Spine Tree。窗口自身的尺寸限制只影响渲染方式，不影响槽位几何 —— 装不下的窗口降级为代理。
 
-- **容器树布局**：任意层嵌套的横/纵向分割，比例绑在槽位上，交换窗口后比例留在原地。
+- **Window Chain 布局**：链式槽位按深度交替横/纵向分割，比例绑在槽位上，swap/insert 后比例留在原地。
 - **四态渲染**：Normal / Centered / Snapshot Proxy / Icon-Only Proxy。装不下就显示同比例缩放的截图，太小的容器退化为应用图标。
 - **零闪烁约束读取**：通过 SkyLight 只读接口取窗口的最小/最大尺寸，不靠试探缩放，屏幕不会抖。
-- **方向聚焦**：照抄 i3 的 `get_tree_next` 树遍历，四档回环策略（`off` / `on` / `force` / `workspace`），默认 `off`。
+- **Window Chain 导航**：方向聚焦只在当前链内解析，另有 prev/next 与首尾命令；四档回环策略默认 `off`。
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
-- **每 Space 一棵树**：macOS 接管 Space 的拓扑与可见性，Spool 为每个原生 Space 维护独立的容器树与对账节拍。
-- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥⌘R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有容器树与比例。
+- **每 Space 一条链**：每个 Known Space 独立维护 Window Chain、Slot Profile、浮动层、焦点与对账状态。
+- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有 Window Chain 与 Slot Profile。
 - **Lua 配置**：`~/.config/spool/init.lua`，字段直接写成全局变量，`keys` 表列出快捷键。
 
 ## 安装与运行
@@ -61,23 +61,24 @@ Agent 执行真机回归、选择单例或处理必须人工观察的 case 时�
 ```text
 run               启动核心守护进程（默认）
 status            查看 daemon version/schema、权限、显示器/Space 与受管窗口事实
-focus <dir>       left | right | up | down | parent | child | next | prev
+focus <dir>       left | right | up | down | first | last | next | prev
 focus floating    焦点移入浮动层（最近使用的那一个）
 focus tiling      焦点移回平铺层
 move <dir>        浮动窗口向指定方向移动 20px
 resize <dir>      浮动窗口向指定方向扩展/收缩 20px
 reconcile         请求一次 Manual Reconcile，修正系统事实并保留现有布局
 toggle            开启 / 暂停平铺管理
-toggleFloating    焦点窗口在容器树与浮动层之间切换
+toggleFloating    焦点窗口在 Window Chain 与 Floating Layer 之间切换
 rescue            把所有离屏窗口召回屏幕中央
-swap <dir>        与指定方向上最近的 Tiling Container 交换完整子树
-swap <id1> <id2>  按 ContainerID 交换两个互不包含的 Tiling 子树
+swap <dir>        兼容入口：与指定方向上最近的 Tiling Container 交换内容
+swap <id1> <id2>  按 ContainerID 交换两个 Tiling 槽位内容
 tree [--json]     查看 Space、Display、ContainerID、焦点与容器结构
 space switch <t>  切换 Focus Display 的 Space：next | prev | <space-id>
 space move <t>    把 Focused Container 移到 Space；可选 --follow
 display focus <t> 切换 Focus Display：left | right | up | down | <display-id>
 display move <t>  把 Focused Container 移到显示器；可选 --follow
-layout <orient>   翻转焦点容器的朝向链：horizontal | vertical
+layout swap <dir> 与方向上的 Window Chain 相邻窗口交换内容
+layout insert <id> <slot> 把已有窗口移动到精确槽位
 quit              优雅终止守护进程（先把停放窗口移回屏幕）
 rpc <method> [k:v] 直接发一条 JSON-RPC 请求
 config path       打印配置文件路径
@@ -87,7 +88,7 @@ config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
 ```
 
-地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥⌘R` 请求同一次 Manual Reconcile。
+地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
 
 Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 Known Space，只修正树、浮动层与缓存成员，不写不可见 Space 的真实窗口；**Visible Full Reconcile** 再对每块显示器当前显示的 Space 计算并写入几何。暂停平铺时不会运行这两段，Session Window Set 轮询也会停止；恢复时先重新建树，再重新启动轮询。
 
@@ -107,25 +108,62 @@ snapshotRefreshIntervalMs = 500
 minContainerSize = { width = 80, height = 80 }
 iconOnlyThreshold = { width = 200, height = 150 }
 
+-- Set keys = {} to have no global hotkeys at all.
 keys = {
   { chord = "alt+r", action = "reconcile" },
+
+  -- Focus within the current Window Chain.
   { chord = "alt+h", action = "focusLeft" },
   { chord = "alt+l", action = "focusRight" },
   { chord = "alt+k", action = "focusUp" },
   { chord = "alt+j", action = "focusDown" },
-  { chord = "alt+p", action = "focusParent" },
-  { chord = "alt+c", action = "focusChild" },
-  { chord = "alt+t", action = "toggleTiling" },
-  { chord = "alt+f", action = "focusFloating" },
-  { chord = "alt+g", action = "focusTiling" },
-  { chord = "alt+v", action = "toggleFloating" },
-  { chord = "alt+q", action = "quit" },
+  { chord = "alt+home", action = "focusFirst" },
+  { chord = "alt+end", action = "focusLast" },
 
-  -- Swap the focused window with the nearest window in that direction.
-  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
-  { chord = "alt+shift+l", action = "swapWindow", direction = "right" },
-  { chord = "alt+shift+k", action = "swapWindow", direction = "up" },
-  { chord = "alt+shift+j", action = "swapWindow", direction = "down" },
+  -- Toggle the focused window between layers and move focus between layers.
+  { chord = "alt+f", action = "toggleWindowLayer" },
+  { chord = "alt+g", action = "focusOtherLayer" },
+
+  -- Swap the focused window's content with its directional chain neighbour.
+  { chord = "alt+shift+h", action = "swap", direction = "left" },
+  { chord = "alt+shift+l", action = "swap", direction = "right" },
+  { chord = "alt+shift+k", action = "swap", direction = "up" },
+  { chord = "alt+shift+j", action = "swap", direction = "down" },
+  { chord = "alt+shift+home", action = "insertFirst" },
+  { chord = "alt+shift+end", action = "insertLast" },
+
+  -- Switch and move between ordinary desktop Spaces.
+  { chord = "alt+[", action = "switchSpace", direction = "prev" },
+  { chord = "alt+]", action = "switchSpace", direction = "next" },
+  { chord = "alt+shift+[", action = "moveContainerToSpace", direction = "prev" },
+  { chord = "alt+shift+]", action = "moveContainerToSpace", direction = "next" },
+
+  { chord = "alt+1", action = "switchSpace", spaceId = "1" },
+  { chord = "alt+2", action = "switchSpace", spaceId = "2" },
+  { chord = "alt+3", action = "switchSpace", spaceId = "3" },
+  { chord = "alt+4", action = "switchSpace", spaceId = "4" },
+  { chord = "alt+5", action = "switchSpace", spaceId = "5" },
+  { chord = "alt+6", action = "switchSpace", spaceId = "6" },
+  { chord = "alt+shift+1", action = "moveContainerToSpace", spaceId = "1" },
+  { chord = "alt+shift+2", action = "moveContainerToSpace", spaceId = "2" },
+  { chord = "alt+shift+3", action = "moveContainerToSpace", spaceId = "3" },
+  { chord = "alt+shift+4", action = "moveContainerToSpace", spaceId = "4" },
+  { chord = "alt+shift+5", action = "moveContainerToSpace", spaceId = "5" },
+  { chord = "alt+shift+6", action = "moveContainerToSpace", spaceId = "6" },
+
+  -- Move keyboard focus between displays.
+  { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
+  { chord = "ctrl+alt+l", action = "focusDisplay", direction = "right" },
+  { chord = "ctrl+alt+k", action = "focusDisplay", direction = "up" },
+  { chord = "ctrl+alt+j", action = "focusDisplay", direction = "down" },
+
+  -- Move the focused container to another display without following it.
+  { chord = "ctrl+alt+shift+h", action = "moveContainerToDisplay", direction = "left" },
+  { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", direction = "right" },
+  { chord = "ctrl+alt+shift+k", action = "moveContainerToDisplay", direction = "up" },
+  { chord = "ctrl+alt+shift+j", action = "moveContainerToDisplay", direction = "down" },
+
+  { chord = "ctrl+alt+shift+cmd+q", action = "quit" },
 }
 ```
 
@@ -133,7 +171,7 @@ keys = {
 
 字段语义与每条规则的理由见：
 
-- 布局、四态、气泡底板、分割把手、拖拽交换：`.scratch/layout-core/spec.md`
+- 布局、四态、气泡底板、分割把手、拖拽交换：`.scratch/chain-layout/spec.md`
 - Manual Reconcile、窗口层序与拖动手势：`.scratch/manual-reconcile/spec.md`
 - 方向聚焦、焦点栈、回环策略：`.scratch/focus-navigation/spec.md`
 - 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`
@@ -153,7 +191,7 @@ Tests/
 └── SpoolAppCoreTests/ App 菜单与最小 IPC client 测试
 
 crates/
-├── spool-domain/     纯 Rust 领域模型、容器树、布局、焦点、浮动、对账、恢复
+├── spool-domain/     纯 Rust 领域模型、Window Chain、Slot Profile、布局、焦点、浮动、对账、恢复
 ├── spool-config/     Lua 配置与唯一 bundled default
 ├── spool-ipc/        Rust Local IPC 协议、client/server、跨语言 fixtures
 ├── spool-platform/   AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit adapters（执行 domain presentation specs）
@@ -175,4 +213,4 @@ crates/
 
 可滚动平铺这个思路来自 [Niri](https://github.com/YaLTeR/niri) 与 [PaperWM.spoon](https://github.com/mogenson/PaperWM.spoon)；macOS 窗口管理的底层手法（尤其是那些没写进文档的函数）来自阅读 [yabai](https://github.com/koekeishiya/yabai) 的源码。
 
-Spool 自己的布局模型是 i3 的容器树，不是可滚动条带：窗口挤在一屏里按树形与比例分配，装不下就降级成代理窗口，而不是把画布往右延长。
+Spool 自己的布局模型是每 Space 一条 Window Chain，而不是可滚动条带：窗口挤在一屏里按槽位顺序与比例分配，装不下就降级成代理窗口，而不是把画布往右延长。

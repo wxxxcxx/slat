@@ -2,17 +2,18 @@ use super::{EngineHost, EngineHostDependencies, EngineUiPorts};
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
-    ContainerId, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    DisplayFocusOutcome, DisplayId, DisplayInfo, DragSwapPlacement, EngineCommand,
-    EngineCommandResult, EngineState, FocusBackdropPlacement, FocusBackdropPresenting,
-    FocusCommand, FocusDirection, FocusOwner, GeometryOutcome, InteractionPresenting,
-    KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point, PointerCursor,
-    PointerEvent, PointerOrigin, PointerReading, PointerWriting, ProcessId, ReadError,
-    ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation,
-    StandIn, StandInContent, StandInPresenter, Window, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
+    ContainerId, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
+    DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
+    DragSwapPlacement, EngineCommand, EngineCommandResult, EngineState, FocusBackdropPlacement,
+    FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
+    InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point,
+    PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting, ProcessId,
+    ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget, SpaceId,
+    SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
+    SplitOrientation, StandIn, StandInContent, StandInPresenter, Window, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, frame_is_visible,
 };
 use spool_testkit::{
     FakePointerInput, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop, ScriptedScenario,
@@ -1098,6 +1099,161 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
 }
 
 #[test]
+fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
+    let scenario = scripted_scenario(&[1, 2, 3, 99, 100]);
+    {
+        let desktop = scenario.desktop.state();
+        let mut state = desktop.borrow_mut();
+        state.windows[3].subrole = Some(["AX", "Dialog"].concat());
+        state.windows[4].window.layer = WindowLayer::Dock;
+    }
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    writer.writes().borrow_mut().clear();
+    assert_eq!(host.tiled_window_count(), 3);
+
+    assert!(host.engine.focus_floating_window(WindowId(99)));
+    writer.writes().borrow_mut().clear();
+    assert!(matches!(
+        host.execute(EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused {
+            focused_window: Some(WindowId(99)),
+            ..
+        }
+    ));
+    assert_eq!(host.focused_window_id(), Some(WindowId(99)));
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "a directional no-op must not activate or raise an already-current floating window"
+    );
+
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused {
+            focused_window: Some(WindowId(2)),
+            ..
+        }
+    ));
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let profile_before = current_view(&host.engine).slot_profile().clone();
+    let slots_before = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(host.target_display().unwrap().visible_frame);
+    let outcome = host.execute(EngineCommand::Swap(FocusDirection::Right));
+    assert!(matches!(
+        outcome,
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        payload_window_ids(&host, "1"),
+        vec![WindowId(2), WindowId(1), WindowId(3)]
+    );
+    assert_eq!(current_view(&host.engine).slot_profile(), &profile_before);
+    assert_eq!(
+        current_view(&host.engine)
+            .spine_tree()
+            .compute_layout(host.target_display().unwrap().visible_frame),
+        slots_before
+    );
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| write.window_id == WindowId(1) && write.frame.is_some())
+    );
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| write.window_id == WindowId(2) && write.frame.is_some())
+    );
+
+    host.engine.set_focused_window(Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoNeighbour)
+        }
+    ));
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "a no-neighbour swap must not write windows"
+    );
+}
+
+#[test]
+fn scripted_insert_moves_content_to_an_exact_slot_without_changing_geometry() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    writer.writes().borrow_mut().clear();
+    let profile_before = current_view(&host.engine).slot_profile().clone();
+    let slots_before = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(host.target_display().unwrap().visible_frame);
+
+    assert!(matches!(
+        host.execute(EngineCommand::Insert {
+            window_id: WindowId(3),
+            slot: 0,
+        }),
+        EngineCommandResult::Inserted { outcome: Ok(0) }
+    ));
+    assert_eq!(
+        payload_window_ids(&host, "1"),
+        vec![WindowId(3), WindowId(1), WindowId(2)]
+    );
+    assert_eq!(current_view(&host.engine).slot_profile(), &profile_before);
+    assert_eq!(
+        current_view(&host.engine)
+            .spine_tree()
+            .compute_layout(host.target_display().unwrap().visible_frame),
+        slots_before
+    );
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .any(|write| write.window_id == WindowId(3) && write.frame.is_some())
+    );
+
+    writer.writes().borrow_mut().clear();
+    assert!(matches!(
+        host.execute(EngineCommand::Insert {
+            window_id: WindowId(99),
+            slot: 0,
+        }),
+        EngineCommandResult::Inserted {
+            outcome: Err(spool_domain::WindowInsertError::UnknownWindow)
+        }
+    ));
+    assert_eq!(
+        payload_window_ids(&host, "1"),
+        vec![WindowId(3), WindowId(1), WindowId(2)]
+    );
+    assert!(writer.writes().borrow().is_empty());
+}
+
+#[test]
 fn engine_loop_status_includes_dirty_reason_counts_and_completed_reconciles() {
     let mut host = host();
     host.scheduler
@@ -1334,17 +1490,10 @@ fn startup_builds_the_window_chain_in_snapshot_order_and_focuses_the_last_discov
 }
 
 #[test]
-fn toggle_and_fixed_chain_orientation_share_the_engine_command_entry() {
+fn toggle_and_window_chain_share_the_engine_command_entry() {
     let mut host = host();
     host.start();
 
-    assert_eq!(
-        host.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
-        EngineCommandResult::Layout {
-            status: spool_domain::LayoutCommandStatus::Unchanged,
-            orientation: SplitOrientation::Vertical,
-        }
-    );
     assert_eq!(
         host.execute(EngineCommand::Toggle),
         EngineCommandResult::Toggled {
@@ -2554,6 +2703,7 @@ fn shutdown_restores_once_and_reuses_the_same_result() {
 fn focus_command_activates_the_winner_and_presents_the_same_owner() {
     let (mut host, world, _) = host_with_state();
     host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
 
     let result = host.execute(EngineCommand::Focus {
         command: FocusCommand::Right,

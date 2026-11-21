@@ -4,7 +4,7 @@ use crate::restore_probes::{
     wait_for_log_stage,
 };
 
-pub(super) fn probe_split_container_space_move(
+pub(super) fn probe_window_chain_space_move(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
     root: &Path,
@@ -89,22 +89,19 @@ pub(super) fn probe_split_container_space_move(
         let before = rpc_data(&socket, "split-space-tree-before", "tree", None)?;
         require_space(&before, source_space, true, "source before move")?;
         require_space(&before, target_space, false, "target before move")?;
-        let initial = split_snapshot(&before, source_space)?;
-        require_window_set(&initial.window_ids, &windows, "seeded split")?;
-        let target_before = leaf_snapshot(&before, target_space, anchor)?;
+        let initial_ids = tree_window_ids(&before, source_space)?;
+        require_window_set(&initial_ids, &windows, "seeded chain")?;
+        require_tree_windows(&before, target_space, &[anchor], "target before move")?;
 
-        rpc_data(
+        let focused = rpc_data(
             &socket,
-            "split-space-focus-parent",
+            "split-space-focus-first",
             "focus",
-            Some(serde_json::json!({"direction": "parent"})),
+            Some(serde_json::json!({"direction": "first"})),
         )?;
-        let focused = rpc_data(&socket, "split-space-tree-focused", "tree", None)?;
-        let focused_split = split_snapshot(&focused, source_space)?;
-        if focused_split.root["focused"] != true {
+        if !rpc_window_id_is(&focused["focusedWindow"], first) {
             return Err(ProbeFailure::Failed(format!(
-                "focus parent did not focus the split root: {}",
-                focused_split.root
+                "focus first did not select the first Window Chain entry: {focused}"
             )));
         }
 
@@ -115,7 +112,7 @@ pub(super) fn probe_split_container_space_move(
             Some(serde_json::json!({"spaceId": target_space.0.to_string()})),
         )?;
         require_outcome(&forward, "moved", "moveContainerToSpace forward")?;
-        wait_for_moved_membership(desktop, &windows, source_space, target_space)?;
+        wait_for_moved_membership(desktop, &[first], source_space, target_space)?;
         wait_for_rpc_count(
             &probe_root.join("daemon.log"),
             "moveContainerToSpace",
@@ -124,20 +121,12 @@ pub(super) fn probe_split_container_space_move(
         )?;
 
         let moved = rpc_data(&socket, "split-space-tree-moved", "tree", None)?;
-        require_empty_space(&moved, source_space, "source after move")?;
-        require_space(&moved, source_space, true, "source after move")?;
-        require_space(&moved, target_space, false, "target after move")?;
-        require_split_inserted_without_retile(
-            &moved,
-            target_space,
-            &target_before.root,
-            &focused_split.root,
-        )?;
-
+        require_tree_windows(&moved, source_space, &[second], "source after move")?;
+        require_tree_windows(&moved, target_space, &[anchor, first], "target after move")?;
         let status = rpc_data(&socket, "split-space-status-moved", "status", None)?;
-        if status["focusedWindowID"] != "none" {
+        if !rpc_window_id_is(&status["focusedWindowID"], second) {
             return Err(ProbeFailure::Failed(format!(
-                "moving the only source split must leave source focus at none: {status}"
+                "moving the focused chain entry must select its successor: {status}"
             )));
         }
         let active = desktop
@@ -166,19 +155,14 @@ pub(super) fn probe_split_container_space_move(
             Some(serde_json::json!({"spaceId": source_space.0.to_string()})),
         )?;
         require_outcome(&restore, "moved", "moveContainerToSpace restore")?;
-        wait_for_moved_membership(desktop, &windows, target_space, source_space)?;
+        wait_for_moved_membership(desktop, &[first], target_space, source_space)?;
 
         let restored = rpc_data(&socket, "split-space-tree-restored", "tree", None)?;
-        require_leaf_root(
+        require_tree_windows(&restored, target_space, &[anchor], "target after restore")?;
+        require_tree_windows(
             &restored,
-            target_space,
-            &target_before.root,
-            "target after restore",
-        )?;
-        let restored_split = split_snapshot(&restored, source_space)?;
-        require_same_subtree(
-            &focused_split.root,
-            &restored_split.root,
+            source_space,
+            &[first, second],
             "source after restore",
         )?;
 
@@ -198,26 +182,21 @@ pub(super) fn probe_split_container_space_move(
         )?;
 
         let final_tree = rpc_data(&socket, "split-space-tree-final", "tree", None)?;
-        let final_split = split_snapshot(&final_tree, source_space)?;
-        require_same_subtree(&focused_split.root, &final_split.root, "final source tree")?;
-        require_leaf_root(
+        require_tree_windows(
             &final_tree,
-            target_space,
-            &target_before.root,
-            "final target tree",
+            source_space,
+            &[first, second],
+            "final source chain",
         )?;
+        require_tree_windows(&final_tree, target_space, &[anchor], "final target tree")?;
         require_space(&final_tree, source_space, true, "final source Space")?;
         require_space(&final_tree, target_space, false, "final target Space")?;
 
         probe_log!(
-            "split_container_space_move=passed windows:{} anchor:{} container:{} source:{} target:{} follow:false source_focus:none target_insert:noRetile requests:forward=1,total=2",
-            windows
-                .iter()
-                .map(|window_id| window_id.0.to_string())
-                .collect::<Vec<_>>()
-                .join(","),
+            "window_chain_space_move=passed moved:{} successor:{} anchor:{} source:{} target:{} follow:false requests:forward=1,total=2",
+            first.0,
+            second.0,
             anchor.0,
-            focused_split.container_id,
             source_space.0,
             target_space.0
         );
@@ -318,45 +297,22 @@ fn require_outcome(
     )))
 }
 
+fn rpc_window_id_is(value: &serde_json::Value, expected: WindowId) -> bool {
+    value
+        .as_str()
+        .and_then(|value| value.parse::<u32>().ok())
+        .map(WindowId)
+        == Some(expected)
+}
+
+#[cfg(test)]
 #[derive(Debug)]
 struct SplitSnapshot {
     root: serde_json::Value,
     window_ids: Vec<WindowId>,
-    container_id: String,
 }
 
-#[derive(Debug)]
-struct LeafSnapshot {
-    root: serde_json::Value,
-}
-
-fn leaf_snapshot(
-    payload: &serde_json::Value,
-    space: spool_domain::SpaceId,
-    expected_window: WindowId,
-) -> Result<LeafSnapshot, ProbeFailure> {
-    let root = space_tree(payload, space).ok_or_else(|| {
-        ProbeFailure::Failed(format!("Space #{} has no target tree: {payload}", space.0))
-    })?;
-    if root["kind"] != "leaf"
-        || root["windowId"]
-            .as_str()
-            .and_then(|value| value.parse().ok())
-            != Some(expected_window.0)
-    {
-        return Err(ProbeFailure::Failed(format!(
-            "Space #{} target anchor is not leaf #{}: {root}",
-            space.0, expected_window.0
-        )));
-    }
-    if root["containerId"].as_str().is_none() {
-        return Err(ProbeFailure::Failed(format!(
-            "target anchor has no ContainerID: {root}"
-        )));
-    }
-    Ok(LeafSnapshot { root: root.clone() })
-}
-
+#[cfg(test)]
 fn split_snapshot(
     payload: &serde_json::Value,
     space: spool_domain::SpaceId,
@@ -396,14 +352,9 @@ fn split_snapshot(
             "split leaves repeat a WindowID: {root}"
         )));
     }
-    let container_id = root["containerId"]
-        .as_str()
-        .ok_or_else(|| ProbeFailure::Failed(format!("split root has no ContainerID: {root}")))?
-        .to_string();
     Ok(SplitSnapshot {
         root: root.clone(),
         window_ids,
-        container_id,
     })
 }
 
@@ -425,20 +376,50 @@ fn require_window_set(
     }
 }
 
-fn require_same_subtree(
-    expected: &serde_json::Value,
-    actual: &serde_json::Value,
+fn tree_window_ids(
+    payload: &serde_json::Value,
+    space: spool_domain::SpaceId,
+) -> Result<Vec<WindowId>, ProbeFailure> {
+    fn visit(node: &serde_json::Value, output: &mut Vec<WindowId>) {
+        if let Some(window_id) = node["windowId"]
+            .as_str()
+            .and_then(|value| value.parse::<u32>().ok())
+        {
+            output.push(WindowId(window_id));
+            return;
+        }
+        for child in node["children"].as_array().into_iter().flatten() {
+            visit(child, output);
+        }
+    }
+
+    let mut output = Vec::new();
+    if let Some(tree) = space_tree(payload, space) {
+        visit(tree, &mut output);
+    }
+    Ok(output)
+}
+
+fn require_tree_windows(
+    payload: &serde_json::Value,
+    space: spool_domain::SpaceId,
+    expected: &[WindowId],
     label: &str,
 ) -> Result<(), ProbeFailure> {
-    if expected == actual {
+    let mut actual = tree_window_ids(payload, space)?;
+    let mut expected = expected.to_vec();
+    actual.sort_unstable();
+    expected.sort_unstable();
+    if actual == expected {
         Ok(())
     } else {
         Err(ProbeFailure::Failed(format!(
-            "{label} retiled or changed the split subtree: expected {expected}, got {actual}"
+            "{label} window set mismatch: expected {expected:?}, got {actual:?}"
         )))
     }
 }
 
+#[cfg(test)]
 fn without_focus(node: &serde_json::Value) -> serde_json::Value {
     let mut node = node.clone();
     if let Some(object) = node.as_object_mut() {
@@ -447,6 +428,7 @@ fn without_focus(node: &serde_json::Value) -> serde_json::Value {
     node
 }
 
+#[cfg(test)]
 fn require_split_inserted_without_retile(
     payload: &serde_json::Value,
     space: spool_domain::SpaceId,
@@ -487,23 +469,6 @@ fn require_split_inserted_without_retile(
     Ok(())
 }
 
-fn require_leaf_root(
-    payload: &serde_json::Value,
-    space: spool_domain::SpaceId,
-    expected: &serde_json::Value,
-    label: &str,
-) -> Result<(), ProbeFailure> {
-    let actual = space_tree(payload, space)
-        .ok_or_else(|| ProbeFailure::Failed(format!("{label} has no target tree: {payload}")))?;
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(ProbeFailure::Failed(format!(
-            "{label} did not restore the original target leaf: expected={expected} actual={actual}"
-        )))
-    }
-}
-
 fn space_entry(
     payload: &serde_json::Value,
     space: spool_domain::SpaceId,
@@ -540,19 +505,6 @@ fn require_space(
             "{label} current flag was not {current}: {entry}"
         )))
     }
-}
-
-fn require_empty_space(
-    payload: &serde_json::Value,
-    space: spool_domain::SpaceId,
-    label: &str,
-) -> Result<(), ProbeFailure> {
-    if space_tree(payload, space).is_none() {
-        return Ok(());
-    }
-    Err(ProbeFailure::Failed(format!(
-        "{label} must not contain a Container Tree: {payload}"
-    )))
 }
 
 fn wait_for_moved_membership(
@@ -666,6 +618,13 @@ fn restore_window_membership_if_needed(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rpc_window_ids_match_the_string_wire_shape() {
+        assert!(rpc_window_id_is(&serde_json::json!("42"), WindowId(42)));
+        assert!(!rpc_window_id_is(&serde_json::json!("41"), WindowId(42)));
+        assert!(!rpc_window_id_is(&serde_json::json!(42), WindowId(42)));
+    }
 
     #[test]
     fn split_snapshot_keeps_the_exact_two_window_subtree() {

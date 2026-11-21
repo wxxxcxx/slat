@@ -2,10 +2,10 @@
 
 use crate::{
     ContainerId, ContainerNode, ContainerSwapOutcome, ContainerSwapRejection, ContainerTree,
-    DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, LayoutConfig,
-    LayoutMemory, LayoutPassReport, LiveWindow, NodeId, Rect, Size, SlotProfile, SpaceId,
-    SplitOrientation, StandInPresenter, WindowChain, WindowChainEntry, WindowClass, WindowFacts,
-    WindowId, WindowReading, WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_tree,
+    DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, FocusWrapping,
+    LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, Rect, Size, SlotProfile,
+    SpaceId, StandInPresenter, WindowChain, WindowChainEntry, WindowClass, WindowFacts, WindowId,
+    WindowReading, WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_tree,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -53,6 +53,35 @@ pub enum ContainerSpaceMoveRejection {
     NotFound,
     CrossTree,
     IncompatibleSubtree,
+}
+
+/// A user-visible edge of the Window Chain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChainEdge {
+    First,
+    Last,
+}
+
+/// Why an explicit or focused Window Chain insert was rejected.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowInsertError {
+    Busy,
+    NoActiveSpace,
+    NoFocusedWindow,
+    UnknownWindow,
+    InvalidSlot,
+}
+
+impl WindowInsertError {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::NoActiveSpace => "noActiveSpace",
+            Self::NoFocusedWindow => "noFocusedWindow",
+            Self::UnknownWindow => "unknownWindow",
+            Self::InvalidSlot => "invalidSlot",
+        }
+    }
 }
 
 /// One Known Space's complete engine state.
@@ -123,6 +152,18 @@ impl KnownSpaceState {
             .copied()
             .map(FocusOwner::Tiling)
             .unwrap_or(FocusOwner::None);
+    }
+
+    fn focus_first_tiling(&mut self) {
+        if let Some(window_id) = self.window_chain.window_ids().first().copied() {
+            self.focus_owner = FocusOwner::Tiling(window_id);
+        }
+    }
+
+    fn focus_last_tiling(&mut self) {
+        if let Some(window_id) = self.window_chain.window_ids().last().copied() {
+            self.focus_owner = FocusOwner::Tiling(window_id);
+        }
     }
 
     fn recover_floating_focus(&mut self) {
@@ -874,7 +915,7 @@ impl KnownSpaces {
         let state = self.current_state_mut()?;
         let previous = state.focus_owner;
 
-        if let Some(current_id) = state.focus_owner.floating_window_id() {
+        if state.focus_owner.floating_window_id().is_some() {
             match command {
                 FocusCommand::Floating => {
                     if let Some(window_id) =
@@ -885,37 +926,15 @@ impl KnownSpaces {
                     }
                 }
                 FocusCommand::Tiling => state.focus_first_tiling_or_clear(),
-                FocusCommand::Parent | FocusCommand::Child => {}
+                FocusCommand::ToggleLayer => state.focus_first_tiling(),
+                FocusCommand::First => state.focus_first_tiling(),
+                FocusCommand::Last => state.focus_last_tiling(),
                 FocusCommand::Left
                 | FocusCommand::Right
                 | FocusCommand::Up
-                | FocusCommand::Down => {
-                    if let Some(direction) = command.direction()
-                        && let Some(window_id) =
-                            state.floating_layer.neighbour(current_id, direction)
-                    {
-                        state.focus_owner = FocusOwner::Floating(window_id);
-                        state.floating_layer.touch_recency(window_id);
-                    }
-                }
-                FocusCommand::Next => {
-                    if let Some(window_id) = state
-                        .floating_layer
-                        .neighbour(current_id, FocusDirection::Right)
-                    {
-                        state.focus_owner = FocusOwner::Floating(window_id);
-                        state.floating_layer.touch_recency(window_id);
-                    }
-                }
-                FocusCommand::Prev => {
-                    if let Some(window_id) = state
-                        .floating_layer
-                        .neighbour(current_id, FocusDirection::Left)
-                    {
-                        state.focus_owner = FocusOwner::Floating(window_id);
-                        state.floating_layer.touch_recency(window_id);
-                    }
-                }
+                | FocusCommand::Down
+                | FocusCommand::Next
+                | FocusCommand::Prev => {}
             }
             return Some(state.focus_owner != previous);
         }
@@ -930,14 +949,21 @@ impl KnownSpaces {
                 }
             }
             FocusCommand::Tiling => state.focus_first_tiling_or_clear(),
+            FocusCommand::ToggleLayer => {
+                if let Some(window_id) =
+                    floating_entry.or_else(|| state.floating_layer.entry_point())
+                {
+                    state.focus_owner = FocusOwner::Floating(window_id);
+                    state.floating_layer.touch_recency(window_id);
+                }
+            }
             FocusCommand::Left | FocusCommand::Right | FocusCommand::Up | FocusCommand::Down => {
                 if let Some(window_id) =
-                    directional_chain_neighbour(state, &config, command.direction()?)
+                    directional_chain_neighbour(state, &config, command.direction()?, true)
                 {
                     state.focus_owner = FocusOwner::Tiling(window_id);
                 }
             }
-            FocusCommand::Parent | FocusCommand::Child => {}
             FocusCommand::Next => {
                 if let Some(index) = state
                     .focus_owner
@@ -945,7 +971,7 @@ impl KnownSpaces {
                     .and_then(|window_id| state.window_chain.position(window_id))
                 {
                     let ids = state.window_chain.window_ids();
-                    if let Some(window_id) = ids.get(index + 1).or_else(|| ids.first()) {
+                    if let Some(window_id) = ids.get(index + 1) {
                         state.focus_owner = FocusOwner::Tiling(*window_id);
                     }
                 }
@@ -957,15 +983,15 @@ impl KnownSpaces {
                     .and_then(|window_id| state.window_chain.position(window_id))
                 {
                     let ids = state.window_chain.window_ids();
-                    if let Some(window_id) = index
-                        .checked_sub(1)
-                        .and_then(|previous| ids.get(previous))
-                        .or_else(|| ids.last())
+                    if let Some(window_id) =
+                        index.checked_sub(1).and_then(|previous| ids.get(previous))
                     {
                         state.focus_owner = FocusOwner::Tiling(*window_id);
                     }
                 }
             }
+            FocusCommand::First => state.focus_first_tiling(),
+            FocusCommand::Last => state.focus_last_tiling(),
         }
         Some(state.focus_owner != previous)
     }
@@ -1116,13 +1142,6 @@ impl KnownSpaces {
         ContainerSpaceMoveOutcome::Moved
     }
 
-    /// Fixed chain orientation means the legacy orientation command is now a
-    /// no-op. The command is removed by the later chain-command slice.
-    pub fn set_orientation(&mut self, _orientation: SplitOrientation) -> Option<bool> {
-        self.current_state()?;
-        Some(false)
-    }
-
     pub fn adjust_ratio(
         &mut self,
         split_id: NodeId,
@@ -1167,6 +1186,50 @@ impl KnownSpaces {
         true
     }
 
+    /// Moves an existing Window Chain entry to an exact slot. Slots are
+    /// interpreted against the pre-move chain, so `len - 1` and `len` both
+    /// address the final position. Window membership and Slot Profile are
+    /// unchanged; an unknown window or out-of-range slot is rejected atomically.
+    pub fn insert_window(
+        &mut self,
+        window_id: WindowId,
+        slot: usize,
+    ) -> Result<usize, WindowInsertError> {
+        let Some(state) = self.current_state_mut() else {
+            return Err(WindowInsertError::NoActiveSpace);
+        };
+        if slot > state.window_chain.len() {
+            return Err(WindowInsertError::InvalidSlot);
+        }
+        let mut entries = state.window_chain.entries().to_vec();
+        let Some(existing) = entries
+            .iter()
+            .position(|entry| entry.window_id == window_id)
+        else {
+            return Err(WindowInsertError::UnknownWindow);
+        };
+        let entry = entries.remove(existing);
+        let inserted = slot.min(entries.len());
+        entries.insert(inserted, entry);
+        state.window_chain = WindowChain::from_entries(entries);
+        Ok(inserted)
+    }
+
+    pub fn insert_focused_at_edge(&mut self, edge: ChainEdge) -> Result<usize, WindowInsertError> {
+        let Some(state) = self.current_state() else {
+            return Err(WindowInsertError::NoActiveSpace);
+        };
+        let window_id = state
+            .focus_owner
+            .tiling_window_id()
+            .ok_or(WindowInsertError::NoFocusedWindow)?;
+        let slot = match edge {
+            ChainEdge::First => 0,
+            ChainEdge::Last => state.window_chain.len(),
+        };
+        self.insert_window(window_id, slot)
+    }
+
     pub fn swap_focused(&mut self, direction: FocusDirection) -> ContainerSwapOutcome {
         self.swap_focused_window(direction)
     }
@@ -1178,7 +1241,8 @@ impl KnownSpaces {
         let Some(source_window) = state.focus_owner.tiling_window_id() else {
             return ContainerSwapOutcome::Rejected(ContainerSwapRejection::UnsupportedContainer);
         };
-        let Some(target_window) = directional_chain_neighbour(state, &self.config, direction)
+        let Some(target_window) =
+            directional_chain_neighbour(state, &self.config, direction, false)
         else {
             return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoNeighbour);
         };
@@ -1381,9 +1445,14 @@ fn directional_chain_neighbour(
     state: &KnownSpaceState,
     config: &LayoutConfig,
     direction: FocusDirection,
+    allow_wrapping: bool,
 ) -> Option<WindowId> {
     let focused = state.focus_owner.tiling_window_id()?;
-    let tree = state.spine_tree(config);
+    let mut layout_config = config.clone();
+    if !allow_wrapping {
+        layout_config.focus_wrapping = FocusWrapping::Off;
+    }
+    let tree = state.spine_tree(&layout_config);
     let (node_id, _) = tree.find_leaf(focused)?;
     tree.get_tree_next(tree.find_node(node_id)?, direction)
         .and_then(|node| node.all_leaves().first().map(|(_, window_id)| *window_id))
@@ -1391,10 +1460,11 @@ fn directional_chain_neighbour(
 
 #[cfg(test)]
 mod tests {
-    use super::{KnownSpaceSwitchOutcome, KnownSpaces};
+    use super::{ChainEdge, KnownSpaceSwitchOutcome, KnownSpaces, WindowInsertError};
     use crate::{
-        FocusCommand, FocusOwner, LayoutConfig, LiveWindow, ProcessId, Rect, SpaceId, Window,
-        WindowClass, WindowId, WindowLayer,
+        ContainerSwapOutcome, ContainerSwapRejection, FocusCommand, FocusDirection, FocusOwner,
+        FocusWrapping, LayoutConfig, LiveWindow, ProcessId, Rect, SpaceId, Window, WindowClass,
+        WindowId, WindowLayer,
     };
 
     fn state(space: SpaceId) -> KnownSpaces {
@@ -1434,22 +1504,188 @@ mod tests {
         spaces.add_floating_window(WindowId(3));
         spaces.focus_floating_window(WindowId(3));
         assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(3)));
-        assert_eq!(
-            spaces.focus_command(FocusCommand::Parent, None),
-            Some(false)
-        );
-        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(3)));
-        assert_eq!(spaces.focus_command(FocusCommand::Child, None), Some(false));
+        for command in ["parent", "p", "child", "c"] {
+            assert_eq!(FocusCommand::parse(command), None);
+        }
         assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(3)));
 
         spaces.set_focused_window(Some(WindowId(2)));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    }
+
+    #[test]
+    fn directional_focus_from_floating_never_enters_the_floating_neighbour_graph() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        spaces.add_floating_window(WindowId(3));
+        spaces.add_floating_window(WindowId(4));
+        spaces.focus_floating_window(WindowId(4));
+
+        assert_eq!(spaces.focus_command(FocusCommand::Left, None), Some(false));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(4)));
+        assert_eq!(spaces.focus_command(FocusCommand::Right, None), Some(false));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(4)));
+        assert_eq!(spaces.focus_command(FocusCommand::First, None), Some(true));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    }
+
+    #[test]
+    fn first_and_last_focus_are_noops_when_an_empty_chain_has_floating_focus() {
+        let mut spaces = state(SpaceId(1));
+        spaces.add_floating_window(WindowId(3));
+        spaces.focus_floating_window(WindowId(3));
+
+        assert_eq!(spaces.focus_command(FocusCommand::First, None), Some(false));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(3)));
+        assert_eq!(spaces.focus_command(FocusCommand::Last, None), Some(false));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(3)));
+    }
+
+    #[test]
+    fn chain_navigation_exposes_prev_next_and_unambiguous_first_last() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.set_focused_window(Some(WindowId(2)));
+
+        assert_eq!(spaces.focus_command(FocusCommand::Next, None), Some(true));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
         assert_eq!(
-            spaces.focus_command(FocusCommand::Parent, None),
-            Some(false)
+            spaces.focus_command(FocusCommand::Next, None),
+            Some(false),
+            "the chain edge must not wrap"
+        );
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+        assert_eq!(spaces.focus_command(FocusCommand::Prev, None), Some(true));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+
+        assert_eq!(spaces.focus_command(FocusCommand::First, None), Some(true));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+        assert_eq!(spaces.focus_command(FocusCommand::Last, None), Some(true));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+    }
+
+    #[test]
+    fn chain_layer_toggle_switches_between_floating_and_tiling_focus() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        spaces.add_floating_window(WindowId(4));
+        spaces.set_focused_window(Some(WindowId(2)));
+
+        assert_eq!(
+            spaces.focus_command(FocusCommand::ToggleLayer, None),
+            Some(true)
+        );
+        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(4)));
+        assert_eq!(
+            spaces.focus_command(FocusCommand::ToggleLayer, None),
+            Some(true)
+        );
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    }
+
+    #[test]
+    fn insert_moves_an_existing_window_without_touching_profile_or_duplicating_content() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        let profile_before = spaces.current_view().unwrap().slot_profile().clone();
+        spaces.set_focused_window(Some(WindowId(2)));
+
+        assert_eq!(spaces.insert_window(WindowId(3), 0), Ok(0));
+        let view = spaces.current_view().unwrap();
+        assert_eq!(
+            view.window_chain().window_ids(),
+            vec![WindowId(3), WindowId(1), WindowId(2)]
+        );
+        assert_eq!(view.slot_profile(), &profile_before);
+        assert_eq!(view.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+
+        assert_eq!(
+            spaces.insert_window(WindowId(99), 1),
+            Err(WindowInsertError::UnknownWindow)
+        );
+        assert_eq!(
+            spaces.insert_window(WindowId(1), 4),
+            Err(WindowInsertError::InvalidSlot)
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(3), WindowId(1), WindowId(2)]
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().slot_profile(),
+            &profile_before
+        );
+    }
+
+    #[test]
+    fn directional_swap_does_not_wrap_even_when_focus_wrapping_is_enabled() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        let mut config = spaces.config().clone();
+        config.focus_wrapping = FocusWrapping::On;
+        spaces.set_config(config);
+        spaces.set_focused_window(Some(WindowId(2)));
+
+        assert_eq!(
+            spaces.swap_focused_window(FocusDirection::Right),
+            ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoNeighbour)
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2)]
+        );
+    }
+
+    #[test]
+    fn focused_insert_edges_move_the_focused_window_and_require_tiling_focus() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.set_focused_window(Some(WindowId(2)));
+        assert_eq!(spaces.insert_focused_at_edge(ChainEdge::First), Ok(0));
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(2), WindowId(1), WindowId(3)]
         );
         assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
-        assert_eq!(spaces.focus_command(FocusCommand::Child, None), Some(false));
-        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+
+        spaces.set_focused_window(Some(WindowId(1)));
+        assert_eq!(spaces.insert_focused_at_edge(ChainEdge::Last), Ok(2));
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(2), WindowId(3), WindowId(1)]
+        );
+
+        spaces.add_floating_window(WindowId(4));
+        spaces.focus_floating_window(WindowId(4));
+        assert_eq!(
+            spaces.insert_focused_at_edge(ChainEdge::First),
+            Err(WindowInsertError::NoFocusedWindow)
+        );
+    }
+
+    #[test]
+    fn explicit_insert_treats_the_pre_move_chain_length_as_the_last_slot() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+
+        assert_eq!(spaces.insert_window(WindowId(1), 3), Ok(2));
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(2), WindowId(3), WindowId(1)]
+        );
     }
 
     #[test]
