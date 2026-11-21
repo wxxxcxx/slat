@@ -1,6 +1,6 @@
 # 08: Split-handle 落地后 ORCA 未按树比例收敛
 
-Status: ready-for-human
+Status: claimed
 
 Blocked by: none
 
@@ -42,11 +42,28 @@ Type: bug
 
 - [ ] 用临时三窗 fixture 复现 ORCA 与 Ghostty 的 vertical split-handle 拖动。
 - [ ] mouse-up 后，在窗口自身 constraints 允许时，两个子窗口 frame 都在树比例的 `2pt` 容差内。
-- [ ] settled reconcile 在 constraint 恢复后必须能够重新尝试一次，而不是永远跳过同一 effect。
-- [ ] mismatch 日志必须包含 expected frame、actual frame、size limits、retry streak 与放弃原因；当前 `privateFieldCount=1` 不足以解释 clamp。
+- [x] settled reconcile 在 constraint 恢复后必须能够重新尝试一次，而不是永远跳过同一 effect。
+- [x] mismatch 日志必须包含 expected frame、actual frame、size limits、retry streak 与放弃原因；当前 `privateFieldCount=1` 不足以解释 clamp。
 - [ ] 真机验证相同 handle 连续拖动两次，不出现 400pt 卡死或约 127pt 空洞。
 
 ## Comments
 
 - 2026-11-19：从 `/tmp/spool-daemon.log`、当前 `tree --json` / `status` 与 WindowServer 日志定位。用户要求先记录，不做修改。
 - 2026-11-19：已移除 `LayoutMemory` 的未确认重试上限。同一 effect 的 readback 不匹配时，每个后续 settled pass 都会记录错误并继续完整写入；Manual Reconcile 不再承担特殊解封。确定性回归已通过，仍需重启新 daemon 后在当前三窗场景做真机确认。
+
+## Answer
+
+确定性部分已完成：
+
+- 同一 `last_applied` effect 的实时 frame 不匹配时，本趟仍执行完整写入；连续多趟不匹配不会被跳过，constraint 解除后的下一趟会恢复目标 frame。
+- `LayoutMemory` 记录每个窗口的连续 mismatch streak，并在 frame 到位、effect 改变、窗口 forget 或整份 memory clear 时清零。
+- `window frame not as requested on consecutive passes` / `window frame unreadable on consecutive passes` 现在包含：
+  - `expectedFrame`
+  - `actualFrame`（读不到时为 `unreadable`）
+  - `sizeLimits`（读不到时为 `unreadable`，不伪装成 unbounded）
+  - `retryStreak`
+  - `giveUpReason=none`
+  - `retryDecision=retry`
+- 单测固定了 streak `1/2/3`、成功与失败 limits 两条格式路径，以及 transient clamp 清除后的恢复。
+
+真机 ORCA/Ghostty 三窗 fixture 与相同 handle 连续拖动两次仍未验证，因此票据保持 `claimed`。

@@ -274,17 +274,20 @@ struct LayoutWindowFacts {
 pub struct LayoutMemory {
     last_applied: HashMap<WindowId, LayoutEffect>,
     window_facts: HashMap<WindowId, LayoutWindowFacts>,
+    mismatch_streaks: HashMap<WindowId, usize>,
 }
 
 impl LayoutMemory {
     pub fn clear(&mut self) {
         self.last_applied.clear();
         self.window_facts.clear();
+        self.mismatch_streaks.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
         self.last_applied.remove(&window_id);
         self.window_facts.remove(&window_id);
+        self.mismatch_streaks.remove(&window_id);
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -333,6 +336,16 @@ impl LayoutMemory {
         if let Some(facts) = self.window_facts.get_mut(&window_id) {
             facts.live_frame = Some(frame);
         }
+    }
+
+    fn record_mismatch(&mut self, window_id: WindowId) -> usize {
+        let streak = self.mismatch_streaks.entry(window_id).or_default();
+        *streak += 1;
+        *streak
+    }
+
+    fn clear_mismatch(&mut self, window_id: WindowId) {
+        self.mismatch_streaks.remove(&window_id);
     }
 }
 
@@ -467,10 +480,10 @@ pub fn apply_layout(
                 continue;
             }
         };
-        let limits = match desktop.size_limits(window_id) {
+        let (limits, diagnostic_limits) = match desktop.size_limits(window_id) {
             Ok(limits) => {
                 memory.record_window_facts(window_id, limits, live.frame);
-                limits
+                (limits, Some(limits))
             }
             Err(error) => {
                 report_error(
@@ -481,7 +494,7 @@ pub fn apply_layout(
                     live.title.as_deref(),
                     &mut report,
                 );
-                WindowLimits::unconstrained()
+                (WindowLimits::unconstrained(), None)
             }
         };
         let state = evaluate_window_state_with_frame(
@@ -499,23 +512,25 @@ pub fn apply_layout(
             None
         };
 
+        if last_applied != Some(effect) {
+            memory.clear_mismatch(window_id);
+        }
+
         if last_applied == Some(effect) && !in_place(effect, live_frame) {
-            let message = if live_frame.is_none() {
-                "window frame unreadable on consecutive passes"
-            } else {
-                "window frame not as requested on consecutive passes"
-            };
-            report_error(
+            let retry_streak = memory.record_mismatch(window_id);
+            report_frame_mismatch(
                 diagnostics,
-                message,
                 window_id,
-                String::new(),
-                None,
+                effect,
+                live_frame,
+                diagnostic_limits,
+                retry_streak,
                 &mut report,
             );
         }
 
         if last_applied == Some(effect) && in_place(effect, live_frame) {
+            memory.clear_mismatch(window_id);
             report.skipped += 1;
             if diagnostics.is_enabled(DiagnosticLevel::Debug) {
                 let mut fields = BTreeMap::new();
@@ -630,6 +645,72 @@ pub fn apply_interactive_layout(
     report
 }
 
+fn report_frame_mismatch(
+    diagnostics: &dyn DiagnosticsReporting,
+    window_id: WindowId,
+    effect: LayoutEffect,
+    live_frame: Option<Rect>,
+    limits: Option<WindowLimits>,
+    retry_streak: usize,
+    report: &mut LayoutPassReport,
+) {
+    let message = if live_frame.is_none() {
+        "window frame unreadable on consecutive passes"
+    } else {
+        "window frame not as requested on consecutive passes"
+    };
+    let mut fields = BTreeMap::new();
+    fields.insert("window".into(), window_id.0.to_string());
+    fields.insert("expectedFrame".into(), format_rect(effect.frame()));
+    fields.insert(
+        "actualFrame".into(),
+        live_frame
+            .map(format_rect)
+            .unwrap_or_else(|| "unreadable".into()),
+    );
+    fields.insert(
+        "sizeLimits".into(),
+        limits
+            .map(format_limits)
+            .unwrap_or_else(|| "unreadable".into()),
+    );
+    fields.insert("retryStreak".into(), retry_streak.to_string());
+    fields.insert("giveUpReason".into(), "none".into());
+    fields.insert("retryDecision".into(), "retry".into());
+    diagnostics.report(DiagnosticEvent::new(
+        DiagnosticLevel::Error,
+        message,
+        fields,
+        BTreeMap::new(),
+    ));
+    report.errors += 1;
+}
+
+fn format_rect(rect: Rect) -> String {
+    format!(
+        "{:.1},{:.1},{:.1},{:.1}",
+        rect.origin.x, rect.origin.y, rect.size.width, rect.size.height
+    )
+}
+
+fn format_limits(limits: WindowLimits) -> String {
+    format!(
+        "min:{}x{},max:{}x{}",
+        format_limit(limits.min_width, limits.min_width_known),
+        format_limit(limits.min_height, limits.min_height_known),
+        format_limit(limits.max_width, limits.max_width_known),
+        format_limit(limits.max_height, limits.max_height_known)
+    )
+}
+
+fn format_limit(value: Option<f64>, known: bool) -> String {
+    match value {
+        Some(value) => format!("{value:.1}"),
+        None if known => "none".into(),
+        None => "unknown".into(),
+    }
+}
+
 fn report_error(
     diagnostics: &dyn DiagnosticsReporting,
     message: &str,
@@ -697,6 +778,7 @@ mod tests {
         rejected_window: Option<WindowId>,
         clamped_width: Option<f64>,
         unreadable_frame: bool,
+        unreadable_limits: bool,
     }
 
     struct FakeDesktop(Rc<RefCell<DesktopState>>);
@@ -736,6 +818,9 @@ mod tests {
                 .events
                 .push(format!("read:limits:{}", window_id.0));
             let world = self.0.borrow();
+            if world.unreadable_limits {
+                return Err(ReadError::Unavailable("synthetic limits refusal".into()));
+            }
             Ok(world
                 .limits
                 .get(&window_id)
@@ -1271,6 +1356,77 @@ mod tests {
         assert_eq!(
             count, 3,
             "every pass after the initial write retries: {events:?}"
+        );
+    }
+
+    #[test]
+    fn a_frame_mismatch_reports_the_retry_context() {
+        let id = WindowId(5_300_012);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().clamped_width = Some(930.0);
+        let mut memory = LayoutMemory::default();
+
+        for _ in 0..4 {
+            run(&mut fixture, &mut memory);
+        }
+
+        let events = fixture.diagnostics.events.borrow();
+        let mismatches = events
+            .iter()
+            .filter(|event| event.message == "window frame not as requested on consecutive passes")
+            .collect::<Vec<_>>();
+        let mismatch = mismatches
+            .first()
+            .copied()
+            .expect("the second pass reports the persistent mismatch");
+        assert_eq!(
+            mismatch.fields.get("expectedFrame").map(String::as_str),
+            Some("12.0,12.0,976.0,776.0")
+        );
+        assert_eq!(
+            mismatch.fields.get("actualFrame").map(String::as_str),
+            Some("12.0,12.0,930.0,776.0")
+        );
+        assert_eq!(
+            mismatch.fields.get("sizeLimits").map(String::as_str),
+            Some("min:nonexnone,max:nonexnone")
+        );
+        assert_eq!(
+            mismatches
+                .iter()
+                .map(|event| event.fields.get("retryStreak").map(String::as_str))
+                .collect::<Vec<_>>(),
+            vec![Some("1"), Some("2"), Some("3")]
+        );
+        assert_eq!(
+            mismatch.fields.get("giveUpReason").map(String::as_str),
+            Some("none")
+        );
+        assert_eq!(
+            mismatch.fields.get("retryDecision").map(String::as_str),
+            Some("retry")
+        );
+    }
+
+    #[test]
+    fn a_frame_mismatch_does_not_invent_limits_when_the_read_failed() {
+        let id = WindowId(5_300_013);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().clamped_width = Some(930.0);
+        fixture.state.borrow_mut().unreadable_limits = true;
+        let mut memory = LayoutMemory::default();
+
+        run(&mut fixture, &mut memory);
+        run(&mut fixture, &mut memory);
+
+        let events = fixture.diagnostics.events.borrow();
+        let mismatch = events
+            .iter()
+            .find(|event| event.message == "window frame not as requested on consecutive passes")
+            .expect("the second pass reports the persistent mismatch");
+        assert_eq!(
+            mismatch.fields.get("sizeLimits").map(String::as_str),
+            Some("unreadable")
         );
     }
 
