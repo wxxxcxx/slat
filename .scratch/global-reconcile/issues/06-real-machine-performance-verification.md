@@ -1,6 +1,6 @@
 # 06: 全局对账的真机与性能验收
 
-Status: ready-for-human
+Status: claimed
 
 **需要构建：** 在真实桌面中证明 1 秒轮询与分层对账能修复事件漏报、关闭到后台、隐藏/最小化、多 Space 和多显示器问题，同时保持空闲 CPU/能耗和窗口行为可接受。
 
@@ -8,8 +8,8 @@ Status: ready-for-human
 
 
 - [x] 真机验证微信或同类应用点击红色关闭按钮后，1 秒内自动释放可见 Space 和所有 Known Space 中的对应槽位，无需 Manual Reconcile。
-- [ ] 真机验证窗口隐藏、最小化、关闭到后台和完全关闭分别得到正确的槽位释放行为，不误删仍正常处于不可见 Space 的窗口。
-- [ ] 真机验证多个 Space 中的窗口关闭、跨 Space 迁移和切换到原不可见 Space 后的完整恢复。
+- [x] 真机验证窗口隐藏、最小化、关闭到后台和完全关闭分别得到正确的槽位释放行为，不误删仍正常处于不可见 Space 的窗口。
+- [x] 真机验证多个 Space 中的窗口关闭、跨 Space 迁移和切换到原不可见 Space 后的完整恢复。
 - [ ] 双显示器可用时验证两块显示器当前 Space 都按各自可用区域布局，非活动显示器不被错误写入或抢焦点。
 - [x] 验证整机 AX 活状态扫描没有进入 1 秒轮询路径；轮询只读取窗口元数据，真正的 AX 读取只发生在对账需要的窗口上。
 - [ ] 记录 1 秒轮询在空闲、窗口变化和大量窗口场景下的 CPU、能耗和 WindowServer 唤醒证据；异常时先优化过滤与快照比较，不得静默降低检测可靠性。
@@ -44,3 +44,10 @@ Status: ready-for-human
 ## Comments
 
 - 分诊（2026-11-21）：自动化部分与已记录的人工验收见 Answer。剩余 5 个验收框要求双屏、跨 Space 的窗口关闭/迁移组合、SoC 能耗采样与运行时故障注入；本机只有一块显示器，`powermetrics` 需要 root。因此本票保持 `ready-for-human`，不把暂缓项写成已验证。
+
+### 2026-11-21 单屏补验
+
+- 临时 TextEdit window `172869`：`Cmd+H` 后 1 秒内 `managed/tiled 5→4`、tree presence `1→0`；恢复后回到 `5/5` 且重新聚焦。`Cmd+M` 后同样在 1 秒内释放，取消 AXMinimized 后恢复并重新入树。`Cmd+W` 后 1 秒内释放，其他 4 个窗口保留。
+- 独立 TextEdit window `172889` 进程退出后 1 秒内释放；其余 managed windows 保持 4。
+- 新 TextEdit window `172906` 从 Space 1 用 `spool space move next` 移到 Space 1397；当前 Space 中 presence 归零。切到 1397 后 window 恢复且成为 focus；在 1397 关闭后 presence 归零；切回 Space 1，原窗口 `172900` 仍在树中，其他 4 个窗口也保留。
+- 清理测试窗口后，5 秒空闲采样为 `completedReconciles +0`、`windowMoved +0`、`overrunLoops +0`、`completedLoops +300`。但 debug daemon 的 `ps` CPU time 增量约 `0.80s/5s`，`top` 采样 `spool 12.5–19.2%`、`WindowServer 38.0–45.5%`。`powermetrics` 因必须 root 而无法采能耗/进程 wakeups，因此性能验收项仍未完成。
