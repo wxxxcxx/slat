@@ -1,0 +1,54 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "2031fab7861b635b3bb5c9e3497b064b1cce1d8e",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen-recording": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Window Chain + Slot Profile is the only retained tiling truth; EngineHost/scripted desktop tests cover insertion-after-focus, firstSeenSeq ordering, focus following, per-Space isolation, profile restart, and corrupt-store startup fallback.",
+      "status": "PASS"
+    },
+    {
+      "check": "Spine Tree tests assert exact single/2/3/5-window frames, alternating directions, default 1/phi, profile-derived tree weights, and non-destructive slot retention.",
+      "status": "PASS"
+    },
+    {
+      "check": "Profile Store emits only SpaceId-to-ratios JSON, writes through an atomic rename, and falls back with diagnostics on missing or invalid content.",
+      "status": "PASS"
+    },
+    {
+      "check": "w-code-review specification and repository-standard axes report no remaining high- or medium-severity findings.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "Real-machine test-system and real-machine-regression suites were not run in this round by explicit user instruction so desktop windows would not be moved. The Window Chain capability is not claimed as real-machine PASS and remains pending real verification."
+  ]
+}
