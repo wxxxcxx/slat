@@ -3,7 +3,7 @@
 use crate::{
     ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LayoutConfig,
     OffscreenCorner, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
-    WindowLimits, WindowReading, WindowWriting,
+    WindowLimits, WindowReading, WindowWriteError, WindowWriting,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -11,6 +11,67 @@ pub const ORIGIN_TOLERANCE: f64 = 1.0;
 pub const SIZE_TOLERANCE: f64 = 2.0;
 const MAX_CONSTRAINT_SENTINEL: f64 = 50_000.0;
 const MINIMUM_SIZE_SHRINK_SLACK: f64 = 8.0;
+
+/// The transition strategy selected for one window frame change. Animation is
+/// deliberately outside this slice; the result shape can carry a future kind
+/// without changing the layout/diff seam.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TransitionKind {
+    Instant,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FrameTransition {
+    pub from: Option<Rect>,
+    pub to: Rect,
+    pub kind: TransitionKind,
+}
+
+/// Converts a window's current fact and target frame into the transition that
+/// layout reports. The current product policy is instant and never animates.
+pub trait TransitionPolicy {
+    fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition;
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InstantTransition;
+
+impl TransitionPolicy for InstantTransition {
+    fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition {
+        FrameTransition {
+            from,
+            to,
+            kind: TransitionKind::Instant,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutWindowReason {
+    AlreadyAtTarget,
+    InitialTarget,
+    TargetChanged,
+    GeometryMismatch,
+    WriteRefused,
+    WindowUnavailable,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum LayoutWindowStatus {
+    Skipped(LayoutWindowReason),
+    Written(LayoutWindowReason),
+    Rejected {
+        reason: LayoutWindowReason,
+        error: String,
+    },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LayoutWindowReport {
+    pub window_id: WindowId,
+    pub transition: FrameTransition,
+    pub status: LayoutWindowStatus,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum WindowTileState {
@@ -349,20 +410,47 @@ impl LayoutMemory {
     }
 }
 
-fn apply_effect(
+fn prepare_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn StandInPresenter) {
+    match effect {
+        LayoutEffect::PlaceRealWindow(_) => {
+            standins.dismiss(window_id);
+            standins.unregister_snapshot(window_id);
+        }
+        LayoutEffect::SnapshotProxy {
+            proxy_rect,
+            target_aspect_ratio,
+            best_capture_size,
+            ..
+        } => {
+            // Cover first, then park: the user must never see an empty
+            // container or the real window jump across the display.
+            standins.present(window_id, proxy_rect, StandInContent::Snapshot(None));
+            standins.register_snapshot(
+                window_id,
+                SnapshotTarget {
+                    target_aspect_ratio,
+                    best_capture_size,
+                },
+            );
+        }
+        LayoutEffect::IconProxy { proxy_rect, .. } => {
+            standins.present(window_id, proxy_rect, StandInContent::IconOnly);
+            standins.unregister_snapshot(window_id);
+        }
+    }
+}
+
+fn write_effect(
     window_id: WindowId,
     title: Option<&str>,
     effect: LayoutEffect,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
     report: &mut LayoutPassReport,
-) -> bool {
+) -> Result<(), WindowWriteError> {
     match effect {
         LayoutEffect::PlaceRealWindow(frame) => {
-            standins.dismiss(window_id);
-            standins.unregister_snapshot(window_id);
-            if let Err(error) = writer.place(window_id, frame, false) {
+            writer.place(window_id, frame, false).inspect_err(|error| {
                 report_error(
                     diagnostics,
                     "window write refused",
@@ -371,71 +459,43 @@ fn apply_effect(
                     title,
                     report,
                 );
-                false
-            } else {
-                true
-            }
+            })
         }
-        LayoutEffect::SnapshotProxy {
-            proxy_rect,
-            offscreen_rect,
-            target_aspect_ratio,
-            best_capture_size,
-        } => {
-            // Cover first, then park: the user must never see an empty
-            // container or the real window jump across the display.
-            standins.present(window_id, proxy_rect, StandInContent::Snapshot(None));
-            let accepted = match writer.park(window_id, offscreen_rect) {
-                Ok(()) => true,
-                Err(error) => {
-                    report_error(
-                        diagnostics,
-                        "window write refused",
-                        window_id,
-                        error.to_string(),
-                        title,
-                        report,
-                    );
-                    false
-                }
-            };
-            standins.register_snapshot(
-                window_id,
-                SnapshotTarget {
-                    target_aspect_ratio,
-                    best_capture_size,
-                },
-            );
-            accepted
-        }
-        LayoutEffect::IconProxy {
-            proxy_rect,
-            offscreen_rect,
-        } => {
-            standins.present(window_id, proxy_rect, StandInContent::IconOnly);
-            let accepted = match writer.park(window_id, offscreen_rect) {
-                Ok(()) => true,
-                Err(error) => {
-                    report_error(
-                        diagnostics,
-                        "window write refused",
-                        window_id,
-                        error.to_string(),
-                        title,
-                        report,
-                    );
-                    false
-                }
-            };
-            standins.unregister_snapshot(window_id);
-            accepted
+        LayoutEffect::SnapshotProxy { offscreen_rect, .. }
+        | LayoutEffect::IconProxy { offscreen_rect, .. } => {
+            writer.park(window_id, offscreen_rect).inspect_err(|error| {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    title,
+                    report,
+                );
+            })
         }
     }
+}
+
+fn apply_effect(
+    window_id: WindowId,
+    title: Option<&str>,
+    effect: LayoutEffect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    prepare_effect(window_id, effect, standins);
+    write_effect(window_id, title, effect, writer, diagnostics, report)
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutPassReport {
     pub layouts: HashMap<crate::NodeId, Rect>,
+    /// Per-window target/current-frame comparison. Skipped windows remain in
+    /// this projection so callers can inspect the complete diff.
+    pub window_results: Vec<LayoutWindowReport>,
     pub writes: usize,
     pub skipped: usize,
     pub errors: usize,
@@ -444,6 +504,213 @@ pub struct LayoutPassReport {
     /// Windows whose write request returned success. This does not read the
     /// frame back; rejected requests must never seed layout echo suppression.
     pub accepted_windows: Vec<WindowId>,
+}
+
+/// A settled layout pass with an injectable transition policy. Construct this
+/// when a caller needs a policy other than the default instant strategy.
+pub struct LayoutPass<'a> {
+    tree: &'a ContainerTree,
+    screen_bounds: Rect,
+    desktop: &'a dyn WindowReading,
+    writer: &'a dyn WindowWriting,
+    diagnostics: &'a dyn DiagnosticsReporting,
+    standins: &'a mut dyn StandInPresenter,
+    transition_policy: &'a dyn TransitionPolicy,
+}
+
+impl<'a> LayoutPass<'a> {
+    pub fn new(
+        tree: &'a ContainerTree,
+        screen_bounds: Rect,
+        desktop: &'a dyn WindowReading,
+        writer: &'a dyn WindowWriting,
+        diagnostics: &'a dyn DiagnosticsReporting,
+        standins: &'a mut dyn StandInPresenter,
+        transition_policy: &'a dyn TransitionPolicy,
+    ) -> Self {
+        Self {
+            tree,
+            screen_bounds,
+            desktop,
+            writer,
+            diagnostics,
+            standins,
+            transition_policy,
+        }
+    }
+
+    pub fn apply(self, memory: &mut LayoutMemory) -> LayoutPassReport {
+        let Self {
+            tree,
+            screen_bounds,
+            desktop,
+            writer,
+            diagnostics,
+            standins,
+            transition_policy,
+        } = self;
+        let layouts = tree.compute_layout(screen_bounds);
+        let mut report = LayoutPassReport {
+            layouts: layouts.clone(),
+            ..LayoutPassReport::default()
+        };
+
+        for (node_id, window_id) in tree.all_leaves() {
+            let Some(container_rect) = layouts.get(&node_id).copied() else {
+                continue;
+            };
+            let live = match desktop.live_window(window_id) {
+                Ok(Some(live)) => live,
+                Ok(None) => {
+                    let fallback = evaluate_window_state_with_frame(
+                        WindowLimits::unconstrained(),
+                        None,
+                        container_rect,
+                        screen_bounds,
+                        &tree.config,
+                    );
+                    report.window_results.push(LayoutWindowReport {
+                        window_id,
+                        transition: transition_policy.transition(None, fallback.target_frame()),
+                        status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
+                    });
+                    report.skipped += 1;
+                    continue;
+                }
+                Err(error) => {
+                    report_error(
+                        diagnostics,
+                        "window facts unreadable",
+                        window_id,
+                        error.to_string(),
+                        None,
+                        &mut report,
+                    );
+                    let fallback = evaluate_window_state_with_frame(
+                        WindowLimits::unconstrained(),
+                        None,
+                        container_rect,
+                        screen_bounds,
+                        &tree.config,
+                    );
+                    report.window_results.push(LayoutWindowReport {
+                        window_id,
+                        transition: transition_policy.transition(None, fallback.target_frame()),
+                        status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
+                    });
+                    report.skipped += 1;
+                    continue;
+                }
+            };
+            let (limits, diagnostic_limits) = match desktop.size_limits(window_id) {
+                Ok(limits) => {
+                    memory.record_window_facts(window_id, limits, live.frame);
+                    (limits, Some(limits))
+                }
+                Err(error) => {
+                    report_error(
+                        diagnostics,
+                        "window limits unreadable",
+                        window_id,
+                        error.to_string(),
+                        live.title.as_deref(),
+                        &mut report,
+                    );
+                    (WindowLimits::unconstrained(), None)
+                }
+            };
+            let state = evaluate_window_state_with_frame(
+                limits,
+                live.frame,
+                container_rect,
+                screen_bounds,
+                &tree.config,
+            );
+            let effect = LayoutEffect::from_state(&state);
+            let last_applied = memory.last_applied.get(&window_id).copied();
+            let transition = transition_policy.transition(live.frame, effect.frame());
+            let already_applied = last_applied == Some(effect);
+            let in_place_now = in_place(effect, live.frame);
+
+            if in_place_now {
+                if !already_applied {
+                    prepare_effect(window_id, effect, standins);
+                }
+                memory.clear_mismatch(window_id);
+                memory.record_applied(window_id, effect);
+                report.skipped += 1;
+                report.window_results.push(LayoutWindowReport {
+                    window_id,
+                    transition,
+                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+                });
+                if diagnostics.is_enabled(DiagnosticLevel::Debug) {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), window_id.0.to_string());
+                    fields.insert("reason".into(), "already in place".into());
+                    fields.insert("state".into(), state.label().into());
+                    diagnostics.report(DiagnosticEvent::new(
+                        DiagnosticLevel::Debug,
+                        "window left alone",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
+                continue;
+            }
+
+            let reason = if already_applied {
+                let retry_streak = memory.record_mismatch(window_id);
+                report_frame_mismatch(
+                    diagnostics,
+                    window_id,
+                    effect,
+                    live.frame,
+                    diagnostic_limits,
+                    retry_streak,
+                    &mut report,
+                );
+                LayoutWindowReason::GeometryMismatch
+            } else {
+                memory.clear_mismatch(window_id);
+                if last_applied.is_some() {
+                    LayoutWindowReason::TargetChanged
+                } else {
+                    LayoutWindowReason::InitialTarget
+                }
+            };
+
+            report.writes += 1;
+            report.written_windows.push(window_id);
+            let result = apply_effect(
+                window_id,
+                live.title.as_deref(),
+                effect,
+                writer,
+                diagnostics,
+                standins,
+                &mut report,
+            );
+            let status = match result {
+                Ok(()) => {
+                    report.accepted_windows.push(window_id);
+                    LayoutWindowStatus::Written(reason)
+                }
+                Err(error) => LayoutWindowStatus::Rejected {
+                    reason: LayoutWindowReason::WriteRefused,
+                    error: error.to_string(),
+                },
+            };
+            report.window_results.push(LayoutWindowReport {
+                window_id,
+                transition,
+                status,
+            });
+            memory.record_applied(window_id, effect);
+        }
+
+        report
+    }
 }
 
 pub fn apply_layout(
@@ -455,115 +722,16 @@ pub fn apply_layout(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
-    let layouts = tree.compute_layout(screen_bounds);
-    let mut report = LayoutPassReport {
-        layouts: layouts.clone(),
-        ..LayoutPassReport::default()
-    };
-
-    for (node_id, window_id) in tree.all_leaves() {
-        let Some(container_rect) = layouts.get(&node_id).copied() else {
-            continue;
-        };
-        let live = match desktop.live_window(window_id) {
-            Ok(Some(live)) => live,
-            Ok(None) => continue,
-            Err(error) => {
-                report_error(
-                    diagnostics,
-                    "window facts unreadable",
-                    window_id,
-                    error.to_string(),
-                    None,
-                    &mut report,
-                );
-                continue;
-            }
-        };
-        let (limits, diagnostic_limits) = match desktop.size_limits(window_id) {
-            Ok(limits) => {
-                memory.record_window_facts(window_id, limits, live.frame);
-                (limits, Some(limits))
-            }
-            Err(error) => {
-                report_error(
-                    diagnostics,
-                    "window limits unreadable",
-                    window_id,
-                    error.to_string(),
-                    live.title.as_deref(),
-                    &mut report,
-                );
-                (WindowLimits::unconstrained(), None)
-            }
-        };
-        let state = evaluate_window_state_with_frame(
-            limits,
-            live.frame,
-            container_rect,
-            screen_bounds,
-            &tree.config,
-        );
-        let effect = LayoutEffect::from_state(&state);
-        let last_applied = memory.last_applied.get(&window_id).copied();
-        let live_frame = if last_applied == Some(effect) {
-            live.frame
-        } else {
-            None
-        };
-
-        if last_applied != Some(effect) {
-            memory.clear_mismatch(window_id);
-        }
-
-        if last_applied == Some(effect) && !in_place(effect, live_frame) {
-            let retry_streak = memory.record_mismatch(window_id);
-            report_frame_mismatch(
-                diagnostics,
-                window_id,
-                effect,
-                live_frame,
-                diagnostic_limits,
-                retry_streak,
-                &mut report,
-            );
-        }
-
-        if last_applied == Some(effect) && in_place(effect, live_frame) {
-            memory.clear_mismatch(window_id);
-            report.skipped += 1;
-            if diagnostics.is_enabled(DiagnosticLevel::Debug) {
-                let mut fields = BTreeMap::new();
-                fields.insert("window".into(), window_id.0.to_string());
-                fields.insert("reason".into(), "already in place".into());
-                fields.insert("state".into(), state.label().into());
-                diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Debug,
-                    "window left alone",
-                    fields,
-                    BTreeMap::new(),
-                ));
-            }
-            continue;
-        }
-
-        report.writes += 1;
-        report.written_windows.push(window_id);
-        if apply_effect(
-            window_id,
-            live.title.as_deref(),
-            effect,
-            writer,
-            diagnostics,
-            standins,
-            &mut report,
-        ) {
-            report.accepted_windows.push(window_id);
-        }
-        memory.record_applied(window_id, effect);
-    }
-
-    report
+    LayoutPass::new(
+        tree,
+        screen_bounds,
+        desktop,
+        writer,
+        diagnostics,
+        standins,
+        &InstantTransition,
+    )
+    .apply(memory)
 }
 
 /// Apply tree geometry using only the previous layout effect projection. This
@@ -576,6 +744,26 @@ pub fn apply_interactive_layout(
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
+) -> LayoutPassReport {
+    apply_interactive_layout_with_policy(
+        tree,
+        screen_bounds,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+        &InstantTransition,
+    )
+}
+
+pub fn apply_interactive_layout_with_policy(
+    tree: &ContainerTree,
+    screen_bounds: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    transition_policy: &dyn TransitionPolicy,
 ) -> LayoutPassReport {
     let layouts = tree.compute_layout(screen_bounds);
     let mut report = LayoutPassReport {
@@ -622,13 +810,20 @@ pub fn apply_interactive_layout(
                 },
             }
         };
+        let transition =
+            transition_policy.transition(previous.map(LayoutEffect::frame), effect.frame());
         if previous == Some(effect) {
             report.skipped += 1;
+            report.window_results.push(LayoutWindowReport {
+                window_id,
+                transition,
+                status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+            });
             continue;
         }
         report.writes += 1;
         report.written_windows.push(window_id);
-        if apply_effect(
+        let result = apply_effect(
             window_id,
             None,
             effect,
@@ -636,9 +831,26 @@ pub fn apply_interactive_layout(
             diagnostics,
             standins,
             &mut report,
-        ) {
-            report.accepted_windows.push(window_id);
-        }
+        );
+        let status = match result {
+            Ok(()) => {
+                report.accepted_windows.push(window_id);
+                LayoutWindowStatus::Written(if previous.is_some() {
+                    LayoutWindowReason::TargetChanged
+                } else {
+                    LayoutWindowReason::InitialTarget
+                })
+            }
+            Err(error) => LayoutWindowStatus::Rejected {
+                reason: LayoutWindowReason::WriteRefused,
+                error: error.to_string(),
+            },
+        };
+        report.window_results.push(LayoutWindowReport {
+            window_id,
+            transition,
+            status,
+        });
         memory.record_applied(window_id, effect);
         memory.record_live_frame(window_id, effect.frame());
     }
@@ -755,7 +967,8 @@ fn in_place(effect: LayoutEffect, live_frame: Option<Rect>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        LayoutMemory, WindowTileState, apply_interactive_layout, apply_layout,
+        FrameTransition, LayoutMemory, LayoutPass, LayoutWindowReason, LayoutWindowStatus,
+        TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout, apply_layout,
         evaluate_window_state,
     };
     use crate::{
@@ -940,6 +1153,22 @@ mod tests {
         screen: Rect,
     }
 
+    #[derive(Default)]
+    struct RecordingTransitionPolicy {
+        calls: RefCell<Vec<(Option<Rect>, Rect)>>,
+    }
+
+    impl TransitionPolicy for RecordingTransitionPolicy {
+        fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition {
+            self.calls.borrow_mut().push((from, to));
+            FrameTransition {
+                from,
+                to,
+                kind: TransitionKind::Instant,
+            }
+        }
+    }
+
     fn fixture(window_id: WindowId, limits: WindowLimits) -> Fixture {
         fixture_for(&[window_id], limits)
     }
@@ -1031,6 +1260,147 @@ mod tests {
         assert_eq!(fixture.state.borrow().writes, vec![(id, container)]);
         assert_eq!(report.writes, 1);
         assert_eq!(fixture.state.borrow().windows[&id].frame, Some(container));
+    }
+
+    #[test]
+    fn a_first_reconcile_skips_a_window_already_at_its_target_frame() {
+        let id = WindowId(5_200_014);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let target = fixture.tree.compute_layout(fixture.screen)[&fixture.tree.all_leaves()[0].0];
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .unwrap()
+            .frame = Some(target);
+        let mut memory = LayoutMemory::default();
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.writes, 0);
+        assert_eq!(report.skipped, 1);
+        assert!(fixture.state.borrow().writes.is_empty());
+        assert!(fixture.standins.dismissals.borrow().contains(&id));
+        assert_eq!(report.window_results.len(), 1);
+        let result = &report.window_results[0];
+        assert_eq!(result.transition.from, Some(target));
+        assert_eq!(result.transition.to, target);
+        assert_eq!(result.transition.kind, TransitionKind::Instant);
+        assert_eq!(
+            result.status,
+            LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget)
+        );
+    }
+
+    #[test]
+    fn settled_layout_uses_the_injected_transition_policy() {
+        let id = WindowId(5_200_017);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let target = fixture.tree.compute_layout(fixture.screen)[&fixture.tree.all_leaves()[0].0];
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .unwrap()
+            .frame = Some(target);
+        let policy = RecordingTransitionPolicy::default();
+        let mut memory = LayoutMemory::default();
+
+        let report = LayoutPass::new(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.desktop,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &policy,
+        )
+        .apply(&mut memory);
+
+        assert_eq!(policy.calls.borrow().as_slice(), &[(Some(target), target)]);
+        assert_eq!(
+            report.window_results[0].transition.kind,
+            TransitionKind::Instant
+        );
+    }
+
+    #[test]
+    fn layout_report_contains_only_mismatched_windows_in_the_write_projection() {
+        let settled = WindowId(5_200_015);
+        let displaced = WindowId(5_200_016);
+        let mut fixture = fixture_for(&[settled, displaced], WindowLimits::unconstrained());
+        let layouts = fixture.tree.compute_layout(fixture.screen);
+        let settled_leaf = fixture.tree.find_leaf(settled).unwrap().0;
+        let displaced_leaf = fixture.tree.find_leaf(displaced).unwrap().0;
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&settled)
+            .unwrap()
+            .frame = Some(layouts[&settled_leaf]);
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&displaced)
+            .unwrap()
+            .frame = Some(Rect::new(400.0, 300.0, 200.0, 100.0));
+        let mut memory = LayoutMemory::default();
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.window_results.len(), 2);
+        assert_eq!(report.written_windows, vec![displaced]);
+        let settled_report = report
+            .window_results
+            .iter()
+            .find(|result| result.window_id == settled)
+            .unwrap();
+        let displaced_report = report
+            .window_results
+            .iter()
+            .find(|result| result.window_id == displaced)
+            .unwrap();
+        assert_eq!(
+            settled_report.status,
+            LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget)
+        );
+        assert_eq!(
+            displaced_report.status,
+            LayoutWindowStatus::Written(LayoutWindowReason::InitialTarget)
+        );
+        assert_eq!(
+            displaced_report.transition.from,
+            Some(Rect::new(400.0, 300.0, 200.0, 100.0))
+        );
+        assert_eq!(displaced_report.transition.to, layouts[&displaced_leaf]);
+        assert_eq!(displaced_report.transition.kind, TransitionKind::Instant);
+    }
+
+    #[test]
+    fn layout_report_still_describes_a_window_whose_facts_disappeared() {
+        let settled = WindowId(5_200_018);
+        let vanished = WindowId(5_200_019);
+        let mut fixture = fixture_for(&[settled, vanished], WindowLimits::unconstrained());
+        fixture.state.borrow_mut().windows.remove(&vanished);
+        let mut memory = LayoutMemory::default();
+
+        let report = run(&mut fixture, &mut memory);
+
+        let vanished_report = report
+            .window_results
+            .iter()
+            .find(|result| result.window_id == vanished)
+            .expect("every tree leaf remains visible in the layout result");
+        assert_eq!(vanished_report.transition.from, None);
+        assert_eq!(
+            vanished_report.status,
+            LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable)
+        );
+        assert!(!report.written_windows.contains(&vanished));
     }
 
     #[test]
@@ -1143,12 +1513,16 @@ mod tests {
             .unwrap()
             .frame = Some(Rect::new(500.0, 400.0, 640.0, 480.0));
 
-        run(&mut fixture, &mut memory);
+        let report = run(&mut fixture, &mut memory);
 
         assert_eq!(fixture.state.borrow().writes.len(), 2);
         assert_eq!(
             fixture.state.borrow().windows[&id].frame,
             Some(Rect::new(12.0, 12.0, 976.0, 776.0))
+        );
+        assert_eq!(
+            report.window_results[0].status,
+            LayoutWindowStatus::Written(LayoutWindowReason::GeometryMismatch)
         );
     }
 
@@ -1198,7 +1572,7 @@ mod tests {
             .title = Some(title.into());
         let mut memory = LayoutMemory::default();
 
-        run(&mut fixture, &mut memory);
+        let report = run(&mut fixture, &mut memory);
 
         let events = fixture.diagnostics.events.borrow();
         let error = events
@@ -1216,6 +1590,13 @@ mod tests {
             Some(title)
         );
         assert!(!error.fields.contains_key("title"));
+        assert!(matches!(
+            report.window_results[0].status,
+            LayoutWindowStatus::Rejected {
+                reason: LayoutWindowReason::WriteRefused,
+                ..
+            }
+        ));
     }
 
     #[test]

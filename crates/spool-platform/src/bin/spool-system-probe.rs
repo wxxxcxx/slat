@@ -17,15 +17,14 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
-    Capture, ContainerTree, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    EngineCommand, EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
+    Capture, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, EngineCommand,
+    EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
     FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding,
-    KeyChord, LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, PermissionReading,
-    Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ReconcileScheduler,
-    Rect, RestoreService, SnapshotTarget, SpaceSwitchOutcome, SpaceSwitching, StandIn,
-    StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent, SystemEventObserving,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
-    WindowSpaceMoving, WindowTileState, WindowWriting, apply_layout, evaluate_window_state,
+    KeyChord, LayoutConfig, LayoutPadding, PermissionReading, Point, PointerEvent,
+    PointerEventObserving, PointerOrigin, PointerReading, Rect, RestoreService, SpaceSwitchOutcome,
+    SpaceSwitching, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
+    SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
+    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, evaluate_window_state,
     frame_is_visible, is_offscreen,
 };
 use spool_platform::{
@@ -219,6 +218,8 @@ mod focus_floating_probes;
 mod hotkey_probes;
 #[path = "spool_system_probe/interaction.rs"]
 mod interaction_probes;
+#[path = "spool_system_probe/reconcile.rs"]
+mod reconcile;
 #[path = "spool_system_probe/restore.rs"]
 mod restore_probes;
 #[path = "spool_system_probe/split_space_move.rs"]
@@ -236,8 +237,9 @@ use interaction_probes::{
     center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
     probe_split_handle_profile_lifecycle, pump_main_loop,
 };
+use reconcile::probe_manual_reconcile;
 use restore_probes::{
-    ProbeDiagnostics, ProbeStandIns, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
+    ProbeDiagnostics, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
 };
 use split_space_move_probes::probe_window_chain_space_move;
 
@@ -912,14 +914,7 @@ fn run_selected_case(
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Reconcile => {
-            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
-            let writer = SystemWindowWriter::new();
-            probe_manual_reconcile(
-                fixture.desktop,
-                &writer,
-                fixture.window_ids[0],
-                context.display.visible_frame,
-            )?;
+            probe_manual_reconcile(fixture.desktop, fixture.window_ids, fixture.root)?;
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Restore => {
@@ -1250,12 +1245,7 @@ fn probe_window(
         context.display.visible_frame,
         context.limits,
     )?;
-    probe_manual_reconcile(
-        desktop,
-        &SystemWindowWriter::new(),
-        expected_id,
-        context.display.visible_frame,
-    )?;
+    probe_manual_reconcile(desktop, window_ids, probe_root)?;
     probe_restore_visible_and_clamp(
         desktop,
         window_ids[0],
@@ -1758,93 +1748,6 @@ fn probe_window_writes(
     );
     probe_log!("write_state=IconOnlyProxy");
 
-    Ok(())
-}
-
-fn probe_manual_reconcile(
-    desktop: &SystemDesktop,
-    writer: &SystemWindowWriter,
-    window_id: WindowId,
-    visible_frame: Rect,
-) -> Result<(), ProbeFailure> {
-    let config = LayoutConfig {
-        padding: LayoutPadding {
-            top: 0.0,
-            bottom: 0.0,
-            left: 0.0,
-            right: 0.0,
-        },
-        gap: 0.0,
-        ..LayoutConfig::default()
-    };
-    let manual_container = Rect::new(
-        visible_frame.origin.x + 120.0,
-        visible_frame.origin.y + 100.0,
-        (visible_frame.size.width - 240.0).clamp(MIN_SIZE, 700.0),
-        (visible_frame.size.height - 200.0).clamp(200.0, 500.0),
-    );
-    let mut tree = ContainerTree::new(config);
-    tree.insert_dwindle(&[window_id], manual_container);
-    let expected = tree
-        .compute_layout(manual_container)
-        .into_values()
-        .next()
-        .unwrap();
-    let displaced = Rect::new(
-        expected.origin.x + 60.0,
-        expected.origin.y + 30.0,
-        (expected.size.width - 80.0).clamp(MIN_SIZE, MAX_SIZE),
-        (expected.size.height - 60.0).clamp(200.0, 700.0),
-    );
-    writer
-        .place(window_id, displaced, false)
-        .map_err(|error| ProbeFailure::Failed(format!("set up manual reconcile drift: {error}")))?;
-
-    let mut scheduler = ReconcileScheduler::new();
-    if scheduler.request_manual(true) != ManualReconcileOutcome::Ran {
-        return Err(ProbeFailure::Failed(
-            "manual reconcile did not report ran".into(),
-        ));
-    }
-    let mut memory = LayoutMemory::default();
-    let diagnostics = ProbeDiagnostics::default();
-    let mut standins = ProbeStandIns;
-    let mut applied = false;
-    for pass in 1..=2 {
-        let report = apply_layout(
-            &tree,
-            manual_container,
-            desktop,
-            writer,
-            &diagnostics,
-            &mut standins,
-            &mut memory,
-        );
-        if report.errors != 0 && pass == 1 {
-            return Err(ProbeFailure::Failed(format!(
-                "manual reconcile layout reported {} errors",
-                report.errors
-            )));
-        }
-        if settle_frame(desktop, window_id, expected, "ManualReconcile")? {
-            probe_log!(
-                "manual_reconcile=ran passes:{pass} window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
-                window_id.0,
-                expected.size.width,
-                expected.size.height,
-                expected.origin.x,
-                expected.origin.y
-            );
-            applied = true;
-            break;
-        }
-    }
-    if !applied {
-        let observed = observed_frame(desktop, window_id, "ManualReconcile")?;
-        return Err(ProbeFailure::Failed(format!(
-            "manual reconcile left the window at {observed:?} instead of {expected:?} after two passes"
-        )));
-    }
     Ok(())
 }
 

@@ -217,9 +217,9 @@ CASES: Tuple[RegressionCase, ...] = (
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "skylight"),
-        "Introduce deliberate frame drift and prove Manual Reconcile returns ran and the production layout path converges the real window.",
-        ("Place the helper away from its expected container frame.", "Request Manual Reconcile.", "Run the production layout writer and read back the frame."),
-        ("Manual Reconcile reports Ran.", "Layout reports zero errors.", "The final frame matches the expected container within tolerance."),
+        "Introduce deliberate frame drift and prove the production daemon's Manual Reconcile RPC converges the helper while preserving the Window Chain, Slot Profile, and Focus Owner.",
+        ("Start a temporary production daemon with multiple helper windows, set a non-default Slot Profile, and insert a non-default Window Chain order.", "Record tree/status after chain/profile convergence.", "Place one helper away from its target frame.", "Send the reconcile RPC and read back the frame.", "Send a second reconcile RPC and compare tree/status/reconcile count."),
+        ("Both Manual Reconcile RPCs report ran and account for exactly two reconciles.", "The final frame matches the Window Chain target within tolerance.", "The non-default chain order, non-default profile ratio, and focusedWindowID are unchanged."),
         ("Kill the helper app.", "Run cleanup check."),
     ),
     RegressionCase(

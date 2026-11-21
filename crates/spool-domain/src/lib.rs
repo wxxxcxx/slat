@@ -65,8 +65,10 @@ pub use known_spaces::{
     LiveWindowReconcileOutcome, SlotProfileEditOutcome, SpaceCreationOutcome, WindowInsertError,
 };
 pub use layout::{
-    LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,
-    apply_interactive_layout, apply_layout, evaluate_window_state,
+    FrameTransition, InstantTransition, LayoutMemory, LayoutPass, LayoutPassReport,
+    LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, ORIGIN_TOLERANCE, SIZE_TOLERANCE,
+    TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
+    apply_interactive_layout_with_policy, apply_layout, evaluate_window_state,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,

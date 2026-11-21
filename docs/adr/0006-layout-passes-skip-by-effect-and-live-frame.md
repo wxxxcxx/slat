@@ -72,6 +72,16 @@
 
 这保留了“只看记录”被否决的理由：实时 frame 仍是每次跳过的必要条件。代价是，如果应用永久拒绝同一写入且写入本身持续产生 dirty fact，Spool 可能重复尝试并重复报告；这是为了避免一次临时拒绝造成永久错位而接受的取舍。
 
+## 修订六：settled 对账以目标 frame 与实时事实的 diff 为跳过条件
+
+Window Chain 切片要求每趟 settled 对账先计算目标 frame，再逐窗比较实时事实。因此 settled 路径不再以 `lastApplied == effect` 作为跳过的前置条件：只要窗口已经在目标 frame 的容差内，即使这是本会话第一次布局、或几何是从外部恰好回到目标，都跳过写入。`lastApplied` 仍用于 interactive 布局的投影、几何回声策略和区分“首次目标”/“目标变化”/“同一目标未收敛”的报告原因，但不再是 settled diff 的真相。
+
+这有意修订了本文最初“两个条件缺一不可”的 settled 规则。原否定“只看实时 frame”的依据是旧调度器会高频无差别执行布局；当前 settled reconcile 只在 Dirty Mark 或 Manual Reconcile 时运行，而 split-handle 的 interactive 路径仍只读缓存、不读取实时 frame。把实时 frame 纳入 settled 的唯一写入条件，换来的是 External Move/Resize 的真实收敛和重复对账零写入。
+
+## 修订七：未确认计数只用于诊断，不用于停手
+
+`retryStreak` 保留为诊断字段，用来区分同一目标持续不收敛与目标刚变化；它不会限制重试次数、不会自动解封，也不会改变 Manual Reconcile 行为。窗口到位、目标 effect 改变或窗口离开管理集合时计数器清空。它不是修订二所述的可导致停手的 `unconfirmedRetryLimit` 状态。
+
 ## 考虑过的方案
 
 - 只看记录（条件 1）：被否决，用户或应用把窗口挪走后永远拉不回来。

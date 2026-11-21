@@ -272,8 +272,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、skylight
 - Capability：Manual Reconcile geometry convergence
 
-- Method：把 helper 放到与期望容器不同的 frame，请求 Manual Reconcile，再走 production `apply_layout`。
-- Pass：Manual Reconcile 返回 `Ran`；layout report 为 0 errors；最终 frame 与目标在 tolerance 内。
+- Method：用多个 helper window 启动临时 production daemon，先通过 `layout profileSet` 设置非默认 Slot Profile，再用 `layout insert` 建立非快照默认顺序的 Window Chain；等链/profile 收敛后通过 `tree` 与 `status` 记录顺序、profile 树比例和 Focus Owner。把其中一个 helper 移到错误 frame，发送真实 `reconcile` RPC，等待 frame 回到原目标，再发送第二次 `reconcile` 并复查 `tree`/`status` 与 reconcile 计数。
+- Pass：两次 Manual Reconcile 都返回 `ran`，且从 drift 前到第二次完成只增加两次 reconcile；helper 从错误 frame 收敛到 Window Chain 目标 frame；前后 `tree.spaces` 与 `focusedWindowID` 一致，链顺序保持 `insert` 后的非默认顺序，tree 根 ratio 保持 `profileSet` 的非默认值，证明 Manual Reconcile 没有重建链、把 profile 重置为默认或清除 Focus。零写入重复对账与 instant from/to 由 deterministic EngineHost/domain 覆盖。
 
 ### RM-RESTORE-001 — Quit, signal restore, and restore boundaries
 

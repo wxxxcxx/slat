@@ -1,6 +1,6 @@
 # 05: 对账改为幂等 diff 并降级 Manual Reconcile
 
-Status: ready-for-agent
+Status: claimed
 
 Blocked by: 04 - 分割把手、profile CLI 与 reset 撤销
 

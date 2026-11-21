@@ -19,19 +19,60 @@ use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
     DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
     FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome,
-    InteractionPresenting, LayoutConfig, PointerEventObserving, PointerReading, PointerWriting,
-    ProcessId, ReconcileGate, ReconcileScheduler, Rect, SpaceSwitchCommandOutcome,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, SyncStep,
-    SystemEventObserving, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
-    WindowWriting, resolve_display_target, resolve_space_target, split_handle_placements,
+    InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutWindowStatus,
+    PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReconcileGate,
+    ReconcileScheduler, Rect, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceTarget, SplitHandleDrag, SyncStep, SystemEventObserving, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
-const LAYOUT_GEOMETRY_ECHO_WINDOW: Duration = Duration::from_secs(2);
+const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
+
+#[derive(Debug, Clone, Copy)]
+struct LayoutGeometryEcho {
+    suppress_until: Instant,
+    expects_moved: bool,
+    expects_resized: bool,
+}
+
+impl LayoutGeometryEcho {
+    fn for_transition(now: Instant, transition: spool_domain::FrameTransition) -> Option<Self> {
+        let (moved, resized) = transition
+            .from
+            .map(|from| {
+                (
+                    (from.origin.x - transition.to.origin.x).abs() > spool_domain::ORIGIN_TOLERANCE
+                        || (from.origin.y - transition.to.origin.y).abs()
+                            > spool_domain::ORIGIN_TOLERANCE,
+                    (from.size.width - transition.to.size.width).abs()
+                        > spool_domain::SIZE_TOLERANCE
+                        || (from.size.height - transition.to.size.height).abs()
+                            > spool_domain::SIZE_TOLERANCE,
+                )
+            })
+            .unwrap_or((true, true));
+        let echo = Self {
+            suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
+            expects_moved: moved,
+            expects_resized: resized,
+        };
+        (moved || resized).then_some(echo)
+    }
+
+    fn absorb(&mut self, change: WindowFactChange) -> bool {
+        match change {
+            WindowFactChange::Moved(_) if self.expects_moved => true,
+            WindowFactChange::Resized(_) if self.expects_resized => true,
+            _ => false,
+        }
+    }
+}
 
 pub(crate) trait EngineDesktop:
     WindowReading
@@ -152,7 +193,7 @@ where
     floating_display_returns: BTreeMap<(WindowId, DisplayId), FloatingDisplayReturn>,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
-    layout_geometry_echoes: BTreeMap<WindowId, Instant>,
+    layout_geometry_echoes: BTreeMap<WindowId, LayoutGeometryEcho>,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
@@ -1728,11 +1769,7 @@ where
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );
-        let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
-        for window_id in report.accepted_windows {
-            self.layout_geometry_echoes
-                .insert(window_id, suppress_until);
-        }
+        self.arm_layout_echoes(&report);
         self.present_current_interaction();
     }
 
@@ -1747,12 +1784,21 @@ where
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );
-        let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
-        for window_id in report.accepted_windows {
-            self.layout_geometry_echoes
-                .insert(window_id, suppress_until);
-        }
+        self.arm_layout_echoes(&report);
         self.present_current_interaction();
+    }
+
+    fn arm_layout_echoes(&mut self, report: &LayoutPassReport) {
+        let now = Instant::now();
+        for result in report
+            .window_results
+            .iter()
+            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
+        {
+            if let Some(echo) = LayoutGeometryEcho::for_transition(now, result.transition) {
+                self.layout_geometry_echoes.insert(result.window_id, echo);
+            }
+        }
     }
 
     fn present_current_interaction(&mut self) {

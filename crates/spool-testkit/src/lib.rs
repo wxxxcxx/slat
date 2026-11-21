@@ -259,9 +259,17 @@ pub enum ScriptedWriteKind {
 pub struct ScriptedWindowWriter {
     writes: Rc<RefCell<Vec<ScriptedWrite>>>,
     reject: Rc<RefCell<Option<WindowId>>>,
+    desktop: Option<ScriptedDesktop>,
 }
 
 impl ScriptedWindowWriter {
+    fn attached_to(desktop: ScriptedDesktop) -> Self {
+        Self {
+            desktop: Some(desktop),
+            ..Self::default()
+        }
+    }
+
     pub fn writes(&self) -> Rc<RefCell<Vec<ScriptedWrite>>> {
         Rc::clone(&self.writes)
     }
@@ -284,6 +292,16 @@ impl ScriptedWindowWriter {
             frame,
             kind,
         });
+        if let (Some(desktop), Some(frame)) = (&self.desktop, frame)
+            && let Some(window) = desktop
+                .state()
+                .borrow_mut()
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == window_id)
+        {
+            window.frame = Some(frame);
+        }
         Ok(())
     }
 }
@@ -435,9 +453,10 @@ pub struct ScriptedScenario {
 
 impl Default for ScriptedScenario {
     fn default() -> Self {
+        let desktop = ScriptedDesktop::new(ScriptedDesktopState::default());
         Self {
-            desktop: ScriptedDesktop::new(ScriptedDesktopState::default()),
-            writer: ScriptedWindowWriter::default(),
+            writer: ScriptedWindowWriter::attached_to(desktop.clone()),
+            desktop,
             diagnostics: RecordingDiagnostics::new(DiagnosticCategory::Engine),
             events: FakeSystemEvents::default(),
             pointer: FakePointerInput::default(),

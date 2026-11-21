@@ -1,4 +1,4 @@
-use super::{EngineHost, EngineHostDependencies, EngineUiPorts};
+use super::{EngineHost, EngineHostDependencies, EngineUiPorts, LayoutGeometryEcho};
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
@@ -1843,9 +1843,179 @@ fn manual_reconcile_corrects_geometry_before_returning_ran() {
         expected.size.height,
     );
     world.borrow_mut().frames.insert(WindowId(1), displaced);
+    let writes_before = world.borrow().writes;
 
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert_eq!(world.borrow().frames[&WindowId(1)], expected);
+    assert_eq!(world.borrow().writes, writes_before + 1);
+}
+
+#[test]
+fn manual_reconcile_on_a_converged_scripted_desktop_writes_nothing_and_preserves_chain_profile_and_focus()
+ {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.32,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    let chain_before = current_view(&host.engine).window_chain().clone();
+    let profile_before = current_view(&host.engine).slot_profile().clone();
+    let focus_before = host.engine.focus_owner();
+    writer.writes().borrow_mut().clear();
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(writer.writes().borrow().is_empty());
+    assert_eq!(current_view(&host.engine).window_chain(), &chain_before);
+    assert_eq!(current_view(&host.engine).slot_profile(), &profile_before);
+    assert_eq!(host.engine.focus_owner(), focus_before);
+}
+
+#[test]
+fn scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the_echo() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
+        host.on_window_fact(WindowFactChange::Moved(window_id));
+        host.on_window_fact(WindowFactChange::Resized(window_id));
+    }
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+    let tree = current_view(&host.engine).spine_tree();
+    let layouts = tree.compute_layout(host.target_display().unwrap().visible_frame);
+    let target = layouts[&tree.find_leaf(WindowId(2)).unwrap().0];
+    let displaced = Rect::new(17.0, 31.0, target.size.width, target.size.height);
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .frame = Some(displaced);
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    assert!(writer.writes().borrow().is_empty(), "facts only mark dirty");
+    host.on_tick();
+
+    let geometry_writes = writer
+        .writes()
+        .borrow()
+        .iter()
+        .filter(|write| {
+            matches!(
+                write.kind,
+                spool_testkit::ScriptedWriteKind::Place | spool_testkit::ScriptedWriteKind::Park
+            )
+        })
+        .map(|write| write.window_id)
+        .collect::<Vec<_>>();
+    assert_eq!(geometry_writes, vec![WindowId(2)]);
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    let dirty = host.scheduler.take_for_tick();
+    assert!(
+        dirty.is_none(),
+        "Spool's own move echoes must not enqueue another reconcile: {:?}",
+        dirty.map(|mark| mark.reasons().collect::<Vec<_>>())
+    );
+    host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowResized)),
+        "a move-only write must not swallow a later real resize"
+    );
+}
+
+#[test]
+fn scripted_resize_echo_does_not_swallow_a_later_real_move() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
+        host.on_window_fact(WindowFactChange::Moved(window_id));
+        host.on_window_fact(WindowFactChange::Resized(window_id));
+    }
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+    {
+        let state = desktop.state();
+        let mut state = state.borrow_mut();
+        let window = state
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(2))
+            .unwrap();
+        let frame = window.frame.unwrap();
+        window.frame = Some(Rect::new(
+            frame.origin.x,
+            frame.origin.y,
+            frame.size.width - 40.0,
+            frame.size.height,
+        ));
+    }
+
+    host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
+    host.on_tick();
+
+    assert_eq!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| matches!(
+                write.kind,
+                spool_testkit::ScriptedWriteKind::Place | spool_testkit::ScriptedWriteKind::Park
+            ))
+            .map(|write| write.window_id)
+            .collect::<Vec<_>>(),
+        vec![WindowId(2)]
+    );
+    host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
+    host.on_window_fact(WindowFactChange::Resized(WindowId(2)));
+    assert!(host.scheduler.take_for_tick().is_none());
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+        "a resize-only write must not swallow a later real move"
+    );
+}
+
+#[test]
+fn repeated_scripted_reconcile_has_zero_window_writes() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    writer.writes().borrow_mut().clear();
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "repeated reconcile must not rewrite windows already at their target frames"
+    );
 }
 
 #[test]
@@ -1947,6 +2117,45 @@ fn window_facts_only_mark_dirty_until_the_next_tick() {
     assert!(
         world.borrow().reads > reads,
         "the next tick runs the sync pass"
+    );
+}
+
+#[test]
+fn external_geometry_membership_and_system_events_each_mark_dirty() {
+    let (mut host, _world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    for (fact, reason) in [
+        (
+            WindowFactChange::Moved(WindowId(1)),
+            spool_domain::DirtyReason::WindowMoved,
+        ),
+        (
+            WindowFactChange::Resized(WindowId(2)),
+            spool_domain::DirtyReason::WindowResized,
+        ),
+        (
+            WindowFactChange::Appeared(WindowId(3)),
+            spool_domain::DirtyReason::WindowAppeared,
+        ),
+        (
+            WindowFactChange::Vanished(WindowId(3)),
+            spool_domain::DirtyReason::WindowVanished,
+        ),
+    ] {
+        host.on_window_fact(fact);
+        assert!(
+            host.scheduler
+                .take_for_tick()
+                .is_some_and(|mark| mark.contains(reason))
+        );
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| { mark.contains(spool_domain::DirtyReason::SpaceChanged) })
     );
 }
 
@@ -3178,14 +3387,18 @@ fn install_drag_tree(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnost
 }
 
 /// A settled layout pass — including the one `start` runs before any test installs
-/// its drag tree — makes every window it wrote report its own `WindowMoved`.
-/// `on_window_fact` absorbs exactly one such echo per window before it can reach a
-/// drag gesture, so spend those echoes here: the next `Moved` for a window models a
-/// genuine native drag.
+/// its drag tree — makes every window it wrote report its own `WindowMoved` and
+/// `WindowResized`. `on_window_fact` absorbs one of each per accepted write, so
+/// spend those echoes here: the next geometry fact models genuine external input.
 fn absorb_settled_layout_echoes(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>) {
-    for window_id in current_view(&host.engine).spine_tree().all_window_ids() {
-        host.on_window_fact(WindowFactChange::Moved(window_id));
+    let window_ids = current_view(&host.engine).spine_tree().all_window_ids();
+    for _ in 0..2 {
+        for window_id in &window_ids {
+            host.on_window_fact(WindowFactChange::Moved(*window_id));
+            host.on_window_fact(WindowFactChange::Resized(*window_id));
+        }
     }
+    host.layout_geometry_echoes.clear();
 }
 
 #[test]
@@ -3257,10 +3470,18 @@ fn a_split_handle_drag_reads_placements_and_ratios_of_the_current_known_space() 
 
 #[test]
 fn settled_layout_writes_suppress_their_own_geometry_echo() {
-    let (mut host, _world, _) = host_with_state();
+    let (mut host, world, _) = host_with_state();
     host.start();
     install_drag_tree(&mut host);
     let _ = host.scheduler.take_for_tick();
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(1), Rect::new(20.0, 40.0, 300.0, 220.0));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(2), Rect::new(30.0, 50.0, 320.0, 240.0));
     host.apply_current_layout();
 
     host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
@@ -3280,6 +3501,38 @@ fn settled_layout_writes_suppress_their_own_geometry_echo() {
 }
 
 #[test]
+fn a_geometry_echo_expectation_expires_with_the_burst_window() {
+    let (mut host, _world, _) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+    let to = Rect::new(20.0, 0.0, 100.0, 100.0);
+    host.layout_geometry_echoes.insert(
+        WindowId(1),
+        LayoutGeometryEcho::for_transition(
+            std::time::Instant::now(),
+            spool_domain::FrameTransition {
+                from: Some(from),
+                to,
+                kind: spool_domain::TransitionKind::Instant,
+            },
+        )
+        .expect("a move arms a move echo"),
+    );
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(host.scheduler.take_for_tick().is_none());
+    std::thread::sleep(std::time::Duration::from_millis(120));
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved))
+    );
+}
+
+#[test]
 fn a_rejected_layout_write_does_not_seed_geometry_echo() {
     let (mut host, world, _) = host_with_state();
     host.start();
@@ -3292,6 +3545,10 @@ fn a_rejected_layout_write_does_not_seed_geometry_echo() {
     );
     absorb_settled_layout_echoes(&mut host);
     let _ = host.scheduler.take_for_tick();
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(1), Rect::new(20.0, 40.0, 300.0, 220.0));
     world.borrow_mut().reject_writes_for = Some(WindowId(1));
 
     host.apply_current_layout();

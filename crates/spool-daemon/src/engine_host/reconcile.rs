@@ -18,12 +18,12 @@ where
             let window_id = change.window_id();
             let suppress = self
                 .layout_geometry_echoes
-                .get(&window_id)
-                .is_some_and(|until| now <= *until);
-            self.layout_geometry_echoes.remove(&window_id);
+                .get_mut(&window_id)
+                .is_some_and(|echo| now <= echo.suppress_until && echo.absorb(change));
             if suppress {
                 return;
             }
+            self.layout_geometry_echoes.remove(&window_id);
         }
         self.scheduler.mark_dirty(change.dirty_reason());
     }
@@ -45,7 +45,7 @@ where
     pub(crate) fn on_tick(&mut self) {
         let now = std::time::Instant::now();
         self.layout_geometry_echoes
-            .retain(|_, suppress_until| now <= *suppress_until);
+            .retain(|_, echo| now <= echo.suppress_until);
         self.poll_session_window_set_if_due();
         self.standins.drain_events();
         if let Some(mark) = self.scheduler.take_for_tick() {

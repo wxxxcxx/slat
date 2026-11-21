@@ -1,14 +1,5 @@
 use super::*;
 
-pub(super) struct ProbeStandIns;
-
-impl StandInPresenter for ProbeStandIns {
-    fn present(&mut self, _stand_in: StandIn, _rect: Rect, _content: StandInContent) {}
-    fn dismiss(&mut self, _stand_in: StandIn) {}
-    fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
-    fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
-}
-
 #[derive(Clone, Default)]
 pub(super) struct ProbeDiagnostics(pub(super) Rc<RefCell<Vec<DiagnosticEvent>>>);
 
