@@ -1,6 +1,6 @@
 # 普通窗口拖动与显式 Drop Zone 换位
 
-> Status: `ready-for-agent`
+> **Status:** `ready-for-human`（只剩 04 号票的 human-required 真机契约）
 
 ## 问题陈述
 

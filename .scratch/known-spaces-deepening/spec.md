@@ -1,6 +1,6 @@
 # Known Spaces 成为 per-Space 状态的唯一 owner
 
-> Status: `ready-for-agent`
+> **Status:** `ready-for-human`（只剩 07 号票的 human-required 验收）
 
 ## 问题陈述
 

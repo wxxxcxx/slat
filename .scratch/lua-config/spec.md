@@ -1,5 +1,7 @@
 # Spool 用户配置规格（`init.lua`、沙箱、整份回退、CLI 子命令、快捷键接线）
 
+> **Status:** `resolved`
+
 ## 问题陈述
 
 早期配置是一个 JSON 文件（`~/.config/spool/config.json`）。它有三个无法修好的问题：

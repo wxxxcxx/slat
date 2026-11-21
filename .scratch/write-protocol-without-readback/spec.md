@@ -1,6 +1,6 @@
 # 写入协议不再等待 readback
 
-> Status: `ready-for-agent`
+> **Status:** `ready-for-human`（只剩 02 号票的第二块屏收尾，01 被它阻塞）
 
 ## 问题陈述
 

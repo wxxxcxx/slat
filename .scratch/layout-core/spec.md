@@ -3,6 +3,8 @@
 > **历史文档（superseded，2026-11-19）：** 本文保留旧方案与验收事实；其中 `Option` / `Cmd+Alt` 拖动换位条件已经废止。当前契约是普通无修饰原生拖动加固定 `320×200pt` 中央 Swap Drop Zone，见 [ADR 0015](../../docs/adr/0015-native-window-drag-swap-uses-an-explicit-drop-zone.md)。
 
 
+> **Status:** `resolved`
+
 ## 问题陈述
 
 用户在 macOS 上同时开三到八个窗口时，只能靠系统自带的窗口管理：手动摆放、手动调大小、窗口之间互相遮挡。macOS 没有真正的平铺器 —— 分屏只能二分，Mission Control 会把窗口打散，拖动窗口改尺寸时没有吸附。
