@@ -1,12 +1,12 @@
 use block2::RcBlock;
 use dispatch2::{_dispatch_source_type_signal, DispatchObject, DispatchRetained, DispatchSource};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
+use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
     NSBackingStoreType, NSEventMask, NSNormalWindowLevel, NSWindow, NSWindowCollectionBehavior,
     NSWindowStyleMask,
 };
-use objc2_app_kit::{NSCursor, NSRunningApplication};
 use objc2_core_foundation::{
     CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CGPoint, kCFRunLoopCommonModes,
     kCFRunLoopDefaultMode,
@@ -18,22 +18,20 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
     Capture, ContainerTree, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    DragGesture, DragSource, DragSwapPlacement, EngineCommand, EngineCommandResult, EngineState,
-    FloatingGeometry, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner,
-    GeometryOutcome, HotkeyAction, InteractionPresenting, KeyBinding, KeyChord, LayoutConfig,
-    LayoutMemory, LayoutPadding, ManualReconcileOutcome, PermissionReading, Point, PointerCursor,
-    PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ReconcileScheduler, Rect,
-    RestoreService, Size, SnapshotTarget, SpaceSwitchOutcome, SpaceSwitching, SplitHandleDrag,
-    StandIn, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
-    SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
-    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, apply_layout, drag_target_at,
-    evaluate_window_state, frame_is_visible, is_offscreen, split_handle_placements,
-    tiled_window_in_layer_order,
+    EngineCommand, EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
+    FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding,
+    KeyChord, LayoutConfig, LayoutMemory, LayoutPadding, ManualReconcileOutcome, PermissionReading,
+    Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading, ReconcileScheduler,
+    Rect, RestoreService, SnapshotTarget, SpaceSwitchOutcome, SpaceSwitching, StandIn,
+    StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
+    WindowSpaceMoving, WindowTileState, WindowWriting, apply_layout, evaluate_window_state,
+    frame_is_visible, is_offscreen,
 };
 use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemInteraction, SystemPointerInput, SystemStandInPresenter,
-    SystemWindowObserver, SystemWindowWriter, dispatch_after_to_main,
+    SystemFocusBackdrop, SystemPointerInput, SystemStandInPresenter, SystemWindowObserver,
+    SystemWindowWriter, dispatch_after_to_main,
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
@@ -232,8 +230,8 @@ use focus_floating_probes::{
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
-    center, fact_kind, post_mouse_pair_async, probe_drag_swap_and_overlays,
-    probe_interactive_latency, probe_mouse_monitors, pump_main_loop,
+    center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
+    pump_main_loop,
 };
 use restore_probes::{
     ProbeDiagnostics, ProbeStandIns, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
@@ -771,16 +769,8 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             .find(|display| display.is_active)
             .or_else(|| displays.first())
             .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
-        probe_drag_swap_and_overlays(
-            &desktop,
-            &window_ids,
-            display.frame,
-            display.visible_frame,
-            &pointer_events,
-            &root,
-        )
-        .and_then(|_| probe_focus(&desktop, &window_ids, display.visible_frame))
-        .and_then(|_| probe_floating(&desktop, &window_ids, display.visible_frame))
+        probe_focus(&desktop, &window_ids, display.visible_frame)
+            .and_then(|_| probe_floating(&desktop, &window_ids, display.visible_frame))
     });
     if result.is_ok() {
         let shutdown_result = probe_shutdown_restore_paths(&desktop, &window_ids, &root)
@@ -876,15 +866,6 @@ fn run_selected_case(
                 fixture.pointer_events,
             )?;
             probe_global_hotkeys(fixture.root)?;
-            let display = active_display(fixture.desktop)?;
-            probe_drag_swap_and_overlays(
-                fixture.desktop,
-                fixture.window_ids,
-                display.frame,
-                display.visible_frame,
-                fixture.pointer_events,
-                fixture.root,
-            )?;
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Desktop => {

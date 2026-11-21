@@ -325,6 +325,7 @@ fn is_observable_window(facts: &accessibility::AXWindowFacts) -> bool {
         .as_deref()
         .is_some_and(|subrole| subrole.ends_with("StandardWindow"))
         && facts.is_resizable
+        && facts.has_titlebar
 }
 
 fn should_observe_application(pid: i32) -> bool {
@@ -382,12 +383,17 @@ mod tests {
     fn window_observation_only_tracks_resizable_standard_windows() {
         let standard = AXWindowFacts {
             subrole: Some("AXStandardWindow".into()),
+            has_titlebar: true,
             is_resizable: true,
             ..AXWindowFacts::default()
         };
         assert!(is_observable_window(&standard));
         assert!(!is_observable_window(&AXWindowFacts {
             is_resizable: false,
+            ..standard.clone()
+        }));
+        assert!(!is_observable_window(&AXWindowFacts {
+            has_titlebar: false,
             ..standard.clone()
         }));
         assert!(!is_observable_window(&AXWindowFacts {

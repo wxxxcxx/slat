@@ -472,6 +472,7 @@ mod tests {
             frame: None,
             title: None,
             subrole: Some(STANDARD_WINDOW_SUBROLE.into()),
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,

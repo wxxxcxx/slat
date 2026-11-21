@@ -6,6 +6,7 @@ mod debug_seam;
 mod engine_host;
 mod engine_loop;
 mod hotkey_router;
+mod profile_store;
 mod snapshot_worker;
 mod standin_host;
 
@@ -13,6 +14,7 @@ use debug_seam::e2e_empty_desktop;
 use engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
 use engine_loop::{MainThreadCall, MainThreadInput};
 use hotkey_router::request_for_binding;
+use profile_store::{SlotProfileStore, production_path};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
@@ -69,6 +71,9 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         .map(PathBuf::from)
         .unwrap_or_else(user_config_path);
     let layout_config: spool_domain::LayoutConfig = load_startup(&config_path);
+    let profile_path = std::env::var_os("SPOOL_PROFILE_PATH")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| production_path(&config_path));
     log_event(
         &config.log_path,
         &config.version,
@@ -77,6 +82,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             "socket": config.socket_path,
             "log": config.log_path,
             "config": config_path,
+            "profiles": profile_path,
             "configGap": layout_config.gap,
             "keyBindings": layout_config.key_bindings.len(),
         }),
@@ -201,6 +207,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     Box::new(focus_backdrop),
                     Box::new(interaction),
                 ),
+                profile_store: SlotProfileStore::at(profile_path),
             },
         );
         #[cfg(debug_assertions)]

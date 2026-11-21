@@ -510,6 +510,7 @@ mod tests {
             frame: Some(Rect::new(10.0, 20.0, 900.0, 600.0)),
             title: Some("Notes".into()),
             subrole: Some("standard".into()),
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,

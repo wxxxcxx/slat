@@ -34,15 +34,15 @@ impl FocusDirection {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FocusOwner {
-    Tiling(NodeId),
+    Tiling(WindowId),
     Floating(WindowId),
     None,
 }
 
 impl FocusOwner {
-    pub const fn tiling_node_id(self) -> Option<NodeId> {
+    pub const fn tiling_window_id(self) -> Option<WindowId> {
         match self {
-            Self::Tiling(node_id) => Some(node_id),
+            Self::Tiling(window_id) => Some(window_id),
             Self::Floating(_) | Self::None => None,
         }
     }
@@ -139,7 +139,8 @@ impl FocusBackdropPlacement {
         if !enabled {
             return None;
         }
-        let node_id = owner.tiling_node_id()?;
+        let window_id = owner.tiling_window_id()?;
+        let (node_id, _) = tree.find_leaf(window_id)?;
         let container_rect = *tree.compute_layout(screen_bounds).get(&node_id)?;
         let spread = tree.config.backdrop_spread;
         Some(Self {
@@ -220,14 +221,14 @@ mod tests {
 
     #[test]
     fn focus_owner_is_one_exhaustive_layer_value() {
-        let tiling = FocusOwner::Tiling(NodeId(11));
+        let tiling = FocusOwner::Tiling(WindowId(11));
         let floating = FocusOwner::Floating(WindowId(42));
-        assert_eq!(tiling.tiling_node_id(), Some(NodeId(11)));
+        assert_eq!(tiling.tiling_window_id(), Some(WindowId(11)));
         assert_eq!(tiling.floating_window_id(), None);
-        assert_eq!(floating.tiling_node_id(), None);
+        assert_eq!(floating.tiling_window_id(), None);
         assert_eq!(floating.floating_window_id(), Some(WindowId(42)));
         assert!(floating.is_floating());
-        assert_eq!(FocusOwner::None.tiling_node_id(), None);
+        assert_eq!(FocusOwner::None.tiling_window_id(), None);
         assert_eq!(FocusOwner::None.floating_window_id(), None);
         assert_ne!(tiling, floating);
     }
@@ -299,10 +300,10 @@ mod tests {
 
     #[test]
     fn backdrop_placement_tracks_the_focused_split_or_leaf_and_hides_without_tiling_owner() {
-        let (tree, leaf_a, _, root) = tree();
+        let (tree, leaf_a, _, _root) = tree();
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
         let leaf_placement =
-            FocusBackdropPlacement::for_tree(&tree, FocusOwner::Tiling(leaf_a), true, screen)
+            FocusBackdropPlacement::for_tree(&tree, FocusOwner::Tiling(WindowId(1)), true, screen)
                 .expect("a focused tiling leaf has a bubble");
         assert_eq!(leaf_placement.node_id, leaf_a);
         assert_eq!(
@@ -314,15 +315,6 @@ mod tests {
             Rect::new(-6.0, -6.0, 512.0, 812.0)
         );
         assert_eq!(leaf_placement.corner_radius, 16.0);
-
-        let split_placement =
-            FocusBackdropPlacement::for_tree(&tree, FocusOwner::Tiling(root), true, screen)
-                .expect("focus parent wraps the focused split");
-        assert_eq!(split_placement.container_rect, screen);
-        assert_eq!(
-            split_placement.bubble_rect,
-            Rect::new(-6.0, -6.0, 1012.0, 812.0)
-        );
 
         assert_eq!(
             FocusBackdropPlacement::for_tree(
@@ -338,7 +330,7 @@ mod tests {
             None
         );
         assert_eq!(
-            FocusBackdropPlacement::for_tree(&tree, FocusOwner::Tiling(leaf_a), false, screen),
+            FocusBackdropPlacement::for_tree(&tree, FocusOwner::Tiling(WindowId(1)), false, screen),
             None
         );
     }

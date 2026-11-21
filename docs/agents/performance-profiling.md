@@ -75,10 +75,11 @@ The mechanical evidence is `evidence/engine-loop-diagnostics.json`. A real third
 
 For pointer and split-handle paths, assert a user-visible wall-clock budget. A ratio eventually changing is not enough: the first drag and an immediate second drag on the same handle both need an observed latency, and the failure should print that latency.
 
-Current RM-INPUT-001 contract:
+Current pointer/interaction contract:
 
-- consecutive same-handle drag: the second result must become observable within `500ms`;
-- successful ordinary native titlebar drag-to-swap: the pointer uses no modifiers, the destination shows the full interaction rect and fixed `320x200pt` Drop Zone, and the tree change must become observable within `300ms` after a release inside the Drop Zone, both on the initial drop and on an immediate reverse drag;
+- consecutive same-handle drag under the Engine Loop latency case: the second profile result must become observable within `500ms`;
+- ordinary native titlebar/content drags under `RM-INPUT-001` remain application/macOS input: no Spool target overlay is created and Window Chain order does not change;
+- native window drags have no Spool drag-to-swap latency budget because Spool does not interpret them as swap/insert;
 - the probe must wait for a real handle/tree fact, not a fixed sleep;
 - before measuring, wait `750ms` and require three consecutive `status` RPCs within `75ms`; log `daemon_quiescent=pass` with the maximum RPC latency;
 - the daemon must remain responsive during the interval;

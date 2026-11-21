@@ -26,6 +26,7 @@ pub struct LiveWindow {
     pub frame: Option<Rect>,
     pub title: Option<String>,
     pub subrole: Option<String>,
+    pub has_titlebar: bool,
     pub is_movable: bool,
     pub is_resizable: bool,
     pub is_minimized: bool,
@@ -48,6 +49,19 @@ impl LiveWindow {
 
     pub fn is_on_screen(&self) -> bool {
         self.window.is_on_screen
+    }
+
+    /// The Window Chain's entry whitelist. Dialog-like auxiliary windows are
+    /// excluded by requiring the exact standard-window subrole.
+    pub fn is_tiling_eligible(&self) -> bool {
+        self.window.layer == WindowLayer::Normal
+            && self.window.is_on_screen
+            && !self.is_minimized
+            && !self.is_full_screen
+            && !self.is_hidden
+            && self.is_resizable
+            && self.has_titlebar
+            && self.subrole.as_deref() == Some(["AX", "StandardWindow"].concat().as_str())
     }
 }
 
@@ -572,6 +586,7 @@ mod tests {
             frame: Some(Rect::new(10.0, 20.0, 300.0, 400.0)),
             title: None,
             subrole: Some("standard".into()),
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,

@@ -12,19 +12,19 @@ mod tests;
 pub(crate) use diagnostics::FileDiagnostics;
 
 use crate::debug_seam::e2e_empty_desktop;
+use crate::profile_store::SlotProfileStore;
 use crate::standin_host::EngineStandIns;
 use spool_domain::{
     ContainerId, ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
-    DisplayInfo, DisplayTarget, DragGesture, EngineCommand, EngineCommandResult, EngineState,
-    FloatingGeometry, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner,
-    GeometryOutcome, InteractionPresenting, LayoutConfig, PointerEventObserving, PointerReading,
-    PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SharedDragGate,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    SyncStep, SystemEventObserving, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, resolve_display_target,
-    resolve_space_target, split_handle_placements,
+    DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
+    FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome,
+    InteractionPresenting, LayoutConfig, PointerEventObserving, PointerReading, PointerWriting,
+    ProcessId, ReconcileGate, ReconcileScheduler, Rect, SpaceSwitchCommandOutcome,
+    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, SyncStep,
+    SystemEventObserving, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -105,6 +105,7 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
     pub events: Box<dyn SystemEventObserving>,
     pub pointer: Box<dyn PointerEventObserving>,
     pub ui: EngineUiPorts,
+    pub profile_store: SlotProfileStore,
 }
 
 impl EngineUiPorts {
@@ -143,9 +144,7 @@ where
     managed_processes: Vec<ProcessId>,
     backdrop: Box<dyn FocusBackdropPresenting>,
     interaction: Box<dyn InteractionPresenting>,
-    drag: Option<DragGesture>,
-    pending_drag_release: Option<PendingDragRelease>,
-    drag_gate: SharedDragGate,
+    profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     desktop_io_enabled: bool,
     floating_geometry_settling: bool,
@@ -156,13 +155,6 @@ where
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
-}
-
-const DRAG_RELEASE_FACT_WINDOW: Duration = Duration::from_millis(500);
-
-struct PendingDragRelease {
-    gesture: DragGesture,
-    expires_at: Instant,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -193,9 +185,21 @@ where
             events,
             pointer,
             ui,
+            profile_store,
         } = dependencies;
+        let loaded = profile_store.load();
+        if let Some(diagnostic) = loaded.diagnostic {
+            let mut fields = BTreeMap::new();
+            fields.insert("reason".into(), diagnostic.reason);
+            diagnostics.report(DiagnosticEvent::new(
+                diagnostic.level,
+                diagnostic.message,
+                fields,
+                BTreeMap::new(),
+            ));
+        }
         Self {
-            engine: EngineState::new(config),
+            engine: EngineState::with_slot_profiles(config, loaded.profiles),
             focus_display_id: None,
             suppressed_system_focus: None,
             desktop,
@@ -211,9 +215,7 @@ where
             managed_processes: Vec::new(),
             backdrop: ui.backdrop,
             interaction: ui.interaction,
-            drag: None,
-            pending_drag_release: None,
-            drag_gate: SharedDragGate::default(),
+            profile_store: profile_store.clone(),
             split_handle_drag: SplitHandleDrag::default(),
             desktop_io_enabled: true,
             floating_geometry_settling: false,
@@ -388,6 +390,19 @@ where
         self.scheduler.set_gate(gate, open);
     }
 
+    fn persist_slot_profiles(&self) {
+        if let Err(error) = self.profile_store.save(&self.engine.slot_profiles()) {
+            let mut fields = BTreeMap::new();
+            fields.insert("reason".into(), error.to_string());
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Error,
+                "slot profile store write failed",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
+    }
+
     pub(crate) fn is_floating_geometry_settling(&self) -> bool {
         self.floating_geometry_settling
     }
@@ -404,7 +419,7 @@ where
     pub(crate) fn tiled_window_count(&self) -> usize {
         self.engine
             .current_space_view()
-            .map_or(0, |view| view.tree().all_window_ids().len())
+            .map_or(0, |view| view.spine_tree().all_window_ids().len())
     }
 
     pub(crate) fn floating_window_count(&self) -> usize {
@@ -533,78 +548,30 @@ where
                 return DisplayFocusOutcome::Failed;
             }
         };
-        let remembered_split_for = |frontmost| {
-            let FocusOwner::Tiling(node_id) = self.engine.focus_owner_for_space(target_space)
-            else {
-                return None;
-            };
-            let node = self
-                .engine
-                .tree_for_space(target_space)?
-                .find_node(node_id)?;
-            (node.is_split()
-                && node
-                    .all_leaves()
-                    .iter()
-                    .any(|(_, window_id)| *window_id == frontmost))
-            .then_some(node_id)
-        };
         let mut activation_window = None;
-        let mut remembered_split = None;
         let mut attempted_windows = BTreeSet::new();
         let mut vanished_windows = BTreeSet::new();
         for window in &candidates {
-            let frontmost = window.id();
-            let split = remembered_split_for(frontmost);
-            let mut activation_targets = Vec::new();
-            if let Some(node_id) = split {
-                if let Some(active) =
-                    self.active_window_in_container(target_space, ContainerId::tiling(node_id))
-                {
-                    activation_targets.push(active);
+            let candidate = window.id();
+            if !attempted_windows.insert(candidate) {
+                continue;
+            }
+            match self.writer.activate(candidate) {
+                Ok(()) => {
+                    activation_window = Some(candidate);
+                    break;
                 }
-                if let Some(node) = self
-                    .engine
-                    .tree_for_space(target_space)
-                    .and_then(|tree| tree.find_node(node_id))
-                {
-                    let existing = activation_targets.iter().copied().collect::<BTreeSet<_>>();
-                    activation_targets.extend(
-                        node.all_leaves()
-                            .into_iter()
-                            .map(|(_, window_id)| window_id)
-                            .filter(|window_id| !existing.contains(window_id)),
+                Err(WindowWriteError::WindowNotFound(_)) => {
+                    vanished_windows.insert(candidate);
+                }
+                Err(error) => {
+                    self.report_window_error(
+                        "display focus activation refused",
+                        candidate,
+                        error.to_string(),
                     );
+                    return DisplayFocusOutcome::Failed;
                 }
-            } else {
-                activation_targets.push(frontmost);
-            }
-
-            for candidate in activation_targets {
-                if !attempted_windows.insert(candidate) {
-                    continue;
-                }
-                match self.writer.activate(candidate) {
-                    Ok(()) => {
-                        activation_window = Some(candidate);
-                        remembered_split = split;
-                        break;
-                    }
-                    Err(WindowWriteError::WindowNotFound(_)) => {
-                        vanished_windows.insert(candidate);
-                    }
-                    Err(error) => {
-                        self.report_window_error(
-                            "display focus activation refused",
-                            candidate,
-                            error.to_string(),
-                        );
-                        return DisplayFocusOutcome::Failed;
-                    }
-                }
-            }
-            if activation_window.is_some() {
-                break;
             }
         }
         if activation_window.is_some() {
@@ -643,15 +610,7 @@ where
             .cloned()
             .collect::<Vec<_>>();
         self.adopt_focus_display_candidates(target_space, &target_display, &live_candidates);
-        let restored_split = remembered_split.filter(|node_id| {
-            self.engine
-                .tree_for_space(target_space)
-                .and_then(|tree| tree.find_node(*node_id))
-                .is_some_and(spool_domain::ContainerNode::is_split)
-        });
-        if let Some(node_id) = restored_split {
-            self.engine.set_focused_node(Some(node_id));
-        } else if let Some(window_id) = activation_window {
+        if let Some(window_id) = activation_window {
             self.focus_window_in_current_space(window_id);
         }
         self.focus_display_id = Some(target_display.id.clone());
@@ -721,6 +680,7 @@ where
         let Some(container_id) = self.focused_container_id() else {
             return ContainerMoveOutcome::NoFocusedContainer;
         };
+        let moved_focus_window = self.focused_window_id();
         // KnownSpaces answers which Known Space owns the Container, so no
         // multi-tree scan has to guess the source.
         let Some(source_space) = self.engine.container_space(container_id) else {
@@ -813,9 +773,7 @@ where
                             self.engine.switch_space(target.space);
                             self.focus_display_id = Some(target.display.id.clone());
                             self.adopt_space_if_needed(target.space, &target.display);
-                            let Some(window_id) =
-                                self.active_window_in_container(target.space, container_id)
-                            else {
+                            let Some(window_id) = moved_focus_window else {
                                 self.report_error(
                                     "followed container has no activatable window",
                                     "moved container exposed no leaf window".into(),
@@ -859,7 +817,12 @@ where
 
     fn focused_container_id(&self) -> Option<ContainerId> {
         match self.engine.focus_owner() {
-            FocusOwner::Tiling(node_id) => Some(ContainerId::tiling(node_id)),
+            FocusOwner::Tiling(window_id) => self
+                .engine
+                .current_space_view()?
+                .spine_tree()
+                .find_leaf(window_id)
+                .map(|(node_id, _)| ContainerId::tiling(node_id)),
             FocusOwner::Floating(window_id) => Some(ContainerId::floating(window_id)),
             FocusOwner::None => None,
         }
@@ -966,8 +929,8 @@ where
             self.engine.focus_floating_window(window_id);
             return;
         }
-        if let Some((leaf_id, _)) = view.tree().find_leaf(window_id) {
-            self.engine.set_focused_node(Some(leaf_id));
+        if view.window_chain().contains(window_id) {
+            self.engine.set_focused_window(Some(window_id));
         }
     }
 
@@ -992,16 +955,9 @@ where
             FocusOwner::Floating(window_id) => {
                 self.desktop.spaces_of_window(window_id).ok().flatten()
             }
-            FocusOwner::Tiling(node_id) => self
-                .engine
-                .current_space_view()
-                .and_then(|view| {
-                    let tree = view.tree();
-                    let node = tree.find_node(node_id)?;
-                    let leaf_id = tree.descend_focused(node);
-                    tree.find_node(leaf_id)?.window_id()
-                })
-                .and_then(|window_id| self.desktop.spaces_of_window(window_id).ok().flatten()),
+            FocusOwner::Tiling(window_id) => {
+                self.desktop.spaces_of_window(window_id).ok().flatten()
+            }
             FocusOwner::None => None,
         };
         focused_spaces
@@ -1043,7 +999,7 @@ where
                     "spaceId": space.0.to_string(),
                     "displayId": owner.map(|display| display.id.0.clone()).unwrap_or_default(),
                     "current": self.engine.current_space() == Some(space),
-                    "tree": tree.and_then(|tree| tree.root()).map(|root| {
+                    "tree": tree.as_ref().and_then(|tree| tree.root()).map(|root| {
                         container_json(root, focus_owner)
                     }),
                     "floating": floating.map(|layer| layer.order().iter().map(|window_id| {
@@ -1076,7 +1032,10 @@ where
         let placements = self
             .engine
             .current_space_view()
-            .map(|view| split_handle_placements(view.tree(), display.visible_frame))
+            .map(|view| {
+                let tree = view.spine_tree();
+                split_handle_placements(&tree, display.visible_frame)
+            })
             .unwrap_or_default();
         if let Some(space) = self.engine.current_space() {
             self.interaction
@@ -1157,11 +1116,10 @@ where
         candidates: &[spool_domain::LiveWindow],
     ) {
         for live in candidates {
-            let window_id = live.id();
-            self.engine.forget_from_other_spaces(window_id, space);
-            self.engine
-                .reconcile_live_window(live, display.visible_frame);
+            self.engine.forget_from_other_spaces(live.id(), space);
         }
+        self.engine
+            .reconcile_live_windows(candidates, display.visible_frame);
     }
 
     fn focus_display_candidates(
@@ -1418,13 +1376,12 @@ where
                 return;
             }
         };
-        for live in live_windows {
-            let window_id = live.id();
+        for live in &live_windows {
             self.engine
-                .forget_from_other_spaces(window_id, active_space);
-            self.engine
-                .reconcile_live_window(&live, display.visible_frame);
+                .forget_from_other_spaces(live.id(), active_space);
         }
+        self.engine
+            .reconcile_live_windows(&live_windows, display.visible_frame);
     }
 
     fn reconcile_membership(
@@ -1465,13 +1422,13 @@ where
 
         for live in &current_windows {
             // A window that is now current cannot linger in another Known
-            // Space, in that Space's Tree or in its Floating Layer.
+            // Space, in that Space's Window Chain or in its Floating Layer.
             changed |= self
                 .engine
                 .forget_from_other_spaces(live.id(), current_space);
-            self.engine
-                .reconcile_live_window(live, display.visible_frame);
         }
+        self.engine
+            .reconcile_live_windows(&current_windows, display.visible_frame);
         changed |= current_ids.difference(&managed_before).next().is_some();
 
         let missing = managed_before
@@ -1763,7 +1720,10 @@ where
             let placements = self
                 .engine
                 .current_space_view()
-                .map(|view| split_handle_placements(view.tree(), display.visible_frame))
+                .map(|view| {
+                    let tree = view.spine_tree();
+                    split_handle_placements(&tree, display.visible_frame)
+                })
                 .unwrap_or_default();
             self.interaction
                 .update_split_handles_for_space(space, &placements);
@@ -1810,18 +1770,7 @@ where
             self.present_focus_backdrop();
             return;
         }
-        let owner = self.engine.focus_owner();
-        if let FocusOwner::Tiling(node_id) = owner
-            && let Some(node) = self
-                .engine
-                .current_space_view()
-                .and_then(|view| view.tree().find_node(node_id))
-            && node.is_split()
-            && node
-                .all_leaves()
-                .iter()
-                .any(|(_, window_id)| *window_id == focused.id())
-        {
+        if self.engine.focus_owner() == FocusOwner::Tiling(focused.id()) {
             self.present_focus_backdrop();
             return;
         }
@@ -1831,15 +1780,18 @@ where
             self.present_focus_backdrop();
             return;
         };
-        let Some(leaf_id) = self
+        if !self
             .engine
-            .tree_for_space(space)
-            .and_then(|tree| tree.find_leaf(focused.id()))
-            .map(|(leaf_id, _)| leaf_id)
-        else {
+            .current_space_view()
+            .is_some_and(|view| view.window_chain().contains(focused.id()))
+            && !self
+                .engine
+                .view(space)
+                .is_some_and(|view| view.window_chain().contains(focused.id()))
+        {
             self.present_focus_backdrop();
             return;
-        };
+        }
         if let Ok(displays) = self.desktop.displays()
             && let Some(display) = displays.iter().find(|display| {
                 display
@@ -1853,7 +1805,7 @@ where
             self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
-        self.engine.set_focused_node(Some(leaf_id));
+        self.engine.set_focused_window(Some(focused.id()));
         self.present_focus_backdrop();
     }
 
@@ -1914,8 +1866,9 @@ where
             self.backdrop.present(None, None);
             return;
         };
+        let tree = view.spine_tree();
         let Some(placement) = FocusBackdropPlacement::for_tree(
-            view.tree(),
+            &tree,
             view.focus_owner(),
             true,
             display.visible_frame,
@@ -1923,7 +1876,7 @@ where
             self.backdrop.present(None, None);
             return;
         };
-        if let Some(node) = view.tree().find_node(placement.node_id)
+        if let Some(node) = tree.find_node(placement.node_id)
             && let Some(window_id) = node
                 .window_id()
                 .or_else(|| node.all_leaves().first().map(|(_, window_id)| *window_id))
@@ -2037,13 +1990,12 @@ fn container_json(
     focus_owner: FocusOwner,
 ) -> serde_json::Value {
     let container_id = ContainerId::tiling(node.id()).to_string();
-    let focused = focus_owner == FocusOwner::Tiling(node.id());
     match node {
         spool_domain::ContainerNode::Leaf { window_id, .. } => serde_json::json!({
             "containerId": container_id,
             "kind": "leaf",
             "windowId": window_id.0.to_string(),
-            "focused": focused,
+            "focused": focus_owner == FocusOwner::Tiling(*window_id),
         }),
         spool_domain::ContainerNode::Split {
             orientation,
@@ -2058,7 +2010,7 @@ fn container_json(
                 spool_domain::SplitOrientation::Vertical => "vertical",
             },
             "ratios": ratios,
-            "focused": focused,
+            "focused": false,
             "children": children.iter().map(|child| {
                 container_json(child, focus_owner)
             }).collect::<Vec<_>>(),

@@ -10,9 +10,6 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
-        if let WindowFactChange::Vanished(window_id) = change {
-            self.cancel_drag_for_window(window_id);
-        }
         if matches!(
             change,
             WindowFactChange::Moved(_) | WindowFactChange::Resized(_)
@@ -25,16 +22,8 @@ where
                 .is_some_and(|until| now <= *until);
             self.layout_geometry_echoes.remove(&window_id);
             if suppress {
-                if let WindowFactChange::Moved(window_id) = change {
-                    self.note_suppressed_drag_window_moved(window_id);
-                }
                 return;
             }
-        }
-        if let WindowFactChange::Moved(window_id) = change
-            && self.note_drag_window_moved(window_id)
-        {
-            return;
         }
         self.scheduler.mark_dirty(change.dirty_reason());
     }
@@ -54,7 +43,6 @@ where
     }
 
     pub(crate) fn on_tick(&mut self) {
-        self.expire_pending_drag_release();
         let now = std::time::Instant::now();
         self.layout_geometry_echoes
             .retain(|_, suppress_until| now <= *suppress_until);

@@ -37,7 +37,7 @@ crates/spool-daemon/src/engine_host.rs
 
 Important distinctions:
 
-- Every asynchronous source only enqueues a value. AX callbacks, pointer callbacks, RPC server threads, and the snapshot worker do not mutate the Container Tree, write real windows, or run reconcile.
+- Every asynchronous source only enqueues a value. AX callbacks, pointer callbacks, RPC server threads, and the snapshot worker do not mutate Window Chain/Slot Profile, write real windows, or run reconcile.
 - The snapshot worker may read window facts and capture screenshots on its thread. A required resize is a `ResizeRequest` value processed at LoopBoundary; the real `WindowWriter::place` call and its acknowledgement happen on the Engine Loop/AppKit main thread.
 - `loopHz` controls scheduling opportunities, not a guarantee that every Loop performs AX work. A full reconcile can overrun the target interval; the next Loop starts after the work completes and overdue deadlines are not replayed.
 - `maxFrameMilliseconds` is a daemon-lifetime maximum. Scenario evidence must use before/after deltas and must not describe it as a per-scene maximum.
@@ -53,13 +53,15 @@ crates/spool-config/resources/default.lua
   -> Engine Loop drain
   -> crates/spool-daemon/src/lib.rs               # RPC params -> EngineCommand
   -> crates/spool-domain/src/engine.rs            # command semantics
-  -> crates/spool-domain/src/tree.rs              # Container Tree mutation
+  -> crates/spool-domain/src/chain.rs             # Window Chain / Slot Profile mutation
+  -> crates/spool-domain/src/tree.rs              # temporary Spine Tree projection
   -> crates/spool-daemon/src/engine_host.rs       # apply layout / activate / raise
   -> LoopBoundary dirty check / later reconcile
 ```
 
-- `swap` swaps the focused Tiling Container subtree.
-- `swapWindow` descends to the focused window leaf and swaps only two window slots.
+- Focus Owner stores a tiled `WindowID`; the current slot's one-window leaf is the concrete tiling container until chain item container extensions exist.
+- `swap` therefore swaps the subtree selected by the focused slot; explicit tiling `ContainerID`s may select a derived multi-window subtree.
+- `swapWindow` always swaps only two window slots. With a window focus in the current chain, its observable slot result matches `swap`; the distinction remains for explicit container IDs and the upcoming chain command slice.
 - `spool swap ...` and RPC `swap` keep container semantics unless `scope=window` is present.
 - `config show` prints the bundled default; `config effective` prints the active user configuration after parsing and defaulting.
 
@@ -81,15 +83,11 @@ SystemPointerInput
   -> Engine Loop drain
   -> contiguous motion coalesced before the interaction state machine
   -> engine_host/interaction.rs
-  -> SplitHandleDrag / DragGesture
-     # Real drag: >8pt and same-source WindowMoved
-     # Stand-in drag: >8pt, no WindowMoved requirement
-  -> Window Interaction Rect -> fixed 320x200pt Swap Drop Zone
-  -> ContainerTree ratio or leaf swap
+  -> SplitHandleDrag
+  -> Slot Profile ratio
   -> apply_interactive_layout
   -> LayoutMemory cached WindowLimits/live frame/effect
   -> place_interactive / park_interactive on the Engine Loop/AppKit main thread
-  -> stand-in present/dismiss
   -> LoopBoundary checks Dirty Mark once after the whole pointer batch
 ```
 
@@ -98,14 +96,11 @@ Important invariants:
 - Pointer events carry their event-time coordinate; daemon code never rereads the current global pointer while draining a queued event.
 - Pointer motion coalescing is contiguous only. `MouseDown` and `MouseUp` are control boundaries and are never merged or crossed by non-pointer inputs.
 - Native mouse events remain owned by the application and macOS; Spool observes them without consuming, rewriting, or replaying them.
-- Drag-to-swap eligibility does not depend on modifiers. A real-window candidate arms only after pointer movement exceeds `8pt` and the same managed source window reports `WindowMoved`; a stand-in arms from pointer distance alone.
-- An armed candidate shows a non-occluding outline around the full destination Window Interaction Rect and its fixed `320x200pt` Drop Zone. The destination content outside the Drop Zone stays unobscured: do not place a full-window material or blur behind the outline. Only a release inside the Drop Zone swaps leaf-window slots; a real source released outside the Drop Zone is reconciled to its tiling slot.
-- Content drag without a same-source window-move fact never arms, shows no Spool feedback, swaps nothing, and creates no drag dirty mark.
-- Handle interaction never performs live AX reads, readback waits, or settled retries.
+- Ordinary window drags and content drags remain native application/macOS input. They must not arm swap/insert, show Drop Zone feedback, alter Window Chain order, or create a drag Dirty Mark.
+- Split Handle interaction never performs live AX reads, readback waits, or settled retries.
 - Interactive layout still re-evaluates Normal / Centered / SnapshotProxy / IconOnly from cached constraints.
-- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can arm a drag or schedule another settled reconcile.
-- A late same-source MouseMoved refreshes the target preview immediately from the gesture's latest pointer event, never from a global pointer reread.
-- Application termination and Space/display changes cancel active or pending pointer gestures, hide target feedback, restore the cursor, and release their drag gates.
+- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile.
+- Application termination and Space/display changes cancel a pending split-handle gesture, restore the cursor, and release the drag gate.
 - If an interaction leaves an unrelated geometry fact dirty, the LoopBoundary after that pointer batch schedules the settled reconcile; sources never reconcile directly.
 
 Minimum verification for pointer changes:

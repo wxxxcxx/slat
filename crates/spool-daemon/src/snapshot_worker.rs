@@ -530,6 +530,7 @@ mod tests {
             frame: Some(frame),
             title: Some("Synthetic".into()),
             subrole: Some("StandardWindow".into()),
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,

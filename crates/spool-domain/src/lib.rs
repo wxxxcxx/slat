@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod capture;
+mod chain;
 mod config;
 mod display;
 mod drag;
@@ -27,6 +28,10 @@ mod tree;
 mod window;
 
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
+pub use chain::{
+    DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
+    spine_slot_for_split_id, spine_split_id, spine_tree,
+};
 pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
 pub use drag::{

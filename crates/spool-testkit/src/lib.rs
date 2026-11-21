@@ -18,6 +18,7 @@ use std::rc::Rc;
 pub struct ScriptedDesktopState {
     pub permissions: PermissionStatus,
     pub windows: Vec<LiveWindow>,
+    pub window_spaces: BTreeMap<WindowId, Vec<SpaceId>>,
     pub limits: BTreeMap<WindowId, WindowLimits>,
     pub displays: Vec<DisplayInfo>,
     pub current_space: SpaceId,
@@ -35,6 +36,7 @@ impl Default for ScriptedDesktopState {
                 screen_capture_granted: true,
             },
             windows: Vec::new(),
+            window_spaces: BTreeMap::new(),
             limits: BTreeMap::new(),
             displays: vec![DisplayInfo {
                 id: DisplayId("scripted-display".into()),
@@ -87,14 +89,29 @@ impl WindowReading for ScriptedDesktop {
     fn windows(
         &self,
         filter: WindowFilterOptions,
-        _display: Option<&DisplayId>,
+        display: Option<&DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
         let mut state = self.0.borrow_mut();
         state.reads += 1;
+        let display_space = display.and_then(|display_id| {
+            state
+                .displays
+                .iter()
+                .find(|candidate| &candidate.id == display_id)
+                .and_then(|candidate| candidate.current_space)
+        });
         Ok(state
             .windows
             .iter()
-            .filter(|window| filter.allows_metadata(&window.window, ProcessId(i32::MAX)))
+            .filter(|window| {
+                filter.allows_metadata(&window.window, ProcessId(i32::MAX))
+                    && display_space.is_none_or(|space| {
+                        state
+                            .window_spaces
+                            .get(&window.id())
+                            .is_none_or(|spaces| spaces.contains(&space))
+                    })
+            })
             .map(|window| window.window.clone())
             .collect())
     }
@@ -204,8 +221,15 @@ impl DisplayAndSpaceReading for ScriptedDesktop {
         Ok(Some(self.0.borrow().current_space))
     }
 
-    fn spaces_of_window(&self, _window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
-        Ok(Some(vec![self.0.borrow().current_space]))
+    fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+        let state = self.0.borrow();
+        Ok(Some(
+            state
+                .window_spaces
+                .get(&window_id)
+                .cloned()
+                .unwrap_or_else(|| vec![state.current_space]),
+        ))
     }
 }
 

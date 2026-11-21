@@ -237,14 +237,14 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Pass：默认配置路径产生 `targetHz=60`；`actualHz`、`completedLoops`、`overrunLoops`、`lastFrameMilliseconds`、`maxFrameMilliseconds`、`completedReconciles` 与 `dirtyReasonCounts` 均来自结构化 status；空闲 cadence 接近目标且 `completedReconciles` 增量为 0；真实拖动与非标准 IME 辅助窗口期间 Engine Loop 持续运行；这些正常阶段新增 `windowAppeared` 或 `windowVanished` 即 FAIL，重复 appeared/vanished loop 不得写成 PASS；40ms 注入产生可重复 overrun、低于 45Hz 的实际 cadence、至少 35ms 的注入后 last-frame，且没有 catch-up backlog。`maxFrameMilliseconds` 是 daemon 生命周期累计值，证据必须同时记录 before/after 与增长量；启动时已建立的 lifetime high-watermark 可以令 growth 为 0，此时不得把 lifetime max 冒充 scene-local max，场景级 stall 结论由 injected last-frame 与 overrun delta 支撑。所有 profile、CPU 基线、截图与原始输出进入 run evidence。release build 的 debug-only stall seam 行为为 `NOT OBSERVED`，不计作 PASS。
 - Evidence boundary：自动 case 只证明 IME 相关窗口过滤的可执行边界；真实第三方中文输入法与候选窗的人眼/输入源行为仍需人工 observation，不能由 synthetic auxiliary fixture 冒充。
 
-### RM-INPUT-001 — Global hotkeys, drag swap, split handles, and overlays
+### RM-INPUT-001 — Global hotkeys and native input pass-through
 
 - Class：desktop-disruptive
 - Profile：macos-27、accessibility、input-monitoring
-- Capability：Global hotkeys, drag swap, split handles, and overlays
+- Capability：Global hotkeys and native input pass-through
 
-- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，进入目标完整外框和固定 `320×200pt` 中央 Drop Zone 后松手，并反向恢复；拖动 helper 内容区域跨越窗口；在目标外框内、Drop Zone 外松手；另验证 split handle、目标 overlay 的 frame/level/可见性、外框透明度和 Drop Zone inactive/active fill。
-- Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动在目标范围显示不遮挡内容的透明外框与固定 Drop Zone，目标内容在 Zone 外保持清晰且不能出现 full-window material/blur；进入 Zone 后 active fill 提亮，且只在 Zone 内松手时换一次槽位，并在 mouse-up 后 `300ms` 内产生树变化；内容拖动不移动源窗口、不换树、不显示 Spool 目标 UI，deterministic daemon 场景同时证明没有 drag Dirty Mark；Zone 外松手不换树且移动过的真实源窗口被 reconcile 回原槽位；第二次 same-handle drag 在 `500ms` 内产生树变化；split handle 与 overlay 属性符合 specs。
+- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。
+- Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动不改变 Window Chain 顺序且不创建 Spool drag target overlay；内容拖动不改变链且不显示 Spool 目标 UI。
 
 ### RM-FOCUS-001 — Focus, focus backdrop, and floating layer
 
@@ -392,15 +392,6 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：人类用真实 pointer 经过 split handle，并观察 proxy/restore 与 overlay 视觉；保存截图或短录像。
 - Pass：cursor 方向正确；无不预期动画、闪烁或层级错误；最终材质符合 presentation spec。
-
-### RM-DRAG-001 — Physical Chrome drag and tab merge
-
-- Class：human-required
-- Profile：macos-27、chrome、physical-input
-- Capability：Physical Chrome drag and tab merge
-
-- Method：人类在 macOS 27 的 Chrome profile 中无修饰拖动标签到另一 Chrome 窗口并确认原生合并；再无修饰拖动 Chrome 窗口标题栏到另一受管窗口中央固定 `320×200pt` Drop Zone，观察完整目标外框和 active Drop Zone 后松手；随后在目标外框内、Drop Zone 外重复一次。Agent 在操作前后读取树、窗口与前台应用事实。
-- Pass：Chrome 原生标签合并不被 Spool 干扰；只有 Drop Zone 内松手交换一次，Zone 外松手不交换并恢复源槽位；普通点击/拖动不隐藏前台应用，daemon 不执行 unhide 补偿，目标应用未被 Spool 激活，且无 stuck Drag Gate。
 
 ### RM-DISPLAY-002 — Physical display plug, unplug, and cross-display focus
 

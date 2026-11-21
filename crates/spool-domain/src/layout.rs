@@ -991,6 +991,7 @@ mod tests {
             frame: Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
             title: Some("Synthetic".into()),
             subrole: Some(["AX", "StandardWindow"].concat()),
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,

@@ -30,7 +30,7 @@ pub(super) fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -
     engine
         .current_space_view()
         .and_then(|view| {
-            view.tree()
+            view.spine_tree()
                 .compute_layout(screen_bounds)
                 .into_values()
                 .next()
@@ -221,28 +221,21 @@ pub(super) fn probe_focus(
     )?;
     verify_focus_target(desktop, &writer, window_a, window_ids, "left")?;
 
-    focus_onto_the_parent_split(&mut engine, &[window_a, window_b, window_c], "parent")?;
-    present_and_verify_bubble(&mut backdrop, &engine, screen, "parent split")?;
-    focus_command(
-        &mut engine,
-        spool_domain::FocusCommand::Child,
-        Some(window_a),
-        "child",
-    )?;
     focus_command(
         &mut engine,
         spool_domain::FocusCommand::Next,
         Some(window_b),
         "next",
     )?;
-    focus_onto_the_parent_split(&mut engine, &[window_b, window_c], "parent of the pair")?;
+    verify_focus_target(desktop, &writer, window_b, window_ids, "next")?;
+    present_and_verify_bubble(&mut backdrop, &engine, screen, "next window")?;
     focus_command(
         &mut engine,
         spool_domain::FocusCommand::Prev,
         Some(window_a),
         "prev",
     )?;
-    verify_focus_target(desktop, &writer, window_a, window_ids, "next-prev")?;
+    verify_focus_target(desktop, &writer, window_a, window_ids, "prev")?;
 
     backdrop.present(None, None);
     if backdrop.is_visible() {
@@ -253,7 +246,8 @@ pub(super) fn probe_focus(
     probe_log!("focus_bubble=hidden");
 
     let floating = engine.current_space_view().and_then(|view| {
-        FocusBackdropPlacement::for_tree(view.tree(), FocusOwner::Floating(window_b), true, screen)
+        let tree = view.spine_tree();
+        FocusBackdropPlacement::for_tree(&tree, FocusOwner::Floating(window_b), true, screen)
     });
     if floating.is_some() {
         return Err(ProbeFailure::Failed(
@@ -301,41 +295,6 @@ fn focus_command(
     if !changed {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus command reported no change"
-        )));
-    }
-    Ok(())
-}
-
-/// Runs one Focus Parent command and checks the owner is the container that
-/// holds exactly `expected_windows`. `FocusCommand::Parent` moves one structural
-/// step up, so each call site states which split that step must reach; the
-/// assertion never re-derives the walk it is checking.
-fn focus_onto_the_parent_split(
-    engine: &mut EngineState,
-    expected_windows: &[WindowId],
-    label: &str,
-) -> Result<(), ProbeFailure> {
-    let outcome = engine.execute(EngineCommand::Focus {
-        command: spool_domain::FocusCommand::Parent,
-        floating_entry: None,
-    });
-    let EngineCommandResult::Focused { owner, .. } = outcome else {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} focus command did not report a focus result: {outcome:?}"
-        )));
-    };
-    let covered = owner
-        .tiling_node_id()
-        .and_then(|node_id| engine.current_space_view()?.tree().find_node(node_id))
-        .map(|node| {
-            node.all_leaves()
-                .into_iter()
-                .map(|(_, window_id)| window_id)
-                .collect::<Vec<_>>()
-        });
-    if covered.as_deref() != Some(expected_windows) {
-        return Err(ProbeFailure::Failed(format!(
-            "{label} focused {owner:?}, expected the container of {expected_windows:?}"
         )));
     }
     Ok(())
@@ -419,7 +378,10 @@ pub(super) fn probe_floating(
     let to_floating = conversion.current_space_view().ok_or_else(|| {
         ProbeFailure::Failed("tree-to-floating probe has no current Known Space".into())
     })?;
-    if to_floating.tree().all_window_ids().contains(&window_a)
+    if to_floating
+        .spine_tree()
+        .all_window_ids()
+        .contains(&window_a)
         || !to_floating.floating_layer().contains(window_a)
     {
         return Err(ProbeFailure::Failed(
@@ -436,7 +398,7 @@ pub(super) fn probe_floating(
             layer: Some(spool_domain::WindowClass::Tiled)
         }
     ) || restored.floating_layer().contains(window_a)
-        || !restored.tree().all_window_ids().contains(&window_a)
+        || !restored.spine_tree().all_window_ids().contains(&window_a)
     {
         return Err(ProbeFailure::Failed(
             "floating-to-tree probe did not restore one layer ownership".into(),
@@ -640,7 +602,8 @@ fn present_and_verify_bubble(
             "{label} has no current Known Space to place a bubble in"
         ))
     })?;
-    let placement = FocusBackdropPlacement::for_tree(view.tree(), view.focus_owner(), true, screen)
+    let tree = view.spine_tree();
+    let placement = FocusBackdropPlacement::for_tree(&tree, view.focus_owner(), true, screen)
         .ok_or_else(|| ProbeFailure::Failed(format!("{label} produced no bubble placement")))?;
     backdrop.present(engine.current_space(), Some(placement));
     if !backdrop.is_visible() {

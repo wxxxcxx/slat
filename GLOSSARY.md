@@ -149,7 +149,7 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 ### 焦点与视觉（Focus）
 
 **Focus Owner（焦点归属）**：
-当前焦点在哪一层，只有一个真值来源。取值 `tiling(nodeID)` / `floating(WindowID)` / `none`。
+当前焦点在哪一层，只有一个真值来源。取值 `tiling(WindowID)` / `floating(WindowID)` / `none`；平铺焦点不再使用跨布局趟次的临时 NodeID。
 
 **Focus Backdrop（聚焦气泡底板）**：
 垫在聚焦容器下方、向外扩出 `backdropSpread` 的亮色磨砂窗口，用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。
@@ -164,7 +164,7 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 分割把手药丸条的可见区域，同时也是它接收 hover、cursor 与拖动输入的唯一区域。它不是 Gap：Gap 较窄时，把手边界可以覆盖到两侧窗口上。
 
 **Focus Parent / Focus Child**：
-`focus parent` 把焦点从当前容器上移一层到父 split 容器；`focus child` 下沉回具体子容器。气泡底板随焦点缩放或膨胀。
+可编辑 Container Tree 时代的历史命令。Window Chain 是唯一平铺真值时，链没有可聚焦的父 split 或子 container；当前保留解析兼容但为 no-op，链序导航切片会移除这两个命令。焦点气泡只围绕具体 Window Chain 槽位。
 
 **Focus Wrapping（回环策略）**：
 方向聚焦走到边界之后的四档行为：`off` 停住、`on` 回环到本层候选、`force` 强制留在当前父容器内、`workspace` 单屏等价于 `on`。
@@ -189,29 +189,29 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 **Native Window Drag（原生窗口拖动）**：
 由应用和 macOS 自己拥有的普通鼠标拖动，包括窗口移动、内容拖动、文本选择和 Chrome 标签转移。Spool 被动观察，不消费、不改写鼠标事件。
 
-**Swap Candidate（换位候选）**：
-一次从受管窗口开始的普通拖动。真实窗口只有在同一窗口报告 `AXWindowMoved` 且指针离开按下点超过 `8pt` 后才成为 armed candidate；stand-in 没有原生窗口移动，按指针位移 arm。
+**Swap Candidate（换位候选，首期停用）**：
+ADR-0015 的历史概念。Window Chain 首期不把普通窗口拖动解释为换位候选；真实拖动与内容拖动都保持应用和 macOS 原生行为。
 
 **Window Interaction Rect（窗口交互范围）**：
 用户实际看到并可交互的目标窗口范围。Normal/Centered 使用最新布局 effect 的真实窗口 frame；Snapshot/Icon stand-in 使用 proxy rect。
 
-**Swap Drop Zone（换位投放区）**：
-Window Interaction Rect 中央的固定 `320×200pt` 区域，逐轴 clamp 到目标可见范围。真窗口和 stand-in 使用同一规则。
+**Swap Drop Zone（换位投放区，首期停用）**：
+ADR-0015 的历史 UI 契约。Window Chain 首期不显示 Drop Zone 或拖拽目标外框；后续重新设计时再定义。
 
-**Drag to Swap（拖拽交换）**：
-一个 armed Swap Candidate 进入另一个 leaf 的 Window Interaction Rect 后显示不遮挡内容的目标外框和 Swap Drop Zone；目标内、Drop Zone 外的窗口内容保持清晰，不使用 full-window material 或模糊层。仅在 Drop Zone 内松手时交换两个 window leaf 的槽位，比例和树形不变。区域外松手不交换，由后续 reconcile 把真实窗口收回原 tiling 槽位。悬停 Chunk 之外的普通拖动不显示 Spool UI，也不置脏。
+**Drag to Swap（拖拽交换，首期停用）**：
+原生 drag-to-swap/insert 不属于 Window Chain 首期。它必须在链顺序、insert、swap 与 profile 命令稳定后按“内容换槽、几何不变”重新设计，不能恢复旧树语义。
 _避免_：拖动重排（这不是 Retile，见 **Retile**）、拖拽移动、Option 拖拽交换
 
 ### 空间、屏幕与对账（Space / Display / Reconciliation）
 
 **Space**：
-macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告的 `id64`）标识。每个 Space 拥有独立的容器树。**不要**用序号，序号会随增删变化。
+macOS 的虚拟桌面，用 `SpaceID`（包一个 `UInt64`，取自系统报告的 `id64`）标识。每个 Known Space 拥有独立的 Window Chain 与 Slot Profile。**不要**用序号，序号会随增删变化。
 
 **SpaceTrees（分 Space 树表）**：
-`KnownSpaces` 持有的单一 canonical 表示：当前 Space（`current_space: Option<SpaceId>`）加一张 `SpaceID → KnownSpaceState` 映射，每个 `KnownSpaceState` 保存该 Space 的完整引擎状态（Container Tree、Floating Layer、Focus Owner、`user_floating` 与 Layout Memory）。活动 Space 只是从这张映射中选中的一项，不再有第二套活动 Space 的 tree/layer/focus 镜像，也不保证"活动 Space 的树一定存在"：当前 Space 可以是空 Known Space，也可以暂时没有。见 ADR-0016。
+`KnownSpaces` 持有的单一 canonical 表示：当前 Space（`current_space: Option<SpaceId>`）加一张 `SpaceID → KnownSpaceState` 映射，每个 `KnownSpaceState` 保存该 Space 的完整引擎状态（Window Chain、Slot Profile、Floating Layer、Focus Owner、`user_floating` 与 Layout Memory）。活动 Space 只是从这张映射中选中的一项，不再有第二套活动 Space 的 chain/profile/layer/focus 镜像，也不保证"活动 Space 的窗口链一定非空"：当前 Space 可以是空 Known Space，也可以暂时没有。见 ADR-0016。
 
 **Known Space（已知 Space）**：
-Spool 已经为它建立完整引擎状态的 Space。一个 Known Space 拥有自己的 Container Tree、Floating Layer、Focus Owner、`user_floating` 集合与 Layout Memory；当前 Space 只是 Known Spaces 中当前选中的一项。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
+Spool 已经为它建立完整引擎状态的 Space。一个 Known Space 拥有自己的 Window Chain、Slot Profile、Floating Layer、Focus Owner、`user_floating` 集合与 Layout Memory；当前 Space 只是 Known Spaces 中当前选中的一项。未访问过的 Space 不是 Known Space；全局成员对账只遍历 Known Space。
 _避免_：Managed Space（会误解为其中所有窗口都受管）、Workspace（与 i3 workspace 和 macOS Space 混淆）、Tracked Space（没有说明 Spool 持有完整状态）
 
 **Visible Space（可见 Space）**：
@@ -219,7 +219,7 @@ _避免_：Managed Space（会误解为其中所有窗口都受管）、Workspac
 
 **Global Membership Reconcile（全局成员对账）**：
 用一次 session-wide 窗口存在性与 Space 归属事实，把每个 Known Space 的树、浮动层、分类缓存与 proxy 注册收敛到一致。它只修改内存成员状态，不执行真实窗口布局写入；不可见 Space 的 `onscreen=false` 不等于关闭。
-_避免_：全局重排（它不重建 Container Tree）
+_避免_：全局重排（它不重建 Window Chain 或 Slot Profile）
 
 **Display（显示器）**：
 一块物理或虚拟屏幕，带一个 `DisplayID` 与其拥有的 Space 列表。
@@ -238,11 +238,11 @@ _避免_：ticker、0.3 秒 scheduler tick、每 Loop 强制全量 AX reconcile�
 _避免_：source callback、AX callback（它们只能提交事实，不能直接执行对账）
 
 **Reconcile（对账）**：
-把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Container Tree 及其布局形状，只修正成员、焦点与几何。
+把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Window Chain、Slot Profile、焦点与 Layout Memory，在布局趟次从链和 profile 临时重建 Spine Tree，只修正成员、焦点与几何。
 什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Engine Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 Loop 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口。
 
 **Manual Reconcile（手动对账）**：
-用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Container Tree，也不绕过 Gate。
+用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。
 
 **Orphan Rescue（孤儿召回）**：
 启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。
@@ -262,10 +262,10 @@ _避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模�
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
 
 **Layout Geometry Echo（布局几何回声）**：
-Spool 自己通过 settled layout 或 split-handle / drag-to-swap 的 interactive commit 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
+Spool 自己通过 settled layout 或 split-handle 的 interactive commit 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
 **Gate（闸门）**：
-"此刻不能跑对账"的开关，共两个：结算中（一次窗口写入正在等落地）与拖拽中（正在拖窗口换位）。
+"此刻不能跑对账"的开关，共两个：结算中（一次窗口写入正在等落地）与 Split Handle 拖动中。
 闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Engine Loop 的 Loop Boundary 看到它。
 这是"该做的事不会丢失"的唯一保证；丢掉标记的表现是某次变化永久不被处理。
 

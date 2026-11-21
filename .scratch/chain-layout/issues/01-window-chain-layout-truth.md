@@ -1,6 +1,6 @@
 # 01: Window Chain 成为布局真值并持久化 Slot Profile
 
-Status: ready-for-agent
+Status: claimed
 
 Blocked by: none
 

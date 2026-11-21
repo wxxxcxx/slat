@@ -1,0 +1,369 @@
+//! The per-Space Window Chain, Slot Profile, and their temporary Spine Tree.
+//!
+//! Window order and slot ratios are the tiling truth. A [`ContainerTree`] is
+//! rebuilt from these facts only when geometry is needed, so tree node IDs and
+//! tree edits never survive between layout passes.
+
+use crate::{ContainerNode, ContainerTree, LayoutConfig, NodeId, SplitOrientation, WindowId};
+
+const SPINE_SPLIT_ID_BASE: u64 = 1_u64 << 48;
+
+pub const DEFAULT_SLOT_RATIO: f64 = 0.618_033_988_749_894_9;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowChainEntry {
+    pub window_id: WindowId,
+    pub first_seen_seq: u64,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowChain {
+    entries: Vec<WindowChainEntry>,
+}
+
+impl WindowChain {
+    pub fn from_entries(entries: Vec<WindowChainEntry>) -> Self {
+        Self { entries }
+    }
+
+    pub fn entries(&self) -> &[WindowChainEntry] {
+        &self.entries
+    }
+
+    pub fn window_ids(&self) -> Vec<WindowId> {
+        self.entries.iter().map(|entry| entry.window_id).collect()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn position(&self, window_id: WindowId) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|entry| entry.window_id == window_id)
+    }
+
+    pub fn contains(&self, window_id: WindowId) -> bool {
+        self.position(window_id).is_some()
+    }
+
+    /// Adds ordered discoveries at the fallback end of the chain. Equal
+    /// `first_seen_seq` values retain the desktop snapshot order supplied by
+    /// the caller.
+    pub fn append_discovered(&mut self, mut discovered: Vec<WindowChainEntry>) {
+        discovered.sort_by_key(|entry| entry.first_seen_seq);
+        for entry in discovered {
+            if !self.contains(entry.window_id) {
+                self.entries.push(entry);
+            }
+        }
+    }
+
+    /// Inserts a newly tiled window immediately after the focused window. With
+    /// no tiling focus, the new window appends in the caller's discovery order.
+    pub fn insert_after_focus(
+        &mut self,
+        entry: WindowChainEntry,
+        focused: Option<WindowId>,
+    ) -> usize {
+        if let Some(existing) = self.position(entry.window_id) {
+            self.entries.remove(existing);
+        }
+        let index = focused
+            .and_then(|window_id| self.position(window_id))
+            .map_or(self.entries.len(), |focused_index| focused_index + 1);
+        self.entries.insert(index, entry);
+        index
+    }
+
+    pub fn remove(&mut self, window_id: WindowId) -> Option<usize> {
+        let index = self.position(window_id)?;
+        self.entries.remove(index);
+        Some(index)
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SlotProfile {
+    ratios: Vec<f64>,
+}
+
+impl SlotProfile {
+    pub fn from_ratios(ratios: Vec<f64>) -> Option<Self> {
+        ratios
+            .iter()
+            .all(|ratio| ratio.is_finite() && *ratio > 0.0 && *ratio < 1.0)
+            .then_some(Self { ratios })
+    }
+
+    pub fn ratios(&self) -> &[f64] {
+        &self.ratios
+    }
+
+    pub fn into_ratios(self) -> Vec<f64> {
+        self.ratios
+    }
+
+    pub fn ensure_len(&mut self, length: usize) {
+        if self.ratios.len() < length {
+            self.ratios.resize(length, DEFAULT_SLOT_RATIO);
+        }
+    }
+
+    pub fn ratio(&self, slot: usize) -> f64 {
+        self.ratios.get(slot).copied().unwrap_or(DEFAULT_SLOT_RATIO)
+    }
+
+    /// Exposes the ratio as Container Tree child weights. The two normalized
+    /// weights are `profile[k]` and `1 - profile[k]`.
+    pub fn tree_weights(&self, slot: usize) -> [f64; 2] {
+        let ratio = self.ratio(slot);
+        [ratio / (1.0 - ratio), 1.0]
+    }
+}
+
+/// Builds the disposable n-level binary Spine Tree for one layout pass.
+pub fn spine_tree(
+    chain: &WindowChain,
+    profile: &SlotProfile,
+    config: LayoutConfig,
+) -> ContainerTree {
+    let mut tree = ContainerTree::new(config);
+    if chain.is_empty() {
+        return tree;
+    }
+
+    let windows = chain.window_ids();
+    let mut root =
+        ContainerNode::leaf(spine_leaf_id(windows.len() - 1), windows[windows.len() - 1]);
+    for slot in (0..windows.len() - 1).rev() {
+        let orientation = if slot % 2 == 0 {
+            SplitOrientation::Horizontal
+        } else {
+            SplitOrientation::Vertical
+        };
+        root = ContainerNode::Split {
+            id: spine_split_id(slot),
+            orientation,
+            children: vec![
+                ContainerNode::leaf(spine_leaf_id(slot), windows[slot]),
+                root,
+            ],
+            ratios: profile.tree_weights(slot).to_vec(),
+        };
+    }
+    tree.set_root(Some(root));
+    tree
+}
+
+pub fn spine_leaf_id(slot: usize) -> NodeId {
+    NodeId((slot as u64) + 1)
+}
+
+pub fn spine_split_id(depth: usize) -> NodeId {
+    NodeId(SPINE_SPLIT_ID_BASE + depth as u64)
+}
+
+pub fn spine_slot_for_split_id(split_id: NodeId) -> Option<usize> {
+    split_id
+        .0
+        .checked_sub(SPINE_SPLIT_ID_BASE)
+        .map(|slot| slot as usize)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id, spine_tree,
+    };
+    use crate::{LayoutConfig, LayoutPadding, Rect, SpaceId, WindowId};
+
+    fn config() -> LayoutConfig {
+        LayoutConfig {
+            padding: LayoutPadding {
+                top: 10.0,
+                right: 10.0,
+                bottom: 10.0,
+                left: 10.0,
+            },
+            gap: 10.0,
+            ..LayoutConfig::default()
+        }
+    }
+
+    fn chain(window_ids: &[u32]) -> WindowChain {
+        WindowChain::from_entries(
+            window_ids
+                .iter()
+                .enumerate()
+                .map(|(sequence, window_id)| WindowChainEntry {
+                    window_id: WindowId(*window_id),
+                    first_seen_seq: sequence as u64,
+                })
+                .collect(),
+        )
+    }
+
+    fn layouts(chain: &WindowChain, profile: &SlotProfile) -> Vec<Rect> {
+        let tree = spine_tree(chain, profile, config());
+        let layout = tree.compute_layout(Rect::new(0.0, 0.0, 1000.0, 800.0));
+        chain
+            .window_ids()
+            .iter()
+            .enumerate()
+            .map(|(slot, _)| layout[&spine_leaf_id(slot)])
+            .collect()
+    }
+
+    fn assert_frames(actual: Vec<Rect>, expected: Vec<Rect>) {
+        assert_eq!(actual.len(), expected.len());
+        for (actual, expected) in actual.into_iter().zip(expected) {
+            assert!((actual.origin.x - expected.origin.x).abs() < 1e-9);
+            assert!((actual.origin.y - expected.origin.y).abs() < 1e-9);
+            assert!((actual.size.width - expected.size.width).abs() < 1e-9);
+            assert!((actual.size.height - expected.size.height).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn one_window_uses_the_complete_padded_screen() {
+        assert_eq!(
+            layouts(&chain(&[1]), &SlotProfile::default()),
+            vec![Rect::new(10.0, 10.0, 980.0, 780.0)]
+        );
+    }
+
+    #[test]
+    fn two_windows_use_horizontal_default_ratio() {
+        assert_eq!(
+            layouts(&chain(&[1, 2]), &SlotProfile::default()),
+            vec![
+                Rect::new(10.0, 10.0, 599.492_969_087_398, 780.0),
+                Rect::new(619.492_969_087_398, 10.0, 370.507_030_912_602, 780.0),
+            ]
+        );
+        assert!((SlotProfile::default().ratio(0) - DEFAULT_SLOT_RATIO).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn three_windows_alternate_horizontal_then_vertical() {
+        let profile = SlotProfile::from_ratios(vec![0.6, 0.7]).unwrap();
+        let tree = spine_tree(&chain(&[1, 2, 3]), &profile, config());
+        let root = tree.root().unwrap();
+        assert_eq!(
+            root.orientation(),
+            Some(crate::SplitOrientation::Horizontal)
+        );
+        assert!((root.ratios()[0] - 1.5).abs() < 1e-12);
+        assert_eq!(root.ratios()[1], 1.0);
+        let second = root.children()[1].clone();
+        assert_eq!(
+            second.orientation(),
+            Some(crate::SplitOrientation::Vertical)
+        );
+        assert!((second.ratios()[0] - (0.7 / 0.3)).abs() < 1e-12);
+        assert_eq!(second.ratios()[1], 1.0);
+        assert_frames(
+            layouts(&chain(&[1, 2, 3]), &profile),
+            vec![
+                Rect::new(10.0, 10.0, 582.0, 780.0),
+                Rect::new(602.0, 10.0, 388.0, 539.0),
+                Rect::new(602.0, 559.0, 388.0, 231.0),
+            ],
+        );
+    }
+
+    #[test]
+    fn five_windows_follow_the_slot_profile_and_depth_directions() {
+        let profile = SlotProfile::from_ratios(vec![0.5, 0.6, 0.7, 0.8]).unwrap();
+        let tree = spine_tree(&chain(&[1, 2, 3, 4, 5]), &profile, config());
+        let root = tree.root().unwrap();
+        let mut node = root;
+        for (depth, orientation) in [
+            crate::SplitOrientation::Horizontal,
+            crate::SplitOrientation::Vertical,
+            crate::SplitOrientation::Horizontal,
+            crate::SplitOrientation::Vertical,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(node.orientation(), Some(orientation));
+            assert!(
+                (node.ratios()[0] - profile.ratio(depth) / (1.0 - profile.ratio(depth))).abs()
+                    < 1e-12
+            );
+            node = &node.children()[1];
+        }
+        let frames = layouts(&chain(&[1, 2, 3, 4, 5]), &profile);
+        assert_frames(
+            frames,
+            vec![
+                Rect::new(10.0, 10.0, 485.0, 780.0),
+                Rect::new(505.0, 10.0, 485.0, 462.0),
+                Rect::new(505.0, 482.0, 332.5, 308.0),
+                Rect::new(847.5, 482.0, 142.5, 238.4),
+                Rect::new(847.5, 730.4, 142.5, 59.6),
+            ],
+        );
+    }
+
+    #[test]
+    fn insertion_is_after_the_focused_window_and_the_new_window_becomes_focus() {
+        let mut chain = chain(&[1, 2, 3]);
+        let index = chain.insert_after_focus(
+            WindowChainEntry {
+                window_id: WindowId(9),
+                first_seen_seq: 9,
+            },
+            Some(WindowId(2)),
+        );
+        assert_eq!(index, 2);
+        assert_eq!(
+            chain.window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(9), WindowId(3)]
+        );
+        assert_eq!(chain.window_ids()[index], WindowId(9));
+    }
+
+    #[test]
+    fn initial_discoveries_sort_by_first_seen_and_keep_snapshot_order_on_ties() {
+        let mut chain = WindowChain::default();
+        chain.append_discovered(vec![
+            WindowChainEntry {
+                window_id: WindowId(4),
+                first_seen_seq: 2,
+            },
+            WindowChainEntry {
+                window_id: WindowId(2),
+                first_seen_seq: 1,
+            },
+            WindowChainEntry {
+                window_id: WindowId(3),
+                first_seen_seq: 2,
+            },
+        ]);
+        assert_eq!(
+            chain.window_ids(),
+            vec![WindowId(2), WindowId(4), WindowId(3)]
+        );
+    }
+
+    #[test]
+    fn slot_profiles_are_not_keyed_by_window_and_do_not_shrink_on_removal() {
+        let mut chain = chain(&[1, 2, 3]);
+        let mut profile = SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap();
+        chain.remove(WindowId(2));
+        profile.ensure_len(chain.len() + 1);
+        assert_eq!(chain.window_ids(), vec![WindowId(1), WindowId(3)]);
+        assert_eq!(profile.ratios(), &[0.2, 0.3, 0.4]);
+        assert_eq!(profile.ratio(3), DEFAULT_SLOT_RATIO);
+        assert!(!format!("{profile:?}").contains("window"));
+        let _ = SpaceId(1);
+    }
+}
