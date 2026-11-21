@@ -1,0 +1,68 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "204aceee065f71ee1f207b68de083deeba56e205",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen-recording": "PASS",
+    "stage_manager": "PASS",
+    "system-settings": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Domain and EngineHost tests cover Stage Manager on/off, idempotent notifications, effective-versus-user tiling, command rejection, UI hiding, retained chain/profile/focus/floating/dirty facts, failed-read stability, one recovery reconcile, and user-disabled tiling remaining disabled.",
+      "status": "PASS"
+    },
+    {
+      "check": "Rust daemon and CLI UDS E2E cover status pause fields, explicit Stage Manager rejection, user toggle while paused, and lifecycle restore during shutdown without claiming a real-machine Stage Manager transition.",
+      "status": "PASS"
+    },
+    {
+      "check": "Staged Swift App E2E over Local IPC covers paused menu display, disabled layout actions, background status refresh from paused to running, and stale-running cleanup when status transport disappears.",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-STAGE-001 is registered as a human-required case with prepare/verify instructions, stage_manager and system-settings profiles, and BLOCKED-not-PASS wording; the real system transition was intentionally not executed in this round.",
+      "status": "PASS"
+    },
+    {
+      "check": "w-code-review normative and specification axes report no remaining high- or medium-severity findings.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "RM-STAGE-001 remains BLOCKED pending real-machine human execution. This round did not run test-system or real-machine-regression, did not move desktop windows, and did not claim a real Stage Manager behavioral PASS."
+  ]
+}
