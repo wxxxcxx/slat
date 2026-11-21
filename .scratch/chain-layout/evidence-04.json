@@ -1,0 +1,79 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "8f8255f0c73db9fe838aa31549e19f86bf685a1d",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "input-monitoring": "PASS",
+    "screen-recording": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build-system-probe",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression check",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Domain tests cover strict ratio validation, current-Space-only reset snapshots, one-shot undo, successful set/handle/reset snapshot invalidation, preservation across swap/insert/membership changes, and exact undo restoration without shortening stored profile entries.",
+      "status": "PASS"
+    },
+    {
+      "check": "EngineHost scripted desktop tests cover whole-chain relayout after profile commands, immediate Profile Store writes, daemon restart restoration without undo restoration, minimum-size frame constraints without profile write-back, clamped no-op persistence avoidance, and canceled gestures persisting already-applied changes.",
+      "status": "PASS"
+    },
+    {
+      "check": "CLI unit/fake-UDS contract and real temporary-UDS E2E cover spool layout profile set/reset/undoReset output, strict local ratio rejection, invalid RPC zero side effects, profile persistence across daemon restart, and noResetSnapshot after restart or later successful profile set.",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-PROFILE-001 is registered as a conditional desktop-disruptive probe with runner/runbook granularity rationale. Its source drives both Split Handle orientations, a minimum-frame boundary drag, invalid ratio rejection, reset/undo snapshot invalidation, and restart persistence; the probe was compiled but not executed in this round.",
+      "status": "PASS"
+    },
+    {
+      "check": "w-code-review norm and specification axes report no remaining high- or medium-severity findings on the runtime commit.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "Real-machine test-system and real-machine-regression runs were not executed in this round by explicit user instruction and no desktop windows were moved. RM-PROFILE-001, the real Split Handle/minimum-frame path, and real daemon restart persistence are UNVERIFIED and remain pending real-machine acceptance; no real-machine behavioral PASS is claimed."
+  ]
+}
