@@ -2,7 +2,9 @@
 """Unit tests for the real-machine runbook/runner contract."""
 from __future__ import annotations
 
+import re
 import runpy
+import tempfile
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -401,31 +403,204 @@ def parsed_evidence():
     }
 
 
+def test_ticket_quoting_the_answer_heading_in_prose_still_closes():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    prose = "The allowed fields are `## Answer`, `## Notes`, and `Status`.\n\n"
+    text = evidence_ticket_with_evidence("resolved", checked=True).replace(
+        "\n- [x] first acceptance", f"\n{prose}- [x] first acceptance", 1
+    )
+
+    assert contract["validate_evidence_ticket_text"](path, text, parsed_evidence()) == []
+
+
+def test_evidence_contract_tickets_are_discovered_from_the_tracker_layout():
+    contract = evidence_contract()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        declares = root / ".scratch/alpha/issues/01-declares-evidence.md"
+        silent = root / ".scratch/beta/issues/02-without-evidence.md"
+        for path, body in (
+            (declares, "Status: claimed\n\nEvidence: .scratch/alpha/evidence.json\n"),
+            (silent, "Status: claimed\n"),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+
+        discovered = contract["evidence_contract_tickets"](root)
+
+    assert discovered == [Path(".scratch/alpha/issues/01-declares-evidence.md")], discovered
+
+
+def test_resolved_ticket_that_needs_a_profile_must_record_evidence():
+    contract = evidence_contract()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        required = root / ".scratch/alpha/issues/01-resolved-needing-a-profile.md"
+        optional = root / ".scratch/alpha/issues/02-resolved-without-profile.md"
+        for path, body in (
+            (required, "Status: resolved\n\nRequires: active_multi_space\n"),
+            (optional, "Status: resolved\n\nRequires: none\n"),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+
+        discovered = contract["evidence_contract_tickets"](root)
+
+    assert discovered == [Path(".scratch/alpha/issues/01-resolved-needing-a-profile.md")], discovered
+
+
 def test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence():
     contract = evidence_contract()
     path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
 
     assert contract["validate_evidence_ticket_text"](
-        path, evidence_ticket_text("claimed", checked=False), parsed_evidence()
+        path, evidence_ticket_with_evidence("claimed", checked=False), parsed_evidence()
     ) == []
     assert contract["validate_evidence_ticket_text"](
         path, resolved_evidence_ticket_text(), parsed_evidence()
     ) == []
     unresolved_errors = contract["validate_evidence_ticket_text"](
-        path, evidence_ticket_text("resolved", checked=False), parsed_evidence()
+        path, evidence_ticket_with_evidence("resolved", checked=False), parsed_evidence()
     )
     assert any("unchecked acceptance" in error for error in unresolved_errors), unresolved_errors
 
 
-def test_ticket_07_may_remain_ready_for_agent_until_blockers_resolve():
-    contract = evidence_contract()
-    path = Path(".scratch/container-commands/issues/07-container-commands-acceptance.md")
-
-    errors = contract["validate_evidence_ticket_text"](
-        path, evidence_ticket_text("ready-for-agent", checked=False), parsed_evidence()
+def evidence_ticket_with_evidence(
+    status="claimed",
+    checked=False,
+    feature="container-commands-hardening",
+):
+    return evidence_ticket_text(status, checked=checked).replace(
+        "\nRequires:",
+        f"\nEvidence: .scratch/{feature}/evidence.json\nRequires:",
+        1,
     )
 
+
+def test_evidence_ticket_may_carry_any_triage_label_claimed_or_resolved():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+
+    for status in ("needs-triage", "needs-info", "ready-for-agent", "ready-for-human", "claimed"):
+        errors = contract["validate_evidence_ticket_text"](
+            path, evidence_ticket_with_evidence(status), parsed_evidence()
+        )
+        assert errors == [], (status, errors)
+
+    assert contract["validate_evidence_ticket_text"](
+        path, resolved_evidence_ticket_text(), parsed_evidence()
+    ) == [], "resolved tickets stay valid"
+
+    rejected = contract["validate_evidence_ticket_text"](
+        path, evidence_ticket_with_evidence("blocked"), parsed_evidence()
+    )
+    assert any("Status" in error for error in rejected), rejected
+
+
+def test_evidence_must_live_in_the_ticket_feature_directory():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands/issues/05-move-container-to-space.md")
+
+    foreign = evidence_ticket_with_evidence("claimed", feature="container-commands-hardening")
+    errors = contract["validate_evidence_ticket_text"](path, foreign, parsed_evidence())
+    assert any("own feature directory" in error for error in errors), errors
+
+    own = evidence_ticket_with_evidence("claimed", feature="container-commands")
+    assert contract["validate_evidence_ticket_text"](path, own, parsed_evidence()) == []
+
+
+def test_evidence_ticket_must_declare_exactly_one_evidence_path():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    doubled = evidence_ticket_text("claimed").replace(
+        "\nRequires:",
+        "\nEvidence: .scratch/container-commands-hardening/evidence.json"
+        "\nEvidence: .scratch/container-commands-hardening/evidence.json\nRequires:",
+        1,
+    )
+
+    errors = contract["validate_evidence_ticket_text"](path, doubled, parsed_evidence())
+    assert len(errors) == 1, errors
+    assert "exactly one Evidence" in errors[0], errors
+
+    resolved = evidence_ticket_text("resolved", checked=True)
+    errors = contract["validate_evidence_ticket_text"](path, resolved, parsed_evidence())
+    assert len(errors) == 1, errors
+    assert "exactly one Evidence" in errors[0], errors
+
+    claimed = evidence_ticket_text("claimed", checked=False)
+    assert contract["validate_evidence_ticket_text"](path, claimed, parsed_evidence()) == [], (
+        "evidence is required once a ticket closes, not while it is open"
+    )
+
+
+def test_open_evidence_ticket_needs_no_answer_section():
+    contract = evidence_contract()
+    path = Path(".scratch/residual-runtime-risks/issues/01-confirmed-writes-only-seed-echo-suppression.md")
+    text = """# 01: Worker
+
+Status: ready-for-agent
+Evidence: .scratch/residual-runtime-risks/evidence.json
+Requires: none
+
+- [ ] first acceptance
+
+## Comments
+
+- nobody yet
+"""
+
+    assert contract["validate_evidence_ticket_text"](path, text, parsed_evidence()) == []
+
+
+
+def test_historical_evidence_is_valid_without_matching_the_current_run():
+    contract = evidence_contract()
+    ticket = Path(".scratch/engine-loop/issues/01-engine-loop-single-cycle-loop-hz.md")
+    text = (ROOT / ticket).read_text(encoding="utf-8")
+
+    errors = contract["validate_resolved_evidence_answer"](ticket, text, parsed_evidence())
+
     assert errors == [], errors
+
+
+def test_evidence_commit_must_not_be_newer_than_the_recorded_runtime():
+    contract = evidence_contract()
+    ticket = Path(".scratch/engine-loop/issues/01-engine-loop-single-cycle-loop-hz.md")
+    at_recorded = {"runtime_commit": "c" * 40}
+
+    assert contract["validate_evidence_runtime_commit"](
+        ticket, at_recorded, "c" * 40, lambda ancestor, descendant: False
+    ) == [], "the recorded runtime commit itself is always acceptable"
+
+    assert contract["validate_evidence_runtime_commit"](
+        ticket, {"runtime_commit": "b" * 40}, "c" * 40, lambda ancestor, descendant: True
+    ) == [], "an earlier commit stays valid"
+
+    rejected = contract["validate_evidence_runtime_commit"](
+        ticket, {"runtime_commit": "b" * 40}, "c" * 40, lambda ancestor, descendant: False
+    )
+    assert any("not at or before" in error for error in rejected), rejected
+
+    unresolved = contract["validate_evidence_runtime_commit"](
+        ticket, {"runtime_commit": "b" * 40}, "c" * 40, lambda ancestor, descendant: None
+    )
+    assert any("cannot be resolved" in error for error in unresolved), unresolved
+
+
+
+def test_triage_label_document_lists_the_status_strings_the_guard_accepts():
+    contract = evidence_contract()
+    document = (ROOT / "docs/agents/triage-labels.md").read_text(encoding="utf-8")
+
+    rows = re.findall(r"^\| `[a-z-]+` \| `([a-z-]+)` \|", document, re.MULTILINE)
+
+    assert set(rows) == set(contract["TRIAGE_STATUSES"]), rows
+
+
+
+
 
 
 def valid_structured_evidence():
@@ -675,12 +850,26 @@ if __name__ == "__main__":
     test_case_class_profile_and_capability_must_match_runner()
     test_aggregated_capability_requires_matching_granularity_rationale()
     test_evidence_descendant_may_only_change_evidence_documents()
+    test_missing_runtime_copy_is_allowed_only_for_new_tickets()
+    test_cfg_test_regions_cover_block_and_inline_modules()
+    test_test_module_files_are_recognised_from_their_parent_declaration()
+    test_post_runtime_allowed_changes_states_one_rule()
     test_evidence_content_allows_only_ticket_evidence_fields()
     test_evidence_content_rejects_ticket_body_or_acceptance_text_changes()
     test_evidence_content_allows_adding_final_ticket_answer()
     test_evidence_content_allows_only_current_head_evidence_in_runbook()
+    test_evidence_content_allows_only_spec_status_closeout()
+    test_ticket_quoting_the_answer_heading_in_prose_still_closes()
+    test_evidence_contract_tickets_are_discovered_from_the_tracker_layout()
+    test_resolved_ticket_that_needs_a_profile_must_record_evidence()
     test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence()
-    test_ticket_07_may_remain_ready_for_agent_until_blockers_resolve()
+    test_evidence_ticket_may_carry_any_triage_label_claimed_or_resolved()
+    test_evidence_must_live_in_the_ticket_feature_directory()
+    test_evidence_ticket_must_declare_exactly_one_evidence_path()
+    test_open_evidence_ticket_needs_no_answer_section()
+    test_historical_evidence_is_valid_without_matching_the_current_run()
+    test_evidence_commit_must_not_be_newer_than_the_recorded_runtime()
+    test_triage_label_document_lists_the_status_strings_the_guard_accepts()
     test_resolved_ticket_without_command_or_outcome_is_rejected()
     test_resolved_ticket_with_missing_required_profile_is_rejected()
     test_resolved_ticket_with_wrong_profile_is_rejected()

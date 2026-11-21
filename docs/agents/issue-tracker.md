@@ -11,6 +11,8 @@
 - `Blocked by:` 记录真正的前置 ticket；没有前置项时写 `none`。前置 ticket 的实现 commit 合入集成分支后即解除 frontier 阻塞；前置 ticket 仍可在最终 review 前保持 `claimed`
 - `Requires:` 记录验收所需的 environment profile；没有硬件或平台前提时写 `none`
 - `Evidence:` 指向机器可读的 evidence JSON；`Requires` 非 `none` 的 resolved ticket 必须声明。JSON 是 profile、命令、run ID 和 outcome 的单一真相来源，Markdown Answer 只做人类可读摘要
+- evidence JSON 必须属于该票据自己的 feature 目录（`.scratch/<feature>/<name>.json`）。守卫按 `Evidence:` 字段发现票据，不维护跨 feature 的路径清单；刷新一个 feature 的证据因此不需要改动任何其他 feature 的文件
+- `runtime_commit` 等于 `## Current HEAD Evidence` 记录的运行时提交的 evidence 文档，才逐个 run 与该小节交叉校验；记录更早提交的文档按历史证据接受，但仍必须是该提交本身或它的祖先
 - `Status:` 的初始值使用 `triage-labels.md` 中的五个分诊角色；ticket 只有在验收项全部完成、`## Answer` 记录结果、`Evidence:` 校验通过、相关 review 无高/中遗留问题后，才能置为 `resolved`。`resolved` 是本地闭环状态，不是第六个分诊标签
 - 不使用本地化字段名（例如 `状态:`）表达状态
 - 评论与对话历史追加到文件末尾的 `## Comments` 标题之下

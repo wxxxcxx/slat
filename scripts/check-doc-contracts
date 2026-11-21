@@ -238,28 +238,23 @@ RESOLVED_COMMAND_OUTCOME = re.compile(
     rf"^.*{EXECUTABLE_COMMAND_PATTERN}.*\bPASS\b",
     re.MULTILINE,
 )
-EVIDENCE_TICKETS = tuple(
-    sorted((ROOT / ".scratch/container-commands-hardening/issues").glob("0[1-6]-*.md"))
-) + (
-    ROOT / ".scratch/container-commands/issues/05-move-container-to-space.md",
-    ROOT / ".scratch/container-commands/issues/06-move-container-to-display.md",
-    ROOT / ".scratch/container-commands/issues/07-container-commands-acceptance.md",
+TICKET_GLOB = ".scratch/*/issues/*.md"
+EVIDENCE_FIELD = re.compile(r"^Evidence:", re.MULTILINE)
+TRIAGE_STATUSES = (
+    "needs-triage",
+    "needs-info",
+    "ready-for-agent",
+    "ready-for-human",
+    "wontfix",
 )
-EVIDENCE_TICKET_PATHS = {
-    path.relative_to(ROOT) for path in EVIDENCE_TICKETS
-}
-FEATURE_EVIDENCE_PATH = Path(".scratch/container-commands-hardening/evidence.json")
+EVIDENCE_TICKET_STATUSES = frozenset(TRIAGE_STATUSES) | {"claimed", "resolved"}
 FEATURE_EVIDENCE_SCHEMA = "spool-feature-evidence-v1"
-TICKET_07_PATH = Path(".scratch/container-commands/issues/07-container-commands-acceptance.md")
 SPEC_STATUS_PATHS = {
     Path(".scratch/container-commands-hardening/spec.md"),
     Path(".scratch/container-commands/spec.md"),
     Path(".scratch/engine-loop/spec.md"),
 }
-EVIDENCE_ONLY_PATHS = EVIDENCE_TICKET_PATHS | {
-    RM_DOC.relative_to(ROOT),
-    FEATURE_EVIDENCE_PATH,
-} | SPEC_STATUS_PATHS
+EVIDENCE_ONLY_PATHS = {RM_DOC.relative_to(ROOT)} | SPEC_STATUS_PATHS
 POST_RUNTIME_CONTRACT_PATHS = {
     Path("AGENTS.md"),
     Path("docs/agents/desktop-testing.md"),
@@ -339,6 +334,34 @@ def parse_current_evidence(document: str):
         "core_total": int(core["total"]),
         "core_cases": core_cases,
     }
+
+
+def ticket_needs_evidence(text: str) -> bool:
+    """A resolved ticket that needed a profile must have recorded real-machine evidence."""
+
+    requirements = re.findall(r"^Requires:\s*(.+?)\s*$", text, re.MULTILINE)
+    return (
+        re.search(r"^Status:\s*resolved\s*$", text, re.MULTILINE) is not None
+        and len(requirements) == 1
+        and requirements[0] != "none"
+    )
+
+
+def evidence_contract_tickets(root: Path = ROOT):
+    """Ticket files the evidence contract applies to, found from the layout.
+
+    A ticket joins the check either by writing an `Evidence:` field or by being
+    resolved after needing an environment profile; the second case exists so a
+    forgotten field is reported instead of silently skipping the ticket. The
+    guard never carries a list of ticket paths: the tracker layout is the fact.
+    """
+
+    tickets = []
+    for path in sorted(root.glob(TICKET_GLOB)):
+        text = path.read_text(encoding="utf-8")
+        if EVIDENCE_FIELD.search(text) or ticket_needs_evidence(text):
+            tickets.append(path.relative_to(root))
+    return tickets
 
 
 def is_evidence_json_path(path: Path) -> bool:
@@ -920,11 +943,16 @@ def validate_core_manifest(parsed, runtime_commit: str):
     return errors
 
 
-def answer_section(text: str) -> str:
-    marker = "## Answer"
-    if marker not in text:
+ANSWER_HEADING = re.compile(r"^## Answer\s*$", re.MULTILINE)
+
+
+def answer_heading(text: str):
+    matches = list(ANSWER_HEADING.finditer(text))
+    if not matches:
         raise ValueError("ticket is missing Answer")
-    return text.split(marker, 1)[1].split("\n## ", 1)[0]
+    if len(matches) > 1:
+        raise ValueError("ticket must contain exactly one Answer section")
+    return matches[0]
 
 
 def required_profiles(ticket_text: str):
@@ -990,11 +1018,6 @@ def validate_structured_evidence(
     expected_runtime = None
     if parsed is not None and not parsed.get("pending"):
         expected_runtime = parsed.get("runtime_commit")
-    if expected_runtime is not None and runtime_commit != expected_runtime:
-        errors.append(
-            f"{relative} Evidence runtime_commit must match Current HEAD Evidence "
-            f"({expected_runtime!r})"
-        )
 
     evidence_profiles = evidence.get("profiles")
     if not isinstance(evidence_profiles, dict):
@@ -1026,7 +1049,7 @@ def validate_structured_evidence(
                 errors.append(f"{relative} Evidence command #{index} must be PASS")
 
     allowed_runs = None
-    if parsed is not None and not parsed.get("pending"):
+    if expected_runtime is not None and runtime_commit == expected_runtime:
         allowed_runs = {
             item["run_id"] for item in parsed["cases"].values()
         } | {parsed["core_run_id"]}
@@ -1075,11 +1098,58 @@ def validate_structured_evidence(
     return errors
 
 
+def commit_is_ancestor(ancestor: str, descendant: str):
+    """True when `ancestor` is reachable from `descendant`, None when unresolvable.
+
+    `git merge-base --is-ancestor` exits 0 for an ancestor, 1 for an unrelated
+    commit, and anything else when it cannot resolve a name; the caller reports
+    the last case as its own error instead of claiming an unrelated commit.
+    """
+
+    result = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", ancestor, descendant],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode not in (0, 1):
+        return None
+    return result.returncode == 0
+
+
+def validate_evidence_runtime_commit(relative: Path, evidence: dict, recorded, is_ancestor):
+    """An evidence document records a real run at or before the recorded runtime.
+
+    Per-feature evidence stays valid after later features move the recorded
+    runtime commit forward, so only a document that claims the recorded commit
+    itself is cross-checked run by run. Any other document must still name a
+    commit that is not newer than the recorded one.
+    """
+
+    commit = evidence.get("runtime_commit")
+    if not isinstance(commit, str) or COMMIT_TOKEN.fullmatch(commit) is None:
+        return []
+    if recorded is None or commit == recorded:
+        return []
+    relation = is_ancestor(commit, recorded)
+    if relation is None:
+        return [
+            f"{relative} Evidence runtime_commit {commit} cannot be resolved against "
+            f"the recorded runtime commit {recorded}"
+        ]
+    if relation:
+        return []
+    return [
+        f"{relative} Evidence runtime_commit {commit} is not at or before the "
+        f"recorded runtime commit {recorded}"
+    ]
+
+
 def validate_resolved_evidence_answer(relative: Path, ticket_text: str, parsed=None):
     errors = []
     path = evidence_reference(ticket_text)
     if path is None:
-        return [f"{relative} resolved ticket must declare exactly one Evidence path"]
+        return []
     try:
         evidence = load_structured_evidence(path)
     except (OSError, ValueError, json.JSONDecodeError) as error:
@@ -1088,49 +1158,92 @@ def validate_resolved_evidence_answer(relative: Path, ticket_text: str, parsed=N
     if profiles is None:
         errors.append(f"{relative} resolved ticket must declare a valid Requires profile list")
         profiles = ()
+    recorded = None
+    if parsed is not None and not parsed.get("pending"):
+        recorded = parsed.get("runtime_commit")
+    errors.extend(validate_evidence_runtime_commit(relative, evidence, recorded, commit_is_ancestor))
     errors.extend(validate_structured_evidence(relative, evidence, profiles, parsed))
     return errors
 
 
+def feature_evidence_directory(relative: Path) -> Path:
+    """The feature directory that owns a ticket file: `.scratch/<feature>`."""
+
+    return relative.parent.parent
+
+
+def validate_closed_ticket(relative: Path, text: str, parsed):
+    """What a `resolved` ticket must record, wherever the closure is checked."""
+
+    errors = []
+    try:
+        heading = answer_heading(text)
+    except ValueError as error:
+        errors.append(f"{relative}: {error}")
+        heading = None
+    ticket_body = text[: heading.start()] if heading is not None else text
+    acceptance = re.findall(r"^\s*-\s*\[([ xX])\]\s+.+$", ticket_body, re.MULTILINE)
+    if not acceptance:
+        errors.append(f"{relative} has no acceptance boxes")
+    elif any(marker not in {"x", "X"} for marker in acceptance):
+        errors.append(f"{relative} is resolved with unchecked acceptance boxes")
+    errors.extend(validate_resolved_evidence_answer(relative, text, parsed))
+    return errors
+
+
+def validate_evidence_reference(relative: Path, text: str):
+    """A ticket names one evidence document, and must name one once it closes."""
+
+    references = re.findall(r"^Evidence:\s+\S+\s*$", text, re.MULTILINE)
+    if len(references) == 1:
+        return []
+    if len(references) > 1 or ticket_needs_evidence(text):
+        return [f"{relative} must declare exactly one Evidence path"]
+    return []
+
+
 def validate_evidence_ticket_text(path: Path, text: str, parsed):
+    """Rules for a ticket the evidence contract applies to.
+
+    Closure requirements only apply to a resolved ticket; an open ticket that
+    already names its evidence is judged on its status and on where that
+    evidence lives.
+    """
+
     errors = []
     relative = path.relative_to(ROOT) if path.is_absolute() else path
-    try:
-        answer = answer_section(text)
-    except ValueError as error:
-        return [f"{relative}: {error}"]
     status_match = re.search(r"^Status:\s*(\S+)\s*$", text, re.MULTILINE)
-    allowed_statuses = {"claimed", "resolved"}
-    if relative == TICKET_07_PATH:
-        allowed_statuses.add("ready-for-agent")
-    if status_match is None or status_match.group(1) not in allowed_statuses:
+    if status_match is None or status_match.group(1) not in EVIDENCE_TICKET_STATUSES:
         errors.append(
-            f"{relative} Status must be one of {sorted(allowed_statuses)}"
+            f"{relative} Status must be one of {sorted(EVIDENCE_TICKET_STATUSES)}"
         )
         status = None
     else:
         status = status_match.group(1)
-    ticket_body = text.split("## Answer", 1)[0]
-    acceptance = re.findall(r"^\s*-\s*\[([ xX])\]\s+.+$", ticket_body, re.MULTILINE)
-    if not acceptance:
-        errors.append(f"{relative} has no acceptance boxes")
-    elif status == "resolved" and any(marker not in {"x", "X"} for marker in acceptance):
-        errors.append(f"{relative} is resolved with unchecked acceptance boxes")
+    errors.extend(validate_evidence_reference(relative, text))
+    reference = evidence_reference(text)
+    if reference is not None:
+        owner = feature_evidence_directory(relative)
+        if reference.parent != owner or reference.suffix != ".json":
+            errors.append(
+                f"{relative} Evidence must live in its own feature directory "
+                f"({owner}/<name>.json), not {reference}"
+            )
     if status == "resolved":
-        errors.extend(validate_resolved_evidence_answer(relative, text, parsed))
+        errors.extend(validate_closed_ticket(relative, text, parsed))
 
     return errors
 
 
 def validate_evidence_tickets(parsed):
     errors = []
-    for path in EVIDENCE_TICKETS:
+    for relative in evidence_contract_tickets():
         try:
-            text = path.read_text(encoding="utf-8")
+            text = (ROOT / relative).read_text(encoding="utf-8")
         except OSError as error:
-            errors.append(f"{path.relative_to(ROOT)}: {error}")
+            errors.append(f"{relative}: {error}")
             continue
-        errors.extend(validate_evidence_ticket_text(path, text, parsed))
+        errors.extend(validate_evidence_ticket_text(relative, text, parsed))
     return errors
 
 
@@ -1231,14 +1344,10 @@ def check_changed_tickets() -> None:
         text = path.read_text(encoding="utf-8")
         if not re.search(r"^Status:\s*resolved\s*$", text, re.MULTILINE):
             continue
-        if re.search(r"^\s*-\s*\[ \]", text, re.MULTILINE):
-            fail(f"{relative} is resolved with unchecked acceptance items")
-        if not re.search(r"^## Answer\s*$", text, re.MULTILINE):
-            fail(f"{relative} is resolved without an Answer section")
         parsed = None
-        if relative in EVIDENCE_TICKET_PATHS:
+        if EVIDENCE_FIELD.search(text):
             parsed = parse_current_evidence(RM_DOC.read_text(encoding="utf-8"))
-        errors = validate_resolved_evidence_answer(relative, text, parsed)
+        errors = validate_evidence_ticket_text(relative, text, parsed)
         if errors:
             fail("\n".join(errors))
 

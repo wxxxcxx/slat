@@ -1,0 +1,87 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
+  "outcome": "PASS",
+  "scope_note": "This document carries the recorded runs that closed container-commands tickets 03-07. Those tickets and the container-commands-hardening tickets used to point at .scratch/container-commands-hardening/evidence.json, so refreshing either feature forced an edit of the other feature's file. Nothing here was re-run: every run ID, duration and window ID is the core suite and standalone cases already recorded at cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29, re-homed to the feature that points at it.",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen_capture": "PASS",
+    "multi_display": "PASS",
+    "active_multi_space": "PASS",
+    "display_move_targets": "PASS",
+    "window_space_write": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-SPACE-002 --json",
+      "status": "PASS",
+      "run_id": "20261120T051532-2503"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-DISPLAY-003 --json",
+      "status": "PASS",
+      "run_id": "20261120T051551-2705"
+    },
+    {
+      "command": "./scripts/test-system",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --suite core --json",
+      "status": "PASS",
+      "run_id": "20261120T050959-873"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261120T051532-2503",
+      "case": "RM-SPACE-002",
+      "status": "PASS",
+      "duration_seconds": 11.587,
+      "window_ids": [
+        "169829",
+        "169830"
+      ]
+    },
+    {
+      "run_id": "20261120T051551-2705",
+      "case": "RM-DISPLAY-003",
+      "status": "PASS",
+      "duration_seconds": 14.826,
+      "window_ids": [
+        "169851"
+      ]
+    },
+    {
+      "run_id": "20261120T050959-873",
+      "case": "core",
+      "status": "PASS",
+      "passed": 18,
+      "total": 18,
+      "cases": [
+        {
+          "case": "RM-SPACE-002",
+          "status": "PASS",
+          "duration_seconds": 11.009,
+          "window_ids": [
+            "169767",
+            "169768"
+          ]
+        },
+        {
+          "case": "RM-DISPLAY-003",
+          "status": "PASS",
+          "duration_seconds": 14.542,
+          "window_ids": [
+            "169806"
+          ]
+        }
+      ]
+    }
+  ]
+}
