@@ -23,5 +23,9 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 - [ ] 新增确定性测试覆盖"写入被拒 → 之后一次真实移动 → 出现脏标记"
 - [ ] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-WRITE-001` 与 `RM-RECON-001` 通过
 - [ ] 证据文件与 runbook 的当前证据小节记录本次运行
-- [ ] 同一 runtime commit 内对齐契约文档：把 `docs/agents/commit-workflow.md` 里"runtime commit 包含 tests"改为与纯测试豁免一致（`#[cfg(test)]` 代码改动不算 runtime commit），并把 `docs/agents/real-machine-regression.md` 的票据权限摘要改成指向 `docs/agents/issue-tracker.md` 的权威清单
+- [x] 在冻结的 runtime commit 或其祖先内对齐契约文档：把 `docs/agents/commit-workflow.md` 里"runtime commit 包含 tests"改为与纯测试豁免一致（`#[cfg(test)]` 代码改动不算 runtime commit），并把 `docs/agents/real-machine-regression.md` 的票据权限摘要改成指向 `docs/agents/issue-tracker.md` 的权威清单
 - [ ] 上述对齐落地后，把 `evidence-contract-hardening` 的 01 与 02 各剩一项勾掉并置 `resolved`
+
+## Comments
+
+- 分诊（2026-11-21）：这一项要求的文档对齐已在 runbook 处于 pending（无任何已记录 runtime commit）时完成，因此下一份基线天然包含它，不需要与本票的生产代码改动挤在同一个提交里。`docs/agents/commit-workflow.md` 已把“runtime commit 包含 tests”改为与 `#[cfg(test)]` 纯测试豁免一致；`docs/agents/real-machine-regression.md` 的票据权限摘要已改为指向 `docs/agents/issue-tracker.md` 的权威清单。本票因此只剩生产代码改动与真机 core 证据。

@@ -4,7 +4,9 @@ Read this before committing product code or changing real-machine evidence.
 
 ## Two commit kinds
 
-A **runtime commit** changes production code, tests, scripts, runtime config, specs, or agent workflow. It must be built from a clean worktree and becomes the `git.commit` recorded by real-machine manifests.
+A **runtime commit** changes production code, tests that live outside `#[cfg(test)]` code, scripts, runtime config, specs, or agent workflow. It must be built from a clean worktree and becomes the `git.commit` recorded by real-machine manifests.
+
+A change whose whole diff sits inside `#[cfg(test)]` code is **not** a runtime change: `scripts/check-doc-contracts`'s `path_change_is_test_only()` accepts a Rust file when every changed line is inside a `#[cfg(test)]` region, or when the file is declared by `#[cfg(test)] mod <name>;` — that second branch exempts the whole file, while every other file is judged line by line. Fixing a test expectation therefore does not force a real-machine rerun; a file that also holds production code only qualifies while the diff stays inside its test region.
 
 An **evidence-only descendant** follows a completed runtime run. It may only update:
 

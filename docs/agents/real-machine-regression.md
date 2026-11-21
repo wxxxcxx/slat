@@ -427,7 +427,7 @@ Closing this runtime commit requires reconnecting a second display, re-running `
 
 - **Runtime code commit** 是 manifest `git.commit` 记录的干净代码提交；代码、测试、脚本与 runbook 契约必须已包含在该 commit 中。
 - 真机完成后允许一个或多个 **evidence-only descendant** commit 只记录 manifest 的 run ID、时间、窗口 ID、duration、状态和 Ticket Answer；不得再修改代码、测试、脚本或 runtime 配置。
-- 机械契约从 runtime code commit 到 `HEAD` 做内容级比较：Ticket 只允许改变 `Status`、验收框状态和 `## Answer`；本 runbook 只允许改变 `## Current HEAD Evidence`。此外只允许 `scripts/check-doc-contracts` 与 `scripts/test-real-machine-doc-contracts.py` 的 contract/test 修复后继，因为它们不改变产品 runtime。Ticket 正文、spec、capability、其他 Markdown、产品代码或其他 test/runtime files 的任何变化都必须进入新的 runtime code commit 并重跑真机证据。
+- 机械契约从 runtime code commit 到 `HEAD` 做内容级比较。允许改动的字段集合由 `scripts/check-doc-contracts` 的 `post_runtime_allowed_changes()` 单点定义，权威清单在 `docs/agents/issue-tracker.md`：Ticket 只允许 `Status`、`Evidence`、验收框、`## Answer` 与 `## Comments`；本 runbook 只允许 `## Current HEAD Evidence`。此外只允许不改变产品 runtime 的契约文档与工具后继，即 `POST_RUNTIME_CONTRACT_PATHS` 里列出的 `AGENTS.md`、`docs/agents/` 下的契约文档、守卫与锁脚本、runner 脚本以及它们的契约测试。Ticket 正文其余部分、spec、capability、其他 Markdown、产品代码或任何 runtime 行为的变化都必须进入新的 runtime code commit 并重跑真机证据。
 - `scripts/check-doc-contracts` 只读版本控制里的数据：`## Current HEAD Evidence` 的 runtime commit、三个 run ID、case 与 core duration、窗口 ID，以及 `.scratch/<feature>/evidence.json` 里记录的 run 事实。守卫不读 `.build/real-machine-regression/`，所以一次全新检出与产出它的机器得到同一个结论。每个记录的 run 必须声明 `"dirty": false`；同一 run 出现在多份证据里时字段必须一致；声称当前 runtime commit 的证据还要与本小节的 duration 与窗口 ID 逐项相符。manifest 与 stdout 仍是运行时的原始产物，用于人工复核，但不参与机械判定；不得手工转录历史 run ID 冒充当前证据。
 
 ## Evidence 与报告

@@ -618,14 +618,6 @@ def normalize_evidence_ticket(text: str, allow_missing_answer: bool = False):
     requires_paths = re.findall(r"^Requires:\s*\S.*$", answer, re.MULTILINE)
     if len(requires_paths) > 1:
         return None
-    if requires_paths:
-        answer = re.sub(
-            r"^Requires:\s*\S.*\n?",
-            "",
-            answer,
-            count=1,
-            flags=re.MULTILINE,
-        )
     evidence_paths = re.findall(r"^Evidence:\s*\S+\s*$", answer, re.MULTILINE)
     if len(evidence_paths) > 1:
         return None

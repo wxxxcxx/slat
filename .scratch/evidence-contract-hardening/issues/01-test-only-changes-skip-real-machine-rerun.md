@@ -1,6 +1,6 @@
 # 01: 纯测试改动不再触发真机重跑
 
-Status: claimed
+Status: resolved
 
 Blocked by: none
 
@@ -18,7 +18,7 @@ Evidence: .scratch/evidence-contract-hardening/evidence.json
 - [x] 一个改动生产代码的提交仍被判为 runtime 改动并要求真机证据
 - [x] 判定覆盖"测试模块声明的子模块文件"与"文件内混有生产代码"两种情况
 - [x] 契约测试为上述两种情况各留下一个断言，避免下次静默放宽
-- [ ] 提交工作流文档对该规则的描述与实现一致
+- [x] 提交工作流文档对该规则的描述与实现一致
 
 ## Answer
 
@@ -35,3 +35,5 @@ Evidence: .scratch/evidence-contract-hardening/evidence.json
 
 本票因此在 `claimed`，等那次 runtime commit 落地后勾掉最后一项即可 `resolved`。
 该文档对齐已登记为 `residual-runtime-risks/01` 的验收项，不再靠记忆传递。
+
+**收尾（2026-11-21）**：剩下的一项原先挂在 `residual-runtime-risks/01` 的 runtime commit 上，理由是 `docs/agents/commit-workflow.md` 与 runbook 的权限摘要位于纯证据后继提交的冻结范围之外。当前 runbook 仍是 `PENDING_FINAL_ORCHESTRATION_RUN_ID`，没有任何已记录的 runtime commit，因此冻结尚未生效，这两处文档可以现在改。已落地：`docs/agents/commit-workflow.md` 现在把 runtime commit 定义为“生产代码、`#[cfg(test)]` 之外的测试、脚本、runtime 配置、spec 与 agent workflow”，并写明 `path_change_is_test_only()` 的两个判据（整份 diff 落在 `#[cfg(test)]` 区间内；或文件由 `#[cfg(test)] mod <name>;` 声明），以及“按行判定、绝不按文件名放行”。下一次真机收尾会在包含这段文字的提交上建立基线，因此不再需要为这一句单独缴一次真机税。

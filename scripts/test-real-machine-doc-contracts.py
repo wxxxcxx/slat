@@ -285,6 +285,92 @@ unchanged body
     assert any("allowed: Status, Evidence, acceptance boxes, ## Answer, and ## Comments" in error for error in errors), errors
 
 
+ALLOWED_TICKET_FIELDS = {
+    "Status": "Status",
+    "Evidence": "Evidence",
+    "acceptance boxes": "验收框",
+    "## Answer": "## Answer",
+    "## Comments": "## Comments",
+}
+DOC_FIELD_NAMES = {
+    "验收框": "acceptance boxes",
+    "验收框状态": "acceptance boxes",
+}
+
+
+def doc_field_tokens(cell: str):
+    tokens = set()
+    for raw in re.split(r"[、与]", cell):
+        token = raw.strip().strip("`").strip(":").strip()
+        if token:
+            tokens.add(DOC_FIELD_NAMES.get(token, token))
+    return tokens
+
+
+def test_ticket_permission_lists_come_from_one_fact():
+    contract = evidence_contract()
+    allowed = contract["post_runtime_allowed_changes"](FIXTURE_TICKET)
+    tokens = [
+        token.strip()
+        for token in allowed.replace(" and ", ", ").split(",")
+        if token.strip()
+    ]
+
+    assert set(tokens) == set(ALLOWED_TICKET_FIELDS), tokens
+
+    tracker = (ROOT / "docs/agents/issue-tracker.md").read_text(encoding="utf-8")
+    row = next(
+        line
+        for line in tracker.splitlines()
+        if line.startswith("| `.scratch/<feature>/issues/*.md`")
+    )
+    runbook = (ROOT / "docs/agents/real-machine-regression.md").read_text(encoding="utf-8")
+    permission_line = next(
+        line for line in runbook.splitlines() if "post_runtime_allowed_changes()" in line
+    )
+
+    ticket_clause = permission_line.split("Ticket 只允许", 1)[1].split("；", 1)[0]
+
+    tracker_cell = row.split("|")[2]
+    assert doc_field_tokens(tracker_cell) == set(ALLOWED_TICKET_FIELDS), tracker_cell
+    assert doc_field_tokens(ticket_clause) == set(ALLOWED_TICKET_FIELDS), ticket_clause
+
+    for field, marker in ALLOWED_TICKET_FIELDS.items():
+        assert marker in row, (field, row)
+        assert marker in ticket_clause, (field, ticket_clause)
+
+
+def test_evidence_content_rejects_a_requires_change():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    before = """# 01: Worker
+
+Status: resolved
+
+Requires: none
+
+- [x] first acceptance
+
+## Answer
+
+answer
+
+## Comments
+
+- note
+"""
+    relaxed = before.replace("Requires: none", "Requires: macos-27")
+    dropped = before.replace("Requires: none\n\n", "")
+
+    assert contract["validate_evidence_content"](path, before, before) == []
+    assert contract["validate_evidence_content"](path, before, relaxed), (
+        "adding a profile requirement after the run must force a new runtime commit"
+    )
+    assert contract["validate_evidence_content"](path, before, dropped), (
+        "dropping a profile requirement must not be an evidence-only edit"
+    )
+
+
 def test_evidence_content_allows_ticket_comments_only():
     contract = evidence_contract()
     path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
@@ -1099,6 +1185,8 @@ if __name__ == "__main__":
     test_evidence_content_allows_only_ticket_evidence_fields()
     test_evidence_content_rejects_ticket_body_or_acceptance_text_changes()
     test_evidence_content_allows_adding_final_ticket_answer()
+    test_ticket_permission_lists_come_from_one_fact()
+    test_evidence_content_rejects_a_requires_change()
     test_evidence_content_allows_ticket_comments_only()
     test_evidence_content_allows_only_current_head_evidence_in_runbook()
     test_evidence_content_allows_only_spec_status_closeout()

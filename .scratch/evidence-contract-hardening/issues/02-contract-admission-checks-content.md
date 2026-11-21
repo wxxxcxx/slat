@@ -1,6 +1,6 @@
 # 02: 契约准入按内容判定，与 runbook 描述一致
 
-Status: claimed
+Status: resolved
 
 Blocked by: 01 - 纯测试改动不再触发真机重跑
 
@@ -22,9 +22,9 @@ Evidence: .scratch/evidence-contract-hardening/evidence.json
 - [x] 修改票据正文其他部分被拒，并给出允许范围的说明
 - [x] 修改 runbook 的 `## Current HEAD Evidence` 通过
 - [x] 修改 runbook 的其他小节被拒，并给出允许范围的说明
-- [ ] runbook 的描述与实现判定一致，且契约测试对上述四种情况各有一个断言
+- [x] runbook 的描述与实现判定一致，且契约测试对上述四种情况各有一个断言
 - [x] 运行时代码之后新建的票据与新建的 spec 被允许，且契约测试覆盖"新建文件在 runtime commit 上没有旧副本"这一情形
-- [ ] 实现允许的字段集合（包含 `Evidence:`）与 runbook 措辞逐字一致，二者由同一处事实驱动
+- [x] 实现允许的字段集合（包含 `Evidence:`）与 runbook 措辞逐字一致，二者由同一处事实驱动
 
 ## Answer
 
@@ -38,3 +38,5 @@ Evidence: .scratch/evidence-contract-hardening/evidence.json
 
 顺带记录一个此前判断错误的修正：本票原先的理由写的是"实现只按路径判断、没有内容级检查"，这是错的——`validate_evidence_content()` 一直在做内容比较。真正的问题是新文件没有旧副本、以及文案与允许集合不一致。
 该文档对齐已登记为 `residual-runtime-risks/01` 的验收项，落地后本票的最后两项即可勾掉。
+
+**收尾（2026-11-21）**：剩下的一项原先挂在 `residual-runtime-risks/01` 的 runtime commit 上，理由是 `docs/agents/commit-workflow.md` 与 runbook 的权限摘要位于纯证据后继提交的冻结范围之外。当前 runbook 仍是 `PENDING_FINAL_ORCHESTRATION_RUN_ID`，没有任何已记录的 runtime commit，因此冻结尚未生效，这两处文档可以现在改。已落地：runbook 的权限摘要不再自我介绍一份清单，而是写明字段集合由 `post_runtime_allowed_changes()` 单点定义、权威清单在 `docs/agents/issue-tracker.md`，并列出与实现相同的五个字段：`Status`、`Evidence`、验收框、`## Answer`、`## Comments`。四种准入情形各有断言（票据允许/拒绝、runbook 允许/拒绝），新增 `test_ticket_permission_lists_come_from_one_fact` 把代码常量、`issue-tracker.md` 的表格行与runbook 那一句绑在一起：任一处增删字段而其余不动，测试即失败。
