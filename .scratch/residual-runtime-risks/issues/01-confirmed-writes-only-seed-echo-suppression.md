@@ -21,7 +21,7 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 - [x] 写入被拒绝时，该窗口的下一个真实移动事实仍产生脏标记
 - [x] 写入确认生效时，回声抑制行为与现在一致，既有回声测试全部通过
 - [x] 新增确定性测试覆盖"写入被拒 → 之后一次真实移动 → 出现脏标记"
-- [ ] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-WRITE-001` 与 `RM-RECON-001` 通过
+- [x] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-WRITE-001` 与 `RM-RECON-001` 通过
 - [ ] 证据文件与 runbook 的当前证据小节记录本次运行
 - [x] 在冻结的 runtime commit 或其祖先内对齐契约文档：把 `docs/agents/commit-workflow.md` 里"runtime commit 包含 tests"改为与纯测试豁免一致（`#[cfg(test)]` 代码改动不算 runtime commit），并把 `docs/agents/real-machine-regression.md` 的票据权限摘要改成指向 `docs/agents/issue-tracker.md` 的权威清单
 - [ ] 上述对齐落地后，把 `evidence-contract-hardening` 的 01 与 02 各剩一项勾掉并置 `resolved`
@@ -36,4 +36,4 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 
 确定性测试覆盖：拒绝写入后下一次 `Moved` 产生 `WindowMoved` 脏标记；混合拒绝/成功报告只接受成功窗口；interactive 拒绝不进入 `accepted_windows`；既有成功写入 echo suppression 仍通过。
 
-证据边界：ADR-0008 已取消 readback，所以这里的“成功”只表示写入请求由 `WindowWriting` 返回 `Ok`，不声称已经读回确认最终 frame。真机 core run `20261121T141738-72572` 中 `RM-WRITE-001`（6.552s）与 `RM-RECON-001`（6.505s）PASS；但该 full-core 运行另有 4 个与外部常驻 daemon 冲突相关的 FAIL，因此不能作为完整当前证据，票据继续保持 `claimed`。
+证据边界：ADR-0008 已取消 readback，所以这里的“成功”只表示写入请求由 `WindowWriting` 返回 `Ok`，不声称已经读回确认最终 frame。停止外部 daemon 后，在干净提交 `9ce8533c` 上重跑 core：run `20261121T152332-92508` 为 15 PASS / 3 BLOCKED / 0 FAIL，3 个 BLOCKED 全部是按要求搁置的多显示器 case；其中 `RM-WRITE-001`（6.725s）与 `RM-RECON-001`（6.700s）PASS。另以独立干净运行复验：`RM-WRITE-001` run `20261121T152801-93494` PASS（6.868s），`RM-RECON-001` run `20261121T152814-93566` PASS（6.776s）。结构化证据已写入 `.scratch/residual-runtime-risks/evidence.json`；runbook 的 Current HEAD Evidence 仍只能等完整 core 收尾，因此票据保持 `claimed`。

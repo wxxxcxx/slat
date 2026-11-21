@@ -19,7 +19,7 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 - [x] 抑制窗内只到达一条源窗口移动事实时，行为确定且被测试固定下来
 - [x] 该场景不产生 stuck Drag Gate，松手后闸门与光标状态都已复位
 - [x] 抑制窗之外的正常拖动换位行为不变，既有换位与 Drop Zone 测试全部通过
-- [ ] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-INPUT-001` 通过
+- [x] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-INPUT-001` 通过
 - [ ] 证据文件与 runbook 的当前证据小节记录本次运行
 
 ## Answer
@@ -31,4 +31,6 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 - 等待窗到期或下一次 MouseDown 提前结束时，只有 `Suppressed` 手势会登记一次 `ManualReconcile`；普通内容拖动保持 `Unseen`，不会因超时产生脏标记。
 - mouse-up 会立即打开共享 Drag Gate 并恢复光标；suppressed fallback 只在闸门已经打开后登记对账。
 
-确定性回归覆盖了 suppressed 不 arm、超时 fallback、下一次 MouseDown 提前消费、普通内容拖动不产生脏标记、cursor/gate 复位，以及既有正常换位和 Drop Zone 测试。真机 `RM-INPUT-001` 与结构化证据仍待本次 runtime commit 的干净真机运行后才能勾选。
+确定性回归覆盖了 suppressed 不 arm、超时 fallback、下一次 MouseDown 提前消费、普通内容拖动不产生脏标记、cursor/gate 复位，以及既有正常换位和 Drop Zone 测试。
+
+停止外部 daemon 后，干净 core run `20261121T152332-92508` 中 `RM-INPUT-001` PASS（21.100s）；独立复验 run `20261121T152826-93658` 同样 PASS（21.195s），覆盖真实热键、双向 drag-to-swap、内容拖动、Zone 外 miss、overlay 与 quiescence。结构化证据已写入 `.scratch/residual-runtime-risks/evidence.json`；runbook 的 Current HEAD Evidence 仍须等完整 core 收尾，因此票据保持 `claimed`。

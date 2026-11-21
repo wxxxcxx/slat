@@ -1,16 +1,61 @@
 {
   "schema": "spool-feature-evidence-v1",
   "outcome": "PASS",
-  "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
+  "runtime_commit": "9ce8533c517fb800480b610ec9fc5dc531aae179",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
-    "performance-tools": "PASS"
+    "performance-tools": "PASS",
+    "screen-recording": "PASS",
+    "input-monitoring": "PASS"
   },
   "commands": [
     {
       "command": "./scripts/check",
       "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-system",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-WRITE-001 --json",
+      "status": "PASS",
+      "run_id": "20261121T152801-93494"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-RECON-001 --json",
+      "status": "PASS",
+      "run_id": "20261121T152814-93566"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
+      "status": "PASS",
+      "run_id": "20261121T152826-93658"
     }
   ],
   "runs": [
@@ -34,6 +79,27 @@
       "status": "PASS",
       "dirty": false,
       "manifest": ".build/real-machine-regression/20261120T051551-2705/manifest.json"
+    },
+    {
+      "run_id": "20261121T152801-93494",
+      "case": "RM-WRITE-001",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261121T152801-93494/manifest.json"
+    },
+    {
+      "run_id": "20261121T152814-93566",
+      "case": "RM-RECON-001",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261121T152814-93566/manifest.json"
+    },
+    {
+      "run_id": "20261121T152826-93658",
+      "case": "RM-INPUT-001",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261121T152826-93658/manifest.json"
     }
   ],
   "diagnosis": {
@@ -191,5 +257,24 @@
     "The 1.5s blocking frame is not fixed here: it needs its own optimisation ticket against crates/spool-platform/src/system_window_writer.rs.",
     "A failing real_drag phase prints only the derived Hz, so a failed run cannot be decomposed after the fact; the recorded 29.74Hz failure lost its delta, duration and CPU with its .build directory.",
     "The probe's own sample profile starts at the drag scenario's beginning and lasts 1s, so it never covers the release frame that decides the number."
-  ]
+  ],
+  "latest_core_run": {
+    "run_id": "20261121T152332-92508",
+    "status": "BLOCKED",
+    "passed": 15,
+    "total": 18,
+    "blocked": {
+      "RM-FOCUS-002": "focusDisplay requires a second display",
+      "RM-DISPLAY-001": "multi-display restore requires a second display",
+      "RM-DISPLAY-003": "container display move requires a directionally adjacent second display with a user Space"
+    },
+    "required_cases": {
+      "RM-WRITE-001": "PASS",
+      "RM-RECON-001": "PASS",
+      "RM-INPUT-001": "PASS"
+    },
+    "manifest": ".build/real-machine-regression/20261121T152332-92508/manifest.json"
+  },
+  "runtime_commit_note": "9ce8533c517fb800480b610ec9fc5dc531aae179 includes b08aafc6 (accepted-write echo suppression) and a6de4874 (deterministic suppressed-drag outcome). The clean single-display core run passed every case required by tickets 01/02; only the three second-display cases were BLOCKED and are deferred by user instruction.",
+  "current_scope_note": "Tickets 01 and 02 are proven by standalone PASS runs for RM-WRITE-001, RM-RECON-001, and RM-INPUT-001. The shared full-core run remains BLOCKED only on multi-display cases, so this document does not claim a full-core PASS or close the global orchestration evidence."
 }
