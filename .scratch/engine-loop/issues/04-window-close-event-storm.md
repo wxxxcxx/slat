@@ -1,6 +1,6 @@
 # 04: 关闭带保存面板的窗口会触发多轮对账和几何回声
 
-Status: needs-info
+Status: claimed
 
 Blocked by: none
 
@@ -38,3 +38,14 @@ Type: bug
 ## Comments
 
 - 2026-11-19：首次从 `/tmp/spool-daemon.log` 与统一日志定位；日志重放信号为 7 次 reconcile、Chrome/Orca 两个窗口 write refused。用户要求先记录，不做修改。
+
+### 2026-11-21 新复现
+
+在单屏、4 个既有 managed windows 上创建临时 TextEdit 未命名文档：
+
+- 普通未保存 TextEdit 窗口稳定：2 秒 `completedReconciles +0`、`windowMoved +0`。
+- 打开 Save sheet 时仍稳定：2 秒 `+0/+0`。
+- 在一个旧 TextEdit 实例上取消 sheet 后，主窗口留下 `586x922` proxy/frame、`Min: unknownxunknown`，随后连续约 1 分钟以约 `2/秒` 增长 reconcile；一次 2 秒采样为 `completedReconciles +5`、`windowMoved +5`、`overrunLoops +6`。
+- 清理该 TextEdit 窗口后，2 秒恢复为 `completedReconciles +0`、`windowMoved +0`，managed windows 回到 4。
+
+因此这不是单纯的“打开保存面板”；可重复信号是 TextEdit 关闭/取消 sheet 后残留的 proxy 窗口进入持续 geometry-fact/reconcile 循环。当前仍缺逐次 reconcile reason 的结构化日志，不能把残留 proxy 当作已证明根因。
