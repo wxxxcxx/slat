@@ -374,33 +374,167 @@ def resolved_evidence_ticket_text(
     )
 
 
-def parsed_evidence():
+FIXTURE_TICKET = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+
+
+def recorded_evidence(ticket=FIXTURE_TICKET, root=ROOT):
+    contract = evidence_contract()
+    text = (root / ticket).read_text(encoding="utf-8")
+    path = contract["evidence_reference"](text)
+    if path is None:
+        raise AssertionError(f"{ticket} declares no single Evidence path")
+    try:
+        return contract["load_evidence_document"](path, root)
+    except ValueError as error:
+        raise AssertionError(f"recorded evidence {path} is required: {error}") from error
+
+
+def parsed_evidence(evidence=None):
+    evidence = recorded_evidence() if evidence is None else evidence
+    cases = {}
+    core_cases = {}
+    core_run_id = None
+    for run in evidence.get("runs", []):
+        title = run.get("case")
+        if title == "core":
+            core_run_id = run.get("run_id")
+            for entry in run.get("cases", []):
+                core_cases[entry["case"]] = {
+                    "duration_seconds": entry.get("duration_seconds"),
+                    "windows": [str(value) for value in entry.get("window_ids", [])],
+                }
+            continue
+        cases[title] = {
+            "run_id": run.get("run_id"),
+            "duration_seconds": run.get("duration_seconds"),
+            "windows": [str(value) for value in run.get("window_ids", [])],
+        }
     return {
-        "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
-        "cases": {
-            "RM-SPACE-002": {
-                "run_id": "20261120T051532-2503",
-                "duration_seconds": 11.587,
-                "windows": ["169829", "169830"],
-            },
-            "RM-DISPLAY-003": {
-                "run_id": "20261120T051551-2705",
-                "duration_seconds": 14.826,
-                "windows": ["169851"],
-            },
+        "pending": False,
+        "runtime_commit": evidence.get("runtime_commit"),
+        "cases": cases,
+        "core_run_id": core_run_id,
+        "core_cases": core_cases,
+    }
+
+
+def test_fixture_runbook_is_built_from_the_recorded_evidence():
+    evidence = recorded_evidence()
+    derived = parsed_evidence(evidence)
+
+    for run in evidence["runs"]:
+        if run["case"] == "core":
+            assert derived["core_run_id"] == run["run_id"], derived
+            continue
+        documented = derived["cases"][run["case"]]
+        assert documented["run_id"] == run["run_id"], documented
+        assert documented["duration_seconds"] == run["duration_seconds"], documented
+        assert documented["windows"] == run["window_ids"], documented
+
+    tampered = recorded_evidence()
+    tampered["runs"][0]["duration_seconds"] = 1.5
+    tampered["runtime_commit"] = "d" * 40
+    followed = parsed_evidence(tampered)
+
+    assert followed["runtime_commit"] == "d" * 40, followed
+    assert followed["cases"][tampered["runs"][0]["case"]]["duration_seconds"] == 1.5, followed
+
+
+def test_missing_recorded_evidence_fails_loudly():
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        silent = root / ".scratch/alpha/issues/01-without-evidence.md"
+        absent = root / ".scratch/beta/issues/02-missing-document.md"
+        for path, body in (
+            (silent, "Status: claimed\n\n- [ ] first acceptance\n"),
+            (
+                absent,
+                "Status: claimed\n\nEvidence: .scratch/beta/evidence.json\n\n- [ ] first acceptance\n",
+            ),
+        ):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(body, encoding="utf-8")
+
+        for ticket, expected in (
+            (Path(".scratch/alpha/issues/01-without-evidence.md"), "Evidence"),
+            (Path(".scratch/beta/issues/02-missing-document.md"), ".scratch/beta/evidence.json"),
+        ):
+            try:
+                recorded_evidence(ticket, root)
+            except AssertionError as error:
+                assert expected in str(error), (ticket, error)
+            else:
+                raise AssertionError(f"{ticket} produced a fixture without recorded evidence")
+
+
+def test_evidence_documents_are_discovered_from_the_tickets_that_declare_them():
+    contract = evidence_contract()
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        ticket = root / ".scratch/alpha/issues/01-declares.md"
+        ticket.parent.mkdir(parents=True)
+        ticket.write_text(
+            "Status: claimed\n\nEvidence: .scratch/alpha/runs.json\n\n- [ ] first acceptance\n",
+            encoding="utf-8",
+        )
+        document = root / ".scratch/alpha/runs.json"
+        document.write_text(
+            '{"schema": "spool-feature-evidence-v1", "runtime_commit": "'
+            + "a" * 40
+            + '", "outcome": "PASS"}',
+            encoding="utf-8",
+        )
+
+        documents = contract["recorded_evidence_documents"](root)
+
+        assert list(documents) == [Path(".scratch/alpha/runs.json")], documents
+
+        empty = root / "empty-tracker"
+        (empty / ".scratch").mkdir(parents=True)
+        try:
+            contract["recorded_evidence_documents"](empty)
+        except ValueError as error:
+            assert "declare" in str(error), error
+        else:
+            raise AssertionError("an empty tracker must not pass the agreement check")
+
+
+def test_window_id_json_types_are_not_a_conflict():
+    contract = evidence_contract()
+    documents = {
+        Path(".scratch/alpha/evidence.json"): {
+            "runs": [{"run_id": "20260101T000000-1", "window_ids": [1, 2]}]
         },
-        "core_run_id": "20261120T050959-873",
-        "core_cases": {
-            "RM-SPACE-002": {
-                "duration_seconds": 11.009,
-                "windows": ["169767", "169768"],
-            },
-            "RM-DISPLAY-003": {
-                "duration_seconds": 14.542,
-                "windows": ["169806"],
-            },
+        Path(".scratch/beta/evidence.json"): {
+            "runs": [{"run_id": "20260101T000000-1", "window_ids": ["1", "2"]}]
         },
     }
+
+    assert contract["validate_recorded_evidence_agreement"](documents) == []
+
+
+def test_claimed_run_facts_are_read_against_the_runbook():
+    contract = evidence_contract()
+    ticket = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    profiles = ("macos-27", "accessibility", "active_multi_space", "window_space_write")
+
+    assert contract["validate_structured_evidence"](
+        ticket, recorded_evidence(), profiles, parsed_evidence()
+    ) == []
+
+    tampered = recorded_evidence()
+    tampered["runs"][0]["duration_seconds"] = 99.125
+    duration_errors = contract["validate_structured_evidence"](
+        ticket, tampered, profiles, parsed_evidence()
+    )
+    assert any("duration_seconds" in error for error in duration_errors), duration_errors
+
+    tampered = recorded_evidence()
+    tampered["runs"][1]["window_ids"] = ["1"]
+    window_errors = contract["validate_structured_evidence"](
+        ticket, tampered, profiles, parsed_evidence()
+    )
+    assert any("window_ids" in error for error in window_errors), window_errors
 
 
 def test_ticket_quoting_the_answer_heading_in_prose_still_closes():
@@ -590,6 +724,34 @@ def test_evidence_commit_must_not_be_newer_than_the_recorded_runtime():
 
 
 
+def test_tampered_shared_run_facts_are_rejected():
+    contract = evidence_contract()
+    documents = contract["recorded_evidence_documents"]()
+
+    assert contract["validate_recorded_evidence_agreement"](documents) == [], (
+        "documents that recorded the same run must already agree"
+    )
+
+    documents[Path(".scratch/container-commands/evidence.json")]["runs"][0]["duration_seconds"] = 99.125
+    duration_errors = contract["validate_recorded_evidence_agreement"](documents)
+    assert any("duration_seconds" in error for error in duration_errors), duration_errors
+
+    documents = contract["recorded_evidence_documents"]()
+    documents[Path(".scratch/container-commands/evidence.json")]["runs"][1]["window_ids"] = ["1"]
+    window_errors = contract["validate_recorded_evidence_agreement"](documents)
+    assert any("window_ids" in error for error in window_errors), window_errors
+
+    nested = contract["recorded_evidence_documents"]()
+    core = next(
+        run
+        for run in nested[Path(".scratch/container-commands-hardening/evidence.json")]["runs"]
+        if run["case"] == "core"
+    )
+    core["cases"][0]["duration_seconds"] = 42.0
+    nested_errors = contract["validate_recorded_evidence_agreement"](nested)
+    assert any("duration_seconds" in error for error in nested_errors), nested_errors
+
+
 def test_triage_label_document_lists_the_status_strings_the_guard_accepts():
     contract = evidence_contract()
     document = (ROOT / "docs/agents/triage-labels.md").read_text(encoding="utf-8")
@@ -604,10 +766,7 @@ def test_triage_label_document_lists_the_status_strings_the_guard_accepts():
 
 
 def valid_structured_evidence():
-    contract = evidence_contract()
-    return contract["load_structured_evidence"](
-        Path(".scratch/container-commands-hardening/evidence.json")
-    )
+    return recorded_evidence()
 
 
 def validate_structured(evidence, profiles=("macos-27", "accessibility", "active_multi_space", "window_space_write")):
@@ -861,14 +1020,20 @@ if __name__ == "__main__":
     test_evidence_content_allows_only_spec_status_closeout()
     test_ticket_quoting_the_answer_heading_in_prose_still_closes()
     test_evidence_contract_tickets_are_discovered_from_the_tracker_layout()
+    test_evidence_documents_are_discovered_from_the_tickets_that_declare_them()
     test_resolved_ticket_that_needs_a_profile_must_record_evidence()
     test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence()
     test_evidence_ticket_may_carry_any_triage_label_claimed_or_resolved()
     test_evidence_must_live_in_the_ticket_feature_directory()
     test_evidence_ticket_must_declare_exactly_one_evidence_path()
     test_open_evidence_ticket_needs_no_answer_section()
+    test_fixture_runbook_is_built_from_the_recorded_evidence()
+    test_missing_recorded_evidence_fails_loudly()
     test_historical_evidence_is_valid_without_matching_the_current_run()
     test_evidence_commit_must_not_be_newer_than_the_recorded_runtime()
+    test_tampered_shared_run_facts_are_rejected()
+    test_window_id_json_types_are_not_a_conflict()
+    test_claimed_run_facts_are_read_against_the_runbook()
     test_triage_label_document_lists_the_status_strings_the_guard_accepts()
     test_resolved_ticket_without_command_or_outcome_is_rejected()
     test_resolved_ticket_with_missing_required_profile_is_rejected()

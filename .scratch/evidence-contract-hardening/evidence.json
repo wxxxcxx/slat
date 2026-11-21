@@ -34,7 +34,7 @@
   ],
   "scope_note": "This feature changes the evidence contract itself, not product runtime behaviour, so it produces no new real-machine run. The three runs listed are the repository's current evidence baseline recorded in Current HEAD Evidence; they are reused rather than re-run because no runtime path changed. Deterministic verification is ./scripts/check, which includes the real-machine document-contract tests plus the workspace, ledger and desktop-lock guards.",
   "remaining_boundaries": [
-    "Tickets 03-05 are not implemented here: per-feature evidence, contract fixtures read from recorded evidence, and evidence verifiable in a fresh checkout are still open.",
+    "Ticket 03 is implemented but stays claimed: its fourth acceptance item needs a real per-feature closeout, which is blocked while the runbook carries PENDING_FINAL_ORCHESTRATION_RUN_ID. Ticket 04 is implemented and stays claimed for its third acceptance item: tampering a duration or window ID is caught for runs that a second reader also records (another evidence document, or the runbook at the claimed runtime commit), but a historical run recorded by one document only has no second reader until manifests are verifiable in a fresh checkout. Ticket 05 is open.",
     "Ticket 02 is partly landed: the missing-runtime-copy rule for newly created tickets and the centralised allowed-change statement are in place, but the runbook sentence that summarises the ticket permission set cannot be edited in an evidence-only descendant, so the authoritative list lives in docs/agents/issue-tracker.md and the runbook still carries its abbreviated summary."
   ]
 }

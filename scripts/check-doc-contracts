@@ -364,6 +364,178 @@ def evidence_contract_tickets(root: Path = ROOT):
     return tickets
 
 
+RUN_FACT_KEYS = ("case", "duration_seconds", "window_ids")
+CORE_CASE_FACT_KEYS = ("duration_seconds", "window_ids")
+
+
+def load_evidence_document(relative: Path, root: Path = ROOT):
+    """Read one recorded evidence document, naming it when it cannot be read."""
+
+    try:
+        return parse_structured_evidence((root / relative).read_text(encoding="utf-8"))
+    except (OSError, ValueError, json.JSONDecodeError) as error:
+        raise ValueError(f"{relative}: {error}") from error
+
+
+def recorded_evidence_documents(root: Path = ROOT):
+    """Every evidence document a ticket declares, keyed by its tracker path.
+
+    The `Evidence:` field is the declaration, so a document cannot escape the
+    check by being named something other than `evidence.json`, and an empty
+    tracker fails instead of reporting agreement among nothing.
+    """
+
+    documents = {}
+    for ticket in evidence_contract_tickets(root):
+        reference = evidence_reference((root / ticket).read_text(encoding="utf-8"))
+        if reference is None or reference in documents or not (root / reference).is_file():
+            continue
+        documents[reference] = load_evidence_document(reference, root)
+    if not documents:
+        raise ValueError("no ticket declares a recorded evidence document")
+    return documents
+
+
+def run_fact_values(record, keys):
+    """The recorded values of `keys`, with window IDs compared as strings."""
+
+    values = {}
+    for key in keys:
+        if key not in record:
+            continue
+        value = record[key]
+        values[key] = [str(item) for item in value] if key == "window_ids" else value
+    return values
+
+
+def run_facts(run):
+    """The facts a run record states, including the cases inside a core run."""
+
+    facts = []
+    if not isinstance(run, dict):
+        return facts
+    run_id = run.get("run_id")
+    if not isinstance(run_id, str):
+        return facts
+    facts.append((run_id, run_fact_values(run, RUN_FACT_KEYS)))
+    entries = run.get("cases")
+    if isinstance(entries, list):
+        for entry in entries:
+            if isinstance(entry, dict) and isinstance(entry.get("case"), str):
+                facts.append(
+                    (
+                        f"{run_id}:{entry['case']}",
+                        run_fact_values(entry, CORE_CASE_FACT_KEYS),
+                    )
+                )
+    return facts
+
+
+def validate_recorded_evidence_agreement(documents):
+    """Two documents that recorded the same run must agree on that run's facts.
+
+    A closeout edits the evidence data instead of the contract tests, so the
+    data itself needs a second reader: when two features share a recorded run,
+    a duration or window ID that only one of them says is a transcription error
+    or a tampered file, and neither can be trusted.
+    """
+
+    errors = []
+    recorded = {}
+    for relative, evidence in documents.items():
+        runs = evidence.get("runs")
+        if not isinstance(runs, list):
+            continue
+        for run in runs:
+            for key, observed in run_facts(run):
+                origin, known = recorded.get(key, (None, {}))
+                for field, value in observed.items():
+                    if field in known and known[field] != value:
+                        errors.append(
+                            f"{relative} and {origin} disagree about run {key} {field}: "
+                            f"{value!r} != {known[field]!r}"
+                        )
+                recorded.setdefault(key, (relative, {}))[1].update(observed)
+    return errors
+
+
+RUNBOOK_FACT_FIELDS = (("duration_seconds", "duration_seconds"), ("window_ids", "windows"))
+
+
+def compare_run_facts(relative: Path, label: str, observed: dict, recorded):
+    """Compare the facts that both the document and Current HEAD Evidence state."""
+
+    if not isinstance(recorded, dict):
+        return []
+    errors = []
+    for field, recorded_field in RUNBOOK_FACT_FIELDS:
+        if field not in observed or recorded_field not in recorded:
+            continue
+        value = observed[field]
+        wanted = recorded[recorded_field]
+        if field == "window_ids":
+            wanted = [str(item) for item in wanted]
+        if value != wanted:
+            errors.append(
+                f"{relative} {label} {field} {value!r} does not match "
+                f"Current HEAD Evidence {wanted!r}"
+            )
+    return errors
+
+
+def validate_claimed_run_facts(relative: Path, evidence: dict, parsed):
+    """A document claiming the recorded runtime is read against that record.
+
+    Feature evidence is otherwise only compared with other feature evidence, so
+    a single-document run would have no second reader at all.
+    """
+
+    errors = []
+    runs = evidence.get("runs")
+    if not isinstance(runs, list):
+        return errors
+    for run in runs:
+        if not isinstance(run, dict):
+            continue
+        case = run.get("case")
+        if case == "core":
+            entries = run.get("cases")
+            if not isinstance(entries, list):
+                continue
+            for entry in entries:
+                if not isinstance(entry, dict) or not isinstance(entry.get("case"), str):
+                    continue
+                errors.extend(
+                    compare_run_facts(
+                        relative,
+                        f"core {entry['case']} in run {run.get('run_id')}",
+                        run_fact_values(entry, CORE_CASE_FACT_KEYS),
+                        parsed.get("core_cases", {}).get(entry["case"]),
+                    )
+                )
+            continue
+        if isinstance(case, str):
+            errors.extend(
+                compare_run_facts(
+                    relative,
+                    f"{case} in run {run.get('run_id')}",
+                    run_fact_values(run, RUN_FACT_KEYS),
+                    parsed.get("cases", {}).get(case),
+                )
+            )
+    return errors
+
+
+def check_recorded_evidence_agreement() -> None:
+    try:
+        documents = recorded_evidence_documents()
+    except ValueError as error:
+        fail(f"cannot read recorded evidence: {error}")
+    errors = validate_recorded_evidence_agreement(documents)
+    if errors:
+        fail("\n".join(errors))
+
+
 def is_evidence_json_path(path: Path) -> bool:
     return (
         len(path.parts) >= 3
@@ -1053,6 +1225,7 @@ def validate_structured_evidence(
         allowed_runs = {
             item["run_id"] for item in parsed["cases"].values()
         } | {parsed["core_run_id"]}
+        errors.extend(validate_claimed_run_facts(relative, evidence, parsed))
     runs = evidence.get("runs")
     manual_observations = evidence.get("manual_observations", [])
     if not isinstance(manual_observations, list):
@@ -1357,6 +1530,7 @@ def main() -> int:
     check_real_machine_core_contract()
     check_real_machine_execution_classes()
     check_real_machine_evidence_contract()
+    check_recorded_evidence_agreement()
     check_changed_tickets()
     print("document contracts passed")
     return 0
