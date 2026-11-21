@@ -32,38 +32,62 @@ _避免_：灰度双实现、永久 backend selector（两者都保留两套生�
 
 ### 布局（Layout）
 
+**Window Chain（窗口链）**：
+一个 Known Space 中按槽位顺序排列的平铺窗口列表，是平铺布局的唯一顺序真值；列表项预留未来 container 扩展点。
+_避免_：窗口栈、MRU 列表、布局树（它们把显示顺序、历史与几何结构混在一起）
+
+**Slot（槽位）**：
+Window Chain 中的位置索引。比例、插入位置和恢复位置都按槽位表达，不绑定窗口身份。
+_避免_：层级、容器位置（容易与已删除的可编辑树结构混淆）
+
+**Slot Profile（槽位比例表）**：
+每个 Slot 的主轴空间比例；默认 `1/φ`，第 k 项只决定该层分割，新增槽位缺省补 `1/φ`。它跨重启保存，但不保存窗口或链顺序。
+_避免_：窗口比例、容器 ratio、布局持久化（都没有说明比例属于槽位）
+
+**Spine Tree（脊柱树）**：
+由 Window Chain 与 Slot Profile 在每个布局趟次临时重建的二叉 Split 结构；只用于计算几何，不是可编辑或持久化状态。
+_避免_：Container Tree 状态、布局真值（前者容易被误认为仍可手工编辑）
+
+**First Seen Sequence（首次发现序号）**：
+daemon 在一次会话中首次观察到某窗口时分配的单调整数；同一轮多个新窗口按它排序，序号相同时保留桌面快照顺序。
+_避免_：窗口 ID、MRU 排名（两者不能表达发现顺序）
+
 **Container Tree（容器树）**：
-n 叉树，节点要么装一个窗口，要么按权重比例装若干子节点。屏幕几何完全由树的形状与比例算出。
+由 Window Chain 与 Slot Profile 临时构建的几何计算结构。它可以保留节点和比例字段供布局使用，但不是用户可编辑状态，也不跨布局趟次作为真相。
 _避免_：布局树、窗口树、layout tree
 
 **Container（容器）**：
-Spool 管理窗口时的有身份操作单元，只有两种：属于 Container Tree 的 Tiling Container，以及属于 Floating Layer 的 Floating Container。容器级移动以整个容器为单位；Tiling Container 交换时连同其整棵子树一起移动。
-_避免_：窗口（当实际操作对象可能是 split 子树时）
+Spool 管理窗口时的有身份操作单元。首期只有 Floating Container 使用稳定 Container 身份；平铺窗口以 Window Chain 的 Slot 为操作位置，临时 Spine Tree 节点不是容器身份。
+_避免_：窗口槽位、Spine 节点（两者只是布局位置或派生结构）
 
 **ContainerID（容器标识）**：
-容器在一次 daemon 会话中的稳定标识，跨所有 Space 的 Tiling Container 与 Floating Container 唯一。容器被销毁或 daemon 重启后失效。只有 Tiling Container 可以参与 swap。方向动作区分两级语义：`swap` 交换 focused Tiling Container 的整棵子树；`swapWindow` 先下沉到窗口 leaf，只交换两个窗口槽位。
-_避免_：WindowID（窗口存在不代表容器级操作身份不变）
+Floating Container 在一次 daemon 会话中的稳定标识。平铺 Spine Tree 的 NodeID 是每趟布局临时生成的几何节点，不能作为跨趟次操作身份；未来若引入链项 container 扩展，再定义其稳定身份。
+_避免_：WindowID、Spine NodeID（前者标识系统窗口，后者随重建失效）
 
 **Tiling Container（平铺容器）**：
-Container Tree 的节点，可以是直接装一个窗口的 Leaf Container，也可以是持有子容器与比例的 Split Container。
-_避免_：窗口容器（没有说明它位于平铺树）
+为未来 container 扩展预留的概念；首期平铺操作对象是 Window Chain 的 Slot，而不是可编辑的容器树节点。
+_避免_：Tiling window（窗口不是 container 扩展点）
 
 **Floating Container（浮动容器）**：
 恰好包含一个窗口的容器，没有子容器、ratio 或树内 parent，属于 Floating Layer；它不是 Container Tree 节点，也不是第二个 AppKit 窗口。它有独立的 ContainerID，可以聚焦并迁移到其他 Space 或显示器。
 _避免_：浮动窗口（当强调可操作容器身份时）
 
 **Focused Container（聚焦容器）**：
-当前焦点命令所指向的容器，可以是任意 Tiling Container 或 Floating Container。移动或迁移 Focused Container 时，它作为完整单位移动；Tiling split 的整棵子树随行。
-_避免_：焦点窗口（当焦点可能位于 split 容器时）
+历史术语，不应在新布局路径中使用。当前焦点目标由 **Focus Owner** 表达：平铺 WindowID 或浮动 WindowID。
+_避免_：焦点窗口、焦点节点（都没有区分平铺域与浮动域）
+
+**Focus Owner（焦点所有者）**：
+当前 Known Space 中唯一合法的焦点目标，指向一个平铺 WindowID、一个浮动 WindowID 或 `None`；`None` 时按已知规则回退。
+_避免_：Focused Container、ContainerID（平铺链不依赖跨趟次稳定容器身份）
 
 **Leaf Container（叶容器）**：
-容器树中直接持有一个窗口的节点，没有子节点。
+Spine Tree 中直接持有一个窗口的临时叶节点；它不拥有窗口身份或跨趟次布局真值。
 
 **Split Container（分割容器）**：
-持有一组子容器及其比例的节点，按 orientation 横向或纵向排列。可以嵌任意层。
+Spine Tree 中由 Window Chain 与 Slot Profile 临时生成的二叉节点，按深度交替横向或纵向排列。
 
 **Ratio（比例权重）**：
-split 容器中每个子容器分到的可用空间份额，归一化后总和为 1。比例绑在**槽位**上，不绑窗口；交换两个窗口后比例留在原地。
+Spine Tree 内部使用的派生比例权重。用户可编辑的源事实是 **Slot Profile**；Spine Tree 的 ratio 由 `profile[k] / (1 - profile[k])` 计算，不独立保存。
 
 **Gap（间隙）**：
 相邻容器之间的布局间距，同时是聚焦气泡底板外扩量的来源。Gap 可以是 0；它不定义分割把手的尺寸或命中区域。
@@ -72,11 +96,11 @@ split 容器中每个子容器分到的可用空间份额，归一化后总和�
 屏幕可用区（`visibleFrame`，已排除菜单栏与 Dock）向内再收缩的距离。
 
 **Retile（重排 / 重新平铺）**：
-按当前窗口栈的活跃顺序重建整棵容器树的动作。它会破坏已有布局；用户手动刷新走 **Manual Reconcile**，不是 Retile。
-_避免_：refresh、reconcile（两者可能保留现有 Container Tree）
+按当前桌面快照重建 Window Chain 的动作。它会破坏已有链顺序；用户手动刷新走 **Manual Reconcile**，不是 Retile。
+_避免_：refresh、reconcile（两者可能保留现有 Window Chain）
 
-**Active Z-Order Dwindle（活跃顺序螺旋二分）**：
-建树规则：按窗口栈从前到后（最活跃在最前）依次插入，每次沿目标区域的长边 50/50 二分，因此越活跃的窗口面积越大。
+**Chain Initialization（链初始化）**：
+没有既有 Window Chain 时，按桌面快照顺序建立初始链；窗口首次发现序号只在 daemon 会话中用于稳定同一轮插入顺序。
 
 ### 布局过程（Layout Pass）
 
