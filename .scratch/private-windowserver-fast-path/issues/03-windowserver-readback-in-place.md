@@ -1,10 +1,11 @@
 # 03: 用 WindowServer frame 验证 place 写入
 
+Status: resolved
+
 **需要构建：** 当 Spool 把窗口摆到目标 frame 后，写入协议可以先用 WindowServer 事实确认是否收敛；私有快路径不可用、数据非法或窗口未变化时，退回现有 AX readback 和慢路径，用户不再因为目标应用响应慢而等待额外 AX 往返。
 
 **阻塞于：** 01 - 建立 WindowServerAccess 并打通单窗口 frame 私有读取
 
-**状态：** resolved
 
 - [x] `place` 的外部语义仍是一次立即摆放，不引入动画、隐式延迟或新的公共私有开关。
 - [x] 私有 WindowServer readback 成功且 frame 落在现有 origin/size 容差内时，跳过同一阶段的 AX frame readback。
@@ -26,3 +27,7 @@
 - `swift test --package-path .`：263 tests / 46 suites，全绿。
 
 未覆盖：本轮没有通过第三方窗口做自动化真实写入；写协议仍由既有 AX 路径执行，WindowServer 只参与 readback。
+
+## Comments
+
+- 分诊（2026-11-21）：本票描述的 place 写入 readback 已被 `68312ab3`（`write-protocol-without-readback` 01 号票）删除：`SystemWindowWriter::place` 现在只发一次请求、不等 readback，`wait_for_readback` 与 `readback_agrees` 已不存在。

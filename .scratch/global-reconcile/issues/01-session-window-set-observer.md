@@ -1,10 +1,11 @@
 # 01: Session 窗口集合观察与 1 秒轮询
 
+Status: resolved
+
 **需要构建：** Spool 能通过一个系统能力 port 持续观察整个用户会话的窗口存在性与 on-screen 状态；1 秒内发生窗口出现、消失或可见性变化时，只向 Layout Scheduler 产生一个幂等 Dirty Mark，普通无变化轮询不触发对账。
 
 **阻塞于：** 无（可立即开始）
 
-**状态：** resolved
 
 - [x] `SpoolOS` 提供一个小接口的 Session Window Set 观察 port，报告出现、消失和 on-screen 状态变化；调用方不需要知道 `CGWindowList` 或 Timer。
 - [x] 生产 adapter 使用整个 session 的窗口元数据而不是只查屏上窗口；轮询间隔固定为 1 秒，并排除 Spool 自身进程、桌面元素和低于现有最小尺寸阈值的辅助窗口。

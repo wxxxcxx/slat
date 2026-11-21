@@ -1,10 +1,11 @@
 # 06: 全局对账的真机与性能验收
 
+Status: ready-for-human
+
 **需要构建：** 在真实桌面中证明 1 秒轮询与分层对账能修复事件漏报、关闭到后台、隐藏/最小化、多 Space 和多显示器问题，同时保持空闲 CPU/能耗和窗口行为可接受。
 
 **阻塞于：** 05 — Manual Reconcile 与暂停生命周期采用全局语义
 
-**状态：** resolved
 
 - [x] 真机验证微信或同类应用点击红色关闭按钮后，1 秒内自动释放可见 Space 和所有 Known Space 中的对应槽位，无需 Manual Reconcile。
 - [ ] 真机验证窗口隐藏、最小化、关闭到后台和完全关闭分别得到正确的槽位释放行为，不误删仍正常处于不可见 Space 的窗口。
@@ -39,3 +40,7 @@
 ### 评审修复
 
 双轴评审后由一个全新实现窗口一次性修复：同一 tick 只解析一次 Visible Space topology；首次可见测试改走真实 Space-change 事件入口；已管理窗口不再因可管理过滤器或临时缺失 bounds 被误删；不可见浮窗保留并在真实消失时清理；空 Visible 集合零写入；同时更新 floating 与每屏 layout ownership 契约及 ADR。
+
+## Comments
+
+- 分诊（2026-11-21）：自动化部分与已记录的人工验收见 Answer。剩余 5 个验收框要求双屏、跨 Space 的窗口关闭/迁移组合、SoC 能耗采样与运行时故障注入；本机只有一块显示器，`powermetrics` 需要 root。因此本票保持 `ready-for-human`，不把暂缓项写成已验证。

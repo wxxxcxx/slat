@@ -597,6 +597,10 @@ def normalize_evidence_ticket(text: str, allow_missing_answer: bool = False):
         if not allow_missing_answer:
             return None
         answer = text.rstrip() + "\n\n## Answer\n<ANSWER>\n"
+    comments = replace_markdown_section(answer, "## Comments", "<COMMENTS>")
+    if comments is None:
+        comments = answer.rstrip() + "\n\n## Comments\n<COMMENTS>\n"
+    answer = comments
     statuses = re.findall(
         r"^(?:Status:\s*\S+|\*\*状态：\*\*\s*\S+)\s*$",
         answer,
@@ -669,7 +673,7 @@ def normalize_spec_status(text: str):
 
 
 POST_RUNTIME_ALLOWED_CHANGES = {
-    "ticket": "Status, Evidence, acceptance boxes, and ## Answer",
+    "ticket": "Status, Evidence, acceptance boxes, ## Answer, and ## Comments",
     "runbook": "## Current HEAD Evidence",
     "spec": "Status",
     "evidence": "a schema-valid evidence document",

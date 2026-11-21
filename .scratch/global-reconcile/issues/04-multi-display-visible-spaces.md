@@ -1,10 +1,11 @@
 # 04: 多显示器 Visible Space 布局
 
+Status: ready-for-human
+
 **需要构建：** 每块活动显示器当前显示的 Space 都进入 Visible Space 集合，并分别按所属显示器的可用区域完成布局；双屏不会只修好活动显示器，也不会因为全局焦点复查而抢走键盘焦点。
 
 **阻塞于：** 03 — Visible Space 的完整对账与首次可见同步
 
-**状态：** resolved
 
 - [x] Visible Space 集合由每块活动显示器的当前 Space 组成；Space 到显示器的映射只来自 Desktop Reading。
 - [x] 每个 Visible Space 使用其所属显示器的 `visibleFrame` 计算布局和写入窗口几何，而不是复用单一活动显示器的屏幕边界。
@@ -13,7 +14,7 @@
 - [x] 不可见 Space 仍然不产生真实窗口写入。
 - [x] 显示器拔插、当前 Space 变化或可见 Space 集合变化都能触发对应 Visible Space 的完整对账。
 - [x] 测试覆盖两块显示器显示不同 Space 时两边都得到正确几何；非活动显示器不会抢系统焦点；同一 Space 重复出现时只选择确定的一块显示器。
-- [x] 真机验证双显示器分别显示不同 Space 时，关闭窗口、切换 Space 和 Manual Reconcile 都不产生空槽或错屏布局；无法自动化部分要记录证据边界。
+- [ ] 真机验证双显示器分别显示不同 Space 时，关闭窗口、切换 Space 和 Manual Reconcile 都不产生空槽或错屏布局；无法自动化部分要记录证据边界。
 - [x] 开工前与提交前各运行一次 `swift test`，测试声明数不得下降，且不使用 `--no-verify`。
 
 ## Answer
@@ -27,3 +28,7 @@
 - 验证：`swift test` → 479 tests / 52 suites / 0 failures；测试声明数 593 → 600。
 
 真机证据边界：本机 `NSScreen.screens.count = 1`，`system_profiler` 也只报告一块内置 Retina 显示器，因此真实双屏拔插、跨屏 Space 切换与双屏 Manual Reconcile 未验证；这些行为仅有注入端口自动化证据，未冒充真机结论。
+
+## Comments
+
+- 分诊（2026-11-21）："真机验证双显示器分别显示不同 Space 时…"这一条验收框原先被勾选，但 Answer 明确写着本机 `NSScreen.screens.count = 1`、真实双屏拔插与跨屏 Manual Reconcile 未验证。因此取消该勾选并把本票降回 `ready-for-human`，与同一 feature 的 06 号票保持一致；自动化与注入端口证据保留在 Answer 里。

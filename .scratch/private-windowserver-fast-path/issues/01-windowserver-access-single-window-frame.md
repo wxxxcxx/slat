@@ -1,10 +1,11 @@
 # 01: 建立 WindowServerAccess 并打通单窗口 frame 私有读取
 
+Status: resolved
+
 **需要构建：** 当 Spool 需要读取一个窗口的实时 frame 时，系统能力层内部可以通过统一的 WindowServer 能力入口优先读取 WindowServer 事实；私有符号缺失、数据非法或读取失败时自动回退现有 AX/CG 路径，引擎行为保持不变。
 
 **阻塞于：** 无（可立即开始）
 
-**状态：** resolved
 
 - [x] 私有符号探测、能力缓存和所有原始 C/CF 类型只存在于系统能力层内部。
 - [x] 至少一条真实窗口读取路径使用 WindowServer frame，失败时回退 AX/CG。
@@ -27,3 +28,7 @@
 - `swift test --package-path .`：257 tests / 45 suites，全绿。
 
 未覆盖：没有自动化调用真实 WindowServer；生产 adapter 由上述只读 smoke 验证，模拟异常由注入 backend 测试覆盖。
+
+## Comments
+
+- 分诊（2026-11-21）：本票的 Swift 实现随 Rust core rewrite 移除。`crates/spool-platform/src/skylight.rs` 现在只加载 `SLSWindowQueryWindows` 等入口，没有 `SLSGetWindowBounds`；单窗口 frame 读取由 `system_desktop` 的 CG + AX 路径承担。

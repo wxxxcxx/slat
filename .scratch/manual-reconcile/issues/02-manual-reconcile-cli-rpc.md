@@ -1,10 +1,11 @@
 # 02: 打通 Manual Reconcile 的 CLI/RPC 闭环
 
+Status: resolved
+
 **需要构建：** 用户可以执行 `spool reconcile`，通过 RPC 请求一趟完整的 `Reconcile / Sync Tick`，并得到 `ran`、`queued` 或 `disabled`。请求遵守 `Gate` 与暂停状态，保留现有 `Container Tree`、槽位和比例；暂时保留既有 `retile` 入口，供后续迁移与收缩。
 
 **阻塞于：** 无（可立即开始）
 
-**状态：** resolved
 
 - [x] `TilingCoordinator` 提供同步的 Manual Reconcile 请求面，返回 `ran`、`queued` 或 `disabled`；闸门判断只由 `Layout Scheduler` 决定。
 - [x] `ran` 表示两扇 `Gate` 全开，并且在返回前已执行一趟与定时对账相同的完整 `Reconcile / Sync Tick`；即使当前没有 `Dirty Mark` 也必须执行一次。

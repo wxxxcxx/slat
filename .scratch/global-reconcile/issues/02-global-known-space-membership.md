@@ -1,10 +1,11 @@
 # 02: 所有 Known Space 的全局成员对账
 
+Status: resolved
+
 **需要构建：** 所有已经初始化、Spool 已知的 Space 都能根据 session-wide 窗口事实同步成员；关闭或离开某 Space 的窗口会从其树中移除，明确迁移到另一已知 Space 的窗口会同步两边树，不可见 Space 只做内存整理且不写真实窗口。
 
 **阻塞于：** 01 — Session 窗口集合观察与 1 秒轮询
 
-**状态：** resolved
 
 - [x] 对账读取一次 session-wide 窗口存在性与 Space 归属，并对所有 Known Space 的统一成员快照执行对账，而不是只处理当前 Space。
 - [x] 完全关闭的窗口从所有 Known Space 树中移除；不再属于某 Space 的窗口从该树移除；明确迁入另一 Known Space 的窗口更新两边树。

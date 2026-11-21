@@ -1,10 +1,11 @@
 # 05: 统一 Space/display 私有读取并固定点命中语义
 
+Status: resolved
+
 **需要构建：** 当布局需要窗口的 Space、显示器或指针下窗口事实时，系统能力层统一通过能力入口读取并校验；私有能力缺失时回退公开路径，点命中优化只有在保持完整层序契约时才启用。
 
 **阻塞于：** 01 - 建立 WindowServerAccess 并打通单窗口 frame 私有读取；02 - 增加批量 live-window 读取并迁移布局热路径
 
-**状态：** resolved
 
 - [x] 窗口 Space membership 与 display 归属可由批量快照提供，减少同一趟布局的分散查询。
 - [x] 私有 Space/display 读取失败时回退现有公开读取，缺失与“无成员”保持可区分。

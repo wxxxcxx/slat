@@ -1,6 +1,6 @@
 # 01: 真实窗口普通拖动在固定 Drop Zone 内换位
 
-Status: claimed
+Status: resolved
 
 **需要构建：** 用户无需修饰键即可拖动真实标题栏；只有同一受管源窗口已经产生窗口移动事实且指针位移超过 `8pt` 时，Spool 才把它视为 armed Swap Candidate。指针进入另一个 leaf 的 Window Interaction Rect 后，用户看到完整目标外框和中央 Swap Drop Zone；只有在该区域内松手才交换两个 leaf window 的槽位。`Option` 不再参与换位，Spool 也不通过 application unhide 或 `AXHidden` 写入补偿系统行为。
 

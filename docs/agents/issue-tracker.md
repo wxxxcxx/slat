@@ -44,7 +44,7 @@
 
 | 路径 | 允许改动 |
 | --- | --- |
-| `.scratch/<feature>/issues/*.md` | `Status:`、`Evidence:`、验收框状态、`## Answer` |
+| `.scratch/<feature>/issues/*.md` | `Status:`、`Evidence:`、验收框状态、`## Answer`、`## Comments` |
 | `docs/agents/real-machine-regression.md` | 只允许 `## Current HEAD Evidence` 小节 |
 | `.scratch/<feature>/spec.md`（closeout 名单内） | 只允许 `Status:` |
 | `.scratch/<feature>/evidence.json` | 只需保持 schema 合法 |

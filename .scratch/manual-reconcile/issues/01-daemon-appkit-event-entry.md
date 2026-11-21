@@ -1,10 +1,11 @@
 # 01: 锁定 daemon 的 AppKit 事件入口先决条件
 
+Status: resolved
+
 **需要构建：** daemon 以 `.accessory` 的 AppKit 应用运行，使全局与本地鼠标按下、松开监视器都能实际投递手势事件，从而为真实窗口拖动提供可靠的开始与结束信号，同时不在 Dock 或 Cmd+Tab 中出现。
 
 **阻塞于：** 无（可立即开始）
 
-**状态：** resolved
 
 - [x] daemon 使用 `NSApplication.shared.run()` 运行 AppKit 事件循环，并采用 `.accessory` 激活策略；不再以只运行主 `RunLoop` 的方式等待。
 - [x] 来自其他应用的全局鼠标按下、松开事件，以及来自 Spool 自身窗口的本地鼠标按下、松开事件，都能到达同一套手势入口。

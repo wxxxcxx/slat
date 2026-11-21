@@ -1,10 +1,11 @@
 # 06: 建立私有写能力卡和可逆真机探针
 
+Status: resolved
+
 **需要构建：** 当维护者考虑用一个 SIP-on 私有写 API 加速窗口操作时，可以运行统一的能力卡测试：保存原状态、执行写入、读取真实状态、恢复并再次验证；只有实际改变、稳定、可恢复、可重复的能力才会被标记为 eligible。
 
 **阻塞于：** 01 - 建立 WindowServerAccess 并打通单窗口 frame 私有读取
 
-**状态：** resolved
 
 - [x] 能力卡独立覆盖 frame、alpha、sub-level、tags、transform、order、brightness 和 Space 写入候选。
 - [x] 每个候选在调用前后读取真实状态，并在 `defer` 等退出路径恢复原状态。
@@ -30,3 +31,7 @@
 - `swift test --package-path .`：279 tests / 48 suites，全绿。
 
 未覆盖：brightness 的像素证据 adapter 仍不存在，因此它保持 `unverified`；实际执行能力卡必须由维护者显式指定目标窗口。
+
+## Comments
+
+- 分诊（2026-11-21）：本票的 Swift 实现随 Rust core rewrite 移除，`CapabilityCardRunner` 在 `crates/` 中已不存在。结论保留为历史记录；当前的写入协议与可逆性判据由 ADR-0013 与 `write-protocol-without-readback` 承载。

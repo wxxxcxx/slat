@@ -1,10 +1,11 @@
 # 03: 迁移热键、配置与菜单到 Manual Reconcile
 
+Status: resolved
+
 **需要构建：** 用户熟悉的 `⌥⌘R`、Lua 配置和菜单栏入口都改为请求 Manual Reconcile，不再暴露 `retile` 语义；旧 `action = "retile"` 按 all-or-nothing 规则使整份配置回退，不做静默迁移。
 
 **阻塞于：** 02 — 打通 Manual Reconcile 的 CLI/RPC 闭环
 
-**状态：** resolved
 
 - [x] `HotkeyAction` 只提供 `reconcile` 这一种手工刷新 action，旧 `retile` 无法解码。
 - [x] bundled default 将 `cmd+alt+r` 绑定到 `reconcile`，按键表将其匹配到同一个 Manual Reconcile 动作。

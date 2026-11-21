@@ -8,7 +8,7 @@ A **runtime commit** changes production code, tests, scripts, runtime config, sp
 
 An **evidence-only descendant** follows a completed runtime run. It may only update:
 
-- ticket `Status`, acceptance boxes, `## Answer`, and `Evidence`;
+- ticket `Status`, acceptance boxes, `## Answer`, `## Comments`, and `Evidence`;
 - `spool-feature-evidence-v1` JSON;
 - `## Current HEAD Evidence` in `docs/agents/real-machine-regression.md`.
 

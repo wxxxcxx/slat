@@ -1,10 +1,11 @@
 # 05: Manual Reconcile 与暂停生命周期采用全局语义
 
+Status: resolved
+
 **需要构建：** 用户执行 `spool reconcile` 或 `⌥⌘R` 时，Spool 对所有 Known Space 完成成员对账、对所有 Visible Space 完成完整对账，并保留现有 `ran / queued / disabled` 契约。暂停平铺时停止轮询，恢复时先走既有内部建树路径再重启观察。
 
 **阻塞于：** 04 — 多显示器 Visible Space 布局
 
-**状态：** resolved
 
 - [x] Manual Reconcile 对所有 Known Space 执行成员对账，对所有 Visible Space 执行完整 Sync Tick 和真实窗口写入。
 - [x] `ran` 仍表示 Gate 全开且完整对账已在返回前执行；`queued` 表示 Gate 关闭且幂等 Dirty Mark 已保留；`disabled` 表示暂停且没有读写或新欠账。

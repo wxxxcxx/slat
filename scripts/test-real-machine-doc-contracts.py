@@ -182,6 +182,7 @@ def test_post_runtime_allowed_changes_states_one_rule():
     )
     assert "Evidence" in ticket, ticket
     assert "Answer" in ticket, ticket
+    assert "Comments" in ticket, ticket
 
     runbook = contract["post_runtime_allowed_changes"](
         Path("docs/agents/real-machine-regression.md")
@@ -279,9 +280,40 @@ unchanged body
     changed_body = before.replace("unchanged body", "changed body")
 
     errors = contract["validate_evidence_content"](path, before, changed_acceptance)
-    assert any("allowed: Status, Evidence, acceptance boxes, and ## Answer" in error for error in errors), errors
+    assert any("allowed: Status, Evidence, acceptance boxes, ## Answer, and ## Comments" in error for error in errors), errors
     errors = contract["validate_evidence_content"](path, before, changed_body)
-    assert any("allowed: Status, Evidence, acceptance boxes, and ## Answer" in error for error in errors), errors
+    assert any("allowed: Status, Evidence, acceptance boxes, ## Answer, and ## Comments" in error for error in errors), errors
+
+
+def test_evidence_content_allows_ticket_comments_only():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    before = """# 01: Worker
+
+Status: resolved
+
+- [x] first acceptance
+
+## Answer
+
+old answer
+
+## Comments
+
+- first note
+"""
+    comments_only = before.replace("- first note", "- first note\n- triage note added later")
+    added_comments = before.replace(
+        "## Comments\n\n- first note\n",
+        "## Comments\n\n- first note\n\n- triage note added later\n",
+    )
+    changed_body = before.replace("first acceptance", "different acceptance")
+
+    assert contract["validate_evidence_content"](path, before, comments_only) == []
+    assert contract["validate_evidence_content"](path, before, added_comments) == []
+    assert contract["validate_evidence_content"](path, before, changed_body), (
+        "a body change next to the comments must still be rejected"
+    )
 
 
 def test_evidence_content_allows_only_current_head_evidence_in_runbook():
@@ -1067,6 +1099,7 @@ if __name__ == "__main__":
     test_evidence_content_allows_only_ticket_evidence_fields()
     test_evidence_content_rejects_ticket_body_or_acceptance_text_changes()
     test_evidence_content_allows_adding_final_ticket_answer()
+    test_evidence_content_allows_ticket_comments_only()
     test_evidence_content_allows_only_current_head_evidence_in_runbook()
     test_evidence_content_allows_only_spec_status_closeout()
     test_ticket_quoting_the_answer_heading_in_prose_still_closes()
