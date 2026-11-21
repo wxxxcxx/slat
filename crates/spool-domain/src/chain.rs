@@ -81,6 +81,16 @@ impl WindowChain {
         index
     }
 
+    /// Inserts an entry at `slot`, clamped to the current chain bounds.
+    pub fn insert_at(&mut self, entry: WindowChainEntry, slot: usize) -> usize {
+        if let Some(existing) = self.position(entry.window_id) {
+            self.entries.remove(existing);
+        }
+        let index = slot.min(self.entries.len());
+        self.entries.insert(index, entry);
+        index
+    }
+
     pub fn remove(&mut self, window_id: WindowId) -> Option<usize> {
         let index = self.position(window_id)?;
         self.entries.remove(index);

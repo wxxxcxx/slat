@@ -236,7 +236,7 @@ impl EngineState {
         &mut self,
         live_windows: &[LiveWindow],
         screen_bounds: Rect,
-    ) -> Vec<Option<WindowClass>> {
+    ) -> Vec<crate::LiveWindowReconcileOutcome> {
         self.screen_bounds = screen_bounds;
         self.spaces
             .reconcile_live_windows(live_windows, screen_bounds)
@@ -351,12 +351,24 @@ impl EngineState {
         self.spaces.forget_window_in_other_spaces(window_id, keep)
     }
 
+    pub fn forget_windows_from_other_spaces(
+        &mut self,
+        window_ids: &[WindowId],
+        keep: SpaceId,
+    ) -> bool {
+        self.spaces.forget_windows_in_other_spaces(window_ids, keep)
+    }
+
     pub fn initialized_spaces(&self) -> Vec<SpaceId> {
         self.spaces.known_spaces()
     }
 
     pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) {
         self.spaces.remove_from_space(space, window_id);
+    }
+
+    pub fn remove_windows_from_space(&mut self, space: SpaceId, window_ids: &[WindowId]) {
+        self.spaces.remove_windows_from_space(space, window_ids);
     }
 
     pub fn insert_into_initialized_space(

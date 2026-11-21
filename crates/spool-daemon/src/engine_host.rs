@@ -1115,11 +1115,17 @@ where
         display: &DisplayInfo,
         candidates: &[spool_domain::LiveWindow],
     ) {
-        for live in candidates {
-            self.engine.forget_from_other_spaces(live.id(), space);
-        }
-        self.engine
+        self.engine.forget_windows_from_other_spaces(
+            &candidates
+                .iter()
+                .map(spool_domain::LiveWindow::id)
+                .collect::<Vec<_>>(),
+            space,
+        );
+        let reconciled = self
+            .engine
             .reconcile_live_windows(candidates, display.visible_frame);
+        self.activate_restored_windows(reconciled);
     }
 
     fn focus_display_candidates(
@@ -1178,11 +1184,7 @@ where
                 }
                 Err(error) => return Err(error.to_string()),
             };
-            if live.window.layer != WindowLayer::Normal
-                || live.is_hidden
-                || live.is_minimized
-                || live.is_full_screen
-            {
+            if !live.is_layout_writable() {
                 continue;
             }
             if let Some(space) = required_space {
@@ -1376,12 +1378,17 @@ where
                 return;
             }
         };
-        for live in &live_windows {
-            self.engine
-                .forget_from_other_spaces(live.id(), active_space);
-        }
-        self.engine
+        self.engine.forget_windows_from_other_spaces(
+            &live_windows
+                .iter()
+                .map(spool_domain::LiveWindow::id)
+                .collect::<Vec<_>>(),
+            active_space,
+        );
+        let reconciled = self
+            .engine
             .reconcile_live_windows(&live_windows, display.visible_frame);
+        self.activate_restored_windows(reconciled);
     }
 
     fn reconcile_membership(
@@ -1410,6 +1417,11 @@ where
             .iter()
             .map(|window| window.id)
             .collect::<BTreeSet<_>>();
+        let all_open_live = self
+            .desktop
+            .live_windows(&all_open.iter().map(|window| window.id).collect::<Vec<_>>())
+            .into_iter()
+            .collect::<HashMap<_, _>>();
 
         let managed_before = self
             .engine
@@ -1420,21 +1432,28 @@ where
             .collect::<BTreeSet<_>>();
         let mut changed = false;
 
-        for live in &current_windows {
-            // A window that is now current cannot linger in another Known
-            // Space, in that Space's Window Chain or in its Floating Layer.
-            changed |= self
-                .engine
-                .forget_from_other_spaces(live.id(), current_space);
-        }
-        self.engine
+        // A window that is now current cannot linger in another Known Space,
+        // in that Space's Window Chain or in its Floating Layer. Forget the
+        // whole batch after snapshotting each Space's original slots.
+        changed |= self.engine.forget_windows_from_other_spaces(
+            &current_windows
+                .iter()
+                .map(spool_domain::LiveWindow::id)
+                .collect::<Vec<_>>(),
+            current_space,
+        );
+        let reconciled = self
+            .engine
             .reconcile_live_windows(&current_windows, display.visible_frame);
+        self.activate_restored_windows(reconciled);
         changed |= current_ids.difference(&managed_before).next().is_some();
 
         let missing = managed_before
             .difference(&current_ids)
             .copied()
             .collect::<Vec<_>>();
+        let mut removals = Vec::new();
+        let mut moves = Vec::new();
         let mut readable_missing = Vec::new();
         for window_id in missing {
             if !all_open_ids.contains(&window_id) {
@@ -1446,8 +1465,7 @@ where
                     fields,
                     BTreeMap::new(),
                 ));
-                self.remove_from_current_space(window_id);
-                changed = true;
+                removals.push(window_id);
                 continue;
             }
             readable_missing.push(window_id);
@@ -1471,11 +1489,11 @@ where
                 None => continue,
             };
             let Some(live) = live else {
+                removals.push(window_id);
                 continue;
             };
-            if live.is_hidden || live.is_minimized || live.is_full_screen {
-                self.remove_from_current_space(window_id);
-                changed = true;
+            if !live.is_layout_writable() {
+                removals.push(window_id);
                 continue;
             }
 
@@ -1483,28 +1501,13 @@ where
                 Ok(Some(spaces)) if !spaces.is_empty() && spaces.contains(&current_space) => {}
                 Ok(Some(spaces)) => {
                     let was_floating = self.engine.is_floating_container(window_id);
-                    self.remove_from_current_space(window_id);
-                    changed = true;
-                    if !live.is_hidden
-                        && !live.is_minimized
-                        && !live.is_full_screen
-                        && let Some(target_space) = spaces.first().copied()
-                    {
-                        if was_floating {
-                            self.engine
-                                .insert_floating_into_initialized_space(target_space, window_id);
-                        } else {
-                            self.engine.insert_into_initialized_space(
-                                target_space,
-                                window_id,
-                                display.visible_frame,
-                            );
-                        }
+                    if let Some(target_space) = spaces.first().copied() {
+                        moves.push((window_id, target_space, was_floating));
                     }
+                    removals.push(window_id);
                 }
                 Ok(None) => {
-                    self.remove_from_current_space(window_id);
-                    changed = true;
+                    removals.push(window_id);
                 }
                 Err(error) => {
                     self.report_window_error(
@@ -1515,37 +1518,71 @@ where
                 }
             }
         }
+        if !removals.is_empty() {
+            self.engine
+                .remove_windows_from_space(current_space, &removals);
+            changed = true;
+        }
+        for (window_id, target_space, was_floating) in moves {
+            if was_floating {
+                self.engine
+                    .insert_floating_into_initialized_space(target_space, window_id);
+            } else {
+                self.engine.insert_into_initialized_space(
+                    target_space,
+                    window_id,
+                    display.visible_frame,
+                );
+            }
+        }
 
         // Closed windows leave every parked Space tree; a window whose Space
         // read fails is retained and diagnosed rather than treated as empty.
         let initialized_spaces_now = self.engine.initialized_spaces();
         for space in initialized_spaces_now.iter().copied() {
             let ids = self.engine.window_ids_for_space(space);
+            let mut removals = Vec::new();
+            let mut floating_moves = Vec::new();
             for window_id in ids {
                 if !all_open_ids.contains(&window_id) {
-                    self.engine.remove_from_space(space, window_id);
-                    changed |= space == current_space;
+                    removals.push(window_id);
                     continue;
+                }
+                match all_open_live.get(&window_id) {
+                    Some(Ok(Some(live))) if !live.is_layout_writable() => {
+                        removals.push(window_id);
+                        continue;
+                    }
+                    Some(Err(error)) => {
+                        self.report_window_error(
+                            "window fact unreadable",
+                            window_id,
+                            error.to_string(),
+                        );
+                        continue;
+                    }
+                    Some(Ok(None)) => {
+                        removals.push(window_id);
+                        continue;
+                    }
+                    Some(Ok(Some(_))) | None => {}
                 }
                 match self.desktop.spaces_of_window(window_id) {
                     Ok(Some(spaces)) if spaces.contains(&space) => {}
                     Ok(Some(spaces)) => {
                         let was_floating = self.engine.is_floating_container(window_id);
-                        self.engine.remove_from_space(space, window_id);
-                        changed |= space == current_space;
                         if was_floating
                             && let Some(target_space) = spaces
                                 .iter()
                                 .copied()
                                 .find(|candidate| initialized_spaces_now.contains(candidate))
                         {
-                            self.engine
-                                .insert_floating_into_initialized_space(target_space, window_id);
+                            floating_moves.push((window_id, target_space));
                         }
+                        removals.push(window_id);
                     }
                     Ok(None) => {
-                        self.engine.remove_from_space(space, window_id);
-                        changed |= space == current_space;
+                        removals.push(window_id);
                     }
                     Err(error) => {
                         self.report_window_error(
@@ -1556,6 +1593,14 @@ where
                     }
                 }
             }
+            if !removals.is_empty() {
+                self.engine.remove_windows_from_space(space, &removals);
+                changed |= space == current_space;
+            }
+            for (window_id, target_space) in floating_moves {
+                self.engine
+                    .insert_floating_into_initialized_space(target_space, window_id);
+            }
         }
 
         // Global membership reconcile also catches windows that appeared or
@@ -1565,20 +1610,11 @@ where
         let initialized = self.engine.initialized_spaces();
         if !initialized.is_empty() {
             let displays = self.desktop.displays().unwrap_or_default();
-            let all_open_ids_for_read = all_open.iter().map(|window| window.id).collect::<Vec<_>>();
-            let all_open_live = self
-                .desktop
-                .live_windows(&all_open_ids_for_read)
-                .into_iter()
-                .filter_map(|(window_id, result)| {
-                    result.ok().flatten().map(|live| (window_id, live))
-                })
-                .collect::<HashMap<_, _>>();
             for window in &all_open {
-                let Some(live) = all_open_live.get(&window.id) else {
+                let Some(Ok(Some(live))) = all_open_live.get(&window.id) else {
                     continue;
                 };
-                if live.is_hidden || live.is_minimized || live.is_full_screen {
+                if !live.is_layout_writable() {
                     continue;
                 }
                 let standard = live
@@ -1832,6 +1868,14 @@ where
         }
     }
 
+    fn activate_restored_windows(&self, reconciled: Vec<spool_domain::LiveWindowReconcileOutcome>) {
+        for outcome in reconciled {
+            if outcome.restored_slot.is_some() {
+                self.activate_window(outcome.window_id);
+            }
+        }
+    }
+
     fn raise_floating_windows(&self) {
         let order = self
             .engine
@@ -1847,10 +1891,6 @@ where
                 );
             }
         }
-    }
-
-    fn remove_from_current_space(&mut self, window_id: WindowId) {
-        self.engine.remove_window(window_id);
     }
 
     fn present_focus_backdrop(&mut self) {

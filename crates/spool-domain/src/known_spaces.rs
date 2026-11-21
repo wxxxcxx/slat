@@ -31,6 +31,14 @@ pub enum ActiveSpaceOutcome {
     NoActiveSpace,
 }
 
+/// Observable result of reconciling one live window into a Known Space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LiveWindowReconcileOutcome {
+    pub window_id: WindowId,
+    pub class: Option<WindowClass>,
+    pub restored_slot: Option<usize>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContainerSpaceMoveOutcome {
     Moved,
@@ -56,6 +64,7 @@ pub enum ContainerSpaceMoveRejection {
 pub struct KnownSpaceState {
     window_chain: WindowChain,
     slot_profile: SlotProfile,
+    departure_slots: BTreeMap<WindowId, usize>,
     floating_layer: FloatingLayer,
     focus_owner: FocusOwner,
     user_floating: BTreeSet<WindowId>,
@@ -67,6 +76,7 @@ impl KnownSpaceState {
         Self {
             window_chain: WindowChain::default(),
             slot_profile,
+            departure_slots: BTreeMap::new(),
             floating_layer: FloatingLayer::new(),
             focus_owner: FocusOwner::None,
             user_floating: BTreeSet::new(),
@@ -136,22 +146,41 @@ impl KnownSpaceState {
     }
 
     fn insert_tiling_window(&mut self, window_id: WindowId, first_seen_seq: u64) {
-        let focused = self.focus_owner.tiling_window_id();
-        self.window_chain.insert_after_focus(
-            WindowChainEntry {
-                window_id,
-                first_seen_seq,
-            },
-            focused,
-        );
+        let _ = self.insert_tiling_window_with_restore(window_id, first_seen_seq);
+    }
+
+    fn insert_tiling_window_with_restore(
+        &mut self,
+        window_id: WindowId,
+        first_seen_seq: u64,
+    ) -> Option<usize> {
+        let entry = WindowChainEntry {
+            window_id,
+            first_seen_seq,
+        };
+        let restored_slot = if let Some(slot) = self.departure_slots.remove(&window_id) {
+            Some(self.window_chain.insert_at(entry, slot))
+        } else {
+            let focused = self.focus_owner.tiling_window_id();
+            self.window_chain.insert_after_focus(entry, focused);
+            None
+        };
         self.ensure_profile_for_chain();
         self.focus_owner = FocusOwner::Tiling(window_id);
+        restored_slot
     }
 
     fn remove_tiling_window(&mut self, window_id: WindowId) {
+        let departure_slot = self.window_chain.position(window_id);
+        self.remove_tiling_window_at(window_id, departure_slot);
+    }
+
+    fn remove_tiling_window_at(&mut self, window_id: WindowId, departure_slot: Option<usize>) {
         let Some(index) = self.window_chain.remove(window_id) else {
             return;
         };
+        self.departure_slots
+            .insert(window_id, departure_slot.unwrap_or(index));
         self.layout_memory.forget(window_id);
         if self.focus_owner == FocusOwner::Tiling(window_id) {
             let replacement = self
@@ -173,7 +202,26 @@ impl KnownSpaceState {
 
     /// Drops a window from all per-Space facts. Slot Profile ratios stay put.
     fn forget_window(&mut self, window_id: WindowId) {
-        self.remove_tiling_window(window_id);
+        let departure_slot = self.window_chain.position(window_id);
+        self.forget_window_at(window_id, departure_slot);
+    }
+
+    fn forget_windows(&mut self, window_ids: &[WindowId]) {
+        let departure_slots = window_ids
+            .iter()
+            .filter_map(|window_id| {
+                self.window_chain
+                    .position(*window_id)
+                    .map(|slot| (*window_id, slot))
+            })
+            .collect::<BTreeMap<_, _>>();
+        for window_id in window_ids {
+            self.forget_window_at(*window_id, departure_slots.get(window_id).copied());
+        }
+    }
+
+    fn forget_window_at(&mut self, window_id: WindowId, departure_slot: Option<usize>) {
+        self.remove_tiling_window_at(window_id, departure_slot);
         self.floating_layer.remove(window_id);
         self.user_floating.remove(&window_id);
         self.layout_memory.forget(window_id);
@@ -634,7 +682,7 @@ impl KnownSpaces {
         &mut self,
         live_windows: &[LiveWindow],
         _screen_bounds: Rect,
-    ) -> Vec<Option<WindowClass>> {
+    ) -> Vec<LiveWindowReconcileOutcome> {
         let Some(space) = self.current_space else {
             return Vec::new();
         };
@@ -649,6 +697,11 @@ impl KnownSpaces {
                     .map(|entry| (entry.window_id, entry.first_seen_seq))
                     .collect::<BTreeMap<_, _>>()
             })
+            .unwrap_or_default();
+        let departure_slots = self
+            .spaces
+            .get(&space)
+            .map(|state| state.departure_slots.clone())
             .unwrap_or_default();
         let mut discovered = Vec::new();
         for (snapshot_index, live) in live_windows.iter().enumerate() {
@@ -665,22 +718,23 @@ impl KnownSpaces {
             };
             discovered.push((seq, snapshot_index, live.id()));
         }
-        discovered.sort_by_key(|(seq, snapshot_index, _)| (*seq, *snapshot_index));
-        let new_order = discovered
-            .into_iter()
-            .map(|(_, _, window_id)| window_id)
-            .collect::<BTreeSet<_>>();
-        let mut ordered = live_windows.iter().collect::<Vec<_>>();
-        ordered.sort_by_key(|live| {
-            if new_order.contains(&live.id()) {
-                self.first_seen.get(&live.id()).copied().unwrap_or(u64::MAX)
-            } else {
-                u64::MAX
-            }
+        discovered.sort_by_key(|(seq, snapshot_index, window_id)| {
+            departure_slots
+                .get(window_id)
+                .map_or((1, 0, *seq, *snapshot_index), |slot| {
+                    (0, *slot, *seq, *snapshot_index)
+                })
         });
+        let arrival_order = discovered
+            .into_iter()
+            .enumerate()
+            .map(|(order, (_, _, window_id))| (window_id, order))
+            .collect::<BTreeMap<_, _>>();
+        let mut ordered = live_windows.iter().collect::<Vec<_>>();
+        ordered.sort_by_key(|live| arrival_order.get(&live.id()).copied().unwrap_or(usize::MAX));
         ordered
             .into_iter()
-            .map(|live| self.reconcile_live_window(live, Rect::default()))
+            .map(|live| self.reconcile_live_window_outcome(live))
             .collect()
     }
 
@@ -689,13 +743,23 @@ impl KnownSpaces {
         live: &LiveWindow,
         _screen_bounds: Rect,
     ) -> Option<WindowClass> {
+        self.reconcile_live_window_outcome(live).class
+    }
+
+    fn reconcile_live_window_outcome(&mut self, live: &LiveWindow) -> LiveWindowReconcileOutcome {
         let window_id = live.id();
         let tiling_eligible = live.is_tiling_eligible();
         let already_in_chain = self
             .current_state()
             .is_some_and(|state| state.window_chain.contains(window_id));
         let sequence = (!already_in_chain).then(|| self.assign_first_seen(window_id));
-        let state = self.current_state_mut()?;
+        let Some(state) = self.current_state_mut() else {
+            return LiveWindowReconcileOutcome {
+                window_id,
+                class: None,
+                restored_slot: None,
+            };
+        };
         let facts = WindowFacts::from(live);
         let class = if state.user_floating.contains(&window_id) {
             state.floating_layer.record_class(
@@ -714,13 +778,17 @@ impl KnownSpaces {
                 class => class,
             }
         };
-        match class {
+        let restored_slot = match class {
             WindowClass::Tiled => {
                 state.user_floating.remove(&window_id);
                 state.floating_layer.remove(window_id);
                 if !state.window_chain.contains(window_id) {
-                    state.insert_tiling_window(window_id, sequence.unwrap_or(0));
+                    let restored_slot =
+                        state.insert_tiling_window_with_restore(window_id, sequence.unwrap_or(0));
                     state.layout_memory.forget(window_id);
+                    restored_slot
+                } else {
+                    None
                 }
             }
             WindowClass::Floating => {
@@ -731,10 +799,18 @@ impl KnownSpaces {
                 if state.focus_owner == FocusOwner::None {
                     state.focus_owner = FocusOwner::Floating(window_id);
                 }
+                None
             }
-            WindowClass::Ignored => state.forget_window(window_id),
+            WindowClass::Ignored => {
+                state.forget_window(window_id);
+                None
+            }
+        };
+        LiveWindowReconcileOutcome {
+            window_id,
+            class: Some(class),
+            restored_slot,
         }
-        Some(class)
     }
 
     pub fn touch_floating_recency(&mut self, window_id: WindowId) {
@@ -903,18 +979,33 @@ impl KnownSpaces {
     }
 
     pub fn forget_window_in_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) -> bool {
-        let mut was_user_floating = false;
+        self.forget_windows_in_other_spaces(&[window_id], keep)
+    }
+
+    pub fn forget_windows_in_other_spaces(
+        &mut self,
+        window_ids: &[WindowId],
+        keep: SpaceId,
+    ) -> bool {
+        let mut user_floating = BTreeSet::new();
         let mut evicted = false;
         for (space, state) in &mut self.spaces {
             if *space == keep {
                 continue;
             }
-            evicted |= state.contains_window(window_id);
-            was_user_floating |= state.user_floating.contains(&window_id);
-            state.forget_window(window_id);
+            evicted |= window_ids
+                .iter()
+                .any(|window_id| state.contains_window(*window_id));
+            user_floating.extend(
+                window_ids
+                    .iter()
+                    .filter(|window_id| state.user_floating.contains(window_id))
+                    .copied(),
+            );
+            state.forget_windows(window_ids);
         }
-        if was_user_floating && let Some(state) = self.spaces.get_mut(&keep) {
-            state.user_floating.insert(window_id);
+        if let Some(state) = self.spaces.get_mut(&keep) {
+            state.user_floating.extend(user_floating);
         }
         evicted
     }
@@ -924,6 +1015,14 @@ impl KnownSpaces {
             return false;
         };
         state.forget_window(window_id);
+        true
+    }
+
+    pub fn remove_windows_from_space(&mut self, space: SpaceId, window_ids: &[WindowId]) -> bool {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return false;
+        };
+        state.forget_windows(window_ids);
         true
     }
 
@@ -1381,6 +1480,143 @@ mod tests {
             vec![WindowId(1), WindowId(3), WindowId(4), WindowId(2),]
         );
         assert_eq!(spaces.focused_window_id(), Some(WindowId(4)));
+    }
+
+    #[test]
+    fn returning_window_restores_its_previous_slot_and_gets_focus() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.set_focused_window(Some(WindowId(2)));
+        spaces.remove_window(WindowId(2));
+
+        spaces.reconcile_live_windows(&[live(2, true)], Rect::default());
+
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(3)]
+        );
+        assert_eq!(spaces.focused_window_id(), Some(WindowId(2)));
+    }
+
+    #[test]
+    fn returning_window_appends_when_its_previous_slot_is_gone() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true), live(4, true)],
+            Rect::default(),
+        );
+        spaces.remove_window(WindowId(3));
+        spaces.remove_window(WindowId(2));
+        spaces.remove_window(WindowId(4));
+
+        spaces.reconcile_live_windows(&[live(3, true)], Rect::default());
+
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(3)]
+        );
+        assert_eq!(spaces.focused_window_id(), Some(WindowId(3)));
+    }
+
+    #[test]
+    fn multiple_returning_windows_restore_in_stable_first_seen_order() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true), live(4, true)],
+            Rect::default(),
+        );
+        spaces.remove_window(WindowId(3));
+        spaces.remove_window(WindowId(2));
+
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(4, true), live(3, true), live(2, true)],
+            Rect::default(),
+        );
+
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(3), WindowId(4)]
+        );
+        assert_eq!(spaces.focused_window_id(), Some(WindowId(3)));
+    }
+
+    #[test]
+    fn returning_windows_restore_by_slot_after_the_chain_was_reordered() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        assert!(spaces.swap_windows(WindowId(1), WindowId(2)));
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(2), WindowId(1), WindowId(3)]
+        );
+        assert!(spaces.remove_windows_from_space(SpaceId(1), &[WindowId(2), WindowId(1)]));
+
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(2), WindowId(1), WindowId(3)]
+        );
+    }
+
+    #[test]
+    fn returning_window_slot_memory_is_scoped_to_its_known_space() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.remove_window(WindowId(2));
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.reconcile_live_windows(&[live(4, true), live(5, true)], Rect::default());
+        spaces.reconcile_live_windows(&[live(2, true)], Rect::default());
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(4), WindowId(5), WindowId(2)],
+            "Space 2 must not reuse Space 1's remembered slot"
+        );
+
+        spaces.switch_space(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(3, true), live(2, true)],
+            Rect::default(),
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(3)]
+        );
+    }
+
+    #[test]
+    fn focus_after_removal_prefers_successor_then_predecessor_then_floating() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.add_floating_window(WindowId(4));
+
+        spaces.set_focused_window(Some(WindowId(2)));
+        spaces.remove_window(WindowId(2));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+
+        spaces.set_focused_window(Some(WindowId(3)));
+        spaces.remove_window(WindowId(3));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+
+        spaces.remove_window(WindowId(1));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(4)));
+
+        spaces.remove_window(WindowId(4));
+        assert_eq!(spaces.focus_owner(), FocusOwner::None);
     }
 
     #[test]

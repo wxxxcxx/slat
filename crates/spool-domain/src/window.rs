@@ -51,14 +51,20 @@ impl LiveWindow {
         self.window.is_on_screen
     }
 
-    /// The Window Chain's entry whitelist. Dialog-like auxiliary windows are
-    /// excluded by requiring the exact standard-window subrole.
-    pub fn is_tiling_eligible(&self) -> bool {
+    /// A normal-layer window that is currently visible enough to receive a
+    /// layout write. Tiling eligibility adds the standard-window shape checks.
+    pub fn is_layout_writable(&self) -> bool {
         self.window.layer == WindowLayer::Normal
             && self.window.is_on_screen
             && !self.is_minimized
             && !self.is_full_screen
             && !self.is_hidden
+    }
+
+    /// The Window Chain's entry whitelist. Dialog-like auxiliary windows are
+    /// excluded by requiring the exact standard-window subrole.
+    pub fn is_tiling_eligible(&self) -> bool {
+        self.is_layout_writable()
             && self.is_resizable
             && self.has_titlebar
             && self.subrole.as_deref() == Some(["AX", "StandardWindow"].concat().as_str())
