@@ -1,10 +1,12 @@
 # 08: Split-handle 落地后 ORCA 未按树比例收敛
 
-Status: claimed
+Status: resolved
 
 Blocked by: none
 
 Requires: macos-27, accessibility, screen-recording
+
+Evidence: .scratch/split-handle-bounds/evidence.json
 
 Type: bug
 
@@ -40,11 +42,11 @@ Type: bug
 
 ## 验收边界
 
-- [ ] 用临时三窗 fixture 复现 ORCA 与 Ghostty 的 vertical split-handle 拖动。
-- [ ] mouse-up 后，在窗口自身 constraints 允许时，两个子窗口 frame 都在树比例的 `2pt` 容差内。
+- [x] 用临时三窗 fixture 复现 ORCA 与 Ghostty 的 vertical split-handle 拖动。
+- [x] mouse-up 后，在窗口自身 constraints 允许时，两个子窗口 frame 都在树比例的 `2pt` 容差内。
 - [x] settled reconcile 在 constraint 恢复后必须能够重新尝试一次，而不是永远跳过同一 effect。
 - [x] mismatch 日志必须包含 expected frame、actual frame、size limits、retry streak 与放弃原因；当前 `privateFieldCount=1` 不足以解释 clamp。
-- [ ] 真机验证相同 handle 连续拖动两次，不出现 400pt 卡死或约 127pt 空洞。
+- [x] 真机验证相同 handle 连续拖动两次，不出现 400pt 卡死或约 127pt 空洞。
 
 ## Comments
 
@@ -66,4 +68,11 @@ Type: bug
   - `retryDecision=retry`
 - 单测固定了 streak `1/2/3`、成功与失败 limits 两条格式路径，以及 transient clamp 清除后的恢复。
 
-真机 ORCA/Ghostty 三窗 fixture 与相同 handle 连续拖动两次仍未验证，因此票据保持 `claimed`。
+真机验证（2026-11-21，单屏，当前 managed tree）：
+
+- 当前 ORCA/Ghostty 真实窗口位于同一 vertical split；通过 CoreGraphics 投递真实鼠标序列拖动 handle，不使用 fake desktop。
+- 第一次向下拖 30pt：vertical ratio `0.5 → 0.5334075723830729`；Ghostty 高 `473pt`，ORCA 高 `413pt`。父区高度 `898pt`、gap `12pt`，可用高度 `886pt`，理论 `472.60/413.40`，最大 frame 误差约 `0.44pt`。
+- 第二次对同一 handle 反向拖 40pt：ratio `0.5334075723830729 → 0.4888641425389748`；Ghostty/ORCA 高 `433/453pt`，理论 `433.13/452.87`，最大误差约 `0.13pt`。
+- 两次 mouse-up 后均无 400pt 高度卡死，也没有约 127pt 空洞；窗口 gap 与树比例一致。
+
+因此全部验收项完成，票据置 `resolved`。

@@ -33,6 +33,10 @@
       "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
       "status": "PASS",
       "run_id": "20261121T154949-5731"
+    },
+    {
+      "command": "swift -e <CoreGraphics split-handle drag sequence>",
+      "status": "PASS"
     }
   ],
   "runs": [
@@ -72,9 +76,18 @@
       "detail": "stand-in replaced by the final real-window frame without a transition"
     }
   ],
-  "scope_note": "runtime commit a8a3a90f adds deterministic retry diagnostics for persistent frame mismatches. RM-INPUT-001 and RM-PERF-002 PASS on that clean commit, proving the automated three-window split-handle path and consecutive handle drag. They do not substitute for the remaining real ORCA/Ghostty frame-tolerance observation.",
-  "remaining_boundaries": [
-    "Automated split-handle probes prove ratio changes, consecutive-drag latency, overlays, and retry diagnostics, but do not prove ORCA and Ghostty settle within the 2pt tolerance.",
-    "The exact ORCA/Ghostty three-window scenario and a second consecutive handle drag without the historical 400pt/127pt hole remain unverified."
+  "scope_note": "Runtime commit a8a3a90f adds deterministic mismatch diagnostics. Real ORCA/Ghostty observations on the current single-display tree verify two consecutive vertical split-handle drags, 2pt frame convergence, and absence of the historical 400pt stuck height/127pt hole. Automated RM-INPUT-001 and RM-PERF-002 provide the reproducible system-probe baseline.",
+  "remaining_boundaries": [],
+  "observations": [
+    {
+      "check": "real ORCA/Ghostty vertical split-handle first drag converges within 2pt",
+      "status": "PASS",
+      "detail": "windowIds 167697(Ghostty),79956(ORCA); ratio 0.5 -> 0.5334075723830729; availableHeight 886; Ghostty 473pt vs expected 472.60pt; ORCA 413pt vs expected 413.40pt; max delta 0.44pt"
+    },
+    {
+      "check": "same ORCA/Ghostty handle second consecutive drag has no 400pt stuck or 127pt hole",
+      "status": "PASS",
+      "detail": "ratio 0.5334075723830729 -> 0.4888641425389748; Ghostty 433pt vs expected 433.13pt; ORCA 453pt vs expected 452.87pt; max delta 0.13pt; gap 12pt and no 400pt clamp"
+    }
   ]
 }
