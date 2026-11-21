@@ -50,6 +50,7 @@ pub struct SplitHandlePlacement {
     pub orientation: SplitOrientation,
     pub gap_rect: Rect,
     pub parent_rect: Rect,
+    pub available_length: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -152,6 +153,12 @@ fn collect(
                 orientation: *orientation,
                 gap_rect: handle_rect,
                 parent_rect,
+                available_length: match orientation {
+                    SplitOrientation::Horizontal => {
+                        (parent_rect.size.width - gap.max(0.0)).max(0.0)
+                    }
+                    SplitOrientation::Vertical => (parent_rect.size.height - gap.max(0.0)).max(0.0),
+                },
             });
         }
     }
@@ -199,19 +206,17 @@ impl SplitHandleDrag {
         let previous = self.last_point.replace(point)?;
         let delta = match placement.orientation {
             SplitOrientation::Horizontal => {
-                let width = placement.parent_rect.size.width;
-                if width <= 0.0 {
+                if placement.available_length <= 0.0 {
                     return None;
                 }
-                (point.x - previous.x) / width
+                (point.x - previous.x) / placement.available_length
             }
             // CGEvent locations and engine coordinates both grow downward.
             SplitOrientation::Vertical => {
-                let height = placement.parent_rect.size.height;
-                if height <= 0.0 {
+                if placement.available_length <= 0.0 {
                     return None;
                 }
-                (point.y - previous.y) / height
+                (point.y - previous.y) / placement.available_length
             }
         };
         if delta.abs() <= 0.001 {
@@ -301,7 +306,7 @@ mod tests {
         let change = drag
             .drag(Point::new(1050.0, 400.0))
             .expect("a horizontal drag produces one ratio delta");
-        assert!((change.delta - 100.0 / 1900.0).abs() < 1e-9, "{change:?}");
+        assert!((change.delta - 100.0 / 1890.0).abs() < 1e-9, "{change:?}");
     }
 
     #[test]
@@ -323,7 +328,7 @@ mod tests {
         let change = drag
             .drag(Point::new(950.0, 500.0))
             .expect("a vertical drag produces one ratio delta");
-        assert!((change.delta - (100.0 / 800.0)).abs() < 1e-9, "{change:?}");
+        assert!((change.delta - (100.0 / 790.0)).abs() < 1e-9, "{change:?}");
         tree.adjust_ratio(
             change.split_id,
             change.left_child_index,
@@ -353,7 +358,7 @@ mod tests {
             .expect("a horizontal drag produces one ratio delta");
         assert_eq!(change.split_id, NodeId(3));
         assert_eq!(change.left_child_index, 0);
-        assert!((change.delta - 0.1).abs() < 1e-9);
+        assert!((change.delta - 100.0 / 990.0).abs() < 1e-9);
         assert_eq!(change.parent_rect, screen);
         assert!(drag.end());
     }

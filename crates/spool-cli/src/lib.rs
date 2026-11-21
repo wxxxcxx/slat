@@ -606,7 +606,16 @@ fn toggle() -> i32 {
 const LAYOUT_USAGE: &str = "Usage:
   spool layout swap <dir>              Swap focused window with its directional chain neighbour:
                                        left | right | up | down (aliases h | l | k | j)
-  spool layout insert <window-id> <slot> Move an existing Window Chain entry to an exact slot";
+  spool layout insert <window-id> <slot> Move an existing Window Chain entry to an exact slot
+  spool layout profile set <slot> <ratio> Set one current-Space slot ratio where 0 < ratio < 1
+  spool layout reset                   Reset the current Space Slot Profile
+  spool layout undoReset               Undo the latest current-Space reset if still available";
+
+fn parse_profile_ratio(raw: &str) -> Option<f64> {
+    raw.parse::<f64>()
+        .ok()
+        .filter(|ratio| spool_domain::SlotProfile::is_valid_ratio(*ratio))
+}
 
 fn layout(args: &[String]) -> i32 {
     if requests_help(args) {
@@ -649,6 +658,36 @@ fn layout(args: &[String]) -> i32 {
                 ("windowId".into(), window_id.to_string()),
                 ("slot".into(), slot.to_string()),
             ]));
+        }
+        "profile" if args.len() == 4 && args[1] == "set" => {
+            let Ok(slot) = args[2].parse::<usize>() else {
+                println!("Invalid slot '{}'; expected an unsigned integer", args[2]);
+                return 1;
+            };
+            let Some(ratio) = parse_profile_ratio(&args[3]) else {
+                println!(
+                    "Invalid ratio '{}'; expected a finite number with 0 < ratio < 1",
+                    args[3]
+                );
+                return 1;
+            };
+            request.params = Some(std::collections::HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), slot.to_string()),
+                ("ratio".into(), ratio.to_string()),
+            ]));
+        }
+        "reset" if args.len() == 1 => {
+            request.params = Some(std::collections::HashMap::from([(
+                "operation".into(),
+                "reset".into(),
+            )]));
+        }
+        "undoReset" if args.len() == 1 => {
+            request.params = Some(std::collections::HashMap::from([(
+                "operation".into(),
+                "undoReset".into(),
+            )]));
         }
         _ => {
             println!("{LAYOUT_USAGE}");
@@ -705,6 +744,18 @@ fn layout(args: &[String]) -> i32 {
                 .and_then(serde_json::Value::as_u64)
                 .unwrap_or_default();
             println!("✅ Inserted window #{} at slot {slot}.", args[1]);
+            0
+        }
+        ("profile", "applied", _) => {
+            println!("✅ Set slot {} ratio to {}.", args[2], args[3]);
+            0
+        }
+        ("reset", "applied", _) => {
+            println!("✅ Reset the current Space Slot Profile.");
+            0
+        }
+        ("undoReset", "applied", _) => {
+            println!("✅ Restored the Slot Profile saved before reset.");
             0
         }
         (_, _, outcome) if !outcome.is_empty() => {
@@ -924,6 +975,9 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   display move <t>  Move Focused Container to a Display; optional --follow
   layout swap <dir> Swap focused window with its directional Window Chain neighbour
   layout insert <id> <slot> Move an existing Window Chain entry to an exact slot
+  layout profile set <slot> <ratio> Set one current-Space slot ratio (0 < ratio < 1)
+  layout reset       Reset the current Space Slot Profile
+  layout undoReset   Restore the profile saved before the latest reset
   quit              Gracefully terminate the running daemon
   rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
 
@@ -966,6 +1020,21 @@ mod tests {
                 0,
                 "layout swap {help}"
             );
+            assert_eq!(
+                layout(&["profile".to_string(), "set".to_string(), help.to_string()]),
+                0,
+                "layout profile set {help}"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_ratio_validation_is_strict_and_finite() {
+        assert_eq!(parse_profile_ratio("0.25"), Some(0.25));
+        assert_eq!(parse_profile_ratio("0.000001"), Some(0.000001));
+        assert_eq!(parse_profile_ratio("0.999999"), Some(0.999999));
+        for invalid in ["0", "1", "-0.1", "1.1", "NaN", "inf", "not-a-number"] {
+            assert_eq!(parse_profile_ratio(invalid), None, "{invalid}");
         }
     }
 }

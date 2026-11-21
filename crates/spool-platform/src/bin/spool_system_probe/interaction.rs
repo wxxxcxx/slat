@@ -3,7 +3,7 @@ use super::restore_probes::{
     wait_for_live_socket, wait_for_log_stage,
 };
 use super::*;
-use spool_domain::{ProcessId, WindowLayer};
+use spool_domain::{ProcessId, SpaceId, WindowLayer};
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -231,7 +231,21 @@ pub(super) fn probe_interactive_latency(
             "interactive latency probe needs three helper windows, got {window_ids:?}"
         )));
     }
-    probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root)
+    probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, false, true)
+}
+
+pub(super) fn probe_split_handle_profile_lifecycle(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    pointer_events: &Arc<Mutex<Vec<PointerEvent>>>,
+    root: &Path,
+) -> Result<(), ProbeFailure> {
+    if window_ids.len() < 3 {
+        return Err(ProbeFailure::Failed(format!(
+            "split-handle profile probe needs three helper windows, got {window_ids:?}"
+        )));
+    }
+    probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, true, false)
 }
 
 fn probe_real_daemon_interactions(
@@ -239,6 +253,8 @@ fn probe_real_daemon_interactions(
     window_ids: &[WindowId],
     _pointer_events: &Arc<Mutex<Vec<PointerEvent>>>,
     root: &Path,
+    profile_lifecycle: bool,
+    native_drag: bool,
 ) -> Result<(), ProbeFailure> {
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
@@ -465,51 +481,291 @@ fn probe_real_daemon_interactions(
         )));
     }
 
-    pump_main_loop(Duration::from_millis(750));
-    let before_drag = send_probe_rpc(
-        &socket,
-        r#"{"id":"native-drag-before","method":"tree"}"#,
-        Duration::from_secs(5),
-    )?;
-    let before_drag_windows = tree_window_ids(&before_drag);
-    if before_drag_windows.len() != 3 {
-        return Err(ProbeFailure::Failed(format!(
-            "native drag fixture expected three leaves: {before_drag_windows:?}; tree={before_drag}"
-        )));
+    if native_drag {
+        pump_main_loop(Duration::from_millis(750));
+        let before_drag = send_probe_rpc(
+            &socket,
+            r#"{"id":"native-drag-before","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        let before_drag_windows = tree_window_ids(&before_drag);
+        if before_drag_windows.len() != 3 {
+            return Err(ProbeFailure::Failed(format!(
+                "native drag fixture expected three leaves: {before_drag_windows:?}; tree={before_drag}"
+            )));
+        }
+        let source_rect = desktop
+            .live_window(before_drag_windows[0])
+            .map_err(|error| ProbeFailure::Failed(format!("native drag source read: {error}")))?
+            .and_then(|window| window.frame)
+            .ok_or_else(|| ProbeFailure::Failed("native drag source frame unavailable".into()))?;
+        let target_rect = desktop
+            .live_window(before_drag_windows[1])
+            .map_err(|error| ProbeFailure::Failed(format!("native drag target read: {error}")))?
+            .and_then(|window| window.frame)
+            .ok_or_else(|| ProbeFailure::Failed("native drag target frame unavailable".into()))?;
+        let _ = post_mouse_sequence_async(
+            titlebar_point(source_rect),
+            center(target_rect),
+            center(target_rect),
+            CGEventFlags::empty(),
+        )
+        .join();
+        pump_main_loop(Duration::from_millis(750));
+        let after_drag = send_probe_rpc(
+            &socket,
+            r#"{"id":"native-drag-after","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        let after_drag_windows = tree_window_ids(&after_drag);
+        if after_drag_windows != before_drag_windows {
+            return Err(ProbeFailure::Failed(format!(
+                "native titlebar drag changed Window Chain order: before={before_drag_windows:?} after={after_drag_windows:?}; tree={after_drag}"
+            )));
+        }
+        assert_no_daemon_overlay(desktop, daemon_pid, target_rect)?;
+        probe_log!(
+            "real_daemon_native_drag=pass modifiers:none tree_unchanged:true overlay:false order:{before_drag_windows:?}"
+        );
     }
-    let source_rect = desktop
-        .live_window(before_drag_windows[0])
-        .map_err(|error| ProbeFailure::Failed(format!("native drag source read: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("native drag source frame unavailable".into()))?;
-    let target_rect = desktop
-        .live_window(before_drag_windows[1])
-        .map_err(|error| ProbeFailure::Failed(format!("native drag target read: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("native drag target frame unavailable".into()))?;
-    let _ = post_mouse_sequence_async(
-        titlebar_point(source_rect),
-        center(target_rect),
-        center(target_rect),
-        CGEventFlags::empty(),
-    )
-    .join();
-    pump_main_loop(Duration::from_millis(750));
-    let after_drag = send_probe_rpc(
-        &socket,
-        r#"{"id":"native-drag-after","method":"tree"}"#,
-        Duration::from_secs(5),
-    )?;
-    let after_drag_windows = tree_window_ids(&after_drag);
-    if after_drag_windows != before_drag_windows {
-        return Err(ProbeFailure::Failed(format!(
-            "native titlebar drag changed Window Chain order: before={before_drag_windows:?} after={after_drag_windows:?}; tree={after_drag}"
-        )));
+
+    if profile_lifecycle {
+        let display = desktop
+            .displays()
+            .map_err(|error| ProbeFailure::Failed(format!("profile displays: {error}")))?
+            .into_iter()
+            .find(|display| display.is_active)
+            .or_else(|| desktop.displays().ok()?.into_iter().next())
+            .ok_or_else(|| ProbeFailure::Failed("profile probe had no display".into()))?;
+        let (_, horizontal_handle_frame) = read_handles()?
+            .into_iter()
+            .find_map(|window| {
+                let bounds = window.cg_bounds?;
+                (bounds.size.width == 8.0 && bounds.size.height >= 32.0)
+                    .then_some((window.id, bounds))
+            })
+            .ok_or_else(|| ProbeFailure::Failed("profile probe had no horizontal handle".into()))?;
+        let minimum_start = center(horizontal_handle_frame);
+        let minimum_end = Point::new(display.visible_frame.origin.x, minimum_start.y);
+        post_mouse_sequence(
+            minimum_start,
+            minimum_end,
+            minimum_end,
+            CGEventFlags::empty(),
+        )?;
+        pump_main_loop(Duration::from_millis(250));
+        wait_for_daemon_responsive(&socket, Duration::from_secs(5))?;
+
+        let dragged_tree = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-tree-before","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        let profile_space = current_space_id(&dragged_tree)?;
+        let dragged_profile = persisted_profile_ratios(&probe_root, profile_space)?;
+        let dragged_tree_ratios = tree_ratios(&dragged_tree);
+        let constrained_window = tree_window_ids(&dragged_tree)
+            .first()
+            .copied()
+            .ok_or_else(|| ProbeFailure::Failed("profile tree had no windows".into()))?;
+        let minimum_width = desktop
+            .size_limits(constrained_window)
+            .map_err(|error| ProbeFailure::Failed(format!("profile size limits: {error}")))?
+            .min_width
+            .filter(|width| *width > 0.0)
+            .ok_or_else(|| {
+                ProbeFailure::Failed(format!(
+                    "profile helper minimum width was unavailable for {constrained_window:?}"
+                ))
+            })?;
+        let minimum_deadline = Instant::now() + Duration::from_secs(2);
+        let mut minimum_frame = None;
+        while Instant::now() < minimum_deadline {
+            pump_main_loop(Duration::from_millis(50));
+            minimum_frame = desktop
+                .live_window(constrained_window)
+                .map_err(|error| ProbeFailure::Failed(format!("minimum frame read: {error}")))?
+                .and_then(|window| window.frame);
+            if minimum_frame.is_some_and(|frame| frame.size.width + 1.0 >= minimum_width) {
+                break;
+            }
+        }
+        if dragged_profile[0] > 0.002
+            || !minimum_frame.is_some_and(|frame| frame.size.width + 1.0 >= minimum_width)
+        {
+            return Err(ProbeFailure::Failed(format!(
+                "handle edit did not reach the minimum-frame boundary: profile={dragged_profile:?} min={minimum_width} frame={minimum_frame:?}"
+            )));
+        }
+        let minimum_profile = dragged_profile.clone();
+        let store_before_invalid = fs::read(probe_root.join("profiles.json")).map_err(|error| {
+            ProbeFailure::Failed(format!("read profile before invalid ratio: {error}"))
+        })?;
+        let invalid_ratio = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-invalid","method":"layout","params":{"operation":"profileSet","slot":"0","ratio":"1"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if rpc_response_succeeded(&invalid_ratio) {
+            return Err(ProbeFailure::Failed(format!(
+                "invalid profile ratio was accepted: {invalid_ratio}"
+            )));
+        }
+        let store_after_invalid = fs::read(probe_root.join("profiles.json")).map_err(|error| {
+            ProbeFailure::Failed(format!("read profile after invalid ratio: {error}"))
+        })?;
+        let tree_after_invalid = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-tree-after-invalid","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        if store_after_invalid != store_before_invalid
+            || ratios_changed(&dragged_tree_ratios, &tree_ratios(&tree_after_invalid))
+        {
+            return Err(ProbeFailure::Failed(
+                "invalid profile ratio changed memory or persistent state".into(),
+            ));
+        }
+
+        let reset = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-reset","method":"layout","params":{"operation":"reset"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if !profile_applied(&reset) {
+            return Err(ProbeFailure::Failed(format!(
+                "profile reset failed: {reset}"
+            )));
+        }
+        let reset_profile = persisted_profile_ratios(&probe_root, profile_space)?;
+        if reset_profile.len() != minimum_profile.len()
+            || reset_profile
+                .iter()
+                .any(|ratio| (*ratio - spool_domain::DEFAULT_SLOT_RATIO).abs() > 1e-12)
+        {
+            return Err(ProbeFailure::Failed(format!(
+                "profile reset did not fill the current profile with defaults: {reset_profile:?}"
+            )));
+        }
+
+        let undo_reset = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-undo-reset","method":"layout","params":{"operation":"undoReset"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if !profile_applied(&undo_reset)
+            || persisted_profile_ratios(&probe_root, profile_space)? != minimum_profile
+        {
+            return Err(ProbeFailure::Failed(format!(
+                "undoReset did not restore the complete handle-edited profile: {undo_reset}"
+            )));
+        }
+
+        let reset_before_set = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-reset-before-set","method":"layout","params":{"operation":"reset"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if !profile_applied(&reset_before_set) {
+            return Err(ProbeFailure::Failed(format!(
+                "reset before profile set failed: {reset_before_set}"
+            )));
+        }
+
+        let profile_set = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-set","method":"layout","params":{"operation":"profileSet","slot":"0","ratio":"0.5"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if !profile_applied(&profile_set) {
+            return Err(ProbeFailure::Failed(format!(
+                "profile set failed: {profile_set}"
+            )));
+        }
+        let persisted_set = persisted_profile_ratios(&probe_root, profile_space)?;
+        let expected_set = minimum_profile
+            .iter()
+            .enumerate()
+            .map(|(slot, ratio)| if slot == 0 { 0.5 } else { *ratio })
+            .collect::<Vec<_>>();
+        if persisted_set != expected_set {
+            return Err(ProbeFailure::Failed(format!(
+                "profile set changed the wrong slots: expected={expected_set:?} actual={persisted_set:?}"
+            )));
+        }
+        let undo_after_set = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-undo-after-set","method":"layout","params":{"operation":"undoReset"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if !profile_outcome(&undo_after_set, "noResetSnapshot") {
+            return Err(ProbeFailure::Failed(format!(
+                "successful profile set did not invalidate reset snapshot: {undo_after_set}"
+            )));
+        }
+
+        let reset_again = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-reset-again","method":"layout","params":{"operation":"reset"}}"#,
+            Duration::from_secs(5),
+        )?;
+        let undo_again = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-undo-again","method":"layout","params":{"operation":"undoReset"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if !profile_applied(&reset_again)
+            || !profile_applied(&undo_again)
+            || persisted_profile_ratios(&probe_root, profile_space)? != expected_set
+        {
+            return Err(ProbeFailure::Failed(format!(
+                "repeated reset/undo did not restore the pre-reset profile: reset={reset_again} undo={undo_again}"
+            )));
+        }
+        let persisted_tree = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-tree-persisted","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        let persisted_tree_ratios = tree_ratios(&persisted_tree);
+        probe_log!(
+            "real_daemon_profile_lifecycle=pass invalid:unchanged reset:defaults undo:restored set:invalidatedReset"
+        );
+
+        stop_probe_daemon(&socket, &mut child);
+        child = spawn_probe_daemon_with_windows(&daemon, window_ids, &probe_root, &socket)?;
+        wait_for_live_socket(&socket, Duration::from_secs(5))?;
+        wait_for_log_stage(
+            &probe_root.join("daemon.log"),
+            "run_loop_enter",
+            Duration::from_secs(5),
+        )?;
+        pump_main_loop(Duration::from_millis(500));
+        wait_for_daemon_responsive(&socket, Duration::from_secs(5))?;
+        let restarted_tree = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-tree-restarted","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        if persisted_profile_ratios(&probe_root, profile_space)? != expected_set
+            || ratios_changed(&persisted_tree_ratios, &tree_ratios(&restarted_tree))
+        {
+            return Err(ProbeFailure::Failed(format!(
+                "profile did not survive daemon restart: expected={expected_set:?} tree={restarted_tree}"
+            )));
+        }
+        let undo_after_restart = send_probe_rpc(
+            &socket,
+            r#"{"id":"profile-undo-after-restart","method":"layout","params":{"operation":"undoReset"}}"#,
+            Duration::from_secs(5),
+        )?;
+        if !profile_outcome(&undo_after_restart, "noResetSnapshot") {
+            return Err(ProbeFailure::Failed(format!(
+                "daemon restart preserved an in-memory undo snapshot: {undo_after_restart}"
+            )));
+        }
+        probe_log!("real_daemon_profile_restart=pass ratios:{expected_set:?} undo:noResetSnapshot");
     }
-    assert_no_daemon_overlay(desktop, daemon_pid, target_rect)?;
-    probe_log!(
-        "real_daemon_native_drag=pass modifiers:none tree_unchanged:true overlay:false order:{before_drag_windows:?}"
-    );
     stop_probe_daemon(&socket, &mut child);
     Ok(())
 }
@@ -629,6 +885,84 @@ fn tree_ratios(response: &str) -> Vec<f64> {
         visit(&value, &mut ratios);
     }
     ratios
+}
+
+fn current_space_id(response: &str) -> Result<SpaceId, ProbeFailure> {
+    let value: serde_json::Value = serde_json::from_str(response)
+        .map_err(|error| ProbeFailure::Failed(format!("decode tree response: {error}")))?;
+    value
+        .get("data")
+        .and_then(|data| data.get("spaces"))
+        .and_then(serde_json::Value::as_array)
+        .and_then(|spaces| {
+            spaces.iter().find(|space| {
+                space.get("current").and_then(serde_json::Value::as_bool) == Some(true)
+            })
+        })
+        .and_then(|space| space.get("spaceId"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|space| space.parse::<u64>().ok())
+        .map(SpaceId)
+        .ok_or_else(|| ProbeFailure::Failed("tree response had no current SpaceId".into()))
+}
+
+fn persisted_profile_ratios(root: &Path, space: SpaceId) -> Result<Vec<f64>, ProbeFailure> {
+    let path = root.join("profiles.json");
+    let bytes = fs::read(&path)
+        .map_err(|error| ProbeFailure::Failed(format!("read profile store: {error}")))?;
+    let value: serde_json::Value = serde_json::from_slice(&bytes)
+        .map_err(|error| ProbeFailure::Failed(format!("decode profile store: {error}")))?;
+    let profiles = value
+        .get("spaces")
+        .and_then(serde_json::Value::as_object)
+        .ok_or_else(|| ProbeFailure::Failed("profile store had no spaces object".into()))?;
+    let ratios = profiles
+        .get(&space.0.to_string())
+        .and_then(serde_json::Value::as_array)
+        .ok_or_else(|| {
+            ProbeFailure::Failed(format!("profile store had no profile for Space {space:?}"))
+        })?;
+    ratios
+        .iter()
+        .map(|ratio| {
+            ratio
+                .as_f64()
+                .ok_or_else(|| ProbeFailure::Failed("profile ratio was not numeric".into()))
+        })
+        .collect()
+}
+
+fn rpc_response_succeeded(response: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(response)
+        .ok()
+        .and_then(|value| value.get("success").and_then(serde_json::Value::as_bool))
+        == Some(true)
+}
+
+fn profile_applied(response: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(response)
+        .ok()
+        .is_some_and(|value| {
+            value.get("success").and_then(serde_json::Value::as_bool) == Some(true)
+                && value
+                    .get("data")
+                    .and_then(|data| data.get("status"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("applied")
+        })
+}
+
+fn profile_outcome(response: &str, expected: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(response)
+        .ok()
+        .is_some_and(|value| {
+            value.get("success").and_then(serde_json::Value::as_bool) == Some(true)
+                && value
+                    .get("data")
+                    .and_then(|data| data.get("outcome"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some(expected)
+        })
 }
 
 fn ratios_changed(before: &[f64], after: &[f64]) -> bool {

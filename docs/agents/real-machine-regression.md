@@ -337,6 +337,18 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 ## Conditional Cases
 
+### RM-PROFILE-001 — Split Handle profile edit, reset, undo, and restart persistence
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、input-monitoring
+- Capability：Split Handle profile edit, reset, undo, and restart persistence
+- Granularity：Handle editing, minimum-frame non-writeback, ratio validation, reset/undo invalidation, and restart persistence are ordered phases of one Slot Profile lifecycle using the same temporary daemon/window fixture; each phase sets up the profile fact consumed by the next, so splitting them would not independently prove the profile remains authoritative end to end.
+- Spec basis：`.scratch/chain-layout/issues/04-profile-handle-reset-undo.md` 明确要求 domain、EngineHost、CLI contract 与真实 Split Handle probe 在同一切片中覆盖全链缩放、最小尺寸裁剪、非法比例、reset/undo 生命周期与重启持久化。
+
+- Method：通过真实 daemon 连续拖动横向与纵向 Split Handle，读取 Profile Store 与树比例；再拖横向 handle 到可见区边界，使受限窗口达到 AX 最小宽度并确认 profile 不回写；提交越界 ratio 验证零副作用；执行 reset、undoReset、再次 reset 后 profile set，验证快照替换与失效规则；最后重启同一临时 daemon，验证 profile 恢复且内存 undo 快照不恢复。
+- Pass：两个 handle 方向都改变 Slot Profile，第二次拖动仍在既有延迟边界内；最小尺寸下实际 frame 满足 AX 最小宽度，而存储 profile 保持 handle 编辑值；非法 ratio 不改变内存、持久化或布局；reset 将当前 Space 的完整 profile 填为默认，undoReset 只恢复一次完整快照，成功 profile set 后旧快照返回 `noResetSnapshot`；重启后 profile 恢复且 undoReset 仍返回 `noResetSnapshot`。
+- Evidence boundary：最小尺寸导致的窗口四态/实际 frame 约束仍由 `RM-WRITE-001` 验证；本 case 只证明 profile 不接收该 frame 约束写回，不把 deterministic frame 测试冒充真机通过。
+
 ### RM-APP-001 — Representative real-application lifecycle
 
 - Class：desktop-disruptive

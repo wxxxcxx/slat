@@ -695,7 +695,7 @@ fn dispatch_value(
             let Some(layout) = parse_layout_request(request.params.as_ref()) else {
                 return RPCResponse::failure(
                     request.id.clone(),
-                    "Layout requires 'operation' = 'swap' or 'insert' with a valid target",
+                    "Layout requires a valid swap, insert, profileSet, reset, or undoReset request",
                 );
             };
             let command = match layout {
@@ -706,6 +706,13 @@ fn dispatch_value(
                 LayoutRequest::InsertFocused(edge) => {
                     spool_domain::EngineCommand::InsertFocused(edge)
                 }
+                LayoutRequest::ProfileSet { slot, ratio } => {
+                    spool_domain::EngineCommand::SetSlotProfileRatio { slot, ratio }
+                }
+                LayoutRequest::ProfileReset => spool_domain::EngineCommand::ResetSlotProfile,
+                LayoutRequest::ProfileUndoReset => {
+                    spool_domain::EngineCommand::UndoSlotProfileReset
+                }
             };
             match engine.execute(command) {
                 spool_domain::EngineCommandResult::Swapped { outcome } => {
@@ -713,6 +720,9 @@ fn dispatch_value(
                 }
                 spool_domain::EngineCommandResult::Inserted { outcome } => {
                     RPCResponse::success(request.id.clone(), insert_outcome_payload(outcome))
+                }
+                spool_domain::EngineCommandResult::SlotProfileEdited { outcome } => {
+                    RPCResponse::success(request.id.clone(), profile_outcome_payload(outcome))
                 }
                 _ => RPCResponse::failure(request.id.clone(), "Layout returned an invalid result"),
             }
@@ -903,7 +913,7 @@ enum SwapRequest {
     Containers(spool_domain::ContainerId, spool_domain::ContainerId),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 enum LayoutRequest {
     Swap(spool_domain::FocusDirection),
     InsertWindow {
@@ -911,6 +921,12 @@ enum LayoutRequest {
         slot: usize,
     },
     InsertFocused(spool_domain::ChainEdge),
+    ProfileSet {
+        slot: usize,
+        ratio: f64,
+    },
+    ProfileReset,
+    ProfileUndoReset,
 }
 
 fn parse_layout_request(
@@ -933,7 +949,22 @@ fn parse_layout_request(
             Some("last") => Some(LayoutRequest::InsertFocused(spool_domain::ChainEdge::Last)),
             _ => None,
         },
+        (Some("profileSet"), 3) => {
+            let slot = params.get("slot")?.parse().ok()?;
+            let ratio = params.get("ratio")?.parse().ok()?;
+            spool_domain::SlotProfile::is_valid_ratio(ratio)
+                .then_some(LayoutRequest::ProfileSet { slot, ratio })
+        }
+        (Some("reset"), 1) => Some(LayoutRequest::ProfileReset),
+        (Some("undoReset"), 1) => Some(LayoutRequest::ProfileUndoReset),
         _ => None,
+    }
+}
+
+fn profile_outcome_payload(outcome: spool_domain::SlotProfileEditOutcome) -> Value {
+    match outcome {
+        spool_domain::SlotProfileEditOutcome::Applied => json!({"status": "applied"}),
+        _ => json!({"outcome": outcome.as_str()}),
     }
 }
 
@@ -1397,6 +1428,31 @@ mod tests {
                 spool_domain::ChainEdge::Last
             ))
         );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "1".into()),
+                ("ratio".into(), "0.4".into()),
+            ]))),
+            Some(super::LayoutRequest::ProfileSet {
+                slot: 1,
+                ratio: 0.4,
+            })
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([(
+                "operation".into(),
+                "reset".into(),
+            )]))),
+            Some(super::LayoutRequest::ProfileReset)
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([(
+                "operation".into(),
+                "undoReset".into(),
+            )]))),
+            Some(super::LayoutRequest::ProfileUndoReset)
+        );
         for invalid in [
             HashMap::new(),
             HashMap::from([("direction".into(), "left".into())]),
@@ -1417,6 +1473,21 @@ mod tests {
             HashMap::from([
                 ("operation".into(), "insert".into()),
                 ("edge".into(), "middle".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "0".into()),
+                ("ratio".into(), "0".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "0".into()),
+                ("ratio".into(), "1".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "0".into()),
+                ("ratio".into(), "NaN".into()),
             ]),
         ] {
             assert_eq!(super::parse_layout_request(Some(&invalid)), None);

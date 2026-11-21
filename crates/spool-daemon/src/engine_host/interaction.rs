@@ -90,6 +90,7 @@ where
         }
         let placements = self.current_split_handle_placements();
         if self.split_handle_drag.begin(point, &placements) {
+            self.split_handle_profile_changed = false;
             self.scheduler.set_gate(ReconcileGate::Dragging, false);
             self.refresh_pointer_cursor_at(point);
             return;
@@ -110,13 +111,14 @@ where
                 .current_space_view()
                 .map(|view| view.spine_tree().config.min_container_size);
             if let Some(min_size) = min_size {
-                self.engine.adjust_ratio(
+                let changed = self.engine.adjust_ratio(
                     change.split_id,
                     change.left_child_index,
                     change.delta,
                     min_size,
                     change.parent_rect,
                 );
+                self.split_handle_profile_changed |= changed;
             }
             let placements = self.current_split_handle_placements();
             if let Some(space) = self.engine.current_space() {
@@ -129,11 +131,15 @@ where
     }
 
     fn end_pointer_interaction(&mut self, point: spool_domain::Point) {
+        let profile_changed = self.split_handle_profile_changed;
+        self.split_handle_profile_changed = false;
         if self.split_handle_drag.end() {
             self.scheduler.set_gate(ReconcileGate::Dragging, true);
             self.refresh_pointer_cursor_at(point);
             self.apply_interactive_layout();
-            self.persist_slot_profiles();
+            if profile_changed {
+                self.persist_slot_profiles();
+            }
         }
     }
 
@@ -161,7 +167,11 @@ where
     }
 
     pub(super) fn cancel_all_pointer_interactions(&mut self) {
+        if self.split_handle_profile_changed {
+            self.persist_slot_profiles();
+        }
         self.split_handle_drag.end();
+        self.split_handle_profile_changed = false;
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
         self.interaction.present_drag_target(None);
         self.interaction.update_split_handles(&[]);

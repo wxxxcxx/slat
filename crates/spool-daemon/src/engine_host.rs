@@ -146,6 +146,7 @@ where
     interaction: Box<dyn InteractionPresenting>,
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
+    split_handle_profile_changed: bool,
     desktop_io_enabled: bool,
     floating_geometry_settling: bool,
     floating_display_returns: BTreeMap<(WindowId, DisplayId), FloatingDisplayReturn>,
@@ -217,6 +218,7 @@ where
             interaction: ui.interaction,
             profile_store: profile_store.clone(),
             split_handle_drag: SplitHandleDrag::default(),
+            split_handle_profile_changed: false,
             desktop_io_enabled: true,
             floating_geometry_settling: false,
             floating_display_returns: BTreeMap::new(),
@@ -254,6 +256,11 @@ where
                         outcome: Err(spool_domain::WindowInsertError::Busy),
                     }
                 }
+                EngineCommand::SetSlotProfileRatio { .. }
+                | EngineCommand::ResetSlotProfile
+                | EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
+                    outcome: spool_domain::SlotProfileEditOutcome::Busy,
+                },
             };
         }
         let result = self.engine.execute(command);
@@ -310,6 +317,13 @@ where
             }
             EngineCommandResult::Inserted { outcome: Ok(_) } => self.apply_current_layout(),
             EngineCommandResult::Inserted { outcome: Err(_) } => {}
+            EngineCommandResult::SlotProfileEdited {
+                outcome: spool_domain::SlotProfileEditOutcome::Applied,
+            } => {
+                self.apply_current_layout();
+                self.persist_slot_profiles();
+            }
+            EngineCommandResult::SlotProfileEdited { outcome: _ } => {}
         }
         result
     }

@@ -104,10 +104,14 @@ pub struct SlotProfile {
 }
 
 impl SlotProfile {
+    pub fn is_valid_ratio(ratio: f64) -> bool {
+        ratio.is_finite() && ratio > 0.0 && ratio < 1.0
+    }
+
     pub fn from_ratios(ratios: Vec<f64>) -> Option<Self> {
         ratios
             .iter()
-            .all(|ratio| ratio.is_finite() && *ratio > 0.0 && *ratio < 1.0)
+            .all(|ratio| Self::is_valid_ratio(*ratio))
             .then_some(Self { ratios })
     }
 
@@ -127,6 +131,34 @@ impl SlotProfile {
 
     pub fn ratio(&self, slot: usize) -> f64 {
         self.ratios.get(slot).copied().unwrap_or(DEFAULT_SLOT_RATIO)
+    }
+
+    /// Sets one slot ratio without shortening any stored profile entries.
+    pub fn set_ratio(&mut self, slot: usize, ratio: f64) -> bool {
+        if !Self::is_valid_ratio(ratio) {
+            return false;
+        }
+        self.ensure_len(slot + 1);
+        if self.ratios[slot] == ratio {
+            return false;
+        }
+        self.ratios[slot] = ratio;
+        true
+    }
+
+    /// Applies a drag delta, clamping only the user-editable ratio bounds.
+    pub fn adjust_ratio(&mut self, slot: usize, delta: f64) -> bool {
+        if !delta.is_finite() {
+            return false;
+        }
+        self.ensure_len(slot + 1);
+        let current = self.ratios[slot];
+        let next = (current + delta).clamp(0.001, 0.999);
+        if next == current {
+            return false;
+        }
+        self.ratios[slot] = next;
+        true
     }
 
     /// Exposes the ratio as Container Tree child weights. The two normalized

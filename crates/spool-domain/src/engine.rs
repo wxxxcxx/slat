@@ -6,11 +6,11 @@ use crate::{
     ChainEdge, ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree,
     DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner,
     KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory,
-    LayoutPassReport, LiveWindow, NodeId, Rect, Size, SpaceId, StandInPresenter, WindowClass,
-    WindowId, WindowInsertError, WindowReading, WindowWriting,
+    LayoutPassReport, LiveWindow, NodeId, Rect, Size, SlotProfileEditOutcome, SpaceId,
+    StandInPresenter, WindowClass, WindowId, WindowInsertError, WindowReading, WindowWriting,
 };
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EngineCommand {
     Toggle,
     ToggleFloating,
@@ -28,6 +28,12 @@ pub enum EngineCommand {
         slot: usize,
     },
     InsertFocused(ChainEdge),
+    SetSlotProfileRatio {
+        slot: usize,
+        ratio: f64,
+    },
+    ResetSlotProfile,
+    UndoSlotProfileReset,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,6 +91,9 @@ pub enum EngineCommandResult {
     },
     Inserted {
         outcome: Result<usize, WindowInsertError>,
+    },
+    SlotProfileEdited {
+        outcome: SlotProfileEditOutcome,
     },
 }
 
@@ -173,6 +182,17 @@ impl EngineState {
             },
             EngineCommand::InsertFocused(edge) => EngineCommandResult::Inserted {
                 outcome: self.spaces.insert_focused_at_edge(edge),
+            },
+            EngineCommand::SetSlotProfileRatio { slot, ratio } => {
+                EngineCommandResult::SlotProfileEdited {
+                    outcome: self.spaces.set_current_slot_ratio(slot, ratio),
+                }
+            }
+            EngineCommand::ResetSlotProfile => EngineCommandResult::SlotProfileEdited {
+                outcome: self.spaces.reset_current_slot_profile(),
+            },
+            EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
+                outcome: self.spaces.undo_current_slot_profile_reset(),
             },
         }
     }
@@ -421,9 +441,9 @@ impl EngineState {
         delta: f64,
         min_size: Size,
         parent_rect: Rect,
-    ) {
+    ) -> bool {
         self.spaces
-            .adjust_ratio(split_id, child_index, delta, min_size, parent_rect);
+            .adjust_ratio(split_id, child_index, delta, min_size, parent_rect)
     }
 
     pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {

@@ -1000,6 +1000,12 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
     let store = crate::profile_store::SlotProfileStore::at(&path);
     let mut host = host_with_scripted_store(scripted_scenario(&[1, 2]), store.clone());
     host.start();
+    assert_eq!(
+        host.execute(EngineCommand::ResetSlotProfile),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
     let visible = host.target_display().unwrap().visible_frame;
     let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
     let handle = spool_domain::split_handle_placements(&tree, visible)
@@ -1029,6 +1035,314 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
         .get(&SpaceId(1))
         .expect("successful handle release writes the profile");
     assert!(profile.ratio(0) > spool_domain::DEFAULT_SLOT_RATIO);
+    assert_eq!(
+        host.execute(EngineCommand::UndoSlotProfileReset),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::NoResetSnapshot,
+        },
+        "a successful handle drag invalidates the reset snapshot"
+    );
+    let persisted = profile.clone();
+    drop(host);
+
+    let mut restarted = host_with_scripted_store(
+        scripted_scenario(&[1, 2]),
+        crate::profile_store::SlotProfileStore::at(&path),
+    );
+    restarted.start();
+    assert_eq!(
+        restarted
+            .engine
+            .current_space_view()
+            .unwrap()
+            .slot_profile(),
+        &persisted,
+        "a handle-edited profile must survive daemon restart"
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profile() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-profile-minimum-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    scenario.desktop.state().borrow_mut().limits.insert(
+        WindowId(1),
+        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(365.0, 100.0)), None),
+    );
+    let writer = scenario.writer.clone();
+    let mut host = host_with_scripted_store(scenario, store.clone());
+    host.start();
+
+    let writes_before = writer.writes().borrow().len();
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.25,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    let constrained_frame = writer.writes().borrow()[writes_before..]
+        .iter()
+        .rev()
+        .find(|write| {
+            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
+        })
+        .and_then(|write| write.frame)
+        .expect("minimum-constrained layout places the real window");
+    assert!((constrained_frame.size.width - 365.0).abs() < 1e-9);
+    assert_eq!(
+        store.load().profiles[&SpaceId(1)].ratios(),
+        &[0.25, spool_domain::DEFAULT_SLOT_RATIO]
+    );
+
+    let visible = host.target_display().unwrap().visible_frame;
+    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let handle = spool_domain::split_handle_placements(&tree, visible)
+        .into_iter()
+        .next()
+        .expect("three windows expose a split handle");
+    let start = Point::new(
+        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
+        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 50.0, start.y),
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 50.0, start.y),
+    });
+
+    let edited = store.load().profiles[&SpaceId(1)].ratio(0);
+    assert!((edited - (0.25 + 50.0 / visible.size.width)).abs() < 1e-9);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-profile-clamped-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let mut host = host_with_scripted_store(scripted_scenario(&[1, 2]), store);
+    host.start();
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.999,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    let sentinel = br#"{ "spaces": { "1": [0.999] } }"#;
+    std::fs::write(&path, sentinel).unwrap();
+
+    let visible = host.target_display().unwrap().visible_frame;
+    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let handle = spool_domain::split_handle_placements(&tree, visible)
+        .into_iter()
+        .next()
+        .expect("two windows expose a split handle");
+    let start = Point::new(
+        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
+        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 50.0, start.y),
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 50.0, start.y),
+    });
+
+    assert_eq!(std::fs::read(&path).unwrap(), sentinel);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn canceled_handle_gesture_persists_the_ratio_it_already_changed() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-profile-cancel-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let mut host = host_with_scripted_store(scripted_scenario(&[1, 2]), store.clone());
+    host.start();
+    let visible = host.target_display().unwrap().visible_frame;
+    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let handle = spool_domain::split_handle_placements(&tree, visible)
+        .into_iter()
+        .next()
+        .expect("two windows expose a split handle");
+    let start = Point::new(
+        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
+        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 50.0, start.y),
+    });
+
+    host.cancel_all_pointer_interactions();
+
+    let persisted = store.load().profiles[&SpaceId(1)].ratio(0);
+    assert!(persisted > spool_domain::DEFAULT_SLOT_RATIO);
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-profile-commands-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let mut host = host_with_scripted_store(scenario, store.clone());
+    host.start();
+
+    let writes_before_set = writer.writes().borrow().len();
+    let first_width_before = writer
+        .writes()
+        .borrow()
+        .iter()
+        .rev()
+        .find(|write| {
+            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
+        })
+        .and_then(|write| write.frame)
+        .expect("initial layout places window 1")
+        .size
+        .width;
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.25,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    let writes = writer.writes();
+    let writes = writes.borrow();
+    assert!(writes.len() > writes_before_set);
+    let first_width_after = writes[writes_before_set..]
+        .iter()
+        .find(|write| {
+            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
+        })
+        .and_then(|write| write.frame)
+        .expect("profile set rewrites window 1")
+        .size
+        .width;
+    assert!(first_width_after < first_width_before);
+    drop(writes);
+    assert_eq!(
+        store.load().profiles[&SpaceId(1)].ratios(),
+        &[0.25, spool_domain::DEFAULT_SLOT_RATIO]
+    );
+
+    let writes_before_reset = writer.writes().borrow().len();
+    assert_eq!(
+        host.execute(EngineCommand::ResetSlotProfile),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    assert!(writer.writes().borrow().len() > writes_before_reset);
+    assert_eq!(
+        store.load().profiles[&SpaceId(1)].ratios(),
+        &[spool_domain::DEFAULT_SLOT_RATIO; 2]
+    );
+    assert_eq!(
+        host.execute(EngineCommand::UndoSlotProfileReset),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    assert_eq!(store.load().profiles[&SpaceId(1)].ratios()[0], 0.25);
+    assert_eq!(
+        host.execute(EngineCommand::UndoSlotProfileReset),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::NoResetSnapshot,
+        }
+    );
+
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.4,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    let persisted = store.load().profiles[&SpaceId(1)].clone();
+    let writes_before_invalid = writer.writes().borrow().len();
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 1.0,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::InvalidRatio,
+        }
+    );
+    assert_eq!(store.load().profiles[&SpaceId(1)], persisted);
+    assert_eq!(writer.writes().borrow().len(), writes_before_invalid);
+
+    drop(host);
+    let mut restarted = host_with_scripted_store(
+        scripted_scenario(&[1, 2, 3]),
+        crate::profile_store::SlotProfileStore::at(&path),
+    );
+    restarted.start();
+    assert_eq!(
+        restarted
+            .engine
+            .current_space_view()
+            .unwrap()
+            .slot_profile(),
+        &persisted
+    );
+    assert_eq!(
+        restarted.execute(EngineCommand::UndoSlotProfileReset),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::NoResetSnapshot,
+        },
+        "the in-memory undo snapshot must not survive daemon restart"
+    );
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 

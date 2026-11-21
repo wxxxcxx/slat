@@ -62,7 +62,7 @@ pub use keybinding::{
 pub use known_spaces::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
     KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces,
-    LiveWindowReconcileOutcome, SpaceCreationOutcome, WindowInsertError,
+    LiveWindowReconcileOutcome, SlotProfileEditOutcome, SpaceCreationOutcome, WindowInsertError,
 };
 pub use layout::{
     LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,

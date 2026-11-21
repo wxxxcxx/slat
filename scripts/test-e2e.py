@@ -137,6 +137,11 @@ def read_log(path: Path) -> str:
         return ""
 
 
+def read_profile_ratios(path: Path, space_id: str) -> list[float]:
+    payload = json.loads(path.read_text())
+    return payload["spaces"][space_id]
+
+
 def assert_log_stages(path: Path) -> None:
     text = read_log(path)
     for stage in ("appkit_ready", "ipc_ready", "rpc_answered", "stopped"):
@@ -746,6 +751,36 @@ def command_surface(binary: Path, root: Path) -> None:
         expected_code=1,
     )
     check(
+        "layout profile set",
+        ["layout", "profile", "set", "1", "0.4"],
+        {"status": "applied"},
+        stdout="Set slot 1 ratio to 0.4",
+        params={"operation": "profileSet", "slot": "1", "ratio": "0.4"},
+    )
+    check(
+        "layout profile reset",
+        ["layout", "reset"],
+        {"status": "applied"},
+        stdout="Reset the current Space Slot Profile",
+        params={"operation": "reset"},
+    )
+    check(
+        "layout profile undo reset",
+        ["layout", "undoReset"],
+        {"status": "applied"},
+        stdout="Restored the Slot Profile",
+        params={"operation": "undoReset"},
+    )
+    for invalid_ratio in ("0", "1", "-0.1", "NaN", "inf"):
+        code, output, error = capture(
+            [str(binary), "layout", "profile", "set", "0", invalid_ratio], env
+        )
+        if code != 1 or error or "Invalid ratio" not in output:
+            raise AssertionError(
+                f"invalid profile ratio {invalid_ratio!r} was not rejected locally: "
+                f"{(code, output, error)!r}"
+            )
+    check(
         "layout insert invalid slot",
         ["layout", "insert", "42", "99"],
         {"outcome": "invalidSlot"},
@@ -1033,6 +1068,10 @@ def rpc_matrix(binary: Path, root: Path) -> None:
             ("layout", {"operation": "insert", "windowId": "42", "slot": "0"}),
             ("layout", {"operation": "insert", "edge": "first"}),
             ("layout", {"operation": "insert", "windowId": "not-a-window", "slot": "0"}),
+            ("layout", {"operation": "profileSet", "slot": "0", "ratio": "0.4"}),
+            ("layout", {"operation": "profileSet", "slot": "0", "ratio": "1"}),
+            ("layout", {"operation": "reset"}),
+            ("layout", {"operation": "undoReset"}),
             ("rescue", None),
             ("retile", {"direction": "left"}),
             ("status", None),
@@ -1135,12 +1174,12 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         )
         assert invalid["success"] is False
         assert invalid["error"] == (
-            "Layout requires 'operation' = 'swap' or 'insert' with a valid target"
+            "Layout requires a valid swap, insert, profileSet, reset, or undoReset request"
         )
         missing = rpc(socket_path, "layout", "engine-layout-missing")
         assert missing["success"] is False
         assert missing["error"] == (
-            "Layout requires 'operation' = 'swap' or 'insert' with a valid target"
+            "Layout requires a valid swap, insert, profileSet, reset, or undoReset request"
         )
 
         no_neighbour = rpc(
@@ -1198,10 +1237,12 @@ def rust_queued_reconcile(binary: Path, root: Path) -> None:
 def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
     socket_path = root / "spool.sock"
     log_path = root / "daemon.log"
+    profile_path = root / "profiles.json"
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_PROFILE_PATH"] = str(profile_path)
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     env["SPOOL_E2E_FOCUS_TREE"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
@@ -1312,6 +1353,59 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         assert invalid_code == 1 and not invalid_error
         assert "invalidSlot" in invalid_output
 
+        profile_tree = rpc(socket_path, "tree", "profile-tree-before")
+        space_id = profile_tree["data"]["spaces"][0]["spaceId"]
+        invalid_ratio = rpc(
+            socket_path,
+            "layout",
+            "profile-invalid-ratio",
+            params={"operation": "profileSet", "slot": "0", "ratio": "1"},
+        )
+        assert invalid_ratio["success"] is False
+        assert not profile_path.exists(), "invalid ratio must not create profile state"
+        invalid_cli_code, invalid_cli_output, invalid_cli_error = capture(
+            [str(binary), "layout", "profile", "set", "0", "NaN"], env
+        )
+        assert invalid_cli_code == 1 and not invalid_cli_error
+        assert "Invalid ratio" in invalid_cli_output
+        assert not profile_path.exists(), "invalid CLI ratio must not write profile state"
+
+        profile_set = run(
+            [str(binary), "layout", "profile", "set", "0", "0.25"], env=env
+        )
+        assert "Set slot 0 ratio to 0.25" in profile_set.stdout
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.25,
+            0.6180339887498949,
+        ]
+
+        reset = run([str(binary), "layout", "reset"], env=env)
+        assert "Reset the current Space Slot Profile" in reset.stdout
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.6180339887498949,
+            0.6180339887498949,
+        ]
+        undo = run([str(binary), "layout", "undoReset"], env=env)
+        assert "Restored the Slot Profile" in undo.stdout
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.25,
+            0.6180339887498949,
+        ]
+
+        profile_set_again = run(
+            [str(binary), "layout", "profile", "set", "0", "0.4"], env=env
+        )
+        assert profile_set_again.returncode == 0
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.4,
+            0.6180339887498949,
+        ]
+        invalidated_code, invalidated_output, invalidated_error = capture(
+            [str(binary), "layout", "undoReset"], env
+        )
+        assert invalidated_code == 1 and not invalidated_error
+        assert "noResetSnapshot" in invalidated_output
+
         tree = rpc(socket_path, "tree", "tree-focus")
         assert tree["success"] is True
 
@@ -1363,7 +1457,33 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             "data": {"outcome": "notFound"},
         }
 
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.4,
+            0.6180339887498949,
+        ], "swap/insert/container operations must not clear the profile"
+
         assert rpc(socket_path, "quit", "focus-quit")["success"] is True
+        wait_exit(daemon, 0)
+        daemon = spawn([str(binary), "run"], env, root / "daemon-restarted.out")
+        wait_until(lambda: is_live(socket_path), "restarted profile daemon")
+        restarted_tree = rpc(socket_path, "tree", "profile-tree-restarted")
+        restarted_space = restarted_tree["data"]["spaces"][0]["spaceId"]
+        assert read_profile_ratios(profile_path, restarted_space) == [
+            0.4,
+            0.6180339887498949,
+        ]
+        undo_after_restart = rpc(
+            socket_path,
+            "layout",
+            "profile-undo-after-restart",
+            params={"operation": "undoReset"},
+        )
+        assert undo_after_restart == {
+            "id": "profile-undo-after-restart",
+            "success": True,
+            "data": {"outcome": "noResetSnapshot"},
+        }
+        assert rpc(socket_path, "quit", "focus-restarted-quit")["success"] is True
         wait_exit(daemon, 0)
     finally:
         terminate(daemon)

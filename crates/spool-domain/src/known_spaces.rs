@@ -31,6 +31,30 @@ pub enum ActiveSpaceOutcome {
     NoActiveSpace,
 }
 
+/// Result of editing the current Known Space's Slot Profile through a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SlotProfileEditOutcome {
+    Applied,
+    Busy,
+    NoActiveSpace,
+    InvalidSlot,
+    InvalidRatio,
+    NoResetSnapshot,
+}
+
+impl SlotProfileEditOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Applied => "applied",
+            Self::Busy => "busy",
+            Self::NoActiveSpace => "noActiveSpace",
+            Self::InvalidSlot => "invalidSlot",
+            Self::InvalidRatio => "invalidRatio",
+            Self::NoResetSnapshot => "noResetSnapshot",
+        }
+    }
+}
+
 /// Observable result of reconciling one live window into a Known Space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LiveWindowReconcileOutcome {
@@ -377,6 +401,7 @@ pub struct KnownSpaces {
     current_space: Option<SpaceId>,
     spaces: BTreeMap<SpaceId, KnownSpaceState>,
     pending_profiles: BTreeMap<SpaceId, SlotProfile>,
+    reset_snapshots: BTreeMap<SpaceId, SlotProfile>,
     first_seen: BTreeMap<WindowId, u64>,
     next_first_seen_seq: u64,
 }
@@ -395,6 +420,7 @@ impl KnownSpaces {
             current_space: None,
             spaces: BTreeMap::new(),
             pending_profiles: profiles,
+            reset_snapshots: BTreeMap::new(),
             first_seen: BTreeMap::new(),
             next_first_seen_seq: 0,
         }
@@ -484,6 +510,7 @@ impl KnownSpaces {
     }
 
     pub fn set_slot_profile(&mut self, space: SpaceId, profile: SlotProfile) -> bool {
+        self.reset_snapshots.remove(&space);
         if let Some(state) = self.spaces.get_mut(&space) {
             state.slot_profile = profile;
             state.ensure_profile_for_chain();
@@ -492,6 +519,59 @@ impl KnownSpaces {
             self.pending_profiles.insert(space, profile);
             true
         }
+    }
+
+    pub fn set_current_slot_ratio(&mut self, slot: usize, ratio: f64) -> SlotProfileEditOutcome {
+        if !SlotProfile::is_valid_ratio(ratio) {
+            return SlotProfileEditOutcome::InvalidRatio;
+        }
+        let Some(space) = self.current_space else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let editable_slots = state
+            .window_chain
+            .len()
+            .saturating_sub(1)
+            .max(state.slot_profile.ratios().len());
+        if slot >= editable_slots {
+            return SlotProfileEditOutcome::InvalidSlot;
+        }
+        state.slot_profile.set_ratio(slot, ratio);
+        self.reset_snapshots.remove(&space);
+        SlotProfileEditOutcome::Applied
+    }
+
+    pub fn reset_current_slot_profile(&mut self) -> SlotProfileEditOutcome {
+        let Some(space) = self.current_space else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let snapshot = state.slot_profile.clone();
+        let slots = state.window_chain.len().saturating_sub(1);
+        let mut reset = SlotProfile::default();
+        reset.ensure_len(slots.max(snapshot.ratios().len()));
+        state.slot_profile = reset;
+        self.reset_snapshots.insert(space, snapshot);
+        SlotProfileEditOutcome::Applied
+    }
+
+    pub fn undo_current_slot_profile_reset(&mut self) -> SlotProfileEditOutcome {
+        let Some(space) = self.current_space else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let Some(snapshot) = self.reset_snapshots.remove(&space) else {
+            return SlotProfileEditOutcome::NoResetSnapshot;
+        };
+        state.slot_profile = snapshot;
+        SlotProfileEditOutcome::Applied
     }
 
     pub fn parked_window_ids(&self) -> Vec<WindowId> {
@@ -1149,25 +1229,24 @@ impl KnownSpaces {
         delta: f64,
         _min_size: Size,
         _parent_rect: Rect,
-    ) -> ActiveSpaceOutcome {
+    ) -> bool {
+        let Some(space) = self.current_space else {
+            return false;
+        };
         let Some(state) = self.current_state_mut() else {
-            return ActiveSpaceOutcome::NoActiveSpace;
+            return false;
         };
         let Some(slot) = spine_slot_for_split_id(split_id) else {
-            return ActiveSpaceOutcome::Applied;
+            return false;
         };
         if slot >= state.window_chain.len().saturating_sub(1) {
-            return ActiveSpaceOutcome::Applied;
+            return false;
         }
-        let mut ratios = state.slot_profile.ratios().to_vec();
-        ratios.resize(
-            state.window_chain.len().saturating_sub(1),
-            crate::DEFAULT_SLOT_RATIO,
-        );
-        let current = ratios[slot];
-        ratios[slot] = (current + delta).clamp(0.001, 0.999);
-        state.slot_profile = SlotProfile::from_ratios(ratios).unwrap_or_default();
-        ActiveSpaceOutcome::Applied
+        let changed = state.slot_profile.adjust_ratio(slot, delta);
+        if changed {
+            self.reset_snapshots.remove(&space);
+        }
+        changed
     }
 
     pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {
@@ -1460,7 +1539,9 @@ fn directional_chain_neighbour(
 
 #[cfg(test)]
 mod tests {
-    use super::{ChainEdge, KnownSpaceSwitchOutcome, KnownSpaces, WindowInsertError};
+    use super::{
+        ChainEdge, KnownSpaceSwitchOutcome, KnownSpaces, SlotProfileEditOutcome, WindowInsertError,
+    };
     use crate::{
         ContainerSwapOutcome, ContainerSwapRejection, FocusCommand, FocusDirection, FocusOwner,
         FocusWrapping, LayoutConfig, LiveWindow, ProcessId, Rect, SpaceId, Window, WindowClass,
@@ -1930,5 +2011,261 @@ mod tests {
             spaces.switch_space(SpaceId(99)),
             KnownSpaceSwitchOutcome::UnknownSpace
         );
+    }
+
+    #[test]
+    fn profile_ratio_edits_reject_invalid_values_without_mutating_profile() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        let original = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+        spaces.set_slot_profile(SpaceId(1), original.clone());
+
+        for ratio in [0.0, 1.0, -0.1, f64::NAN, f64::INFINITY] {
+            assert_eq!(
+                spaces.set_current_slot_ratio(1, ratio),
+                SlotProfileEditOutcome::InvalidRatio
+            );
+            assert_eq!(spaces.current_view().unwrap().slot_profile(), &original);
+        }
+
+        assert_eq!(
+            spaces.set_current_slot_ratio(1, 0.75),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().slot_profile().ratios(),
+            &[0.2, 0.75]
+        );
+        assert_eq!(
+            spaces.set_current_slot_ratio(9, 0.5),
+            SlotProfileEditOutcome::InvalidSlot
+        );
+        assert_eq!(
+            spaces.set_current_slot_ratio(0, f64::NAN),
+            SlotProfileEditOutcome::InvalidRatio,
+            "ratio validation must win before an otherwise invalid slot changes state"
+        );
+    }
+
+    #[test]
+    fn reset_snapshots_the_complete_current_profile_and_undo_is_one_shot() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        let one = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+        spaces.set_slot_profile(SpaceId(1), one.clone());
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        spaces.reconcile_live_windows(&[live(4, true), live(5, true)], Rect::default());
+        let two = crate::SlotProfile::from_ratios(vec![0.7]).unwrap();
+        spaces.set_slot_profile(SpaceId(2), two.clone());
+        spaces.switch_space(SpaceId(1));
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().slot_profile().ratios(),
+            &[crate::DEFAULT_SLOT_RATIO, crate::DEFAULT_SLOT_RATIO]
+        );
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(spaces.current_view().unwrap().slot_profile(), &one);
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::NoResetSnapshot
+        );
+        assert_eq!(
+            spaces.slot_profile_for_space(SpaceId(2)),
+            Some(&two),
+            "reset/undo in the current Space must not touch another Space"
+        );
+    }
+
+    #[test]
+    fn reset_defaults_every_stored_slot_without_shrinking_the_profile() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.set_slot_profile(
+            SpaceId(1),
+            crate::SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap(),
+        );
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().slot_profile().ratios(),
+            &[crate::DEFAULT_SLOT_RATIO; 3]
+        );
+        spaces.undo_current_slot_profile_reset();
+        assert_eq!(
+            spaces.current_view().unwrap().slot_profile().ratios(),
+            &[0.2, 0.3, 0.4]
+        );
+    }
+
+    #[test]
+    fn successful_profile_edits_clear_undo_but_chain_edits_do_not() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        let original = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+        spaces.set_slot_profile(SpaceId(1), original.clone());
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        assert!(spaces.swap_windows(WindowId(1), WindowId(2)));
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::Applied,
+            "swap does not modify profile and must leave the reset snapshot intact"
+        );
+        assert_eq!(spaces.current_view().unwrap().slot_profile(), &original);
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(spaces.insert_window(WindowId(3), 0), Ok(0));
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::Applied,
+            "insert does not modify profile and must leave the reset snapshot intact"
+        );
+        assert_eq!(spaces.current_view().unwrap().slot_profile(), &original);
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        spaces.remove_window(WindowId(2));
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::Applied,
+            "window membership changes do not modify profile and must remain undoable"
+        );
+        assert_eq!(spaces.current_view().unwrap().slot_profile(), &original);
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        spaces.adjust_ratio(
+            crate::spine_split_id(0),
+            0,
+            0.1,
+            crate::Size::default(),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+        );
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::NoResetSnapshot,
+            "a successful handle edit invalidates the undo snapshot"
+        );
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.set_current_slot_ratio(0, 0.55),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::NoResetSnapshot,
+            "a successful profile set invalidates the undo snapshot"
+        );
+
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        let unchanged = spaces.current_view().unwrap().slot_profile().ratio(0);
+        assert_eq!(
+            spaces.set_current_slot_ratio(0, unchanged),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::NoResetSnapshot,
+            "a successful profile command invalidates undo even when the ratio is unchanged"
+        );
+    }
+
+    #[test]
+    fn handle_edits_preserve_profile_entries_beyond_the_current_chain() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.set_slot_profile(
+            SpaceId(1),
+            crate::SlotProfile::from_ratios(vec![0.2, 0.3, 0.4]).unwrap(),
+        );
+        spaces.remove_window(WindowId(3));
+
+        spaces.adjust_ratio(
+            crate::spine_split_id(0),
+            0,
+            0.1,
+            crate::Size::default(),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+        );
+
+        let ratios = spaces.current_view().unwrap().slot_profile().ratios();
+        assert_eq!(ratios.len(), 3);
+        assert!((ratios[0] - 0.3).abs() < 1e-12);
+        assert_eq!(&ratios[1..], &[0.3, 0.4]);
+    }
+
+    #[test]
+    fn window_minimums_never_become_the_next_handle_drag_baseline() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.set_slot_profile(
+            SpaceId(1),
+            crate::SlotProfile::from_ratios(vec![0.6, 0.5]).unwrap(),
+        );
+
+        spaces.adjust_ratio(
+            crate::spine_split_id(0),
+            0,
+            -0.5,
+            crate::Size::new(900.0, 700.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+        );
+        assert!((spaces.current_view().unwrap().slot_profile().ratio(0) - 0.1).abs() < 1e-12);
+
+        spaces.adjust_ratio(
+            crate::spine_split_id(0),
+            0,
+            0.1,
+            crate::Size::new(900.0, 700.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+        );
+        assert!((spaces.current_view().unwrap().slot_profile().ratio(0) - 0.2).abs() < 1e-12);
     }
 }

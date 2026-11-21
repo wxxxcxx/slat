@@ -105,6 +105,7 @@ enum ProbeCase {
     Capture,
     Input,
     InputLatency,
+    Profile,
     EngineLoop,
     Focus,
     Reconcile,
@@ -117,7 +118,7 @@ enum ProbeCase {
 }
 
 impl ProbeCase {
-    const ALL: [Self; 17] = [
+    const ALL: [Self; 18] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -126,6 +127,7 @@ impl ProbeCase {
         Self::Capture,
         Self::Input,
         Self::InputLatency,
+        Self::Profile,
         Self::EngineLoop,
         Self::Focus,
         Self::Reconcile,
@@ -147,6 +149,7 @@ impl ProbeCase {
             Self::Capture => "RM-CAPTURE-001",
             Self::Input => "RM-INPUT-001",
             Self::InputLatency => "RM-PERF-002",
+            Self::Profile => "RM-PROFILE-001",
             Self::EngineLoop => "RM-PERF-003",
             Self::Focus => "RM-FOCUS-001",
             Self::Reconcile => "RM-RECON-001",
@@ -231,7 +234,7 @@ use focus_floating_probes::{
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
     center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
-    pump_main_loop,
+    probe_split_handle_profile_lifecycle, pump_main_loop,
 };
 use restore_probes::{
     ProbeDiagnostics, ProbeStandIns, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
@@ -841,6 +844,15 @@ fn run_selected_case(
         }
         ProbeCase::InputLatency => {
             probe_interactive_latency(
+                fixture.desktop,
+                fixture.window_ids,
+                fixture.pointer_events,
+                fixture.root,
+            )?;
+            Ok(ProbeOutcome::Passed)
+        }
+        ProbeCase::Profile => {
+            probe_split_handle_profile_lifecycle(
                 fixture.desktop,
                 fixture.window_ids,
                 fixture.pointer_events,
