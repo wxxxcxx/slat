@@ -6,22 +6,23 @@ use spool_domain::{
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
     DragSwapPlacement, EngineCommand, EngineCommandResult, EngineState, FocusBackdropPlacement,
     FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
-    InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome, Point,
-    PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting, ProcessId,
-    ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget, SpaceId,
-    SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
-    SplitOrientation, StandIn, StandInContent, StandInPresenter, Window, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
-    WindowWriting, frame_is_visible,
+    InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
+    PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
+    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget,
+    SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
+    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
+    StandInPresenter, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowLimits, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
 };
 use spool_testkit::{
-    FakePointerInput, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop, ScriptedScenario,
-    ScriptedWindowWriter,
+    FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
+    ScriptedScenario, ScriptedWindowWriter,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
+use std::sync::mpsc;
 
 #[derive(Clone)]
 struct TestDesktop(Rc<RefCell<TestWorld>>);
@@ -348,10 +349,15 @@ impl InteractionPresenting for TestInteraction {
 #[derive(Clone, Default)]
 struct RecordingInteraction {
     calls: Rc<RefCell<Vec<(SpaceId, usize)>>>,
+    events: Rc<RefCell<Vec<String>>>,
 }
 
 impl InteractionPresenting for RecordingInteraction {
-    fn present_drag_target(&mut self, _target: Option<DragSwapPlacement>) {}
+    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>) {
+        self.events
+            .borrow_mut()
+            .push(format!("drag:{}", target.is_some()));
+    }
     fn update_split_handles(&mut self, placements: &[spool_domain::SplitHandlePlacement]) {
         self.calls.borrow_mut().push((SpaceId(0), placements.len()));
     }
@@ -362,7 +368,14 @@ impl InteractionPresenting for RecordingInteraction {
     ) {
         self.calls.borrow_mut().push((space, placements.len()));
     }
-    fn set_cursor(&mut self, _cursor: PointerCursor) {}
+    fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
+        self.events
+            .borrow_mut()
+            .push(format!("retain:{}", spaces.len()));
+    }
+    fn set_cursor(&mut self, cursor: PointerCursor) {
+        self.events.borrow_mut().push(format!("cursor:{cursor:?}"));
+    }
 }
 
 #[derive(Clone, Default)]
@@ -438,6 +451,7 @@ impl EngineStandIns for TestStandIns {
 struct RecordingEngineStandIns {
     events: Rc<RefCell<Vec<String>>>,
     presented: BTreeSet<WindowId>,
+    dismiss_all_calls: Rc<RefCell<usize>>,
 }
 
 impl StandInPresenter for RecordingEngineStandIns {
@@ -463,6 +477,7 @@ impl EngineStandIns for RecordingEngineStandIns {
     fn stop(&mut self) {}
     fn drain_events(&mut self) {}
     fn dismiss_all(&mut self) {
+        *self.dismiss_all_calls.borrow_mut() += 1;
         let ids = self.presented.iter().copied().collect::<Vec<_>>();
         for window_id in ids {
             self.dismiss(window_id);
@@ -520,6 +535,22 @@ fn host_with_state_and_stand_ins(
 fn host_with_state_components(
     stand_ins: Box<dyn EngineStandIns>,
     interaction: Box<dyn InteractionPresenting>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    host_with_state_components_and_stage_manager(
+        stand_ins,
+        interaction,
+        Box::new(FakeStageManager::default()),
+    )
+}
+
+fn host_with_state_components_and_stage_manager(
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+    stage_manager: Box<dyn StageManagerObserving>,
 ) -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     Rc<RefCell<TestWorld>>,
@@ -586,6 +617,7 @@ fn host_with_state_components(
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
+            stage_manager,
             ui: EngineUiPorts::new(
                 stand_ins,
                 Box::new(TestBackdrop(state.clone())),
@@ -680,6 +712,7 @@ fn host_with_scripted_store(
             observer: Box::new(scenario.observer),
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
+            stage_manager: Box::new(scenario.stage_manager),
             ui: EngineUiPorts::new(
                 Box::new(TestStandIns::default()),
                 Box::new(NullBackdrop),
@@ -1748,6 +1781,7 @@ fn visible_space_sync_restores_handles_for_the_active_space() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let interaction = RecordingInteraction {
         calls: calls.clone(),
+        events: Rc::new(RefCell::new(Vec::new())),
     };
     let (mut host, world, _) =
         host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
@@ -1814,14 +1848,188 @@ fn toggle_and_window_chain_share_the_engine_command_entry() {
             tiling_enabled: false
         }
     );
-    assert!(!host.is_enabled());
+    assert!(!host.effective_tiling_enabled());
     assert_eq!(
         host.execute(EngineCommand::Toggle),
         EngineCommandResult::Toggled {
             tiling_enabled: true
         }
     );
-    assert!(host.is_enabled());
+    assert!(host.effective_tiling_enabled());
+}
+
+#[test]
+fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile() {
+    let standins = RecordingEngineStandIns::default();
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(standins.clone()), Box::new(interaction.clone()));
+    host.start();
+    host.engine.add_floating_window(WindowId(3));
+    host.engine.focus_floating_window(WindowId(3));
+    let chain = current_view(&host.engine).spine_tree().all_window_ids();
+    let profile = current_view(&host.engine).slot_profile().clone();
+    let focus = host.engine.focus_owner();
+    let floating = host.floating_order();
+    let completed_before = host.completed_reconciles;
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().writes = 0;
+    world.borrow_mut().reads = 0;
+    world.borrow_mut().backdrop.clear();
+    interaction.calls.borrow_mut().clear();
+    interaction.events.borrow_mut().clear();
+
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+
+    assert!(host.tiling_enabled());
+    assert!(!host.effective_tiling_enabled());
+    assert_eq!(host.pause_reason(), Some(PauseReason::StageManager));
+    assert_eq!(*standins.dismiss_all_calls.borrow(), 1);
+    assert_eq!(world.borrow().backdrop.last(), Some(&None));
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "drag:false")
+    );
+    assert!(
+        interaction
+            .calls
+            .borrow()
+            .iter()
+            .any(|(space, count)| *space == SpaceId(0) && *count == 0),
+        "stage-manager pause must clear split handles"
+    );
+
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+    assert_eq!(world.borrow().writes, 0, "pause must not write windows");
+    assert_eq!(
+        current_view(&host.engine).spine_tree().all_window_ids(),
+        chain
+    );
+    assert_eq!(current_view(&host.engine).slot_profile(), &profile);
+    assert_eq!(host.engine.focus_owner(), focus);
+    assert_eq!(host.floating_order(), floating);
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("pause retains dirty facts")
+            .contains(spool_domain::DirtyReason::WindowVanished)
+    );
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Paused);
+    assert_eq!(host.completed_reconciles, completed_before);
+
+    let displaced = world
+        .borrow()
+        .frames
+        .get(&WindowId(1))
+        .copied()
+        .expect("startup wrote the first window");
+    world.borrow_mut().frames.insert(
+        WindowId(1),
+        Rect::new(
+            displaced.origin.x + 25.0,
+            displaced.origin.y,
+            displaced.size.width,
+            displaced.size.height,
+        ),
+    );
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(false));
+    host.on_tick();
+    assert!(host.effective_tiling_enabled());
+    assert_eq!(host.completed_reconciles, completed_before + 1);
+    assert!(world.borrow().reads > 0);
+    assert!(world.borrow().writes > 0);
+}
+
+#[test]
+fn stage_manager_resume_does_not_override_a_user_disabled_tiling_intent() {
+    let mut host = host();
+    host.start();
+    let completed_before = host.completed_reconciles;
+    let _ = host.scheduler.take_for_tick();
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false
+        }
+    );
+
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(false));
+    host.on_tick();
+
+    assert!(!host.tiling_enabled());
+    assert!(!host.effective_tiling_enabled());
+    assert_eq!(host.completed_reconciles, completed_before);
+}
+
+#[test]
+fn stage_manager_read_failure_keeps_the_last_stable_pause_state_and_reports_it() {
+    let (observation_tx, observation_rx) = mpsc::channel();
+    let mut fake = FakeStageManager::default();
+    fake.set_on_change(Some(Box::new(move |observation| {
+        let _ = observation_tx.send(observation);
+    })));
+    let (mut host, _world, diagnostics) = host_with_state_components_and_stage_manager(
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(fake.clone()),
+    );
+    fake.set_state(Err("defaults unavailable".into()));
+    host.start();
+    assert_eq!(host.pause_reason(), None);
+    let events = diagnostics.0.borrow();
+    assert!(
+        events.iter().any(|event| {
+            event.message == "stage manager state unreadable"
+                && event.fields.get("reason") == Some(&"defaults unavailable".into())
+        }),
+        "{events:?}"
+    );
+    drop(events);
+
+    fake.set_state(Ok(true));
+    fake.emit_current();
+    host.on_stage_manager_observation(observation_rx.recv().unwrap());
+    assert_eq!(host.pause_reason(), Some(PauseReason::StageManager));
+
+    fake.set_state(Ok(false));
+    fake.emit_current();
+    host.on_stage_manager_observation(observation_rx.recv().unwrap());
+    assert_eq!(host.pause_reason(), None);
+}
+
+#[test]
+fn shutdown_while_stage_manager_is_paused_still_restores_once() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    let offscreen = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        world.frames.insert(WindowId(1), offscreen);
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap()
+            .window
+            .cg_bounds = Some(offscreen);
+    }
+    let writes_before_shutdown = world.borrow().writes;
+
+    let report = host.shutdown();
+
+    assert!(report.restore_executed);
+    assert_eq!(report.unrestored, 0);
+    assert!(
+        world.borrow().writes > writes_before_shutdown,
+        "lifecycle restore is the explicit shutdown exception to paused layout writes"
+    );
+    assert!(!host.shutdown().restore_executed);
 }
 
 #[test]
@@ -2881,6 +3089,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
+            stage_manager: Box::new(FakeStageManager::default()),
             ui: EngineUiPorts::new(
                 Box::new(standins),
                 Box::new(TestBackdrop(state.clone())),

@@ -121,6 +121,12 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private weak var daemonStatusItem: NSMenuItem?
     private weak var enableTilingItem: NSMenuItem?
+    private var layoutMenuItems: [NSMenuItem] = []
+    private var userTilingEnabled = false
+    private var effectiveTilingEnabled = false
+    private var pauseReason: StageManagerPauseReason?
+    private var statusRefreshTimer: Timer?
+    private var statusRefreshInFlight = false
 
     private let transport: any MenuRPCTransport
     private let lifecycleController: any DaemonLifecycleController
@@ -171,6 +177,11 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         ownsDaemon = false
         return .terminateNow
+    }
+
+    public func applicationWillTerminate(_ notification: Notification) {
+        statusRefreshTimer?.invalidate()
+        statusRefreshTimer = nil
     }
 
     // MARK: - 与 daemon 通信
@@ -245,29 +256,119 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - 状态栏
 
-    /// 图标与文案反映 daemon 在不在跑，并顺带同步 `Enable Tiling` 的勾选状态。
+    /// 图标与文案反映 daemon 在不在跑，并顺带同步引擎的暂停事实。
     private func updateStatusItem() {
-        daemonStatusItem?.title = daemonRunning ? "Daemon: running" : "Daemon: not running"
-
         if daemonRunning {
-            refreshTilingState()
+            refreshDaemonState()
         } else {
             enableTilingItem?.state = .off
+            userTilingEnabled = false
+            effectiveTilingEnabled = false
+            pauseReason = nil
+        }
+        applyStatusPresentation()
+        updateStatusRefreshTimer()
+    }
+
+    private func applyStatusPresentation() {
+        let stageManagerPaused = daemonRunning && pauseReason == .stageManager
+        daemonStatusItem?.title = if !daemonRunning {
+            "Daemon: not running"
+        } else if stageManagerPaused {
+            "暂停（Stage Manager）"
+        } else {
+            "Daemon: running"
+        }
+        enableTilingItem?.state = userTilingEnabled ? .on : .off
+        if daemonRunning {
+            for item in layoutMenuItems {
+                item.isEnabled = !stageManagerPaused
+            }
         }
 
         guard let button = statusItem?.button else { return }
-        button.title = daemonRunning ? "🪟" : "⚪️"
-        button.toolTip = daemonRunning
-            ? "Spool - daemon 正在运行"
-            : "Spool - daemon 未运行（用 Start Daemon 启动）"
+        button.title = if !daemonRunning {
+            "⚪️"
+        } else if stageManagerPaused {
+            "⏸ 暂停（Stage Manager）"
+        } else {
+            "🪟"
+        }
+        button.toolTip = if !daemonRunning {
+            "Spool - daemon 未运行（用 Start Daemon 启动）"
+        } else if stageManagerPaused {
+            "Spool - Stage Manager 已开启，平铺已暂停"
+        } else {
+            "Spool - daemon 正在运行"
+        }
     }
 
-    /// 勾选状态只从 `status` 的 `tilingEnabled` 读：那是引擎的真实状态，
-    /// 不是上一次 toggle 的返回值，也不是本应用自己记的账。
-    private func refreshTilingState() {
+    /// 状态只从 `status` IPC 读：用户意图和有效平铺状态分开，App 不自行推断
+    /// Stage Manager 或缓存引擎状态。
+    private func refreshDaemonState() {
         guard daemonRunning else { return }
-        let response = send(.status)
-        enableTilingItem?.state = (response?.data?["tilingEnabled"]?.boolValue == true) ? .on : .off
+        guard let response = send(.status), response.success, let data = response.data else {
+            return
+        }
+        applyDaemonStatus(data)
+    }
+
+    private func updateStatusRefreshTimer() {
+        guard daemonRunning else {
+            statusRefreshTimer?.invalidate()
+            statusRefreshTimer = nil
+            return
+        }
+        guard statusRefreshTimer == nil else { return }
+        let timer = Timer(timeInterval: 1.0, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.daemonRunning else { return }
+                self.scheduleBackgroundStatusRefresh()
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        statusRefreshTimer = timer
+    }
+
+    /// Periodic refresh must never sit on AppKit's main thread for the IPC
+    /// timeout. The blocking socket read runs off-main; only applying the DTO
+    /// returns to MainActor.
+    func refreshStatusInBackgroundForTesting(socketPath: String) {
+        scheduleBackgroundStatusRefresh(socketPath: socketPath)
+    }
+
+    private func scheduleBackgroundStatusRefresh(
+        socketPath: String = defaultSpoolSocketPath
+    ) {
+        guard daemonRunning, !statusRefreshInFlight else { return }
+        statusRefreshInFlight = true
+        let request = RPCRequest(method: RPCMethod.status.rawValue)
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let response = try? SpoolIPCClient.send(
+                request: request,
+                socketPath: socketPath,
+                timeoutSeconds: 3
+            )
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.statusRefreshInFlight = false
+                guard let response else {
+                    self.daemonRunning = false
+                    self.updateStatusItem()
+                    return
+                }
+                if response.success, let data = response.data {
+                    self.applyDaemonStatus(data)
+                    self.applyStatusPresentation()
+                }
+            }
+        }
+    }
+
+    private func applyDaemonStatus(_ data: RPCValue) {
+        userTilingEnabled = data["tilingEnabled"]?.boolValue == true
+        effectiveTilingEnabled = data["effectiveTilingEnabled"]?.boolValue ?? userTilingEnabled
+        pauseReason = data["pauseReason"]?.stringValue.flatMap(StageManagerPauseReason.init(rawValue:))
     }
 
     private func setupStatusItem() {
@@ -280,6 +381,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @discardableResult
     func makeMenu() -> NSMenu {
         let menu = NSMenu(title: "Spool")
+        menu.autoenablesItems = false
+        layoutMenuItems = []
 
         let headerItem = NSMenuItem(title: "Spool Window Manager", action: nil, keyEquivalent: "")
         headerItem.isEnabled = false
@@ -304,6 +407,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         reconcileItem.keyEquivalentModifierMask = [.option, .command]
         reconcileItem.target = self
         menu.addItem(reconcileItem)
+        layoutMenuItems.append(reconcileItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -375,12 +479,14 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
         let navSubmenuItem = NSMenuItem(title: "Window Chain", action: nil, keyEquivalent: "")
         navSubmenuItem.submenu = navMenu
         menu.addItem(navSubmenuItem)
+        layoutMenuItems.append(navSubmenuItem)
 
         menu.addItem(NSMenuItem.separator())
 
         let rescueItem = NSMenuItem(title: "Rescue Offscreen Windows", action: #selector(rescueWindows), keyEquivalent: "")
         rescueItem.target = self
         menu.addItem(rescueItem)
+        layoutMenuItems.append(rescueItem)
 
         menu.addItem(NSMenuItem.separator())
 
@@ -474,6 +580,15 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
                 .recordState,
                 .terminate,
             ]
+        case "stage-manager-status":
+            steps = [
+                .waitForDaemon(true),
+                .delay(0.4),
+                .recordState,
+                .delay(1.3),
+                .recordState,
+                .terminate,
+            ]
         case "app-exit":
             steps = [
                 .waitForDaemon(true),
@@ -535,10 +650,18 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
             writeE2EReport(entry, to: reportURL)
             next()
         case .recordState:
-            writeE2EReport(
-                ["event": "record-state", "daemonRunning": daemonRunning],
-                to: reportURL
-            )
+            var state: [String: Any] = [
+                "event": "record-state",
+                "daemonRunning": daemonRunning,
+                "menuStatus": daemonStatusItem?.title ?? "",
+                "layoutEnabled": layoutMenuItems.allSatisfy(\.isEnabled),
+                "userTilingEnabled": userTilingEnabled,
+                "effectiveTilingEnabled": effectiveTilingEnabled,
+            ]
+            if let pauseReason {
+                state["pauseReason"] = pauseReason.rawValue
+            }
+            writeE2EReport(state, to: reportURL)
             next()
         case .terminate:
             NSApp.terminate(nil)
@@ -624,7 +747,7 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
 
     @objc private func toggleTiling(_ sender: NSMenuItem) {
         send(.toggle)
-        refreshTilingState()
+        updateStatusItem()
     }
 
     @objc private func reconcileDesktop() {
@@ -713,4 +836,8 @@ public final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc private func quitApp() {
         NSApp.terminate(nil)
     }
+}
+
+private enum StageManagerPauseReason: String {
+    case stageManager
 }

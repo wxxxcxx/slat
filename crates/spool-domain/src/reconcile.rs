@@ -18,6 +18,7 @@ pub enum DirtyReason {
     SpaceChanged,
     DisplaysChanged,
     SessionWindowSetChanged,
+    StageManagerChanged,
     ManualReconcile,
 }
 
@@ -39,6 +40,7 @@ impl DirtyReason {
             Self::SpaceChanged => "spaceChanged",
             Self::DisplaysChanged => "displaysChanged",
             Self::SessionWindowSetChanged => "sessionWindowSetChanged",
+            Self::StageManagerChanged => "stageManagerChanged",
             Self::ManualReconcile => "manualReconcile",
         }
     }
@@ -78,6 +80,7 @@ pub enum ManualReconcileOutcome {
     Ran,
     Queued,
     Disabled,
+    Paused,
 }
 
 impl ManualReconcileOutcome {
@@ -86,6 +89,7 @@ impl ManualReconcileOutcome {
             Self::Ran => "ran",
             Self::Queued => "queued",
             Self::Disabled => "disabled",
+            Self::Paused => "paused",
         }
     }
 }

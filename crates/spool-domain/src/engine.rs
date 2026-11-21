@@ -37,6 +37,19 @@ pub enum EngineCommand {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseReason {
+    StageManager,
+}
+
+impl PauseReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StageManager => "stageManager",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContainerSwapRejection {
     Busy,
     NoFocusedContainer,
@@ -74,6 +87,9 @@ pub enum ContainerSwapOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineCommandResult {
+    Paused {
+        reason: PauseReason,
+    },
     Toggled {
         tiling_enabled: bool,
     },
@@ -110,6 +126,7 @@ pub enum EngineCommandResult {
 pub struct EngineState {
     spaces: KnownSpaces,
     tiling_enabled: bool,
+    pause_reason: Option<PauseReason>,
     screen_bounds: Rect,
 }
 
@@ -125,12 +142,32 @@ impl EngineState {
         Self {
             spaces: KnownSpaces::with_slot_profiles(config, profiles),
             tiling_enabled: true,
+            pause_reason: None,
             screen_bounds: Rect::default(),
         }
     }
 
     pub const fn tiling_enabled(&self) -> bool {
         self.tiling_enabled
+    }
+
+    pub const fn effective_tiling_enabled(&self) -> bool {
+        self.tiling_enabled && self.pause_reason.is_none()
+    }
+
+    pub const fn pause_reason(&self) -> Option<PauseReason> {
+        self.pause_reason
+    }
+
+    /// Applies one stable Stage Manager fact. Returns whether the pause state
+    /// changed, so repeated NSWorkspace notifications remain idempotent.
+    pub fn set_stage_manager_enabled(&mut self, enabled: bool) -> bool {
+        let next = enabled.then_some(PauseReason::StageManager);
+        if self.pause_reason == next {
+            return false;
+        }
+        self.pause_reason = next;
+        true
     }
 
     /// Runs one user command.
@@ -140,6 +177,11 @@ impl EngineState {
     /// engine-level ones: the global tiling switch and the screen bounds a
     /// command carries no geometry for.
     pub fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
+        if let Some(reason) = self.pause_reason
+            && !matches!(command, EngineCommand::Toggle)
+        {
+            return EngineCommandResult::Paused { reason };
+        }
         match command {
             EngineCommand::Toggle => {
                 self.tiling_enabled = !self.tiling_enabled;
@@ -495,8 +537,11 @@ impl EngineState {
 
 #[cfg(test)]
 mod tests {
-    use super::{EngineCommand, EngineCommandResult, EngineState};
-    use crate::{FocusCommand, FocusOwner, LayoutConfig, Rect, SpaceId, WindowClass, WindowId};
+    use super::{EngineCommand, EngineCommandResult, EngineState, PauseReason};
+    use crate::{
+        FocusCommand, FocusDirection, FocusOwner, LayoutConfig, Rect, SpaceId, WindowClass,
+        WindowId,
+    };
 
     fn engine() -> EngineState {
         let mut engine = EngineState::new(LayoutConfig::default());
@@ -525,6 +570,66 @@ mod tests {
                 tiling_enabled: true
             }
         );
+    }
+
+    #[test]
+    fn stage_manager_pauses_effective_tiling_without_changing_user_layout_facts() {
+        let mut engine = engine();
+        let window_ids = engine.current_space_view().unwrap().window_ids();
+        let profile = engine.current_space_view().unwrap().slot_profile().clone();
+        let focus = engine.focus_owner();
+
+        assert!(engine.set_stage_manager_enabled(true));
+        assert!(engine.tiling_enabled());
+        assert!(!engine.effective_tiling_enabled());
+        assert_eq!(engine.pause_reason(), Some(PauseReason::StageManager));
+
+        let view = engine.current_space_view().unwrap();
+        assert_eq!(view.window_ids(), window_ids);
+        assert_eq!(view.slot_profile(), &profile);
+        assert_eq!(engine.focus_owner(), focus);
+
+        assert!(!engine.set_stage_manager_enabled(true));
+        assert!(!engine.effective_tiling_enabled());
+        assert!(engine.set_stage_manager_enabled(false));
+        assert!(engine.effective_tiling_enabled());
+        assert_eq!(engine.pause_reason(), None);
+    }
+
+    #[test]
+    fn paused_engine_rejects_layout_commands_but_still_accepts_user_toggle() {
+        let mut engine = engine();
+        engine.set_stage_manager_enabled(true);
+
+        assert_eq!(
+            engine.execute(EngineCommand::Swap(FocusDirection::Right)),
+            EngineCommandResult::Paused {
+                reason: PauseReason::StageManager
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::Paused {
+                reason: PauseReason::StageManager
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::Focus {
+                command: FocusCommand::Right,
+                floating_entry: None,
+            }),
+            EngineCommandResult::Paused {
+                reason: PauseReason::StageManager
+            }
+        );
+        assert_eq!(
+            engine.execute(EngineCommand::Toggle),
+            EngineCommandResult::Toggled {
+                tiling_enabled: false
+            }
+        );
+        assert!(!engine.effective_tiling_enabled());
+        assert_eq!(engine.pause_reason(), Some(PauseReason::StageManager));
     }
 
     #[test]

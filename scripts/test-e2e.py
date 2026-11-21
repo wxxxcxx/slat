@@ -604,6 +604,153 @@ def real_app_status_timeout(root: Path) -> None:
             pass
 
 
+def real_app_stage_manager_status(root: Path) -> None:
+    """Prove the staged App reads Stage Manager pause facts repeatedly over Local IPC."""
+    socket_path = root / "spool.sock"
+    report_path = root / "app-report.jsonl"
+    stop = threading.Event()
+    active_after: dict[str, float] = {}
+
+    def serve() -> None:
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.settimeout(0.1)
+        try:
+            server.bind(str(socket_path))
+            server.listen(8)
+            while not stop.is_set():
+                try:
+                    client, _ = server.accept()
+                except socket.timeout:
+                    continue
+                with client:
+                    chunks = bytearray()
+                    while not stop.is_set():
+                        try:
+                            chunk = client.recv(4096)
+                        except socket.timeout:
+                            continue
+                        if not chunk:
+                            break
+                        chunks.extend(chunk)
+                        try:
+                            request = json.loads(chunks)
+                            break
+                        except json.JSONDecodeError:
+                            continue
+                    if not chunks:
+                        continue
+                    if request.get("method") != "status":
+                        response = {
+                            "id": request["id"],
+                            "success": False,
+                            "error": "Paused by Stage Manager (pauseReason=stageManager)",
+                        }
+                    else:
+                        paused = time.monotonic() < active_after["at"]
+                        response = {
+                            "id": request["id"],
+                            "success": True,
+                            "data": {
+                                "version": "0.3.0",
+                                "schema": "spool-rpc-v1",
+                                "tilingEnabled": True,
+                                "effectiveTilingEnabled": not paused,
+                                "pauseReason": "stageManager" if paused else "none",
+                                "managedWindows": "0",
+                                "focusedWindowID": "none",
+                            },
+                        }
+                    client.sendall(json.dumps(response).encode())
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    wait_until(lambda: is_live(socket_path), "Stage Manager fake UDS")
+    active_after["at"] = time.monotonic() + 1.0
+
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_E2E_APP_SCENARIO"] = "stage-manager-status"
+    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    try:
+        try:
+            status = app.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            app.kill()
+            app.wait(timeout=2)
+            raise AssertionError("real SpoolApp Stage Manager scenario did not finish")
+        assert status == 0, f"SpoolApp Stage Manager scenario exited {status}"
+        states = [
+            entry
+            for entry in read_json_lines(report_path)
+            if entry.get("event") == "record-state"
+        ]
+        assert len(states) == 2, states
+        assert states[0]["menuStatus"] == "暂停（Stage Manager）", states
+        assert states[0]["layoutEnabled"] is False, states
+        assert states[0]["userTilingEnabled"] is True, states
+        assert states[0]["effectiveTilingEnabled"] is False, states
+        assert states[0]["pauseReason"] == "stageManager", states
+        assert states[1]["menuStatus"] == "Daemon: running", states
+        assert states[1]["layoutEnabled"] is True, states
+        assert states[1]["effectiveTilingEnabled"] is True, states
+        assert "pauseReason" not in states[1], states
+    finally:
+        stop.set()
+        terminate(app)
+        socket_path.unlink(missing_ok=True)
+
+
+def rust_stage_manager_pause(binary: Path, root: Path) -> None:
+    """Exercise the real daemon/CLI pause fields and RPC rejection through UDS."""
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SPOOL_E2E_STAGE_MANAGER"] = "on"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "Stage Manager daemon")
+        status = rpc(socket_path, "status", "stage-manager-status")
+        assert status["success"] is True, status
+        data = status["data"]
+        assert data["tilingEnabled"] is True, data
+        assert data["effectiveTilingEnabled"] is False, data
+        assert data["pauseReason"] == "stageManager", data
+
+        for index, method in enumerate(("reconcile", "layout", "focus")):
+            rejected = rpc(socket_path, method, f"stage-manager-reject-{index}")
+            assert rejected["success"] is False, rejected
+            assert "Stage Manager" in rejected["error"], rejected
+            assert "stageManager" in rejected["error"], rejected
+
+        cli_status = run([str(binary), "status"], env=env)
+        assert "User Tiling:     Enabled" in cli_status.stdout
+        assert "Effective Tiling: Paused" in cli_status.stdout
+        assert "Pause Reason:    stageManager" in cli_status.stdout
+
+        toggled = rpc(socket_path, "toggle", "stage-manager-toggle")
+        assert toggled == {
+            "id": "stage-manager-toggle",
+            "success": True,
+            "data": {"tiling": False},
+        }, toggled
+        after_toggle = rpc(socket_path, "status", "stage-manager-after-toggle")["data"]
+        assert after_toggle["tilingEnabled"] is False, after_toggle
+        assert after_toggle["effectiveTilingEnabled"] is False, after_toggle
+        assert after_toggle["pauseReason"] == "stageManager", after_toggle
+
+        assert rpc(socket_path, "quit", "stage-manager-quit", timeout=30)["success"] is True
+        wait_exit(daemon, expected=0)
+    finally:
+        terminate(daemon)
+
+
 
 def fake_rpc_round_trip(
     binary: Path,
@@ -1712,6 +1859,7 @@ def main() -> int:
                 "app-exit-external",
                 "app-menu",
                 "app-timeout",
+                "app-stage-manager",
                 "config",
                 "commands",
                 "engine",
@@ -1719,6 +1867,7 @@ def main() -> int:
                 "focus",
                 "floating",
                 "rpc-matrix",
+                "stage-manager",
             )
         }
         for directory in directories.values():
@@ -1744,12 +1893,16 @@ def main() -> int:
         real_app_menu_all_actions(directories["app-menu"])
         print("Real SpoolApp three-second status timeout: ok")
         real_app_status_timeout(directories["app-timeout"])
+        print("Real SpoolApp Stage Manager pause/status recovery over IPC: ok")
+        real_app_stage_manager_status(directories["app-stage-manager"])
         print("Rust CLI command text and UDS request shapes: ok")
         command_surface(binary, directories["commands"])
         print("Rust CLI help/version/argument/rpc surfaces: ok")
         cli_surface(binary, directories["commands"])
         print("RPC methods plus unknown method over real Rust UDS: ok")
         rpc_matrix(binary, directories["rpc-matrix"])
+        print("Rust daemon/CLI Stage Manager pause and command rejection over UDS: ok")
+        rust_stage_manager_pause(binary, directories["stage-manager"])
         print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
         rust_engine_uds_round_trip(binary, directories["engine"])
         print("Rust focus CLI/RPC text, direction graph, and focus state: ok")

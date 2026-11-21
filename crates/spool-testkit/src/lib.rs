@@ -6,9 +6,10 @@ use spool_domain::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
     DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, PointerEvent,
     PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReadError, Rect, SpaceId,
-    SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SystemEvent, SystemEventObserving,
-    Window, WindowFilterOptions, WindowId, WindowLimits, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StageManagerObservation,
+    StageManagerObserving, SystemEvent, SystemEventObserving, Window, WindowFilterOptions,
+    WindowId, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -402,6 +403,60 @@ pub struct FakePointerInput {
     started: Rc<RefCell<bool>>,
 }
 
+#[derive(Clone)]
+pub struct FakeStageManager {
+    state: Rc<RefCell<Result<bool, String>>>,
+    on_change: StageManagerCallback,
+    started: Rc<RefCell<bool>>,
+}
+
+type StageManagerCallback = Rc<RefCell<Option<Box<dyn FnMut(StageManagerObservation)>>>>;
+
+impl Default for FakeStageManager {
+    fn default() -> Self {
+        Self {
+            state: Rc::new(RefCell::new(Ok(false))),
+            on_change: Rc::new(RefCell::new(None)),
+            started: Rc::new(RefCell::new(false)),
+        }
+    }
+}
+
+impl FakeStageManager {
+    pub fn set_state(&self, state: Result<bool, String>) {
+        *self.state.borrow_mut() = state;
+    }
+
+    pub fn emit_current(&self) {
+        let observation = match self.state.borrow().clone() {
+            Ok(enabled) => StageManagerObservation::Enabled(enabled),
+            Err(reason) => StageManagerObservation::Failed(reason),
+        };
+        if let Some(on_change) = self.on_change.borrow_mut().as_mut() {
+            on_change(observation);
+        }
+    }
+}
+
+impl StageManagerObserving for FakeStageManager {
+    fn set_on_change(&mut self, on_change: Option<Box<dyn FnMut(StageManagerObservation)>>) {
+        *self.on_change.borrow_mut() = on_change;
+    }
+
+    fn read(&self) -> Result<bool, String> {
+        self.state.borrow().clone()
+    }
+
+    fn start(&mut self) -> Result<(), String> {
+        *self.started.borrow_mut() = true;
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        *self.started.borrow_mut() = false;
+    }
+}
+
 impl PointerEventObserving for FakePointerInput {
     fn set_on_pointer_event(&mut self, _on_event: Option<Box<dyn FnMut(PointerEvent)>>) {}
 
@@ -448,6 +503,7 @@ pub struct ScriptedScenario {
     pub diagnostics: RecordingDiagnostics,
     pub events: FakeSystemEvents,
     pub pointer: FakePointerInput,
+    pub stage_manager: FakeStageManager,
     pub observer: FakeWindowObserver,
 }
 
@@ -460,6 +516,7 @@ impl Default for ScriptedScenario {
             diagnostics: RecordingDiagnostics::new(DiagnosticCategory::Engine),
             events: FakeSystemEvents::default(),
             pointer: FakePointerInput::default(),
+            stage_manager: FakeStageManager::default(),
             observer: FakeWindowObserver,
         }
     }
@@ -492,8 +549,15 @@ pub fn assert_parity<T: PartialEq + std::fmt::Debug>(left: &T, right: &T) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ParityHarness, ScriptedDesktop, ScriptedDesktopState, ScriptedWindowWriter};
-    use spool_domain::{Rect, WindowId, WindowWriting};
+    use super::{
+        FakeStageManager, ParityHarness, ScriptedDesktop, ScriptedDesktopState,
+        ScriptedWindowWriter,
+    };
+    use spool_domain::{
+        Rect, StageManagerObservation, StageManagerObserving, WindowId, WindowWriting,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[test]
     fn scripted_ports_record_observable_desktop_and_write_facts() {
@@ -515,5 +579,29 @@ mod tests {
             .unwrap();
         assert_eq!(writer.writes().borrow().len(), 1);
         assert_eq!(ParityHarness.compare(|| 7, || 7).unwrap(), 7);
+    }
+
+    #[test]
+    fn fake_stage_manager_pushes_read_and_failed_facts_through_the_same_port() {
+        let mut stage_manager = FakeStageManager::default();
+        let observations = Rc::new(RefCell::new(Vec::new()));
+        let output = Rc::clone(&observations);
+        stage_manager.set_on_change(Some(Box::new(move |observation| {
+            output.borrow_mut().push(observation);
+        })));
+        assert_eq!(stage_manager.read(), Ok(false));
+
+        stage_manager.set_state(Ok(true));
+        stage_manager.emit_current();
+        stage_manager.set_state(Err("defaults unavailable".into()));
+        stage_manager.emit_current();
+
+        assert_eq!(
+            observations.borrow().as_slice(),
+            &[
+                StageManagerObservation::Enabled(true),
+                StageManagerObservation::Failed("defaults unavailable".into()),
+            ]
+        );
     }
 }

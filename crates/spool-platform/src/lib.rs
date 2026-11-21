@@ -12,6 +12,7 @@ mod system_desktop;
 mod system_event_sources;
 mod system_interaction;
 mod system_observation;
+mod system_stage_manager;
 mod system_standin;
 mod system_window_writer;
 mod window_space_worker;
@@ -34,6 +35,7 @@ pub use system_desktop::SystemDesktop;
 pub use system_event_sources::{SystemEventSources, SystemPointerInput};
 pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};
 pub use system_observation::SystemWindowObserver;
+pub use system_stage_manager::SystemStageManagerObserver;
 pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};
 pub use system_window_writer::SystemWindowWriter;
 

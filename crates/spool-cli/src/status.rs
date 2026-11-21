@@ -34,6 +34,8 @@ pub(super) struct DaemonDetails {
     pub version: String,
     pub schema: String,
     pub tiling_enabled: bool,
+    pub effective_tiling_enabled: bool,
+    pub pause_reason: Option<String>,
     pub managed_windows: String,
     pub focused_window: String,
     pub engine_loop: Option<EngineLoopStatus>,
@@ -98,13 +100,21 @@ pub(super) fn daemon_from_response(response: RPCResponse) -> DaemonStatus {
         Some(data) => data,
         None => return DaemonStatus::Active(Err("status returned no payload".into())),
     };
+    let tiling_enabled = data
+        .get("tilingEnabled")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let pause_reason = string_field(&data, "pauseReason").filter(|reason| reason != "none");
+    let effective_tiling_enabled = data
+        .get("effectiveTilingEnabled")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(tiling_enabled && pause_reason.is_none());
     DaemonStatus::Active(Ok(Box::new(DaemonDetails {
         version: string_field(&data, "version").unwrap_or_else(|| "?".into()),
         schema: string_field(&data, "schema").unwrap_or_else(|| "?".into()),
-        tiling_enabled: data
-            .get("tilingEnabled")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false),
+        tiling_enabled,
+        effective_tiling_enabled,
+        pause_reason,
         managed_windows: string_field(&data, "managedWindows").unwrap_or_else(|| "0".into()),
         focused_window: string_field(&data, "focusedWindowID").unwrap_or_else(|| "none".into()),
         engine_loop: data
@@ -170,12 +180,28 @@ pub(super) fn render_status(
             writeln!(output, "  - Schema:          {}", details.schema).unwrap();
             writeln!(
                 output,
-                "  - Tiling State:    {}",
+                "  - User Tiling:     {}",
                 if details.tiling_enabled {
+                    "Enabled"
+                } else {
+                    "Disabled"
+                }
+            )
+            .unwrap();
+            writeln!(
+                output,
+                "  - Effective Tiling: {}",
+                if details.effective_tiling_enabled {
                     "Enabled"
                 } else {
                     "Paused"
                 }
+            )
+            .unwrap();
+            writeln!(
+                output,
+                "  - Pause Reason:    {}",
+                details.pause_reason.as_deref().unwrap_or("none")
             )
             .unwrap();
             writeln!(output, "  - Managed Windows: {}", details.managed_windows).unwrap();
@@ -568,6 +594,8 @@ mod tests {
             version: "0.5.0".into(),
             schema: spool_ipc::RPC_SCHEMA.into(),
             tiling_enabled: true,
+            effective_tiling_enabled: false,
+            pause_reason: Some("stageManager".into()),
             managed_windows: "3".into(),
             focused_window: "42".into(),
             engine_loop: None,
@@ -577,6 +605,9 @@ mod tests {
         assert!(output.contains("Version:         0.5.0"));
         assert!(output.contains("Schema:          spool-rpc-v1"));
         assert!(output.contains("Managed Windows: 3"));
+        assert!(output.contains("User Tiling:     Enabled"));
+        assert!(output.contains("Effective Tiling: Paused"));
+        assert!(output.contains("Pause Reason:    stageManager"));
     }
 
     #[test]
@@ -696,7 +727,34 @@ mod tests {
 
         assert!(output.contains("Version:         0.2.0"));
         assert!(output.contains("Managed Windows: 7"));
+        assert!(output.contains("Effective Tiling: Paused"));
+        assert!(output.contains("Pause Reason:    none"));
         assert!(!output.contains("Engine Loop:"));
+    }
+
+    #[test]
+    fn stage_manager_pause_fields_preserve_the_user_tiling_intent() {
+        let response = RPCResponse::success(
+            "status",
+            json!({
+                "version": "0.3.0",
+                "schema": "spool-rpc-v1",
+                "tilingEnabled": true,
+                "effectiveTilingEnabled": false,
+                "pauseReason": "stageManager",
+                "managedWindows": "2",
+                "focusedWindowID": "none"
+            }),
+        );
+
+        match super::daemon_from_response(response) {
+            DaemonStatus::Active(Ok(details)) => {
+                assert!(details.tiling_enabled);
+                assert!(!details.effective_tiling_enabled);
+                assert_eq!(details.pause_reason.as_deref(), Some("stageManager"));
+            }
+            other => panic!("unexpected daemon status: {other:?}"),
+        }
     }
 
     #[test]

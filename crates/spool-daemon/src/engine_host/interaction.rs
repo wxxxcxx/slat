@@ -11,7 +11,7 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
-        if !self.desktop_io_enabled || !self.engine.tiling_enabled() {
+        if !self.desktop_io_enabled || !self.engine.effective_tiling_enabled() {
             return;
         }
         self.report_probe_pointer_event(&event);

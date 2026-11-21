@@ -71,6 +71,19 @@ pub enum SystemEvent {
     DisplaysChanged,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageManagerObservation {
+    Enabled(bool),
+    Failed(String),
+}
+
+pub trait StageManagerObserving {
+    fn set_on_change(&mut self, on_change: Option<Box<dyn FnMut(StageManagerObservation)>>);
+    fn read(&self) -> Result<bool, String>;
+    fn start(&mut self) -> Result<(), String>;
+    fn stop(&mut self);
+}
+
 impl SystemEvent {
     pub const fn dirty_reason(self) -> DirtyReason {
         match self {

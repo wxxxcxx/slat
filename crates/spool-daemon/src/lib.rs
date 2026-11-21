@@ -19,15 +19,17 @@ use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
 use spool_domain::{
-    PointerEventObserving, StandInPresentationSpec, SystemEventObserving, WindowObserving,
+    PointerEventObserving, StageManagerObserving, StandInPresentationSpec, SystemEventObserving,
+    WindowObserving,
 };
 use spool_ipc::{
     EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer,
 };
 use spool_platform::{
     GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemInteraction, SystemPointerInput, SystemStandInPresenter,
-    SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources, run_appkit_accessory,
+    SystemFocusBackdrop, SystemInteraction, SystemPointerInput, SystemStageManagerObserver,
+    SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources,
+    run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
 use std::cell::RefCell;
@@ -141,6 +143,11 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         pointer.set_on_pointer_event(Some(Box::new(move |event| {
             let _ = pointer_tx.send(MainThreadInput::Pointer(event));
         })));
+        let mut stage_manager = SystemStageManagerObserver::new();
+        let stage_manager_tx = call_tx.clone();
+        stage_manager.set_on_change(Some(Box::new(move |observation| {
+            let _ = stage_manager_tx.send(MainThreadInput::StageManager(observation));
+        })));
         let focus_backdrop =
             SystemFocusBackdrop::new(spool_domain::FocusBackdropPresentationSpec::default())
                 .map_err(|error| {
@@ -202,6 +209,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 observer: Box::new(observer),
                 events: Box::new(events),
                 pointer: Box::new(pointer),
+                stage_manager: Box::new(stage_manager),
                 ui: EngineUiPorts::new(
                     Box::new(standins),
                     Box::new(focus_backdrop),
@@ -217,6 +225,10 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             || crate::debug_seam::focus_display_probe()
         {
             engine.disable_desktop_io_for_e2e();
+        }
+        #[cfg(debug_assertions)]
+        if e2e_empty_desktop() {
+            engine.start_stage_manager_for_e2e();
         }
         if let Some(window_ids) = restore_probe_window_ids() {
             engine.seed_restore_probe_windows(&window_ids);
@@ -350,6 +362,9 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 }
                 MainThreadInput::WindowFact(change) => engine.on_window_fact(change),
                 MainThreadInput::SystemEvent(event) => engine.on_system_event(event),
+                MainThreadInput::StageManager(observation) => {
+                    engine.on_stage_manager_observation(observation)
+                }
                 MainThreadInput::Pointer(event) => engine.on_pointer_event(event),
                 MainThreadInput::ExitSignal(signal) => {
                     hotkeys.borrow_mut().stop();
@@ -566,13 +581,41 @@ enum RpcAdmission {
     Handle,
     Busy,
     GeometryBusy,
+    Paused(spool_domain::PauseReason),
     Unknown,
 }
 
-fn rpc_admission(method: Option<RPCMethod>, settling: bool) -> RpcAdmission {
+fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
+    matches!(
+        method,
+        RPCMethod::Reconcile
+            | RPCMethod::Focus
+            | RPCMethod::Swap
+            | RPCMethod::Layout
+            | RPCMethod::Rescue
+            | RPCMethod::MoveWindow
+            | RPCMethod::ResizeWindow
+            | RPCMethod::ToggleFloating
+            | RPCMethod::SwitchSpace
+            | RPCMethod::MoveContainerToSpace
+            | RPCMethod::FocusDisplay
+            | RPCMethod::MoveContainerToDisplay
+    )
+}
+
+fn rpc_admission(
+    method: Option<RPCMethod>,
+    settling: bool,
+    pause_reason: Option<spool_domain::PauseReason>,
+) -> RpcAdmission {
     let Some(method) = method else {
         return RpcAdmission::Unknown;
     };
+    if let Some(reason) = pause_reason
+        && rpc_blocked_while_paused(method)
+    {
+        return RpcAdmission::Paused(reason);
+    }
     if !settling || matches!(method, RPCMethod::Status | RPCMethod::Reconcile) {
         return RpcAdmission::Handle;
     }
@@ -585,6 +628,8 @@ fn rpc_admission(method: Option<RPCMethod>, settling: bool) -> RpcAdmission {
 struct DaemonStatusSnapshot {
     version: String,
     tiling_enabled: bool,
+    effective_tiling_enabled: bool,
+    pause_reason: Option<spool_domain::PauseReason>,
     tiled_count: usize,
     floating_count: usize,
     focused_window_id: Option<spool_domain::WindowId>,
@@ -595,6 +640,8 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
     let DaemonStatusSnapshot {
         version,
         tiling_enabled,
+        effective_tiling_enabled,
+        pause_reason,
         tiled_count,
         floating_count,
         focused_window_id,
@@ -605,6 +652,10 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
         "version": version,
         "schema": RPC_SCHEMA,
         "tilingEnabled": tiling_enabled,
+        "effectiveTilingEnabled": effective_tiling_enabled,
+        "pauseReason": pause_reason
+            .map(spool_domain::PauseReason::as_str)
+            .unwrap_or("none"),
         "managedWindows": (tiled_count + floating_count).to_string(),
         "tiledWindows": tiled_count.to_string(),
         "floatingWindows": floating_count.to_string(),
@@ -631,7 +682,11 @@ fn dispatch_value(
             format!("Unknown RPC method '{}'", request.method),
         );
     };
-    match rpc_admission(Some(method), engine.is_floating_geometry_settling()) {
+    match rpc_admission(
+        Some(method),
+        engine.is_floating_geometry_settling(),
+        engine.pause_reason(),
+    ) {
         RpcAdmission::Unknown => {
             return RPCResponse::failure(
                 request.id.clone(),
@@ -647,6 +702,12 @@ fn dispatch_value(
         RpcAdmission::GeometryBusy => {
             return RPCResponse::success(request.id.clone(), json!({"outcome": "busy"}));
         }
+        RpcAdmission::Paused(reason) => {
+            return RPCResponse::failure(
+                request.id.clone(),
+                format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
+            );
+        }
         RpcAdmission::Handle => {}
     }
     match method {
@@ -654,7 +715,9 @@ fn dispatch_value(
             request.id.clone(),
             status_payload(DaemonStatusSnapshot {
                 version: version.to_string(),
-                tiling_enabled: engine.is_enabled(),
+                tiling_enabled: engine.tiling_enabled(),
+                effective_tiling_enabled: engine.effective_tiling_enabled(),
+                pause_reason: engine.pause_reason(),
                 tiled_count: engine.tiled_window_count(),
                 floating_count: engine.floating_window_count(),
                 focused_window_id: engine.focused_window_id(),
@@ -1218,6 +1281,8 @@ mod tests {
         let payload = status_payload(DaemonStatusSnapshot {
             version: "0.3.0".into(),
             tiling_enabled: true,
+            effective_tiling_enabled: false,
+            pause_reason: Some(spool_domain::PauseReason::StageManager),
             tiled_count: 3,
             floating_count: 1,
             focused_window_id: Some(spool_domain::WindowId(42)),
@@ -1241,11 +1306,50 @@ mod tests {
                 "completedReconciles": 7,
             })
         );
+        assert_eq!(payload["tilingEnabled"], true);
+        assert_eq!(payload["effectiveTilingEnabled"], false);
+        assert_eq!(payload["pauseReason"], "stageManager");
     }
 
     #[test]
     fn unknown_method_is_classified_before_the_busy_gate() {
-        assert_eq!(rpc_admission(None, true), RpcAdmission::Unknown);
+        assert_eq!(rpc_admission(None, true, None), RpcAdmission::Unknown);
+    }
+
+    #[test]
+    fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_and_quit() {
+        let reason = Some(spool_domain::PauseReason::StageManager);
+        for method in [
+            RPCMethod::Reconcile,
+            RPCMethod::Focus,
+            RPCMethod::Swap,
+            RPCMethod::Layout,
+            RPCMethod::Rescue,
+            RPCMethod::MoveWindow,
+            RPCMethod::ResizeWindow,
+            RPCMethod::ToggleFloating,
+            RPCMethod::SwitchSpace,
+            RPCMethod::MoveContainerToSpace,
+            RPCMethod::FocusDisplay,
+            RPCMethod::MoveContainerToDisplay,
+        ] {
+            assert_eq!(
+                rpc_admission(Some(method), false, reason),
+                RpcAdmission::Paused(spool_domain::PauseReason::StageManager),
+                "{method:?}"
+            );
+        }
+        for method in [
+            RPCMethod::Status,
+            RPCMethod::Toggle,
+            RPCMethod::Tree,
+            RPCMethod::Quit,
+        ] {
+            assert_eq!(
+                rpc_admission(Some(method), false, reason),
+                RpcAdmission::Handle
+            );
+        }
     }
 
     #[test]
@@ -1536,27 +1640,27 @@ mod tests {
     #[test]
     fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Status), true),
+            rpc_admission(Some(RPCMethod::Status), true, None),
             RpcAdmission::Handle
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Reconcile), true),
+            rpc_admission(Some(RPCMethod::Reconcile), true, None),
             RpcAdmission::Handle
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::MoveWindow), true),
+            rpc_admission(Some(RPCMethod::MoveWindow), true, None),
             RpcAdmission::GeometryBusy
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::ResizeWindow), true),
+            rpc_admission(Some(RPCMethod::ResizeWindow), true, None),
             RpcAdmission::GeometryBusy
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Toggle), true),
+            rpc_admission(Some(RPCMethod::Toggle), true, None),
             RpcAdmission::Busy
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Toggle), false),
+            rpc_admission(Some(RPCMethod::Toggle), false, None),
             RpcAdmission::Handle
         );
     }

@@ -1,6 +1,7 @@
 use super::EngineHost;
 use spool_domain::{
-    DiagnosticsReporting, ManualReconcileOutcome, SystemEvent, WindowFactChange, WindowWriting,
+    DiagnosticsReporting, ManualReconcileOutcome, PauseReason, SystemEvent, WindowFactChange,
+    WindowWriting,
 };
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -42,12 +43,52 @@ where
         self.scheduler.mark_dirty(event.dirty_reason());
     }
 
+    pub(crate) fn on_stage_manager_observation(
+        &mut self,
+        observation: spool_domain::StageManagerObservation,
+    ) {
+        match observation {
+            spool_domain::StageManagerObservation::Enabled(enabled) => {
+                if !self.engine.set_stage_manager_enabled(enabled) {
+                    return;
+                }
+                self.report_state_transition(
+                    "stage manager state changed",
+                    "stageManager",
+                    enabled.to_string(),
+                );
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::StageManagerChanged);
+                if enabled {
+                    self.cancel_all_pointer_interactions();
+                    self.interaction
+                        .retain_split_handle_spaces(&std::collections::BTreeSet::new());
+                    self.standins.dismiss_all();
+                    self.backdrop.present(None, None);
+                }
+            }
+            spool_domain::StageManagerObservation::Failed(reason) => {
+                let mut fields = std::collections::BTreeMap::new();
+                fields.insert("reason".into(), reason);
+                self.diagnostics.report(spool_domain::DiagnosticEvent::new(
+                    spool_domain::DiagnosticLevel::Error,
+                    "stage manager state unreadable",
+                    fields,
+                    std::collections::BTreeMap::new(),
+                ));
+            }
+        }
+    }
+
     pub(crate) fn on_tick(&mut self) {
         let now = std::time::Instant::now();
         self.layout_geometry_echoes
             .retain(|_, echo| now <= echo.suppress_until);
         self.poll_session_window_set_if_due();
         self.standins.drain_events();
+        if !self.engine.effective_tiling_enabled() {
+            return;
+        }
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.report_state_transition(
                 "engine loop reconcile",
@@ -63,7 +104,12 @@ where
     }
 
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {
-        let outcome = self.scheduler.request_manual(self.is_enabled());
+        if self.engine.pause_reason() == Some(PauseReason::StageManager) {
+            return ManualReconcileOutcome::Paused;
+        }
+        let outcome = self
+            .scheduler
+            .request_manual(self.engine.effective_tiling_enabled());
         if outcome == ManualReconcileOutcome::Ran {
             self.completed_reconciles += 1;
             self.sync_windows();

@@ -9,6 +9,11 @@ private final class RecordingMenuRPCTransport: MenuRPCTransport {
     var requests: [RPCRequest] = []
     var timeouts: [Int] = []
     var shouldFail = false
+    var statusData: RPCValue = .object([
+        "tilingEnabled": .bool(false),
+        "effectiveTilingEnabled": .bool(false),
+        "pauseReason": "none",
+    ])
 
     init(running: Bool = true) {
         self.running = running
@@ -24,7 +29,7 @@ private final class RecordingMenuRPCTransport: MenuRPCTransport {
         }
         return RPCResponse.ok(
             id: request.id,
-            data: .object(["tilingEnabled": .bool(false)])
+            data: statusData
         )
     }
 }
@@ -159,6 +164,56 @@ struct MenuTests {
         ])
         #expect(transport.timeouts == [3, 3])
         #expect(menu.items.contains { $0.title == "Quit Spool" && $0.action != nil })
+    }
+
+    @Test("Stage Manager pause is displayed from status and disables layout actions")
+    func stageManagerPauseUpdatesMenuFromIPC() throws {
+        let transport = RecordingMenuRPCTransport(running: true)
+        transport.statusData = .object([
+            "tilingEnabled": .bool(true),
+            "effectiveTilingEnabled": .bool(false),
+            "pauseReason": "stageManager",
+        ])
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+
+        performMenuItem("Start Daemon", in: menu)
+
+        #expect(menu.autoenablesItems == false)
+        #expect(menu.items.contains { $0.title == "暂停（Stage Manager）" })
+        #expect(try #require(menu.items.first { $0.title == "Enable Tiling" }).state == .on)
+        #expect(!(try #require(menu.items.first { $0.title == "Reconcile" }).isEnabled))
+        #expect(!(try #require(menu.items.first { $0.title == "Window Chain" }).isEnabled))
+        #expect(!(try #require(menu.items.first { $0.title == "Rescue Offscreen Windows" }).isEnabled))
+
+        transport.statusData = .object([
+            "tilingEnabled": .bool(true),
+            "effectiveTilingEnabled": .bool(true),
+            "pauseReason": "none",
+        ])
+        performMenuItem("Start Daemon", in: menu)
+
+        #expect(menu.items.contains { $0.title == "Daemon: running" })
+        #expect(try #require(menu.items.first { $0.title == "Reconcile" }).isEnabled)
+        #expect(try #require(menu.items.first { $0.title == "Window Chain" }).isEnabled)
+        #expect(try #require(menu.items.first { $0.title == "Rescue Offscreen Windows" }).isEnabled)
+    }
+
+    @Test("background status failures stop a stale running menu")
+    func backgroundStatusFailureMarksDaemonNotRunning() async throws {
+        let transport = RecordingMenuRPCTransport(running: true)
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+        performMenuItem("Start Daemon", in: menu)
+        #expect(menu.items.contains { $0.title == "Daemon: running" })
+
+        delegate.refreshStatusInBackgroundForTesting(
+            socketPath: "/tmp/spool-missing-\(UUID().uuidString).sock"
+        )
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(menu.items.contains { $0.title == "Daemon: not running" })
+        #expect(try #require(menu.items.first { $0.title == "Enable Tiling" }).state == .off)
     }
 
     @Test("navigation menu focus actions send the existing focus RPC directions")

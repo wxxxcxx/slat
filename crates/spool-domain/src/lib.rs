@@ -40,6 +40,7 @@ pub use drag::{
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
+    PauseReason,
 };
 pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
 pub use floating_geometry::{
@@ -76,8 +77,8 @@ pub use navigation::{
     resolve_display_target, resolve_space_target, user_space_neighbour,
 };
 pub use observation::{
-    PointerEventObserving, SystemEvent, SystemEventObserving, WindowFactChange,
-    WindowObservationFailure, WindowObserving,
+    PointerEventObserving, StageManagerObservation, StageManagerObserving, SystemEvent,
+    SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
     DragSwapPlacement, InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag,

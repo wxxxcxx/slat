@@ -9,6 +9,7 @@ where
 {
     pub(crate) fn start(&mut self) {
         self.standins.start();
+        self.start_stage_manager();
         if let Err(error) = self.events.start() {
             self.report_error("system event observation unavailable", error);
         }
@@ -16,12 +17,33 @@ where
         for failure in self.observer.start() {
             self.report_observation_failure(&failure);
         }
-        let _ = self.rescue();
-        self.retile_and_apply();
+        if self.engine.effective_tiling_enabled() {
+            let _ = self.rescue();
+            self.retile_and_apply();
+        }
+    }
+
+    fn start_stage_manager(&mut self) {
+        if let Err(error) = self.stage_manager.start() {
+            self.report_error("stage manager observation unavailable", error);
+        }
+        match self.stage_manager.read() {
+            Ok(enabled) => self.on_stage_manager_observation(
+                spool_domain::StageManagerObservation::Enabled(enabled),
+            ),
+            Err(reason) => self.on_stage_manager_observation(
+                spool_domain::StageManagerObservation::Failed(reason),
+            ),
+        }
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn start_stage_manager_for_e2e(&mut self) {
+        self.start_stage_manager();
     }
 
     pub(crate) fn rescue(&mut self) -> RescueOutcome {
-        if !self.desktop_io_enabled {
+        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return RescueOutcome::new(0, 0, 0, 0);
         }
         RestoreService::new(

@@ -19,13 +19,13 @@ use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
     DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
     FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome,
-    InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutWindowStatus,
+    InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutWindowStatus, PauseReason,
     PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReconcileGate,
     ReconcileScheduler, Rect, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceTarget, SplitHandleDrag, SyncStep, SystemEventObserving, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
-    resolve_display_target, resolve_space_target, split_handle_placements,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, SyncStep, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -145,6 +145,7 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
     pub observer: Box<dyn WindowObserving>,
     pub events: Box<dyn SystemEventObserving>,
     pub pointer: Box<dyn PointerEventObserving>,
+    pub stage_manager: Box<dyn StageManagerObserving>,
     pub ui: EngineUiPorts,
     pub profile_store: SlotProfileStore,
 }
@@ -179,6 +180,7 @@ where
     observer: Box<dyn WindowObserving>,
     events: Box<dyn SystemEventObserving>,
     pointer: Box<dyn PointerEventObserving>,
+    stage_manager: Box<dyn StageManagerObserving>,
     standins: Box<dyn EngineStandIns>,
     scheduler: ReconcileScheduler,
     completed_reconciles: u64,
@@ -226,6 +228,7 @@ where
             observer,
             events,
             pointer,
+            stage_manager,
             ui,
             profile_store,
         } = dependencies;
@@ -251,6 +254,7 @@ where
             observer,
             events,
             pointer,
+            stage_manager,
             standins: ui.standins,
             scheduler: ReconcileScheduler::new(),
             completed_reconciles: 0,
@@ -365,6 +369,7 @@ where
                 self.persist_slot_profiles();
             }
             EngineCommandResult::SlotProfileEdited { outcome: _ } => {}
+            EngineCommandResult::Paused { .. } => {}
         }
         result
     }
@@ -473,8 +478,16 @@ where
         self.floating_geometry_settling = settling;
     }
 
-    pub(crate) fn is_enabled(&self) -> bool {
+    pub(crate) fn tiling_enabled(&self) -> bool {
         self.engine.tiling_enabled()
+    }
+
+    pub(crate) fn effective_tiling_enabled(&self) -> bool {
+        self.engine.effective_tiling_enabled()
+    }
+
+    pub(crate) fn pause_reason(&self) -> Option<PauseReason> {
+        self.engine.pause_reason()
     }
 
     pub(crate) fn tiled_window_count(&self) -> usize {
@@ -1164,7 +1177,10 @@ where
     }
 
     fn retile_and_apply(&mut self) {
-        if !self.engine.tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop() {
+        if !self.engine.effective_tiling_enabled()
+            || !self.desktop_io_enabled
+            || e2e_empty_desktop()
+        {
             return;
         }
         self.sync_visible_spaces(true);
@@ -1272,7 +1288,10 @@ where
     }
 
     pub(super) fn sync_windows(&mut self) {
-        if !self.engine.tiling_enabled() || !self.desktop_io_enabled || e2e_empty_desktop() {
+        if !self.engine.effective_tiling_enabled()
+            || !self.desktop_io_enabled
+            || e2e_empty_desktop()
+        {
             return;
         }
         self.sync_visible_spaces(true);
@@ -1759,7 +1778,7 @@ where
     }
 
     fn apply_interactive_layout_for(&mut self, display: &DisplayInfo) {
-        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
+        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
         let writer = InteractiveWindowWriter(&self.writer);
@@ -1774,7 +1793,7 @@ where
     }
 
     fn apply_layout_for(&mut self, display: &DisplayInfo) {
-        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
+        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
         let report = self.engine.apply_layout(
@@ -1960,7 +1979,7 @@ where
     }
 
     fn present_focus_backdrop(&mut self) {
-        if !self.engine.tiling_enabled() || !self.desktop_io_enabled {
+        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             self.backdrop.present(None, None);
             return;
         }

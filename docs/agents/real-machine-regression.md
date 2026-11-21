@@ -59,6 +59,7 @@
 | `chrome-or-electron` | 可启动并操作 Chromium 或 Electron fixture |
 | `fault-fixture` | 可安全构造 orphan 与写失败 fixture |
 | `system-settings` | 人类可检查并按需临时修改 TCC/System Settings |
+| `stage_manager` | 人类可在 System Settings 中切换 Stage Manager，并观察菜单栏、Spool overlays 与窗口写入结果 |
 | `performance-tools` | 可采集 CPU、wakeups 与 WindowServer/收敛指标 |
 | `chrome` | 可启动并操作带多窗口/多标签页的 Chrome |
 | `visual-observation` | 人类可通过截图或人眼判定视觉结果 |
@@ -404,6 +405,17 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：人类用真实 pointer 经过 split handle，并观察 proxy/restore 与 overlay 视觉；保存截图或短录像。
 - Pass：cursor 方向正确；无不预期动画、闪烁或层级错误；最终材质符合 presentation spec。
+
+### RM-STAGE-001 — Stage Manager global pause and recovery
+
+- Class：human-required
+- Profile：macos-27、accessibility、screen-recording、stage_manager、system-settings
+- Capability：Stage Manager global pause and recovery
+
+- Method：Agent `prepare` 临时 daemon，并设置非默认 Window Chain、Slot Profile 与 focus；人类在 System Settings 开启 Stage Manager，Agent 记录 status、菜单、tree、reconcile 计数与写入活动；切换舞台窗口后，人类关闭 Stage Manager，Agent 验证一次恢复 reconcile 与链/profile/focus 保留，并保存截图或短录像。
+- Pass：暂停时 `tilingEnabled=true`、`effectiveTilingEnabled=false`、`pauseReason=stageManager`，布局命令明确拒绝；替身、Split Handle、拖拽反馈与焦点气泡不可见且无窗口写入；关闭后用户 tiling 仍开启时恰好触发一次 reconcile，Window Chain、Slot Profile 与 focus 保留；菜单栏和菜单面板恢复。profile 不可用时记录 `BLOCKED`，不得写成 `PASS`。
+- Granularity：Stage Manager on, paused command/write suppression, visual hiding, off, and the single recovery reconcile are ordered phases of one system-mode transition on the same daemon chain/profile fixture; splitting them would not prove the preserved state or the exactly-once resume behavior.
+- Cleanup：恢复 Stage Manager 与 System Settings 原状态，通过 Local IPC 退出临时 daemon，并执行 cleanup check。
 
 ### RM-DISPLAY-002 — Physical display plug, unplug, and cross-display focus
 

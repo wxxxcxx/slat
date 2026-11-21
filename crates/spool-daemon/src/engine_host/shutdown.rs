@@ -23,6 +23,7 @@ where
         self.observer.stop();
         self.events.stop();
         self.pointer.stop();
+        self.stage_manager.stop();
         self.standins.stop();
         let unrestored = self.graceful_restore();
         if unrestored > 0 {
