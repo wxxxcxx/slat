@@ -3066,6 +3066,126 @@ fn a_rejected_layout_write_does_not_seed_geometry_echo() {
 }
 
 #[test]
+fn a_suppressed_source_move_falls_back_to_manual_reconcile_after_release() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(drag_tree())
+            .focused_on_window(WindowId(1))
+            .without_layout_facts(),
+    );
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    host.apply_current_layout();
+
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    let release = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = release;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: release,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: release,
+    });
+    assert!(
+        interaction.targets.borrow().iter().all(Option::is_none),
+        "a suppressed move must not arm drag feedback"
+    );
+    assert_eq!(
+        interaction.cursors.borrow().last().copied(),
+        Some(PointerCursor::Arrow),
+        "mouse-up must restore the cursor"
+    );
+
+    host.pending_drag_release
+        .as_mut()
+        .expect("the moved-but-unarmed release remains pending")
+        .expires_at = std::time::Instant::now() - std::time::Duration::from_millis(1);
+    host.expire_pending_drag_release();
+
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("an unresolved suppressed move must request reconcile")
+            .contains(spool_domain::DirtyReason::ManualReconcile)
+    );
+    assert!(!host.drag_gate.is_closed(), "the drag gate must be open");
+}
+
+#[test]
+fn a_suppressed_source_move_is_reconciled_when_the_next_mouse_down_interrupts_the_wait() {
+    let interaction = RecordingDragInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(drag_tree())
+            .focused_on_window(WindowId(1))
+            .without_layout_facts(),
+    );
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    host.apply_current_layout();
+
+    let down = Point::new(250.0, 400.0);
+    world.borrow_mut().pointer = down;
+    world.borrow_mut().layer_order = vec![WindowId(1)];
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    let release = Point::new(750.0, 400.0);
+    world.borrow_mut().pointer = release;
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Global,
+        point: release,
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: release,
+    });
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: down,
+    });
+
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("a new mouse-down must not erase the suppressed-move outcome")
+            .contains(spool_domain::DirtyReason::ManualReconcile)
+    );
+}
+
+#[test]
 fn a_settled_layout_echo_does_not_arm_the_next_real_drag() {
     let interaction = RecordingDragInteraction::default();
     let (mut host, world, _) = host_with_state_components(
@@ -3233,6 +3353,16 @@ fn content_drag_without_window_movement_does_not_swap_or_mark() {
     assert!(
         interaction.targets.borrow().iter().all(Option::is_none),
         "content drag must not present swap feedback"
+    );
+
+    host.pending_drag_release
+        .as_mut()
+        .expect("the unarmed content drag remains pending")
+        .expires_at = std::time::Instant::now() - std::time::Duration::from_millis(1);
+    host.expire_pending_drag_release();
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "content drag must not request reconcile merely because the wait expired"
     );
 }
 

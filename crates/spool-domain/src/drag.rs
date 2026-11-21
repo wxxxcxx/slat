@@ -104,6 +104,13 @@ pub fn drag_target_at(
         })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DragWindowMove {
+    Unseen,
+    Suppressed,
+    Confirmed,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct DragGesture {
     source: DragSource,
@@ -112,7 +119,7 @@ pub struct DragGesture {
     latest_pointer: Point,
     pointer_moved: bool,
     pointer_released: Option<Point>,
-    window_moved: bool,
+    window_move: DragWindowMove,
 }
 
 impl DragGesture {
@@ -124,7 +131,7 @@ impl DragGesture {
             latest_pointer: point,
             pointer_moved: false,
             pointer_released: None,
-            window_moved: false,
+            window_move: DragWindowMove::Unseen,
         }
     }
 
@@ -164,14 +171,27 @@ impl DragGesture {
 
     pub fn note_window_moved(&mut self, window_id: WindowId) {
         if self.source == DragSource::Real && self.source_window == Some(window_id) {
-            self.window_moved = true;
+            self.window_move = DragWindowMove::Confirmed;
         }
+    }
+
+    pub fn note_suppressed_window_moved(&mut self, window_id: WindowId) {
+        if self.source == DragSource::Real
+            && self.source_window == Some(window_id)
+            && self.window_move == DragWindowMove::Unseen
+        {
+            self.window_move = DragWindowMove::Suppressed;
+        }
+    }
+
+    pub const fn window_move_was_suppressed(self) -> bool {
+        matches!(self.window_move, DragWindowMove::Suppressed)
     }
 
     pub fn is_armed(self) -> bool {
         self.source_window.is_some()
             && self.pointer_moved
-            && (self.source == DragSource::StandIn || self.window_moved)
+            && (self.source == DragSource::StandIn || self.window_move == DragWindowMove::Confirmed)
     }
 }
 
@@ -348,6 +368,20 @@ mod tests {
         assert!(!gesture.is_armed());
         gesture.note_window_moved(WindowId(101));
         assert!(gesture.is_armed());
+    }
+
+    #[test]
+    fn a_suppressed_window_move_is_recorded_without_arming_the_drag() {
+        let mut gesture = DragGesture::begin(
+            DragSource::Real,
+            Some(WindowId(101)),
+            Point::new(100.0, 100.0),
+        );
+        gesture.update_pointer(Point::new(150.0, 100.0));
+        gesture.note_suppressed_window_moved(WindowId(101));
+
+        assert!(!gesture.is_armed());
+        assert!(gesture.window_move_was_suppressed());
     }
 
     #[test]

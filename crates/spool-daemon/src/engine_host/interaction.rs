@@ -245,6 +245,11 @@ where
         let Some(pending) = self.pending_drag_release.take() else {
             return;
         };
+        if pending.gesture.window_move_was_suppressed() {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::ManualReconcile);
+            return;
+        }
         let gesture = pending.gesture;
         let Some(released_at) = gesture.released_at() else {
             return;
@@ -267,6 +272,16 @@ where
                 drop_zone: hit.drop_zone,
                 drop_active: hit.drop_zone.contains(point),
             }));
+    }
+
+    pub(super) fn note_suppressed_drag_window_moved(&mut self, window_id: WindowId) {
+        if let Some(gesture) = self.drag.as_mut() {
+            gesture.note_suppressed_window_moved(window_id);
+            return;
+        }
+        if let Some(pending) = self.pending_drag_release.as_mut() {
+            pending.gesture.note_suppressed_window_moved(window_id);
+        }
     }
 
     pub(super) fn note_drag_window_moved(&mut self, window_id: WindowId) -> bool {
@@ -332,9 +347,17 @@ where
         if self
             .pending_drag_release
             .as_ref()
-            .is_some_and(|pending| std::time::Instant::now() >= pending.expires_at)
+            .is_none_or(|pending| std::time::Instant::now() < pending.expires_at)
         {
-            self.pending_drag_release = None;
+            return;
+        }
+        let pending = self
+            .pending_drag_release
+            .take()
+            .expect("an expired pending drag release remains present");
+        if pending.gesture.window_move_was_suppressed() {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::ManualReconcile);
         }
     }
 

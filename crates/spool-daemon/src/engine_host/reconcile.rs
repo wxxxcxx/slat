@@ -25,6 +25,9 @@ where
                 .is_some_and(|until| now <= *until);
             self.layout_geometry_echoes.remove(&window_id);
             if suppress {
+                if let WindowFactChange::Moved(window_id) = change {
+                    self.note_suppressed_drag_window_moved(window_id);
+                }
                 return;
             }
         }

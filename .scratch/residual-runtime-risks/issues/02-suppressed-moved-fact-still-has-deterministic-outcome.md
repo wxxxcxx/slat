@@ -1,6 +1,6 @@
 # 02: 真实拖动的唯一 moved 事实被抑制时仍需确定行为
 
-Status: ready-for-agent
+Status: claimed
 
 Blocked by: 01 - 被拒绝或未生效的写入不得种下 echo 抑制
 
@@ -16,8 +16,19 @@ Evidence: .scratch/residual-runtime-risks/evidence.json
 
 **为什么需要真机**：只有真实标题栏拖动才能证明极短拖动的实际事实序列，`RM-INPUT-001` 是该行为的既有入口。
 
-- [ ] 抑制窗内只到达一条源窗口移动事实时，行为确定且被测试固定下来
-- [ ] 该场景不产生 stuck Drag Gate，松手后闸门与光标状态都已复位
-- [ ] 抑制窗之外的正常拖动换位行为不变，既有换位与 Drop Zone 测试全部通过
+- [x] 抑制窗内只到达一条源窗口移动事实时，行为确定且被测试固定下来
+- [x] 该场景不产生 stuck Drag Gate，松手后闸门与光标状态都已复位
+- [x] 抑制窗之外的正常拖动换位行为不变，既有换位与 Drop Zone 测试全部通过
 - [ ] 在冻结的 runtime commit 上跑 core 真机套件并保存证据，`RM-INPUT-001` 通过
 - [ ] 证据文件与 runbook 的当前证据小节记录本次运行
+
+## Answer
+
+选择“抑制事实不 arm；无法及时确认时登记 Manual Reconcile”的方案。`DragGesture` 现在把源窗口移动事实记录为 `Unseen`、`Suppressed` 或 `Confirmed`：
+
+- `Suppressed` 不满足 arm 条件，因此不会显示目标反馈或交换窗口。
+- 500ms 等待窗内若收到未被抑制的同源 `WindowMoved`，仍按既有的 mouse-up/AX 事件乱序路径完成换位。
+- 等待窗到期或下一次 MouseDown 提前结束时，只有 `Suppressed` 手势会登记一次 `ManualReconcile`；普通内容拖动保持 `Unseen`，不会因超时产生脏标记。
+- mouse-up 会立即打开共享 Drag Gate 并恢复光标；suppressed fallback 只在闸门已经打开后登记对账。
+
+确定性回归覆盖了 suppressed 不 arm、超时 fallback、下一次 MouseDown 提前消费、普通内容拖动不产生脏标记、cursor/gate 复位，以及既有正常换位和 Drop Zone 测试。真机 `RM-INPUT-001` 与结构化证据仍待本次 runtime commit 的干净真机运行后才能勾选。
