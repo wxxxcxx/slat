@@ -3040,6 +3040,32 @@ fn settled_layout_writes_suppress_their_own_geometry_echo() {
 }
 
 #[test]
+fn a_rejected_layout_write_does_not_seed_geometry_echo() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(drag_tree())
+            .focused_on_window(WindowId(1))
+            .without_layout_facts(),
+    );
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().reject_writes_for = Some(WindowId(1));
+
+    host.apply_current_layout();
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .expect("a refused write must not suppress the next genuine move")
+            .contains(spool_domain::DirtyReason::WindowMoved)
+    );
+}
+
+#[test]
 fn a_settled_layout_echo_does_not_arm_the_next_real_drag() {
     let interaction = RecordingDragInteraction::default();
     let (mut host, world, _) = host_with_state_components(

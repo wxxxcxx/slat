@@ -344,7 +344,7 @@ fn apply_effect(
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     report: &mut LayoutPassReport,
-) {
+) -> bool {
     match effect {
         LayoutEffect::PlaceRealWindow(frame) => {
             standins.dismiss(window_id);
@@ -358,6 +358,9 @@ fn apply_effect(
                     title,
                     report,
                 );
+                false
+            } else {
+                true
             }
         }
         LayoutEffect::SnapshotProxy {
@@ -369,16 +372,20 @@ fn apply_effect(
             // Cover first, then park: the user must never see an empty
             // container or the real window jump across the display.
             standins.present(window_id, proxy_rect, StandInContent::Snapshot(None));
-            if let Err(error) = writer.park(window_id, offscreen_rect) {
-                report_error(
-                    diagnostics,
-                    "window write refused",
-                    window_id,
-                    error.to_string(),
-                    title,
-                    report,
-                );
-            }
+            let accepted = match writer.park(window_id, offscreen_rect) {
+                Ok(()) => true,
+                Err(error) => {
+                    report_error(
+                        diagnostics,
+                        "window write refused",
+                        window_id,
+                        error.to_string(),
+                        title,
+                        report,
+                    );
+                    false
+                }
+            };
             standins.register_snapshot(
                 window_id,
                 SnapshotTarget {
@@ -386,23 +393,29 @@ fn apply_effect(
                     best_capture_size,
                 },
             );
+            accepted
         }
         LayoutEffect::IconProxy {
             proxy_rect,
             offscreen_rect,
         } => {
             standins.present(window_id, proxy_rect, StandInContent::IconOnly);
-            if let Err(error) = writer.park(window_id, offscreen_rect) {
-                report_error(
-                    diagnostics,
-                    "window write refused",
-                    window_id,
-                    error.to_string(),
-                    title,
-                    report,
-                );
-            }
+            let accepted = match writer.park(window_id, offscreen_rect) {
+                Ok(()) => true,
+                Err(error) => {
+                    report_error(
+                        diagnostics,
+                        "window write refused",
+                        window_id,
+                        error.to_string(),
+                        title,
+                        report,
+                    );
+                    false
+                }
+            };
             standins.unregister_snapshot(window_id);
+            accepted
         }
     }
 }
@@ -413,7 +426,11 @@ pub struct LayoutPassReport {
     pub writes: usize,
     pub skipped: usize,
     pub errors: usize,
+    /// Windows whose write request was attempted, including refusals.
     pub written_windows: Vec<WindowId>,
+    /// Windows whose write request returned success. This does not read the
+    /// frame back; rejected requests must never seed layout echo suppression.
+    pub accepted_windows: Vec<WindowId>,
 }
 
 pub fn apply_layout(
@@ -517,7 +534,7 @@ pub fn apply_layout(
 
         report.writes += 1;
         report.written_windows.push(window_id);
-        apply_effect(
+        if apply_effect(
             window_id,
             live.title.as_deref(),
             effect,
@@ -525,7 +542,9 @@ pub fn apply_layout(
             diagnostics,
             standins,
             &mut report,
-        );
+        ) {
+            report.accepted_windows.push(window_id);
+        }
         memory.record_applied(window_id, effect);
     }
 
@@ -594,7 +613,7 @@ pub fn apply_interactive_layout(
         }
         report.writes += 1;
         report.written_windows.push(window_id);
-        apply_effect(
+        if apply_effect(
             window_id,
             None,
             effect,
@@ -602,7 +621,9 @@ pub fn apply_interactive_layout(
             diagnostics,
             standins,
             &mut report,
-        );
+        ) {
+            report.accepted_windows.push(window_id);
+        }
         memory.record_applied(window_id, effect);
         memory.record_live_frame(window_id, effect.frame());
     }
@@ -974,6 +995,29 @@ mod tests {
     }
 
     #[test]
+    fn an_interactive_layout_refusal_is_not_an_accepted_write() {
+        let id = WindowId(5_200_011);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+        fixture.state.borrow_mut().rejected_window = Some(id);
+        fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
+
+        let report = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert_eq!(report.written_windows, vec![id]);
+        assert!(report.accepted_windows.is_empty());
+        assert_eq!(report.errors, 1);
+    }
+
+    #[test]
     fn an_unchanged_in_place_window_is_skipped_without_a_write() {
         let id = WindowId(5_200_002);
         let mut fixture = fixture(id, WindowLimits::unconstrained());
@@ -1124,6 +1168,7 @@ mod tests {
         let report = run(&mut fixture, &mut memory);
 
         assert_eq!(report.written_windows, vec![refused, accepted]);
+        assert_eq!(report.accepted_windows, vec![accepted]);
         assert_eq!(report.errors, 1);
         let events = fixture.diagnostics.events.borrow();
         let refusal = events

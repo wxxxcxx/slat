@@ -1,6 +1,6 @@
 # 01: 被拒绝或未生效的写入不得种下 echo 抑制
 
-Status: ready-for-agent
+Status: claimed
 
 Blocked by: none
 

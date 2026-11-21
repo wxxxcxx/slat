@@ -1716,7 +1716,7 @@ where
             self.standins.as_mut(),
         );
         let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
-        for window_id in report.written_windows {
+        for window_id in report.accepted_windows {
             self.layout_geometry_echoes
                 .insert(window_id, suppress_until);
         }
@@ -1735,7 +1735,7 @@ where
             self.standins.as_mut(),
         );
         let suppress_until = Instant::now() + LAYOUT_GEOMETRY_ECHO_WINDOW;
-        for window_id in report.written_windows {
+        for window_id in report.accepted_windows {
             self.layout_geometry_echoes
                 .insert(window_id, suppress_until);
         }
