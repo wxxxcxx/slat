@@ -394,10 +394,14 @@ def parsed_evidence(evidence=None):
     cases = {}
     core_cases = {}
     core_run_id = None
+    core_passed = None
+    core_total = None
     for run in evidence.get("runs", []):
         title = run.get("case")
         if title == "core":
             core_run_id = run.get("run_id")
+            core_passed = run.get("passed")
+            core_total = run.get("total")
             for entry in run.get("cases", []):
                 core_cases[entry["case"]] = {
                     "duration_seconds": entry.get("duration_seconds"),
@@ -414,6 +418,8 @@ def parsed_evidence(evidence=None):
         "runtime_commit": evidence.get("runtime_commit"),
         "cases": cases,
         "core_run_id": core_run_id,
+        "core_passed": core_passed,
+        "core_total": core_total,
         "core_cases": core_cases,
     }
 
@@ -779,6 +785,18 @@ def validate_structured(evidence, profiles=("macos-27", "accessibility", "active
     )
 
 
+def test_recorded_run_must_declare_a_clean_worktree():
+    evidence = valid_structured_evidence()
+    evidence["runs"][0]["dirty"] = True
+
+    dirty_errors = validate_structured(evidence)
+    assert any("dirty" in error and "clean" in error for error in dirty_errors), dirty_errors
+
+    del evidence["runs"][0]["dirty"]
+    undeclared_errors = validate_structured(evidence)
+    assert any("dirty" in error for error in undeclared_errors), undeclared_errors
+
+
 def test_resolved_ticket_without_command_or_outcome_is_rejected():
     evidence = valid_structured_evidence()
     evidence["commands"] = []
@@ -915,43 +933,76 @@ def test_pending_global_evidence_allows_ticket_local_manifest_evidence():
     assert errors == [], errors
 
 
-def test_manifest_case_must_match_cases_jsonl_and_documented_case():
+def test_missing_runbook_run_names_the_command_that_produces_it():
     contract = evidence_contract()
-    evidence = {"status": "PASS", "duration_seconds": 11.448}
-    record = {"case": "RM-SPACE-002", "status": "PASS", "duration_seconds": 11.448}
-    manifest_record = {
-        "case": "RM-SPACE-002",
-        "status": "FAIL",
-        "duration_seconds": 10.0,
-    }
+    parsed = parsed_evidence()
+    del parsed["cases"]["RM-DISPLAY-003"]
 
-    errors = contract["validate_manifest_case_consistency"](
-        "RM-SPACE-002", evidence, manifest_record, record
-    )
+    errors = contract["validate_runbook_run_ids"](parsed)
 
-    assert any("manifest status" in error and "cases.jsonl" in error for error in errors), errors
-    assert any("manifest duration" in error and "cases.jsonl" in error for error in errors), errors
+    assert any("RM-DISPLAY-003" in error for error in errors), errors
+    assert any(
+        "./scripts/real-machine-regression run --case RM-DISPLAY-003 --json" in error
+        for error in errors
+    ), errors
 
 
-def test_single_case_manifest_and_jsonl_collections_must_match():
+def test_duplicate_runbook_run_ids_are_rejected_with_the_core_command():
     contract = evidence_contract()
-    manifest = {
-        "cases": [
-            {"case": "RM-SPACE-002"},
-            {"case": "RM-DISPLAY-003"},
-        ]
-    }
-    records = [
-        {"case": "RM-SPACE-002"},
-        {"case": "RM-SPACE-002"},
-    ]
+    parsed = parsed_evidence()
+    parsed["cases"]["RM-DISPLAY-003"]["run_id"] = parsed["core_run_id"]
 
-    errors = contract["validate_single_case_collection"](
-        "RM-SPACE-002", manifest, records
+    errors = contract["validate_runbook_run_ids"](parsed)
+
+    assert any("exactly three distinct run IDs" in error for error in errors), errors
+    assert any(
+        "./scripts/real-machine-regression run --suite core --json" in error for error in errors
+    ), errors
+
+
+def test_core_run_record_must_be_a_full_pass():
+    contract = evidence_contract()
+    suite_cases = contract["core_suite_cases"]()
+    parsed = parsed_evidence()
+
+    assert parsed["core_total"] == len(suite_cases), "the recorded run was a full core suite"
+    assert contract["validate_core_run_record"](parsed, suite_cases) == []
+
+    parsed["core_passed"] = 17
+    errors = contract["validate_core_run_record"](parsed, suite_cases)
+    assert any("17/18" in error for error in errors), errors
+    assert any(
+        "./scripts/real-machine-regression run --suite core --json" in error for error in errors
+    ), errors
+
+    incomplete = parsed_evidence()
+    del incomplete["core_cases"]["RM-DISPLAY-003"]
+    missing = contract["validate_core_run_record"](incomplete, suite_cases)
+    assert any("core case RM-DISPLAY-003" in error for error in missing), missing
+
+
+def test_core_run_record_must_match_the_runner_suite():
+    contract = evidence_contract()
+    suite_cases = contract["core_suite_cases"]()
+
+    truncated = parsed_evidence()
+    truncated["core_total"] = 3
+    truncated["core_passed"] = 3
+    errors = contract["validate_core_run_record"](truncated, suite_cases)
+    assert any(f"defines {len(suite_cases)}" in error for error in errors), errors
+
+    empty = parsed_evidence()
+    empty["core_total"] = 0
+    empty["core_passed"] = 0
+    assert contract["validate_core_run_record"](empty, suite_cases), "0/0 must not pass"
+
+
+def test_guard_reads_no_local_run_artifacts():
+    source = CHECK_DOC_CONTRACTS.read_text(encoding="utf-8")
+
+    assert ".build/real-machine-regression" not in source, (
+        "a fresh checkout has no run artifacts, so the guard must not read them"
     )
-
-    assert any("manifest" in error and "exactly one" in error for error in errors), errors
-    assert any("cases.jsonl" in error and "exactly one" in error for error in errors), errors
 
 
 def test_current_evidence_recognizes_pending_and_runtime_metadata():
@@ -984,7 +1035,7 @@ def test_current_evidence_recognizes_pending_and_runtime_metadata():
     assert parsed["core_cases"]["RM-DISPLAY-003"]["duration_seconds"] == 14.656, parsed
 
 
-def test_manifest_retains_case_duration_for_core_contract_checks():
+def test_manifest_retains_case_duration_for_core_runs():
     runner = runpy.run_path(str(ROOT / "scripts" / "real-machine-regression"))
     manifest = {"cases": [{"case": "RM-SPACE-002", "status": "PENDING"}]}
     record = {
@@ -1048,9 +1099,13 @@ if __name__ == "__main__":
     test_requires_none_skips_profile_pass_requirements()
     test_manual_evidence_can_replace_run_ids_for_non_container_tickets()
     test_pending_global_evidence_allows_ticket_local_manifest_evidence()
-    test_manifest_case_must_match_cases_jsonl_and_documented_case()
-    test_single_case_manifest_and_jsonl_collections_must_match()
+    test_recorded_run_must_declare_a_clean_worktree()
+    test_missing_runbook_run_names_the_command_that_produces_it()
+    test_duplicate_runbook_run_ids_are_rejected_with_the_core_command()
+    test_core_run_record_must_be_a_full_pass()
+    test_core_run_record_must_match_the_runner_suite()
+    test_guard_reads_no_local_run_artifacts()
     test_current_evidence_recognizes_pending_and_runtime_metadata()
-    test_manifest_retains_case_duration_for_core_contract_checks()
+    test_manifest_retains_case_duration_for_core_runs()
     test_command_output_is_stripped_for_git_hashes()
     print("real-machine doc contract tests passed")

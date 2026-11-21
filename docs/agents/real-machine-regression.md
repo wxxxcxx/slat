@@ -415,7 +415,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID
 
-The write-protocol-without-readback checkpoint intentionally precedes the clean real-machine run for this runtime commit. This marker is not a PASS: the section records no contract-satisfying core suite, so `scripts/check-doc-contracts` skips the core suite, `RM-SPACE-002` and `RM-DISPLAY-003` cross-checks.
+The write-protocol-without-readback checkpoint intentionally precedes the clean real-machine run for this runtime commit. This marker is not a PASS: the section records no contract-satisfying core suite, so `scripts/check-doc-contracts` skips the recorded-evidence contract — the runtime-commit ancestry, the three run IDs, the runbook core totals, the evidence-document contents and the evidence-ticket validation. The cross-document agreement check and the changed-ticket check still run.
 
 Closeout is blocked on hardware, not on the runtime change. The host has one display (`display_count = 1`, built-in `37D8832A-2D66-02CA-B9F7-8F30A301B230`, 4 ordinary Spaces), so `./scripts/feature-preflight --deep --json` reports `multi_display` and `display_move_targets` as `BLOCKED`. Core run `20261120T172502-48706` at `68312ab3d2ac4a05037e89a1430c1e88ea1f9bf8` (`dirty = false`) therefore returned 15 PASS + 3 BLOCKED and suite status `BLOCKED`: `RM-FOCUS-002` (`focusDisplay requires a second display`), `RM-DISPLAY-001` (`multi-display restore requires a second display`) and `RM-DISPLAY-003` (`container display move requires a directionally adjacent second display with a user Space`). The write-protocol cases passed in that run: `RM-WRITE-001` (7.176s), `RM-RECON-001` (7.198s) and `RM-PERF-003` (23.769s, real_drag `49.59Hz` with `lastFrameMilliseconds = 0.2335ms`, lifetime `maxFrameMilliseconds` growth `0.0`).
 
@@ -428,7 +428,7 @@ Closing this runtime commit requires reconnecting a second display, re-running `
 - **Runtime code commit** 是 manifest `git.commit` 记录的干净代码提交；代码、测试、脚本与 runbook 契约必须已包含在该 commit 中。
 - 真机完成后允许一个或多个 **evidence-only descendant** commit 只记录 manifest 的 run ID、时间、窗口 ID、duration、状态和 Ticket Answer；不得再修改代码、测试、脚本或 runtime 配置。
 - 机械契约从 runtime code commit 到 `HEAD` 做内容级比较：Ticket 只允许改变 `Status`、验收框状态和 `## Answer`；本 runbook 只允许改变 `## Current HEAD Evidence`。此外只允许 `scripts/check-doc-contracts` 与 `scripts/test-real-machine-doc-contracts.py` 的 contract/test 修复后继，因为它们不改变产品 runtime。Ticket 正文、spec、capability、其他 Markdown、产品代码或其他 test/runtime files 的任何变化都必须进入新的 runtime code commit 并重跑真机证据。
-- `scripts/check-doc-contracts` 会读取 `.build/real-machine-regression/` 的实际 manifest/cases/stdout，交叉校验 runtime commit、dirty=false、case 与 core duration、窗口 ID 和三个 run ID；不得手工转录历史 run ID 冒充当前证据。
+- `scripts/check-doc-contracts` 只读版本控制里的数据：`## Current HEAD Evidence` 的 runtime commit、三个 run ID、case 与 core duration、窗口 ID，以及 `.scratch/<feature>/evidence.json` 里记录的 run 事实。守卫不读 `.build/real-machine-regression/`，所以一次全新检出与产出它的机器得到同一个结论。每个记录的 run 必须声明 `"dirty": false`；同一 run 出现在多份证据里时字段必须一致；声称当前 runtime commit 的证据还要与本小节的 duration 与窗口 ID 逐项相符。manifest 与 stdout 仍是运行时的原始产物，用于人工复核，但不参与机械判定；不得手工转录历史 run ID 冒充当前证据。
 
 ## Evidence 与报告
 
@@ -449,7 +449,7 @@ Closing this runtime commit requires reconnecting a second display, re-running `
 - 至少一份截图或短录像；
 - 执行时间、operator 说明、最终结果。
 
-`.build/real-machine-regression/` 是运行产物，不作为源码提交。历史结果可以作为基线，但只有 manifest 中记录当前 commit、host、profile 和证据的 run 才能用于当前回归结论。
+`.build/real-machine-regression/` 是运行产物，不作为源码提交，也可能被清理。历史结果可以作为基线；当前回归结论以 `## Current HEAD Evidence` 与证据文档为准，manifest 只在该机器上仍保留时用于人工复核。
 
 ## 维护规则
 

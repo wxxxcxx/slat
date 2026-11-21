@@ -14,6 +14,7 @@
 - evidence JSON 必须属于该票据自己的 feature 目录（`.scratch/<feature>/<name>.json`）。守卫按 `Evidence:` 字段发现票据，不维护跨 feature 的路径清单；刷新一个 feature 的证据因此不需要改动任何其他 feature 的文件
 - `runtime_commit` 等于 `## Current HEAD Evidence` 记录的运行时提交的 evidence 文档，才逐个 run 与该小节交叉校验；记录更早提交的文档按历史证据接受，但仍必须是该提交本身或它的祖先
 - 同一个 run ID 出现在多个 evidence 文档里时，`case`、`duration_seconds` 与 `window_ids`（包括 core run 内嵌的 case）必须一致；某个字段只有一份文档声明时，以声明了的那份为准，缺字段不算冲突
+- evidence 文档是 run 事实的权威来源，守卫只读版本控制里的数据，不读 `.build/real-machine-regression/`；因此每个记录的 run 必须声明 `"dirty": false`。该字段是运行者自述——守卫只校验取值，没有 manifest 可以独立复核它；manifest 与 stdout 是运行时原始产物，可能已被清理，仅供人工复核
 - `Status:` 的初始值使用 `triage-labels.md` 中的五个分诊角色；ticket 只有在验收项全部完成、`## Answer` 记录结果、`Evidence:` 校验通过、相关 review 无高/中遗留问题后，才能置为 `resolved`。`resolved` 是本地闭环状态，不是第六个分诊标签
 - 不使用本地化字段名（例如 `状态:`）表达状态
 - 评论与对话历史追加到文件末尾的 `## Comments` 标题之下

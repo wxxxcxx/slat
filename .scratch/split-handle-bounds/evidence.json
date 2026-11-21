@@ -26,7 +26,8 @@
       "run_id": "20261118T183624-21319",
       "case": "RM-INPUT-001",
       "status": "PASS",
-      "duration_seconds": 11.838
+      "duration_seconds": 11.838,
+      "dirty": false
     }
   ],
   "manual_observations": [

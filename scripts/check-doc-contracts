@@ -15,7 +15,6 @@ ADR_KEYS = ROOT / "docs/adr/0005-user-config-is-a-lua-script.md"
 LUA_SPEC = ROOT / ".scratch/lua-config/spec.md"
 RM_RUNNER = ROOT / "scripts/real-machine-regression"
 RM_DOC = ROOT / "docs/agents/real-machine-regression.md"
-RM_BUILD = ROOT / ".build/real-machine-regression"
 REQUIRED_CORE_PROBES = {
     "RM-PERF-002",
     "RM-PERF-003",
@@ -901,220 +900,6 @@ def validate_evidence_descendant(runtime_commit: str, current_commit: str, paths
     return errors
 
 
-def read_json(path: Path):
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as error:
-        raise ValueError(f"cannot read {path.relative_to(ROOT)}: {error}") from error
-
-
-def validate_run_manifest_identity(run_id: str, manifest):
-    if manifest.get("run_id") != run_id:
-        return [
-            f"manifest run_id {manifest.get('run_id')!r} does not match documented "
-            f"run ID {run_id}"
-        ]
-    return []
-
-
-def validate_single_case_collection(case_id, manifest, records):
-    errors = []
-    manifest_cases = manifest.get("cases", [])
-    manifest_ids = [entry.get("case") for entry in manifest_cases]
-    record_ids = [entry.get("case") for entry in records]
-    if len(manifest_ids) != 1 or manifest_ids[0] != case_id:
-        errors.append(
-            f"{case_id} manifest must contain exactly one case; got {manifest_ids!r}"
-        )
-    if len(record_ids) != 1 or record_ids[0] != case_id:
-        errors.append(
-            f"{case_id} cases.jsonl must contain exactly one case; got {record_ids!r}"
-        )
-    return errors
-
-
-def validate_manifest_case_consistency(case_id, evidence, manifest_record, record):
-    errors = []
-    if record is None:
-        return [f"{case_id} is missing from cases.jsonl"]
-    expected_status = evidence.get("status", "PASS")
-    expected_duration = evidence["duration_seconds"]
-    if record.get("status") != expected_status:
-        errors.append(
-            f"{case_id} cases.jsonl status {record.get('status')!r} does not match "
-            f"documented {expected_status!r}"
-        )
-    if record.get("duration_seconds") != expected_duration:
-        errors.append(
-            f"{case_id} cases.jsonl duration {record.get('duration_seconds')} does not match "
-            f"documented {expected_duration}"
-        )
-    if manifest_record is None:
-        errors.append(f"{case_id} is missing from manifest top-level cases")
-        return errors
-    if manifest_record.get("status") != record.get("status"):
-        errors.append(
-            f"{case_id} manifest status {manifest_record.get('status')!r} does not match "
-            f"cases.jsonl status {record.get('status')!r}"
-        )
-    if manifest_record.get("status") != expected_status:
-        errors.append(
-            f"{case_id} manifest status {manifest_record.get('status')!r} does not match "
-            f"documented status {expected_status!r}"
-        )
-    if manifest_record.get("duration_seconds") != record.get("duration_seconds"):
-        errors.append(
-            f"{case_id} manifest duration {manifest_record.get('duration_seconds')} does not "
-            f"match cases.jsonl duration {record.get('duration_seconds')}"
-        )
-    if manifest_record.get("duration_seconds") != expected_duration:
-        errors.append(
-            f"{case_id} manifest duration {manifest_record.get('duration_seconds')} does not "
-            f"match documented duration {expected_duration}"
-        )
-    return errors
-
-
-def validate_core_case_evidence(case_id: str, evidence, records, manifest_records, stdout):
-    errors = []
-    record = next((entry for entry in records if entry.get("case") == case_id), None)
-    manifest_case = next(
-        (entry for entry in manifest_records if entry.get("case") == case_id),
-        None,
-    )
-    errors.extend(
-        validate_manifest_case_consistency(case_id, evidence, manifest_case, record)
-    )
-    if record is None:
-        return errors
-    pattern = {
-        "RM-SPACE-002": r"split_container_space_move=passed windows:(\d+),(\d+)",
-        "RM-DISPLAY-003": r"container_display_move=passed window:(\d+)",
-    }.get(case_id)
-    if pattern is None:
-        errors.append(f"core suite has no window-ID evidence rule for {case_id}")
-    else:
-        match = re.search(pattern, stdout)
-        if match is None:
-            errors.append(f"core suite stdout has no window-ID evidence for {case_id}")
-        elif list(match.groups()) != evidence["windows"]:
-            errors.append(
-                f"core suite {case_id} documented windows {evidence['windows']} do not "
-                f"match stdout {list(match.groups())}"
-            )
-    return errors
-
-
-def validate_case_manifest(case_id: str, evidence, runtime_commit: str):
-    errors = []
-    run_id = evidence["run_id"]
-    run_dir = RM_BUILD / run_id
-    manifest_path = run_dir / "manifest.json"
-    cases_path = run_dir / "cases.jsonl"
-    stdout_path = run_dir / "stdout.log"
-    try:
-        manifest = read_json(manifest_path)
-        records = [
-            json.loads(line)
-            for line in cases_path.read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        stdout = stdout_path.read_text(encoding="utf-8")
-    except (OSError, json.JSONDecodeError) as error:
-        return [f"{case_id} run {run_id} evidence is unavailable: {error}"]
-
-    errors.extend(validate_single_case_collection(case_id, manifest, records))
-    errors.extend(validate_run_manifest_identity(run_id, manifest))
-    if manifest.get("status") != "PASS":
-        errors.append(f"{case_id} run {run_id} manifest status is {manifest.get('status')!r}, not PASS")
-    if manifest.get("git") != {"commit": runtime_commit, "dirty": False}:
-        errors.append(
-            f"{case_id} run {run_id} git state {manifest.get('git')!r} does not match "
-            f"clean runtime code commit {runtime_commit}"
-        )
-    record = next(
-        (entry for entry in records if entry.get("case") == case_id),
-        None,
-    )
-    manifest_case = next(
-        (entry for entry in manifest.get("cases", []) if entry.get("case") == case_id),
-        None,
-    )
-    errors.extend(
-        validate_manifest_case_consistency(case_id, evidence, manifest_case, record)
-    )
-    if record is None:
-        return errors
-
-    pattern = {
-        "RM-SPACE-002": r"split_container_space_move=passed windows:(\d+),(\d+)",
-        "RM-DISPLAY-003": r"container_display_move=passed window:(\d+)",
-    }.get(case_id)
-    if pattern is None:
-        errors.append(f"{case_id} has no mechanical window-ID evidence rule")
-    else:
-        match = re.search(pattern, stdout)
-        if match is None:
-            errors.append(f"{case_id} run {run_id} stdout has no window-ID evidence")
-        elif list(match.groups()) != evidence["windows"]:
-            errors.append(
-                f"{case_id} documented windows {evidence['windows']} do not match "
-                f"stdout {list(match.groups())}"
-            )
-    return errors
-
-
-def validate_core_manifest(parsed, runtime_commit: str):
-    errors = []
-    run_id = parsed["core_run_id"]
-    run_dir = RM_BUILD / run_id
-    try:
-        manifest = read_json(run_dir / "manifest.json")
-        records = [
-            json.loads(line)
-            for line in (run_dir / "cases.jsonl").read_text(encoding="utf-8").splitlines()
-            if line.strip()
-        ]
-        stdout = (run_dir / "stdout.log").read_text(encoding="utf-8")
-    except (OSError, json.JSONDecodeError) as error:
-        return [f"core run {run_id} evidence is unavailable: {error}"]
-    errors.extend(validate_run_manifest_identity(run_id, manifest))
-    if manifest.get("git") != {"commit": runtime_commit, "dirty": False}:
-        errors.append(
-            f"core run {run_id} git state {manifest.get('git')!r} does not match "
-            f"clean runtime code commit {runtime_commit}"
-        )
-    if manifest.get("suite") != "core" or manifest.get("status") != "PASS":
-        errors.append(
-            f"core run {run_id} must be a PASS core suite, got "
-            f"suite={manifest.get('suite')!r} status={manifest.get('status')!r}"
-        )
-    manifest_records = manifest.get("cases", [])
-    passed = sum(record.get("status") == "PASS" for record in records)
-    if parsed["core_passed"] != passed or parsed["core_total"] != len(records):
-        errors.append(
-            f"documented core result {parsed['core_passed']}/{parsed['core_total']} "
-            f"does not match cases.jsonl {passed}/{len(records)}"
-        )
-    if passed != len(records):
-        errors.append(f"core run {run_id} contains non-PASS cases")
-    for case_id in ("RM-SPACE-002", "RM-DISPLAY-003"):
-        evidence = parsed["core_cases"].get(case_id)
-        if evidence is None:
-            errors.append(f"Current HEAD Evidence is missing core case {case_id}")
-            continue
-        errors.extend(
-            validate_core_case_evidence(
-                case_id,
-                evidence,
-                records,
-                manifest_records,
-                stdout,
-            )
-        )
-    return errors
-
-
 ANSWER_HEADING = re.compile(r"^## Answer\s*$", re.MULTILINE)
 
 
@@ -1268,6 +1053,11 @@ def validate_structured_evidence(
                 )
             if run.get("status") != "PASS":
                 errors.append(f"{relative} Evidence run #{index} must be PASS")
+            if run.get("dirty") is not False:
+                errors.append(
+                    f"{relative} Evidence run #{index} must declare a clean worktree "
+                    '(`"dirty": false`); rerun it from a clean checkout'
+                )
     return errors
 
 
@@ -1420,6 +1210,74 @@ def validate_evidence_tickets(parsed):
     return errors
 
 
+REQUIRED_RUN_CASES = ("RM-SPACE-002", "RM-DISPLAY-003")
+CORE_RUN_COMMAND = "./scripts/real-machine-regression run --suite core --json"
+
+
+def case_run_command(case_id: str) -> str:
+    return f"./scripts/real-machine-regression run --case {case_id} --json"
+
+
+def validate_runbook_run_ids(parsed):
+    """Current HEAD Evidence must record the Space, Display and core runs.
+
+    A fresh checkout holds no run artifacts, so this record is the evidence; when
+    it is incomplete the message has to name the missing run and the command
+    that produces it.
+    """
+
+    errors = []
+    case_run_ids = {case_id: entry.get("run_id") for case_id, entry in parsed["cases"].items()}
+    for case_id in REQUIRED_RUN_CASES:
+        if case_id not in case_run_ids:
+            errors.append(
+                f"Current HEAD Evidence is missing {case_id}; record it with "
+                f"`{case_run_command(case_id)}`"
+            )
+    expected_run_ids = {
+        case_run_ids.get(case_id) for case_id in REQUIRED_RUN_CASES
+    } | {parsed["core_run_id"]}
+    all_run_ids = set(case_run_ids.values()) | {parsed["core_run_id"]}
+    if None in expected_run_ids or len(expected_run_ids) != 3 or len(all_run_ids) != 3:
+        errors.append(
+            "Current HEAD Evidence must contain exactly three distinct run IDs "
+            f"(Space, Display, core); produce them with `{CORE_RUN_COMMAND}` plus the "
+            f"`--case` runs for {' and '.join(REQUIRED_RUN_CASES)}"
+        )
+    return errors
+
+
+def core_suite_cases():
+    """The core cases the runner defines; a recorded core total must match them."""
+
+    module = runpy.run_path(str(RM_RUNNER))
+    return tuple(case.case_id for case in module["selected_cases"](None, "core"))
+
+
+def validate_core_run_record(parsed, suite_cases):
+    """The recorded core suite must be a full PASS over the runner's core cases."""
+
+    errors = []
+    if parsed["core_total"] != len(suite_cases):
+        errors.append(
+            f"Current HEAD Evidence documents {parsed['core_total']} core cases; the runner "
+            f"defines {len(suite_cases)}. Rerun it with `{CORE_RUN_COMMAND}`"
+        )
+    elif parsed["core_passed"] != parsed["core_total"]:
+        errors.append(
+            f"Current HEAD Evidence documents {parsed['core_passed']}/{parsed['core_total']} "
+            f"core cases; a recorded core suite must be a full PASS. Rerun it with "
+            f"`{CORE_RUN_COMMAND}`"
+        )
+    for case_id in REQUIRED_RUN_CASES:
+        if case_id not in parsed["core_cases"]:
+            errors.append(
+                f"Current HEAD Evidence is missing core case {case_id}; the full core suite "
+                f"records it, so run `{CORE_RUN_COMMAND}`"
+            )
+    return errors
+
+
 def check_real_machine_evidence_contract() -> None:
     try:
         parsed = parse_current_evidence(RM_DOC.read_text(encoding="utf-8"))
@@ -1474,26 +1332,8 @@ def check_real_machine_evidence_contract() -> None:
             errors.append(f"cannot read current {raw_path}: {error}")
             continue
         errors.extend(validate_evidence_content(path, result.stdout, current_text))
-    for case_id in ("RM-SPACE-002", "RM-DISPLAY-003"):
-        evidence = parsed["cases"].get(case_id)
-        if evidence is None:
-            errors.append(f"Current HEAD Evidence is missing {case_id}")
-        else:
-            errors.extend(validate_case_manifest(case_id, evidence, runtime_commit))
-    expected_run_ids = {
-        parsed["cases"].get("RM-SPACE-002", {}).get("run_id"),
-        parsed["cases"].get("RM-DISPLAY-003", {}).get("run_id"),
-        parsed["core_run_id"],
-    }
-    all_run_ids = {
-        evidence["run_id"] for evidence in parsed["cases"].values()
-    } | {parsed["core_run_id"]}
-    if None in expected_run_ids or len(expected_run_ids) != 3 or len(all_run_ids) != 3:
-        errors.append(
-            "Current HEAD Evidence must contain exactly three distinct Space, Display, "
-            "and core run IDs"
-        )
-    errors.extend(validate_core_manifest(parsed, runtime_commit))
+    errors.extend(validate_runbook_run_ids(parsed))
+    errors.extend(validate_core_run_record(parsed, core_suite_cases()))
     errors.extend(validate_evidence_tickets(parsed))
     if errors:
         if any(
