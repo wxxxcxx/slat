@@ -1,9 +1,10 @@
 use super::EngineHost;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, PointerCursor,
-    PointerEvent, ReconcileGate, SlotDragState, SlotDragTarget, WindowWriting, split_handle_at,
-    split_handle_placements,
+    PointerEvent, ReconcileGate, SlotDragState, SlotDragTarget, SpaceId, WindowWriting,
+    split_handle_at, split_handle_placements,
 };
+use std::collections::BTreeSet;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -126,7 +127,11 @@ where
             return;
         }
         let placements = self.current_split_handle_placements();
-        if self.split_handle_drag.begin(point, &placements) {
+        if self
+            .engine
+            .current_space()
+            .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
+        {
             self.split_handle_profile_changed = false;
             self.scheduler.set_gate(ReconcileGate::Dragging, false);
             self.refresh_pointer_cursor_at(point);
@@ -241,29 +246,35 @@ where
             } else {
                 self.interaction.present_slot_drag_target(target);
             }
-        } else if self.split_handle_drag.is_active()
-            && let Some(change) = self.split_handle_drag.drag(point)
-        {
-            let min_size = self
-                .engine
-                .current_space_view()
-                .map(|view| view.spine_tree().config.min_container_size);
-            if let Some(min_size) = min_size {
-                let changed = self.engine.adjust_ratio(
-                    change.split_id,
-                    change.left_child_index,
-                    change.delta,
-                    min_size,
-                    change.parent_rect,
-                );
-                self.split_handle_profile_changed |= changed;
-            }
+        } else if self.split_handle_drag.is_active() {
             let placements = self.current_split_handle_placements();
-            if let Some(space) = self.engine.current_space() {
-                self.interaction
-                    .update_split_handles_for_space(space, &placements);
+            let space = self.engine.current_space();
+            let valid =
+                space.is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
+            if !valid {
+                self.cancel_split_handle_drag();
+            } else if let Some(change) = self.split_handle_drag.drag(point) {
+                let min_size = self
+                    .engine
+                    .current_space_view()
+                    .map(|view| view.spine_tree().config.min_container_size);
+                if let Some(min_size) = min_size {
+                    let changed = self.engine.adjust_ratio(
+                        change.split_id,
+                        change.left_child_index,
+                        change.delta,
+                        min_size,
+                        change.parent_rect,
+                    );
+                    self.split_handle_profile_changed |= changed;
+                }
+                let placements = self.current_split_handle_placements();
+                if let Some(space) = self.engine.current_space() {
+                    self.interaction
+                        .update_split_handles_for_space(space, &placements);
+                }
+                self.present_focus_backdrop();
             }
-            self.present_focus_backdrop();
         }
         self.refresh_pointer_cursor_at(point);
     }
@@ -289,9 +300,20 @@ where
             return;
         }
 
-        let profile_changed = self.split_handle_profile_changed;
-        self.split_handle_profile_changed = false;
-        if self.split_handle_drag.end() {
+        if self.split_handle_drag.is_active() {
+            let placements = self.current_split_handle_placements();
+            let valid = self
+                .engine
+                .current_space()
+                .is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
+            if !valid {
+                self.cancel_split_handle_drag();
+                self.refresh_pointer_cursor_at(point);
+                return;
+            }
+            let profile_changed = self.split_handle_profile_changed;
+            self.split_handle_profile_changed = false;
+            self.split_handle_drag.end();
             self.scheduler.set_gate(ReconcileGate::Dragging, true);
             self.refresh_pointer_cursor_at(point);
             self.apply_interactive_layout();
@@ -364,18 +386,46 @@ where
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
 
-    pub(super) fn cancel_all_pointer_interactions(&mut self) {
-        if self.split_handle_profile_changed {
+    fn cancel_split_handle_drag(&mut self) {
+        let profile_changed = self.split_handle_profile_changed;
+        self.split_handle_profile_changed = false;
+        self.split_handle_drag.end();
+        self.scheduler.set_gate(ReconcileGate::Dragging, true);
+        self.interaction.set_cursor(PointerCursor::Arrow);
+        if profile_changed {
             self.persist_slot_profiles();
         }
-        self.split_handle_drag.end();
-        self.split_handle_profile_changed = false;
+    }
+
+    pub(super) fn cancel_pointer_interactions_not_visible(
+        &mut self,
+        visible_spaces: &BTreeSet<SpaceId>,
+    ) {
+        if self
+            .split_handle_drag
+            .space_id()
+            .is_some_and(|space| !visible_spaces.contains(&space))
+        {
+            self.cancel_split_handle_drag();
+        }
+        if self
+            .slot_drag
+            .as_ref()
+            .is_some_and(|drag| !visible_spaces.contains(&drag.space_id()))
+        {
+            self.cancel_slot_drag();
+        }
+    }
+
+    pub(super) fn cancel_all_pointer_interactions(&mut self) {
+        self.cancel_split_handle_drag();
         self.slot_drag = None;
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
         self.interaction.present_drag_target(None);
         self.interaction.present_slot_drag_target(None);
         self.interaction.update_slot_drag_handle(None);
-        self.interaction.update_split_handles(&[]);
+        self.interaction
+            .retain_split_handle_spaces(&BTreeSet::new());
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
 }

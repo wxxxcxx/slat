@@ -35,8 +35,12 @@ where
                 self.observer.remove_application(pid);
                 self.cancel_all_pointer_interactions();
             }
+            // The layout gate is intentionally closed during a split-handle
+            // drag, so do not wait for the next reconcile to discover that the
+            // drag's own Space disappeared. Read only the current display/Space
+            // facts and cancel the gesture when its owner is no longer visible.
             SystemEvent::SpaceChanged | SystemEvent::DisplaysChanged => {
-                self.cancel_all_pointer_interactions();
+                self.cancel_pointer_interactions_outside_visible_spaces();
             }
             _ => {}
         }

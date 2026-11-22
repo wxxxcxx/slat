@@ -371,6 +371,7 @@ impl InteractionPresenting for TestInteraction {
 struct RecordingInteraction {
     calls: Rc<RefCell<Vec<(SpaceId, usize)>>>,
     events: Rc<RefCell<Vec<String>>>,
+    retained: Rc<RefCell<Vec<BTreeSet<SpaceId>>>>,
 }
 
 impl InteractionPresenting for RecordingInteraction {
@@ -409,6 +410,7 @@ impl InteractionPresenting for RecordingInteraction {
         self.calls.borrow_mut().push((space, placements.len()));
     }
     fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
+        self.retained.borrow_mut().push(spaces.clone());
         self.events
             .borrow_mut()
             .push(format!("retain:{}", spaces.len()));
@@ -967,6 +969,17 @@ fn current_view(engine: &EngineState) -> KnownSpaceView<'_> {
     engine
         .current_space_view()
         .expect("the fixture left a Known Space active")
+}
+
+fn current_split_handles(
+    host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+) -> Vec<spool_domain::SplitHandlePlacement> {
+    let display = host
+        .target_display()
+        .expect("the fixture has a target display");
+    let view = current_view(&host.engine);
+    let tree = view.spine_tree();
+    spool_domain::split_handle_placements(&tree, display.visible_frame)
 }
 
 fn layout_truth_snapshot(
@@ -1994,7 +2007,7 @@ fn visible_space_sync_restores_handles_for_the_active_space() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let interaction = RecordingInteraction {
         calls: calls.clone(),
-        events: Rc::new(RefCell::new(Vec::new())),
+        ..Default::default()
     };
     let (mut host, world, _) =
         host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
@@ -2011,6 +2024,312 @@ fn visible_space_sync_restores_handles_for_the_active_space() {
         calls.borrow().last().map(|(space, _)| *space),
         Some(SpaceId(1)),
         "the active display Space is displayed last after multi-display sync"
+    );
+}
+
+#[test]
+fn visible_handle_sync_updates_every_visible_space_without_running_layout() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let retained = Rc::new(RefCell::new(Vec::new()));
+    let interaction = RecordingInteraction {
+        calls: calls.clone(),
+        retained: retained.clone(),
+        ..Default::default()
+    };
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(41)),
+        live_window(WindowId(43)),
+        live_window(WindowId(42)),
+        live_window(WindowId(44)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(41), vec![SpaceId(1)]),
+        (WindowId(43), vec![SpaceId(1)]),
+        (WindowId(42), vec![SpaceId(2)]),
+        (WindowId(44), vec![SpaceId(2)]),
+    ]);
+    world.borrow_mut().displays = two_display_visible_spaces();
+    host.start();
+    calls.borrow_mut().clear();
+    retained.borrow_mut().clear();
+
+    host.sync_visible_spaces(false);
+
+    assert!(
+        calls.borrow().contains(&(SpaceId(1), 1)),
+        "the left Visible Space must publish its one split handle: {:?}",
+        calls.borrow()
+    );
+    assert!(
+        calls.borrow().contains(&(SpaceId(2), 1)),
+        "the right Visible Space must publish independently: {:?}",
+        calls.borrow()
+    );
+    assert_eq!(
+        retained.borrow().last(),
+        Some(&BTreeSet::from([SpaceId(1), SpaceId(2)]))
+    );
+}
+
+#[test]
+fn visible_handle_sync_clears_a_visible_space_without_tiled_boundaries() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let interaction = RecordingInteraction {
+        calls: calls.clone(),
+        ..Default::default()
+    };
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+    world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(42))];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(41), vec![SpaceId(1)]),
+        (WindowId(42), vec![SpaceId(1)]),
+    ]);
+    world.borrow_mut().displays = two_display_visible_spaces();
+    host.start();
+    calls.borrow_mut().clear();
+
+    host.sync_visible_spaces(false);
+
+    assert!(
+        calls.borrow().contains(&(SpaceId(2), 0)),
+        "an empty or non-tiled Visible Space must explicitly clear its handle set: {:?}",
+        calls.borrow()
+    );
+}
+
+#[test]
+fn explicit_space_switch_immediately_retains_only_the_new_visible_space() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let retained = Rc::new(RefCell::new(Vec::new()));
+    let interaction = RecordingInteraction {
+        calls: calls.clone(),
+        retained: retained.clone(),
+        ..Default::default()
+    };
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(41)),
+        live_window(WindowId(43)),
+        live_window(WindowId(42)),
+        live_window(WindowId(44)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(41), vec![SpaceId(7)]),
+        (WindowId(43), vec![SpaceId(7)]),
+        (WindowId(42), vec![SpaceId(8)]),
+        (WindowId(44), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    calls.borrow_mut().clear();
+    retained.borrow_mut().clear();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+
+    assert!(
+        calls.borrow().contains(&(SpaceId(8), 1)),
+        "the target Space must immediately publish its handles: {:?}",
+        calls.borrow()
+    );
+    assert_eq!(
+        retained.borrow().last(),
+        Some(&BTreeSet::from([SpaceId(8)])),
+        "the departed Space must leave the visible handle set without waiting for a system event"
+    );
+    let space_seven_profile = host
+        .engine
+        .slot_profile_for_space(SpaceId(7))
+        .unwrap()
+        .clone();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(7))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+
+    assert!(
+        calls.borrow().contains(&(SpaceId(7), 1)),
+        "returning to Space 7 must publish its original handle set: {:?}",
+        calls.borrow()
+    );
+    assert_eq!(
+        retained.borrow().last(),
+        Some(&BTreeSet::from([SpaceId(7)])),
+        "returning to Space 7 must restore only Space 7's handles"
+    );
+    assert_eq!(
+        host.engine.slot_profile_for_space(SpaceId(7)).unwrap(),
+        &space_seven_profile,
+        "switching away and back must preserve Space 7's Slot Profile"
+    );
+}
+
+#[test]
+fn split_handle_drag_aborts_when_its_space_leaves_the_visible_set() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let interaction = RecordingInteraction {
+        calls: calls.clone(),
+        ..Default::default()
+    };
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(41)),
+        live_window(WindowId(43)),
+        live_window(WindowId(42)),
+        live_window(WindowId(44)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(41), vec![SpaceId(7)]),
+        (WindowId(43), vec![SpaceId(7)]),
+        (WindowId(42), vec![SpaceId(8)]),
+        (WindowId(44), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let handle = current_split_handles(&host)
+        .into_iter()
+        .next()
+        .expect("Space 7 exposes a split handle");
+    let start = Point::new(
+        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
+        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 40.0, start.y),
+    });
+    assert_eq!(host.split_handle_drag.space_id(), Some(SpaceId(7)));
+    let ratio_after_preview = host
+        .engine
+        .slot_profile_for_space(SpaceId(7))
+        .unwrap()
+        .ratio(0);
+
+    world.borrow_mut().space = SpaceId(8);
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(8));
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert!(!host.split_handle_drag.is_active());
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(
+        host.engine
+            .slot_profile_for_space(SpaceId(8))
+            .unwrap()
+            .ratio(0),
+        spool_domain::DEFAULT_SLOT_RATIO,
+        "the canceled Space 7 gesture must not continue in Space 8"
+    );
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 240.0, start.y),
+    });
+    assert_eq!(
+        host.engine
+            .slot_profile_for_space(SpaceId(7))
+            .unwrap()
+            .ratio(0),
+        ratio_after_preview,
+        "post-cancel pointer motion must not mutate the departed Space"
+    );
+}
+
+#[test]
+fn changing_one_visible_display_space_does_not_cancel_a_drag_on_another_display() {
+    let calls = Rc::new(RefCell::new(Vec::new()));
+    let interaction = RecordingInteraction {
+        calls: calls.clone(),
+        ..Default::default()
+    };
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(TestStandIns::default()), Box::new(interaction));
+    world.borrow_mut().space = SpaceId(1);
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(41)),
+        live_window(WindowId(43)),
+        live_window(WindowId(42)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(41), vec![SpaceId(1)]),
+        (WindowId(43), vec![SpaceId(1)]),
+        (WindowId(42), vec![SpaceId(2)]),
+    ]);
+    let mut displays = two_display_visible_spaces();
+    displays[1].spaces.as_mut().unwrap().push(SpaceInfo {
+        id: SpaceId(3),
+        kind: SpaceType::UserDesktop,
+    });
+    world.borrow_mut().displays = displays;
+    host.start();
+    let handle = current_split_handles(&host)
+        .into_iter()
+        .next()
+        .expect("Space 1 exposes a split handle");
+    let start = Point::new(
+        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
+        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    world.borrow_mut().displays[1].current_space = Some(SpaceId(3));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(42), vec![SpaceId(3)]);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        host.split_handle_drag.space_id(),
+        Some(SpaceId(1)),
+        "the drag's own Visible Space stayed visible on the other display"
+    );
+    assert!(host.split_handle_drag.is_active());
+}
+
+#[test]
+fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let handle = current_split_handles(&host)
+        .into_iter()
+        .next()
+        .expect("two windows expose a split handle");
+    let start = Point::new(
+        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
+        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    world.borrow_mut().focused_window = Some(WindowId(2));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert!(
+        host.split_handle_drag.is_active(),
+        "Focus Owner is not a Split Handle visibility gate"
     );
 }
 
@@ -2106,12 +2425,9 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
             .iter()
             .any(|event| event == "drag:false")
     );
-    assert!(
-        interaction
-            .calls
-            .borrow()
-            .iter()
-            .any(|(space, count)| *space == SpaceId(0) && *count == 0),
+    assert_eq!(
+        interaction.retained.borrow().last(),
+        Some(&BTreeSet::new()),
         "stage-manager pause must clear split handles"
     );
 

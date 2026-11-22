@@ -101,6 +101,9 @@ pub struct InteractionWindowAttributes {
     pub windowserver_is_onscreen: Option<bool>,
     pub nonactivating_panel: bool,
     pub accepts_first_mouse: bool,
+    pub transient: bool,
+    pub can_join_all_spaces: bool,
+    pub ignores_cycle: bool,
 }
 
 impl InteractionWindowAttributes {
@@ -733,6 +736,15 @@ fn window_attributes(
         accepts_first_mouse: window
             .contentView()
             .is_some_and(|content| content.acceptsFirstMouse(None)),
+        transient: window
+            .collectionBehavior()
+            .contains(objc2_app_kit::NSWindowCollectionBehavior::Transient),
+        can_join_all_spaces: window
+            .collectionBehavior()
+            .contains(objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces),
+        ignores_cycle: window
+            .collectionBehavior()
+            .contains(objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle),
     }
 }
 

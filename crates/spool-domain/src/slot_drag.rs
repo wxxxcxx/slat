@@ -126,6 +126,10 @@ impl SlotDragState {
         self.source.window_id
     }
 
+    pub const fn space_id(&self) -> SpaceId {
+        self.space_id
+    }
+
     pub fn target_at(&self, point: Point) -> Option<SlotDragTarget> {
         let target = self
             .targets

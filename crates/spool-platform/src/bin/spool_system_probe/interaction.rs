@@ -3,7 +3,9 @@ use super::restore_probes::{
     wait_for_live_socket, wait_for_log_stage,
 };
 use super::*;
-use spool_domain::{ProcessId, SpaceId, WindowLayer};
+use spool_domain::{
+    InteractionPresenting, ProcessId, SpaceId, SplitHandlePlacement, SplitOrientation, WindowLayer,
+};
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
@@ -248,6 +250,50 @@ pub(super) fn probe_split_handle_profile_lifecycle(
     probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, true, false)
 }
 
+fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
+    let presentation = spool_domain::InteractionPresentationSpec::default();
+    let mut interaction = spool_platform::SystemInteraction::new(presentation)
+        .map_err(|error| ProbeFailure::Failed(format!("create Split Handle probe: {error}")))?;
+    interaction.update_split_handles_for_space(
+        SpaceId(1),
+        &[SplitHandlePlacement {
+            split_id: spool_domain::NodeId(1),
+            left_child_index: 0,
+            orientation: SplitOrientation::Horizontal,
+            gap_rect: Rect::new(100.0, 100.0, 8.0, 48.0),
+            parent_rect: Rect::new(0.0, 0.0, 400.0, 400.0),
+            available_length: 392.0,
+        }],
+    );
+    let attributes = interaction.split_handle_attributes();
+    let [handle] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(format!(
+            "Split Handle probe expected one window, got {}",
+            attributes.len()
+        )));
+    };
+    if !handle.nonactivating_panel
+        || !handle.accepts_first_mouse
+        || !handle.transient
+        || handle.can_join_all_spaces
+        || !handle.ignores_cycle
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "Split Handle window contract mismatch: {handle:?}"
+        )));
+    }
+    interaction.retain_split_handle_spaces(&BTreeSet::new());
+    probe_log!(
+        "split_handle_window_contract=pass nonactivating:{} first_mouse:{} transient:{} ignores_cycle:{} can_join_all_spaces:{}",
+        handle.nonactivating_panel,
+        handle.accepts_first_mouse,
+        handle.transient,
+        handle.ignores_cycle,
+        handle.can_join_all_spaces
+    );
+    Ok(())
+}
+
 fn probe_real_daemon_interactions(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
@@ -256,6 +302,7 @@ fn probe_real_daemon_interactions(
     profile_lifecycle: bool,
     native_drag: bool,
 ) -> Result<(), ProbeFailure> {
+    verify_split_handle_window_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
         .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;

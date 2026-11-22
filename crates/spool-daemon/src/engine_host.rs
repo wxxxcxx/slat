@@ -759,6 +759,7 @@ where
                 self.engine.switch_space(resolved.space);
                 self.adopt_space_if_needed(resolved.space, &resolved.display);
                 self.apply_layout_for(&resolved.display);
+                self.refresh_visible_split_handles();
                 match self.try_activate_focused_container(
                     resolved.space,
                     "space switch activation refused",
@@ -892,6 +893,7 @@ where
         }
         self.focus_display_id = Some(target_display.id.clone());
         self.apply_layout_for(&target_display);
+        self.refresh_visible_split_handles();
         DisplayFocusOutcome::Focused
     }
 
@@ -1446,10 +1448,11 @@ where
             .iter()
             .map(|(space, _)| *space)
             .collect::<BTreeSet<_>>();
+        self.cancel_pointer_interactions_not_visible(&visible_space_ids);
         let mut membership_changed = false;
-        for (space, display) in visible {
-            self.adopt_space_if_needed(space, &display);
-            match self.reconcile_membership(space, &display) {
+        for (space, display) in &visible {
+            self.adopt_space_if_needed(*space, display);
+            match self.reconcile_membership(*space, display) {
                 Ok(changed) => membership_changed |= changed,
                 Err(error) => {
                     self.report_error("reconcile read failed", error);
@@ -1457,12 +1460,10 @@ where
                 }
             }
             if apply_layout {
-                self.apply_layout_for(&display);
+                self.apply_layout_for(display);
             }
         }
         self.retain_managed_standins();
-        self.interaction
-            .retain_split_handle_spaces(&visible_space_ids);
         // Processing several visible Spaces temporarily changes the model's
         // current tree. Restore the active display's Space before focus
         // adoption, which may then intentionally move to the focused display.
@@ -1483,8 +1484,10 @@ where
             }
         }
         // Multi-display reconciliation temporarily visits every visible
-        // Space. Restore the active Space's transient interaction windows only
-        // after that traversal and focus adoption are complete.
+        // Space. Publish the complete Visible Space set after that traversal
+        // and focus adoption are complete, so stale handles disappear even on
+        // syncs that did not run a layout.
+        self.present_visible_space_handles(&visible);
         self.present_current_interaction();
     }
 
@@ -1944,6 +1947,65 @@ where
                 self.layout_geometry_echoes.insert(result.window_id, echo);
             }
         }
+    }
+
+    fn present_visible_space_handles(&mut self, visible: &[(spool_domain::SpaceId, DisplayInfo)]) {
+        for (space, display) in visible {
+            let placements = self
+                .engine
+                .view(*space)
+                .map(|view| {
+                    let tree = view.spine_tree();
+                    split_handle_placements(&tree, display.visible_frame)
+                })
+                .unwrap_or_default();
+            self.interaction
+                .update_split_handles_for_space(*space, &placements);
+        }
+        let visible_spaces = visible
+            .iter()
+            .map(|(space, _)| *space)
+            .collect::<BTreeSet<_>>();
+        self.interaction.retain_split_handle_spaces(&visible_spaces);
+    }
+
+    pub(super) fn cancel_pointer_interactions_outside_visible_spaces(&mut self) {
+        match self.visible_spaces() {
+            Ok(visible) => {
+                let visible_spaces = visible
+                    .iter()
+                    .map(|(space, _)| *space)
+                    .collect::<BTreeSet<_>>();
+                self.cancel_pointer_interactions_not_visible(&visible_spaces);
+            }
+            Err(error) => {
+                self.report_error("visible display Spaces unreadable", error);
+                // If current visibility is unreadable, preserving a live drag
+                // risks applying its next event to a different current Space.
+                self.cancel_all_pointer_interactions();
+            }
+        }
+    }
+
+    fn refresh_visible_split_handles(&mut self) {
+        let visible = match self.visible_spaces() {
+            Ok(visible) => visible,
+            Err(error) => {
+                self.report_error("visible display Spaces unreadable", error);
+                return;
+            }
+        };
+        if visible.is_empty() {
+            self.interaction
+                .retain_split_handle_spaces(&BTreeSet::new());
+            return;
+        }
+        let visible_spaces = visible
+            .iter()
+            .map(|(space, _)| *space)
+            .collect::<BTreeSet<_>>();
+        self.cancel_pointer_interactions_not_visible(&visible_spaces);
+        self.present_visible_space_handles(&visible);
     }
 
     fn present_current_interaction(&mut self) {

@@ -190,16 +190,23 @@ pub fn split_handle_at(
 
 #[derive(Debug, Default)]
 pub struct SplitHandleDrag {
+    space_id: Option<SpaceId>,
     active: Option<SplitHandlePlacement>,
     last_point: Option<Point>,
 }
 
 impl SplitHandleDrag {
-    pub fn begin(&mut self, point: Point, placements: &[SplitHandlePlacement]) -> bool {
+    pub fn begin(
+        &mut self,
+        space_id: SpaceId,
+        point: Point,
+        placements: &[SplitHandlePlacement],
+    ) -> bool {
         let Some(placement) = split_handle_at(point, placements).cloned() else {
             self.end();
             return false;
         };
+        self.space_id = Some(space_id);
         self.active = Some(placement);
         self.last_point = Some(point);
         true
@@ -235,12 +242,28 @@ impl SplitHandleDrag {
     }
 
     pub fn end(&mut self) -> bool {
+        self.space_id = None;
         self.last_point = None;
         self.active.take().is_some()
     }
 
     pub const fn is_active(&self) -> bool {
         self.active.is_some()
+    }
+
+    pub const fn space_id(&self) -> Option<SpaceId> {
+        self.space_id
+    }
+
+    pub fn is_valid_for(&self, space_id: SpaceId, placements: &[SplitHandlePlacement]) -> bool {
+        self.space_id == Some(space_id)
+            && self.active.as_ref().is_some_and(|active| {
+                placements.iter().any(|candidate| {
+                    candidate.split_id == active.split_id
+                        && candidate.left_child_index == active.left_child_index
+                        && candidate.orientation == active.orientation
+                })
+            })
     }
 
     pub fn cursor(&self) -> Option<PointerCursor> {
@@ -252,7 +275,7 @@ impl SplitHandleDrag {
 mod tests {
     use super::{PointerCursor, SplitHandleDrag, split_handle_at, split_handle_placements};
     use crate::{
-        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect,
+        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect, SpaceId,
         SplitOrientation,
     };
 
@@ -306,7 +329,7 @@ mod tests {
         let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
         let handles = split_handle_placements(&tree, screen);
         let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(Point::new(950.0, 400.0), &handles));
+        assert!(drag.begin(SpaceId(1), Point::new(950.0, 400.0), &handles));
         let change = drag
             .drag(Point::new(1050.0, 400.0))
             .expect("a horizontal drag produces one ratio delta");
@@ -328,7 +351,7 @@ mod tests {
         let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
         let handles = split_handle_placements(&tree, screen);
         let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(Point::new(950.0, 400.0), &handles));
+        assert!(drag.begin(SpaceId(1), Point::new(950.0, 400.0), &handles));
         let change = drag
             .drag(Point::new(950.0, 500.0))
             .expect("a vertical drag produces one ratio delta");
@@ -347,6 +370,20 @@ mod tests {
     }
 
     #[test]
+    fn split_handle_drag_is_bound_to_its_originating_space() {
+        let tree = split_tree();
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let handles = split_handle_placements(&tree, screen);
+        let mut drag = SplitHandleDrag::default();
+        assert!(drag.begin(SpaceId(7), Point::new(500.0, 400.0), &handles));
+        assert_eq!(drag.space_id(), Some(SpaceId(7)));
+        assert!(drag.is_valid_for(SpaceId(7), &handles));
+        assert!(!drag.is_valid_for(SpaceId(8), &handles));
+        assert!(drag.end());
+        assert_eq!(drag.space_id(), None);
+    }
+
+    #[test]
     fn cursor_and_drag_delta_follow_handle_orientation() {
         let tree = split_tree();
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
@@ -356,7 +393,7 @@ mod tests {
             split_handle_at(Point::new(500.0, 400.0), &handles).map(PointerCursor::for_handle),
             Some(PointerCursor::HorizontalResize)
         );
-        assert!(drag.begin(Point::new(500.0, 400.0), &handles));
+        assert!(drag.begin(SpaceId(1), Point::new(500.0, 400.0), &handles));
         let change = drag
             .drag(Point::new(600.0, 400.0))
             .expect("a horizontal drag produces one ratio delta");
