@@ -5,8 +5,9 @@
 Blocked by: 01 — 显式 Slot Drag 与内容换位
 
 Requires: macos-27, accessibility, input-monitoring, screen-recording, visual-observation
+Evidence: .scratch/drag-to-slot/evidence.json
 
-Status: ready-for-agent
+Status: claimed
 
 - [ ] 源 Slot 在拖动开始时突出显示；所有有效目标 Slot 显示非遮挡轮廓，当前 hover 目标使用更强的 distinct active 状态。
 - [ ] 目标反馈只围绕 Slot，不使用 ADR-0015 的窗口中心 Drop Zone；Floating、ignored 和跨 Space 区域不显示可投放状态。

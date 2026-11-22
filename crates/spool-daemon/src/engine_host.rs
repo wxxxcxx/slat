@@ -328,6 +328,13 @@ where
             };
         }
         let result = self.engine.execute(command);
+        if self
+            .slot_drag
+            .as_ref()
+            .is_some_and(|drag| !self.slot_drag_is_current(drag))
+        {
+            self.cancel_slot_drag();
+        }
         match result {
             EngineCommandResult::Toggled {
                 tiling_enabled: true,
@@ -2263,6 +2270,9 @@ where
             .collect::<BTreeSet<_>>();
         if self.session_window_set.as_ref() != Some(&snapshot) {
             self.session_window_set = Some(snapshot);
+            if self.slot_drag.is_some() {
+                self.cancel_slot_drag();
+            }
             self.scheduler
                 .mark_dirty(spool_domain::DirtyReason::SessionWindowSetChanged);
         }

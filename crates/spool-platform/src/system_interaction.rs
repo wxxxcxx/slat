@@ -11,8 +11,9 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
     DragSwapPlacement, InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor,
-    Rect, SlotDragHandlePlacement, SlotDragTarget, SpaceId, SplitHandlePlacement, WindowId,
-    needs_placement,
+    PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel, Rect,
+    SlotDragFeedback, SlotDragFeedbackKind, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
+    WindowId, needs_placement,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -96,6 +97,8 @@ pub struct InteractionWindowAttributes {
     pub level: isize,
     pub ignores_mouse_events: bool,
     pub is_visible: bool,
+    pub is_key_window: bool,
+    pub is_main_window: bool,
     pub content_bounds: Rect,
     pub tracking_area_rects: Vec<Rect>,
     pub windowserver_is_onscreen: Option<bool>,
@@ -135,6 +138,12 @@ struct SlotDragHandleWindow {
     placement: SlotDragHandlePlacement,
 }
 
+struct SlotDragFeedbackWindow {
+    window: Retained<NSWindow>,
+    content: Retained<NSView>,
+    kind: SlotDragFeedbackKind,
+}
+
 /// Production overlays for Slot Drag, the legacy drag preview, and every
 /// split-handle gap.
 pub struct SystemInteraction {
@@ -145,8 +154,7 @@ pub struct SystemInteraction {
     drag_placed: Option<DragSwapPlacement>,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
     slot_drag_handle: Option<SlotDragHandleWindow>,
-    slot_drag_target_window: Retained<NSWindow>,
-    slot_drag_target: Option<SlotDragTarget>,
+    slot_drag_feedback: Vec<SlotDragFeedbackWindow>,
     cursor: PointerCursor,
     presentation: InteractionPresentationSpec,
 }
@@ -193,27 +201,6 @@ impl SystemInteraction {
         drag_frame.addSubview(&drag_aura);
         drag_window.setContentView(Some(&drag_frame));
 
-        let slot_drag_target_window = borderless_window(
-            marker,
-            true,
-            super::presentation::window_level(presentation.slot_drag_target.window_level),
-        );
-        slot_drag_target_window.setCollectionBehavior(super::presentation::behavior(
-            presentation.slot_drag_target.collection_behavior,
-        ));
-        let slot_drag_target_frame = NSView::initWithFrame(NSView::alloc(marker), frame);
-        slot_drag_target_frame.setWantsLayer(true);
-        if let Some(layer) = slot_drag_target_frame.layer() {
-            layer.setCornerRadius(presentation.slot_drag_target.corner_radius);
-            layer.setMasksToBounds(true);
-            layer.setBorderWidth(presentation.slot_drag_target.border_width);
-            let color = super::presentation::color(presentation.slot_drag_target.border_color)
-                .colorWithAlphaComponent(presentation.slot_drag_target.border_alpha);
-            layer.setBorderColor(Some(&color.CGColor()));
-            layer.setBackgroundColor(Some(&NSColor::clearColor().CGColor()));
-        }
-        slot_drag_target_window.setContentView(Some(&slot_drag_target_frame));
-
         Ok(Self {
             marker,
             drag_window,
@@ -222,8 +209,7 @@ impl SystemInteraction {
             drag_placed: None,
             handles: BTreeMap::new(),
             slot_drag_handle: None,
-            slot_drag_target_window,
-            slot_drag_target: None,
+            slot_drag_feedback: Vec::new(),
             cursor: PointerCursor::Arrow,
             presentation,
         })
@@ -269,10 +255,20 @@ impl SystemInteraction {
             .map(|handle| window_attributes(&handle.window, handle.tracking.as_ref()))
     }
 
+    pub fn slot_drag_feedback_attributes(&self) -> Vec<InteractionWindowAttributes> {
+        self.slot_drag_feedback
+            .iter()
+            .filter(|feedback| feedback.window.isVisible())
+            .map(|feedback| window_attributes(&feedback.window, None))
+            .collect()
+    }
+
     pub fn slot_drag_target_attributes(&self) -> Option<InteractionWindowAttributes> {
-        self.slot_drag_target
-            .as_ref()
-            .map(|_| window_attributes(&self.slot_drag_target_window, None))
+        self.slot_drag_feedback
+            .iter()
+            .find(|feedback| feedback.kind != SlotDragFeedbackKind::Source)
+            .filter(|feedback| feedback.window.isVisible())
+            .map(|feedback| window_attributes(&feedback.window, None))
     }
 
     pub const fn current_cursor(&self) -> PointerCursor {
@@ -358,24 +354,28 @@ impl InteractionPresenting for SystemInteraction {
         handle.window.orderFrontRegardless();
     }
 
-    fn present_slot_drag_target(&mut self, target: Option<SlotDragTarget>) {
-        let Some(target) = target else {
-            self.slot_drag_target = None;
-            self.slot_drag_target_window.orderOut(None);
-            return;
-        };
-        if self.slot_drag_target.as_ref() == Some(&target)
-            && self.slot_drag_target_window.isVisible()
-        {
+    fn present_slot_drag_feedback(&mut self, feedback: &[SlotDragFeedback]) {
+        if feedback.is_empty() {
+            for window in &self.slot_drag_feedback {
+                window.window.orderOut(None);
+            }
+            self.slot_drag_feedback.clear();
             return;
         }
-        let frame = engine_rect_to_appkit(target.slot_rect);
-        self.slot_drag_target_window.setFrame_display(frame, true);
-        if let Some(content) = self.slot_drag_target_window.contentView() {
-            content.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
+        while self.slot_drag_feedback.len() < feedback.len() {
+            let kind = feedback[self.slot_drag_feedback.len()].kind;
+            self.slot_drag_feedback.push(SlotDragFeedbackWindow::new(
+                self.marker,
+                kind,
+                self.presentation,
+            ));
         }
-        self.slot_drag_target_window.orderFrontRegardless();
-        self.slot_drag_target = Some(target);
+        for (window, feedback) in self.slot_drag_feedback.iter_mut().zip(feedback) {
+            window.present(*feedback, self.presentation);
+        }
+        for window in self.slot_drag_feedback.iter().skip(feedback.len()) {
+            window.window.orderOut(None);
+        }
     }
 
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]) {
@@ -634,6 +634,104 @@ impl SlotDragHandleWindow {
     }
 }
 
+struct SlotDragFeedbackStyle {
+    border_color: PresentationColor,
+    border_width: f64,
+    border_alpha: f64,
+    corner_radius: f64,
+    window_level: PresentationWindowLevel,
+    collection_behavior: PresentationCollectionBehavior,
+}
+
+impl SlotDragFeedbackWindow {
+    fn new(
+        marker: MainThreadMarker,
+        kind: SlotDragFeedbackKind,
+        presentation: InteractionPresentationSpec,
+    ) -> Self {
+        let style = slot_drag_feedback_style(presentation, kind);
+        let window = borderless_window(
+            marker,
+            true,
+            super::presentation::window_level(style.window_level),
+        );
+        window.setCollectionBehavior(super::presentation::behavior(style.collection_behavior));
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+        let content = NSView::initWithFrame(NSView::alloc(marker), frame);
+        content.setWantsLayer(true);
+        window.setContentView(Some(&content));
+        Self {
+            window,
+            content,
+            kind,
+        }
+    }
+
+    fn present(&mut self, feedback: SlotDragFeedback, presentation: InteractionPresentationSpec) {
+        let style = slot_drag_feedback_style(presentation, feedback.kind);
+        self.kind = feedback.kind;
+        self.window
+            .setLevel(super::presentation::window_level(style.window_level));
+        self.window
+            .setCollectionBehavior(super::presentation::behavior(style.collection_behavior));
+        let frame = engine_rect_to_appkit(feedback.rect);
+        self.window.setFrame_display(frame, true);
+        self.content
+            .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
+        if let Some(layer) = self.content.layer() {
+            layer.setCornerRadius(style.corner_radius);
+            layer.setMasksToBounds(true);
+            layer.setBorderWidth(style.border_width);
+            let color = super::presentation::color(style.border_color)
+                .colorWithAlphaComponent(style.border_alpha);
+            layer.setBorderColor(Some(&color.CGColor()));
+            layer.setBackgroundColor(Some(&NSColor::clearColor().CGColor()));
+        }
+        self.window.orderFrontRegardless();
+    }
+}
+
+fn slot_drag_feedback_style(
+    presentation: InteractionPresentationSpec,
+    kind: SlotDragFeedbackKind,
+) -> SlotDragFeedbackStyle {
+    match kind {
+        SlotDragFeedbackKind::Source => {
+            let source = presentation.slot_drag_source;
+            SlotDragFeedbackStyle {
+                border_color: source.border_color,
+                border_width: source.border_width,
+                border_alpha: source.border_alpha,
+                corner_radius: source.corner_radius,
+                window_level: source.window_level,
+                collection_behavior: source.collection_behavior,
+            }
+        }
+        SlotDragFeedbackKind::Target => {
+            let target = presentation.slot_drag_target;
+            SlotDragFeedbackStyle {
+                border_color: target.border_color,
+                border_width: target.border_width,
+                border_alpha: target.border_alpha,
+                corner_radius: target.corner_radius,
+                window_level: target.window_level,
+                collection_behavior: target.collection_behavior,
+            }
+        }
+        SlotDragFeedbackKind::ActiveTarget => {
+            let target = presentation.slot_drag_target;
+            SlotDragFeedbackStyle {
+                border_color: target.active_border_color,
+                border_width: target.active_border_width,
+                border_alpha: target.active_border_alpha,
+                corner_radius: target.corner_radius,
+                window_level: target.window_level,
+                collection_behavior: target.collection_behavior,
+            }
+        }
+    }
+}
+
 fn tracking_options() -> NSTrackingAreaOptions {
     NSTrackingAreaOptions::MouseEnteredAndExited
         | NSTrackingAreaOptions::MouseMoved
@@ -709,6 +807,8 @@ fn window_attributes(
         level: window.level(),
         ignores_mouse_events: window.ignoresMouseEvents(),
         is_visible: window.isVisible(),
+        is_key_window: window.isKeyWindow(),
+        is_main_window: window.isMainWindow(),
         content_bounds,
         tracking_area_rects: tracking
             .map(|tracking| {

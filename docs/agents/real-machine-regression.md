@@ -418,6 +418,16 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：人类用真实 pointer 经过 split handle，并观察 proxy/restore 与 overlay 视觉；保存截图或短录像。
 - Pass：cursor 方向正确；无不预期动画、闪烁或层级错误；最终材质符合 presentation spec。
 
+### RM-VISUAL-003 — Slot Drag source, target, hover, and cancellation feedback
+
+- Class：human-required
+- Profile：macos-27、accessibility、input-monitoring、screen-recording、visual-observation
+- Capability：Slot Drag source, target, hover, and cancellation feedback
+
+- Method：Agent `prepare` 一个包含聚焦平铺 Slot、至少两个同 Space 有效目标与一个 Floating 窗口的 fixture；人类从 Slot Drag Handle 拖过有效目标、空白/无效区域与 Floating 窗口，再无效松手；保存截图或短录像后由 Agent `verify`。
+- Pass：Handle、源 Slot 高亮、所有有效目标的非遮挡轮廓与更强 hover active 状态清晰可见且不遮住槽位内容；Floating/无效区域不显示可投放状态；无效松手清除全部轮廓、恢复普通 cursor，Window Chain、Slot Profile、focus 与槽位几何均不改变。缺少 `visual-observation` 或 input-monitoring 时记录 `BLOCKED`，不得写成 `PASS`。
+- Cleanup：移开 pointer，恢复 fixture 窗口、Space 与 daemon 状态，并执行 cleanup check。
+
 ### RM-STAGE-001 — Stage Manager global pause and recovery
 
 - Class：human-required

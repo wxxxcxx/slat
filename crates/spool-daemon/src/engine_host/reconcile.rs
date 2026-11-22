@@ -13,6 +13,19 @@ where
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
         if matches!(
             change,
+            WindowFactChange::Appeared(_)
+                | WindowFactChange::Minimized(_)
+                | WindowFactChange::Vanished(_)
+        ) && (matches!(change, WindowFactChange::Appeared(_))
+            || self
+                .slot_drag
+                .as_ref()
+                .is_some_and(|drag| drag.tracks_window(change.window_id())))
+        {
+            self.cancel_slot_drag();
+        }
+        if matches!(
+            change,
             WindowFactChange::Moved(_) | WindowFactChange::Resized(_)
         ) {
             let now = std::time::Instant::now();
@@ -35,11 +48,18 @@ where
                 self.observer.remove_application(pid);
                 self.cancel_all_pointer_interactions();
             }
+            SystemEvent::ApplicationHidden => {
+                self.cancel_all_pointer_interactions();
+            }
             // The layout gate is intentionally closed during a split-handle
             // drag, so do not wait for the next reconcile to discover that the
             // drag's own Space disappeared. Read only the current display/Space
             // facts and cancel the gesture when its owner is no longer visible.
-            SystemEvent::SpaceChanged | SystemEvent::DisplaysChanged => {
+            SystemEvent::DisplaysChanged => {
+                self.cancel_slot_drag();
+                self.cancel_pointer_interactions_outside_visible_spaces();
+            }
+            SystemEvent::SpaceChanged => {
                 self.cancel_pointer_interactions_outside_visible_spaces();
             }
             _ => {}
@@ -72,6 +92,7 @@ where
                 }
             }
             spool_domain::StageManagerObservation::Failed(reason) => {
+                self.cancel_all_pointer_interactions();
                 let mut fields = std::collections::BTreeMap::new();
                 fields.insert("reason".into(), reason);
                 self.diagnostics.report(spool_domain::DiagnosticEvent::new(

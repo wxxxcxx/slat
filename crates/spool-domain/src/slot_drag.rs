@@ -5,8 +5,8 @@
 //! exclusively against the candidate slots frozen at MouseDown.
 
 use crate::{
-    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory, Point, Rect, SlotProfile,
-    SpaceId, WindowId,
+    ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutMemory, Point, Rect,
+    SlotDragFeedback, SlotDragFeedbackKind, SlotProfile, SpaceId, WindowId,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -151,6 +151,34 @@ impl SlotDragState {
 
     pub fn target_slot(&self, point: Point) -> Option<usize> {
         self.target_at(point).map(|target| target.slot)
+    }
+
+    pub fn feedback(&self, hovered_slot: Option<usize>) -> Vec<SlotDragFeedback> {
+        let source = SlotDragFeedback {
+            slot: self.source.slot,
+            rect: self.source.slot_rect,
+            kind: SlotDragFeedbackKind::Source,
+        };
+        let mut feedback = Vec::with_capacity(self.targets.len() + 1);
+        feedback.push(source);
+        feedback.extend(self.targets.iter().map(|target| SlotDragFeedback {
+            slot: target.slot,
+            rect: target.slot_rect,
+            kind: if hovered_slot == Some(target.slot) {
+                SlotDragFeedbackKind::ActiveTarget
+            } else {
+                SlotDragFeedbackKind::Target
+            },
+        }));
+        feedback
+    }
+
+    pub fn feedback_at(&self, point: Option<Point>) -> Vec<SlotDragFeedback> {
+        self.feedback(point.and_then(|point| self.target_slot(point)))
+    }
+
+    pub fn tracks_window(&self, window_id: WindowId) -> bool {
+        self.chain.contains(&window_id)
     }
 
     pub fn is_valid(&self, space_id: SpaceId, tree: &ContainerTree, profile: &SlotProfile) -> bool {
@@ -323,6 +351,34 @@ mod tests {
         assert_eq!(state.target_slot(Point::new(750.0, 300.0)), Some(2));
         assert_eq!(state.target_slot(Point::new(450.0, 300.0)), None);
         assert_eq!(state.target_slot(Point::new(450.0, 700.0)), None);
+
+        let idle = state.feedback(None);
+        assert_eq!(idle.len(), 3, "source plus both other Slots stay visible");
+        assert!(idle.iter().any(|feedback| {
+            feedback.slot == 1 && feedback.kind == crate::SlotDragFeedbackKind::Source
+        }));
+        assert_eq!(
+            idle.iter()
+                .filter(|feedback| feedback.kind == crate::SlotDragFeedbackKind::Target)
+                .count(),
+            2
+        );
+        assert!(
+            idle.iter()
+                .all(|feedback| feedback.kind != crate::SlotDragFeedbackKind::ActiveTarget)
+        );
+
+        let hovered = state.feedback_at(Some(Point::new(150.0, 300.0)));
+        assert!(hovered.iter().any(|feedback| {
+            feedback.slot == 0 && feedback.kind == crate::SlotDragFeedbackKind::ActiveTarget
+        }));
+        let invalid = state.feedback_at(Some(Point::new(450.0, 300.0)));
+        assert!(
+            invalid
+                .iter()
+                .all(|feedback| feedback.kind != crate::SlotDragFeedbackKind::ActiveTarget),
+            "the source Slot and empty space never gain a drop-active state"
+        );
     }
 
     #[test]

@@ -133,10 +133,40 @@ impl Default for SlotDragHandlePresentationSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotDragSourcePresentationSpec {
+    pub border_color: PresentationColor,
+    pub border_width: f64,
+    pub border_alpha: f64,
+    pub corner_radius: f64,
+    pub window_level: PresentationWindowLevel,
+    pub collection_behavior: PresentationCollectionBehavior,
+}
+
+impl Default for SlotDragSourcePresentationSpec {
+    fn default() -> Self {
+        Self {
+            border_color: PresentationColor::White,
+            border_width: 3.0,
+            border_alpha: 0.92,
+            corner_radius: 8.0,
+            window_level: PresentationWindowLevel::Floating,
+            collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: true,
+                can_join_all_spaces: false,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlotDragTargetPresentationSpec {
     pub border_color: PresentationColor,
     pub border_width: f64,
     pub border_alpha: f64,
+    pub active_border_color: PresentationColor,
+    pub active_border_width: f64,
+    pub active_border_alpha: f64,
     pub corner_radius: f64,
     pub window_level: PresentationWindowLevel,
     pub collection_behavior: PresentationCollectionBehavior,
@@ -147,7 +177,10 @@ impl Default for SlotDragTargetPresentationSpec {
         Self {
             border_color: PresentationColor::Accent,
             border_width: 2.0,
-            border_alpha: 0.9,
+            border_alpha: 0.58,
+            active_border_color: PresentationColor::White,
+            active_border_width: 4.0,
+            active_border_alpha: 1.0,
             corner_radius: 8.0,
             window_level: PresentationWindowLevel::Floating,
             collection_behavior: PresentationCollectionBehavior {
@@ -178,6 +211,7 @@ pub struct InteractionPresentationSpec {
     pub handle_thumb_alpha: f64,
     pub collection_behavior: PresentationCollectionBehavior,
     pub slot_drag_handle: SlotDragHandlePresentationSpec,
+    pub slot_drag_source: SlotDragSourcePresentationSpec,
     pub slot_drag_target: SlotDragTargetPresentationSpec,
 }
 
@@ -205,6 +239,7 @@ impl Default for InteractionPresentationSpec {
                 can_join_all_spaces: false,
             },
             slot_drag_handle: SlotDragHandlePresentationSpec::default(),
+            slot_drag_source: SlotDragSourcePresentationSpec::default(),
             slot_drag_target: SlotDragTargetPresentationSpec::default(),
         }
     }
@@ -250,9 +285,22 @@ mod tests {
             PresentationColor::Accent
         );
         assert_eq!(interaction.slot_drag_target.border_width, 2.0);
+        assert_eq!(interaction.slot_drag_target.border_alpha, 0.58);
         assert_eq!(
             interaction.slot_drag_target.border_color,
             PresentationColor::Accent
+        );
+        assert_eq!(interaction.slot_drag_target.active_border_width, 4.0);
+        assert_eq!(interaction.slot_drag_target.active_border_alpha, 1.0);
+        assert_eq!(
+            interaction.slot_drag_target.active_border_color,
+            PresentationColor::White
+        );
+        assert_eq!(interaction.slot_drag_source.border_width, 3.0);
+        assert_eq!(interaction.slot_drag_source.border_alpha, 0.92);
+        assert_eq!(
+            interaction.slot_drag_source.border_color,
+            PresentationColor::White
         );
         assert!(
             interaction
@@ -263,6 +311,12 @@ mod tests {
         assert!(
             !interaction
                 .slot_drag_target
+                .collection_behavior
+                .can_join_all_spaces
+        );
+        assert!(
+            !interaction
+                .slot_drag_source
                 .collection_behavior
                 .can_join_all_spaces
         );

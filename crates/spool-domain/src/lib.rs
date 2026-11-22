@@ -82,8 +82,9 @@ pub use observation::{
     SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
-    DragSwapPlacement, InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag,
-    SplitHandlePlacement, split_handle_at, split_handle_placements,
+    DragSwapPlacement, InteractionPresenting, PointerCursor, SlotDragFeedback,
+    SlotDragFeedbackKind, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement, split_handle_at,
+    split_handle_placements,
 };
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
@@ -94,8 +95,8 @@ pub use ports::{
 pub use presentation::{
     FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationBlending,
     PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
-    PresentationWindowLevel, SlotDragHandlePresentationSpec, SlotDragTargetPresentationSpec,
-    StandInPresentationSpec,
+    PresentationWindowLevel, SlotDragHandlePresentationSpec, SlotDragSourcePresentationSpec,
+    SlotDragTargetPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,

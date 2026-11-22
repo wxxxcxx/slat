@@ -4,7 +4,8 @@ use super::restore_probes::{
 };
 use super::*;
 use spool_domain::{
-    InteractionPresenting, ProcessId, SpaceId, SplitHandlePlacement, SplitOrientation, WindowLayer,
+    InteractionPresenting, ProcessId, SlotDragFeedback, SlotDragFeedbackKind, SpaceId,
+    SplitHandlePlacement, SplitOrientation, WindowLayer,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -251,6 +252,7 @@ pub(super) fn probe_split_handle_profile_lifecycle(
 }
 
 fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
+    verify_slot_drag_feedback_window_contract()?;
     let presentation = spool_domain::InteractionPresentationSpec::default();
     let mut interaction = spool_platform::SystemInteraction::new(presentation)
         .map_err(|error| ProbeFailure::Failed(format!("create Split Handle probe: {error}")))?;
@@ -290,6 +292,63 @@ fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
         handle.transient,
         handle.ignores_cycle,
         handle.can_join_all_spaces
+    );
+    Ok(())
+}
+
+fn verify_slot_drag_feedback_window_contract() -> Result<(), ProbeFailure> {
+    let presentation = spool_domain::InteractionPresentationSpec::default();
+    let mut interaction = spool_platform::SystemInteraction::new(presentation)
+        .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
+    let feedback = [
+        SlotDragFeedback {
+            slot: 0,
+            rect: Rect::new(20.0, 20.0, 240.0, 180.0),
+            kind: SlotDragFeedbackKind::Source,
+        },
+        SlotDragFeedback {
+            slot: 1,
+            rect: Rect::new(280.0, 20.0, 240.0, 180.0),
+            kind: SlotDragFeedbackKind::Target,
+        },
+        SlotDragFeedback {
+            slot: 2,
+            rect: Rect::new(540.0, 20.0, 240.0, 180.0),
+            kind: SlotDragFeedbackKind::ActiveTarget,
+        },
+    ];
+    interaction.present_slot_drag_feedback(&feedback);
+    let attributes = interaction.slot_drag_feedback_attributes();
+    if attributes.len() != feedback.len() {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag feedback probe expected {} windows, got {}",
+            feedback.len(),
+            attributes.len()
+        )));
+    }
+    if attributes.iter().any(|window| {
+        !window.is_visible
+            || window.is_key_window
+            || window.is_main_window
+            || !window.ignores_mouse_events
+            || window.accepts_first_mouse
+            || !window.transient
+            || window.can_join_all_spaces
+            || !window.ignores_cycle
+    }) {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag feedback window contract mismatch: {attributes:?}"
+        )));
+    }
+    interaction.present_slot_drag_feedback(&[]);
+    if !interaction.slot_drag_feedback_attributes().is_empty() {
+        return Err(ProbeFailure::Failed(
+            "Slot Drag feedback windows remained visible after cancellation".into(),
+        ));
+    }
+    probe_log!(
+        "slot_drag_feedback_window_contract=pass windows:{} key:false main:false mouse_ignored:true first_mouse:false transient:true ignores_cycle:true",
+        attributes.len()
     );
     Ok(())
 }

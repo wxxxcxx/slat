@@ -4,7 +4,7 @@
 
 决定：
 
-1. `spool-domain::presentation` 定义纯值 `StandInPresentationSpec`、`FocusBackdropPresentationSpec` 与 `InteractionPresentationSpec`，覆盖材质、blending、state、window level、collection behavior、颜色和比例。
+1. `spool-domain::presentation` 定义纯值 `StandInPresentationSpec`、`FocusBackdropPresentationSpec` 与 `InteractionPresentationSpec`，覆盖材质、blending、state、window level、collection behavior、颜色和比例；Slot Drag Handle、源 Slot 高亮、有效目标轮廓与 hover active 轮廓也属于该 interaction spec。
 2. `spool-platform` 只负责把显式 spec 映射成 AppKit 对象；禁止在替身、焦点、拖拽或分割把手 adapter 内硬编码产品视觉常量。
 3. 诊断事件统一写 subsystem `com.spool` 与 category `engine`、`desktop`、`capture`、`ipc`、`diagnostics`；daemon 为不同层装配独立 reporting 实例。
 
@@ -16,6 +16,6 @@
 
 ## 后果
 
-- 调整替身、气泡、拖拽光圈或把手视觉只需改 domain spec 与统一映射。
+- 调整替身、气泡、拖拽光圈、Slot Drag Handle 或 Slot 目标反馈视觉只需改 domain spec 与统一映射。
 - `scripts/check-workspace` 拒绝 product visual token 回到 platform adapter。
 - 日志查询可按 `subsystem == "com.spool" AND category == "capture"` 等条件归层。
