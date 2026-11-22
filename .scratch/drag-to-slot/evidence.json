@@ -1,23 +1,17 @@
 {
   "schema": "spool-feature-evidence-v1",
   "outcome": "PASS",
-  "runtime_commit": "1170dc5f8a016e4e425a59622676f72693ed9537",
+  "runtime_commit": "d72ba42600a490fef7cc995e758397ee3951005e",
   "profiles": {
     "macos-27": "PASS",
-    "accessibility": "PASS",
-    "input-monitoring": "PASS"
+    "accessibility": "BLOCKED",
+    "input-monitoring": "BLOCKED",
+    "chrome": "BLOCKED",
+    "visual-observation": "BLOCKED"
   },
   "commands": [
     {
-      "command": "./scripts/feature-preflight --deep --json",
-      "status": "PASS"
-    },
-    {
-      "command": "swift -e 'import CoreGraphics; print(CGPreflightListenEventAccess())'",
-      "status": "PASS"
-    },
-    {
-      "command": "cargo test --workspace",
+      "command": "cargo test -p spool-domain -p spool-daemon -p spool-platform",
       "status": "PASS"
     },
     {
@@ -43,44 +37,45 @@
     {
       "command": "./scripts/build",
       "status": "PASS"
-    },
-    {
-      "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
-      "status": "PASS",
-      "run_id": "20261122T164342-17083"
     }
   ],
-  "runs": [
-    {
-      "run_id": "20261122T164342-17083",
-      "case": "RM-PERF-002",
-      "status": "PASS",
-      "duration_seconds": 16.114,
-      "dirty": false,
-      "window_ids": [175988, 175989],
-      "manifest": ".build/real-machine-regression/20261122T164342-17083/manifest.json"
-    }
-  ],
+  "runs": [],
   "manual_observations": [
     {
-      "check": "Deterministic domain and EngineHost tests cover the scoped Slot Drag capability.",
+      "check": "ADR-0015 native drag, Swap Candidate, and Drop Zone production paths are deleted; Slot Drag and Split Handle are the only pointer interactions EngineHost can arm.",
       "status": "PASS",
-      "detail": "Tests cover handle-only entry, Local titlebar/content misses, frozen source/Space/profile/candidate snapshots, front-to-back floating/ignored occlusion, swap-not-insert semantics, unchanged profile/geometry, Focus following, no activation/raise, one interactive layout, write counts, Dirty/Reconcile refutation, and cancel zero side effects."
+      "detail": "drag.rs became pointer.rs with only PointerOrigin/PointerEvent; DragSwapPlacement, present_drag_target, the AppKit target/aura windows, and swap_drop_zone_* presentation constants are gone."
     },
     {
-      "check": "Presentation policy remains in spool-domain and platform only maps explicit specs.",
+      "check": "EngineHost tests prove a native titlebar or content drag released over a different Slot never arms, commits, or cancels Slot Drag.",
       "status": "PASS",
-      "detail": "Slot Drag handle and hover-target dimensions, level, colors, alpha, corner radius, and collection behavior are domain presentation values consumed by SystemInteraction."
+      "detail": "engine_host::tests::pointer_gestures_outside_the_slot_drag_handle_remain_unowned asserts no slot_drag, inactive Split Handle, unchanged frames, interactive writes, settled writes, reads, Window Chain, Slot Profile, and Focus, plus no tick, ClosedHand, slot-feedback, or Slot Handle move."
     },
     {
-      "check": "Independent standards and specification reviews completed without remaining high- or medium-severity findings.",
-      "status": "PASS"
+      "check": "Deterministic suites that cover the input boundary and overlay removal pass on the recorded runtime commit.",
+      "status": "PASS",
+      "detail": "cargo test -p spool-domain -p spool-daemon -p spool-platform, swift test, ./scripts/check, test-fast, test-contract, test-e2e, and build all passed with logs retained under /tmp/spool-final-*.log."
+    },
+    {
+      "check": "Legacy test removal is mapped to executable replacements in the coverage ledger.",
+      "status": "PASS",
+      "detail": "All 11 removed drag.rs identities have explicit successor tests in .scratch/rust-core-rewrite/test-ledger.toml; ./scripts/check-ledger --worktree and the pre-commit hook pass."
+    },
+    {
+      "check": "RM-INPUT-001, RM-INPUT-002, and RM-VISUAL-004 are registered with runner, runbook, and probe implementations.",
+      "status": "PASS",
+      "detail": "Registration only. The real desktop execution was not performed because accessibility, input-monitoring, chrome, and visual-observation are BLOCKED on this host (feature-preflight deep: display_count 0)."
     }
   ],
-  "scope_note": "Runtime commit 1170dc5f implements ticket 01 only. Targeted RM-PERF-002 passed on that clean commit with Accessibility, Screen Recording, and input monitoring available. The full test-system run and full core suite were executed but did not pass: both hit pre-existing synthetic hotkey/focus or reconcile timing failures unrelated to this ticket, and the single-display host leaves multi-display cases BLOCKED. No whole-suite PASS is claimed.",
+  "environment_blocked": [
+    "./scripts/feature-preflight --deep --json reports accessibility/input-monitoring(chrome,visual-observation proxies), active_multi_space, window_space_write BLOCKED with display_count 0; the real-machine probe, test-system, and RM-INPUT-001/RM-INPUT-002/RM-VISUAL-004 were intentionally not run.",
+    "A prior spool-system-probe execution hung for 1h13m waiting on a real desktop and was interrupted; no PASS is claimed for any real-machine case."
+  ],
+  "scope_note": "Runtime commit d72ba426 covers the deterministic implementation of ticket 03. Real-machine acceptance for native pass-through, Slot Drag swap/isolation, and Chrome tab transfer remains UNVERIFIED/environment-blocked and is recorded as unchecked acceptance boxes after the Answer.",
   "remaining_boundaries": [
-    "Full ./scripts/test-system did not pass on this host; the final observed failure was the existing floating focus fallback assertion, while earlier runs also reproduced the global-hotkey extra-modifier timing assertion.",
-    "Full core run 20261122T163859-14368 FAILed at RM-PERF-003, RM-INPUT-001, and RM-FOCUS-001, and BLOCKED multi-display cases because the host has one display. Targeted RM-PERF-002 passed separately on runtime commit 1170dc5f.",
-    "Target overview, source highlighting, full lifecycle interruption handling, and legacy native Drop Zone cleanup remain tickets 02 and 03."
+    "RM-INPUT-001 native titlebar/content pass-through is implemented but not executed on a real desktop.",
+    "RM-INPUT-002 Slot Drag swap, focus follow, unchanged Slot Profile, and exactly-one interactive layout are implemented but not executed on a real desktop.",
+    "RM-VISUAL-004 Chrome tab transfer has no human visual observation.",
+    "Cross-Space, cross-display, and Tiling/Floating inter-drag remain out of scope for this ticket."
   ]
 }
