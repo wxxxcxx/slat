@@ -32,6 +32,20 @@ Use `git status` and compare the current evidence SHA with `HEAD`.
 
 Never use `--no-verify`. Never hand-edit a run ID that was not produced by a manifest.
 
+## Full-suite output handling
+
+Run every full test suite with stdout and stderr redirected to a dedicated log such as `/tmp/spool-cargo.log` or `/tmp/spool-test-fast.log`. Do not use `head`, `tail`, or another pipeline as the only evidence that the suite passed or failed. Inspect the log file itself and retain it until the run is reported.
+
+To locate failures, extract only the relevant signals from the log: lines beginning with `---- `, `FAILED`, `error[E`, `panicked at`, and `test result:`. For example:
+
+```shell
+rg -n -- '---- |FAILED|error\[E|panicked at|test result:' /tmp/spool-cargo.log
+```
+
+After a failure, rerun the affected test names or independent failure clusters in parallel; do not rerun the whole package as the default diagnostic step. Respect any repository-provided test lock when a cluster is desktop-disruptive.
+
+Before committing, report which suites ran and which produced truncated or unread output in the ticket or handoff. Never treat a log whose relevant output was not fully read as a pass.
+
 ## Before committing
 
 ```shell
