@@ -412,10 +412,7 @@ impl LayoutMemory {
 
 fn prepare_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn StandInPresenter) {
     match effect {
-        LayoutEffect::PlaceRealWindow(_) => {
-            standins.dismiss(window_id);
-            standins.unregister_snapshot(window_id);
-        }
+        LayoutEffect::PlaceRealWindow(_) => {}
         LayoutEffect::SnapshotProxy {
             proxy_rect,
             target_aspect_ratio,
@@ -437,6 +434,13 @@ fn prepare_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn 
             standins.present(window_id, proxy_rect, StandInContent::IconOnly);
             standins.unregister_snapshot(window_id);
         }
+    }
+}
+
+fn finish_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn StandInPresenter) {
+    if matches!(effect, LayoutEffect::PlaceRealWindow(_)) {
+        standins.dismiss(window_id);
+        standins.unregister_snapshot(window_id);
     }
 }
 
@@ -487,7 +491,11 @@ fn apply_effect(
     report: &mut LayoutPassReport,
 ) -> Result<(), WindowWriteError> {
     prepare_effect(window_id, effect, standins);
-    write_effect(window_id, title, effect, writer, diagnostics, report)
+    let result = write_effect(window_id, title, effect, writer, diagnostics, report);
+    if result.is_ok() {
+        finish_effect(window_id, effect, standins);
+    }
+    result
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -635,6 +643,7 @@ impl<'a> LayoutPass<'a> {
             if in_place_now {
                 if !already_applied {
                     prepare_effect(window_id, effect, standins);
+                    finish_effect(window_id, effect, standins);
                 }
                 memory.clear_mismatch(window_id);
                 memory.record_applied(window_id, effect);
@@ -1435,6 +1444,7 @@ mod tests {
         ));
 
         fixture.screen = initial_screen;
+        fixture.state.borrow_mut().events.clear();
         apply_interactive_layout(
             &fixture.tree,
             fixture.screen,
@@ -1444,10 +1454,63 @@ mod tests {
             &mut memory,
         );
         assert_eq!(fixture.standins.dismissals.borrow().as_slice(), &[id]);
+        let events = fixture.state.borrow().events.clone();
+        let place = events
+            .iter()
+            .position(|event| event == "write:5200010")
+            .expect("interactive restore wrote the real window");
+        let dismiss = events
+            .iter()
+            .position(|event| event == "standin:dismiss:5200010")
+            .expect("interactive restore dismissed the stand-in");
+        assert!(
+            place < dismiss,
+            "interactive reveal-first ordering: {events:?}"
+        );
         assert_eq!(
             fixture.state.borrow().windows[&id].frame,
             Some(Rect::new(12.0, 12.0, 976.0, 776.0))
         );
+    }
+
+    #[test]
+    fn an_interactive_restore_refusal_keeps_the_standin() {
+        let id = WindowId(5_200_012);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(600.0),
+                min_height: Some(100.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        let initial_screen = fixture.screen;
+        run(&mut fixture, &mut memory);
+        fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
+        apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        fixture.standins.dismissals.borrow_mut().clear();
+        fixture.state.borrow_mut().rejected_window = Some(id);
+
+        fixture.screen = initial_screen;
+        let report = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert_eq!(report.errors, 1);
+        assert!(fixture.standins.dismissals.borrow().is_empty());
     }
 
     #[test]
@@ -1929,6 +1992,122 @@ mod tests {
         assert_eq!(
             super::calculate_offscreen_rect(size, screen, crate::OffscreenCorner::Left),
             Rect::new(-389.0, 270.0, 400.0, 300.0)
+        );
+    }
+
+    #[test]
+    fn restoring_a_real_window_places_it_before_dismissing_the_standin() {
+        let id = WindowId(5_300_103);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(1500.0),
+                min_height: Some(1200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+
+        run(&mut fixture, &mut memory);
+        fixture.state.borrow_mut().events.clear();
+        fixture
+            .state
+            .borrow_mut()
+            .limits
+            .insert(id, WindowLimits::unconstrained());
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.writes, 1);
+        assert!(report.accepted_windows.contains(&id));
+        let events = fixture.state.borrow().events.clone();
+        let place = events
+            .iter()
+            .position(|event| event == "write:5300103")
+            .expect("real window was placed");
+        let dismiss = events
+            .iter()
+            .position(|event| event == "standin:dismiss:5300103")
+            .expect("stand-in was dismissed");
+        assert!(place < dismiss, "reveal-first ordering: {events:?}");
+    }
+
+    #[test]
+    fn a_refused_real_window_write_keeps_the_standin_visible() {
+        let id = WindowId(5_300_104);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(1500.0),
+                min_height: Some(1200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+        assert_eq!(fixture.standins.presentations.borrow().len(), 1);
+
+        fixture
+            .state
+            .borrow_mut()
+            .limits
+            .insert(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().rejected_window = Some(id);
+        let report = run(&mut fixture, &mut memory);
+
+        assert!(report.accepted_windows.is_empty());
+        assert_eq!(report.errors, 1);
+        assert!(fixture.standins.dismissals.borrow().is_empty());
+        assert_eq!(fixture.standins.presentations.borrow().len(), 1);
+    }
+
+    #[test]
+    fn proxy_to_real_uses_the_injected_transition_policy() {
+        let id = WindowId(5_300_105);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(1500.0),
+                min_height: Some(1200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+        let previous = memory
+            .last_applied
+            .get(&id)
+            .copied()
+            .expect("proxy effect recorded")
+            .frame();
+        fixture
+            .state
+            .borrow_mut()
+            .limits
+            .insert(id, WindowLimits::unconstrained());
+        let policy = RecordingTransitionPolicy::default();
+
+        let report = LayoutPass::new(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.desktop,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &policy,
+        )
+        .apply(&mut memory);
+
+        assert_eq!(
+            policy.calls.borrow().as_slice(),
+            &[(
+                Some(previous),
+                report.layouts[&fixture.tree.all_leaves()[0].0]
+            )]
+        );
+        assert_eq!(
+            report.window_results[0].transition.kind,
+            TransitionKind::Instant
         );
     }
 

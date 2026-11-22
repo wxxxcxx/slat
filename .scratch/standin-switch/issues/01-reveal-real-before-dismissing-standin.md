@@ -6,7 +6,7 @@ Blocked by: none
 
 Requires: none
 
-Status: ready-for-agent
+Status: claimed
 
 Type: task
 
