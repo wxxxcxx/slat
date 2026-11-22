@@ -3742,6 +3742,10 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
+        snapshot_pending: false,
+        snapshot_prepares: 0,
+        snapshot_ensures: 0,
+        snapshot_commits: 0,
     };
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
@@ -3916,6 +3920,10 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
+            snapshot_pending: false,
+            snapshot_prepares: 0,
+            snapshot_ensures: 0,
+            snapshot_commits: 0,
         };
         let state = Rc::new(RefCell::new(world));
         let standins = RecordingEngineStandIns::default();
