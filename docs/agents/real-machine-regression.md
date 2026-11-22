@@ -6,7 +6,7 @@
 
 ## 何时读取
 
-修改以下任一区域后，读取本文件并运行受影响 case：
+修改以下任一区域后，读取本文件并确认受影响 case。真机套件默认不在 agent 流程中自动运行；只有用户显式要求时才运行，票里的真机项保持 `待人工验收`。
 
 - `spool-platform` 的 AX、CoreGraphics、SkyLight、AppKit、ScreenCaptureKit adapter；
 - 窗口写入、readback、约束、四态与 stand-in；
@@ -17,11 +17,11 @@
 - `spool-domain::presentation` 的视觉与 interaction spec；
 - App 启动/退出 daemon、staged App 行为或 Local IPC 生命周期。
 
-完整回归运行 `core`。只改文档、Lua 配置解析或纯 domain 逻辑时，可以运行对应普通测试和受影响 case；提交前仍须满足 `AGENTS.md` 的 `./scripts/test-system` 要求。
+用户显式要求时，完整回归运行 `core`。只改文档、Lua 配置解析或纯 domain 逻辑时，运行对应普通测试，并按需选择受影响的真机 case。
 
 ## 执行契约
 
-`desktop-disruptive` 默认允许 Agent 执行。Agent 可以直接切换 Space、抢焦点、移动指针和操作测试窗口，不需要额外的确认参数。
+用户显式要求运行真机回归后，`desktop-disruptive` case 默认允许 Agent 执行。Agent 可以直接切换 Space、抢焦点、移动指针和操作测试窗口，不需要额外的确认参数。
 
 以下保护始终生效：
 

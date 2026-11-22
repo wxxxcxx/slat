@@ -353,4 +353,14 @@ mod tests {
         assert!(layer.masksToBounds());
         assert!((layer.cornerRadius() - 10.0).abs() < f64::EPSILON);
     }
+
+    #[test]
+    fn standin_collection_behavior_binds_to_single_space_without_all_spaces() {
+        let behavior = super::super::presentation::behavior(
+            StandInPresentationSpec::default().collection_behavior,
+        );
+        assert!(behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::Transient));
+        assert!(behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle));
+        assert!(!behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces));
+    }
 }

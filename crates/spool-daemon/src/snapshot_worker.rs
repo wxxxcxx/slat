@@ -133,21 +133,18 @@ where
     capture_target(target, capture, diagnostics)
 }
 
-pub(crate) fn finish_resize<D, C, G>(
+pub(crate) fn finish_resize<C, G>(
     target: &mut RefreshTarget,
     result: Result<(), String>,
-    desktop: &D,
     capture: &C,
     diagnostics: &G,
 ) -> Option<SnapshotWorkerEvent>
 where
-    D: WindowReading,
     C: Capture,
     G: DiagnosticsReporting,
 {
     target.resize_requested = false;
     target.resized_ratio = Some(target.target.target_aspect_ratio);
-    let write_succeeded = result.is_ok();
     if let Err(reason) = result {
         report_write_refusal(
             diagnostics,
@@ -155,27 +152,6 @@ where
             &reason,
             target.title.as_deref(),
         );
-    }
-    if write_succeeded {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < deadline {
-            if desktop
-                .live_window(target.window_id)
-                .ok()
-                .flatten()
-                .and_then(|window| window.frame)
-                .is_some_and(|frame| {
-                    frame.size.height > 0.0
-                        && ((frame.size.width / frame.size.height)
-                            - target.target.target_aspect_ratio)
-                            .abs()
-                            <= 0.02
-                })
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
     capture_target(target, capture, diagnostics)
 }
@@ -404,8 +380,7 @@ fn run_worker<D, C, G>(
                 if target.generation != generation {
                     continue;
                 }
-                if let Some(event) = finish_resize(target, result, &desktop, &capture, &diagnostics)
-                {
+                if let Some(event) = finish_resize(target, result, &capture, &diagnostics) {
                     let _ = events.send(event);
                 }
             }
@@ -577,7 +552,7 @@ mod tests {
         assert_eq!(*capture.captures.borrow(), 0);
         assert_eq!(target.last_captured_ratio, None);
 
-        let event = finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
+        let event = finish_resize(&mut target, Ok(()), &capture, &diagnostics);
         assert!(matches!(
             event,
             Some(super::SnapshotWorkerEvent::Ready { .. })
@@ -609,7 +584,7 @@ mod tests {
             event,
             Some(super::SnapshotWorkerEvent::ResizeRequest { .. })
         ));
-        let event = finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
+        let event = finish_resize(&mut target, Ok(()), &capture, &diagnostics);
         assert!(matches!(
             event,
             Some(super::SnapshotWorkerEvent::PermissionDenied { generation: 1, .. })
@@ -643,7 +618,7 @@ mod tests {
         ));
         assert_eq!(*capture.captures.borrow(), 0);
 
-        finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
+        finish_resize(&mut target, Ok(()), &capture, &diagnostics);
         let second = refresh_target(&mut target, &desktop, &capture, &diagnostics);
 
         assert!(matches!(
@@ -797,5 +772,31 @@ mod tests {
         assert!(ready);
         assert!(!captured_on_main.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(frame, Rect::new(0.0, 0.0, 800.0, 400.0));
+    }
+
+    #[test]
+    fn finish_resize_captures_immediately_without_post_write_readback() {
+        let capture = Shot {
+            outcome: Ok(screenshot()),
+            captures: RefCell::new(0),
+        };
+        let diagnostics = Diagnostics::default();
+        let mut target = RefreshTarget::new(
+            WindowId(7),
+            Rect::new(100.0, 100.0, 400.0, 200.0),
+            1,
+            Size::new(800.0, 400.0),
+        );
+        let started = Instant::now();
+        let event = finish_resize(&mut target, Ok(()), &capture, &diagnostics);
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "finish_resize must not sleep/poll for AX readback"
+        );
+        assert!(matches!(
+            event,
+            Some(super::SnapshotWorkerEvent::Ready { .. })
+        ));
+        assert_eq!(*capture.captures.borrow(), 1);
     }
 }

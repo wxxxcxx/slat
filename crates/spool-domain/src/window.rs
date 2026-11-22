@@ -54,8 +54,15 @@ impl LiveWindow {
     /// A normal-layer window that is currently visible enough to receive a
     /// layout write. Tiling eligibility adds the standard-window shape checks.
     pub fn is_layout_writable(&self) -> bool {
+        self.window.is_on_screen && self.is_layout_writable_ignoring_on_screen()
+    }
+
+    /// Whether the window remains open and eligible to stay in an inactive
+    /// Known Space's roster. WindowServer clears `is_on_screen` for windows on
+    /// non-visible Spaces, so off-Space retention must not treat `is_on_screen
+    /// == false` as vanished or hidden.
+    pub fn is_layout_writable_ignoring_on_screen(&self) -> bool {
         self.window.layer == WindowLayer::Normal
-            && self.window.is_on_screen
             && !self.is_minimized
             && !self.is_full_screen
             && !self.is_hidden
@@ -602,5 +609,40 @@ mod tests {
         assert_eq!(live.id(), WindowId(7));
         assert_eq!(live.app_name(), Some("Synthetic"));
         assert_eq!(live.layer(), WindowLayer::Normal);
+    }
+
+    #[test]
+    fn inactive_space_offscreen_window_is_writable_ignoring_on_screen() {
+        let mut live = LiveWindow {
+            window: window(
+                8,
+                9,
+                WindowLayer::Normal,
+                false,
+                Some(Rect::new(1.0, 2.0, 300.0, 400.0)),
+            ),
+            frame: Some(Rect::new(10.0, 20.0, 300.0, 400.0)),
+            title: None,
+            subrole: Some(["AX", "StandardWindow"].concat()),
+            has_titlebar: true,
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        };
+        assert!(!live.is_layout_writable());
+        assert!(live.is_layout_writable_ignoring_on_screen());
+
+        live.is_minimized = true;
+        assert!(!live.is_layout_writable_ignoring_on_screen());
+        live.is_minimized = false;
+
+        live.is_full_screen = true;
+        assert!(!live.is_layout_writable_ignoring_on_screen());
+        live.is_full_screen = false;
+
+        live.is_hidden = true;
+        assert!(!live.is_layout_writable_ignoring_on_screen());
     }
 }

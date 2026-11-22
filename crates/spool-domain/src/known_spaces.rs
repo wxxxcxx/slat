@@ -616,6 +616,14 @@ impl KnownSpaces {
         ids.into_iter().collect()
     }
 
+    pub fn tiling_window_ids(&self) -> Vec<WindowId> {
+        let mut ids = BTreeSet::new();
+        for state in self.spaces.values() {
+            ids.extend(state.window_chain.window_ids());
+        }
+        ids.into_iter().collect()
+    }
+
     pub fn contains_window(&self, window_id: WindowId) -> bool {
         self.spaces
             .values()

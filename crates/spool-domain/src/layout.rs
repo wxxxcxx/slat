@@ -700,6 +700,7 @@ impl<'a> LayoutPass<'a> {
                 standins,
                 &mut report,
             );
+            let accepted = result.is_ok();
             let status = match result {
                 Ok(()) => {
                     report.accepted_windows.push(window_id);
@@ -715,7 +716,12 @@ impl<'a> LayoutPass<'a> {
                 transition,
                 status,
             });
-            memory.record_applied(window_id, effect);
+            let keeps_parked_proxy = !accepted
+                && last_applied.is_some_and(LayoutEffect::parks_real_window)
+                && !effect.parks_real_window();
+            if !keeps_parked_proxy {
+                memory.record_applied(window_id, effect);
+            }
         }
 
         report
@@ -841,6 +847,7 @@ pub fn apply_interactive_layout_with_policy(
             standins,
             &mut report,
         );
+        let accepted = result.is_ok();
         let status = match result {
             Ok(()) => {
                 report.accepted_windows.push(window_id);
@@ -860,8 +867,10 @@ pub fn apply_interactive_layout_with_policy(
             transition,
             status,
         });
-        memory.record_applied(window_id, effect);
-        memory.record_live_frame(window_id, effect.frame());
+        if accepted {
+            memory.record_applied(window_id, effect);
+            memory.record_live_frame(window_id, effect.frame());
+        }
     }
     report
 }
@@ -2231,5 +2240,92 @@ mod tests {
         };
         assert_eq!(target_aspect_ratio, 1.5);
         assert_eq!(best_capture_size, crate::Size::new(600.0, 400.0));
+    }
+
+    #[test]
+    fn a_refused_interactive_restore_retries_next_frame_and_dismisses_once_accepted() {
+        let id = WindowId(5_300_204);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(600.0),
+                min_height: Some(100.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        let initial_screen = fixture.screen;
+        run(&mut fixture, &mut memory);
+
+        fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
+        apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        assert!(memory.parks_real_window(id));
+        fixture.standins.dismissals.borrow_mut().clear();
+
+        fixture.state.borrow_mut().rejected_window = Some(id);
+        fixture.screen = initial_screen;
+        let refused = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        assert_eq!(refused.errors, 1);
+        assert!(memory.parks_real_window(id));
+        assert!(fixture.standins.dismissals.borrow().is_empty());
+
+        fixture.state.borrow_mut().rejected_window = None;
+        let retried = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        assert_eq!(retried.writes, 1);
+        assert!(retried.accepted_windows.contains(&id));
+        assert!(!memory.parks_real_window(id));
+        assert_eq!(fixture.standins.dismissals.borrow().as_slice(), &[id]);
+    }
+
+    #[test]
+    fn dirty_reconcile_converges_park_writes_idempotently_without_readback() {
+        let id = WindowId(5_300_205);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(1500.0),
+                min_height: Some(1200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        fixture.state.borrow_mut().rejected_window = Some(id);
+        let mut memory = LayoutMemory::default();
+
+        let first = run(&mut fixture, &mut memory);
+        assert_eq!(first.writes, 1);
+        assert_eq!(first.errors, 1);
+        assert!(fixture.standins.dismissals.borrow().is_empty());
+
+        fixture.state.borrow_mut().rejected_window = None;
+        let second = run(&mut fixture, &mut memory);
+        assert_eq!(second.writes, 1);
+        assert!(second.accepted_windows.contains(&id));
+        assert!(fixture.standins.dismissals.borrow().is_empty());
+
+        let third = run(&mut fixture, &mut memory);
+        assert_eq!(third.writes, 0);
+        assert_eq!(third.skipped, 1);
+        assert!(fixture.standins.dismissals.borrow().is_empty());
     }
 }

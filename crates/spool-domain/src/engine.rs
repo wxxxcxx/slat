@@ -352,6 +352,11 @@ impl EngineState {
         self.spaces.managed_window_ids()
     }
 
+    /// Tiling windows managed by any Known Space.
+    pub fn tiling_window_ids(&self) -> Vec<WindowId> {
+        self.spaces.tiling_window_ids()
+    }
+
     pub fn parked_window_ids(&self) -> Vec<WindowId> {
         self.spaces.parked_window_ids()
     }

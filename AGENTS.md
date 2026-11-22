@@ -44,21 +44,31 @@ App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.qu
 
 ## Verification
 
-开工前与提交前各跑一次 `swift test --package-path .`。提交前还必须运行：
+迭代中只运行与改动直接相关的 crate / 模块测试，目标是秒级到十几秒反馈。例如：
+
+```shell
+cargo test -p spool-domain
+cargo test -p spool-platform
+swift test --package-path . --filter <相关测试>
+```
+
+跨模块改动同时运行受影响的 package 及其直接下游测试。提交前，在最终代码树上运行一次完整确定性套件（不含真机测试）：
 
 ```shell
 cargo test --workspace
+swift test --package-path .
 ./scripts/check
 ./scripts/test-fast
 ./scripts/test-contract
 ./scripts/test-e2e
-./scripts/test-system
 ./scripts/build
 ```
 
-`test-e2e` 覆盖 Rust-only 真实 UDS/CLI 与 staged Swift App 菜单、自动启停和 3 秒超时；`test-system` 覆盖 fake 无法证明的 AX/CG/SkyLight/AppKit/ScreenCaptureKit 真机行为。不得把未运行的层级写成通过。
+`test-e2e` 覆盖 Rust-only 真实 UDS/CLI 与 staged Swift App 菜单、自动启停和 3 秒超时；`test-system` 覆盖 fake 无法证明的 AX/CG/SkyLight/AppKit/ScreenCaptureKit 真机行为。
 
-修改 `spool-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `spool-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md`，运行 `./scripts/real-machine-regression run --suite core --json`；`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
+真机测试（`./scripts/test-system`、`./scripts/real-machine-regression`）只在用户显式要求时运行。Ticket 中的真机项标记为 `待人工验收` 并保持未勾选，不得写成通过；未运行的真实系统行为不能由 deterministic tests 替代。
+
+修改 `spool-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `spool-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md` 确认受影响 case，并将必需的真机项登记为 `待人工验收`。用户显式要求执行时，`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
 修改桌面测试入口或 evidence 契约后，读取 `docs/agents/desktop-testing.md`；所有 desktop-disruptive 入口必须通过共享测试锁串行执行。
 性能回归、输入延迟或持续 Dirty Mark 问题，先读 `docs/agents/performance-profiling.md`；必须同时记录 Spool profile、daemon CPU 和停止 daemon 后的 WindowServer 基线。
 
@@ -66,6 +76,6 @@ cargo test --workspace
 
 ## Build
 
-`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SpoolApp` 与 Rust `spool`，并把最终一对外置于 `.build/product/`。完整确定性验证使用 `./scripts/test`，真机系统 probes 使用 `./scripts/test-system`。
+`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SpoolApp` 与 Rust `spool`，并把最终一对外置于 `.build/product/`。`./scripts/test` 聚合 `test-fast`、`test-contract` 与 `test-e2e`；完整提交前验证以 Verification 节列出的不带真机的命令为准，真机系统 probes 使用 `./scripts/test-system`。
 
 不要用 `swift build -c release` 验证改动，它比 debug 慢一个数量级且不增加证据。当前最低支持版本是 macOS 27，记录在 `Package.swift` 的 `platforms` 里；改动它必须同时更新 `.scratch/architecture-reset/spec.md` 中记录的事实。

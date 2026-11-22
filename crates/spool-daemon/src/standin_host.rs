@@ -53,6 +53,7 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn drain_events(&mut self);
     fn dismiss_all(&mut self);
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>);
+    fn set_visible_windows(&mut self, _visible: &BTreeSet<WindowId>) {}
     fn stand_in_at(&self, _point: spool_domain::Point) -> Option<WindowId> {
         None
     }
@@ -64,6 +65,9 @@ pub(crate) struct ManagedStandIns {
     writer: Box<dyn WindowWriting>,
     presented_rects: BTreeMap<WindowId, Rect>,
     snapshot_targets: BTreeMap<WindowId, (u64, SnapshotTarget)>,
+    active_worker_targets: BTreeSet<WindowId>,
+    visible_windows: BTreeSet<WindowId>,
+    last_screenshots: BTreeMap<WindowId, spool_domain::WindowScreenshot>,
     next_generation: u64,
 }
 
@@ -79,6 +83,9 @@ impl ManagedStandIns {
             writer,
             presented_rects: BTreeMap::new(),
             snapshot_targets: BTreeMap::new(),
+            active_worker_targets: BTreeSet::new(),
+            visible_windows: BTreeSet::new(),
+            last_screenshots: BTreeMap::new(),
             next_generation: 0,
         }
     }
@@ -98,34 +105,52 @@ impl ManagedStandIns {
 
 impl StandInPresenter for ManagedStandIns {
     fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
-        self.presented_rects.insert(stand_in, rect);
-        self.presenter.present(stand_in, rect, content);
+        self.visible_windows.insert(stand_in);
+        let already_presented = self.presented_rects.insert(stand_in, rect).is_some();
+        let effective_content = match content {
+            StandInContent::Snapshot(Some(screenshot)) => {
+                self.last_screenshots.insert(stand_in, screenshot.clone());
+                StandInContent::Snapshot(Some(screenshot))
+            }
+            StandInContent::Snapshot(None) if !already_presented => {
+                StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
+            }
+            other => other,
+        };
+        self.presenter.present(stand_in, rect, effective_content);
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
         self.unregister_snapshot(stand_in);
+        self.last_screenshots.remove(&stand_in);
+        self.visible_windows.remove(&stand_in);
         if self.presented_rects.remove(&stand_in).is_some() {
             self.presenter.dismiss(stand_in);
         }
     }
 
     fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
+        self.visible_windows.insert(stand_in);
         if self
             .snapshot_targets
             .get(&stand_in)
             .is_some_and(|(_, existing)| *existing == target)
+            && self.active_worker_targets.contains(&stand_in)
         {
             return;
         }
         let generation = self.next_generation();
         self.snapshot_targets.insert(stand_in, (generation, target));
+        self.active_worker_targets.insert(stand_in);
         self.snapshots.register(stand_in, generation, target);
     }
 
     fn unregister_snapshot(&mut self, stand_in: StandIn) {
         if self.snapshot_targets.remove(&stand_in).is_some() {
             self.next_generation();
-            self.snapshots.unregister(stand_in);
+            if self.active_worker_targets.remove(&stand_in) {
+                self.snapshots.unregister(stand_in);
+            }
         }
     }
 }
@@ -139,6 +164,9 @@ impl EngineStandIns for ManagedStandIns {
         self.snapshots.stop();
         self.presented_rects.clear();
         self.snapshot_targets.clear();
+        self.active_worker_targets.clear();
+        self.visible_windows.clear();
+        self.last_screenshots.clear();
     }
 
     fn drain_events(&mut self) {
@@ -148,6 +176,9 @@ impl EngineStandIns for ManagedStandIns {
                 continue;
             };
             if *generation != event.generation() {
+                continue;
+            }
+            if !self.visible_windows.contains(&window_id) {
                 continue;
             }
             if let SnapshotWorkerEvent::ResizeRequest { frame, .. } = event {
@@ -165,6 +196,7 @@ impl EngineStandIns for ManagedStandIns {
             match event {
                 SnapshotWorkerEvent::ResizeRequest { .. } => unreachable!(),
                 SnapshotWorkerEvent::Ready { screenshot, .. } => {
+                    self.last_screenshots.insert(window_id, screenshot.clone());
                     self.presenter.present(
                         window_id,
                         rect,
@@ -188,6 +220,9 @@ impl EngineStandIns for ManagedStandIns {
             self.dismiss(window_id);
         }
         self.snapshot_targets.clear();
+        self.active_worker_targets.clear();
+        self.visible_windows.clear();
+        self.last_screenshots.clear();
     }
 
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
@@ -202,6 +237,41 @@ impl EngineStandIns for ManagedStandIns {
             if !keep.contains(&window_id) {
                 self.unregister_snapshot(window_id);
             }
+        }
+    }
+
+    fn set_visible_windows(&mut self, visible: &BTreeSet<WindowId>) {
+        self.visible_windows = visible.clone();
+        let active = self
+            .active_worker_targets
+            .iter()
+            .copied()
+            .collect::<Vec<_>>();
+        for window_id in active {
+            if !visible.contains(&window_id) {
+                self.active_worker_targets.remove(&window_id);
+                let next_gen = self.next_generation();
+                if let Some((generation, _)) = self.snapshot_targets.get_mut(&window_id) {
+                    *generation = next_gen;
+                }
+                self.snapshots.unregister(window_id);
+            }
+        }
+        let to_resume = self
+            .snapshot_targets
+            .iter()
+            .filter_map(|(window_id, (_, target))| {
+                (visible.contains(window_id) && !self.active_worker_targets.contains(window_id))
+                    .then_some((*window_id, *target))
+            })
+            .collect::<Vec<_>>();
+        for (window_id, target) in to_resume {
+            let generation = self.next_generation();
+            if let Some((stored_generation, _)) = self.snapshot_targets.get_mut(&window_id) {
+                *stored_generation = generation;
+            }
+            self.active_worker_targets.insert(window_id);
+            self.snapshots.register(window_id, generation, target);
         }
     }
 
@@ -528,5 +598,107 @@ mod tests {
                 StandInContent::Snapshot(Some(screenshot(7))),
             ]
         );
+    }
+
+    #[test]
+    fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_fresh_capture() {
+        let presented = Rc::new(RefCell::new(Vec::new()));
+        let dismissed = Rc::new(RefCell::new(Vec::new()));
+        let presenter = Presenter {
+            events: presented.clone(),
+            dismissed: dismissed.clone(),
+        };
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let mut managed = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(runtime.clone()),
+            Box::new(RecordingWriter::default()),
+        );
+        let window_id = WindowId(63);
+        let target = SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        };
+        let rect = Rect::new(5.0, 6.0, 400.0, 200.0);
+
+        managed.present(window_id, rect, StandInContent::Snapshot(None));
+        managed.register_snapshot(window_id, target);
+        let initial_gen = managed.generation_for(window_id).unwrap();
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::Ready {
+                window_id,
+                generation: initial_gen,
+                screenshot: screenshot(1),
+            });
+        managed.drain_events();
+        assert_eq!(
+            presented
+                .borrow()
+                .last()
+                .map(|(_, content)| content.clone()),
+            Some(StandInContent::Snapshot(Some(screenshot(1))))
+        );
+
+        // Switch to another Space: stand-in must NOT be dismissed, but worker
+        // registration pauses and late events while invisible are ignored.
+        managed.set_visible_windows(&std::collections::BTreeSet::new());
+        assert!(dismissed.borrow().is_empty());
+        assert_eq!(
+            runtime.borrow().unregistered.borrow().as_slice(),
+            &[window_id]
+        );
+        let count_before_hidden = presented.borrow().len();
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::Ready {
+                window_id,
+                generation: initial_gen,
+                screenshot: screenshot(99),
+            });
+        managed.drain_events();
+        assert_eq!(presented.borrow().len(), count_before_hidden);
+
+        // Switch back to Space: existing stand-in keeps previous frame
+        // immediately, worker re-registers with a fresh generation, and the new
+        // screenshot replaces the previous frame.
+        managed.set_visible_windows(&std::collections::BTreeSet::from([window_id]));
+        let resumed_gen = managed.generation_for(window_id).unwrap();
+        assert!(resumed_gen > initial_gen);
+        assert_eq!(runtime.borrow().registrations.borrow().len(), 2);
+        assert!(dismissed.borrow().is_empty());
+
+        managed.present(window_id, rect, StandInContent::Snapshot(None));
+        assert_eq!(
+            presented
+                .borrow()
+                .last()
+                .map(|(_, content)| content.clone()),
+            Some(StandInContent::Snapshot(None)),
+            "existing stand-in window keeps its previous frame without re-decoding"
+        );
+
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::Ready {
+                window_id,
+                generation: resumed_gen,
+                screenshot: screenshot(2),
+            });
+        managed.drain_events();
+        assert_eq!(
+            presented
+                .borrow()
+                .last()
+                .map(|(_, content)| content.clone()),
+            Some(StandInContent::Snapshot(Some(screenshot(2))))
+        );
+        assert!(dismissed.borrow().is_empty());
     }
 }

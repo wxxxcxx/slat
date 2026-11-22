@@ -327,6 +327,39 @@ where
                 },
             };
         }
+        let toggle_parked_restore =
+            if matches!(command, EngineCommand::Toggle) && self.engine.tiling_enabled() {
+                self.engine
+                    .parked_window_ids()
+                    .into_iter()
+                    .map(|window_id| {
+                        let rect = self
+                            .engine
+                            .window_space(window_id)
+                            .and_then(|space| self.engine.layout_memory_for_space(space))
+                            .and_then(|memory| memory.interaction_rect(window_id));
+                        (window_id, rect)
+                    })
+                    .collect::<Vec<_>>()
+            } else {
+                Vec::new()
+            };
+        let toggle_floating_restore = if matches!(command, EngineCommand::ToggleFloating) {
+            self.engine.current_space_view().and_then(|view| {
+                if view.focus_owner().floating_window_id().is_some() {
+                    return None;
+                }
+                let window_id = view
+                    .focus_owner()
+                    .tiling_window_id()
+                    .or_else(|| view.window_chain().window_ids().first().copied())?;
+                view.layout_memory()
+                    .parks_real_window(window_id)
+                    .then(|| (window_id, view.layout_memory().interaction_rect(window_id)))
+            })
+        } else {
+            None
+        };
         let result = self.engine.execute(command);
         if self
             .slot_drag
@@ -342,11 +375,27 @@ where
             EngineCommandResult::Toggled {
                 tiling_enabled: false,
             } => {
+                if self.desktop_io_enabled {
+                    let fallback = self.target_display().map(|display| display.visible_frame);
+                    for (window_id, restore_rect) in toggle_parked_restore {
+                        if let Some(rect) = restore_rect.or(fallback) {
+                            let _ = self.writer.place(window_id, rect, true);
+                        }
+                    }
+                }
                 self.standins.dismiss_all();
                 self.backdrop.present(None, None);
                 self.cancel_all_pointer_interactions();
             }
-            EngineCommandResult::ToggledFloating { layer: Some(_) } => {
+            EngineCommandResult::ToggledFloating { layer: Some(layer) } => {
+                if layer == spool_domain::WindowClass::Floating
+                    && self.desktop_io_enabled
+                    && let Some((window_id, restore_rect)) = toggle_floating_restore
+                    && let Some(rect) = restore_rect
+                        .or_else(|| self.target_display().map(|display| display.visible_frame))
+                {
+                    let _ = self.writer.place(window_id, rect, true);
+                }
                 self.apply_current_layout();
                 self.retain_managed_standins();
                 if let Some(window_id) = self.focused_window_id() {
@@ -767,6 +816,8 @@ where
                 self.adopt_space_if_needed(resolved.space, &resolved.display);
                 self.apply_layout_for(&resolved.display);
                 self.refresh_visible_split_handles();
+                self.retain_managed_standins();
+                self.sync_standin_visibility_from_current_displays();
                 match self.try_activate_focused_container(
                     resolved.space,
                     "space switch activation refused",
@@ -901,6 +952,8 @@ where
         self.focus_display_id = Some(target_display.id.clone());
         self.apply_layout_for(&target_display);
         self.refresh_visible_split_handles();
+        self.retain_managed_standins();
+        self.sync_standin_visibility_from_current_displays();
         DisplayFocusOutcome::Focused
     }
 
@@ -1052,6 +1105,9 @@ where
                         ),
                     );
                     return ContainerMoveOutcome::Failed;
+                }
+                for window_id in &window_ids {
+                    self.standins.dismiss(*window_id);
                 }
                 if follow {
                     match self.desktop.switch_space(target.space, &target.display.id) {
@@ -1327,7 +1383,7 @@ where
         display: &DisplayInfo,
         candidates: &[spool_domain::LiveWindow],
     ) {
-        self.engine.forget_windows_from_other_spaces(
+        self.forget_windows_from_other_spaces_and_dismiss(
             &candidates
                 .iter()
                 .map(spool_domain::LiveWindow::id)
@@ -1471,6 +1527,7 @@ where
             }
         }
         self.retain_managed_standins();
+        self.sync_standin_visibility(&visible);
         // Processing several visible Spaces temporarily changes the model's
         // current tree. Restore the active display's Space before focus
         // adoption, which may then intentionally move to the focused display.
@@ -1594,7 +1651,7 @@ where
                 return;
             }
         };
-        self.engine.forget_windows_from_other_spaces(
+        self.forget_windows_from_other_spaces_and_dismiss(
             &live_windows
                 .iter()
                 .map(spool_domain::LiveWindow::id)
@@ -1651,7 +1708,7 @@ where
         // A window that is now current cannot linger in another Known Space,
         // in that Space's Window Chain or in its Floating Layer. Forget the
         // whole batch after snapshotting each Space's original slots.
-        changed |= self.engine.forget_windows_from_other_spaces(
+        changed |= self.forget_windows_from_other_spaces_and_dismiss(
             &current_windows
                 .iter()
                 .map(spool_domain::LiveWindow::id)
@@ -1740,6 +1797,7 @@ where
             changed = true;
         }
         for (window_id, target_space, was_floating) in moves {
+            self.standins.dismiss(window_id);
             if was_floating {
                 self.engine
                     .insert_floating_into_initialized_space(target_space, window_id);
@@ -1765,7 +1823,13 @@ where
                     continue;
                 }
                 match all_open_live.get(&window_id) {
-                    Some(Ok(Some(live))) if !live.is_layout_writable() => {
+                    Some(Ok(Some(live)))
+                        if !(if space == current_space {
+                            live.is_layout_writable()
+                        } else {
+                            live.is_layout_writable_ignoring_on_screen()
+                        }) =>
+                    {
                         removals.push(window_id);
                         continue;
                     }
@@ -2292,10 +2356,47 @@ where
     fn retain_managed_standins(&mut self) {
         let keep = self
             .engine
-            .managed_window_ids()
+            .tiling_window_ids()
             .into_iter()
             .collect::<BTreeSet<_>>();
         self.standins.retain_presented(&keep);
+    }
+
+    fn sync_standin_visibility(&mut self, visible: &[(spool_domain::SpaceId, DisplayInfo)]) {
+        let visible_tiling = visible
+            .iter()
+            .flat_map(|(space, _)| {
+                self.engine
+                    .view(*space)
+                    .map(|view| view.window_chain().window_ids())
+                    .unwrap_or_default()
+            })
+            .collect::<BTreeSet<_>>();
+        self.standins.set_visible_windows(&visible_tiling);
+    }
+
+    fn sync_standin_visibility_from_current_displays(&mut self) {
+        if let Ok(visible) = self.visible_spaces() {
+            self.sync_standin_visibility(&visible);
+        }
+    }
+
+    fn forget_windows_from_other_spaces_and_dismiss(
+        &mut self,
+        window_ids: &[WindowId],
+        keep: spool_domain::SpaceId,
+    ) -> bool {
+        for window_id in window_ids {
+            if self
+                .engine
+                .window_space(*window_id)
+                .is_some_and(|space| space != keep)
+            {
+                self.standins.dismiss(*window_id);
+            }
+        }
+        self.engine
+            .forget_windows_from_other_spaces(window_ids, keep)
     }
 
     fn report_observation_failure(&self, failure: &WindowObservationFailure) {

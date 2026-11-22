@@ -496,6 +496,7 @@ struct RecordingEngineStandIns {
     events: Rc<RefCell<Vec<String>>>,
     presented: BTreeSet<WindowId>,
     dismiss_all_calls: Rc<RefCell<usize>>,
+    visible_windows: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
 }
 
 impl StandInPresenter for RecordingEngineStandIns {
@@ -532,6 +533,9 @@ impl EngineStandIns for RecordingEngineStandIns {
         for window_id in remove {
             self.dismiss(window_id);
         }
+    }
+    fn set_visible_windows(&mut self, visible: &BTreeSet<WindowId>) {
+        self.visible_windows.borrow_mut().push(visible.clone());
     }
 }
 
@@ -3647,6 +3651,287 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         &["present:1", "present:2"],
         "Space switches must reuse stand-ins instead of dismiss/recreate: {:?}",
         events.borrow()
+    );
+}
+
+#[test]
+fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_vanish_restore_or_tiling_off()
+ {
+    let first = WindowId(1);
+    let second = WindowId(2);
+    let world = TestWorld {
+        windows: vec![live_window(first), live_window(second)],
+        limits: HashMap::from([
+            (
+                first,
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            ),
+            (
+                second,
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            ),
+        ]),
+        frames: HashMap::new(),
+        spaces: HashMap::from([(first, vec![SpaceId(7)]), (second, vec![SpaceId(8)])]),
+        space: SpaceId(7),
+        reads: 0,
+        live_read_ids: Vec::new(),
+        limits_reads: 0,
+        writes: 0,
+        interactive_writes: 0,
+        fail_spaces_for: None,
+        fail_live_window_for: None,
+        fail_live_after_write_for: None,
+        fail_displays: false,
+        fail_windows: false,
+        clamp_frames_to: None,
+        reject_writes_for: None,
+        reject_activation_for: None,
+        vanish_activation_for: None,
+        vanish_all_activations: false,
+        reject_pointer_writes: false,
+        ignore_space_filter_for_display_enumeration: false,
+        activated: Vec::new(),
+        raised: Vec::new(),
+        backdrop: Vec::new(),
+        pointer: Point::new(0.0, 0.0),
+        layer_order: Vec::new(),
+        displays: Vec::new(),
+        focused_window: None,
+        fail_focused_window: false,
+        window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
+        move_window_limit: None,
+        window_move_memberships: None,
+        window_move_requests: Vec::new(),
+        space_switch_requests: Vec::new(),
+        switch_space_outcome: SpaceSwitchOutcome::Switched,
+    };
+    let state = Rc::new(RefCell::new(world));
+    let standins = RecordingEngineStandIns::default();
+    let events = standins.events.clone();
+    let visible_history = standins.visible_windows.clone();
+    let mut host = EngineHost::new(
+        LayoutConfig {
+            padding: spool_domain::LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            gap: 0.0,
+            ..LayoutConfig::default()
+        },
+        EngineHostDependencies {
+            desktop: TestDesktop(state.clone()),
+            writer: TestWriter(state.clone()),
+            diagnostics: TestDiagnostics::default(),
+            desktop_diagnostics: TestDiagnostics::default(),
+            observer: Box::new(TestObserver::default()),
+            events: Box::new(FakeSystemEvents::default()),
+            pointer: Box::new(FakePointerInput::default()),
+            stage_manager: Box::new(FakeStageManager::default()),
+            ui: EngineUiPorts::new(
+                Box::new(standins),
+                Box::new(TestBackdrop(state.clone())),
+                Box::new(TestInteraction),
+            ),
+            profile_store: crate::profile_store::SlotProfileStore::default(),
+        },
+    );
+
+    // Space 7 active: window 1 is on screen, window 2 is on inactive Space 8 (is_on_screen = false).
+    state.borrow_mut().windows[1].window.is_on_screen = false;
+    host.start();
+    assert_eq!(events.borrow().as_slice(), &["present:1"]);
+    assert_eq!(
+        visible_history.borrow().last(),
+        Some(&BTreeSet::from([first]))
+    );
+
+    // Switch to Space 8: WindowServer clears is_on_screen on Space 7 and sets it on Space 8.
+    {
+        let mut world = state.borrow_mut();
+        world.space = SpaceId(8);
+        world.windows[0].window.is_on_screen = false;
+        world.windows[1].window.is_on_screen = true;
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        events.borrow().as_slice(),
+        &["present:1", "present:2"],
+        "inactive Space offscreen window must stay in its Space and keep its stand-in"
+    );
+    assert_eq!(
+        visible_history.borrow().last(),
+        Some(&BTreeSet::from([second]))
+    );
+    assert!(host.engine.contains_window_in_space(SpaceId(7), first));
+
+    // Switch back to Space 7: neither Space's stand-in is dismissed or recreated.
+    {
+        let mut world = state.borrow_mut();
+        world.space = SpaceId(7);
+        world.windows[0].window.is_on_screen = true;
+        world.windows[1].window.is_on_screen = false;
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(events.borrow().as_slice(), &["present:1", "present:2"]);
+    assert_eq!(
+        visible_history.borrow().last(),
+        Some(&BTreeSet::from([first]))
+    );
+
+    // 1) Vanish real window on inactive Space 8 -> dismisses stand-in 2.
+    state.borrow_mut().windows.retain(|w| w.id() != second);
+    host.on_window_fact(WindowFactChange::Vanished(second));
+    host.on_tick();
+    assert_eq!(
+        events.borrow().as_slice(),
+        &["present:1", "present:2", "dismiss:2"]
+    );
+
+    // 2) Restore real window 1 -> places real window onscreen then dismisses stand-in 1.
+    state
+        .borrow_mut()
+        .limits
+        .insert(first, WindowLimits::unconstrained());
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    assert_eq!(
+        events.borrow().as_slice(),
+        &["present:1", "present:2", "dismiss:2", "dismiss:1"]
+    );
+
+    // Re-enter proxy and test 3) Tiling off -> restores parked window and dismisses stand-in.
+    state.borrow_mut().limits.insert(
+        first,
+        WindowLimits {
+            min_width: Some(1_500.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    assert_eq!(
+        events.borrow().last().map(String::as_str),
+        Some("present:1")
+    );
+    host.execute(EngineCommand::Toggle);
+    assert_eq!(
+        events.borrow().last().map(String::as_str),
+        Some("dismiss:1")
+    );
+    let restored_frame = state.borrow().frames.get(&first).copied().unwrap();
+    assert!(
+        restored_frame.origin.x < 100.0,
+        "tiling off must restore parked window onscreen: {restored_frame:?}"
+    );
+}
+
+#[test]
+fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() {
+    let (mut host, world, standins) = {
+        let first = WindowId(1);
+        let world = TestWorld {
+            windows: vec![live_window(first)],
+            limits: HashMap::from([(
+                first,
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            )]),
+            frames: HashMap::from([(first, Rect::new(20.0, 20.0, 1_500.0, 1_200.0))]),
+            spaces: HashMap::from([(first, vec![SpaceId(7)])]),
+            space: SpaceId(7),
+            reads: 0,
+            live_read_ids: Vec::new(),
+            limits_reads: 0,
+            writes: 0,
+            interactive_writes: 0,
+            fail_spaces_for: None,
+            fail_live_window_for: None,
+            fail_live_after_write_for: None,
+            fail_displays: false,
+            fail_windows: false,
+            clamp_frames_to: None,
+            reject_writes_for: None,
+            reject_activation_for: None,
+            vanish_activation_for: None,
+            vanish_all_activations: false,
+            reject_pointer_writes: false,
+            ignore_space_filter_for_display_enumeration: false,
+            activated: Vec::new(),
+            raised: Vec::new(),
+            backdrop: Vec::new(),
+            pointer: Point::new(0.0, 0.0),
+            layer_order: Vec::new(),
+            displays: Vec::new(),
+            focused_window: None,
+            fail_focused_window: false,
+            window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
+            move_window_limit: None,
+            window_move_memberships: None,
+            window_move_requests: Vec::new(),
+            space_switch_requests: Vec::new(),
+            switch_space_outcome: SpaceSwitchOutcome::Switched,
+        };
+        let state = Rc::new(RefCell::new(world));
+        let standins = RecordingEngineStandIns::default();
+        let host = EngineHost::new(
+            LayoutConfig::default(),
+            EngineHostDependencies {
+                desktop: TestDesktop(state.clone()),
+                writer: TestWriter(state.clone()),
+                diagnostics: TestDiagnostics::default(),
+                desktop_diagnostics: TestDiagnostics::default(),
+                observer: Box::new(TestObserver::default()),
+                events: Box::new(FakeSystemEvents::default()),
+                pointer: Box::new(FakePointerInput::default()),
+                stage_manager: Box::new(FakeStageManager::default()),
+                ui: EngineUiPorts::new(
+                    Box::new(standins.clone()),
+                    Box::new(TestBackdrop(state.clone())),
+                    Box::new(TestInteraction),
+                ),
+                profile_store: crate::profile_store::SlotProfileStore::default(),
+            },
+        );
+        (host, state, standins)
+    };
+
+    host.start();
+    assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
+    assert!(host.engine.parks_real_window(WindowId(1)));
+
+    let result = host.execute(EngineCommand::ToggleFloating);
+    assert_eq!(
+        result,
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Floating)
+        }
+    );
+    assert!(!host.engine.parks_real_window(WindowId(1)));
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1"]
+    );
+    let restored_frame = world.borrow().frames.get(&WindowId(1)).copied().unwrap();
+    assert!(
+        restored_frame.origin.x < 100.0,
+        "floating toggle must restore parked window onscreen: {restored_frame:?}"
     );
 }
 
