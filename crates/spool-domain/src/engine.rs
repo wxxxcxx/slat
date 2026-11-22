@@ -511,6 +511,10 @@ impl EngineState {
         self.spaces.set_config(config);
     }
 
+    pub fn floating_move_step(&self) -> f64 {
+        self.spaces.config().floating_move_step
+    }
+
     pub fn apply_layout(
         &mut self,
         screen_bounds: Rect,

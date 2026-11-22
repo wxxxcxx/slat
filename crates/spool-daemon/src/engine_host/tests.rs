@@ -14,10 +14,10 @@ use spool_domain::{
     PointerReading, PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect,
     RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
     SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation,
-    StageManagerObserving, StandIn, StandInContent, StandInPresenter, Window, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
-    WindowWriting, frame_is_visible,
+    StageManagerObserving, StandIn, StandInContent, StandInPresenter, Window, WindowClass,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -1480,6 +1480,84 @@ fn scripted_desktop_keeps_slot_profiles_isolated_per_known_space() {
 }
 
 #[test]
+fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    let floating_frame = host
+        .desktop
+        .live_window(WindowId(2))
+        .unwrap()
+        .unwrap()
+        .frame
+        .unwrap();
+
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Floating)
+        }
+    ));
+    assert_eq!(
+        current_view(&host.engine).focus_owner(),
+        FocusOwner::Floating(WindowId(2))
+    );
+    let floating_chain = payload_window_ids(&host, "1");
+    writer.writes().borrow_mut().clear();
+    assert_eq!(
+        host.execute_directional_hotkey(FocusDirection::Left),
+        super::DirectionalHotkeyOutcome::FloatingMove(FloatingMoveOutcome::Applied)
+    );
+    assert_eq!(payload_window_ids(&host, "1"), floating_chain);
+    assert_eq!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| write.window_id == WindowId(2) && write.frame.is_some())
+            .count(),
+        1,
+        "the first chord after alt+f must move the new floating focus once"
+    );
+    let moved_frame = host
+        .desktop
+        .live_window(WindowId(2))
+        .unwrap()
+        .unwrap()
+        .frame
+        .unwrap();
+    assert_eq!(
+        moved_frame.origin.x,
+        floating_frame.origin.x - spool_domain::LayoutConfig::default().floating_move_step
+    );
+
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Tiled)
+        }
+    ));
+    assert_eq!(
+        current_view(&host.engine).focus_owner(),
+        FocusOwner::Tiling(WindowId(2))
+    );
+    let profile = current_view(&host.engine).slot_profile().clone();
+    writer.writes().borrow_mut().clear();
+    assert!(matches!(
+        host.execute_directional_hotkey(FocusDirection::Left),
+        super::DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Swapped { .. })
+    ));
+    assert_eq!(
+        payload_window_ids(&host, "1"),
+        vec![WindowId(2), WindowId(1)]
+    );
+    assert_eq!(current_view(&host.engine).slot_profile(), &profile);
+}
+
+#[test]
 fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     let scenario = scripted_scenario(&[1, 2, 3, 99, 100]);
     {
@@ -1576,6 +1654,78 @@ fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
         writer.writes().borrow().is_empty(),
         "a no-neighbour swap must not write windows"
     );
+}
+
+#[test]
+fn directional_hotkey_swaps_in_tiling_domain_and_has_no_write_without_focus() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    writer.writes().borrow_mut().clear();
+    let profile = current_view(&host.engine).slot_profile().clone();
+
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute_directional_hotkey(FocusDirection::Right),
+        super::DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Swapped { .. })
+    ));
+    assert_eq!(
+        payload_window_ids(&host, "1"),
+        vec![WindowId(2), WindowId(1), WindowId(3)]
+    );
+    assert_eq!(current_view(&host.engine).slot_profile(), &profile);
+
+    host.engine.set_focused_window(Some(WindowId(3)));
+    writer.writes().borrow_mut().clear();
+    assert_eq!(
+        host.execute_directional_hotkey(FocusDirection::Right),
+        super::DirectionalHotkeyOutcome::Swapped(ContainerSwapOutcome::Rejected(
+            spool_domain::ContainerSwapRejection::NoNeighbour
+        ))
+    );
+    assert!(writer.writes().borrow().is_empty());
+
+    host.engine.set_focused_window(None);
+    writer.writes().borrow_mut().clear();
+    assert_eq!(
+        host.execute_directional_hotkey(FocusDirection::Right),
+        super::DirectionalHotkeyOutcome::NoFocus
+    );
+    assert!(writer.writes().borrow().is_empty());
+
+    host.engine.add_floating_window(WindowId(99));
+    assert!(host.engine.focus_floating_window(WindowId(99)));
+    let chain = payload_window_ids(&host, "1");
+    writer.writes().borrow_mut().clear();
+    assert_eq!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Rejected(
+                spool_domain::ContainerSwapRejection::UnsupportedContainer
+            )
+        }
+    );
+    assert_eq!(payload_window_ids(&host, "1"), chain);
+    assert!(writer.writes().borrow().is_empty());
+}
+
+#[test]
+fn directional_hotkey_surfaces_pause_without_panicking_or_writing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    assert!(host.engine.set_stage_manager_enabled(true));
+    writer.writes().borrow_mut().clear();
+
+    assert_eq!(
+        host.execute_directional_hotkey(FocusDirection::Right),
+        super::DirectionalHotkeyOutcome::Paused(PauseReason::StageManager)
+    );
+    assert!(writer.writes().borrow().is_empty());
 }
 
 #[test]
@@ -3529,6 +3679,103 @@ fn host_with_dialog() -> (
     });
     assert_eq!(host.focused_window_id(), Some(id));
     (host, world, diagnostics, id)
+}
+
+#[test]
+fn directional_hotkey_moves_a_floating_window_by_the_configured_step_in_all_four_directions() {
+    let (mut host, world, _, id) = host_with_dialog();
+    host.engine
+        .update_layout_config(|config| config.floating_move_step = 13.5);
+    let start = Rect::new(300.0, 200.0, 400.0, 300.0);
+
+    for (direction, expected) in [
+        (FocusDirection::Left, Rect::new(286.5, 200.0, 400.0, 300.0)),
+        (FocusDirection::Right, Rect::new(313.5, 200.0, 400.0, 300.0)),
+        (FocusDirection::Up, Rect::new(300.0, 186.5, 400.0, 300.0)),
+        (FocusDirection::Down, Rect::new(300.0, 213.5, 400.0, 300.0)),
+    ] {
+        world.borrow_mut().frames.insert(id, start);
+        world.borrow_mut().writes = 0;
+
+        assert_eq!(
+            host.execute_directional_hotkey(direction),
+            super::DirectionalHotkeyOutcome::FloatingMove(FloatingMoveOutcome::Applied),
+            "{direction:?}"
+        );
+        assert_eq!(world.borrow().writes, 1, "{direction:?}");
+        assert_eq!(world.borrow().frames[&id], expected, "{direction:?}");
+    }
+}
+
+#[test]
+fn repeated_keydowns_submit_one_independent_configured_floating_step_each() {
+    let (mut host, world, _, id) = host_with_dialog();
+    host.engine
+        .update_layout_config(|config| config.floating_move_step = 17.0);
+    let truth = layout_truth_snapshot(&host);
+    let start = world.borrow().frames[&id];
+    world.borrow_mut().writes = 0;
+    let _ = host.scheduler.take_for_tick();
+
+    for keydown in 1..=3 {
+        assert_eq!(
+            host.execute_directional_hotkey(FocusDirection::Right),
+            super::DirectionalHotkeyOutcome::FloatingMove(FloatingMoveOutcome::Applied),
+            "keydown {keydown}"
+        );
+        assert_eq!(
+            world.borrow().frames[&id],
+            Rect::new(
+                start.origin.x + 17.0 * keydown as f64,
+                start.origin.y,
+                start.size.width,
+                start.size.height,
+            ),
+            "keydown {keydown}"
+        );
+        assert_eq!(layout_truth_snapshot(&host), truth, "keydown {keydown}");
+    }
+
+    assert_eq!(world.borrow().writes, 3);
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "fixed-step hotkey moves must not dirty layout truth"
+    );
+}
+
+#[test]
+fn directional_hotkey_floating_move_absorbs_its_echo_but_an_unrelated_move_stays_dirty() {
+    let (mut host, world, _, id) = host_with_dialog();
+    host.poll_session_window_set();
+    let truth = layout_truth_snapshot(&host);
+    let reconciles_before = host.completed_reconciles;
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().writes = 0;
+
+    assert_eq!(
+        host.execute_directional_hotkey(FocusDirection::Left),
+        super::DirectionalHotkeyOutcome::FloatingMove(FloatingMoveOutcome::Applied)
+    );
+    assert_eq!(world.borrow().writes, 1);
+    assert_eq!(layout_truth_snapshot(&host), truth);
+
+    host.on_window_fact(WindowFactChange::Moved(id));
+    host.on_window_fact(WindowFactChange::Resized(id));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the hotkey Floating Move's matching geometry echoes must be absorbed"
+    );
+    host.on_tick();
+    assert_eq!(host.completed_reconciles, reconciles_before);
+    assert_eq!(world.borrow().writes, 1);
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(999)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+        "an unrelated window's real move must still mark layout dirty"
+    );
 }
 
 #[test]

@@ -20,7 +20,10 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
         HotkeyCommand::Swap(direction) => (
             RPCMethod::Layout,
             Some(HashMap::from([
-                ("operation".into(), "swap".into()),
+                (
+                    "operation".into(),
+                    crate::DIRECTIONAL_HOTKEY_OPERATION.into(),
+                ),
                 ("direction".into(), direction.as_str().into()),
             ])),
         ),
@@ -141,8 +144,11 @@ mod tests {
         assert_eq!(request.params, expected_params);
     }
 
-    fn layout_swap_params(direction: &str) -> Option<HashMap<String, String>> {
-        params(&[("operation", "swap"), ("direction", direction)])
+    fn directional_hotkey_params(direction: &str) -> Option<HashMap<String, String>> {
+        params(&[
+            ("operation", crate::DIRECTIONAL_HOTKEY_OPERATION),
+            ("direction", direction),
+        ])
     }
 
     fn layout_insert_params(edge: &str) -> Option<HashMap<String, String>> {
@@ -177,22 +183,22 @@ mod tests {
             (
                 "alt+shift+h",
                 spool_ipc::RPCMethod::Layout,
-                layout_swap_params("left"),
+                directional_hotkey_params("left"),
             ),
             (
                 "alt+shift+l",
                 spool_ipc::RPCMethod::Layout,
-                layout_swap_params("right"),
+                directional_hotkey_params("right"),
             ),
             (
                 "alt+shift+k",
                 spool_ipc::RPCMethod::Layout,
-                layout_swap_params("up"),
+                directional_hotkey_params("up"),
             ),
             (
                 "alt+shift+j",
                 spool_ipc::RPCMethod::Layout,
-                layout_swap_params("down"),
+                directional_hotkey_params("down"),
             ),
             (
                 "alt+shift+home",
@@ -422,7 +428,7 @@ mod tests {
             (
                 HotkeyCommand::Swap(FocusDirection::Left),
                 spool_ipc::RPCMethod::Layout,
-                layout_swap_params("left"),
+                directional_hotkey_params("left"),
             ),
             (
                 HotkeyCommand::InsertFirst,

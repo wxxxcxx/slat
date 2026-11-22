@@ -83,14 +83,20 @@ fn swift_number(value: f64) -> String {
 pub struct FloatingGeometry;
 
 impl FloatingGeometry {
-    pub fn move_target(from: Rect, direction: FocusDirection) -> Rect {
-        let mut target = from;
+    pub fn directional_offset(direction: FocusDirection, step: f64) -> (f64, f64) {
         match direction {
-            FocusDirection::Left => target.origin.x -= MOVE_STEP,
-            FocusDirection::Right => target.origin.x += MOVE_STEP,
-            FocusDirection::Up => target.origin.y -= MOVE_STEP,
-            FocusDirection::Down => target.origin.y += MOVE_STEP,
+            FocusDirection::Left => (-step, 0.0),
+            FocusDirection::Right => (step, 0.0),
+            FocusDirection::Up => (0.0, -step),
+            FocusDirection::Down => (0.0, step),
         }
+    }
+
+    pub fn move_target(from: Rect, direction: FocusDirection) -> Rect {
+        let (dx, dy) = Self::directional_offset(direction, MOVE_STEP);
+        let mut target = from;
+        target.origin.x += dx;
+        target.origin.y += dy;
         target
     }
 
@@ -190,6 +196,22 @@ mod tests {
     fn move_uses_a_fixed_twenty_point_step_on_one_axis() {
         let start = rect(100.0, 100.0, 400.0, 300.0);
         assert_eq!(MOVE_STEP, 20.0);
+        assert_eq!(
+            FloatingGeometry::directional_offset(FocusDirection::Left, 13.5),
+            (-13.5, 0.0)
+        );
+        assert_eq!(
+            FloatingGeometry::directional_offset(FocusDirection::Right, 13.5),
+            (13.5, 0.0)
+        );
+        assert_eq!(
+            FloatingGeometry::directional_offset(FocusDirection::Up, 13.5),
+            (0.0, -13.5)
+        );
+        assert_eq!(
+            FloatingGeometry::directional_offset(FocusDirection::Down, 13.5),
+            (0.0, 13.5)
+        );
         assert_eq!(
             FloatingGeometry::move_target(start, FocusDirection::Left),
             rect(80.0, 100.0, 400.0, 300.0)

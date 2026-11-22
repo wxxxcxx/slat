@@ -1,5 +1,7 @@
 # Container 操作使用统一身份，但平铺与浮动仍分属两层
 
+> Status: Accepted. 跨显示器迁移结论由 ADR-0019 部分取代（2026-11-22）。
+
 跨 Space/显示器移动、子树交换和浮动窗口迁移需要一个统一的可操作对象。若继续用 WindowID 表达所有命令，split 子树无法整体移动；若把 Floating Container 塞回 Container Tree，又会重新引入 ADR-0004 已否决的“树里存在不参与布局节点”问题。
 
 决定把 `Container` 定义为 `Tiling Container | Floating Container`。Tiling Container 是 Container Tree 的 Leaf/Split 节点，操作时携带整棵子树；Floating Container 是 Floating Layer 中恰好包含一个窗口的容器，不是树节点，也不是额外 AppKit 窗口。两者共享 session-scoped `ContainerID` 与移动/焦点命令，但只有 Tiling Container 能参与 swap。

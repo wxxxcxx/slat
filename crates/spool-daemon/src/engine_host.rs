@@ -42,6 +42,15 @@ enum FloatingMoveObservation {
     Unreadable,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum DirectionalHotkeyOutcome {
+    FloatingMove(FloatingMoveOutcome),
+    Swapped(ContainerSwapOutcome),
+    Paused(PauseReason),
+    UnexpectedResult,
+    NoFocus,
+}
+
 #[derive(Debug, Clone, Copy)]
 struct LayoutGeometryEcho {
     suppress_until: Instant,
@@ -396,6 +405,27 @@ where
 
     pub(crate) fn resize_floating(&mut self, direction: FocusDirection) -> Option<GeometryOutcome> {
         self.apply_floating_geometry(direction, true)
+    }
+
+    pub(crate) fn execute_directional_hotkey(
+        &mut self,
+        direction: FocusDirection,
+    ) -> DirectionalHotkeyOutcome {
+        match self.engine.focus_owner() {
+            FocusOwner::Floating(_) => {
+                let step = self.engine.floating_move_step();
+                let (dx, dy) = FloatingGeometry::directional_offset(direction, step);
+                DirectionalHotkeyOutcome::FloatingMove(self.move_floating_by(dx, dy))
+            }
+            FocusOwner::Tiling(_) => match self.execute(EngineCommand::Swap(direction)) {
+                EngineCommandResult::Swapped { outcome } => {
+                    DirectionalHotkeyOutcome::Swapped(outcome)
+                }
+                EngineCommandResult::Paused { reason } => DirectionalHotkeyOutcome::Paused(reason),
+                _ => DirectionalHotkeyOutcome::UnexpectedResult,
+            },
+            FocusOwner::None => DirectionalHotkeyOutcome::NoFocus,
+        }
     }
 
     pub(crate) fn move_floating_by(&mut self, dx: f64, dy: f64) -> FloatingMoveOutcome {

@@ -11,7 +11,9 @@ mod snapshot_worker;
 mod standin_host;
 
 use debug_seam::e2e_empty_desktop;
-use engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
+use engine_host::{
+    DirectionalHotkeyOutcome, EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics,
+};
 use engine_loop::{MainThreadCall, MainThreadInput};
 use hotkey_router::request_for_binding;
 use profile_store::{SlotProfileStore, production_path};
@@ -42,6 +44,7 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "lifecycle-shell-v1";
+const DIRECTIONAL_HOTKEY_OPERATION: &str = "directionalHotkey";
 const MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(3);
 const LONG_MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -767,6 +770,12 @@ fn dispatch_value(
             };
             let command = match layout {
                 LayoutRequest::Swap(direction) => spool_domain::EngineCommand::Swap(direction),
+                LayoutRequest::DirectionalHotkey(direction) => {
+                    return directional_hotkey_response(
+                        request.id.clone(),
+                        engine.execute_directional_hotkey(direction),
+                    );
+                }
                 LayoutRequest::InsertWindow { window_id, slot } => {
                     spool_domain::EngineCommand::Insert { window_id, slot }
                 }
@@ -991,6 +1000,7 @@ enum SwapRequest {
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum LayoutRequest {
     Swap(spool_domain::FocusDirection),
+    DirectionalHotkey(spool_domain::FocusDirection),
     InsertWindow {
         window_id: spool_domain::WindowId,
         slot: usize,
@@ -1014,6 +1024,11 @@ fn parse_layout_request(
             .and_then(|direction| spool_domain::FocusCommand::parse(direction))
             .and_then(spool_domain::FocusCommand::direction)
             .map(LayoutRequest::Swap),
+        (Some(DIRECTIONAL_HOTKEY_OPERATION), 2) => params
+            .get("direction")
+            .and_then(|direction| spool_domain::FocusCommand::parse(direction))
+            .and_then(spool_domain::FocusCommand::direction)
+            .map(LayoutRequest::DirectionalHotkey),
         (Some("insert"), 3) => {
             let window_id = spool_domain::WindowId(params.get("windowId")?.parse().ok()?);
             let slot = params.get("slot")?.parse().ok()?;
@@ -1079,6 +1094,27 @@ fn parse_swap_request(
         ));
     }
     None
+}
+
+fn directional_hotkey_response(id: String, outcome: DirectionalHotkeyOutcome) -> RPCResponse {
+    match outcome {
+        DirectionalHotkeyOutcome::Paused(reason) => RPCResponse::failure(
+            id,
+            format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
+        ),
+        DirectionalHotkeyOutcome::UnexpectedResult => {
+            RPCResponse::failure(id, "Directional hotkey returned an unexpected result")
+        }
+        DirectionalHotkeyOutcome::FloatingMove(outcome) => {
+            RPCResponse::success(id, json!({"outcome": outcome.to_string()}))
+        }
+        DirectionalHotkeyOutcome::Swapped(outcome) => {
+            RPCResponse::success(id, swap_outcome_payload(outcome))
+        }
+        DirectionalHotkeyOutcome::NoFocus => {
+            RPCResponse::success(id, json!({"outcome": "noFocusedContainer"}))
+        }
+    }
 }
 
 fn swap_outcome_payload(outcome: spool_domain::ContainerSwapOutcome) -> Value {
@@ -1542,6 +1578,22 @@ mod tests {
     }
 
     #[test]
+    fn directional_hotkey_router_request_reaches_the_directional_parser() {
+        let binding = spool_domain::KeyBinding {
+            chord: spool_domain::KeyChord::parse("alt+shift+h").unwrap(),
+            command: spool_domain::HotkeyCommand::Swap(spool_domain::FocusDirection::Left),
+        };
+        let request = crate::hotkey_router::request_for_binding(binding, "hotkey");
+        assert_eq!(request.typed_method(), Some(RPCMethod::Layout));
+        assert_eq!(
+            super::parse_layout_request(request.params.as_ref()),
+            Some(super::LayoutRequest::DirectionalHotkey(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+    }
+
+    #[test]
     fn layout_parameters_are_typed_swap_or_insert_requests() {
         assert_eq!(
             super::parse_layout_request(Some(&HashMap::from([
@@ -1549,6 +1601,18 @@ mod tests {
                 ("direction".into(), "left".into()),
             ]))),
             Some(super::LayoutRequest::Swap(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                (
+                    "operation".into(),
+                    super::DIRECTIONAL_HOTKEY_OPERATION.into()
+                ),
+                ("direction".into(), "left".into()),
+            ]))),
+            Some(super::LayoutRequest::DirectionalHotkey(
                 spool_domain::FocusDirection::Left
             ))
         );

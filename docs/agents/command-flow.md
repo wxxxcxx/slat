@@ -48,28 +48,34 @@ Important distinctions:
 crates/spool-config/resources/default.lua
   -> crates/spool-config/src/parse.rs
   -> crates/spool-domain/src/keybinding.rs        # action validation + typed HotkeyCommand
-  -> crates/spool-daemon/src/hotkey_router.rs     # HotkeyCommand -> RPCRequest
+  -> crates/spool-daemon/src/hotkey_router.rs     # HotkeyCommand -> internal RPCRequest
   -> async MainThreadInput::Hotkey / MainThreadInput::Rpc
   -> Engine Loop drain
-  -> crates/spool-daemon/src/lib.rs               # RPC params -> EngineCommand
+  -> crates/spool-daemon/src/lib.rs               # internal directionalHotkey request
   -> crates/spool-domain/src/engine.rs            # command semantics
   -> crates/spool-domain/src/chain.rs             # Window Chain / Slot Profile mutation
   -> crates/spool-domain/src/tree.rs              # temporary Spine Tree projection
-  -> crates/spool-daemon/src/engine_host.rs       # apply layout / activate / raise
+  -> crates/spool-daemon/src/engine_host.rs       # Focus Domain dispatch / apply layout / activate / raise
   -> LoopBoundary dirty check / later reconcile
 ```
 
 - Focus Owner stores a tiled `WindowID`; the current slot's one-window leaf is the concrete tiling container until chain item container extensions exist.
 - Directional focus walks only the current Window Chain. A Floating Layer focus makes directional and prev/next focus a no-op; `first`/`last` explicitly enter the chain's endpoints.
 - `alt+g` toggles focus between the tiling and floating layers, while `alt+f` toggles the focused window's layer membership.
-- The finalized hotkey swap calls `layout` with `operation=swap` and swaps the focused window's content with its directional chain neighbour. The Slot Profile and slot geometry do not move.
+- The default `alt+shift+h/j/k/l` bindings still use the `swap` action. Their internal `layout` request uses `operation=directionalHotkey`; daemon parsing classifies it, then `EngineHost` dispatch reads the current Focus Owner to swap tiling content or submit one configured-step Floating Move. Each repeated `KeyDown` is an independent command with no acceleration or accumulated step.
+- `alt+f` updates Focus Owner as part of the layer toggle, so the next directional chord immediately dispatches in the destination domain.
 - `spool layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
-- Legacy `spool swap ...` and RPC `swap` retain explicit ContainerID compatibility, while `spool layout swap` is the Window Chain command shared by finalized hotkeys and the CLI.
+- Legacy `spool swap ...` and RPC `swap` retain explicit ContainerID compatibility. `spool layout swap` and `operation=swap` remain the explicit Window Chain command and do not inherit hotkey Focus Domain dispatch; a floating focus therefore keeps the existing swap no-op.
 - `config show` prints the bundled default; `config effective` prints the active user configuration after parsing and defaulting.
 
 ### Floating Move command path
 
 ```text
+alt+shift+h/j/k/l while Focus Owner is floating
+  -> hotkey_router operation=directionalHotkey
+  -> EngineHost::execute_directional_hotkey
+  -> configured floatingMoveStep -> signed dx/dy
+
 spool floating move --dx N --dy M
   -> RPCMethod::FloatingMove with params { dx, dy }
   -> EngineHost::move_floating_by

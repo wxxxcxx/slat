@@ -69,7 +69,7 @@ _避免_：WindowID、Spine NodeID（前者标识系统窗口，后者随重建�
 _避免_：Tiling window（窗口不是 container 扩展点）
 
 **Floating Container（浮动容器）**：
-恰好包含一个窗口的容器，没有子容器、ratio 或树内 parent，属于 Floating Layer；它不是 Container Tree 节点，也不是第二个 AppKit 窗口。它有独立的 ContainerID，可以聚焦并迁移到其他 Space 或显示器。
+恰好包含一个窗口的容器，没有子容器、ratio 或树内 parent，属于 Floating Layer；它不是 Container Tree 节点，也不是第二个 AppKit 窗口。它有独立的 ContainerID，可以聚焦，也可以迁移到其他 Space；跨显示器移动不属于 Floating Container 操作。
 _避免_：浮动窗口（当强调可操作容器身份时）
 
 **Focused Container（聚焦容器）**：
@@ -201,6 +201,10 @@ ADR-0015 的历史概念。Window Chain 首期不把普通窗口拖动解释为�
 **Window Interaction Rect（窗口交互范围）**：
 用户实际看到并可交互的目标窗口范围。Normal/Centered 使用最新布局 effect 的真实窗口 frame；Snapshot/Icon stand-in 使用 proxy rect。
 
+**Floating Move（浮窗微移）**：
+对当前 Floating Container 施加显式像素位移的操作。它只改变真实窗口 frame，并按当前显示器 `visibleFrame` 做安全约束；不修改 Window Chain、Slot Profile、Focus Owner 或 Floating Layer 顺序，也不产生 Dirty Mark。方向键使用配置的固定步长，CLI 可以直接给出 `dx` / `dy`。
+_避免_：floating resize、display move（前者改变尺寸，后者改变显示器归属）
+
 **Swap Drop Zone（换位投放区，首期停用）**：
 ADR-0015 的历史 UI 契约。Window Chain 首期不显示 Drop Zone 或拖拽目标外框；后续重新设计时再定义。
 
@@ -233,6 +237,10 @@ _避免_：全局重排（它不重建 Window Chain 或 Slot Profile）
 **Focus Display（焦点显示器）**：
 当前接收显示器级焦点命令、并作为相对 Space 切换默认作用域的显示器。焦点容器有可读显示器归属时以它为准；否则回退到系统报告的 active display。
 _避免_：主显示器（它同时描述菜单栏归属，不等同于键盘焦点）
+
+**Container Display Move（容器显示迁移）**：
+把当前焦点中的平铺容器移动到目标显示器当前 Space 的显式操作，可按方向或精确 DisplayID 指定目标。它只接受平铺容器；浮窗焦点返回 `requiresTilingContainer`。Floating Container 在显示器之间移动不属于此操作。
+_避免_：跨屏浮窗迁移、display drag（前者不再存在，后者是鼠标手势）
 
 **Engine Loop（引擎循环）**：
 daemon 主线程唯一的调度周期。异步来源只把 pointer、窗口事实、系统事件、RPC 与后台结果排入输入队列；每个 Loop 依次 drain 当前输入、合并连续 pointer motion、吸收窗口事实与交互结果，在 **Loop Boundary** 检查一次 **Dirty Mark**，Gate 开放时在同一 Loop 内完成一次 **Reconcile / presentation**，然后按 deadline 安排下一次 Loop。目标频率由 `loopHz` 控制，默认 60Hz、合法范围 1–120Hz；它是目标调度频率，不是硬实时保证。
@@ -268,7 +276,7 @@ _避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模�
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
 
 **Layout Geometry Echo（布局几何回声）**：
-Spool 自己通过 settled layout 或 split-handle 的 interactive commit 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
+Spool 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两个：结算中（一次窗口写入正在等落地）与 Split Handle 拖动中。

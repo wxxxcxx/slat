@@ -29,7 +29,7 @@ keys = {
   { chord = "alt+f", action = "toggleWindowLayer" },
   { chord = "alt+g", action = "focusOtherLayer" },
 
-  -- Swap the focused window's content with its directional chain neighbour.
+  -- Move a focused floating window one step, or swap its tiling neighbour.
   { chord = "alt+shift+h", action = "swap", direction = "left" },
   { chord = "alt+shift+l", action = "swap", direction = "right" },
   { chord = "alt+shift+k", action = "swap", direction = "up" },
