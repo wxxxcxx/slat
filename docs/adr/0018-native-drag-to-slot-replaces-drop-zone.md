@@ -1,6 +1,8 @@
 # Native drag to slot replaces the drop zone
 
-> Status: Proposed. 2026-11-22.
+> Status: Superseded by ADR-0020. 2026-11-22.
+
+ADR-0020 保留“目标是槽位、内容换槽、几何不变”，但否决本 ADR 以原生窗口拖动作为输入。当前设计改由 Spool 自有的 Slot Drag Handle 发起交互。
 
 ## 背景
 

@@ -1,8 +1,8 @@
 # Native window drag swap uses an explicit drop zone
 
-> Status: Superseded by ADR-0018.
+> Status: Superseded by ADR-0020.
 
-该 drop zone 契约随 ADR-0017 的链式模型废止，原生拖动换位改为「拖到目标槽位、内容换位、几何不变」，重新设计见 ADR-0018。
+该原生拖动观察与 Drop Zone 契约已被 ADR-0020 取代。当前方向是 Spool 自有的 Slot Drag：拖到槽位、内容换位、槽位几何不变，普通原生窗口/内容拖动不参与换位。
 
 Spool must not turn an ordinary window drag into a Spool-owned drag. The application keeps ownership of titlebar movement, content drag, Chrome tab transfer, text selection, and other native mouse behavior. Spool only observes pointer and window-move facts.
 

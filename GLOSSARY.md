@@ -193,10 +193,10 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 分类只依赖的三个值：窗口层号、是否在屏、AX subrole。把它们从活窗口里抽出来，是为了让分类变成纯函数、无需真实窗口即可测试。
 
 **Native Window Drag（原生窗口拖动）**：
-由应用和 macOS 自己拥有的普通鼠标拖动，包括窗口移动、内容拖动、文本选择和 Chrome 标签转移。Spool 被动观察，不消费、不改写鼠标事件。
+由应用和 macOS 自己拥有的普通鼠标拖动，包括窗口移动、内容拖动、文本选择和 Chrome 标签转移。Spool 被动观察，不消费、不改写鼠标事件；它不是 **Slot Drag** 的入口。
 
-**Swap Candidate（换位候选，首期停用）**：
-ADR-0015 的历史概念。Window Chain 首期不把普通窗口拖动解释为换位候选；真实拖动与内容拖动都保持应用和 macOS 原生行为。
+**Swap Candidate（换位候选，历史概念）**：
+ADR-0015 的历史概念，已由 ADR-0020 废止。普通窗口拖动不会被解释为换位候选，真实拖动与内容拖动都保持应用和 macOS 原生行为。
 
 **Window Interaction Rect（窗口交互范围）**：
 用户实际看到并可交互的目标窗口范围。Normal/Centered 使用最新布局 effect 的真实窗口 frame；Snapshot/Icon stand-in 使用 proxy rect。
@@ -205,12 +205,15 @@ ADR-0015 的历史概念。Window Chain 首期不把普通窗口拖动解释为�
 对当前 Floating Container 施加显式像素位移的操作。它只改变真实窗口 frame，并按当前显示器 `visibleFrame` 做安全约束；不修改 Window Chain、Slot Profile、Focus Owner 或 Floating Layer 顺序，也不产生 Dirty Mark。方向键使用配置的固定步长，CLI 可以直接给出 `dx` / `dy`。
 _避免_：floating resize、display move（前者改变尺寸，后者改变显示器归属）
 
-**Swap Drop Zone（换位投放区，首期停用）**：
-ADR-0015 的历史 UI 契约。Window Chain 首期不显示 Drop Zone 或拖拽目标外框；后续重新设计时再定义。
+**Swap Drop Zone（换位投放区，历史概念）**：
+ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为目标，不显示以窗口矩形为中心的 Drop Zone。
 
-**Drag to Swap（拖拽交换，首期停用）**：
-原生 drag-to-swap/insert 不属于 Window Chain 首期。它必须在链顺序、insert、swap 与 profile 命令稳定后按“内容换槽、几何不变”重新设计，不能恢复旧树语义。
-_避免_：拖动重排（这不是 Retile，见 **Retile**）、拖拽移动、Option 拖拽交换
+**Slot Drag（拖到槽位）**：
+由 Spool 自有的 **Slot Drag Handle** 发起、以另一个平铺 Slot 为目标的指针交互。松手时只交换源与目标 Slot 中的内容，Slot Profile 与槽位几何不变。
+_避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
+
+**Slot Drag Handle（槽位拖动把手）**：
+挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。
 
 ### 空间、屏幕与对账（Space / Display / Reconciliation）
 
@@ -279,7 +282,7 @@ _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗
 Spool 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
 **Gate（闸门）**：
-"此刻不能跑对账"的开关，共两个：结算中（一次窗口写入正在等落地）与 Split Handle 拖动中。
+"此刻不能跑对账"的开关，共两种：结算中（一次窗口写入正在等落地）与交互拖动中（Split Handle 或 Slot Drag）。
 闸门关闭时**脏标记必须保留**——Manual Reconcile 也不例外，等闸门打开后由下一趟 Engine Loop 的 Loop Boundary 看到它。
 这是"该做的事不会丢失"的唯一保证；丢掉标记的表现是某次变化永久不被处理。
 
