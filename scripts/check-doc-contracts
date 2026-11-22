@@ -964,6 +964,7 @@ def validate_structured_evidence(
     evidence: dict,
     profiles: tuple[str, ...],
     parsed=None,
+    deferred_profiles: frozenset[str] = frozenset(),
 ):
     errors = []
     if evidence.get("schema") != FEATURE_EVIDENCE_SCHEMA:
@@ -984,7 +985,7 @@ def validate_structured_evidence(
         errors.append(f"{relative} Evidence profiles must be an object")
         evidence_profiles = {}
     for profile in profiles:
-        if evidence_profiles.get(profile) != "PASS":
+        if evidence_profiles.get(profile) != "PASS" and profile not in deferred_profiles:
             errors.append(
                 f"{relative} Evidence profile `{profile}` must be explicitly PASS"
             )
@@ -1128,8 +1129,41 @@ def validate_resolved_evidence_answer(relative: Path, ticket_text: str, parsed=N
     if parsed is not None and not parsed.get("pending"):
         recorded = parsed.get("runtime_commit")
     errors.extend(validate_evidence_runtime_commit(relative, evidence, recorded, commit_is_ancestor))
-    errors.extend(validate_structured_evidence(relative, evidence, profiles, parsed))
+    errors.extend(
+        validate_structured_evidence(
+            relative,
+            evidence,
+            profiles,
+            parsed,
+            deferred_profiles=deferred_required_profiles(ticket_text, profiles),
+        )
+    )
     return errors
+
+
+DEFERRED_MARKERS = ("待人工验收", "UNVERIFIED", "environment-blocked")
+PROFILE_TOKEN = re.compile(r"[a-z][a-z0-9_-]*")
+
+
+def deferred_profile_names(ticket_text: str) -> frozenset[str]:
+    """Profiles a ticket explicitly leaves to human verification.
+
+    A real-machine item stays unchecked and its profile stays BLOCKED per
+    `AGENTS.md`; only a line that says so may excuse the profile from the
+    resolved-ticket PASS requirement.
+    """
+
+    names = set()
+    for line in ticket_text.splitlines():
+        if any(marker in line for marker in DEFERRED_MARKERS):
+            names.update(PROFILE_TOKEN.findall(line))
+    return frozenset(names)
+
+
+def deferred_required_profiles(ticket_text: str, profiles: tuple[str, ...]) -> frozenset[str]:
+    """Only profiles the ticket declares may be excused by a deferred line."""
+
+    return frozenset(profiles) & deferred_profile_names(ticket_text)
 
 
 def feature_evidence_directory(relative: Path) -> Path:
@@ -1148,10 +1182,13 @@ def validate_closed_ticket(relative: Path, text: str, parsed):
         errors.append(f"{relative}: {error}")
         heading = None
     ticket_body = text[: heading.start()] if heading is not None else text
-    acceptance = re.findall(r"^\s*-\s*\[([ xX])\]\s+.+$", ticket_body, re.MULTILINE)
+    acceptance = re.findall(r"^\s*-\s*\[([ xX])\]\s+(.+)$", ticket_body, re.MULTILINE)
     if not acceptance:
         errors.append(f"{relative} has no acceptance boxes")
-    elif any(marker not in {"x", "X"} for marker in acceptance):
+    elif any(
+        marker not in {"x", "X"} and not any(deferred in line for deferred in DEFERRED_MARKERS)
+        for marker, line in acceptance
+    ):
         errors.append(f"{relative} is resolved with unchecked acceptance boxes")
     errors.extend(validate_resolved_evidence_answer(relative, text, parsed))
     return errors

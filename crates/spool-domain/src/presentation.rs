@@ -194,15 +194,6 @@ impl Default for SlotDragTargetPresentationSpec {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
-    pub window_level: PresentationWindowLevel,
-    pub corner_radius: f64,
-    pub border_width: f64,
-    pub accent_color: PresentationColor,
-    pub swap_drop_zone_width: f64,
-    pub swap_drop_zone_height: f64,
-    pub swap_drop_zone_corner_radius: f64,
-    pub swap_drop_zone_fill_alpha: f64,
-    pub swap_drop_zone_active_fill_alpha: f64,
     pub handle_window_level: PresentationWindowLevel,
     pub handle_corner_radius: f64,
     pub handle_thumb_thickness: f64,
@@ -218,15 +209,6 @@ pub struct InteractionPresentationSpec {
 impl Default for InteractionPresentationSpec {
     fn default() -> Self {
         Self {
-            window_level: PresentationWindowLevel::Floating,
-            corner_radius: 12.0,
-            border_width: 2.0,
-            accent_color: PresentationColor::Accent,
-            swap_drop_zone_width: 320.0,
-            swap_drop_zone_height: 200.0,
-            swap_drop_zone_corner_radius: 10.0,
-            swap_drop_zone_fill_alpha: 0.12,
-            swap_drop_zone_active_fill_alpha: 0.28,
             handle_window_level: PresentationWindowLevel::Floating,
             handle_corner_radius: 2.0,
             handle_thumb_thickness: 8.0,
@@ -272,10 +254,10 @@ mod tests {
         assert!(!backdrop.collection_behavior.can_join_all_spaces);
 
         let interaction = InteractionPresentationSpec::default();
-        assert_eq!(interaction.corner_radius, 12.0);
-        assert_eq!(interaction.accent_color, PresentationColor::Accent);
-        assert_eq!(interaction.swap_drop_zone_width, 320.0);
-        assert_eq!(interaction.swap_drop_zone_height, 200.0);
+        assert_eq!(
+            interaction.handle_window_level,
+            PresentationWindowLevel::Floating
+        );
         assert!(!interaction.collection_behavior.can_join_all_spaces);
         assert_eq!(interaction.slot_drag_handle.width, 24.0);
         assert_eq!(interaction.slot_drag_handle.height, 18.0);

@@ -19,10 +19,12 @@ In `/w-implement-spec`, each ticket commit range is the capability review unit. 
 
 Set `Status: resolved` only when all of the following are true:
 
-- Every acceptance box is checked.
+- Every acceptance box is checked, except a real-machine box explicitly marked `待人工验收`, `UNVERIFIED`, or `environment-blocked`; that box stays unchecked and its declared profile stays non-`PASS`.
 - `## Answer` records executable commands and outcomes, backed by the structured `Evidence:` source.
 - The capability-specific code review has no remaining high- or medium-severity finding.
 - Required real-machine profiles are `PASS`, or the ticket explicitly remains blocked and does not claim the capability works.
+
+A deferred box never becomes a `PASS`: record it under the Answer's real-machine boundary with the missing profile, and leave the implementation claim in the Answer scoped to deterministic evidence.
 
 `tests passed` alone does not mean a platform capability is verified.
 

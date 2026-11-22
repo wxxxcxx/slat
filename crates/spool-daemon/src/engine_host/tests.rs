@@ -6,8 +6,8 @@ use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
     ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
-    DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, DragSwapPlacement,
-    EngineCommand, EngineCommandResult, EngineState, FloatingMoveOutcome, FocusBackdropPlacement,
+    DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand,
+    EngineCommandResult, EngineState, FloatingMoveOutcome, FocusBackdropPlacement,
     FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
     InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
     PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
@@ -362,7 +362,6 @@ impl FocusBackdropPresenting for NullBackdrop {
 struct TestInteraction;
 
 impl InteractionPresenting for TestInteraction {
-    fn present_drag_target(&mut self, _target: Option<DragSwapPlacement>) {}
     fn update_split_handles(&mut self, _placements: &[spool_domain::SplitHandlePlacement]) {}
     fn set_cursor(&mut self, _cursor: PointerCursor) {}
 }
@@ -375,11 +374,6 @@ struct RecordingInteraction {
 }
 
 impl InteractionPresenting for RecordingInteraction {
-    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>) {
-        self.events
-            .borrow_mut()
-            .push(format!("drag:{}", target.is_some()));
-    }
     fn update_slot_drag_handle(
         &mut self,
         placement: Option<spool_domain::SlotDragHandlePlacement>,
@@ -2429,7 +2423,16 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
             .events
             .borrow()
             .iter()
-            .any(|event| event == "drag:false")
+            .any(|event| event == "slot-feedback:"),
+        "stage-manager pause must clear Slot Drag feedback"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "slot-handle:none"),
+        "stage-manager pause must hide the Slot Drag Handle"
     );
     assert_eq!(
         interaction.retained.borrow().last(),
@@ -5900,7 +5903,12 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     interaction.events.borrow_mut().clear();
 
     let frames_before = world.borrow().frames.clone();
+    let reads_before = world.borrow().reads;
     let writes_before = world.borrow().interactive_writes;
+    let regular_writes_before = world.borrow().writes;
+    let chain_before = current_view(&host.engine).window_chain().window_ids();
+    let profile_before = current_view(&host.engine).slot_profile().clone();
+    let focus_before = current_view(&host.engine).focus_owner();
     let handle = slot_drag_handle(&host);
     let content_point = Point::new(
         handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0,
@@ -5910,10 +5918,14 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
         handle.slot_rect.origin.x + handle.slot_rect.size.width * 0.25,
         handle.slot_rect.origin.y + 10.0,
     );
+    // Release over a *different* Slot: a native drag crossing another Slot must
+    // not be armed, committed, or cancelled by Slot Drag.
+    let target_frame = world.borrow().frames[&WindowId(3)];
     let target_point = Point::new(
-        handle.slot_rect.origin.x + handle.slot_rect.size.width * 0.8,
-        handle.slot_rect.origin.y + handle.slot_rect.size.height * 0.8,
+        target_frame.origin.x + target_frame.size.width / 2.0,
+        target_frame.origin.y + target_frame.size.height / 2.0,
     );
+    assert!(!handle.slot_rect.contains(target_point));
 
     for start in [content_point, titlebar_point] {
         host.on_pointer_event(PointerEvent::MouseDown {
@@ -5931,8 +5943,24 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
         });
     }
 
+    assert!(host.slot_drag.is_none(), "native drags never own Slot Drag");
+    assert!(!host.split_handle_drag.is_active());
     assert_eq!(world.borrow().frames, frames_before);
     assert_eq!(world.borrow().interactive_writes, writes_before);
+    assert_eq!(
+        world.borrow().writes,
+        regular_writes_before,
+        "native drags crossing another Slot perform no settled layout"
+    );
+    assert_eq!(
+        world.borrow().reads,
+        reads_before,
+        "native drags outside the Slot Drag Handle never snapshot windows"
+    );
+    let view = current_view(&host.engine);
+    assert_eq!(view.window_chain().window_ids(), chain_before);
+    assert_eq!(view.slot_profile(), &profile_before);
+    assert_eq!(view.focus_owner(), focus_before);
     assert!(host.scheduler.take_for_tick().is_none());
     let events = interaction.events.borrow();
     assert!(!events.iter().any(|event| event == "cursor:ClosedHand"));
@@ -5940,6 +5968,12 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
         !events
             .iter()
             .any(|event| event.starts_with("slot-feedback:"))
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.starts_with("slot-handle:") && event != "slot-handle:none"),
+        "native drags never move or replace the Slot Drag Handle: {events:?}"
     );
 }
 

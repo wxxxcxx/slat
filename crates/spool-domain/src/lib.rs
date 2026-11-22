@@ -6,7 +6,6 @@ mod capture;
 mod chain;
 mod config;
 mod display;
-mod drag;
 mod engine;
 mod floating;
 mod floating_geometry;
@@ -19,6 +18,7 @@ mod layout;
 mod navigation;
 mod observation;
 mod overlay;
+mod pointer;
 mod ports;
 mod presentation;
 mod reconcile;
@@ -35,10 +35,6 @@ pub use chain::{
 };
 pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
-pub use drag::{
-    DragGesture, DragSource, DragTarget, PointerEvent, PointerOrigin, SharedDragGate,
-    centered_drop_zone, drag_target_at, tiled_window_in_layer_order,
-};
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
     PauseReason,
@@ -82,10 +78,10 @@ pub use observation::{
     SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
-    DragSwapPlacement, InteractionPresenting, PointerCursor, SlotDragFeedback,
-    SlotDragFeedbackKind, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement, split_handle_at,
-    split_handle_placements,
+    InteractionPresenting, PointerCursor, SlotDragFeedback, SlotDragFeedbackKind, SplitHandleDelta,
+    SplitHandleDrag, SplitHandlePlacement, split_handle_at, split_handle_placements,
 };
+pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
     DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, PointerWriting,

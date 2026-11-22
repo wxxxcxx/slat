@@ -1,4 +1,4 @@
-//! AppKit drag target and split-handle overlays. All Apple objects stay here.
+//! AppKit Slot Drag handle/feedback and split-handle overlays. All Apple objects stay here.
 
 use objc2::{
     AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -10,10 +10,10 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
-    DragSwapPlacement, InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor,
+    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor,
     PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel, Rect,
     SlotDragFeedback, SlotDragFeedbackKind, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
-    WindowId, needs_placement,
+    WindowId,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -144,14 +144,9 @@ struct SlotDragFeedbackWindow {
     kind: SlotDragFeedbackKind,
 }
 
-/// Production overlays for Slot Drag, the legacy drag preview, and every
-/// split-handle gap.
+/// Production overlays for Slot Drag and every split-handle gap.
 pub struct SystemInteraction {
     marker: MainThreadMarker,
-    drag_window: Retained<NSWindow>,
-    drag_frame: Retained<NSView>,
-    drag_aura: Retained<objc2_app_kit::NSView>,
-    drag_placed: Option<DragSwapPlacement>,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
     slot_drag_handle: Option<SlotDragHandleWindow>,
     slot_drag_feedback: Vec<SlotDragFeedbackWindow>,
@@ -164,49 +159,8 @@ impl SystemInteraction {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "interaction overlays must be created on the AppKit main thread".to_string()
         })?;
-        let drag_window = borderless_window(
-            marker,
-            true,
-            super::presentation::window_level(presentation.window_level),
-        );
-        drag_window.setCollectionBehavior(super::presentation::behavior(
-            presentation.collection_behavior,
-        ));
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-        let drag_frame = NSView::initWithFrame(NSView::alloc(marker), frame);
-        drag_frame.setWantsLayer(true);
-        if let Some(layer) = drag_frame.layer() {
-            layer.setCornerRadius(presentation.corner_radius);
-            layer.setMasksToBounds(true);
-            layer.setBorderWidth(presentation.border_width);
-            let accent = super::presentation::color(presentation.accent_color);
-            layer.setBorderColor(Some(&accent.CGColor()));
-            layer.setBackgroundColor(Some(&NSColor::clearColor().CGColor()));
-        }
-        let drag_aura =
-            objc2_app_kit::NSView::initWithFrame(objc2_app_kit::NSView::alloc(marker), frame);
-        drag_aura.setWantsLayer(true);
-        if let Some(layer) = drag_aura.layer() {
-            layer.setCornerRadius(presentation.swap_drop_zone_corner_radius);
-            layer.setMasksToBounds(true);
-            layer.setBorderWidth(presentation.border_width);
-            let accent = super::presentation::color(presentation.accent_color);
-            layer.setBorderColor(Some(&accent.CGColor()));
-            layer.setBackgroundColor(Some(
-                &accent
-                    .colorWithAlphaComponent(presentation.swap_drop_zone_fill_alpha)
-                    .CGColor(),
-            ));
-        }
-        drag_frame.addSubview(&drag_aura);
-        drag_window.setContentView(Some(&drag_frame));
-
         Ok(Self {
             marker,
-            drag_window,
-            drag_frame,
-            drag_aura,
-            drag_placed: None,
             handles: BTreeMap::new(),
             slot_drag_handle: None,
             slot_drag_feedback: Vec::new(),
@@ -215,44 +169,11 @@ impl SystemInteraction {
         })
     }
 
-    pub fn drag_overlay_attributes(&self) -> InteractionWindowAttributes {
-        window_attributes(&self.drag_window, None)
-    }
-
-    pub fn drag_drop_zone_fill_alpha(&self) -> Option<f64> {
-        let color = self.drag_aura.layer()?.backgroundColor()?;
-        Some(objc2_core_graphics::CGColor::alpha(Some(&color)))
-    }
-
-    pub fn drag_target_frame_fill_alpha(&self) -> Option<f64> {
-        let color = self.drag_frame.layer()?.backgroundColor()?;
-        Some(objc2_core_graphics::CGColor::alpha(Some(&color)))
-    }
-
-    pub fn drag_drop_zone_frame(&self) -> Option<Rect> {
-        let target = self.drag_placed?;
-        let local = self.drag_aura.frame();
-        Some(Rect::new(
-            target.target_rect.origin.x + local.origin.x,
-            target.target_rect.origin.y + target.target_rect.size.height
-                - local.origin.y
-                - local.size.height,
-            local.size.width,
-            local.size.height,
-        ))
-    }
-
     pub fn split_handle_attributes(&self) -> Vec<InteractionWindowAttributes> {
         self.handles
             .values()
             .map(|handle| window_attributes(&handle.window, handle.tracking.as_ref()))
             .collect()
-    }
-
-    pub fn slot_drag_handle_attributes(&self) -> Option<InteractionWindowAttributes> {
-        self.slot_drag_handle
-            .as_ref()
-            .map(|handle| window_attributes(&handle.window, handle.tracking.as_ref()))
     }
 
     pub fn slot_drag_feedback_attributes(&self) -> Vec<InteractionWindowAttributes> {
@@ -263,62 +184,12 @@ impl SystemInteraction {
             .collect()
     }
 
-    pub fn slot_drag_target_attributes(&self) -> Option<InteractionWindowAttributes> {
-        self.slot_drag_feedback
-            .iter()
-            .find(|feedback| feedback.kind != SlotDragFeedbackKind::Source)
-            .filter(|feedback| feedback.window.isVisible())
-            .map(|feedback| window_attributes(&feedback.window, None))
-    }
-
     pub const fn current_cursor(&self) -> PointerCursor {
         self.cursor
     }
 }
 
 impl InteractionPresenting for SystemInteraction {
-    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>) {
-        let Some(target) = target else {
-            self.drag_window.orderOut(None);
-            return;
-        };
-        if !needs_placement(
-            self.drag_placed.map(|placed| placed.target_rect),
-            self.drag_window.isVisible(),
-            target.target_rect,
-        ) && self.drag_placed == Some(target)
-        {
-            return;
-        }
-        self.drag_placed = Some(target);
-        let frame = engine_rect_to_appkit(target.target_rect);
-        self.drag_window.setFrame_display(frame, true);
-        self.drag_frame
-            .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
-        let drop_local = Rect::new(
-            target.drop_zone.origin.x - target.target_rect.origin.x,
-            target.target_rect.size.height
-                - (target.drop_zone.origin.y - target.target_rect.origin.y)
-                - target.drop_zone.size.height,
-            target.drop_zone.size.width,
-            target.drop_zone.size.height,
-        );
-        self.drag_aura.setFrame(NSRect::new(
-            NSPoint::new(drop_local.origin.x, drop_local.origin.y),
-            NSSize::new(drop_local.size.width, drop_local.size.height),
-        ));
-        if let Some(layer) = self.drag_aura.layer() {
-            let accent = super::presentation::color(self.presentation.accent_color);
-            let alpha = if target.drop_active {
-                self.presentation.swap_drop_zone_active_fill_alpha
-            } else {
-                self.presentation.swap_drop_zone_fill_alpha
-            };
-            layer.setBackgroundColor(Some(&accent.colorWithAlphaComponent(alpha).CGColor()));
-        }
-        self.drag_window.orderFrontRegardless();
-    }
-
     fn update_slot_drag_handle(&mut self, placement: Option<SlotDragHandlePlacement>) {
         let Some(placement) = placement else {
             if let Some(handle) = self.slot_drag_handle.take() {

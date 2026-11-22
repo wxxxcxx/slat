@@ -52,7 +52,7 @@ Profile 产物写入 `.build/profiles/`，不提交生成文件。
 
 ## Targeted real-machine case
 
-Use `RM-PERF-002` for split-handle latency. It starts only the temporary daemon fixture needed for successive drags of the same handle, so it is faster than rerunning all of `RM-INPUT-001`. Drag-to-swap latency remains part of `RM-INPUT-001`.
+Use `RM-PERF-002` for split-handle latency. It starts only the temporary daemon fixture needed for successive drags of the same handle, so it is faster than rerunning all of `RM-INPUT-001`. Slot Drag swap latency and native pass-through isolation remain part of `RM-INPUT-002`.
 
 ```shell
 ./scripts/real-machine-regression run --case RM-PERF-002 --json

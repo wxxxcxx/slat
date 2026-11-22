@@ -728,6 +728,56 @@ def test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidenc
     assert any("unchecked acceptance" in error for error in unresolved_errors), unresolved_errors
 
 
+def test_resolved_ticket_may_defer_a_marked_real_machine_box():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    deferred = resolved_evidence_ticket_text().replace(
+        "- [x] first acceptance",
+        "- [ ] first acceptance（待人工验收：真实桌面交互未执行）",
+        1,
+    )
+
+    assert contract["validate_evidence_ticket_text"](
+        path, deferred, parsed_evidence()
+    ) == [], "an unchecked box that says it is deferred to a human stays truthful"
+
+    unmarked = resolved_evidence_ticket_text().replace(
+        "- [x] first acceptance",
+        "- [ ] first acceptance",
+        1,
+    )
+    errors = contract["validate_evidence_ticket_text"](
+        path, unmarked, parsed_evidence()
+    )
+    assert any("unchecked acceptance" in error for error in errors), errors
+
+
+def test_deferred_marker_excuses_only_profiles_on_its_own_line():
+    contract = evidence_contract()
+    path = Path(".scratch/container-commands-hardening/issues/01-isolate-window-space-bridge.md")
+    text = "- RM-INPUT-001 environment-blocked：accessibility 不可用。\n"
+    assert contract["deferred_required_profiles"](
+        text, ("macos-27", "accessibility")
+    ) == frozenset({"accessibility"})
+    assert contract["deferred_required_profiles"](text, ("macos-27",)) == frozenset()
+    assert contract["deferred_profile_names"](
+        "- 待人工验收：真实桌面交互未执行。\n"
+    ) == frozenset()
+
+    only_other = contract["deferred_profile_names"]("- 待人工验收：真实桌面交互未执行。\n")
+    assert "accessibility" not in only_other, only_other
+
+    profile = "accessibility"
+    evidence = valid_structured_evidence()
+    evidence["profiles"][profile] = "BLOCKED"
+    assert contract["validate_structured_evidence"](
+        path, evidence, (profile,), None
+    ), "a BLOCKED profile is still rejected without an explicit deferral"
+    assert contract["validate_structured_evidence"](
+        path, evidence, (profile,), None, deferred_profiles=frozenset({profile})
+    ) == [], "a deferred profile is excused only when named"
+
+
 def evidence_ticket_with_evidence(
     status="claimed",
     checked=False,
@@ -1215,6 +1265,8 @@ if __name__ == "__main__":
     test_evidence_documents_are_discovered_from_the_tickets_that_declare_them()
     test_resolved_ticket_that_needs_a_profile_must_record_evidence()
     test_evidence_ticket_status_may_be_claimed_or_resolved_with_complete_evidence()
+    test_resolved_ticket_may_defer_a_marked_real_machine_box()
+    test_deferred_marker_excuses_only_profiles_on_its_own_line()
     test_evidence_ticket_may_carry_any_triage_label_claimed_or_resolved()
     test_evidence_must_live_in_the_ticket_feature_directory()
     test_evidence_ticket_must_declare_exactly_one_evidence_path()

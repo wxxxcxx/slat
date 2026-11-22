@@ -295,7 +295,7 @@ impl EngineState {
     ///
     /// Pointer interaction, the focus bubble and the system probe read the Space
     /// they act on here. `None` means no Known Space is active, so there is no
-    /// Tree to hit-test and no Layout Memory to resolve a Drop Zone from; callers
+    /// Tree to hit-test and no Layout Memory to resolve Slot interaction rects from; callers
     /// decide what a pointer event means in that state instead of inspecting an
     /// empty projection that pretends to be Space.
     pub fn current_space_view(&self) -> Option<KnownSpaceView<'_>> {

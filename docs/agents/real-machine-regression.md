@@ -247,6 +247,17 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。Slot Drag 只允许从聚焦平铺 Slot 的 Spool 自有 handle 开始，普通标题栏和内容拖动不得命中该入口。
 - Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动不改变 Window Chain 顺序且不创建 Slot Drag target overlay；内容拖动不改变链、不显示 Slot Drag 目标，也不关闭布局闸门。
 
+### RM-INPUT-002 — Slot Drag real-daemon swap and isolation
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、input-monitoring
+- Capability：Slot Drag real-daemon swap and isolation
+- Granularity：One temporary daemon fixture proves the two isolation directions together: a real handle-originated Slot Drag must swap and lay out exactly once, and a native drag that crosses another Slot must stay unowned. Splitting them would run two fixtures without proving the same daemon input path distinguishes the two gestures.
+
+- Method：用三个 helper window 启动临时 production daemon，先 `layout profileSet` 写入非默认 Slot Profile 并等待链/profile 稳定；从聚焦 Slot 的 24x18 Slot Drag Handle 中心拖到另一个 Slot 中心松手；然后分别从原生标题栏与内容区域开始，拖过一个不同 Slot 后松手。逐项读取 `tree`、`status`、`profiles.json` 与 debug-only daemon 日志。
+- Pass：Slot Drag 只交换源/目标 Slot 内容，其他 Window Chain 项、Slot Profile 与槽位几何不变；Focus 仍是被拖动的源 WindowID，daemon 继续保持响应；提交恰好产生一次 interactive layout 且只写源/目标两个窗口，松手后目标处没有残留 overlay。原生标题栏/内容拖动产生零 interactive layout、零 Slot Drag/Split Handle arm，链/profile/focus 不变。缺少 accessibility 或 input-monitoring 时为 `BLOCKED`，不得写成 `PASS`。
+- Evidence boundary：本 case 用调试构建的 `probe pointer event` 与 `probe interactive layout` 诊断证明“未 arm”与“恰好一次布局”；它不替代 `RM-VISUAL-003` 的人眼反馈验收，也不覆盖 Chrome 标签转移。
+
 ### RM-FOCUS-001 — Focus, focus backdrop, and floating layer
 
 - Class：desktop-disruptive
@@ -427,6 +438,16 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：Agent `prepare` 一个包含聚焦平铺 Slot、至少两个同 Space 有效目标与一个 Floating 窗口的 fixture；人类从 Slot Drag Handle 拖过有效目标、空白/无效区域与 Floating 窗口，再无效松手；保存截图或短录像后由 Agent `verify`。
 - Pass：Handle、源 Slot 高亮、所有有效目标的非遮挡轮廓与更强 hover active 状态清晰可见且不遮住槽位内容；Floating/无效区域不显示可投放状态；无效松手清除全部轮廓、恢复普通 cursor，Window Chain、Slot Profile、focus 与槽位几何均不改变。缺少 `visual-observation` 或 input-monitoring 时记录 `BLOCKED`，不得写成 `PASS`。
 - Cleanup：移开 pointer，恢复 fixture 窗口、Space 与 daemon 状态，并执行 cleanup check。
+
+### RM-VISUAL-004 — Chrome tab transfer stays native without Slot Drag feedback
+
+- Class：human-required
+- Profile：macos-27、chrome、visual-observation
+- Capability：Chrome tab transfer stays native without Slot Drag feedback
+
+- Method：Agent `prepare` 至少两个平铺 Slot，并在两个 Chrome window 中打开可转移的标签页；人类把一个 Chrome 标签拖出并放入另一个 Chrome window，过程中经过另一个 Spool Slot；保存截图或短录像后由 Agent `verify`。
+- Pass：Chrome 标签按原生 detach/merge 语义完成转移；全程不出现 Spool Slot Drag Handle、源 Slot 高亮、目标轮廓、hover active、ClosedHand cursor 或旧 Drop Zone 外框；松手后无残留反馈，Window Chain、Slot Profile 与 focus 不变。缺少 `chrome` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Cleanup：恢复 Chrome window 与标签页，恢复 fixture 窗口、Space 与 daemon 状态，并执行 cleanup check。
 
 ### RM-STAGE-001 — Stage Manager global pause and recovery
 

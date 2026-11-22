@@ -1989,7 +1989,32 @@ where
             self.standins.as_mut(),
         );
         self.arm_layout_echoes(&report);
+        #[cfg(debug_assertions)]
+        self.report_probe_interactive_layout(&report);
         self.present_current_interaction_from_cache();
+    }
+
+    /// Debug-only system-probe evidence: one notice per interactive layout so
+    /// `RM-INPUT-002` can prove a Slot Drag commit lays out exactly once and
+    /// native drags never lay out at all.
+    #[cfg(debug_assertions)]
+    fn report_probe_interactive_layout(&self, report: &LayoutPassReport) {
+        if crate::debug_seam::system_probe_window_ids().is_none() {
+            return;
+        }
+        let written = report
+            .window_results
+            .iter()
+            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
+            .count();
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("written".into(), written.to_string());
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "probe interactive layout",
+            fields,
+            std::collections::BTreeMap::new(),
+        ));
     }
 
     fn apply_layout_for(&mut self, display: &DisplayInfo) {

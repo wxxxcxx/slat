@@ -234,7 +234,233 @@ pub(super) fn probe_interactive_latency(
             "interactive latency probe needs three helper windows, got {window_ids:?}"
         )));
     }
-    probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, false, true)
+    probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, false)
+}
+
+/// `RM-INPUT-001`: prove ordinary native titlebar and content drags stay
+/// application/macOS input. A held drag through another Slot creates no Slot
+/// Drag snapshot or feedback, leaves the Window Chain and Slot Profile alone,
+/// and never performs an interactive layout; no daemon-owned normal or
+/// floating overlay appears over the pass-through target.
+pub(super) fn probe_native_input_pass_through(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    root: &Path,
+) -> Result<(), ProbeFailure> {
+    if window_ids.len() < 3 {
+        return Err(ProbeFailure::Failed(format!(
+            "native input probe needs three helper windows, got {window_ids:?}"
+        )));
+    }
+    let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
+        .map(PathBuf::from)
+        .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
+    let probe_root = root.join("native-input-daemon");
+    fs::create_dir_all(&probe_root)
+        .map_err(|error| ProbeFailure::Failed(format!("create native input dir: {error}")))?;
+    fs::write(probe_root.join("init.lua"), "keys = {}\n")
+        .map_err(|error| ProbeFailure::Failed(format!("write native input config: {error}")))?;
+    let socket = probe_socket_path("native-input");
+    let mut child = spawn_probe_daemon_with_windows(&daemon, window_ids, &probe_root, &socket)?;
+    let probe_result =
+        run_native_input_pass_through(desktop, window_ids, &probe_root, &socket, &mut child);
+    stop_probe_daemon(&socket, &mut child);
+    probe_result
+}
+
+fn run_native_input_pass_through(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    probe_root: &Path,
+    socket: &Path,
+    child: &mut std::process::Child,
+) -> Result<(), ProbeFailure> {
+    wait_for_live_socket(socket, Duration::from_secs(5))?;
+    wait_for_log_stage(
+        &probe_root.join("daemon.log"),
+        "run_loop_enter",
+        Duration::from_secs(5),
+    )?;
+    pump_main_loop(Duration::from_millis(350));
+    let daemon_pid = ProcessId(child.id() as i32);
+    pump_main_loop(Duration::from_millis(750));
+    wait_for_daemon_responsive(socket, Duration::from_secs(5))?;
+    let tree = wait_for_stable_chain(socket, window_ids)?;
+    let chain_before = tree_window_ids(&tree);
+    if chain_before.len() != window_ids.len() {
+        return Err(ProbeFailure::Failed(format!(
+            "native input fixture expected {} leaves, got {chain_before:?}; tree={tree}",
+            window_ids.len()
+        )));
+    }
+    let ratios_before = tree_ratios(&tree);
+    let space = current_space_id(&tree)?;
+    let profile_before = persisted_profile_ratios(probe_root, space)?;
+    let source = focused_window_id(socket)?;
+    let target = chain_before
+        .iter()
+        .copied()
+        .find(|window_id| *window_id != source)
+        .ok_or_else(|| ProbeFailure::Failed("native input fixture had no target Slot".into()))?;
+    let source_frame = live_frame(desktop, source, "native source")?;
+    let target_frame = live_frame(desktop, target, "native target")?;
+    let log_path = probe_root.join("daemon.log");
+    let log_offset = fs::metadata(&log_path)
+        .map_err(|error| ProbeFailure::Failed(format!("stat native input log: {error}")))?
+        .len() as usize;
+
+    let starts = [
+        ("titlebar", titlebar_point(source_frame)),
+        ("content", center(source_frame)),
+    ];
+    let target_center = center(target_frame);
+    for (label, start) in starts {
+        let handle = wait_for_slot_drag_handle(desktop, daemon_pid)?;
+        if handle.contains(start) {
+            return Err(ProbeFailure::Failed(format!(
+                "native {label} start {start:?} landed on the Slot Drag Handle {handle:?}; the probe would not prove native pass-through"
+            )));
+        }
+        let (poster, dragged_rx, release_tx) =
+            post_mouse_drag_hold_async(start, target_center, target_center, CGEventFlags::empty());
+        dragged_rx
+            .recv_timeout(Duration::from_secs(4))
+            .map_err(|error| {
+                ProbeFailure::Failed(format!(
+                    "native {label} drag never reached its target: {error}"
+                ))
+            })?;
+        pump_main_loop(Duration::from_millis(150));
+        let held_tree = send_probe_rpc(
+            socket,
+            r#"{"id":"native-input-held","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        if tree_window_ids(&held_tree) != chain_before
+            || ratios_changed(&ratios_before, &tree_ratios(&held_tree))
+        {
+            let _ = release_tx.send(());
+            let _ = poster.join();
+            return Err(ProbeFailure::Failed(format!(
+                "native {label} drag changed the Window Chain or Slot Profile while held: before={chain_before:?} tree={held_tree}"
+            )));
+        }
+        let _ = release_tx.send(());
+        let released_at = poster
+            .join()
+            .map_err(|_| ProbeFailure::Failed(format!("native {label} drag poster panicked")))?;
+        let settle_deadline = released_at + Duration::from_millis(700);
+        while Instant::now() < settle_deadline {
+            pump_main_loop(Duration::from_millis(50));
+        }
+        let after_tree = send_probe_rpc(
+            socket,
+            r#"{"id":"native-input-after","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        if tree_window_ids(&after_tree) != chain_before
+            || ratios_changed(&ratios_before, &tree_ratios(&after_tree))
+        {
+            return Err(ProbeFailure::Failed(format!(
+                "native {label} drag changed the Window Chain or Slot Profile: before={chain_before:?} after_tree={after_tree}"
+            )));
+        }
+        assert_no_probe_overlay(desktop, daemon_pid, target_center)?;
+    }
+
+    let focus_after = focused_window_id(socket)?;
+    if focus_after != source {
+        return Err(ProbeFailure::Failed(format!(
+            "native pass-through moved Spool focus to #{} instead of leaving #{}",
+            focus_after.0, source.0
+        )));
+    }
+    let profile_after = persisted_profile_ratios(probe_root, space)?;
+    if profile_after != profile_before {
+        return Err(ProbeFailure::Failed(format!(
+            "native pass-through changed the persisted Slot Profile: before={profile_before:?} after={profile_after:?}"
+        )));
+    }
+
+    let appended = fs::read(&log_path)
+        .map_err(|error| ProbeFailure::Failed(format!("read native input log: {error}")))?;
+    let appended = appended.get(log_offset..).unwrap_or_default();
+    let appended = String::from_utf8_lossy(appended);
+    let layouts = appended
+        .matches("\"message\":\"probe interactive layout\"")
+        .count();
+    if layouts != 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "native pass-through performed {layouts} interactive layouts; appended_log={appended}"
+        )));
+    }
+    let unowned = appended
+        .lines()
+        .filter(|line| line.contains("\"message\":\"probe pointer event\""))
+        .filter(|line| {
+            line.contains("\"slot_drag_active\":\"true\"") || line.contains("\"active\":\"true\"")
+        })
+        .count();
+    if unowned != 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "native pass-through armed {unowned} Spool pointer interactions; appended_log={appended}"
+        )));
+    }
+    probe_log!(
+        "real_daemon_native_pass_through=pass source:{} target:{} titlebar:true content:true held_chain_unchanged:true tree_unchanged:true ratios_unchanged:true profile_unchanged:true interactive_layouts:0",
+        source.0,
+        target.0
+    );
+    Ok(())
+}
+
+/// Daemon-owned, visible non-normal windows containing `point`. A native drag
+/// must never leave a Slot Drag feedback or handle surface here.
+pub(super) fn daemon_overlays_at(
+    windows: &[spool_domain::Window],
+    daemon_pid: ProcessId,
+    point: Point,
+) -> Vec<WindowId> {
+    windows
+        .iter()
+        .filter(|window| {
+            window.pid == daemon_pid
+                && window.layer != WindowLayer::Normal
+                && window.is_on_screen
+                && window
+                    .cg_bounds
+                    .is_some_and(|bounds| bounds.contains(point))
+        })
+        .map(|window| window.id)
+        .collect()
+}
+
+fn probe_overlays_at(
+    desktop: &SystemDesktop,
+    daemon_pid: ProcessId,
+    point: Point,
+) -> Result<Vec<WindowId>, ProbeFailure> {
+    let windows = desktop
+        .windows(WindowFilterOptions::all(), None)
+        .map_err(|error| ProbeFailure::Failed(format!("read daemon overlays: {error}")))?;
+    Ok(daemon_overlays_at(&windows, daemon_pid, point))
+}
+
+fn assert_no_probe_overlay(
+    desktop: &SystemDesktop,
+    daemon_pid: ProcessId,
+    point: Point,
+) -> Result<(), ProbeFailure> {
+    for _ in 0..8 {
+        pump_main_loop(Duration::from_millis(25));
+        let overlays = probe_overlays_at(desktop, daemon_pid, point)?;
+        if !overlays.is_empty() {
+            return Err(ProbeFailure::Failed(format!(
+                "native pass-through exposed daemon overlay(s) {overlays:?} at {point:?}"
+            )));
+        }
+    }
+    Ok(())
 }
 
 pub(super) fn probe_split_handle_profile_lifecycle(
@@ -248,7 +474,347 @@ pub(super) fn probe_split_handle_profile_lifecycle(
             "split-handle profile probe needs three helper windows, got {window_ids:?}"
         )));
     }
-    probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, true, false)
+    probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, true)
+}
+
+/// `RM-INPUT-002`: prove the real production daemon swaps exactly the source
+/// and target Slot contents from the Slot Drag Handle, keeps focus on the
+/// source WindowID and the Slot Profile unchanged, and performs exactly one
+/// interactive layout. Every missing fact is a failure, never a pass.
+pub(super) fn probe_slot_drag_swap(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    root: &Path,
+) -> Result<(), ProbeFailure> {
+    if window_ids.len() < 3 {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag probe needs three helper windows, got {window_ids:?}"
+        )));
+    }
+    verify_split_handle_window_contract()?;
+    let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
+        .map(PathBuf::from)
+        .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
+    let probe_root = root.join("slot-drag-daemon");
+    fs::create_dir_all(&probe_root)
+        .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag daemon dir: {error}")))?;
+    fs::write(probe_root.join("init.lua"), "keys = {}\n")
+        .map_err(|error| ProbeFailure::Failed(format!("write Slot Drag daemon config: {error}")))?;
+    let socket = probe_socket_path("slot-drag");
+    let mut child = spawn_probe_daemon_with_windows(&daemon, window_ids, &probe_root, &socket)?;
+    let probe_result = run_slot_drag_swap(desktop, window_ids, &probe_root, &socket, &mut child);
+    stop_probe_daemon(&socket, &mut child);
+    probe_result
+}
+
+fn run_slot_drag_swap(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    probe_root: &Path,
+    socket: &Path,
+    child: &mut std::process::Child,
+) -> Result<(), ProbeFailure> {
+    wait_for_live_socket(socket, Duration::from_secs(5))?;
+    wait_for_log_stage(
+        &probe_root.join("daemon.log"),
+        "run_loop_enter",
+        Duration::from_secs(5),
+    )?;
+    pump_main_loop(Duration::from_millis(350));
+    let daemon_pid = ProcessId(child.id() as i32);
+    pump_main_loop(Duration::from_millis(750));
+    wait_for_daemon_responsive(socket, Duration::from_secs(5))?;
+
+    // The helper moves, resizes, minimizes, restores, hides, and unhides its
+    // first window during its first ~3.1s. Wait for two identical daemon
+    // snapshots so the drag starts from settled topology rather than racing a
+    // scheduled helper animation.
+    wait_for_stable_chain(socket, window_ids)?;
+    let profile_seeded = send_probe_rpc(
+        socket,
+        r#"{"id":"slot-drag-profile-seed","method":"layout","params":{"operation":"profileSet","slot":"0","ratio":"0.37"}}"#,
+        Duration::from_secs(5),
+    )?;
+    if !profile_applied(&profile_seeded) {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag probe could not seed a persisted Slot Profile: {profile_seeded}"
+        )));
+    }
+    let tree = wait_for_stable_chain(socket, window_ids)?;
+    let chain_before = tree_window_ids(&tree);
+    if chain_before.len() != window_ids.len() {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag fixture expected {} leaves, got {chain_before:?}; tree={tree}",
+            window_ids.len()
+        )));
+    }
+    let source = focused_window_id(socket)?;
+    let source_index = chain_before
+        .iter()
+        .position(|window_id| *window_id == source)
+        .ok_or_else(|| {
+            ProbeFailure::Failed(format!(
+                "focused WindowID #{} was absent from the Window Chain {chain_before:?}",
+                source.0
+            ))
+        })?;
+    let target_index = (0..chain_before.len())
+        .find(|index| *index != source_index)
+        .ok_or_else(|| ProbeFailure::Failed("Slot Drag fixture had no target Slot".into()))?;
+    let target = chain_before[target_index];
+
+    let handle_rect = wait_for_slot_drag_handle(desktop, daemon_pid)?;
+    let source_frame = live_frame(desktop, source, "source")?;
+    if !source_frame.contains(center(handle_rect)) {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag Handle {:?} was not inside the focused Slot #{}(frame {:?})",
+            handle_rect, source.0, source_frame
+        )));
+    }
+    let target_frame = live_frame(desktop, target, "target")?;
+
+    let ratios_before = tree_ratios(&tree);
+    let space = current_space_id(&tree)?;
+    let profile_before = persisted_profile_ratios(probe_root, space)?;
+    let log_path = probe_root.join("daemon.log");
+    let log_offset = fs::metadata(&log_path)
+        .map_err(|error| ProbeFailure::Failed(format!("stat Slot Drag daemon log: {error}")))?
+        .len() as usize;
+
+    let handle_center = center(handle_rect);
+    let target_center = center(target_frame);
+    probe_log!(
+        "real_daemon_slot_drag_start source:{} target:{} handle:{:?} handle_center:{handle_center:?} target_center:{target_center:?}",
+        source.0,
+        target.0,
+        handle_rect
+    );
+    post_mouse_sequence(
+        handle_center,
+        target_center,
+        target_center,
+        CGEventFlags::empty(),
+    )?;
+
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut after_tree = String::new();
+    let mut chain_after = Vec::new();
+    let mut swapped = false;
+    while Instant::now() < deadline {
+        pump_main_loop(Duration::from_millis(50));
+        after_tree = send_probe_rpc(
+            socket,
+            r#"{"id":"slot-drag-tree-after","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        chain_after = tree_window_ids(&after_tree);
+        swapped = chain_after.get(source_index) == Some(&target)
+            && chain_after.get(target_index) == Some(&source);
+        if swapped {
+            break;
+        }
+    }
+    let daemon_log = fs::read_to_string(&log_path).unwrap_or_default();
+    if !swapped {
+        return Err(ProbeFailure::Failed(format!(
+            "real daemon did not swap source #{} with target #{} from the Slot Drag Handle: before={chain_before:?} after={chain_after:?}; tree={after_tree}; daemon_log={daemon_log}",
+            source.0, target.0
+        )));
+    }
+    if chain_after.len() != chain_before.len()
+        || chain_after
+            .iter()
+            .zip(&chain_before)
+            .enumerate()
+            .any(|(index, (after, before))| {
+                index != source_index && index != target_index && after != before
+            })
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag changed Window Chain members outside the source/target Slots: before={chain_before:?} after={chain_after:?}"
+        )));
+    }
+
+    pump_main_loop(Duration::from_millis(300));
+    wait_for_daemon_responsive(socket, Duration::from_secs(5))?;
+    let focus_after = focused_window_id(socket)?;
+    if focus_after != source {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag moved focus to #{} instead of keeping the dragged source #{}",
+            focus_after.0, source.0
+        )));
+    }
+    let ratios_after = tree_ratios(&after_tree);
+    if ratios_changed(&ratios_before, &ratios_after) {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag changed Slot Profile geometry: before={ratios_before:?} after={ratios_after:?}; tree={after_tree}"
+        )));
+    }
+    let profile_after = persisted_profile_ratios(probe_root, space)?;
+    if profile_after != profile_before {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag changed the persisted Slot Profile: before={profile_before:?} after={profile_after:?}"
+        )));
+    }
+
+    let appended = fs::read(&log_path)
+        .map_err(|error| ProbeFailure::Failed(format!("read Slot Drag daemon log: {error}")))?;
+    let appended = appended.get(log_offset..).unwrap_or_default();
+    let appended = String::from_utf8_lossy(appended);
+    let layouts = appended
+        .matches("\"message\":\"probe interactive layout\"")
+        .count();
+    if layouts != 1 {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag commit performed {layouts} interactive layouts instead of exactly one; appended_log={appended}"
+        )));
+    }
+    let written = appended
+        .lines()
+        .filter(|line| line.contains("\"message\":\"probe interactive layout\""))
+        .filter_map(|line| {
+            serde_json::from_str::<serde_json::Value>(line)
+                .ok()?
+                .get("fields")?
+                .get("written")?
+                .as_str()?
+                .parse::<usize>()
+                .ok()
+        })
+        .next()
+        .unwrap_or(0);
+    if written != 2 {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag commit wrote {written} windows instead of only the source and target; appended_log={appended}"
+        )));
+    }
+    let pointer_events = appended
+        .matches("\"message\":\"probe pointer event\"")
+        .count();
+    if pointer_events < 3 {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag probe observed {pointer_events} daemon pointer events instead of down/drag/up; appended_log={appended}"
+        )));
+    }
+    assert_no_probe_overlay(desktop, daemon_pid, target_center)?;
+    probe_log!(
+        "real_daemon_slot_drag=pass source:{} target:{} focus:{} ratios_unchanged:true profile_unchanged:true interactive_layouts:{layouts} written:{written} pointer_events:{pointer_events}",
+        source.0,
+        target.0,
+        focus_after.0
+    );
+    Ok(())
+}
+
+/// Wait until two consecutive daemon tree reads agree on the Window Chain and
+/// Slot Profile ratios, so a drag cannot race a pending reconcile or the
+/// helper fixture's own scheduled window animation.
+fn wait_for_stable_chain(socket: &Path, window_ids: &[WindowId]) -> Result<String, ProbeFailure> {
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut previous: Option<(Vec<WindowId>, Vec<f64>)> = None;
+    let mut last = String::new();
+    while Instant::now() < deadline {
+        pump_main_loop(Duration::from_millis(200));
+        last = send_probe_rpc(
+            socket,
+            r#"{"id":"slot-drag-tree-stable","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        let snapshot = (tree_window_ids(&last), tree_ratios(&last));
+        if snapshot.0.len() == window_ids.len() {
+            if previous.as_ref() == Some(&snapshot) {
+                return Ok(last);
+            }
+            previous = Some(snapshot);
+        } else {
+            previous = None;
+        }
+    }
+    Err(ProbeFailure::Failed(format!(
+        "real daemon never settled {} helper windows into one stable Window Chain: tree={last}",
+        window_ids.len()
+    )))
+}
+
+fn focused_window_id(socket: &Path) -> Result<WindowId, ProbeFailure> {
+    let status = send_probe_rpc(
+        socket,
+        r#"{"id":"slot-drag-status","method":"status"}"#,
+        Duration::from_secs(5),
+    )?;
+    let value: serde_json::Value = serde_json::from_str(&status)
+        .map_err(|error| ProbeFailure::Failed(format!("decode Slot Drag status: {error}")))?;
+    value
+        .get("data")
+        .and_then(|data| data.get("focusedWindowID"))
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<u32>().ok())
+        .map(WindowId)
+        .ok_or_else(|| {
+            ProbeFailure::Failed(format!(
+                "Slot Drag status had no tiled focused WindowID; status={status}"
+            ))
+        })
+}
+
+fn live_frame(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    label: &str,
+) -> Result<Rect, ProbeFailure> {
+    desktop
+        .live_window(window_id)
+        .map_err(|error| ProbeFailure::Failed(format!("Slot Drag {label} frame read: {error}")))?
+        .and_then(|window| window.frame)
+        .ok_or_else(|| {
+            ProbeFailure::Failed(format!(
+                "Slot Drag {label} #{} frame was unavailable",
+                window_id.0
+            ))
+        })
+}
+
+fn wait_for_slot_drag_handle(
+    desktop: &SystemDesktop,
+    daemon_pid: ProcessId,
+) -> Result<Rect, ProbeFailure> {
+    let presentation = spool_domain::InteractionPresentationSpec::default();
+    let width = presentation.slot_drag_handle.width;
+    let height = presentation.slot_drag_handle.height;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        pump_main_loop(Duration::from_millis(100));
+        let handles = desktop
+            .windows(WindowFilterOptions::all(), None)
+            .map_err(|error| {
+                ProbeFailure::Failed(format!("read daemon Slot Drag Handle windows: {error}"))
+            })?
+            .into_iter()
+            .filter(|window| {
+                window.pid == daemon_pid
+                    && window.layer == WindowLayer::Floating
+                    && window.is_on_screen
+                    && window.cg_bounds.is_some_and(|bounds| {
+                        (bounds.size.width - width).abs() <= 0.5
+                            && (bounds.size.height - height).abs() <= 0.5
+                    })
+            })
+            .filter_map(|window| window.cg_bounds)
+            .collect::<Vec<_>>();
+        if let [handle] = handles.as_slice() {
+            return Ok(*handle);
+        }
+        if handles.len() > 1 {
+            return Err(ProbeFailure::Failed(format!(
+                "expected one Slot Drag Handle, found {} at {:?}",
+                handles.len(),
+                handles
+            )));
+        }
+    }
+    Err(ProbeFailure::Failed(format!(
+        "real daemon never exposed a {width}x{height} Slot Drag Handle window"
+    )))
 }
 
 fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
@@ -359,7 +925,6 @@ fn probe_real_daemon_interactions(
     _pointer_events: &Arc<Mutex<Vec<PointerEvent>>>,
     root: &Path,
     profile_lifecycle: bool,
-    native_drag: bool,
 ) -> Result<(), ProbeFailure> {
     verify_split_handle_window_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
@@ -585,54 +1150,6 @@ fn probe_real_daemon_interactions(
         return Err(ProbeFailure::Failed(format!(
             "real daemon handle probe did not verify both orientations: verified={verified:?}; daemon_log={daemon_log}"
         )));
-    }
-
-    if native_drag {
-        pump_main_loop(Duration::from_millis(750));
-        let before_drag = send_probe_rpc(
-            &socket,
-            r#"{"id":"native-drag-before","method":"tree"}"#,
-            Duration::from_secs(5),
-        )?;
-        let before_drag_windows = tree_window_ids(&before_drag);
-        if before_drag_windows.len() != 3 {
-            return Err(ProbeFailure::Failed(format!(
-                "native drag fixture expected three leaves: {before_drag_windows:?}; tree={before_drag}"
-            )));
-        }
-        let source_rect = desktop
-            .live_window(before_drag_windows[0])
-            .map_err(|error| ProbeFailure::Failed(format!("native drag source read: {error}")))?
-            .and_then(|window| window.frame)
-            .ok_or_else(|| ProbeFailure::Failed("native drag source frame unavailable".into()))?;
-        let target_rect = desktop
-            .live_window(before_drag_windows[1])
-            .map_err(|error| ProbeFailure::Failed(format!("native drag target read: {error}")))?
-            .and_then(|window| window.frame)
-            .ok_or_else(|| ProbeFailure::Failed("native drag target frame unavailable".into()))?;
-        let _ = post_mouse_sequence_async(
-            titlebar_point(source_rect),
-            center(target_rect),
-            center(target_rect),
-            CGEventFlags::empty(),
-        )
-        .join();
-        pump_main_loop(Duration::from_millis(750));
-        let after_drag = send_probe_rpc(
-            &socket,
-            r#"{"id":"native-drag-after","method":"tree"}"#,
-            Duration::from_secs(5),
-        )?;
-        let after_drag_windows = tree_window_ids(&after_drag);
-        if after_drag_windows != before_drag_windows {
-            return Err(ProbeFailure::Failed(format!(
-                "native titlebar drag changed Window Chain order: before={before_drag_windows:?} after={after_drag_windows:?}; tree={after_drag}"
-            )));
-        }
-        assert_no_daemon_overlay(desktop, daemon_pid, target_rect)?;
-        probe_log!(
-            "real_daemon_native_drag=pass modifiers:none tree_unchanged:true overlay:false order:{before_drag_windows:?}"
-        );
     }
 
     if profile_lifecycle {
@@ -936,7 +1453,7 @@ fn current_tree(response: &str) -> Option<serde_json::Value> {
         .cloned()
 }
 
-fn tree_window_ids(response: &str) -> Vec<WindowId> {
+pub(super) fn tree_window_ids(response: &str) -> Vec<WindowId> {
     fn visit(value: &serde_json::Value, windows: &mut Vec<WindowId>) {
         match value {
             serde_json::Value::Object(fields) => {
@@ -967,7 +1484,7 @@ fn tree_window_ids(response: &str) -> Vec<WindowId> {
     windows
 }
 
-fn tree_ratios(response: &str) -> Vec<f64> {
+pub(super) fn tree_ratios(response: &str) -> Vec<f64> {
     fn visit(value: &serde_json::Value, ratios: &mut Vec<f64>) {
         match value {
             serde_json::Value::Object(fields) => {
@@ -1086,18 +1603,14 @@ pub(super) fn center(rect: Rect) -> Point {
     )
 }
 
+/// A point on the native titlebar that stays clear of the traffic lights and
+/// of the Spool-owned Slot Drag Handle, which is centered at the top of the
+/// focused tiled Slot.
 pub(super) fn titlebar_point(rect: Rect) -> Point {
     Point::new(
-        rect.origin.x + rect.size.width / 2.0,
+        rect.origin.x + rect.size.width * 0.3,
         rect.origin.y + rect.size.height.min(20.0) / 2.0,
     )
-}
-
-fn rect_close(actual: Rect, expected: Rect, tolerance: f64) -> bool {
-    (actual.origin.x - expected.origin.x).abs() <= tolerance
-        && (actual.origin.y - expected.origin.y).abs() <= tolerance
-        && (actual.size.width - expected.size.width).abs() <= tolerance
-        && (actual.size.height - expected.size.height).abs() <= tolerance
 }
 
 fn post_mouse_sequence(
@@ -1115,37 +1628,6 @@ fn post_mouse_sequence(
     post_mouse_event(CGEventType::LeftMouseDragged, dragged, down_flags)?;
     thread::sleep(Duration::from_millis(80));
     post_mouse_event(CGEventType::LeftMouseUp, up, CGEventFlags::empty())
-}
-
-fn post_mouse_sequence_async(
-    down: Point,
-    dragged: Point,
-    up: Point,
-    down_flags: CGEventFlags,
-) -> thread::JoinHandle<Instant> {
-    thread::spawn(move || {
-        let _sequence = POINTER_SEQUENCE_LOCK
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        thread::sleep(Duration::from_millis(120));
-        post_mouse_event(CGEventType::LeftMouseDown, down, down_flags)
-            .expect("post asynchronous mouse down");
-        thread::sleep(Duration::from_millis(120));
-        const DRAG_STEPS: usize = 8;
-        for step in 1..=DRAG_STEPS {
-            let progress = step as f64 / DRAG_STEPS as f64;
-            let point = Point::new(
-                down.x + (dragged.x - down.x) * progress,
-                down.y + (dragged.y - down.y) * progress,
-            );
-            post_mouse_event(CGEventType::LeftMouseDragged, point, down_flags)
-                .expect("post asynchronous mouse drag step");
-            thread::sleep(Duration::from_millis(20));
-        }
-        post_mouse_event(CGEventType::LeftMouseUp, up, CGEventFlags::empty())
-            .expect("post asynchronous mouse up");
-        Instant::now()
-    })
 }
 
 pub(super) fn post_mouse_drag_hold_async(
@@ -1212,42 +1694,4 @@ pub(super) fn post_mouse_drag_hold_async(
         Instant::now()
     });
     (poster, dragged_rx, release_tx)
-}
-
-fn daemon_overlays_at(
-    desktop: &SystemDesktop,
-    daemon_pid: ProcessId,
-    expected: Rect,
-) -> Result<Vec<WindowId>, ProbeFailure> {
-    Ok(desktop
-        .windows(WindowFilterOptions::all(), None)
-        .map_err(|error| ProbeFailure::Failed(format!("read daemon drag overlays: {error}")))?
-        .into_iter()
-        .filter(|window| {
-            window.pid == daemon_pid
-                && window.layer == WindowLayer::Floating
-                && window.is_on_screen
-                && window
-                    .cg_bounds
-                    .is_some_and(|bounds| rect_close(bounds, expected, 2.0))
-        })
-        .map(|window| window.id)
-        .collect())
-}
-
-fn assert_no_daemon_overlay(
-    desktop: &SystemDesktop,
-    daemon_pid: ProcessId,
-    unexpected_at: Rect,
-) -> Result<(), ProbeFailure> {
-    for _ in 0..12 {
-        pump_main_loop(Duration::from_millis(25));
-        let overlays = daemon_overlays_at(desktop, daemon_pid, unexpected_at)?;
-        if !overlays.is_empty() {
-            return Err(ProbeFailure::Failed(format!(
-                "content drag unexpectedly exposed a daemon target overlay at {unexpected_at:?}: {overlays:?}"
-            )));
-        }
-    }
-    Ok(())
 }

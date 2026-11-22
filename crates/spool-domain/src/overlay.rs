@@ -15,13 +15,6 @@ pub enum PointerCursor {
     VerticalResize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DragSwapPlacement {
-    pub target_rect: Rect,
-    pub drop_zone: Rect,
-    pub drop_active: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlotDragFeedbackKind {
     Source,
@@ -37,7 +30,6 @@ pub struct SlotDragFeedback {
 }
 
 pub trait InteractionPresenting {
-    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>);
     fn update_slot_drag_handle(&mut self, _placement: Option<SlotDragHandlePlacement>) {}
     fn present_slot_drag_feedback(&mut self, _feedback: &[SlotDragFeedback]) {}
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);

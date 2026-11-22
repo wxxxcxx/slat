@@ -422,7 +422,6 @@ where
         self.cancel_split_handle_drag();
         self.slot_drag = None;
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
-        self.interaction.present_drag_target(None);
         self.interaction.present_slot_drag_feedback(&[]);
         self.interaction.update_slot_drag_handle(None);
         self.interaction

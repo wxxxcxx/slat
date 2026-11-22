@@ -103,6 +103,7 @@ enum ProbeCase {
     Write,
     Capture,
     Input,
+    InputSlotDrag,
     InputLatency,
     Profile,
     EngineLoop,
@@ -118,7 +119,7 @@ enum ProbeCase {
 }
 
 impl ProbeCase {
-    const ALL: [Self; 19] = [
+    const ALL: [Self; 20] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -126,6 +127,7 @@ impl ProbeCase {
         Self::Write,
         Self::Capture,
         Self::Input,
+        Self::InputSlotDrag,
         Self::InputLatency,
         Self::Profile,
         Self::EngineLoop,
@@ -149,6 +151,7 @@ impl ProbeCase {
             Self::Write => "RM-WRITE-001",
             Self::Capture => "RM-CAPTURE-001",
             Self::Input => "RM-INPUT-001",
+            Self::InputSlotDrag => "RM-INPUT-002",
             Self::InputLatency => "RM-PERF-002",
             Self::Profile => "RM-PROFILE-001",
             Self::EngineLoop => "RM-PERF-003",
@@ -238,7 +241,8 @@ use focus_floating_probes::{
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
     center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
-    probe_split_handle_profile_lifecycle, pump_main_loop,
+    probe_native_input_pass_through, probe_slot_drag_swap, probe_split_handle_profile_lifecycle,
+    pump_main_loop,
 };
 use reconcile::probe_manual_reconcile;
 use restore_probes::{
@@ -856,6 +860,10 @@ fn run_selected_case(
             )?;
             Ok(ProbeOutcome::Passed)
         }
+        ProbeCase::InputSlotDrag => {
+            probe_slot_drag_swap(fixture.desktop, fixture.window_ids, fixture.root)?;
+            Ok(ProbeOutcome::Passed)
+        }
         ProbeCase::Profile => {
             probe_split_handle_profile_lifecycle(
                 fixture.desktop,
@@ -883,6 +891,11 @@ fn run_selected_case(
                 fixture.pointer_events,
             )?;
             probe_global_hotkeys(fixture.root)?;
+            probe_native_input_pass_through(
+                fixture.desktop,
+                &fixture.window_ids[..3],
+                fixture.root,
+            )?;
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Desktop => {
@@ -2071,6 +2084,40 @@ mod tests {
         assert_eq!(
             result.expect_err("unknown case must fail"),
             "unknown regression case: RM-X-999"
+        );
+    }
+
+    #[test]
+    fn native_pass_through_overlay_detector_ignores_normal_windows_and_other_pids() {
+        use spool_domain::WindowLayer;
+
+        let daemon = spool_domain::ProcessId(4242);
+        let overlay_rect = Rect::new(100.0, 100.0, 40.0, 40.0);
+        let window = |id, pid, layer, bounds| spool_domain::Window {
+            id: WindowId(id),
+            pid: spool_domain::ProcessId(pid),
+            app_name: None,
+            layer,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: Some(bounds),
+        };
+        let windows = vec![
+            window(1, 4242, WindowLayer::Normal, overlay_rect),
+            window(2, 9999, WindowLayer::Floating, overlay_rect),
+            window(
+                3,
+                4242,
+                WindowLayer::Floating,
+                Rect::new(500.0, 500.0, 10.0, 10.0),
+            ),
+            window(4, 4242, WindowLayer::Floating, overlay_rect),
+        ];
+
+        assert_eq!(
+            interaction_probes::daemon_overlays_at(&windows, daemon, Point::new(120.0, 120.0)),
+            vec![WindowId(4)],
+            "only a daemon-owned, on-screen, non-normal window containing the point is an overlay"
         );
     }
 }
