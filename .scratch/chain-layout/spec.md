@@ -1,6 +1,6 @@
 # Spool Window Chain 与 Slot Profile 布局规格
 
-> **Status:** `ready-for-agent`
+> **Status:** `resolved`
 
 > 决策来源：ADR-0017「Window Chain 与 Slot Profile 拥有平铺布局真值」。
 
