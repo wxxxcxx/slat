@@ -2,10 +2,12 @@
 
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView, NSRunningApplication,
-    NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView,
+    NSRunningApplication, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
+use objc2_quartz_core::CALayer;
 use spool_domain::{
     DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresentationSpec,
     StandInPresenter, WindowId, WindowReading,
@@ -31,6 +33,35 @@ struct StandInWindow {
     effect_view: Retained<NSVisualEffectView>,
     snapshot_view: Retained<NSImageView>,
     icon_view: Retained<NSImageView>,
+}
+
+fn fills_superview_autoresizing_mask() -> NSAutoresizingMaskOptions {
+    NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable
+}
+
+fn snapshot_frame(bounds: NSRect) -> NSRect {
+    bounds
+}
+
+fn icon_frame(bounds: NSRect, presentation: StandInPresentationSpec) -> NSRect {
+    let icon_side = bounds
+        .size
+        .width
+        .min(bounds.size.height)
+        .mul_add(presentation.icon_side_fraction, 0.0)
+        .min(presentation.icon_max_side);
+    NSRect::new(
+        NSPoint::new(
+            (bounds.size.width - icon_side) / 2.0,
+            (bounds.size.height - icon_side) / 2.0,
+        ),
+        NSSize::new(icon_side, icon_side),
+    )
+}
+
+fn configure_effect_layer(layer: &CALayer, corner_radius: f64) {
+    layer.setMasksToBounds(true);
+    layer.setCornerRadius(corner_radius);
 }
 
 pub struct SystemStandInPresenter {
@@ -160,15 +191,17 @@ impl SystemStandInPresenter {
             effect_view.setMaterial(super::presentation::material(self.presentation.material));
             effect_view.setBlendingMode(super::presentation::blending(self.presentation.blending));
             effect_view.setState(super::presentation::state(self.presentation.state));
+            effect_view.setAutoresizesSubviews(true);
             effect_view.setWantsLayer(true);
             if let Some(layer) = effect_view.layer() {
-                layer.setMasksToBounds(true);
-                layer.setCornerRadius(self.presentation.corner_radius);
+                configure_effect_layer(&layer, self.presentation.corner_radius);
             }
 
             let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
             snapshot_view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+            snapshot_view.setAutoresizingMask(fills_superview_autoresizing_mask());
             let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
+            icon_view.setAutoresizingMask(fills_superview_autoresizing_mask());
             snapshot_view.setHidden(true);
             effect_view.addSubview(&snapshot_view);
             effect_view.addSubview(&icon_view);
@@ -218,24 +251,16 @@ impl StandInPresenter for SystemStandInPresenter {
             NSSize::new(app_kit_rect.size.width, app_kit_rect.size.height),
         );
         window.effect_view.setFrame(bounds);
+        let content_bounds = window.effect_view.bounds();
         if let Some(layer) = window.effect_view.layer() {
-            layer.setMasksToBounds(true);
-            layer.setCornerRadius(presentation.corner_radius);
+            configure_effect_layer(&layer, presentation.corner_radius);
         }
-        window.snapshot_view.setFrame(bounds);
-        let icon_side = bounds
-            .size
-            .width
-            .min(bounds.size.height)
-            .mul_add(presentation.icon_side_fraction, 0.0)
-            .min(presentation.icon_max_side);
-        window.icon_view.setFrame(NSRect::new(
-            NSPoint::new(
-                (bounds.size.width - icon_side) / 2.0,
-                (bounds.size.height - icon_side) / 2.0,
-            ),
-            NSSize::new(icon_side, icon_side),
-        ));
+        window
+            .snapshot_view
+            .setFrame(snapshot_frame(content_bounds));
+        window
+            .icon_view
+            .setFrame(icon_frame(content_bounds, presentation));
 
         match content {
             StandInContent::Snapshot(Some(screenshot)) => {
@@ -271,4 +296,61 @@ impl StandInPresenter for SystemStandInPresenter {
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
 
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        StandInPresentationSpec, configure_effect_layer, fills_superview_autoresizing_mask,
+        icon_frame, snapshot_frame,
+    };
+    use objc2_app_kit::NSAutoresizingMaskOptions;
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_quartz_core::CALayer;
+
+    fn assert_rect(actual: NSRect, expected: NSRect) {
+        assert!((actual.origin.x - expected.origin.x).abs() < f64::EPSILON);
+        assert!((actual.origin.y - expected.origin.y).abs() < f64::EPSILON);
+        assert!((actual.size.width - expected.size.width).abs() < f64::EPSILON);
+        assert!((actual.size.height - expected.size.height).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn resized_standin_children_follow_content_bounds_without_new_snapshot() {
+        let presentation = StandInPresentationSpec::default();
+        assert_eq!(
+            fills_superview_autoresizing_mask(),
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable
+        );
+
+        let initial_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0));
+        let initial_icon = icon_frame(initial_bounds, presentation);
+        assert_rect(snapshot_frame(initial_bounds), initial_bounds);
+        assert_rect(
+            initial_icon,
+            NSRect::new(NSPoint::new(136.0, 66.0), NSSize::new(48.0, 48.0)),
+        );
+
+        let resized_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0));
+        let resized_icon = icon_frame(resized_bounds, presentation);
+        assert_rect(snapshot_frame(resized_bounds), resized_bounds);
+        assert_rect(
+            resized_icon,
+            NSRect::new(NSPoint::new(376.0, 76.0), NSSize::new(48.0, 48.0)),
+        );
+    }
+
+    #[test]
+    fn effect_layer_keeps_clip_and_corner_radius_after_resize() {
+        let layer = CALayer::new();
+        configure_effect_layer(&layer, 10.0);
+        layer.setFrame(NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(800.0, 200.0),
+        ));
+
+        assert!(layer.masksToBounds());
+        assert!((layer.cornerRadius() - 10.0).abs() < f64::EPSILON);
+    }
 }
