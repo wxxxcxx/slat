@@ -66,10 +66,10 @@ impl DisplayFocusOutcome {
 pub enum ContainerMoveOutcome {
     Moved,
     MovedFollowFailed,
-    MovedGeometryFailed,
     Noop,
     NoFocusedContainer,
     NoNeighbour,
+    RequiresTilingContainer,
     Unsupported,
     Failed,
     Partial,
@@ -80,10 +80,10 @@ impl ContainerMoveOutcome {
         match self {
             Self::Moved => "moved",
             Self::MovedFollowFailed => "movedFollowFailed",
-            Self::MovedGeometryFailed => "movedGeometryFailed",
             Self::Noop => "noop",
             Self::NoFocusedContainer => "noFocusedContainer",
             Self::NoNeighbour => "noNeighbour",
+            Self::RequiresTilingContainer => "requiresTilingContainer",
             Self::Unsupported => "unsupported",
             Self::Failed => "failed",
             Self::Partial => "partial",
@@ -249,8 +249,9 @@ fn directional_gap(
 #[cfg(test)]
 mod tests {
     use super::{
-        DisplayTarget, SpaceStep, SpaceTarget, adjacent_display, display_for_space, focus_display,
-        resolve_display_target, resolve_space_target, user_space_neighbour,
+        ContainerMoveOutcome, DisplayTarget, SpaceStep, SpaceTarget, adjacent_display,
+        display_for_space, focus_display, resolve_display_target, resolve_space_target,
+        user_space_neighbour,
     };
     use crate::{DisplayId, DisplayInfo, FocusDirection, Rect, SpaceId, SpaceInfo, SpaceType};
 
@@ -273,6 +274,14 @@ mod tests {
             id: SpaceId(id),
             kind,
         }
+    }
+
+    #[test]
+    fn display_move_rejection_has_a_distinct_rpc_outcome() {
+        assert_eq!(
+            ContainerMoveOutcome::RequiresTilingContainer.as_str(),
+            "requiresTilingContainer"
+        );
     }
 
     #[test]

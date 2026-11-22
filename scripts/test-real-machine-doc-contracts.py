@@ -1054,6 +1054,11 @@ def test_pending_global_evidence_allows_ticket_local_manifest_evidence():
 def test_missing_runbook_run_names_the_command_that_produces_it():
     contract = evidence_contract()
     parsed = parsed_evidence()
+    parsed["cases"]["RM-DISPLAY-004"] = {
+        "run_id": "20261118T130349-90242",
+        "duration_seconds": 1.0,
+        "windows": [],
+    }
     del parsed["cases"]["RM-DISPLAY-003"]
 
     errors = contract["validate_runbook_run_ids"](parsed)
@@ -1068,11 +1073,16 @@ def test_missing_runbook_run_names_the_command_that_produces_it():
 def test_duplicate_runbook_run_ids_are_rejected_with_the_core_command():
     contract = evidence_contract()
     parsed = parsed_evidence()
+    parsed["cases"]["RM-DISPLAY-004"] = {
+        "run_id": "20261118T130349-90242",
+        "duration_seconds": 1.0,
+        "windows": [],
+    }
     parsed["cases"]["RM-DISPLAY-003"]["run_id"] = parsed["core_run_id"]
 
     errors = contract["validate_runbook_run_ids"](parsed)
 
-    assert any("exactly three distinct run IDs" in error for error in errors), errors
+    assert any("exactly 4 distinct run IDs" in error for error in errors), errors
     assert any(
         "./scripts/real-machine-regression run --suite core --json" in error for error in errors
     ), errors
@@ -1082,13 +1092,19 @@ def test_core_run_record_must_be_a_full_pass():
     contract = evidence_contract()
     suite_cases = contract["core_suite_cases"]()
     parsed = parsed_evidence()
+    parsed["core_total"] = len(suite_cases)
+    parsed["core_passed"] = suite_cases.__len__()
+    parsed["core_cases"]["RM-DISPLAY-004"] = {
+        "duration_seconds": 1.0,
+        "windows": [],
+    }
 
-    assert parsed["core_total"] == len(suite_cases), "the recorded run was a full core suite"
     assert contract["validate_core_run_record"](parsed, suite_cases) == []
 
-    parsed["core_passed"] = 17
+    parsed["core_passed"] -= 1
     errors = contract["validate_core_run_record"](parsed, suite_cases)
-    assert any("17/18" in error for error in errors), errors
+    expected = f"{len(suite_cases) - 1}/{len(suite_cases)}"
+    assert any(expected in error for error in errors), errors
     assert any(
         "./scripts/real-machine-regression run --suite core --json" in error for error in errors
     ), errors

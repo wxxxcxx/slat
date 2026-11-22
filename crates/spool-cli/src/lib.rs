@@ -501,7 +501,7 @@ fn space(args: &[String]) -> i32 {
 }
 
 fn display(args: &[String]) -> i32 {
-    const USAGE: &str = "Usage:\n  spool display focus <left|right|up|down|display-id>\n  spool display move <left|right|up|down|display-id> [--follow]";
+    const USAGE: &str = "Usage:\n  spool display focus <left|right|up|down|display-id>\n  spool display move <left|right|up|down|display-id> [--follow]  # tiling only";
     if requests_help(args) {
         println!("{USAGE}");
         return 0;
@@ -1044,7 +1044,7 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   space switch <t>  Switch Focus Display Space: next | prev | <space-id>
   space move <t>    Move Focused Container to a Space; optional --follow
   display focus <t> Focus a Display: left | right | up | down | <display-id>
-  display move <t>  Move Focused Container to a Display; optional --follow
+  display move <t>  Move focused tiled window between displays; floating -> requiresTilingContainer
   floating move --dx N --dy M Move the focused floating window by signed pixels
   layout swap <dir> Swap focused window with its directional Window Chain neighbour
   layout insert <id> <slot> Move an existing Window Chain entry to an exact slot

@@ -90,6 +90,22 @@ Both numeric parameters are required and must be finite; `0/0` is a no-op. Inval
 
 `Floating Move` is an explicit one-shot geometry command, not an interactive pointer frame. It retains the existing bounded settle readback so the returned geometry outcome reflects what the platform actually applied; the ordering and pointer-latency rules above still forbid readback inside pointer-interactive paths.
 
+### Display move command path
+
+```text
+ctrl+alt+shift+h/j/k/l
+  -> hotkey_router operation=moveContainerToDisplay
+  -> EngineHost::move_focused_container_to_display
+
+spool display move <direction|display-id> [--follow]
+  -> RPCMethod::MoveContainerToDisplay
+  -> EngineHost reads the current Focus Domain before any target or frame facts
+  -> Tiling: resolve adjacent/current target display Space and move the focused tiled container
+  -> Floating: return requiresTilingContainer with no window, Space, or follow writes
+```
+
+`moveContainerToDisplay` is tiling-only for both directional and exact-DisplayID selectors. A Floating Focus returns `requiresTilingContainer`; it must not reuse `unsupported`, `noFocusedContainer`, or a silent no-op, and must leave Space membership, frame, Focus Owner, Window Chain, Slot Profile, Floating Layer, and follow state unchanged. Tiling display moves retain membership readback, follow, activation, and restore behavior. Floating cross-Space moves through `alt+shift+[` / `alt+shift+]` remain a separate `moveContainerToSpace` path.
+
 Minimum verification for a new action or scope:
 
 ```shell

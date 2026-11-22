@@ -18,4 +18,4 @@ ADR-0012 的统一 ContainerID 与跨层操作身份继续有效；本 ADR 只�
 
 - 方向和精确 DisplayID 两条 `moveContainerToDisplay` 路径都只接受平铺容器。
 - 浮窗专用 frame 转移、相对位置保持、不可读浮窗几何失败路径及其 outcome 被删除。
-- 真机显示迁移 case 使用平铺容器 fixture，并额外验证浮窗焦点得到 `requiresTilingContainer` 且没有任何状态写入。
+- 真机显示迁移 case 使用平铺容器 fixture；独立浮窗拒绝 case 验证 `requiresTilingContainer` 且没有任何状态写入。

@@ -113,11 +113,12 @@ enum ProbeCase {
     WindowSpace,
     Display,
     DisplayMove,
+    DisplayMoveRejection,
     FocusDisplay,
 }
 
 impl ProbeCase {
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 19] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -135,6 +136,7 @@ impl ProbeCase {
         Self::WindowSpace,
         Self::Display,
         Self::DisplayMove,
+        Self::DisplayMoveRejection,
         Self::FocusDisplay,
     ];
 
@@ -157,6 +159,7 @@ impl ProbeCase {
             Self::WindowSpace => "RM-SPACE-002",
             Self::Display => "RM-DISPLAY-001",
             Self::DisplayMove => "RM-DISPLAY-003",
+            Self::DisplayMoveRejection => "RM-DISPLAY-004",
             Self::FocusDisplay => "RM-FOCUS-002",
         }
     }
@@ -225,7 +228,7 @@ mod restore_probes;
 #[path = "spool_system_probe/split_space_move.rs"]
 mod split_space_move_probes;
 
-use display_migration::probe_container_display_move;
+use display_migration::{probe_container_display_move, probe_floating_display_move_rejection};
 use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
@@ -966,6 +969,9 @@ fn run_selected_case(
         }
         ProbeCase::DisplayMove => {
             probe_container_display_move(fixture.desktop, fixture.window_ids, fixture.root)
+        }
+        ProbeCase::DisplayMoveRejection => {
+            probe_floating_display_move_rejection(fixture.desktop, fixture.window_ids, fixture.root)
         }
         ProbeCase::FocusDisplay => {
             probe_focus_display(fixture.desktop, fixture.window_ids, fixture.root)

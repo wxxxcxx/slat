@@ -134,11 +134,11 @@
 **真机测试决策：**
 
 - `RM-DISPLAY-003` 从浮窗 fixture 改为平铺容器 fixture，继续覆盖方向与精确 DisplayID、follow 和目标 Window Chain，并重新验证恢复。
-- 同一 case 增加浮窗焦点拒绝断言，但不再断言浮窗跨屏相对 geometry。
+- 新增独立 `RM-DISPLAY-004` 覆盖浮窗焦点的方向与精确 DisplayID 拒绝，验证 `requiresTilingContainer` 与零副作用；不再断言浮窗跨屏相对 geometry。
 - 第二块显示器和 display move target 缺失时保持 `BLOCKED`，不得把确定性测试写成真机通过。
 - 浮窗键盘路径的真实全局热键与 AX 写入行为需要现有 `input-monitoring` / Accessibility 真机层次证明；具体 run case 在实现时按现有 hotkey regression 分配，不新增没有证据价值的重复 case。
 
-**测试先例。** 复用现有 `EngineHost` scripted floating geometry、settled layout echo suppression、keyboard router、config parsing、真实临时 socket CLI 和 `RM-DISPLAY-003` 测试形态。
+**测试先例。** 复用现有 `EngineHost` scripted floating geometry、settled layout echo suppression、keyboard router、config parsing、真实临时 socket CLI 和 `RM-DISPLAY-003` / `RM-DISPLAY-004` 测试形态。
 
 ## 不在范围内
 

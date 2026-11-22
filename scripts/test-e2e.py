@@ -1037,6 +1037,15 @@ def command_surface(binary: Path, root: Path) -> None:
         request_method="moveContainerToDisplay",
         params={"displayId": "display-uuid"},
     )
+    check(
+        "display move requires tiling",
+        ["display", "move", "right", "--follow"],
+        {"outcome": "requiresTilingContainer"},
+        stdout="requiresTilingContainer",
+        request_method="moveContainerToDisplay",
+        params={"direction": "right", "follow": "true"},
+        expected_code=1,
+    )
     for command, method in (("move", "moveWindow"), ("resize", "resizeWindow")):
         for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
             check(

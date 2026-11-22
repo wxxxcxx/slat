@@ -217,19 +217,12 @@ where
     split_handle_profile_changed: bool,
     desktop_io_enabled: bool,
     floating_geometry_settling: bool,
-    floating_display_returns: BTreeMap<(WindowId, DisplayId), FloatingDisplayReturn>,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
     layout_geometry_echoes: BTreeMap<WindowId, LayoutGeometryEcho>,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
-}
-
-#[derive(Debug, Clone, Copy)]
-struct FloatingDisplayReturn {
-    transferred_frame: Rect,
-    original_frame: Rect,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -291,7 +284,6 @@ where
             split_handle_profile_changed: false,
             desktop_io_enabled: true,
             floating_geometry_settling: false,
-            floating_display_returns: BTreeMap::new(),
             session_window_set: None,
             last_session_poll: None,
             layout_geometry_echoes: BTreeMap::new(),
@@ -919,7 +911,24 @@ where
         let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
             return ContainerMoveOutcome::Failed;
         };
-        self.move_focused_container_to_resolved_space(resolved, focus_display, follow)
+        let Some(container_id) = self.focused_container_id() else {
+            return ContainerMoveOutcome::NoFocusedContainer;
+        };
+        let Some(moving_window_id) = self.focused_window_id() else {
+            return ContainerMoveOutcome::NoFocusedContainer;
+        };
+        // Space moves retain the established ContainerID source lookup.
+        let Some(source_space) = self.engine.container_space(container_id) else {
+            return ContainerMoveOutcome::Failed;
+        };
+        self.move_focused_container_to_resolved_space(
+            container_id,
+            moving_window_id,
+            source_space,
+            resolved,
+            focus_display,
+            follow,
+        )
     }
 
     pub(crate) fn move_focused_container_to_display(
@@ -927,6 +936,9 @@ where
         target: DisplayTarget,
         follow: bool,
     ) -> ContainerMoveOutcome {
+        if matches!(self.engine.focus_owner(), FocusOwner::Floating(_)) {
+            return ContainerMoveOutcome::RequiresTilingContainer;
+        }
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
             Err(error) => {
@@ -944,7 +956,21 @@ where
         let Some(space) = target_display.current_space else {
             return ContainerMoveOutcome::Failed;
         };
+        let Some(container_id) = self.focused_container_id() else {
+            return ContainerMoveOutcome::NoFocusedContainer;
+        };
+        let Some(moving_window_id) = self.focused_window_id() else {
+            return ContainerMoveOutcome::NoFocusedContainer;
+        };
+        // Tiling ContainerID is a temporary Spine node identity and can repeat
+        // across Known Spaces; display moves identify the source by its window.
+        let Some(source_space) = self.engine.window_space(moving_window_id) else {
+            return ContainerMoveOutcome::Failed;
+        };
         self.move_focused_container_to_resolved_space(
+            container_id,
+            moving_window_id,
+            source_space,
             spool_domain::ResolvedSpaceTarget {
                 display: target_display,
                 space,
@@ -956,19 +982,13 @@ where
 
     fn move_focused_container_to_resolved_space(
         &mut self,
+        container_id: ContainerId,
+        moving_window_id: WindowId,
+        source_space: spool_domain::SpaceId,
         target: spool_domain::ResolvedSpaceTarget,
         source_display: DisplayInfo,
         follow: bool,
     ) -> ContainerMoveOutcome {
-        let Some(container_id) = self.focused_container_id() else {
-            return ContainerMoveOutcome::NoFocusedContainer;
-        };
-        let moved_focus_window = self.focused_window_id();
-        // KnownSpaces answers which Known Space owns the Container, so no
-        // multi-tree scan has to guess the source.
-        let Some(source_space) = self.engine.container_space(container_id) else {
-            return ContainerMoveOutcome::Failed;
-        };
         if source_space == target.space {
             return ContainerMoveOutcome::Noop;
         }
@@ -978,21 +998,6 @@ where
         if window_ids.is_empty() {
             return ContainerMoveOutcome::Failed;
         }
-        let floating_geometry = match self.floating_frame_for_transfer(
-            container_id,
-            &source_display,
-            &target.display,
-        ) {
-            Ok(frame) => frame,
-            Err((window_id, reason)) => {
-                self.report_window_error(
-                    "floating container cross-display geometry unreadable",
-                    window_id,
-                    reason,
-                );
-                return ContainerMoveOutcome::Failed;
-            }
-        };
         match self
             .desktop
             .move_windows_to_space(&window_ids, target.space)
@@ -1037,18 +1042,6 @@ where
                     );
                     return ContainerMoveOutcome::Failed;
                 }
-                if let Some((window_id, frame)) = floating_geometry
-                    && let Err(error) = self.writer.place(window_id, frame, false)
-                {
-                    self.report_window_error(
-                        "floating container cross-display geometry refused",
-                        window_id,
-                        error.to_string(),
-                    );
-                    self.scheduler
-                        .mark_dirty(spool_domain::DirtyReason::DisplaysChanged);
-                    return ContainerMoveOutcome::MovedGeometryFailed;
-                }
                 if follow {
                     match self.desktop.switch_space(target.space, &target.display.id) {
                         SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
@@ -1056,18 +1049,10 @@ where
                             self.engine.switch_space(target.space);
                             self.focus_display_id = Some(target.display.id.clone());
                             self.adopt_space_if_needed(target.space, &target.display);
-                            let Some(window_id) = moved_focus_window else {
-                                self.report_error(
-                                    "followed container has no activatable window",
-                                    "moved container exposed no leaf window".into(),
-                                );
-                                self.restore_follow_source(source_space, &source_display);
-                                return ContainerMoveOutcome::MovedFollowFailed;
-                            };
-                            if let Err(error) = self.writer.activate(window_id) {
+                            if let Err(error) = self.writer.activate(moving_window_id) {
                                 self.report_window_error(
                                     "followed container activation refused",
-                                    window_id,
+                                    moving_window_id,
                                     error.to_string(),
                                 );
                                 self.restore_follow_source(source_space, &source_display);
@@ -1132,76 +1117,6 @@ where
         }
         self.engine.ensure_space(source_space);
         self.engine.switch_space(source_space);
-    }
-
-    fn floating_frame_for_transfer(
-        &mut self,
-        container_id: ContainerId,
-        source_display: &DisplayInfo,
-        target_display: &DisplayInfo,
-    ) -> Result<Option<(WindowId, Rect)>, (WindowId, String)> {
-        let ContainerId::Floating(window_id) = container_id else {
-            return Ok(None);
-        };
-        if source_display.id == target_display.id {
-            return Ok(None);
-        }
-        let live = self
-            .desktop
-            .live_window(window_id)
-            .map_err(|error| (window_id, error.to_string()))?
-            .ok_or_else(|| (window_id, "window no longer exists".into()))?;
-        let frame = live
-            .frame
-            .ok_or_else(|| (window_id, "floating frame is unreadable".into()))?;
-        let old = source_display.visible_frame;
-        let new = target_display.visible_frame;
-        if old.size.width <= 0.0 || old.size.height <= 0.0 {
-            return Err((window_id, "source display visibleFrame is invalid".into()));
-        }
-        if new.size.width <= 0.0 || new.size.height <= 0.0 {
-            return Err((window_id, "target display visibleFrame is invalid".into()));
-        }
-        if let Some(return_frame) = self
-            .floating_display_returns
-            .remove(&(window_id, target_display.id.clone()))
-            && spool_domain::FloatingGeometry::rects_equal(frame, return_frame.transferred_frame)
-        {
-            return Ok(Some((window_id, return_frame.original_frame)));
-        }
-        let center_x = frame.origin.x + frame.size.width / 2.0;
-        let center_y = frame.origin.y + frame.size.height / 2.0;
-        let rel_x = (center_x - old.origin.x) / old.size.width;
-        let rel_y = (center_y - old.origin.y) / old.size.height;
-        let mut x = new.origin.x + rel_x * new.size.width - frame.size.width / 2.0;
-        let mut y = new.origin.y + rel_y * new.size.height - frame.size.height / 2.0;
-        x = if frame.size.width >= new.size.width {
-            new.origin.x
-        } else {
-            x.clamp(
-                new.origin.x,
-                new.origin.x + new.size.width - frame.size.width,
-            )
-        };
-        y = if frame.size.height >= new.size.height {
-            new.origin.y
-        } else {
-            y.clamp(
-                new.origin.y,
-                new.origin.y + new.size.height - frame.size.height,
-            )
-        };
-        let transferred = Rect::new(x, y, frame.size.width, frame.size.height);
-        if !spool_domain::FloatingGeometry::rects_equal(frame, transferred) {
-            self.floating_display_returns.insert(
-                (window_id, source_display.id.clone()),
-                FloatingDisplayReturn {
-                    transferred_frame: transferred,
-                    original_frame: frame,
-                },
-            );
-        }
-        Ok(Some((window_id, transferred)))
     }
 
     fn focus_window_in_current_space(&mut self, window_id: WindowId) {

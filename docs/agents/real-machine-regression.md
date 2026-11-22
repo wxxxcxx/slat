@@ -328,13 +328,25 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Class：desktop-disruptive
 - Profile：macos-27、accessibility、multi-display、multi-space、skylight
 - Capability：Container move-to-display command
-- Granularity：Direction and exact DisplayID are two selectors for the same moveContainerToDisplay capability; both move, follow, and restore invariants share one fixture and are not independently actionable.
-- Spec basis：`.scratch/container-commands/spec.md` 的“跨 Space / 显示器移动”同时规定方向/精确 DisplayID 选择器、真实 follow、Floating Container 归属和 relative geometry；其“测试决策”明确要求 `RM-DISPLAY-003` 在同一次真机 run 中验证这些不可分割的用户结果。
+- Granularity：Direction and exact DisplayID are two selectors for the same tiled target/follow/restore capability and share one Window Chain fixture.
+- Spec basis：`.scratch/floating-move/spec.md` 规定 `moveContainerToDisplay` 的方向与精确 DisplayID 选择器只迁移平铺容器。
 
-- Method：通过真实 daemon 把 focused helper 浮窗移动 `moveContainerToDisplay` 到另一块显示器；目标方向从实时显示器矩形解析，恢复方向也重新解析。方向路径完成后，再用精确 `DisplayID` 重复目标与恢复。每次 follow 都读取真实 AX focused window、其 Space membership、daemon `focusedWindowID` 和目标 Space 的 Floating Container/相对 geometry。
-- Pass：方向和 exact ID 命令均返回 `moved`；helper 进入目标显示器当前 Space 并恢复到源 Space；每次 follow 后实际 AX focus、目标 Space membership 与 daemon `focusedWindowID` 一致；容器留在目标 Floating Layer 而不是 tiling tree；相对 geometry 保持。缺少第二块显示器或所需普通 Space 时是 `BLOCKED`，不是 `PASS`。
-- Execution boundary：本 case 是自动 `desktop-disruptive` probe，允许切换 Space、抢焦点和写测试窗口；它不证明物理热插拔、Mission Control 中的人眼可见性或真实硬件输入，那些仍属于 `RM-DISPLAY-002` / visual cases。
-- Geometry boundary：AX 读回可能把 requested frame 取整 1pt，因此 probe 的等待断言显式允许各轴 `<= 1pt`；`FloatingGeometry::rects_equal` 仍保持 domain 的严格 `< 1pt` 语义，不承担 Accessibility 取整容忍。
+- Method：用两个 helper 建立真实平铺 Window Chain 并聚焦首个 helper。目标方向从实时显示器矩形解析，`follow=true` 迁移后读回 AX focus、目标 Space 的独占 membership、daemon `focusedWindowID`、目标 Window Chain 与源 Space 恢复；随后用反向方向恢复。方向路径完成后，再用精确 `DisplayID` 重复目标与恢复。
+- Pass：方向和 exact ID 的平铺 target/restore 命令均返回 `moved`；helper 进入目标显示器当前 Space 的目标 Window Chain，并恢复到源 Window Chain 与源 Space；每次 follow 后实际 AX focus、独占 membership 与 daemon `focusedWindowID` 一致。缺少第二块显示器或所需普通 Space 时是 `BLOCKED`，不是 `PASS`。
+- Execution boundary：本 case 是自动 `desktop-disruptive` probe，允许切换 Space、抢焦点和写测试窗口；它不证明物理热插拔、Mission Control 中的人眼可见性或真实硬件输入。
+- Geometry boundary：平铺目标 frame 由真实 Window Chain 布局决定；本 case 验证链归属与恢复，不把 AX 取整容差冒充浮窗相对 geometry。
+
+### RM-DISPLAY-004 — Floating display move rejection
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、multi-display、multi-space、skylight
+- Capability：Floating display move rejection
+- Granularity：Directional and exact-DisplayID rejection share one Floating Focus fixture because they are selectors for the same command and both must return the same outcome without side effects.
+- Spec basis：`.scratch/floating-move/spec.md` 规定 Floating Focus 下方向与精确 DisplayID 两条 `moveContainerToDisplay` 路径均返回 `requiresTilingContainer`，且 Space membership、frame、Focus Owner、Window Chain、Slot Profile 与 follow 状态不变。
+
+- Method：启动真实 daemon 和两个 Window Chain helper，聚焦首个后把它切到 Floating Layer，另一个保留在 Window Chain。记录 frame、Space membership、AX focus、daemon `focusedWindowID`、tree/Focus Owner、display current Space 与 follow-visible 状态；分别发送方向与精确 `DisplayID` 的 `follow=true` 请求并逐项读回。
+- Pass：两条请求都返回 `requiresTilingContainer`；frame、Space membership、AX focus、daemon `focusedWindowID`、Focus Owner、Window Chain 与 display current Space/follow-visible 状态均不变。内部 `focus_display_id` 与 Slot Profile 零变化由确定性 EngineHost 测试覆盖；缺少所需环境时是 `BLOCKED`，不是 `PASS`。
+- Execution boundary：被拒绝的两条 `moveContainerToDisplay` 请求本身不写窗口或切换 Space；case teardown 会恢复 helper 的源 Space/frame。它不验证浮窗跨显示器相对 geometry，只证明拒绝语义与请求前后的可观察零副作用。
 
 ## Conditional Cases
 
@@ -430,20 +442,20 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID
 
-The write-protocol-without-readback checkpoint intentionally precedes the clean real-machine run for this runtime commit. This marker is not a PASS: the section records no contract-satisfying core suite, so `scripts/check-doc-contracts` skips the recorded-evidence contract — the runtime-commit ancestry, the three run IDs, the runbook core totals, the evidence-document contents and the evidence-ticket validation. The cross-document agreement check and the changed-ticket check still run.
+The write-protocol-without-readback checkpoint intentionally precedes the clean real-machine run for this runtime commit. This marker is not a PASS: the section records no contract-satisfying core suite, so `scripts/check-doc-contracts` skips the recorded-evidence contract — the runtime-commit ancestry, the four run IDs, the runbook core totals, the evidence-document contents and the evidence-ticket validation. The cross-document agreement check and the changed-ticket check still run.
 
 Closeout is blocked on hardware, not on the runtime change. The host has one display (`display_count = 1`, built-in `37D8832A-2D66-02CA-B9F7-8F30A301B230`, 4 ordinary Spaces), so `./scripts/feature-preflight --deep --json` reports `multi_display` and `display_move_targets` as `BLOCKED`. Core run `20261120T172502-48706` at `68312ab3d2ac4a05037e89a1430c1e88ea1f9bf8` (`dirty = false`) therefore returned 15 PASS + 3 BLOCKED and suite status `BLOCKED`: `RM-FOCUS-002` (`focusDisplay requires a second display`), `RM-DISPLAY-001` (`multi-display restore requires a second display`) and `RM-DISPLAY-003` (`container display move requires a directionally adjacent second display with a user Space`). The write-protocol cases passed in that run: `RM-WRITE-001` (7.176s), `RM-RECON-001` (7.198s) and `RM-PERF-003` (23.769s, real_drag `49.59Hz` with `lastFrameMilliseconds = 0.2335ms`, lifetime `maxFrameMilliseconds` growth `0.0`).
 
 Standalone runs at the same commit: `RM-SPACE-002` run `20261120T173526-52288` PASS, duration `12.525s`, window IDs `170720,170721`; `RM-DISPLAY-003` run `20261120T173550-52590` BLOCKED with no window IDs. In the core run, `RM-SPACE-002` PASSed in `11.883s` with window IDs `170618,170619` and `RM-DISPLAY-003` was BLOCKED in `6.727s`.
 
-Closing this runtime commit requires reconnecting a second display, re-running `./scripts/real-machine-regression run --suite core --json` plus `./scripts/real-machine-regression run --case RM-SPACE-002 --json` and `./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` against `68312ab3d2ac4a05037e89a1430c1e88ea1f9bf8`, and only then replacing this section with a PASS core suite and refreshing the four `spool-feature-evidence-v1` documents. No evidence-only PASS commit was made: no `.scratch/*/evidence.json` was re-pointed at this commit, and `./scripts/check` passes only because this marker short-circuits the evidence contract.
+Closing this runtime commit requires reconnecting a second display, re-running `./scripts/real-machine-regression run --suite core --json` plus `./scripts/real-machine-regression run --case RM-SPACE-002 --json`, `./scripts/real-machine-regression run --case RM-DISPLAY-003 --json` and `./scripts/real-machine-regression run --case RM-DISPLAY-004 --json` against the clean runtime commit, and only then replacing this section with a PASS core suite and refreshing the affected `spool-feature-evidence-v1` documents. On the current single-display host, both display-move cases remain `BLOCKED`, not `PASS`. No evidence-only PASS commit was made: no `.scratch/*/evidence.json` was re-pointed at this commit, and `./scripts/check` passes only because this marker short-circuits the evidence contract.
 
 ### Runtime code commit 与 evidence-only descendant
 
 - **Runtime code commit** 是 manifest `git.commit` 记录的干净代码提交；代码、测试、脚本与 runbook 契约必须已包含在该 commit 中。
 - 真机完成后允许一个或多个 **evidence-only descendant** commit 只记录 manifest 的 run ID、时间、窗口 ID、duration、状态和 Ticket Answer；不得再修改代码、测试、脚本或 runtime 配置。
 - 机械契约从 runtime code commit 到 `HEAD` 做内容级比较。允许改动的字段集合由 `scripts/check-doc-contracts` 的 `post_runtime_allowed_changes()` 单点定义，权威清单在 `docs/agents/issue-tracker.md`：Ticket 只允许 `Status`、`Evidence`、验收框、`## Answer` 与 `## Comments`；本 runbook 只允许 `## Current HEAD Evidence`。此外只允许不改变产品 runtime 的契约文档与工具后继，即 `POST_RUNTIME_CONTRACT_PATHS` 里列出的 `AGENTS.md`、`docs/agents/` 下的契约文档、守卫与锁脚本、runner 脚本以及它们的契约测试。Ticket 正文其余部分、spec、capability、其他 Markdown、产品代码或任何 runtime 行为的变化都必须进入新的 runtime code commit 并重跑真机证据。
-- `scripts/check-doc-contracts` 只读版本控制里的数据：`## Current HEAD Evidence` 的 runtime commit、三个 run ID、case 与 core duration、窗口 ID，以及 `.scratch/<feature>/evidence.json` 里记录的 run 事实。守卫不读 `.build/real-machine-regression/`，所以一次全新检出与产出它的机器得到同一个结论。每个记录的 run 必须声明 `"dirty": false`；同一 run 出现在多份证据里时字段必须一致；声称当前 runtime commit 的证据还要与本小节的 duration 与窗口 ID 逐项相符。manifest 与 stdout 仍是运行时的原始产物，用于人工复核，但不参与机械判定；不得手工转录历史 run ID 冒充当前证据。
+- `scripts/check-doc-contracts` 只读版本控制里的数据：`## Current HEAD Evidence` 的 runtime commit、四个 run ID、case 与 core duration、窗口 ID，以及 `.scratch/<feature>/evidence.json` 里记录的 run 事实。守卫不读 `.build/real-machine-regression/`，所以一次全新检出与产出它的机器得到同一个结论。每个记录的 run 必须声明 `"dirty": false`；同一 run 出现在多份证据里时字段必须一致；声称当前 runtime commit 的证据还要与本小节的 duration 与窗口 ID 逐项相符。manifest 与 stdout 仍是运行时的原始产物，用于人工复核，但不参与机械判定；不得手工转录历史 run ID 冒充当前证据。
 
 ## Evidence 与报告
 

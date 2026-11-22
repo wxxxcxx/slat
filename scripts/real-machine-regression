@@ -293,11 +293,23 @@ CASES: Tuple[RegressionCase, ...] = (
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "multi-display", "multi-space", "skylight"),
-        "Exercise moveContainerToDisplay by the actual display rectangle direction and by exact DisplayID, proving follow with real AX focus, Space membership, daemon focus, floating ownership, and geometry.",
-        ("Spawn the daemon with two helper windows.", "Float the focused container.", "Resolve the target direction from the live display rectangles and move with follow=true.", "Compare the real focused AX window, its target-Space membership, and daemon focusedWindowID.", "Move back using the dynamically resolved reverse direction.", "Repeat target and restore using exact DisplayIDs.", "Verify target Floating Container ownership and relative geometry across each move."),
-        ("Each command returns moved.", "The helper enters the target display's current Space and returns to the source Space.", "The real AX focus, target-Space membership, and daemon focusedWindowID agree after every follow.", "The target Space owns a Floating Container, not a tiling node.", "Relative floating geometry is preserved.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
+        "Exercise moveContainerToDisplay by the actual display rectangle direction and by exact DisplayID on a tiled Window Chain, proving follow and restore.",
+        ("Spawn the daemon with two helper windows in a tiled Window Chain and focus the first.", "Resolve the target direction from the live display rectangles and move with follow=true.", "Verify real AX focus, exclusive target-Space membership, daemon focusedWindowID, target Window Chain ownership, and source restoration.", "Move back using the dynamically resolved reverse direction.", "Repeat target and restore using exact DisplayIDs."),
+        ("Each tiled target and restore command returns moved.", "The helper enters the target Window Chain and returns to the source Window Chain.", "The real AX focus, exclusive membership, and daemon focusedWindowID agree after every follow.", "The source Space is restored after every cycle.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
         ("Always attempt both reverse-direction and exact-DisplayID restores.", "Send quit to the probe daemon.", "Restore the helper's original Space and frame."),
-        granularity_rationale="Direction and exact DisplayID are two selectors for the same moveContainerToDisplay capability; both move, follow, and restore invariants share one fixture and are not independently actionable.",
+        granularity_rationale="Direction and exact DisplayID are two selectors for the same tiled target/follow/restore capability and share one Window Chain fixture.",
+    ),
+    RegressionCase(
+        "RM-DISPLAY-004",
+        "Floating display move rejection",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "multi-display", "multi-space", "skylight"),
+        "Exercise moveContainerToDisplay with a Floating Focus and prove both selectors return requiresTilingContainer with no state or system writes.",
+        ("Spawn two helpers in a Window Chain and focus the first.", "Toggle the first helper into Floating Layer; leave the sibling tiled.", "Snapshot frame, membership, AX and daemon focus, tree ownership, and display current Spaces.", "Submit directional and exact-DisplayID display moves with follow=true.", "Verify requiresTilingContainer and compare every snapshot fact."),
+        ("Both selectors return requiresTilingContainer.", "Frame and exclusive Space membership are unchanged.", "AX focus, daemon focusedWindowID, Focus Owner, Window Chain, tree ownership, current Space, and follow-visible display Spaces are unchanged.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
+        ("Send quit to the probe daemon.", "Restore the helper's original Space and frame."),
     ),
     RegressionCase(
         "RM-APP-001",
@@ -1291,6 +1303,7 @@ def command_check(args: argparse.Namespace) -> int:
         "RM-FOCUS-002",
         "RM-DISPLAY-001",
         "RM-DISPLAY-003",
+        "RM-DISPLAY-004",
     }
     core_probe_ids = {case.case_id for case in CASES if case.suite == "core" and case.runner == "probe"}
     missing_required = required_core_probe_ids - core_probe_ids

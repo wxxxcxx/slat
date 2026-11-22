@@ -5,19 +5,18 @@ use super::{
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
-    ContainerId, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
-    DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
-    DragSwapPlacement, EngineCommand, EngineCommandResult, EngineState, FloatingMoveOutcome,
-    FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner,
-    GeometryOutcome, InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow,
-    ManualReconcileOutcome, PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin,
-    PointerReading, PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect,
-    RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation,
-    StageManagerObserving, StandIn, StandInContent, StandInPresenter, Window, WindowClass,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
+    ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
+    DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, DragSwapPlacement,
+    EngineCommand, EngineCommandResult, EngineState, FloatingMoveOutcome, FocusBackdropPlacement,
+    FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
+    InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
+    PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
+    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget,
+    SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
+    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
+    StandInPresenter, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -66,6 +65,7 @@ struct TestWorld {
     move_window_limit: Option<usize>,
     window_move_memberships: Option<HashMap<WindowId, Vec<SpaceId>>>,
     window_move_requests: Vec<(Vec<WindowId>, SpaceId)>,
+    space_switch_requests: Vec<(SpaceId, DisplayId)>,
     switch_space_outcome: SpaceSwitchOutcome,
 }
 
@@ -177,6 +177,7 @@ impl PointerWriting for TestDesktop {
 impl SpaceSwitching for TestDesktop {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
         let mut world = self.0.borrow_mut();
+        world.space_switch_requests.push((space, display.clone()));
         let outcome = world.switch_space_outcome;
         if matches!(
             outcome,
@@ -609,6 +610,7 @@ fn host_with_state_components_and_stage_manager(
         move_window_limit: None,
         window_move_memberships: None,
         window_move_requests: Vec::new(),
+        space_switch_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
     };
     let state = Rc::new(RefCell::new(world));
@@ -3251,6 +3253,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         move_window_limit: None,
         window_move_memberships: None,
         window_move_requests: Vec::new(),
+        space_switch_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
     };
     let state = Rc::new(RefCell::new(world));
@@ -5479,6 +5482,57 @@ fn single_display_with_spaces(current: u64, other: u64) -> DisplayInfo {
     }
 }
 
+fn side_by_side_displays(source_space: SpaceId, target_space: SpaceId) -> Vec<DisplayInfo> {
+    vec![
+        DisplayInfo {
+            id: DisplayId("left".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: source_space,
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(source_space),
+            name: "Left".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("right".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![SpaceInfo {
+                id: target_space,
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(target_space),
+            name: "Right".into(),
+            is_active: false,
+        },
+    ]
+}
+
+fn assert_tiled_window_on_display(
+    host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    world: &Rc<RefCell<TestWorld>>,
+    window_id: WindowId,
+    expected_space: SpaceId,
+    expected_display: &DisplayId,
+) {
+    assert_eq!(host.engine.current_space(), Some(expected_space));
+    assert_eq!(host.focus_display_id.as_ref(), Some(expected_display));
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(window_id));
+    assert_eq!(world.borrow().spaces[&window_id], vec![expected_space]);
+    assert!(
+        host.engine
+            .tree_for_space(expected_space)
+            .unwrap()
+            .all_window_ids()
+            .contains(&window_id)
+    );
+}
+
 #[test]
 fn moving_a_floating_container_to_another_space_keeps_it_floating() {
     let (mut host, world, _) = host_with_state();
@@ -6028,80 +6082,156 @@ fn focus_display_activates_floating_container_when_target_tree_is_empty() {
 }
 
 #[test]
-fn moving_a_floating_container_across_displays_preserves_relative_position() {
+fn floating_focus_rejects_display_move_without_side_effects() {
     let (mut host, world, _) = host_with_state();
     let mut floating = live_window(WindowId(9));
     floating.subrole = Some(["AX", "Dialog"].concat());
-    let original_frame = Rect::new(700.0, 100.0, 400.0, 300.0);
-    floating.frame = Some(original_frame);
+    floating.frame = Some(Rect::new(700.0, 100.0, 400.0, 300.0));
     world.borrow_mut().windows.push(floating);
     world
         .borrow_mut()
         .frames
-        .insert(WindowId(9), original_frame);
+        .insert(WindowId(9), Rect::new(700.0, 100.0, 400.0, 300.0));
     world
         .borrow_mut()
         .spaces
         .insert(WindowId(9), vec![SpaceId(7)]);
-    world.borrow_mut().displays = vec![
-        DisplayInfo {
-            id: DisplayId("left".into()),
-            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(7),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(7)),
-            name: "Left".into(),
-            is_active: true,
-        },
-        DisplayInfo {
-            id: DisplayId("right".into()),
-            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
-            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(8),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(8)),
-            name: "Right".into(),
-            is_active: false,
-        },
-    ];
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
     host.start();
-    let displays = world.borrow().displays.clone();
-    let left_display = displays[0].clone();
-    let right_display = displays[1].clone();
     host.engine.ensure_space(SpaceId(8));
     host.engine.add_floating_window(WindowId(9));
     host.engine.focus_floating_window(WindowId(9));
 
-    let outcome = host.move_focused_container_to_display(
+    let memberships_before = world.borrow().spaces.clone();
+    let frames_before = world.borrow().frames.clone();
+    let live_reads_before = world.borrow().live_read_ids.len();
+    let writes_before = world.borrow().writes;
+    let interactive_writes_before = world.borrow().interactive_writes;
+    let activated_before = world.borrow().activated.clone();
+    let raised_before = world.borrow().raised.clone();
+    let moves_before = world.borrow().window_move_requests.clone();
+    let switches_before = world.borrow().space_switch_requests.clone();
+    let display_spaces_before = world
+        .borrow()
+        .displays
+        .iter()
+        .map(|display| (display.id.clone(), display.current_space))
+        .collect::<Vec<_>>();
+    let chain_before = current_view(&host.engine).window_chain().clone();
+    let profiles_before = host.engine.slot_profiles();
+    let current_space_before = host.engine.current_space();
+    let focus_display_before = host.focus_display_id.clone();
+    let focus_owner_before = host.engine.focus_owner();
+    let floating_order_before = current_view(&host.engine).floating_layer().order().to_vec();
+
+    for target in [
+        spool_domain::DisplayTarget::Direction(FocusDirection::Right),
         spool_domain::DisplayTarget::Id(DisplayId("right".into())),
-        true,
+    ] {
+        assert_eq!(
+            host.move_focused_container_to_display(target, true),
+            spool_domain::ContainerMoveOutcome::RequiresTilingContainer
+        );
+    }
+
+    assert_eq!(world.borrow().spaces, memberships_before);
+    assert_eq!(world.borrow().frames, frames_before);
+    assert_eq!(world.borrow().live_read_ids.len(), live_reads_before);
+    assert_eq!(world.borrow().writes, writes_before);
+    assert_eq!(world.borrow().interactive_writes, interactive_writes_before);
+    assert_eq!(world.borrow().activated, activated_before);
+    assert_eq!(world.borrow().raised, raised_before);
+    assert_eq!(world.borrow().window_move_requests, moves_before);
+    assert_eq!(world.borrow().space_switch_requests, switches_before);
+    assert_eq!(
+        world
+            .borrow()
+            .displays
+            .iter()
+            .map(|display| (display.id.clone(), display.current_space))
+            .collect::<Vec<_>>(),
+        display_spaces_before
+    );
+    assert_eq!(host.engine.current_space(), current_space_before);
+    assert_eq!(host.focus_display_id, focus_display_before);
+    assert_eq!(host.engine.focus_owner(), focus_owner_before);
+    assert_eq!(current_view(&host.engine).window_chain(), &chain_before);
+    assert_eq!(host.engine.slot_profiles(), profiles_before);
+    assert_eq!(
+        current_view(&host.engine).floating_layer().order(),
+        floating_order_before
+    );
+}
+
+#[test]
+fn tiled_container_display_moves_follow_and_restore_by_direction_and_exact_id() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    let left = DisplayId("left".into());
+    let right = DisplayId("right".into());
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(8), &right);
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(7))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(2)]
     );
 
-    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Moved);
     assert_eq!(
-        world.borrow().frames[&WindowId(9)],
-        Rect::new(1800.0, 130.0, 400.0, 300.0)
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Left),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
     );
+    assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(7), &left);
 
-    let return_frame = host
-        .floating_frame_for_transfer(
-            ContainerId::floating(WindowId(9)),
-            &right_display,
-            &left_display,
-        )
-        .expect("return transfer remains readable")
-        .expect("floating window returns a frame")
-        .1;
     assert_eq!(
-        return_frame, original_frame,
-        "an unchanged round trip must restore the original display geometry after clamping"
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Id(right.clone()),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(8), &right);
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Id(left.clone()),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_tiled_window_on_display(&host, &world, WindowId(1), SpaceId(7), &left);
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(7))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(1), WindowId(2)]
+    );
+    assert_eq!(
+        world.borrow().window_move_requests,
+        vec![
+            (vec![WindowId(1)], SpaceId(8)),
+            (vec![WindowId(1)], SpaceId(7)),
+            (vec![WindowId(1)], SpaceId(8)),
+            (vec![WindowId(1)], SpaceId(7)),
+        ]
     );
 }
 
@@ -6316,63 +6446,5 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
         !current_view(&host.engine)
             .floating_layer()
             .contains(WindowId(9))
-    );
-}
-
-#[test]
-fn unreadable_floating_geometry_blocks_cross_display_move() {
-    let (mut host, world, _) = host_with_state();
-    let mut floating = live_window(WindowId(9));
-    floating.subrole = Some(["AX", "Dialog"].concat());
-    floating.frame = None;
-    world.borrow_mut().windows.push(floating);
-    world
-        .borrow_mut()
-        .spaces
-        .insert(WindowId(9), vec![SpaceId(7)]);
-    world.borrow_mut().displays = vec![
-        DisplayInfo {
-            id: DisplayId("left".into()),
-            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
-            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(7),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(7)),
-            name: "Left".into(),
-            is_active: true,
-        },
-        DisplayInfo {
-            id: DisplayId("right".into()),
-            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
-            visible_frame: Rect::new(1000.0, 25.0, 1200.0, 850.0),
-            menu_bar_height: 25.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(8),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(8)),
-            name: "Right".into(),
-            is_active: false,
-        },
-    ];
-    host.start();
-    host.engine.ensure_space(SpaceId(8));
-    host.engine.add_floating_window(WindowId(9));
-    host.engine.focus_floating_window(WindowId(9));
-
-    let outcome = host.move_focused_container_to_display(
-        spool_domain::DisplayTarget::Direction(FocusDirection::Right),
-        false,
-    );
-
-    assert_eq!(outcome, spool_domain::ContainerMoveOutcome::Failed);
-    assert_eq!(world.borrow().spaces[&WindowId(9)], vec![SpaceId(7)]);
-    assert!(
-        host.engine
-            .floating_layer_for_space(SpaceId(8))
-            .is_none_or(|layer| !layer.contains(WindowId(9)))
     );
 }
