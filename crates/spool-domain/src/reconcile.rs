@@ -147,6 +147,14 @@ impl ReconcileScheduler {
         Some(std::mem::take(&mut self.dirty))
     }
 
+    /// Preserve a dirty mark without counting the reasons again while the
+    /// caller waits for an external prerequisite such as a snapshot refresh.
+    pub fn requeue_for_tick(&mut self, mark: DirtyMark) {
+        for reason in mark.reasons() {
+            self.dirty.insert(reason);
+        }
+    }
+
     pub fn request_manual(&mut self, is_tiling_enabled: bool) -> ManualReconcileOutcome {
         if !is_tiling_enabled {
             return ManualReconcileOutcome::Disabled;
@@ -287,6 +295,28 @@ mod tests {
         assert_eq!(
             SyncStep::steps(false),
             vec![SyncStep::Layout, SyncStep::FocusCheck]
+        );
+    }
+
+    #[test]
+    fn requeue_for_tick_preserves_reasons_without_recounting() {
+        let mut scheduler = ReconcileScheduler::new();
+        scheduler.mark_dirty(DirtyReason::WindowMoved);
+        let mark = scheduler.take_for_tick().expect("dirty mark taken");
+        scheduler.requeue_for_tick(mark);
+
+        assert_eq!(
+            scheduler
+                .dirty_reason_counts()
+                .get(&DirtyReason::WindowMoved)
+                .copied(),
+            Some(1)
+        );
+        assert!(
+            scheduler
+                .take_for_tick()
+                .expect("requeued mark survives to next tick")
+                .contains(DirtyReason::WindowMoved)
         );
     }
 }

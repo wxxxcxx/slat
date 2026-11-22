@@ -94,6 +94,10 @@ where
             return;
         }
         if let Some(mark) = self.scheduler.take_for_tick() {
+            if !self.desktop.prepare_window_snapshot() {
+                self.scheduler.requeue_for_tick(mark);
+                return;
+            }
             self.report_state_transition(
                 "engine loop reconcile",
                 "reasons",
@@ -104,6 +108,7 @@ where
             );
             self.completed_reconciles += 1;
             self.sync_windows();
+            self.desktop.commit_window_snapshot();
         }
     }
 

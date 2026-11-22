@@ -46,14 +46,17 @@ where
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return RescueOutcome::new(0, 0, 0, 0);
         }
-        RestoreService::new(
+        self.desktop.ensure_window_snapshot();
+        let outcome = RestoreService::new(
             &self.desktop,
             &self.desktop,
             &self.writer,
             &self.desktop_diagnostics,
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .orphan_rescue(|window_id| self.engine.parks_real_window(window_id))
+        .orphan_rescue(|window_id| self.engine.parks_real_window(window_id));
+        self.desktop.commit_window_snapshot();
+        outcome
     }
 
     pub(crate) fn graceful_restore(&mut self) -> usize {
@@ -62,13 +65,16 @@ where
         }
         let managed = self.engine.managed_window_ids();
         let parked = self.engine.parked_window_ids();
-        RestoreService::new(
+        self.desktop.ensure_window_snapshot();
+        let restored = RestoreService::new(
             &self.desktop,
             &self.desktop,
             &self.writer,
             &self.desktop_diagnostics,
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .graceful_restore(&managed, &parked)
+        .graceful_restore(&managed, &parked);
+        self.desktop.commit_window_snapshot();
+        restored
     }
 }

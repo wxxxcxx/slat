@@ -59,6 +59,7 @@ impl SystemEventSources {
     ) {
         let callback = Rc::clone(&self.on_event);
         let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
+            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized();
             if let Some(callback) = callback.borrow_mut().as_mut() {
                 callback(event);
             }
@@ -78,6 +79,7 @@ impl SystemEventSources {
             let Some(pid) = application_pid(unsafe { notification.as_ref() }) else {
                 return;
             };
+            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized();
             if let Some(callback) = callback.borrow_mut().as_mut() {
                 callback(SystemEvent::ApplicationTerminated(pid));
             }
