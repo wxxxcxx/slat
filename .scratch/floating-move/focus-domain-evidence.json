@@ -1,0 +1,58 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "a324eb29bd31ec011b5e68032b4b3b8392b4a73c",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "input-monitoring": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "swift -e 'import CoreGraphics; print(CGPreflightListenEventAccess())'",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Bundled-default parsing/routing tests preserve the four existing alt+shift+h/l/k/j bindings and their swap actions while routing them through the internal directionalHotkey request.",
+      "status": "PASS"
+    },
+    {
+      "check": "Scripted EngineHost tests prove Floating dispatches one configured-step move for each keydown in all four directions, Tiling preserves directional swap and Slot Profile invariants, None causes no write, and direct layout swap retains the floating unsupportedContainer outcome.",
+      "status": "PASS"
+    },
+    {
+      "check": "Scripted tests prove repeated keydowns produce three independent equal steps without dirtying layout, alt+f switches Focus Owner immediately in both directions, and the next chord follows the destination domain.",
+      "status": "PASS"
+    },
+    {
+      "check": "Both review axes report no remaining high- or medium-severity finding after fixes; real-machine global hotkey and AX floating-write acceptance remains explicitly pending and is not claimed as PASS.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "Real-machine test-system and real-machine regression were not run in this round by explicit user instruction, and desktop windows were not moved. The real global hotkey input-monitoring path and real AX floating-window write path remain pending true-device acceptance; no real-machine PASS is claimed."
+  ]
+}
