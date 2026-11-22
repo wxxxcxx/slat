@@ -51,6 +51,7 @@ pub(super) fn collect_local<D>(desktop: &D) -> LocalStatus
 where
     D: PermissionReading + WindowReading + DisplayAndSpaceReading,
 {
+    desktop.ensure_window_snapshot();
     let windows = desktop
         .windows(WindowFilterOptions::standard_visible(), None)
         .map(|windows| {
@@ -68,6 +69,7 @@ where
                 })
                 .collect()
         });
+    desktop.commit_window_snapshot();
 
     let displays = desktop.displays().map(|displays| {
         displays

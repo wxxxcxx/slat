@@ -1,21 +1,26 @@
 //! AppKit/ApplicationServices push observation adapters.
 
 use crate::accessibility;
+use crate::window_snapshot::WindowSnapshotCache;
 use objc2::msg_send;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
 use objc2_core_foundation::{
-    CFRetained, CFRunLoop, CFRunLoopSource, CFString, kCFRunLoopCommonModes,
+    CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, CFString, kCFRunLoopCommonModes,
 };
 use objc2_foundation::NSArray;
 use spool_domain::{
     ProcessId, ReadError, WindowFactChange, WindowId, WindowObservationFailure, WindowObserving,
 };
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 use std::rc::{Rc, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Condvar, Mutex};
+use std::thread::{self, JoinHandle};
 
 const WINDOW_CREATED: &str = "AXWindowCreated";
 const WINDOW_MOVED: &str = "AXWindowMoved";
@@ -24,13 +29,121 @@ const WINDOW_MINIATURIZED: &str = "AXWindowMiniaturized";
 const WINDOW_DEMINIATURIZED: &str = "AXWindowDeminiaturized";
 const WINDOW_DESTROYED: &str = "AXUIElementDestroyed";
 
+static NEXT_OBSERVER_ID: AtomicU64 = AtomicU64::new(1);
+
+type OnChangeCallback = Rc<RefCell<Option<Box<dyn FnMut(WindowFactChange)>>>>;
+
+struct ObserverFrontend {
+    receiver: Receiver<WindowFactChange>,
+    on_change: OnChangeCallback,
+}
+
+thread_local! {
+    static FRONTENDS: RefCell<HashMap<u64, ObserverFrontend>> = RefCell::new(HashMap::new());
+}
+
 unsafe extern "C" {
     fn CFHash(value: *const c_void) -> usize;
 }
 
+fn drain_observer_events(observer_id: u64) {
+    let entry = FRONTENDS.with(|frontends| {
+        let frontends = frontends.borrow();
+        let frontend = frontends.get(&observer_id)?;
+        let changes: Vec<_> = frontend.receiver.try_iter().collect();
+        if changes.is_empty() {
+            return None;
+        }
+        Some((changes, Rc::clone(&frontend.on_change)))
+    });
+    let Some((changes, on_change)) = entry else {
+        return;
+    };
+    let mut callback = on_change.borrow_mut();
+    if let Some(callback) = callback.as_mut() {
+        for change in changes {
+            callback(change);
+        }
+    }
+}
+
+struct WorkerLoopHandle {
+    run_loop: CFRetained<CFRunLoop>,
+    wakeup_source: CFRetained<CFRunLoopSource>,
+}
+
+// `CFRunLoopWakeUp`, `CFRunLoopStop`, and `CFRunLoopSourceSignal` are thread-safe
+// CoreFoundation operations used only to signal the dedicated observer run loop.
+unsafe impl Send for WorkerLoopHandle {}
+unsafe impl Sync for WorkerLoopHandle {}
+
+enum ObserverCommand {
+    Observe {
+        generation: u64,
+        pids: Vec<ProcessId>,
+    },
+    Remove {
+        generation: u64,
+        pid: ProcessId,
+    },
+    Stop {
+        generation: u64,
+    },
+    Shutdown,
+}
+
+#[derive(Default)]
+struct ObserverCommandState {
+    generation: u64,
+    commands: VecDeque<ObserverCommand>,
+    pending_failures: Vec<(ProcessId, String)>,
+    failed_pids: BTreeSet<ProcessId>,
+    shutdown: bool,
+    loop_handle: Option<WorkerLoopHandle>,
+}
+
+struct ObserverShared {
+    state: Mutex<ObserverCommandState>,
+    ready: Condvar,
+    event_tx: Sender<WindowFactChange>,
+    observer_id: u64,
+}
+
+impl ObserverShared {
+    fn signal_worker(&self) {
+        let state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(handle) = state.loop_handle.as_ref() {
+            handle.wakeup_source.signal();
+            handle.run_loop.wake_up();
+        }
+    }
+
+    fn enqueue(&self, command: ObserverCommand) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.commands.push_back(command);
+        if let Some(handle) = state.loop_handle.as_ref() {
+            handle.wakeup_source.signal();
+            handle.run_loop.wake_up();
+        }
+    }
+
+    fn is_shutdown(&self) -> bool {
+        self.state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .shutdown
+    }
+}
+
 struct ObserverContext {
     pid: ProcessId,
-    runtime: Weak<RefCell<ObserverRuntime>>,
+    worker: Weak<RefCell<ObserverWorker>>,
 }
 
 struct ApplicationObservation {
@@ -49,74 +162,89 @@ impl ApplicationObservation {
 
 impl Drop for ApplicationObservation {
     fn drop(&mut self) {
-        if let Some(run_loop) = CFRunLoop::main() {
+        if let Some(run_loop) = CFRunLoop::current() {
             run_loop.remove_source(Some(&self.source), unsafe { kCFRunLoopCommonModes });
         }
     }
 }
 
-struct ObserverRuntime {
-    on_change: Option<Box<dyn FnMut(WindowFactChange)>>,
+struct ObserverWorker {
+    self_weak: Weak<RefCell<ObserverWorker>>,
+    shared: Arc<ObserverShared>,
+    run_loop: CFRetained<CFRunLoop>,
+    wakeup_source: Option<CFRetained<CFRunLoopSource>>,
     observations: BTreeMap<ProcessId, ApplicationObservation>,
-    reported_failures: BTreeSet<ProcessId>,
-    pending_failures: BTreeMap<ProcessId, String>,
 }
 
-impl ObserverRuntime {
-    fn emit(&mut self, change: WindowFactChange) {
-        if let Some(callback) = self.on_change.as_mut() {
-            callback(change);
+impl ObserverWorker {
+    fn emit(&self, change: WindowFactChange) {
+        WindowSnapshotCache::invalidate_if_initialized();
+        if self.shared.event_tx.send(change).is_ok() {
+            let observer_id = self.shared.observer_id;
+            crate::dispatch_async_to_main(move || drain_observer_events(observer_id));
         }
+    }
+
+    fn record_failure(&self, pid: ProcessId, reason: String) {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.failed_pids.insert(pid);
+        state.pending_failures.push((pid, reason));
+    }
+
+    fn observe_one(&mut self, pid: ProcessId) -> Result<(), String> {
+        if self.observations.contains_key(&pid) {
+            return Ok(());
+        }
+        if !accessibility::accessibility_granted() {
+            return Err("Accessibility permission is not granted".into());
+        }
+
+        let application = accessibility::application_element(pid);
+        let mut raw: *mut AXObserver = ptr::null_mut();
+        let error = unsafe { AXObserver::create(pid.0, Some(ax_changed), NonNull::from(&mut raw)) };
+        if error != AXError::Success {
+            return Err(format!("AXObserverCreate failed with AXError({})", error.0));
+        }
+        let observer = NonNull::new(raw)
+            .map(|pointer| unsafe { CFRetained::from_raw(pointer) })
+            .ok_or_else(|| "AXObserverCreate returned null".to_string())?;
+        let source = unsafe { observer.run_loop_source() };
+        self.run_loop
+            .add_source(Some(&source), unsafe { kCFRunLoopCommonModes });
+
+        let context = Box::new(ObserverContext {
+            pid,
+            worker: self.self_weak.clone(),
+        });
+        let mut observation = ApplicationObservation {
+            _observer: observer,
+            source,
+            windows: BTreeMap::new(),
+            context,
+            context_pointer: ptr::null_mut(),
+        };
+        observation.replaces_context_pointer();
+        add_notification(
+            &observation._observer,
+            &application,
+            WINDOW_CREATED,
+            observation.context_pointer,
+        )?;
+        self.observations.insert(pid, observation);
+        self.register_windows(pid).map(|_| ())
     }
 
     fn register_windows(&mut self, pid: ProcessId) -> Result<Vec<WindowId>, String> {
         let Some(mut observation) = self.observations.remove(&pid) else {
             return Err(format!("application {pid:?} is not observed"));
         };
-        let result = self.register_windows_in(&mut observation);
+        let result = register_windows_in(&mut observation);
         self.observations.insert(pid, observation);
         result
-    }
-
-    fn register_windows_in(
-        &mut self,
-        observation: &mut ApplicationObservation,
-    ) -> Result<Vec<WindowId>, String> {
-        let elements = accessibility::window_elements(observation.context.pid)
-            .map_err(|error| error.to_string())?;
-        let mut appeared = Vec::new();
-        for element in elements {
-            let Ok(facts) = accessibility::read_facts(&element) else {
-                continue;
-            };
-            if !is_observable_window(&facts) {
-                continue;
-            }
-            let Some(window_id) =
-                accessibility::window_id_of(&element).map_err(|error| error.to_string())?
-            else {
-                continue;
-            };
-            let key = element_key(&element);
-            if observation.windows.insert(key, window_id).is_none() {
-                appeared.push(window_id);
-            }
-            for name in [
-                WINDOW_MOVED,
-                WINDOW_RESIZED,
-                WINDOW_MINIATURIZED,
-                WINDOW_DEMINIATURIZED,
-                WINDOW_DESTROYED,
-            ] {
-                add_notification(
-                    &observation._observer,
-                    &element,
-                    name,
-                    observation.context_pointer,
-                )?;
-            }
-        }
-        Ok(appeared)
     }
 
     fn receive(
@@ -138,7 +266,7 @@ impl ObserverRuntime {
                     }
                 }
                 Err(reason) => {
-                    self.pending_failures.insert(pid, reason);
+                    self.record_failure(pid, reason);
                 }
             },
             WINDOW_MOVED => {
@@ -173,11 +301,178 @@ impl ObserverRuntime {
             _ => {}
         }
     }
+
+    fn process_commands(&mut self) {
+        let (current_generation, commands) = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let commands = state.commands.drain(..).collect::<Vec<_>>();
+            (state.generation, commands)
+        };
+
+        for command in commands {
+            match command {
+                ObserverCommand::Observe { generation, pids } => {
+                    if generation != current_generation {
+                        continue;
+                    }
+                    for pid in pids {
+                        if self.observations.contains_key(&pid) {
+                            continue;
+                        }
+                        if let Err(reason) = self.observe_one(pid) {
+                            self.record_failure(pid, reason);
+                        }
+                    }
+                }
+                ObserverCommand::Remove { generation, pid } => {
+                    if generation != current_generation {
+                        continue;
+                    }
+                    self.observations.remove(&pid);
+                }
+                ObserverCommand::Stop { generation } => {
+                    if generation != current_generation {
+                        continue;
+                    }
+                    self.observations.clear();
+                }
+                ObserverCommand::Shutdown => {
+                    self.observations.clear();
+                    if let Some(source) = self.wakeup_source.take() {
+                        source.invalidate();
+                    }
+                    self.run_loop.stop();
+                }
+            }
+        }
+    }
+}
+
+fn register_windows_in(observation: &mut ApplicationObservation) -> Result<Vec<WindowId>, String> {
+    let elements = accessibility::window_elements(observation.context.pid)
+        .map_err(|error| error.to_string())?;
+    let mut appeared = Vec::new();
+    for element in elements {
+        let Ok(facts) = accessibility::read_facts(&element) else {
+            continue;
+        };
+        if !is_observable_window(&facts) {
+            continue;
+        }
+        let Some(window_id) =
+            accessibility::window_id_of(&element).map_err(|error| error.to_string())?
+        else {
+            continue;
+        };
+        let key = element_key(&element);
+        if observation.windows.insert(key, window_id).is_none() {
+            appeared.push(window_id);
+        }
+        for name in [
+            WINDOW_MOVED,
+            WINDOW_RESIZED,
+            WINDOW_MINIATURIZED,
+            WINDOW_DEMINIATURIZED,
+            WINDOW_DESTROYED,
+        ] {
+            add_notification(
+                &observation._observer,
+                &element,
+                name,
+                observation.context_pointer,
+            )?;
+        }
+    }
+    Ok(appeared)
+}
+
+struct WorkerPerformInfo {
+    worker: Rc<RefCell<ObserverWorker>>,
+}
+
+unsafe extern "C-unwind" fn perform_wakeup(info: *mut c_void) {
+    let Some(perform) = (unsafe { info.cast::<WorkerPerformInfo>().as_ref() }) else {
+        return;
+    };
+    perform.worker.borrow_mut().process_commands();
+}
+
+fn run_observer_worker(shared: Arc<ObserverShared>) {
+    let run_loop = CFRunLoop::current().expect("worker thread has a CFRunLoop");
+    let worker = Rc::new(RefCell::new(ObserverWorker {
+        self_weak: Weak::new(),
+        shared: Arc::clone(&shared),
+        run_loop: run_loop.clone(),
+        wakeup_source: None,
+        observations: BTreeMap::new(),
+    }));
+    worker.borrow_mut().self_weak = Rc::downgrade(&worker);
+
+    let perform_ptr = Box::into_raw(Box::new(WorkerPerformInfo {
+        worker: Rc::clone(&worker),
+    }));
+    let mut context = CFRunLoopSourceContext {
+        version: 0,
+        info: perform_ptr.cast(),
+        retain: None,
+        release: None,
+        copyDescription: None,
+        equal: None,
+        hash: None,
+        schedule: None,
+        cancel: None,
+        perform: Some(perform_wakeup),
+    };
+    let wakeup_source = unsafe { CFRunLoopSource::new(None, 0, &mut context) }
+        .expect("observer CFRunLoopSource created");
+    run_loop.add_source(Some(&wakeup_source), unsafe { kCFRunLoopCommonModes });
+    worker.borrow_mut().wakeup_source = Some(wakeup_source.clone());
+
+    {
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.loop_handle = Some(WorkerLoopHandle {
+            run_loop: run_loop.clone(),
+            wakeup_source: wakeup_source.clone(),
+        });
+        shared.ready.notify_all();
+    }
+
+    worker.borrow_mut().process_commands();
+    while !shared.is_shutdown() {
+        CFRunLoop::run();
+    }
+
+    worker.borrow_mut().observations.clear();
+    if let Some(source) = worker.borrow_mut().wakeup_source.take() {
+        source.invalidate();
+    }
+    {
+        let mut state = shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.loop_handle = None;
+    }
+    unsafe {
+        drop(Box::from_raw(perform_ptr));
+    }
 }
 
 /// Production observer for the six window-level facts Spool renders.
 pub struct SystemWindowObserver {
-    runtime: Rc<RefCell<ObserverRuntime>>,
+    observer_id: u64,
+    shared: Arc<ObserverShared>,
+    tracked_pids: BTreeSet<ProcessId>,
+    reported_failures: BTreeSet<ProcessId>,
+    generation: u64,
+    worker: Option<JoinHandle<()>>,
 }
 
 impl Default for SystemWindowObserver {
@@ -186,15 +481,70 @@ impl Default for SystemWindowObserver {
     }
 }
 
+impl Drop for SystemWindowObserver {
+    fn drop(&mut self) {
+        FRONTENDS.with(|frontends| {
+            frontends.borrow_mut().remove(&self.observer_id);
+        });
+        {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.shutdown = true;
+            state.commands.push_back(ObserverCommand::Shutdown);
+        }
+        self.shared.signal_worker();
+        if let Some(join) = self.worker.take() {
+            let _ = join.join();
+        }
+    }
+}
+
 impl SystemWindowObserver {
     pub fn new() -> Self {
+        let observer_id = NEXT_OBSERVER_ID.fetch_add(1, Ordering::Relaxed);
+        let (event_tx, event_rx) = mpsc::channel();
+        FRONTENDS.with(|frontends| {
+            frontends.borrow_mut().insert(
+                observer_id,
+                ObserverFrontend {
+                    receiver: event_rx,
+                    on_change: Rc::new(RefCell::new(None)),
+                },
+            );
+        });
+        let shared = Arc::new(ObserverShared {
+            state: Mutex::new(ObserverCommandState::default()),
+            ready: Condvar::new(),
+            event_tx,
+            observer_id,
+        });
+        let worker_shared = Arc::clone(&shared);
+        let worker = thread::Builder::new()
+            .name("spool-ax-observer".into())
+            .spawn(move || run_observer_worker(worker_shared))
+            .expect("AX observer CFRunLoop worker starts");
+
+        {
+            let state = shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let _state = shared
+                .ready
+                .wait_while(state, |state| state.loop_handle.is_none())
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+        }
+
         Self {
-            runtime: Rc::new(RefCell::new(ObserverRuntime {
-                on_change: None,
-                observations: BTreeMap::new(),
-                reported_failures: BTreeSet::new(),
-                pending_failures: BTreeMap::new(),
-            })),
+            observer_id,
+            shared,
+            tracked_pids: BTreeSet::new(),
+            reported_failures: BTreeSet::new(),
+            generation: 0,
+            worker: Some(worker),
         }
     }
 
@@ -221,101 +571,112 @@ impl SystemWindowObserver {
         Ok(pids)
     }
 
-    fn observe_one(&mut self, pid: ProcessId) -> Result<(), String> {
-        if self.runtime.borrow().observations.contains_key(&pid) {
-            return self.runtime.borrow_mut().register_windows(pid).map(|_| ());
-        }
-        if !accessibility::accessibility_granted() {
-            return Err("Accessibility permission is not granted".into());
-        }
-
-        let application = accessibility::application_element(pid);
-        let mut raw: *mut AXObserver = ptr::null_mut();
-        let error = unsafe { AXObserver::create(pid.0, Some(ax_changed), NonNull::from(&mut raw)) };
-        if error != AXError::Success {
-            return Err(format!("AXObserverCreate failed with AXError({})", error.0));
-        }
-        let observer = NonNull::new(raw)
-            .map(|pointer| unsafe { CFRetained::from_raw(pointer) })
-            .ok_or_else(|| "AXObserverCreate returned null".to_string())?;
-        let source = unsafe { observer.run_loop_source() };
-        let Some(run_loop) = CFRunLoop::main() else {
-            return Err("main CFRunLoop is unavailable".into());
+    fn drain_background_failures(&mut self) -> Vec<WindowObservationFailure> {
+        let (pending, failed_pids) = {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let pending = std::mem::take(&mut state.pending_failures);
+            let failed_pids = std::mem::take(&mut state.failed_pids);
+            (pending, failed_pids)
         };
-        run_loop.add_source(Some(&source), unsafe { kCFRunLoopCommonModes });
-
-        let context = Box::new(ObserverContext {
-            pid,
-            runtime: Rc::downgrade(&self.runtime),
-        });
-        let mut observation = ApplicationObservation {
-            _observer: observer,
-            source,
-            windows: BTreeMap::new(),
-            context,
-            context_pointer: ptr::null_mut(),
-        };
-        observation.replaces_context_pointer();
-        add_notification(
-            &observation._observer,
-            &application,
-            WINDOW_CREATED,
-            observation.context_pointer,
-        )?;
-        self.runtime
-            .borrow_mut()
-            .observations
-            .insert(pid, observation);
-        self.runtime.borrow_mut().register_windows(pid).map(|_| ())
-    }
-}
-
-impl WindowObserving for SystemWindowObserver {
-    fn set_on_change(&mut self, on_change: Option<Box<dyn FnMut(WindowFactChange)>>) {
-        self.runtime.borrow_mut().on_change = on_change;
-    }
-
-    fn start(&mut self) -> Vec<WindowObservationFailure> {
-        match Self::running_application_pids() {
-            Ok(pids) => self.observe_applications(&pids),
-            Err(reason) => vec![WindowObservationFailure::new(ProcessId(-1), reason)],
+        for pid in failed_pids {
+            self.tracked_pids.remove(&pid);
         }
-    }
-
-    fn stop(&mut self) {
-        self.runtime.borrow_mut().observations.clear();
-        self.runtime.borrow_mut().reported_failures.clear();
-        self.runtime.borrow_mut().pending_failures.clear();
-    }
-
-    fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure> {
         let mut failures = Vec::new();
-        for pid in pids {
-            let pending = self.runtime.borrow_mut().pending_failures.remove(pid);
-            let result = pending.map(Err).unwrap_or_else(|| self.observe_one(*pid));
-            match result {
-                Ok(()) => {
-                    self.runtime.borrow_mut().reported_failures.remove(pid);
-                }
-                Err(reason) => {
-                    let is_new = self.runtime.borrow_mut().reported_failures.insert(*pid);
-                    if is_new {
-                        failures.push(WindowObservationFailure::new(*pid, reason));
-                    }
-                }
+        for (pid, reason) in pending {
+            if self.reported_failures.insert(pid) {
+                failures.push(WindowObservationFailure::new(pid, reason));
             }
         }
         failures
     }
 
+    fn queue_observe(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure> {
+        let mut failures = self.drain_background_failures();
+        let granted = accessibility::accessibility_granted();
+        let mut new_pids = Vec::new();
+        for pid in pids {
+            if self.tracked_pids.contains(pid) {
+                continue;
+            }
+            if !granted {
+                if self.reported_failures.insert(*pid) {
+                    failures.push(WindowObservationFailure::new(
+                        *pid,
+                        "Accessibility permission is not granted",
+                    ));
+                }
+                continue;
+            }
+            self.tracked_pids.insert(*pid);
+            self.reported_failures.remove(pid);
+            new_pids.push(*pid);
+        }
+        if !new_pids.is_empty() {
+            self.shared.enqueue(ObserverCommand::Observe {
+                generation: self.generation,
+                pids: new_pids,
+            });
+        }
+        failures
+    }
+}
+
+impl WindowObserving for SystemWindowObserver {
+    fn set_on_change(&mut self, on_change: Option<Box<dyn FnMut(WindowFactChange)>>) {
+        FRONTENDS.with(|frontends| {
+            if let Some(frontend) = frontends.borrow().get(&self.observer_id) {
+                *frontend.on_change.borrow_mut() = on_change;
+            }
+        });
+    }
+
+    fn start(&mut self) -> Vec<WindowObservationFailure> {
+        match Self::running_application_pids() {
+            Ok(pids) => self.queue_observe(&pids),
+            Err(reason) => vec![WindowObservationFailure::new(ProcessId(-1), reason)],
+        }
+    }
+
+    fn stop(&mut self) {
+        self.generation += 1;
+        self.tracked_pids.clear();
+        self.reported_failures.clear();
+        {
+            let mut state = self
+                .shared
+                .state
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            state.generation = self.generation;
+            state.pending_failures.clear();
+            state.failed_pids.clear();
+            state.commands.push_back(ObserverCommand::Stop {
+                generation: self.generation,
+            });
+        }
+        self.shared.signal_worker();
+        drain_observer_events(self.observer_id);
+    }
+
+    fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure> {
+        self.queue_observe(pids)
+    }
+
     fn remove_application(&mut self, pid: ProcessId) {
-        self.runtime.borrow_mut().observations.remove(&pid);
-        self.runtime.borrow_mut().reported_failures.remove(&pid);
-        self.runtime.borrow_mut().pending_failures.remove(&pid);
+        self.tracked_pids.remove(&pid);
+        self.reported_failures.remove(&pid);
+        self.shared.enqueue(ObserverCommand::Remove {
+            generation: self.generation,
+            pid,
+        });
     }
 
     fn observed_application_count(&self) -> usize {
-        self.runtime.borrow().observations.len()
+        self.tracked_pids.len()
     }
 }
 
@@ -363,21 +724,27 @@ unsafe extern "C-unwind" fn ax_changed(
         return;
     };
     let pid = context.pid;
-    let runtime = context.runtime.clone();
+    let worker = context.worker.clone();
     let name = unsafe { notification.as_ref().to_string() };
     let window_id = unsafe { accessibility::window_id_of(element.as_ref()) }
         .ok()
         .flatten();
     let key = unsafe { CFHash(element.as_ptr().cast()) };
-    if let Some(runtime) = runtime.upgrade() {
-        runtime.borrow_mut().receive(pid, name, window_id, key);
+    if let Some(worker) = worker.upgrade() {
+        worker.borrow_mut().receive(pid, name, window_id, key);
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{is_observable_window, should_observe_application};
+    use super::{
+        ObserverCommand, SystemWindowObserver, drain_observer_events, is_observable_window,
+        should_observe_application,
+    };
     use crate::accessibility::AXWindowFacts;
+    use spool_domain::{ProcessId, WindowFactChange, WindowId, WindowObserving};
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[test]
     fn window_observation_only_tracks_resizable_standard_windows() {
@@ -408,5 +775,40 @@ mod tests {
         assert!(!should_observe_application(own_pid));
         assert!(!should_observe_application(0));
         assert!(should_observe_application(own_pid.saturating_add(1)));
+    }
+
+    #[test]
+    fn queued_window_fact_changes_drain_to_main_callback_and_stop_clears_tracked_apps() {
+        let mut observer = SystemWindowObserver::new();
+        let received = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&received);
+        observer.set_on_change(Some(Box::new(move |change| {
+            sink.borrow_mut().push(change);
+        })));
+
+        observer
+            .shared
+            .event_tx
+            .send(WindowFactChange::Moved(WindowId(77)))
+            .expect("send queued fact");
+        drain_observer_events(observer.observer_id);
+        assert_eq!(
+            *received.borrow(),
+            vec![WindowFactChange::Moved(WindowId(77))]
+        );
+
+        observer.tracked_pids.insert(ProcessId(42));
+        assert_eq!(observer.observed_application_count(), 1);
+        let queued_before = observer.shared.state.lock().expect("lock").commands.len();
+        let _ = observer.observe_applications(&[ProcessId(42)]);
+        let queued_after = observer.shared.state.lock().expect("lock").commands.len();
+        assert_eq!(queued_before, queued_after);
+
+        observer.stop();
+        assert_eq!(observer.observed_application_count(), 0);
+        assert_eq!(observer.generation, 1);
+        observer
+            .shared
+            .enqueue(ObserverCommand::Stop { generation: 1 });
     }
 }

@@ -7,8 +7,16 @@ use spool_domain::{
 use std::collections::HashMap;
 
 /// Production adapter implementing every read-only desktop capability port.
-#[derive(Debug, Default, Clone, Copy)]
-pub struct SystemDesktop;
+#[derive(Debug, Clone)]
+pub struct SystemDesktop {
+    snapshots: super::window_snapshot::WindowSnapshotCache,
+}
+
+impl Default for SystemDesktop {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl SystemDesktop {
     /// Test-probe hook for proving real NSRunningApplication activation.
@@ -26,11 +34,15 @@ impl SystemDesktop {
         process_id: ProcessId,
         hidden: bool,
     ) -> Result<(), String> {
-        super::accessibility::set_application_hidden(process_id, hidden)?;
-        if super::appkit::app_is_hidden(process_id.0) == hidden {
+        let ax_result = super::accessibility::set_application_hidden(process_id, hidden);
+        if ax_result.is_ok() && super::appkit::app_is_hidden(process_id.0) == hidden {
+            self.invalidate_window_snapshot();
             return Ok(());
         }
-        if super::appkit::set_application_hidden(process_id.0, hidden)? {
+        ax_result?;
+        let appkit_result = super::appkit::set_application_hidden(process_id.0, hidden);
+        self.invalidate_window_snapshot();
+        if appkit_result? {
             Ok(())
         } else {
             Err(format!(
@@ -42,9 +54,27 @@ impl SystemDesktop {
 }
 
 impl SystemDesktop {
-    pub const fn new() -> Self {
-        Self
+    pub fn new() -> Self {
+        Self {
+            snapshots: super::window_snapshot::WindowSnapshotCache::shared(),
+        }
     }
+
+    fn invalidate_window_snapshot(&self) {
+        self.snapshots.invalidate();
+    }
+}
+
+fn snapshot_window_error(
+    snapshot: &super::window_snapshot::WindowSnapshot,
+    window_id: WindowId,
+    pid: ProcessId,
+) -> Option<ReadError> {
+    snapshot
+        .errors_by_pid
+        .get(&pid)
+        .or_else(|| snapshot.errors_by_window.get(&window_id))
+        .cloned()
 }
 
 impl PermissionReading for SystemDesktop {
@@ -74,76 +104,56 @@ impl WindowReading for SystemDesktop {
             None => None,
         };
         let own_process = ProcessId(std::process::id() as i32);
-        let candidates = super::cg::enumerate_all()?
-            .into_iter()
+        let snapshot = self.snapshots.current()?;
+        let candidates = snapshot
+            .windows
+            .iter()
             .filter(|window| {
                 display_bounds.is_none_or(|bounds| rects_intersect(bounds, window.cg_bounds))
                     && filter.allows_metadata(window, own_process)
             })
+            .cloned()
             .collect::<Vec<_>>();
 
         // Restore's broad inventory must stay a cheap WindowServer scan.
         if !filter.standard_windows_only {
             return Ok(candidates);
         }
-
-        // Read AXWindows once per application, then resolve every candidate
-        // from that batch. Calling locate_window per window repeats the same
-        // application read and makes large window sets quadratic.
-        let mut pids = candidates
-            .iter()
-            .map(|window| window.pid)
-            .collect::<Vec<_>>();
-        pids.sort_unstable();
-        pids.dedup();
-        let mut facts_by_window = HashMap::new();
-        for pid in pids {
-            let elements = match super::accessibility::window_elements(pid) {
-                Ok(elements) => elements,
-                Err(ReadError::AccessibilityDenied) => {
-                    return Err(ReadError::AccessibilityDenied);
-                }
-                Err(_) => continue,
-            };
-            for element in elements {
-                let Ok(Some(window_id)) = super::accessibility::window_id_of(&element) else {
-                    continue;
-                };
-                if let Ok(facts) = super::accessibility::read_facts(&element) {
-                    facts_by_window.insert(
-                        window_id,
-                        (
-                            super::accessibility::is_standard_window(&facts),
-                            facts.frame,
-                        ),
-                    );
-                }
-            }
+        if snapshot
+            .errors_by_pid
+            .values()
+            .any(|error| matches!(error, ReadError::AccessibilityDenied))
+        {
+            return Err(ReadError::AccessibilityDenied);
         }
 
         Ok(candidates
             .into_iter()
             .filter(|window| {
-                let (standard, accessibility_frame) = facts_by_window
-                    .get(&window.id)
-                    .copied()
-                    .unwrap_or((None, None));
+                let facts = snapshot.facts_by_window.get(&window.id);
+                let standard = facts.and_then(super::accessibility::is_standard_window);
+                let accessibility_frame = facts.and_then(|facts| facts.frame);
                 filter.allows(window, own_process, standard, accessibility_frame)
             })
             .collect())
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
-        let Some(window) = super::cg::window_by_id(window_id)? else {
+        let snapshot = self.snapshots.current()?;
+        let Some(window) = snapshot.windows_by_id.get(&window_id).cloned() else {
             return Ok(None);
         };
-        let facts = match super::accessibility::locate_window(window.pid, window.id)? {
-            Some(element) => Some(super::accessibility::read_facts(&element)?),
-            None => None,
-        };
+        if let Some(error) = snapshot_window_error(&snapshot, window_id, window.pid) {
+            return Err(error);
+        }
+        let facts = snapshot.facts_by_window.get(&window.id);
+        let hidden = snapshot
+            .hidden_by_pid
+            .get(&window.pid)
+            .copied()
+            .unwrap_or(false);
         Ok(Some(super::accessibility::live_window(
-            window,
-            facts.as_ref(),
+            window, facts, hidden,
         )))
     }
 
@@ -157,11 +167,8 @@ impl WindowReading for SystemDesktop {
                 .map(|window_id| (*window_id, Err(ReadError::AccessibilityDenied)))
                 .collect();
         }
-        let mut windows = match super::cg::enumerate_all() {
-            Ok(windows) => windows
-                .into_iter()
-                .map(|window| (window.id, window))
-                .collect::<HashMap<_, _>>(),
+        let snapshot = match self.snapshots.current() {
+            Ok(snapshot) => snapshot,
             Err(error) => {
                 return window_ids
                     .iter()
@@ -169,62 +176,57 @@ impl WindowReading for SystemDesktop {
                     .collect();
             }
         };
-        let mut pids = window_ids
-            .iter()
-            .filter_map(|window_id| windows.get(window_id).map(|window| window.pid))
-            .collect::<Vec<_>>();
-        pids.sort_unstable();
-        pids.dedup();
-        let mut facts_by_pid = HashMap::new();
-        for pid in pids {
-            let result = match super::accessibility::window_elements(pid) {
-                Ok(elements) => {
-                    let mut facts = HashMap::new();
-                    for element in elements {
-                        let Ok(Some(window_id)) = super::accessibility::window_id_of(&element)
-                        else {
-                            continue;
-                        };
-                        if let Ok(window_facts) = super::accessibility::read_facts(&element) {
-                            facts.insert(window_id, window_facts);
-                        }
-                    }
-                    Ok(facts)
-                }
-                Err(error) => Err(error),
-            };
-            facts_by_pid.insert(pid, result);
-        }
         window_ids
             .iter()
             .map(|window_id| {
-                let Some(window) = windows.remove(window_id) else {
+                let Some(window) = snapshot.windows_by_id.get(window_id).cloned() else {
                     return (*window_id, Ok(None));
                 };
-                let result = match facts_by_pid.get(&window.pid) {
-                    Some(Ok(facts)) => Ok(Some(super::accessibility::live_window(
-                        window,
-                        facts.get(window_id),
-                    ))),
-                    Some(Err(error)) => Err(error.clone()),
-                    None => Ok(None),
-                };
+                if let Some(error) = snapshot_window_error(&snapshot, *window_id, window.pid) {
+                    return (*window_id, Err(error));
+                }
+                let facts = snapshot.facts_by_window.get(window_id);
+                let hidden = snapshot
+                    .hidden_by_pid
+                    .get(&window.pid)
+                    .copied()
+                    .unwrap_or(false);
+                let result = Ok(Some(super::accessibility::live_window(
+                    window, facts, hidden,
+                )));
                 (*window_id, result)
             })
             .collect()
     }
 
+    fn prepare_window_snapshot(&self) -> bool {
+        self.snapshots.prepare()
+    }
+
+    fn ensure_window_snapshot(&self) {
+        self.snapshots.ensure_ready();
+    }
+
+    fn commit_window_snapshot(&self) {
+        self.snapshots.commit();
+    }
+
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
-        let Some(window) = super::cg::window_by_id(window_id)? else {
+        let snapshot = self.snapshots.current()?;
+        let Some(window) = snapshot.windows_by_id.get(&window_id) else {
             return Err(ReadError::Platform(format!(
                 "window #{} no longer exists",
                 window_id.0
             )));
         };
-        let facts = match super::accessibility::locate_window(window.pid, window.id)? {
-            Some(element) => super::accessibility::read_facts(&element)?,
-            None => Default::default(),
-        };
+        if let Some(error) = snapshot_window_error(&snapshot, window_id, window.pid) {
+            return Err(error);
+        }
+        let facts = snapshot
+            .facts_by_window
+            .get(&window_id)
+            .cloned()
+            .unwrap_or_default();
         match super::skylight::constraints(window_id) {
             Ok(mut limits) => {
                 super::accessibility::apply_attribute_limits(&mut limits, &facts);
@@ -243,28 +245,48 @@ impl WindowReading for SystemDesktop {
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
-        let Some((window_id, pid, element)) = super::accessibility::focused_window()? else {
+        let snapshot = self.snapshots.current()?;
+        let Some(focused) = snapshot.focused.clone()? else {
             return Ok(None);
         };
-        let mut window = super::cg::window_by_id(window_id)?.unwrap_or(Window {
-            id: window_id,
-            pid,
-            app_name: None,
-            layer: spool_domain::WindowLayer::Normal,
-            is_on_screen: true,
-            snapshot: None,
-            cg_bounds: None,
-        });
-        window.pid = pid;
-        let facts = super::accessibility::read_facts(&element)?;
+        let mut window = snapshot
+            .windows_by_id
+            .get(&focused.window_id)
+            .cloned()
+            .unwrap_or(Window {
+                id: focused.window_id,
+                pid: focused.pid,
+                app_name: None,
+                layer: spool_domain::WindowLayer::Normal,
+                is_on_screen: true,
+                snapshot: None,
+                cg_bounds: None,
+            });
+        window.pid = focused.pid;
+        let hidden = snapshot
+            .hidden_by_pid
+            .get(&focused.pid)
+            .copied()
+            .unwrap_or(false);
         Ok(Some(super::accessibility::live_window(
             window,
-            Some(&facts),
+            Some(&focused.facts),
+            hidden,
         )))
     }
 
     fn window_ids_at(&self, point: spool_domain::Point) -> Result<Vec<WindowId>, ReadError> {
-        super::cg::window_ids_at(point)
+        let snapshot = self.snapshots.current()?;
+        Ok(snapshot
+            .windows
+            .iter()
+            .filter(|window| {
+                window
+                    .cg_bounds
+                    .is_some_and(|bounds| spool_domain::contains_point(bounds, point))
+            })
+            .map(|window| window.id)
+            .collect())
     }
 }
 
@@ -385,13 +407,17 @@ impl WindowSpaceMoving for SystemDesktop {
         window_ids: &[WindowId],
         space: SpaceId,
     ) -> WindowSpaceMoveOutcome {
-        super::window_space_worker::move_windows_to_space(window_ids, space)
+        let outcome = super::window_space_worker::move_windows_to_space(window_ids, space);
+        self.invalidate_window_snapshot();
+        outcome
     }
 }
 
 impl SpaceSwitching for SystemDesktop {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
-        super::skylight::switch_space(space, display)
+        let outcome = super::skylight::switch_space(space, display);
+        self.invalidate_window_snapshot();
+        outcome
     }
 }
 

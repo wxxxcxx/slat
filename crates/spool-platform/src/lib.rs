@@ -15,6 +15,7 @@ mod system_observation;
 mod system_stage_manager;
 mod system_standin;
 mod system_window_writer;
+mod window_snapshot;
 mod window_space_worker;
 
 use dispatch2::{DispatchQueue, DispatchTime};

@@ -1492,6 +1492,12 @@ where
         if !self.desktop_io_enabled {
             return;
         }
+        self.desktop.ensure_window_snapshot();
+        self.sync_visible_spaces_with_snapshot(apply_layout);
+        self.desktop.commit_window_snapshot();
+    }
+
+    fn sync_visible_spaces_with_snapshot(&mut self, apply_layout: bool) {
         let visible = match self.visible_spaces() {
             Ok(visible) => visible,
             Err(error) => {

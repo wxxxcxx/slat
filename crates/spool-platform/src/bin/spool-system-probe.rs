@@ -517,6 +517,8 @@ fn probe_environment(desktop: &SystemDesktop) -> Result<(), ProbeFailure> {
 
 fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     let desktop = SystemDesktop::new();
+    desktop.ensure_window_snapshot();
+    desktop.commit_window_snapshot();
     let permissions = desktop.permissions();
     probe_log!(
         "accessibility_permission={} screen_capture_permission={}",

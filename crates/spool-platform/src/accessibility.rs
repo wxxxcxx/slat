@@ -7,7 +7,7 @@ use spool_domain::{
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 
-const MESSAGING_TIMEOUT_SECONDS: f32 = 0.25;
+const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;
 static ENHANCED_UI_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 unsafe extern "C" {
@@ -305,9 +305,11 @@ pub(crate) fn is_standard_window(facts: &AXWindowFacts) -> Option<bool> {
         .map(|subrole| subrole == "AXStandardWindow")
 }
 
-pub(crate) fn live_window(window: Window, facts: Option<&AXWindowFacts>) -> LiveWindow {
-    let hidden = super::appkit::app_is_hidden(window.pid.0)
-        || application_is_hidden(window.pid).unwrap_or(false);
+pub(crate) fn live_window(
+    window: Window,
+    facts: Option<&AXWindowFacts>,
+    hidden: bool,
+) -> LiveWindow {
     LiveWindow {
         window,
         frame: facts.and_then(|facts| facts.frame),
@@ -449,5 +451,32 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
         ReadError::Timeout(operation.into())
     } else {
         ReadError::Platform(format!("{operation} failed with AXError({})", error.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{MESSAGING_TIMEOUT_SECONDS, ax_error};
+    use objc2_application_services::AXError;
+    use spool_domain::ReadError;
+
+    #[test]
+    fn messaging_timeout_is_fixed_at_500ms_and_cannot_complete_maps_to_timeout() {
+        assert_eq!(MESSAGING_TIMEOUT_SECONDS, 0.5);
+        assert_eq!(
+            ax_error(AXError::CannotComplete, "AXWindows"),
+            ReadError::Timeout("AXWindows".into())
+        );
+        assert_eq!(
+            ax_error(AXError::APIDisabled, "AXWindows"),
+            ReadError::AccessibilityDenied
+        );
+        assert_eq!(
+            ax_error(AXError::Failure, "AXWindows"),
+            ReadError::Platform(format!(
+                "AXWindows failed with AXError({})",
+                AXError::Failure.0
+            ))
+        );
     }
 }

@@ -69,6 +69,10 @@ struct TestWorld {
     window_move_requests: Vec<(Vec<WindowId>, SpaceId)>,
     space_switch_requests: Vec<(SpaceId, DisplayId)>,
     switch_space_outcome: SpaceSwitchOutcome,
+    snapshot_pending: bool,
+    snapshot_prepares: usize,
+    snapshot_ensures: usize,
+    snapshot_commits: usize,
 }
 
 impl WindowReading for TestDesktop {
@@ -126,6 +130,20 @@ impl WindowReading for TestDesktop {
                 live.frame = world.frames.get(&window_id).copied();
                 live
             }))
+    }
+
+    fn prepare_window_snapshot(&self) -> bool {
+        let mut world = self.0.borrow_mut();
+        world.snapshot_prepares += 1;
+        !world.snapshot_pending
+    }
+
+    fn ensure_window_snapshot(&self) {
+        self.0.borrow_mut().snapshot_ensures += 1;
+    }
+
+    fn commit_window_snapshot(&self) {
+        self.0.borrow_mut().snapshot_commits += 1;
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
@@ -641,6 +659,10 @@ fn host_with_state_components_and_stage_manager(
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
+        snapshot_pending: false,
+        snapshot_prepares: 0,
+        snapshot_ensures: 0,
+        snapshot_commits: 0,
     };
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();
@@ -3608,6 +3630,10 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
+        snapshot_pending: false,
+        snapshot_prepares: 0,
+        snapshot_ensures: 0,
+        snapshot_commits: 0,
     };
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
@@ -8106,4 +8132,59 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
             .floating_layer()
             .contains(WindowId(9))
     );
+}
+
+#[test]
+fn dirty_tick_waits_for_window_snapshot_without_losing_or_recounting_dirty_reasons() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.on_tick();
+
+    let reconciles_before = host.completed_reconciles;
+    let prepares_before = world.borrow().snapshot_prepares;
+    let reads_before = world.borrow().reads;
+    let commits_before = world.borrow().snapshot_commits;
+    world.borrow_mut().snapshot_pending = true;
+
+    host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
+    host.on_tick();
+    assert_eq!(world.borrow().snapshot_prepares, prepares_before + 1);
+    assert_eq!(host.completed_reconciles, reconciles_before);
+    assert_eq!(world.borrow().reads, reads_before);
+    assert_eq!(world.borrow().snapshot_commits, commits_before);
+    assert_eq!(
+        host.scheduler
+            .dirty_reason_counts()
+            .get(&spool_domain::DirtyReason::WindowMinimized)
+            .copied(),
+        Some(1)
+    );
+
+    host.on_tick();
+    assert_eq!(world.borrow().snapshot_prepares, prepares_before + 2);
+    assert_eq!(host.completed_reconciles, reconciles_before);
+    assert_eq!(
+        host.scheduler
+            .dirty_reason_counts()
+            .get(&spool_domain::DirtyReason::WindowMinimized)
+            .copied(),
+        Some(1)
+    );
+
+    world.borrow_mut().snapshot_pending = false;
+    host.on_tick();
+    assert_eq!(world.borrow().snapshot_prepares, prepares_before + 3);
+    assert_eq!(host.completed_reconciles, reconciles_before + 1);
+    assert!(world.borrow().reads > reads_before);
+    assert!(world.borrow().snapshot_commits > commits_before);
+
+    host.on_tick();
+    assert_eq!(world.borrow().snapshot_prepares, prepares_before + 3);
+    assert_eq!(host.completed_reconciles, reconciles_before + 1);
+
+    let ensures_before = world.borrow().snapshot_ensures;
+    let commits_before_manual = world.borrow().snapshot_commits;
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert!(world.borrow().snapshot_ensures > ensures_before);
+    assert!(world.borrow().snapshot_commits > commits_before_manual);
 }

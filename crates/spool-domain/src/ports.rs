@@ -147,6 +147,20 @@ pub trait WindowReading {
             .collect()
     }
 
+    /// Request a fresh window snapshot for the next reconcile. Implementations
+    /// without asynchronous snapshotting are always ready.
+    fn prepare_window_snapshot(&self) -> bool {
+        true
+    }
+
+    /// Ensure an un-invalidated window snapshot is ready for an explicit
+    /// synchronous command or restore path.
+    fn ensure_window_snapshot(&self) {}
+
+    /// Acknowledge that the snapshot returned by the last successful prepare
+    /// was consumed by a reconcile.
+    fn commit_window_snapshot(&self) {}
+
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError>;
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError>;

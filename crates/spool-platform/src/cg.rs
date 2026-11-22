@@ -6,10 +6,7 @@ use objc2_core_graphics::{
     kCGWindowBounds, kCGWindowIsOnscreen, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerName,
     kCGWindowOwnerPID, kCGWindowSharingState,
 };
-use spool_domain::{
-    Point, ProcessId, ReadError, Rect, Window, WindowId, WindowLayer, WindowSnapshot,
-    contains_point,
-};
+use spool_domain::{ProcessId, ReadError, Rect, Window, WindowId, WindowLayer, WindowSnapshot};
 use std::ptr::NonNull;
 
 pub(crate) fn screen_capture_granted() -> bool {
@@ -39,18 +36,6 @@ pub(crate) fn enumerate_all() -> Result<Vec<Window>, ReadError> {
 
 pub(crate) fn window_by_id(id: WindowId) -> Result<Option<Window>, ReadError> {
     Ok(enumerate_all()?.into_iter().find(|window| window.id == id))
-}
-
-pub(crate) fn window_ids_at(point: Point) -> Result<Vec<WindowId>, ReadError> {
-    Ok(enumerate_all()?
-        .into_iter()
-        .filter(|window| {
-            window
-                .cg_bounds
-                .is_some_and(|bounds| contains_point(bounds, point))
-        })
-        .map(|window| window.id)
-        .collect())
 }
 
 fn decode_window(dictionary: &CFDictionary<CFString, CFType>) -> Option<Window> {

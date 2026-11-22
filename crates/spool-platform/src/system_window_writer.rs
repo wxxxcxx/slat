@@ -12,6 +12,25 @@ impl SystemWindowWriter {
         Self
     }
 
+    fn window_pid(window_id: WindowId) -> Result<spool_domain::ProcessId, WindowWriteError> {
+        super::cg::window_by_id(window_id)
+            .map_err(|error| WindowWriteError::Platform(error.to_string()))?
+            .map(|window| window.pid)
+            .ok_or(WindowWriteError::WindowNotFound(window_id))
+    }
+
+    fn element_for_pid(
+        pid: spool_domain::ProcessId,
+        window_id: WindowId,
+    ) -> Result<
+        objc2_core_foundation::CFRetained<objc2_application_services::AXUIElement>,
+        WindowWriteError,
+    > {
+        super::accessibility::locate_window(pid, window_id)
+            .map_err(map_read_error)?
+            .ok_or(WindowWriteError::WindowNotFound(window_id))
+    }
+
     fn element(
         &self,
         window_id: WindowId,
@@ -19,12 +38,8 @@ impl SystemWindowWriter {
         objc2_core_foundation::CFRetained<objc2_application_services::AXUIElement>,
         WindowWriteError,
     > {
-        let window = super::cg::window_by_id(window_id)
-            .map_err(|error| WindowWriteError::Platform(error.to_string()))?
-            .ok_or(WindowWriteError::WindowNotFound(window_id))?;
-        super::accessibility::locate_window(window.pid, window_id)
-            .map_err(map_read_error)?
-            .ok_or(WindowWriteError::WindowNotFound(window_id))
+        let pid = Self::window_pid(window_id)?;
+        Self::element_for_pid(pid, window_id)
     }
 
     fn run_protocol(
@@ -34,6 +49,10 @@ impl SystemWindowWriter {
         super::accessibility::set_position(element, "AXPosition", frame.origin)?;
         super::accessibility::set_size(element, "AXSize", frame.size)?;
         super::accessibility::set_position(element, "AXPosition", frame.origin)
+    }
+
+    fn invalidate_snapshot() {
+        super::window_snapshot::WindowSnapshotCache::shared().invalidate();
     }
 }
 
@@ -48,10 +67,8 @@ impl WindowWriting for SystemWindowWriter {
         frame: Rect,
         clamping: bool,
     ) -> Result<(), WindowWriteError> {
-        let window = super::cg::window_by_id(window_id)
-            .map_err(|error| WindowWriteError::Platform(error.to_string()))?
-            .ok_or(WindowWriteError::WindowNotFound(window_id))?;
-        let element = self.element(window_id)?;
+        let pid = Self::window_pid(window_id)?;
+        let element = Self::element_for_pid(pid, window_id)?;
         let target = if clamping {
             let limits = SystemDesktop::new()
                 .size_limits(window_id)
@@ -66,40 +83,56 @@ impl WindowWriting for SystemWindowWriter {
             frame
         };
 
-        super::accessibility::with_enhanced_ui_disabled(window.pid, || {
+        let result = super::accessibility::with_enhanced_ui_disabled(pid, || {
             Self::run_protocol(&element, target)
-        })
+        });
+        Self::invalidate_snapshot();
+        result
     }
 
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
-        Self::run_protocol(&element, frame)
+        let result = Self::run_protocol(&element, frame);
+        Self::invalidate_snapshot();
+        result
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
-        super::accessibility::perform_action(&element, "AXRaise")
+        let result = super::accessibility::perform_action(&element, "AXRaise");
+        Self::invalidate_snapshot();
+        result
     }
 
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        let window = super::cg::window_by_id(window_id)
-            .map_err(|error| WindowWriteError::Platform(error.to_string()))?
-            .ok_or(WindowWriteError::WindowNotFound(window_id))?;
-        if !super::appkit::activate_application(window.pid.0) {
+        let pid = Self::window_pid(window_id)?;
+        if !super::appkit::activate_application(pid.0) {
             return Err(WindowWriteError::Platform(format!(
                 "application for window #{} refused activation",
                 window_id.0
             )));
         }
-        let element = self.element(window_id)?;
-        super::accessibility::perform_action(&element, "AXRaise")?;
-        super::accessibility::set_boolean(&element, "AXMain", true)?;
-        super::accessibility::set_boolean(&element, "AXFocused", true)
+        let element = match Self::element_for_pid(pid, window_id) {
+            Ok(element) => element,
+            Err(error) => {
+                Self::invalidate_snapshot();
+                return Err(error);
+            }
+        };
+        let result = (|| {
+            super::accessibility::perform_action(&element, "AXRaise")?;
+            super::accessibility::set_boolean(&element, "AXMain", true)?;
+            super::accessibility::set_boolean(&element, "AXFocused", true)
+        })();
+        Self::invalidate_snapshot();
+        result
     }
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
-        super::accessibility::set_boolean(&element, "AXMinimized", true)
+        let result = super::accessibility::set_boolean(&element, "AXMinimized", true);
+        Self::invalidate_snapshot();
+        result
     }
 }
 
