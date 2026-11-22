@@ -310,6 +310,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Spawn two helpers in a Window Chain and focus the first.", "Toggle the first helper into Floating Layer; leave the sibling tiled.", "Snapshot frame, membership, AX and daemon focus, tree ownership, and display current Spaces.", "Submit directional and exact-DisplayID display moves with follow=true.", "Verify requiresTilingContainer and compare every snapshot fact."),
         ("Both selectors return requiresTilingContainer.", "Frame and exclusive Space membership are unchanged.", "AX focus, daemon focusedWindowID, Focus Owner, Window Chain, tree ownership, current Space, and follow-visible display Spaces are unchanged.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
         ("Send quit to the probe daemon.", "Restore the helper's original Space and frame."),
+        granularity_rationale="Directional and exact-DisplayID rejection share one Floating Focus fixture because they are selectors for the same command and both must return the same outcome without side effects.",
     ),
     RegressionCase(
         "RM-APP-001",

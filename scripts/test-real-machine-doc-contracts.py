@@ -83,6 +83,10 @@ def test_aggregated_capability_requires_matching_granularity_rationale():
 
     assert any("granularity" in error and rationale in error for error in errors), errors
 
+    documented_only = document + f"- Granularity：{rationale}\n"
+    errors = validate([case()], documented_only)
+    assert any("granularity" in error and rationale in error for error in errors), errors
+
 
 def test_evidence_descendant_may_only_change_evidence_documents():
     contract = evidence_contract()

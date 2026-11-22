@@ -1062,12 +1062,14 @@ mod tests {
     }
 
     #[test]
-    fn display_move_rejection_frame_comparison_allows_ax_rounding() {
+    fn cleanup_and_rejection_use_distinct_frame_tolerances() {
         let expected = Rect::new(10.0, 20.0, 100.0, 200.0);
         let one_point = Rect::new(11.0, 20.0, 100.0, 200.0);
         let beyond_rounding = Rect::new(11.01, 20.0, 100.0, 200.0);
 
         assert!(!FloatingGeometry::rects_equal(expected, one_point));
+        assert!(!FloatingGeometry::rects_identical(expected, one_point));
+        assert!(FloatingGeometry::rects_identical(expected, expected));
         assert!(frames_match_with_accessibility_rounding(
             expected, one_point
         ));

@@ -154,13 +154,13 @@ def validate_real_machine_runbook_contract(cases, document: str):
                 f"runner capability {case.title!r}"
             )
         rationale = getattr(case, "granularity_rationale", None)
-        if rationale is not None:
-            granularity = runbook_case_field(entry, "Granularity")
-            if granularity != [rationale]:
-                errors.append(
-                    f"{case.case_id} runbook granularity {granularity!r} does not "
-                    f"match runner rationale {rationale!r}"
-                )
+        granularity = runbook_case_field(entry, "Granularity")
+        expected_granularity = [rationale] if rationale is not None else []
+        if granularity != expected_granularity:
+            errors.append(
+                f"{case.case_id} runbook granularity {granularity!r} does not "
+                f"match runner rationale {rationale!r}"
+            )
     return errors
 
 
