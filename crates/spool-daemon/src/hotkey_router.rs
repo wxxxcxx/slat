@@ -61,6 +61,7 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
             }
             (RPCMethod::MoveContainerToDisplay, Some(params))
         }
+        HotkeyCommand::Maximize => (RPCMethod::Maximize, None),
     };
     let mut request = RPCRequest::with_method(id, method);
     request.params = params;
@@ -160,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn bundled_default_file_loads_40_bindings_and_routes_each_one() {
+    fn bundled_default_file_loads_expected_bindings_and_routes_each_one() {
         let bindings = spool_config::parse_bindings(spool_config::bundled_default()).unwrap();
         let expected = [
             ("alt+r", spool_ipc::RPCMethod::Reconcile, None),
@@ -180,6 +181,7 @@ mod tests {
                 spool_ipc::RPCMethod::Focus,
                 focus_params("toggleLayer"),
             ),
+            ("alt+enter", spool_ipc::RPCMethod::Maximize, None),
             (
                 "alt+shift+h",
                 spool_ipc::RPCMethod::Layout,
@@ -332,7 +334,7 @@ mod tests {
             ),
             ("ctrl+alt+shift+cmd+q", spool_ipc::RPCMethod::Quit, None),
         ];
-        assert_eq!(bindings.len(), 40);
+        assert_eq!(bindings.len(), 41);
         assert_eq!(bindings.len(), expected.len());
         for (binding, (chord, method, expected_params)) in bindings.into_iter().zip(expected) {
             assert_eq!(binding.chord, KeyChord::parse(chord).unwrap());
@@ -390,6 +392,7 @@ mod tests {
                 HotkeyCommand::Focus(FocusCommand::ToggleLayer),
                 spool_ipc::RPCMethod::Focus,
             ),
+            (HotkeyCommand::Maximize, spool_ipc::RPCMethod::Maximize),
             (HotkeyCommand::ToggleTiling, spool_ipc::RPCMethod::Toggle),
             (
                 HotkeyCommand::ToggleWindowLayer,

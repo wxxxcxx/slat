@@ -17,7 +17,7 @@ use spool_domain::{
     StandIn, StandInContent, StandInPresenter, Window, WindowClass, WindowFactChange,
     WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
     WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
-    WindowWriting, frame_is_visible,
+    WindowWriting, frame_is_visible, is_offscreen,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -73,6 +73,7 @@ struct TestWorld {
     snapshot_prepares: usize,
     snapshot_ensures: usize,
     snapshot_commits: usize,
+    events: Rc<RefCell<Vec<String>>>,
 }
 
 impl WindowReading for TestDesktop {
@@ -315,6 +316,10 @@ impl WindowWriting for TestWriter {
     ) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
         world.writes += 1;
+        world
+            .events
+            .borrow_mut()
+            .push(format!("write:{}", window_id.0));
         if world.reject_writes_for == Some(window_id) {
             return Err(WindowWriteError::Platform("synthetic refusal".into()));
         }
@@ -329,6 +334,10 @@ impl WindowWriting for TestWriter {
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
         world.interactive_writes += 1;
+        world
+            .events
+            .borrow_mut()
+            .push(format!("write:{}", window_id.0));
         if world.reject_writes_for == Some(window_id) {
             return Err(WindowWriteError::Platform("synthetic refusal".into()));
         }
@@ -527,6 +536,14 @@ impl StandInPresenter for RecordingEngineStandIns {
                 .push(format!("dismiss:{}", stand_in.0));
         }
     }
+
+    fn reveal_real(&mut self, stand_in: StandIn) {
+        if self.presented.contains(&stand_in) {
+            self.events
+                .borrow_mut()
+                .push(format!("raise:{}", stand_in.0));
+        }
+    }
 }
 
 impl EngineStandIns for RecordingEngineStandIns {
@@ -663,6 +680,7 @@ fn host_with_state_components_and_stage_manager(
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();
@@ -1002,6 +1020,483 @@ fn current_split_handles(
     let view = current_view(&host.engine);
     let tree = view.spine_tree();
     spool_domain::split_handle_placements(&tree, display.visible_frame)
+}
+
+#[test]
+fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    assert!(host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize));
+    assert!(host.focused_window_is_managed());
+
+    world.borrow_mut().focused_window = Some(WindowId(99));
+    assert!(!host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize));
+    assert!(!host.focused_window_is_managed());
+
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    world.borrow_mut().focused_window = Some(WindowId(99));
+    assert!(
+        !host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize),
+        "an unmanaged front application keeps Alt+Enter while Maximize is active"
+    );
+    assert!(host.engine.is_maximizing());
+    assert!(
+        host.hotkey_should_consume(spool_domain::HotkeyAction::Reconcile),
+        "only Maximize has a conditional consumption contract"
+    );
+}
+
+#[test]
+fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let display = host.target_display().unwrap().visible_frame;
+    let chain_before = layout_truth_snapshot(&host);
+    let writes_before = world.borrow().writes;
+    let interactive_before = world.borrow().interactive_writes;
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&display),
+        "the focused window owns the visible frame"
+    );
+    assert!(
+        world.borrow().interactive_writes > interactive_before,
+        "maximize writes must use the interactive, no-readback path"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "maximize must not run the settled readback layout"
+    );
+    assert_eq!(host.engine.maximize_target(), Some(WindowId(1)));
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert_eq!(host.engine.maximize_target(), None);
+    assert_eq!(layout_truth_snapshot(&host), chain_before);
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            assert_eq!(
+                world.borrow().frames.get(&window),
+                Some(&frame),
+                "exit rebuilds window {window:?} from the current chain"
+            );
+        }
+    }
+    assert!(
+        world.borrow().frames.contains_key(&WindowId(2)),
+        "the parked window is pulled back into a real frame"
+    );
+}
+
+#[test]
+fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or_recency() {
+    let (mut host, world, _) = host_with_state();
+    let floating = live_window(WindowId(3));
+    world.borrow_mut().windows.push(floating);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    host.start();
+    host.engine.add_floating_window(WindowId(3));
+    host.engine.focus_floating_window(WindowId(3));
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(3), Rect::new(300.0, 200.0, 400.0, 300.0));
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(3))
+        .unwrap()
+        .frame = Some(Rect::new(300.0, 200.0, 400.0, 300.0));
+    let layer_before = current_view(&host.engine).floating_layer().clone();
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    let display = host.target_display().unwrap().visible_frame;
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(3)), Some(&display));
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Floating(WindowId(3)));
+    assert_eq!(current_view(&host.engine).floating_layer(), &layer_before);
+    assert_eq!(
+        current_view(&host.engine).user_floating(),
+        &layer_before
+            .order()
+            .iter()
+            .copied()
+            .collect::<BTreeSet<_>>()
+    );
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(3)),
+        Some(&Rect::new(300.0, 200.0, 400.0, 300.0)),
+        "a normal floating target returns to its pre-maximize frame"
+    );
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Floating(WindowId(3)));
+    assert_eq!(current_view(&host.engine).floating_layer(), &layer_before);
+}
+
+#[test]
+fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
+    let (mut host, world, events) = {
+        let world = TestWorld {
+            windows: vec![live_window(WindowId(1))],
+            limits: HashMap::from([(
+                WindowId(1),
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            )]),
+            frames: HashMap::from([(WindowId(1), Rect::new(0.0, 25.0, 640.0, 480.0))]),
+            spaces: HashMap::from([(WindowId(1), vec![SpaceId(7)])]),
+            space: SpaceId(7),
+            reads: 0,
+            live_read_ids: Vec::new(),
+            limits_reads: 0,
+            writes: 0,
+            interactive_writes: 0,
+            fail_spaces_for: None,
+            fail_live_window_for: None,
+            fail_live_after_write_for: None,
+            fail_displays: false,
+            fail_windows: false,
+            clamp_frames_to: None,
+            reject_writes_for: None,
+            reject_activation_for: None,
+            vanish_activation_for: None,
+            vanish_all_activations: false,
+            reject_pointer_writes: false,
+            ignore_space_filter_for_display_enumeration: false,
+            activated: Vec::new(),
+            raised: Vec::new(),
+            backdrop: Vec::new(),
+            pointer: Point::new(0.0, 0.0),
+            layer_order: Vec::new(),
+            displays: Vec::new(),
+            focused_window: None,
+            fail_focused_window: false,
+            window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
+            move_window_limit: None,
+            window_move_memberships: None,
+            window_move_requests: Vec::new(),
+            space_switch_requests: Vec::new(),
+            switch_space_outcome: SpaceSwitchOutcome::Switched,
+            snapshot_pending: false,
+            snapshot_prepares: 0,
+            snapshot_ensures: 0,
+            snapshot_commits: 0,
+            events: Rc::new(RefCell::new(Vec::new())),
+        };
+        let state = Rc::new(RefCell::new(world));
+        let standins = RecordingEngineStandIns::default();
+        let events = standins.events.clone();
+        let host = EngineHost::new(
+            LayoutConfig {
+                padding: spool_domain::LayoutPadding {
+                    top: 0.0,
+                    bottom: 0.0,
+                    left: 0.0,
+                    right: 0.0,
+                },
+                gap: 0.0,
+                ..LayoutConfig::default()
+            },
+            EngineHostDependencies {
+                desktop: TestDesktop(state.clone()),
+                writer: TestWriter(state.clone()),
+                diagnostics: TestDiagnostics::default(),
+                desktop_diagnostics: TestDiagnostics::default(),
+                observer: Box::new(TestObserver::default()),
+                events: Box::new(FakeSystemEvents::default()),
+                pointer: Box::new(FakePointerInput::default()),
+                stage_manager: Box::new(FakeStageManager::default()),
+                ui: EngineUiPorts::new(
+                    Box::new(standins.clone()),
+                    Box::new(TestBackdrop(state.clone())),
+                    Box::new(TestInteraction),
+                ),
+                profile_store: crate::profile_store::SlotProfileStore::default(),
+            },
+        );
+        (host, state, events)
+    };
+
+    world.borrow_mut().events = events.clone();
+    host.start();
+    assert!(host.engine.parks_real_window(WindowId(1)));
+    let baseline = events.borrow().len();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let frame_events = events.borrow()[baseline..].to_vec();
+    let raise = frame_events
+        .iter()
+        .position(|event| event == "raise:1")
+        .expect("the real target is revealed");
+    let write = frame_events
+        .iter()
+        .position(|event| event == "write:1")
+        .expect("the target frame is written");
+    assert!(
+        raise < write,
+        "reveal precedes the frame write: {frame_events:?}"
+    );
+    assert!(
+        !frame_events.iter().any(|event| event == "dismiss:1"),
+        "the stand-in is retained until the next frame: {frame_events:?}"
+    );
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+
+    host.apply_current_layout();
+    let later = events.borrow().to_vec();
+    let dismiss = later
+        .iter()
+        .position(|event| event == "dismiss:1")
+        .expect("the next frame dismisses the stand-in");
+    assert!(
+        write < dismiss,
+        "the dismiss follows the accepted write: {later:?}"
+    );
+
+    let exit_baseline = events.borrow().len();
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    let exit_events = events.borrow()[exit_baseline..].to_vec();
+    assert!(
+        exit_events.iter().any(|event| event == "present:1"),
+        "a proxy target returns to its proxy presentation: {exit_events:?}"
+    );
+    assert!(
+        world
+            .borrow()
+            .frames
+            .get(&WindowId(1))
+            .is_some_and(|frame| { is_offscreen(*frame, &[Rect::new(0.0, 25.0, 1_000.0, 750.0)]) }),
+        "the proxy's real window returns offscreen: {:?}",
+        world.borrow().frames.get(&WindowId(1))
+    );
+}
+
+#[test]
+fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
+    let (mut host, world, events) = {
+        let world = TestWorld {
+            windows: vec![live_window(WindowId(1))],
+            limits: HashMap::from([(
+                WindowId(1),
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            )]),
+            frames: HashMap::from([(WindowId(1), Rect::new(0.0, 25.0, 640.0, 480.0))]),
+            spaces: HashMap::from([(WindowId(1), vec![SpaceId(7)])]),
+            space: SpaceId(7),
+            reads: 0,
+            live_read_ids: Vec::new(),
+            limits_reads: 0,
+            writes: 0,
+            interactive_writes: 0,
+            fail_spaces_for: None,
+            fail_live_window_for: None,
+            fail_live_after_write_for: None,
+            fail_displays: false,
+            fail_windows: false,
+            clamp_frames_to: None,
+            reject_writes_for: None,
+            reject_activation_for: None,
+            vanish_activation_for: None,
+            vanish_all_activations: false,
+            reject_pointer_writes: false,
+            ignore_space_filter_for_display_enumeration: false,
+            activated: Vec::new(),
+            raised: Vec::new(),
+            backdrop: Vec::new(),
+            pointer: Point::new(0.0, 0.0),
+            layer_order: Vec::new(),
+            displays: Vec::new(),
+            focused_window: None,
+            fail_focused_window: false,
+            window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
+            move_window_limit: None,
+            window_move_memberships: None,
+            window_move_requests: Vec::new(),
+            space_switch_requests: Vec::new(),
+            switch_space_outcome: SpaceSwitchOutcome::Switched,
+            snapshot_pending: false,
+            snapshot_prepares: 0,
+            snapshot_ensures: 0,
+            snapshot_commits: 0,
+            events: Rc::new(RefCell::new(Vec::new())),
+        };
+        let state = Rc::new(RefCell::new(world));
+        let standins = RecordingEngineStandIns::default();
+        let events = standins.events.clone();
+        let host = EngineHost::new(
+            LayoutConfig {
+                padding: spool_domain::LayoutPadding {
+                    top: 0.0,
+                    bottom: 0.0,
+                    left: 0.0,
+                    right: 0.0,
+                },
+                gap: 0.0,
+                ..LayoutConfig::default()
+            },
+            EngineHostDependencies {
+                desktop: TestDesktop(state.clone()),
+                writer: TestWriter(state.clone()),
+                diagnostics: TestDiagnostics::default(),
+                desktop_diagnostics: TestDiagnostics::default(),
+                observer: Box::new(TestObserver::default()),
+                events: Box::new(FakeSystemEvents::default()),
+                pointer: Box::new(FakePointerInput::default()),
+                stage_manager: Box::new(FakeStageManager::default()),
+                ui: EngineUiPorts::new(
+                    Box::new(standins.clone()),
+                    Box::new(TestBackdrop(state.clone())),
+                    Box::new(TestInteraction),
+                ),
+                profile_store: crate::profile_store::SlotProfileStore::default(),
+            },
+        );
+        (host, state, events)
+    };
+
+    world.borrow_mut().events = events.clone();
+    host.start();
+    assert!(host.engine.parks_real_window(WindowId(1)));
+    world.borrow_mut().reject_writes_for = Some(WindowId(1));
+    let baseline = events.borrow().len();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let frame_events = events.borrow()[baseline..].to_vec();
+    let _raise = frame_events
+        .iter()
+        .position(|event| event == "raise:1")
+        .expect("the real target is revealed even when the write will fail");
+    let _write = frame_events
+        .iter()
+        .position(|event| event == "write:1")
+        .expect("the refused frame write is observed");
+    assert!(
+        !frame_events.iter().any(|event| event == "dismiss:1"),
+        "a refused frame write must keep the stand-in: {frame_events:?}"
+    );
+}
+
+#[test]
+fn maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readback_writes() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+    let settled_writes_before = world.borrow().writes;
+
+    world.borrow_mut().reject_writes_for = Some(WindowId(1));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_ne!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&display),
+        "the refused maximize write must not be recorded as applied"
+    );
+    assert!(
+        host.engine.parks_real_window(WindowId(2)),
+        "the rest of the Space still moves to its maximize parking positions"
+    );
+    let interactive_after_entry = world.borrow().interactive_writes;
+    assert_eq!(
+        world.borrow().writes,
+        settled_writes_before,
+        "the failed maximize write remains on the interactive path"
+    );
+
+    world.borrow_mut().reject_writes_for = None;
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_tick();
+
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&display),
+        "the dirty reconcile retries the same idempotent maximize target"
+    );
+    assert!(
+        world.borrow().interactive_writes > interactive_after_entry,
+        "the retry uses the interactive write path"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        settled_writes_before,
+        "the retry must not switch to the settled layout/readback path"
+    );
 }
 
 fn layout_truth_snapshot(
@@ -3634,6 +4129,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
@@ -3746,6 +4242,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
     let standins = RecordingEngineStandIns::default();
@@ -3924,6 +4421,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));
         let standins = RecordingEngineStandIns::default();

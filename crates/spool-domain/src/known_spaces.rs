@@ -63,6 +63,41 @@ pub struct LiveWindowReconcileOutcome {
     pub restored_slot: Option<usize>,
 }
 
+/// Which durable layer a maximized window belongs to. Maximize never moves a
+/// window between the Window Chain and Floating Layer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaximizeLayer {
+    Tiling,
+    Floating,
+}
+
+/// Transient maximize facts for one Known Space. The target and return frame
+/// live here; all durable layout truth stays in the Window Chain, Slot Profile,
+/// Floating Layer and `user_floating`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaximizeState {
+    pub target: WindowId,
+    pub target_return_frame: Rect,
+    pub layer: MaximizeLayer,
+    pub target_was_parked: bool,
+    pub target_was_proxy: bool,
+    pub target_return_state: Option<crate::WindowTileState>,
+    pub parked_return_frames: BTreeMap<WindowId, Rect>,
+    pub parked_return_states: BTreeMap<WindowId, crate::WindowTileState>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct MaximizeExit {
+    pub target: WindowId,
+    pub target_return_frame: Rect,
+    pub layer: MaximizeLayer,
+    pub target_was_parked: bool,
+    pub target_was_proxy: bool,
+    pub target_return_state: Option<crate::WindowTileState>,
+    pub parked_return_frames: BTreeMap<WindowId, Rect>,
+    pub parked_return_states: BTreeMap<WindowId, crate::WindowTileState>,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ContainerSpaceMoveOutcome {
     Moved,
@@ -122,6 +157,7 @@ pub struct KnownSpaceState {
     focus_owner: FocusOwner,
     user_floating: BTreeSet<WindowId>,
     layout_memory: LayoutMemory,
+    maximize: Option<MaximizeState>,
 }
 
 impl KnownSpaceState {
@@ -134,6 +170,7 @@ impl KnownSpaceState {
             focus_owner: FocusOwner::None,
             user_floating: BTreeSet::new(),
             layout_memory: LayoutMemory::default(),
+            maximize: None,
         }
     }
 
@@ -290,6 +327,13 @@ impl KnownSpaceState {
         self.floating_layer.remove(window_id);
         self.user_floating.remove(&window_id);
         self.layout_memory.forget(window_id);
+        if let Some(maximize) = &mut self.maximize {
+            if maximize.target == window_id {
+                self.maximize = None;
+            } else {
+                maximize.parked_return_frames.remove(&window_id);
+            }
+        }
         if self.focus_owner == FocusOwner::Floating(window_id) || !self.is_focus_owner_valid() {
             self.restore_focus_owner();
         }
@@ -305,6 +349,68 @@ impl KnownSpaceState {
 
     fn contains_window(&self, window_id: WindowId) -> bool {
         self.window_chain.contains(window_id) || self.floating_layer.contains(window_id)
+    }
+
+    fn start_maximize(
+        &mut self,
+        target: WindowId,
+        target_return_frame: Rect,
+        parked_return_frames: BTreeMap<WindowId, Rect>,
+    ) -> Option<MaximizeState> {
+        if self.maximize.is_some() || !self.contains_window(target) {
+            return None;
+        }
+        let layer = if self.window_chain.contains(target) {
+            MaximizeLayer::Tiling
+        } else {
+            MaximizeLayer::Floating
+        };
+        let target_was_parked = self.layout_memory.parks_real_window(target);
+        let target_was_proxy = self.layout_memory.has_standin_proxy(target);
+        // A normal floating target returns to the frame it had when Maximize
+        // began. Only proxy presentation needs the remembered layout effect so
+        // the stand-in can be recreated after exit.
+        let target_return_state = target_was_proxy
+            .then(|| self.layout_memory.state_for_window(target))
+            .flatten();
+        let parked_return_states = parked_return_frames
+            .keys()
+            .filter_map(|window_id| {
+                self.layout_memory
+                    .state_for_window(*window_id)
+                    .map(|state| (*window_id, state))
+            })
+            .collect();
+        let state = MaximizeState {
+            target,
+            target_return_frame,
+            layer,
+            target_was_parked,
+            target_was_proxy,
+            target_return_state,
+            parked_return_frames,
+            parked_return_states,
+        };
+        self.focus_owner = match layer {
+            MaximizeLayer::Tiling => FocusOwner::Tiling(target),
+            MaximizeLayer::Floating => FocusOwner::Floating(target),
+        };
+        self.maximize = Some(state.clone());
+        Some(state)
+    }
+
+    fn stop_maximize(&mut self) -> Option<MaximizeExit> {
+        let state = self.maximize.take()?;
+        Some(MaximizeExit {
+            target: state.target,
+            target_return_frame: state.target_return_frame,
+            layer: state.layer,
+            target_was_parked: state.target_was_parked,
+            target_was_proxy: state.target_was_proxy,
+            target_return_state: state.target_return_state,
+            parked_return_frames: state.parked_return_frames,
+            parked_return_states: state.parked_return_states,
+        })
     }
 
     fn spine_tree(&self, config: &LayoutConfig) -> ContainerTree {
@@ -379,6 +485,18 @@ impl<'a> KnownSpaceView<'a> {
 
     pub fn layout_memory(&self) -> &'a LayoutMemory {
         &self.state.layout_memory
+    }
+
+    pub fn maximize(&self) -> Option<&'a MaximizeState> {
+        self.state.maximize.as_ref()
+    }
+
+    pub fn maximize_target(&self) -> Option<WindowId> {
+        self.state.maximize.as_ref().map(|state| state.target)
+    }
+
+    pub fn is_maximizing(&self) -> bool {
+        self.state.maximize.is_some()
     }
 
     pub fn user_floating(&self) -> &'a BTreeSet<WindowId> {
@@ -670,6 +788,32 @@ impl KnownSpaces {
     pub fn focused_window_id(&self) -> Option<WindowId> {
         self.current_view()
             .and_then(|view| view.focused_window_id())
+    }
+
+    pub fn maximize_for_space(&self, space: SpaceId) -> Option<&MaximizeState> {
+        self.spaces.get(&space)?.maximize.as_ref()
+    }
+
+    pub fn maximize_target(&self) -> Option<WindowId> {
+        self.current_view().and_then(|view| view.maximize_target())
+    }
+
+    pub fn is_maximizing(&self) -> bool {
+        self.current_view().is_some_and(|view| view.is_maximizing())
+    }
+
+    pub fn start_maximize(
+        &mut self,
+        target: WindowId,
+        target_return_frame: Rect,
+        parked_return_frames: BTreeMap<WindowId, Rect>,
+    ) -> Option<MaximizeState> {
+        self.current_state_mut()?
+            .start_maximize(target, target_return_frame, parked_return_frames)
+    }
+
+    pub fn stop_maximize(&mut self) -> Option<MaximizeExit> {
+        self.current_state_mut()?.stop_maximize()
     }
 
     /// World-import seam retained for deterministic probes. It imports the
@@ -1467,6 +1611,37 @@ impl KnownSpaces {
             diagnostics,
             standins,
             &mut state.layout_memory,
+        )
+    }
+
+    pub fn apply_maximize_layout(
+        &mut self,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        let config = self.config.clone();
+        let Some(state) = self.current_state_mut() else {
+            return LayoutPassReport::default();
+        };
+        let Some(maximize) = state.maximize.clone() else {
+            return LayoutPassReport::default();
+        };
+        let window_ids = state.window_ids();
+        crate::apply_maximize_layout(
+            crate::MaximizeLayoutContext {
+                window_ids: &window_ids,
+                target: maximize.target,
+                screen_bounds,
+                config: &config,
+                desktop,
+                writer,
+                diagnostics,
+            },
+            &mut state.layout_memory,
+            standins,
         )
     }
 
@@ -2275,5 +2450,46 @@ mod tests {
             Rect::new(0.0, 0.0, 1000.0, 800.0),
         );
         assert!((spaces.current_view().unwrap().slot_profile().ratio(0) - 0.2).abs() < 1e-12);
+    }
+
+    #[test]
+    fn maximize_preserves_durable_layout_truth_and_records_proxy_targets() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        spaces.add_floating_window(WindowId(4));
+        spaces.focus_floating_window(WindowId(4));
+        let chain_before = spaces.current_view().unwrap().window_chain().clone();
+        let profile_before = spaces.current_view().unwrap().slot_profile().clone();
+        let floating_before = spaces.current_view().unwrap().floating_layer().clone();
+
+        let target_return_frame = Rect::new(10.0, 20.0, 300.0, 200.0);
+        let parked =
+            std::collections::BTreeMap::from([(WindowId(2), Rect::new(40.0, 50.0, 400.0, 300.0))]);
+        let state = spaces
+            .start_maximize(WindowId(4), target_return_frame, parked.clone())
+            .unwrap();
+
+        assert_eq!(state.target, WindowId(4));
+        assert_eq!(state.layer, super::MaximizeLayer::Floating);
+        assert_eq!(state.target_return_frame, target_return_frame);
+        assert_eq!(state.parked_return_frames, parked);
+        assert!(spaces.is_maximizing());
+        assert_eq!(spaces.maximize_target(), Some(WindowId(4)));
+        assert_eq!(spaces.focus_owner(), FocusOwner::Floating(WindowId(4)));
+        let view = spaces.current_view().unwrap();
+        assert_eq!(view.window_chain(), &chain_before);
+        assert_eq!(view.slot_profile(), &profile_before);
+        assert_eq!(view.floating_layer(), &floating_before);
+        assert!(view.user_floating().contains(&WindowId(4)));
+
+        let exit = spaces.stop_maximize().unwrap();
+        assert_eq!(exit.target, WindowId(4));
+        assert_eq!(exit.layer, super::MaximizeLayer::Floating);
+        assert_eq!(exit.target_return_frame, target_return_frame);
+        assert_eq!(exit.parked_return_frames, parked);
+        assert!(!spaces.is_maximizing());
     }
 }

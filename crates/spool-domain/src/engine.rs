@@ -12,6 +12,7 @@ use crate::{
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EngineCommand {
+    Maximize,
     Toggle,
     ToggleFloating,
     Focus {
@@ -87,6 +88,9 @@ pub enum ContainerSwapOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineCommandResult {
+    Maximized {
+        outcome: MaximizeOutcome,
+    },
     Paused {
         reason: PauseReason,
     },
@@ -111,6 +115,25 @@ pub enum EngineCommandResult {
     SlotProfileEdited {
         outcome: SlotProfileEditOutcome,
     },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaximizeOutcome {
+    Entered,
+    Exited,
+    NoFocusedWindow,
+    Unsupported,
+}
+
+impl MaximizeOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Entered => "entered",
+            Self::Exited => "exited",
+            Self::NoFocusedWindow => "noFocusedWindow",
+            Self::Unsupported => "unsupported",
+        }
+    }
 }
 
 /// The engine's command entry and the owner of engine-level facts.
@@ -178,11 +201,14 @@ impl EngineState {
     /// command carries no geometry for.
     pub fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
         if let Some(reason) = self.pause_reason
-            && !matches!(command, EngineCommand::Toggle)
+            && !matches!(command, EngineCommand::Toggle | EngineCommand::Maximize)
         {
             return EngineCommandResult::Paused { reason };
         }
         match command {
+            EngineCommand::Maximize => EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            },
             EngineCommand::Toggle => {
                 self.tiling_enabled = !self.tiling_enabled;
                 if !self.tiling_enabled {
@@ -541,6 +567,44 @@ impl EngineState {
     ) -> LayoutPassReport {
         self.spaces
             .apply_interactive_layout(screen_bounds, writer, diagnostics, standins)
+    }
+
+    pub fn apply_maximize_layout(
+        &mut self,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces
+            .apply_maximize_layout(screen_bounds, desktop, writer, diagnostics, standins)
+    }
+
+    pub fn maximize_for_space(&self, space: SpaceId) -> Option<&crate::MaximizeState> {
+        self.spaces.maximize_for_space(space)
+    }
+
+    pub fn maximize_target(&self) -> Option<WindowId> {
+        self.spaces.maximize_target()
+    }
+
+    pub fn is_maximizing(&self) -> bool {
+        self.spaces.is_maximizing()
+    }
+
+    pub fn start_maximize(
+        &mut self,
+        target: WindowId,
+        target_return_frame: Rect,
+        parked_return_frames: BTreeMap<WindowId, Rect>,
+    ) -> Option<crate::MaximizeState> {
+        self.spaces
+            .start_maximize(target, target_return_frame, parked_return_frames)
+    }
+
+    pub fn stop_maximize(&mut self) -> Option<crate::MaximizeExit> {
+        self.spaces.stop_maximize()
     }
 }
 

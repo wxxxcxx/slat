@@ -375,7 +375,7 @@ mod tests {
         assert_eq!(config.window_corner_radius, 10.0);
         assert_eq!(config.snapshot_refresh_interval_ms, 500);
         assert_eq!(config.offscreen_corner, defaults.offscreen_corner);
-        assert_eq!(config.key_bindings.len(), 40);
+        assert_eq!(config.key_bindings.len(), 41);
         let chords = config
             .key_bindings
             .iter()
@@ -388,7 +388,7 @@ mod tests {
                 .map(|binding| binding.chord)
                 .collect::<std::collections::HashSet<_>>()
                 .len(),
-            40
+            41
         );
         for required in [
             "alt+home",

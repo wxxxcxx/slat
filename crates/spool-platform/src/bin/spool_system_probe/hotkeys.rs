@@ -28,7 +28,10 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
                 command: HotkeyCommand::ToggleTiling,
             },
         ],
-        move |binding| seen.borrow_mut().push(binding.command.action()),
+        move |binding| {
+            seen.borrow_mut().push(binding.command.action());
+            true
+        },
     );
     let report = manager.start();
     if !report.tap_created {
@@ -170,6 +173,7 @@ fn probe_all_default_hotkeys() -> Result<(), ProbeFailure> {
     let seen = Rc::clone(&actions);
     let mut manager = GlobalHotkeyManager::new(bindings.clone(), move |binding| {
         seen.borrow_mut().push(binding.command.action());
+        true
     });
     let report = manager.start();
     if !report.tap_created {
@@ -206,15 +210,15 @@ fn probe_all_default_hotkeys() -> Result<(), ProbeFailure> {
             "{downstream} matched default hotkey events escaped the consuming tap"
         )));
     }
-    probe_log!("global_hotkeys_default_40=dispatched_and_consumed");
+    probe_log!("global_hotkeys_default_41=dispatched_and_consumed");
     Ok(())
 }
 
 /// Independent expected table for the real event-tap probe. The default-file
 /// contract test separately parses `bundled_default.lua` and proves the same
-/// 40 routes, so neither source can drift without failing one of the pair.
+/// 41 routes, so neither source can drift without failing one of the pair.
 fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
-    let mut bindings = Vec::with_capacity(40);
+    let mut bindings = Vec::with_capacity(41);
     let mut bind = |chord: &str, command: HotkeyCommand| {
         bindings.push(KeyBinding {
             chord: KeyChord::parse(chord).unwrap(),
@@ -230,6 +234,7 @@ fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
     bind("alt+end", HotkeyCommand::Focus(FocusCommand::Last));
     bind("alt+f", HotkeyCommand::ToggleWindowLayer);
     bind("alt+g", HotkeyCommand::Focus(FocusCommand::ToggleLayer));
+    bind("alt+enter", HotkeyCommand::Maximize);
     bind("alt+shift+h", HotkeyCommand::Swap(FocusDirection::Left));
     bind("alt+shift+l", HotkeyCommand::Swap(FocusDirection::Right));
     bind("alt+shift+k", HotkeyCommand::Swap(FocusDirection::Up));
@@ -299,7 +304,7 @@ fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
         );
     }
     bind("ctrl+alt+shift+cmd+q", HotkeyCommand::Quit);
-    assert_eq!(bindings.len(), 40);
+    assert_eq!(bindings.len(), 41);
     bindings
 }
 

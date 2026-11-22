@@ -1843,7 +1843,7 @@ def config_surface(binary: Path, root: Path) -> None:
     if written != default_path.read_bytes():
         raise AssertionError("config reset did not write the bundled default byte-for-byte")
     check(["config", "check"], 0, "ok")
-    effective = check(["config", "effective"], 0, "keys: 40")
+    effective = check(["config", "effective"], 0, "keys: 41")
     for removed in ("alt+p ", "alt+c ", "alt+v ", "alt+t "):
         if removed in effective[1]:
             raise AssertionError(f"obsolete default chord remained active: {removed!r}")

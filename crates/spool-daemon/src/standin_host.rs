@@ -153,6 +153,12 @@ impl StandInPresenter for ManagedStandIns {
             }
         }
     }
+
+    fn reveal_real(&mut self, stand_in: StandIn) {
+        if self.presented_rects.contains_key(&stand_in) {
+            let _ = self.writer.raise(stand_in);
+        }
+    }
 }
 
 impl EngineStandIns for ManagedStandIns {

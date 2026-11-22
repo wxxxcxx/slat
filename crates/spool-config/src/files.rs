@@ -245,7 +245,7 @@ mod tests {
             "gap = 99\n"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), bundled_default());
-        assert_eq!(check(&path).unwrap().key_bindings.len(), 40);
+        assert_eq!(check(&path).unwrap().key_bindings.len(), 41);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -281,7 +281,7 @@ mod tests {
         let directory = temp_dir("startup");
         let path = directory.join("spool/init.lua");
         let config = load_startup(&path);
-        assert_eq!(config.key_bindings.len(), 40);
+        assert_eq!(config.key_bindings.len(), 41);
         assert_eq!(fs::read_to_string(&path).unwrap(), bundled_default());
 
         fs::write(&path, "gap = 30\n").unwrap();
@@ -299,7 +299,7 @@ mod tests {
         fs::write(&path, "gap = 40\nwindowCornerRadius = 'round'\n").unwrap();
         let config = load_startup(&path);
         assert_eq!(config.gap, 12.0);
-        assert_eq!(config.key_bindings.len(), 40);
+        assert_eq!(config.key_bindings.len(), 41);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "gap = 40\nwindowCornerRadius = 'round'\n"

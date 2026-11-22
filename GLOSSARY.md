@@ -95,6 +95,14 @@ Spine Tree 内部使用的派生比例权重。用户可编辑的源事实是 **
 **Padding（边距）**：
 屏幕可用区（`visibleFrame`，已排除菜单栏与 Dock）向内再收缩的距离。
 
+**Maximize（放大）**：
+把当前 Focus Owner 指向的 Managed Window 铺满其当前显示器 `visibleFrame` 的瞬时布局模式；菜单栏与 Dock 保留。它不改 Window Chain、Slot Profile、Focus Owner 或 Floating Layer 顺序，其他 Managed Window 在该模式下被临时 park。
+_避免_：Native Fullscreen、zoom（两者会把“保留菜单栏与 Dock”和原生全屏混为一谈）
+
+**Maximize Return Frame（放大返回 frame）**：
+进入 Maximize 时记录的窗口 frame，只用于退出时先覆盖再还原同一窗口；它不是布局真值，也不跨 daemon 会话持久化。
+_避免_：maximized frame、restore tree（前者是目标帧，后者会制造第二份布局真值）
+
 **Retile（重排 / 重新平铺）**：
 按当前桌面快照重建 Window Chain 的动作。它会破坏已有链顺序；用户手动刷新走 **Manual Reconcile**，不是 Retile。
 _避免_：refresh、reconcile（两者可能保留现有 Window Chain）
@@ -262,6 +270,9 @@ _避免_：ticker、0.3 秒 scheduler tick、每 Loop 强制全量 AX reconcile�
 **Loop Boundary（循环边界）**：
 一个 Engine Loop 已吸收完本批输入、尚未执行本帧 reconcile 的唯一边界。Loop Boundary 每帧最多请求一次 Layout Scheduler 的 Dirty Mark；Gate 关闭时标记保留到后续 Loop。
 _避免_：source callback、AX callback（它们只能提交事实，不能直接执行对账）
+
+**Managed Window（纳管窗口）**：
+被某个 Known Space 的 Window Chain 或 Floating Layer 持有、因而受 Spool 布局与生命周期管理的真实窗口。Alt+Enter 只在系统焦点窗口是 Managed Window 时由 Spool 消费，否则键事件下传。
 
 **Reconcile（对账）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Window Chain、Slot Profile、焦点与 Layout Memory，在布局趟次从链和 profile 临时重建 Spine Tree，只修正成员、焦点与几何。

@@ -247,13 +247,21 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             engine.start();
         }
 
+        let shared_engine = Rc::new(RefCell::new(engine));
         let hotkeys = Rc::new(RefCell::new(GlobalHotkeyManager::new(hotkey_bindings, {
             let hotkey_tx = call_tx.clone();
+            let shared_engine = Rc::clone(&shared_engine);
             move |action| {
-                let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
+                let action_id = action.command.action();
+                let consume = shared_engine.borrow().hotkey_should_consume(action_id);
+                if consume {
+                    let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
+                }
+                consume
             }
         })));
         let hotkeys_for_pump = Rc::clone(&hotkeys);
+        let engine_for_pump = Rc::clone(&shared_engine);
         engine_loop::start(call_rx, call_tx.clone(), loop_hz, {
             let log_path = run_config.log_path.clone();
             let version = run_config.version.clone();
@@ -278,8 +286,12 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "quit_rpc"}),
                         );
                     }
-                    let response =
-                        dispatch_value(&call.request, &version, &mut engine, engine_loop);
+                    let response = dispatch_value(
+                        &call.request,
+                        &version,
+                        &mut engine_for_pump.borrow_mut(),
+                        engine_loop,
+                    );
                     if is_quit {
                         log_event(
                             &log_path,
@@ -318,7 +330,12 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "hotkey_quit"}),
                         );
                     }
-                    let response = dispatch_value(&request, &version, &mut engine, engine_loop);
+                    let response = dispatch_value(
+                        &request,
+                        &version,
+                        &mut engine_for_pump.borrow_mut(),
+                        engine_loop,
+                    );
                     log_event(
                         &log_path,
                         &version,
@@ -363,12 +380,18 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                         std::process::exit(0);
                     }
                 }
-                MainThreadInput::WindowFact(change) => engine.on_window_fact(change),
-                MainThreadInput::SystemEvent(event) => engine.on_system_event(event),
-                MainThreadInput::StageManager(observation) => {
-                    engine.on_stage_manager_observation(observation)
+                MainThreadInput::WindowFact(change) => {
+                    engine_for_pump.borrow_mut().on_window_fact(change)
                 }
-                MainThreadInput::Pointer(event) => engine.on_pointer_event(event),
+                MainThreadInput::SystemEvent(event) => {
+                    engine_for_pump.borrow_mut().on_system_event(event)
+                }
+                MainThreadInput::StageManager(observation) => engine_for_pump
+                    .borrow_mut()
+                    .on_stage_manager_observation(observation),
+                MainThreadInput::Pointer(event) => {
+                    engine_for_pump.borrow_mut().on_pointer_event(event)
+                }
                 MainThreadInput::ExitSignal(signal) => {
                     hotkeys.borrow_mut().stop();
                     log_event(
@@ -377,7 +400,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                         "shutdown_restore_started",
                         json!({"reason": "signal", "signal": signal}),
                     );
-                    let report = engine.shutdown();
+                    let report = engine_for_pump.borrow_mut().shutdown();
                     log_event(
                         &log_path,
                         &version,
@@ -404,7 +427,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     );
                     std::process::exit(0);
                 }
-                MainThreadInput::LoopBoundary => engine.on_tick(),
+                MainThreadInput::LoopBoundary => engine_for_pump.borrow_mut().on_tick(),
             }
         });
 
@@ -567,6 +590,7 @@ fn accept_loop(
 
 fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
     match method {
+        Some(RPCMethod::Maximize) => MAIN_THREAD_RPC_TIMEOUT,
         Some(
             RPCMethod::Reconcile
             | RPCMethod::Rescue
@@ -591,7 +615,8 @@ enum RpcAdmission {
 fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
     matches!(
         method,
-        RPCMethod::Reconcile
+        RPCMethod::Maximize
+            | RPCMethod::Reconcile
             | RPCMethod::Focus
             | RPCMethod::Swap
             | RPCMethod::Layout
@@ -759,6 +784,19 @@ fn dispatch_value(
             _ => RPCResponse::failure(
                 request.id.clone(),
                 "Toggle command returned a non-toggle result",
+            ),
+        },
+        RPCMethod::Maximize => match engine.execute(spool_domain::EngineCommand::Maximize) {
+            spool_domain::EngineCommandResult::Maximized { outcome } => {
+                RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+            }
+            spool_domain::EngineCommandResult::Paused { reason } => RPCResponse::failure(
+                request.id.clone(),
+                format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
+            ),
+            _ => RPCResponse::failure(
+                request.id.clone(),
+                "Maximize command returned an unexpected result",
             ),
         },
         RPCMethod::Layout => {
@@ -1396,6 +1434,7 @@ mod tests {
         let reason = Some(spool_domain::PauseReason::StageManager);
         for method in [
             RPCMethod::Reconcile,
+            RPCMethod::Maximize,
             RPCMethod::Focus,
             RPCMethod::Swap,
             RPCMethod::Layout,

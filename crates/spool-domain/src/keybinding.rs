@@ -169,10 +169,11 @@ pub enum HotkeyAction {
     MoveContainerToSpace,
     FocusDisplay,
     MoveContainerToDisplay,
+    Maximize,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 22] = [
+    pub const ALL: [Self; 23] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -195,6 +196,7 @@ impl HotkeyAction {
         Self::MoveContainerToSpace,
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
+        Self::Maximize,
     ];
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -221,6 +223,7 @@ impl HotkeyAction {
             "moveContainerToSpace" => Some(Self::MoveContainerToSpace),
             "focusDisplay" => Some(Self::FocusDisplay),
             "moveContainerToDisplay" => Some(Self::MoveContainerToDisplay),
+            "maximize" => Some(Self::Maximize),
             _ => None,
         }
     }
@@ -249,6 +252,7 @@ impl HotkeyAction {
             Self::MoveContainerToSpace => "moveContainerToSpace",
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
+            Self::Maximize => "maximize",
         }
     }
 }
@@ -267,6 +271,7 @@ pub enum HotkeyCommand {
     MoveContainerToDisplay { target: DisplayTarget, follow: bool },
     InsertFirst,
     InsertLast,
+    Maximize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -510,6 +515,16 @@ impl HotkeyCommand {
                     follow: follow.unwrap_or(false),
                 }
             }
+            HotkeyAction::Maximize => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Maximize
+            }
         };
         Ok(command)
     }
@@ -538,6 +553,7 @@ impl HotkeyCommand {
             Self::MoveContainerToDisplay { .. } => HotkeyAction::MoveContainerToDisplay,
             Self::InsertFirst => HotkeyAction::InsertFirst,
             Self::InsertLast => HotkeyAction::InsertLast,
+            Self::Maximize => HotkeyAction::Maximize,
         }
     }
 
@@ -567,6 +583,7 @@ impl HotkeyCommand {
             ),
             Self::InsertFirst => "insertFirst".into(),
             Self::InsertLast => "insertLast".into(),
+            Self::Maximize => "maximize".into(),
         }
     }
 }
@@ -808,6 +825,7 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
 
     KEY_TABLE.get(name).copied().or(match name {
         "esc" => Some(("escape", 53)),
+        "enter" => Some(("return", 36)),
         "[" => Some(("leftbracket", 33)),
         "]" => Some(("rightbracket", 30)),
         _ => None,

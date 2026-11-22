@@ -37,7 +37,7 @@ pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
 pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
-    PauseReason,
+    MaximizeOutcome, PauseReason,
 };
 pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
 pub use floating_geometry::{
@@ -60,13 +60,15 @@ pub use keybinding::{
 pub use known_spaces::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
     KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces,
-    LiveWindowReconcileOutcome, SlotProfileEditOutcome, SpaceCreationOutcome, WindowInsertError,
+    LiveWindowReconcileOutcome, MaximizeExit, MaximizeLayer, MaximizeState, SlotProfileEditOutcome,
+    SpaceCreationOutcome, WindowInsertError,
 };
 pub use layout::{
     FrameTransition, InstantTransition, LayoutMemory, LayoutPass, LayoutPassReport,
-    LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, ORIGIN_TOLERANCE, SIZE_TOLERANCE,
-    TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
-    apply_interactive_layout_with_policy, apply_layout, evaluate_window_state,
+    LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeLayoutContext,
+    ORIGIN_TOLERANCE, SIZE_TOLERANCE, TransitionKind, TransitionPolicy, WindowTileState,
+    apply_interactive_layout, apply_interactive_layout_with_policy, apply_layout,
+    apply_maximize_layout, apply_window_state, evaluate_window_state,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,

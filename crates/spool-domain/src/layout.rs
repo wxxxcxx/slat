@@ -270,7 +270,7 @@ fn valid_max(value: Option<f64>) -> Option<f64> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum LayoutEffect {
+pub(crate) enum LayoutEffect {
     PlaceRealWindow(Rect),
     SnapshotProxy {
         proxy_rect: Rect,
@@ -282,9 +282,39 @@ enum LayoutEffect {
         proxy_rect: Rect,
         offscreen_rect: Rect,
     },
+    ParkedRealWindow {
+        offscreen_rect: Rect,
+    },
 }
 
 impl LayoutEffect {
+    fn to_state(self) -> WindowTileState {
+        match self {
+            Self::PlaceRealWindow(frame) => WindowTileState::Normal { frame },
+            Self::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            } => WindowTileState::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            },
+            Self::IconProxy {
+                proxy_rect,
+                offscreen_rect,
+            } => WindowTileState::IconOnlyProxy {
+                proxy_rect,
+                offscreen_rect,
+            },
+            Self::ParkedRealWindow { offscreen_rect } => WindowTileState::Normal {
+                frame: offscreen_rect,
+            },
+        }
+    }
+
     fn from_state(state: &WindowTileState) -> Self {
         match state {
             WindowTileState::Normal { frame } | WindowTileState::Centered { frame, .. } => {
@@ -311,12 +341,12 @@ impl LayoutEffect {
         }
     }
 
-    const fn frame(self) -> Rect {
+    pub const fn frame(self) -> Rect {
         match self {
             Self::PlaceRealWindow(frame) => frame,
-            Self::SnapshotProxy { offscreen_rect, .. } | Self::IconProxy { offscreen_rect, .. } => {
-                offscreen_rect
-            }
+            Self::SnapshotProxy { offscreen_rect, .. }
+            | Self::IconProxy { offscreen_rect, .. }
+            | Self::ParkedRealWindow { offscreen_rect } => offscreen_rect,
         }
     }
 
@@ -372,6 +402,27 @@ impl LayoutMemory {
             LayoutEffect::PlaceRealWindow(frame) => Some(*frame),
             LayoutEffect::SnapshotProxy { proxy_rect, .. }
             | LayoutEffect::IconProxy { proxy_rect, .. } => Some(*proxy_rect),
+            LayoutEffect::ParkedRealWindow { .. } => None,
+        }
+    }
+
+    /// Whether the window currently has a stand-in covering it.
+    pub fn has_standin_proxy(&self, window_id: WindowId) -> bool {
+        matches!(
+            self.last_applied.get(&window_id),
+            Some(LayoutEffect::SnapshotProxy { .. } | LayoutEffect::IconProxy { .. })
+        )
+    }
+
+    /// The last projected window state, used by Maximize to restore a
+    /// floating target's original Normal or proxy presentation on exit.
+    pub fn state_for_window(&self, window_id: WindowId) -> Option<WindowTileState> {
+        match self.last_applied.get(&window_id)? {
+            LayoutEffect::PlaceRealWindow(frame) => Some(WindowTileState::Normal { frame: *frame }),
+            effect @ (LayoutEffect::SnapshotProxy { .. } | LayoutEffect::IconProxy { .. }) => {
+                Some(effect.to_state())
+            }
+            LayoutEffect::ParkedRealWindow { .. } => None,
         }
     }
 
@@ -410,6 +461,30 @@ impl LayoutMemory {
     }
 }
 
+/// Apply one remembered window state through the same prepare/write/finish
+/// path as a layout pass. This is used by Maximize exit for a floating
+/// target, which is not part of the Spine Tree projection.
+pub fn apply_window_state(
+    window_id: WindowId,
+    state: WindowTileState,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    let effect = LayoutEffect::from_state(&state);
+    prepare_effect(window_id, effect, standins);
+    report.writes += 1;
+    report.written_windows.push(window_id);
+    let result = write_effect(window_id, None, effect, writer, diagnostics, report);
+    if result.is_ok() {
+        finish_effect(window_id, effect, standins);
+        memory.record_applied(window_id, effect);
+    }
+    result
+}
+
 fn prepare_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn StandInPresenter) {
     match effect {
         LayoutEffect::PlaceRealWindow(_) => {}
@@ -432,6 +507,10 @@ fn prepare_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn 
         }
         LayoutEffect::IconProxy { proxy_rect, .. } => {
             standins.present(window_id, proxy_rect, StandInContent::IconOnly);
+            standins.unregister_snapshot(window_id);
+        }
+        LayoutEffect::ParkedRealWindow { .. } => {
+            standins.dismiss(window_id);
             standins.unregister_snapshot(window_id);
         }
     }
@@ -466,7 +545,8 @@ fn write_effect(
             })
         }
         LayoutEffect::SnapshotProxy { offscreen_rect, .. }
-        | LayoutEffect::IconProxy { offscreen_rect, .. } => {
+        | LayoutEffect::IconProxy { offscreen_rect, .. }
+        | LayoutEffect::ParkedRealWindow { offscreen_rect } => {
             writer.park(window_id, offscreen_rect).inspect_err(|error| {
                 report_error(
                     diagnostics,
@@ -512,6 +592,10 @@ pub struct LayoutPassReport {
     /// Windows whose write request returned success. This does not read the
     /// frame back; rejected requests must never seed layout echo suppression.
     pub accepted_windows: Vec<WindowId>,
+    /// Real windows whose frame write succeeded while a stand-in still covered
+    /// them. The caller dismisses these covers on the next layout pass, after
+    /// the real window has had one frame to accept the new geometry.
+    pub standin_dismissals: Vec<WindowId>,
 }
 
 /// A settled layout pass with an injectable transition policy. Construct this
@@ -728,6 +812,204 @@ impl<'a> LayoutPass<'a> {
     }
 }
 
+/// The window facts and ports for one transient Maximize pass.
+pub struct MaximizeLayoutContext<'a> {
+    pub window_ids: &'a [WindowId],
+    pub target: WindowId,
+    pub screen_bounds: Rect,
+    pub config: &'a LayoutConfig,
+    pub desktop: &'a dyn WindowReading,
+    pub writer: &'a dyn WindowWriting,
+    pub diagnostics: &'a dyn DiagnosticsReporting,
+}
+
+/// Apply a transient Maximize pass. The target alone owns the visible frame;
+/// every other managed window is parked at the configured offscreen corner
+/// without a stand-in. The caller supplies the ids from the same Known Space
+/// and the return-frame map that survives until Maximize exits.
+pub fn apply_maximize_layout(
+    context: MaximizeLayoutContext<'_>,
+    memory: &mut LayoutMemory,
+    standins: &mut dyn StandInPresenter,
+) -> LayoutPassReport {
+    let MaximizeLayoutContext {
+        window_ids,
+        target,
+        screen_bounds,
+        config,
+        desktop,
+        writer,
+        diagnostics,
+    } = context;
+    let mut report = LayoutPassReport::default();
+    let mut effects = Vec::with_capacity(window_ids.len());
+    let mut live_frames = BTreeMap::new();
+
+    for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
+        let live = match desktop.live_window(*window_id) {
+            Ok(Some(live)) => live,
+            Ok(None) => {
+                report.window_results.push(LayoutWindowReport {
+                    window_id: *window_id,
+                    transition: InstantTransition.transition(None, screen_bounds),
+                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
+                });
+                report.skipped += 1;
+                continue;
+            }
+            Err(error) => {
+                report_error(
+                    diagnostics,
+                    "window facts unreadable",
+                    *window_id,
+                    error.to_string(),
+                    None,
+                    &mut report,
+                );
+                continue;
+            }
+        };
+        live_frames.insert(*window_id, live.frame);
+        let size = live
+            .frame
+            .map(|frame| frame.size)
+            .unwrap_or(screen_bounds.size);
+        let offscreen_rect = calculate_offscreen_rect(size, screen_bounds, config.offscreen_corner);
+        effects.push((
+            *window_id,
+            LayoutEffect::ParkedRealWindow { offscreen_rect },
+        ));
+    }
+    let target_previous_effect_frame = memory
+        .last_applied
+        .get(&target)
+        .map(|effect| effect.frame());
+    effects.insert(0, (target, LayoutEffect::PlaceRealWindow(screen_bounds)));
+
+    let target_was_proxy = memory.has_standin_proxy(target);
+
+    for (window_id, effect) in effects {
+        let live_frame = if window_id == target {
+            target_previous_effect_frame
+        } else {
+            live_frames.get(&window_id).copied().flatten()
+        };
+        let last_applied = memory.last_applied.get(&window_id).copied();
+        let transition = InstantTransition.transition(live_frame, effect.frame());
+        let already_applied = last_applied == Some(effect);
+
+        if window_id == target && target_was_proxy && last_applied.is_some() {
+            standins.reveal_real(target);
+            prepare_effect(target, effect, standins);
+            report.writes += 1;
+            report.written_windows.push(target);
+            let result = write_effect(target, None, effect, writer, diagnostics, &mut report);
+            match result {
+                Ok(()) => {
+                    report.accepted_windows.push(target);
+                    memory.record_applied(target, effect);
+                    memory.record_live_frame(target, effect.frame());
+                    report_standin_dismissal(&mut report, target);
+                    report.window_results.push(LayoutWindowReport {
+                        window_id: target,
+                        transition,
+                        status: LayoutWindowStatus::Written(if last_applied == Some(effect) {
+                            LayoutWindowReason::GeometryMismatch
+                        } else if last_applied.is_some() {
+                            LayoutWindowReason::TargetChanged
+                        } else {
+                            LayoutWindowReason::InitialTarget
+                        }),
+                    });
+                }
+                Err(error) => {
+                    report.window_results.push(LayoutWindowReport {
+                        window_id: target,
+                        transition,
+                        status: LayoutWindowStatus::Rejected {
+                            reason: LayoutWindowReason::WriteRefused,
+                            error: error.to_string(),
+                        },
+                    });
+                }
+            }
+            continue;
+        }
+
+        let in_place_now = in_place(effect, live_frame);
+
+        if in_place_now {
+            if !already_applied {
+                prepare_effect(window_id, effect, standins);
+                finish_effect(window_id, effect, standins);
+            }
+            memory.clear_mismatch(window_id);
+            memory.record_applied(window_id, effect);
+            report.skipped += 1;
+            report.window_results.push(LayoutWindowReport {
+                window_id,
+                transition,
+                status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+            });
+            continue;
+        }
+
+        let reason = if already_applied {
+            let retry_streak = memory.record_mismatch(window_id);
+            report_frame_mismatch(
+                diagnostics,
+                window_id,
+                effect,
+                live_frame,
+                None,
+                retry_streak,
+                &mut report,
+            );
+            LayoutWindowReason::GeometryMismatch
+        } else {
+            memory.clear_mismatch(window_id);
+            if last_applied.is_some() {
+                LayoutWindowReason::TargetChanged
+            } else {
+                LayoutWindowReason::InitialTarget
+            }
+        };
+
+        report.writes += 1;
+        report.written_windows.push(window_id);
+        let result = apply_effect(
+            window_id,
+            None,
+            effect,
+            writer,
+            diagnostics,
+            standins,
+            &mut report,
+        );
+        let accepted = result.is_ok();
+        report.window_results.push(LayoutWindowReport {
+            window_id,
+            transition,
+            status: match result {
+                Ok(()) => {
+                    report.accepted_windows.push(window_id);
+                    LayoutWindowStatus::Written(reason)
+                }
+                Err(error) => LayoutWindowStatus::Rejected {
+                    reason: LayoutWindowReason::WriteRefused,
+                    error: error.to_string(),
+                },
+            },
+        });
+        if accepted {
+            memory.record_applied(window_id, effect);
+            memory.record_live_frame(window_id, effect.frame());
+        }
+    }
+
+    report
+}
+
 pub fn apply_layout(
     tree: &ContainerTree,
     screen_bounds: Rect,
@@ -803,6 +1085,9 @@ pub fn apply_interactive_layout_with_policy(
         } else {
             match previous {
                 Some(LayoutEffect::PlaceRealWindow(_)) | None => {
+                    LayoutEffect::PlaceRealWindow(container_rect)
+                }
+                Some(LayoutEffect::ParkedRealWindow { .. }) => {
                     LayoutEffect::PlaceRealWindow(container_rect)
                 }
                 Some(LayoutEffect::SnapshotProxy {
@@ -967,6 +1252,12 @@ fn report_error(
     report.errors += 1;
 }
 
+fn report_standin_dismissal(report: &mut LayoutPassReport, window_id: WindowId) {
+    if !report.standin_dismissals.contains(&window_id) {
+        report.standin_dismissals.push(window_id);
+    }
+}
+
 fn in_place(effect: LayoutEffect, live_frame: Option<Rect>) -> bool {
     let Some(live) = live_frame else {
         return false;
@@ -987,7 +1278,7 @@ mod tests {
     use super::{
         FrameTransition, LayoutMemory, LayoutPass, LayoutWindowReason, LayoutWindowStatus,
         TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout, apply_layout,
-        evaluate_window_state,
+        apply_maximize_layout, evaluate_window_state,
     };
     use crate::{
         ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
@@ -2327,5 +2618,130 @@ mod tests {
         assert_eq!(third.writes, 0);
         assert_eq!(third.skipped, 1);
         assert!(fixture.standins.dismissals.borrow().is_empty());
+    }
+    #[test]
+    fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_the_configured_corner()
+     {
+        let ids = [WindowId(5_400_001), WindowId(5_400_002)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        fixture.tree = ContainerTree::new(LayoutConfig {
+            padding: LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            gap: 0.0,
+            offscreen_corner: crate::OffscreenCorner::BottomRight,
+            ..LayoutConfig::default()
+        });
+        fixture.tree.insert_dwindle(&ids, fixture.screen);
+        let mut memory = LayoutMemory::default();
+        let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
+        fixture.screen = screen;
+        fixture.state.borrow_mut().events.clear();
+
+        let report = apply_maximize_layout(
+            super::MaximizeLayoutContext {
+                window_ids: &ids,
+                target: ids[0],
+                screen_bounds: screen,
+                config: &fixture.tree.config,
+                desktop: &fixture.desktop,
+                writer: &fixture.writer,
+                diagnostics: &fixture.diagnostics,
+            },
+            &mut memory,
+            &mut fixture.standins,
+        );
+
+        assert_eq!(fixture.state.borrow().windows[&ids[0]].frame, Some(screen));
+        let other_size = fixture.state.borrow().windows[&ids[1]]
+            .frame
+            .expect("other window had a frame")
+            .size;
+        let expected_park = super::calculate_offscreen_rect(
+            other_size,
+            screen,
+            crate::OffscreenCorner::BottomRight,
+        );
+        assert_eq!(
+            fixture.state.borrow().windows[&ids[1]].frame,
+            Some(expected_park)
+        );
+        assert_eq!(report.writes, 2);
+        assert!(
+            report
+                .window_results
+                .iter()
+                .all(|result| result.transition.kind == TransitionKind::Instant)
+        );
+        let events = fixture.state.borrow().events.clone();
+        let target = events
+            .iter()
+            .position(|event| event == "write:5400001")
+            .expect("maximize target written first");
+        let park = events
+            .iter()
+            .position(|event| event == "write:5400002")
+            .expect("non-target parked");
+        assert!(
+            target < park,
+            "target owns visible frame before parking others: {events:?}"
+        );
+    }
+
+    #[test]
+    fn maximize_layout_retries_a_refused_target_without_reading_back() {
+        let id = WindowId(5_400_003);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
+        fixture.screen = screen;
+        fixture.state.borrow_mut().rejected_window = Some(id);
+
+        let first = apply_maximize_layout(
+            super::MaximizeLayoutContext {
+                window_ids: &[id],
+                target: id,
+                screen_bounds: screen,
+                config: &fixture.tree.config,
+                desktop: &fixture.desktop,
+                writer: &fixture.writer,
+                diagnostics: &fixture.diagnostics,
+            },
+            &mut memory,
+            &mut fixture.standins,
+        );
+        assert_eq!(first.writes, 1);
+        assert_eq!(first.errors, 1);
+        fixture.state.borrow_mut().rejected_window = None;
+        fixture.state.borrow_mut().events.clear();
+
+        let second = apply_maximize_layout(
+            super::MaximizeLayoutContext {
+                window_ids: &[id],
+                target: id,
+                screen_bounds: screen,
+                config: &fixture.tree.config,
+                desktop: &fixture.desktop,
+                writer: &fixture.writer,
+                diagnostics: &fixture.diagnostics,
+            },
+            &mut memory,
+            &mut fixture.standins,
+        );
+
+        assert_eq!(second.writes, 1);
+        assert!(second.accepted_windows.contains(&id));
+        assert!(
+            fixture
+                .state
+                .borrow()
+                .events
+                .iter()
+                .all(|event| event != "read:frame:5400003"),
+            "maximize retry uses the recorded effect, not a frame readback"
+        );
     }
 }

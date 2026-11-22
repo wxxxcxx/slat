@@ -20,13 +20,13 @@ use spool_domain::{
     DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
     FloatingMoveOutcome, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
     FocusOwner, GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport,
-    LayoutWindowStatus, PauseReason, PointerEventObserving, PointerReading, PointerWriting,
-    ProcessId, ReconcileGate, ReconcileScheduler, Rect, SlotDragState, SpaceSwitchCommandOutcome,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving,
-    SyncStep, SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, resolve_display_target,
-    resolve_space_target, split_handle_placements,
+    LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
+    PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect,
+    SlotDragState, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget,
+    SplitHandleDrag, StageManagerObserving, SyncStep, SystemEventObserving, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -224,6 +224,7 @@ where
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
+    pending_maximize_standin_dismiss: Option<WindowId>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -292,12 +293,19 @@ where
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
+            pending_maximize_standin_dismiss: None,
         }
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
+        if matches!(command, EngineCommand::Maximize) {
+            return self.execute_maximize();
+        }
         if self.floating_geometry_settling {
             return match command {
+                EngineCommand::Maximize => EngineCommandResult::Maximized {
+                    outcome: MaximizeOutcome::Unsupported,
+                },
                 EngineCommand::Toggle => EngineCommandResult::Toggled {
                     tiling_enabled: self.engine.tiling_enabled(),
                 },
@@ -369,6 +377,7 @@ where
             self.cancel_slot_drag();
         }
         match result {
+            EngineCommandResult::Maximized { .. } => {}
             EngineCommandResult::Toggled {
                 tiling_enabled: true,
             } => self.retile_and_apply(),
@@ -475,6 +484,225 @@ where
                 _ => DirectionalHotkeyOutcome::UnexpectedResult,
             },
             FocusOwner::None => DirectionalHotkeyOutcome::NoFocus,
+        }
+    }
+
+    pub(crate) fn execute_maximize(&mut self) -> EngineCommandResult {
+        if self.floating_geometry_settling || !self.desktop_io_enabled {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        }
+        if self.engine.is_maximizing() {
+            return self.exit_maximize();
+        }
+        let Some(target) = self.system_focused_managed_window() else {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::NoFocusedWindow,
+            };
+        };
+        let Some(display) = self.target_display() else {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        };
+        let live = match self.desktop.live_window(target) {
+            Ok(Some(live)) => live,
+            Ok(None) => {
+                return EngineCommandResult::Maximized {
+                    outcome: MaximizeOutcome::NoFocusedWindow,
+                };
+            }
+            Err(error) => {
+                self.report_window_error("maximize target unreadable", target, error.to_string());
+                return EngineCommandResult::Maximized {
+                    outcome: MaximizeOutcome::Unsupported,
+                };
+            }
+        };
+        let Some(space) = self
+            .engine
+            .window_space(target)
+            .filter(|space| Some(*space) == self.engine.current_space())
+        else {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        };
+        let memory = self.engine.layout_memory_for_space(space);
+        let target_was_proxy = memory.is_some_and(|memory| memory.has_standin_proxy(target));
+        let target_return_frame = if target_was_proxy {
+            memory
+                .and_then(|memory| memory.interaction_rect(target))
+                .or(live.frame)
+        } else {
+            live.frame
+        };
+        let Some(target_return_frame) = target_return_frame else {
+            self.report_window_error(
+                "maximize target frame unreadable",
+                target,
+                "Accessibility returned no frame".into(),
+            );
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        };
+        let window_ids = self.engine.window_ids_for_space(space);
+        let mut parked_return_frames = std::collections::BTreeMap::new();
+        for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
+            let frame = memory
+                .and_then(|memory| memory.interaction_rect(*window_id))
+                .or_else(|| {
+                    self.desktop
+                        .live_window(*window_id)
+                        .ok()
+                        .flatten()
+                        .and_then(|live| live.frame)
+                });
+            if let Some(frame) = frame {
+                parked_return_frames.insert(*window_id, frame);
+            }
+        }
+        if self
+            .engine
+            .start_maximize(target, target_return_frame, parked_return_frames)
+            .is_none()
+        {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        }
+        self.cancel_all_pointer_interactions();
+        self.apply_maximize_layout_for(&display);
+        self.sync_standin_visibility_from_current_displays();
+        self.retain_managed_standins();
+        self.activate_window(target);
+        self.raise_floating_windows();
+        self.present_focus_backdrop();
+        EngineCommandResult::Maximized {
+            outcome: MaximizeOutcome::Entered,
+        }
+    }
+
+    fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
+        self.dismiss_pending_maximize_standin();
+        let writer = InteractiveWindowWriter(&self.writer);
+        let report = self.engine.apply_maximize_layout(
+            display.visible_frame,
+            &self.desktop,
+            &writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        );
+        self.arm_layout_echoes(&report);
+        if let Some(window_id) = report.standin_dismissals.first().copied() {
+            self.pending_maximize_standin_dismiss = Some(window_id);
+        }
+    }
+
+    fn dismiss_pending_maximize_standin(&mut self) {
+        if let Some(window_id) = self.pending_maximize_standin_dismiss.take() {
+            self.standins.dismiss(window_id);
+            self.standins.unregister_snapshot(window_id);
+        }
+    }
+
+    fn exit_maximize(&mut self) -> EngineCommandResult {
+        let Some(exit) = self.engine.stop_maximize() else {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        };
+        let target = exit.target;
+        let Some(display) = self.target_display() else {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        };
+        let target_was_proxy = exit.target_was_proxy;
+        let target_return_state = if target_was_proxy {
+            exit.target_return_state.clone()
+        } else {
+            None
+        };
+        let target_return_frame = exit.target_return_frame;
+        let layer = exit.layer;
+
+        {
+            let writer = InteractiveWindowWriter(&self.writer);
+            if layer == MaximizeLayer::Tiling {
+                if let Some(space) = self.engine.current_space()
+                    && let Some(view) = self.engine.view(space)
+                {
+                    let tree = view.spine_tree();
+                    let layouts = tree.compute_layout(display.visible_frame);
+                    if let Some(node_id) = tree.find_leaf(target).map(|(node_id, _)| node_id)
+                        && let Some(frame) = layouts.get(&node_id).copied()
+                    {
+                        let _ = writer.place_interactive(target, frame);
+                    }
+                }
+            } else {
+                let _ = writer.place_interactive(target, target_return_frame);
+            }
+        }
+
+        self.pending_maximize_standin_dismiss = None;
+
+        self.apply_current_layout();
+        let writer = InteractiveWindowWriter(&self.writer);
+
+        for (window_id, frame) in &exit.parked_return_frames {
+            if window_id == &target {
+                continue;
+            }
+            if self.engine.is_floating_container(*window_id) {
+                if let Some(state) = exit.parked_return_states.get(window_id).cloned() {
+                    let mut memory = spool_domain::LayoutMemory::default();
+                    let mut report = LayoutPassReport::default();
+                    let _ = spool_domain::apply_window_state(
+                        *window_id,
+                        state,
+                        &writer,
+                        &self.desktop_diagnostics,
+                        self.standins.as_mut(),
+                        &mut memory,
+                        &mut report,
+                    );
+                } else {
+                    let _ = writer.place_interactive(*window_id, *frame);
+                }
+            }
+        }
+        if layer == MaximizeLayer::Floating {
+            if let Some(state) = target_return_state.clone() {
+                let mut memory = spool_domain::LayoutMemory::default();
+                let mut report = LayoutPassReport::default();
+                let _ = spool_domain::apply_window_state(
+                    target,
+                    state,
+                    &writer,
+                    &self.desktop_diagnostics,
+                    self.standins.as_mut(),
+                    &mut memory,
+                    &mut report,
+                );
+            } else {
+                let _ = writer.place_interactive(target, target_return_frame);
+            }
+        }
+        self.retain_managed_standins();
+        self.sync_standin_visibility_from_current_displays();
+        if let Some(window_id) = self.focused_window_id() {
+            self.activate_window(window_id);
+        }
+        if self.engine.focus_owner().is_floating() {
+            self.raise_floating_windows();
+        }
+        self.present_focus_backdrop();
+        EngineCommandResult::Maximized {
+            outcome: MaximizeOutcome::Exited,
         }
     }
 
@@ -771,6 +999,32 @@ where
 
     pub(crate) fn focused_window_id(&self) -> Option<WindowId> {
         self.engine.focused_window_id()
+    }
+
+    /// The macOS focused window when it belongs to the current Known Space's
+    /// Window Chain or Floating Layer. Maximize uses this instead of the
+    /// engine's Focus Owner so an unmanaged front application keeps Alt+Enter.
+    pub(crate) fn system_focused_managed_window(&self) -> Option<WindowId> {
+        let focused = self.desktop.focused_window().ok().flatten()?;
+        let window_id = focused.id();
+        let space = self.engine.current_space()?;
+        self.engine
+            .contains_window_in_space(space, window_id)
+            .then_some(window_id)
+    }
+
+    /// Whether a matched global hotkey should be consumed. Only Maximize has a
+    /// conditional contract; every other matched chord remains consumed.
+    pub(crate) fn hotkey_should_consume(&self, action: spool_domain::HotkeyAction) -> bool {
+        if action != spool_domain::HotkeyAction::Maximize {
+            return true;
+        }
+        self.system_focused_managed_window().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn focused_window_is_managed(&self) -> bool {
+        self.system_focused_managed_window().is_some()
     }
 
     pub(crate) fn engine_loop_status(
@@ -2025,6 +2279,10 @@ where
 
     fn apply_layout_for(&mut self, display: &DisplayInfo) {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+            return;
+        }
+        if self.engine.is_maximizing() {
+            self.apply_maximize_layout_for(display);
             return;
         }
         let report = self.engine.apply_layout(

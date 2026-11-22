@@ -28,6 +28,7 @@ keys = {
   -- Toggle the focused window between layers and move focus between layers.
   { chord = "alt+f", action = "toggleWindowLayer" },
   { chord = "alt+g", action = "focusOtherLayer" },
+  { chord = "alt+enter", action = "maximize" },
 
   -- Move a focused floating window one step, or swap its tiling neighbour.
   { chord = "alt+shift+h", action = "swap", direction = "left" },

@@ -104,10 +104,11 @@ pub enum RPCMethod {
     MoveContainerToSpace,
     FocusDisplay,
     MoveContainerToDisplay,
+    Maximize,
 }
 
 impl RPCMethod {
-    pub const ALL: [Self; 17] = [
+    pub const ALL: [Self; 18] = [
         Self::Status,
         Self::Reconcile,
         Self::Focus,
@@ -125,6 +126,7 @@ impl RPCMethod {
         Self::MoveContainerToSpace,
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
+        Self::Maximize,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -146,6 +148,7 @@ impl RPCMethod {
             Self::MoveContainerToSpace => "moveContainerToSpace",
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
+            Self::Maximize => "maximize",
         }
     }
 
