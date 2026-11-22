@@ -1,0 +1,59 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "f1ac7a4196be8b92df60a695fcd08de7141f992b",
+  "outcome": "PASS",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Ticket 01 deterministic scope and verification results reviewed",
+      "status": "PASS",
+      "detail": "Space-bound drag cancellation, visible-set refresh, A-to-B-to-A profile preservation, empty-space clearing, focus independence, and platform window attributes are covered by the passing deterministic suites recorded above."
+    }
+  ],
+  "scope_note": "PASS applies only to ticket 01's deterministic and contract scope with Requires: none. Real-machine Space switching, nonactivation/focus observation, multi-display behavior, and human visual acceptance remain explicitly pending in ready-for-human ticket 03 and are not claimed as PASS.",
+  "remaining_boundaries": [
+    "Real-machine Split Handle lifecycle and nonactivation observation are pending manual acceptance in ticket 03.",
+    "Multi-display owner-screen behavior is a separate multi-display ticket."
+  ],
+  "environment_blocked": [
+    {
+      "command": "./scripts/test-system",
+      "status": "BLOCKED",
+      "attempts": 2,
+      "reason": "AXWindows query timed out before the feature path; permissions were granted and cleanup found no residue.",
+      "log": "/tmp/spool-space-handles-test-system-rerun.log",
+      "log_excerpt": "accessibility_permission=granted screen_capture_permission=granted; system_probe=failed reason=AX↔CGWindowID lookup: AX attribute AXWindows timed out; system probe cleanup: no orphaned daemons, helpers, or temporary bundles"
+    }
+  ]
+}
