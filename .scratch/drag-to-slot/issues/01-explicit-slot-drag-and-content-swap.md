@@ -6,7 +6,7 @@ Blocked by: none
 
 Requires: macos-27, accessibility, input-monitoring
 
-Status: ready-for-agent
+Status: claimed
 
 - [ ] `spool-domain::presentation` 定义 Slot Drag Handle 与目标提示所需的产品视觉/interaction 值；`spool-platform` 只映射 `PresentationSpec`，不新增硬编码视觉常量。
 - [ ] 只有当前聚焦平铺 Slot 的 Slot Drag Handle 上的 `MouseDown` 开始手势；标题栏、应用内容、Floating Container、ignored 窗口和其他无关按下都不开始。

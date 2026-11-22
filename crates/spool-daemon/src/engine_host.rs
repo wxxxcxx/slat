@@ -21,7 +21,7 @@ use spool_domain::{
     FloatingMoveOutcome, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
     FocusOwner, GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport,
     LayoutWindowStatus, PauseReason, PointerEventObserving, PointerReading, PointerWriting,
-    ProcessId, ReconcileGate, ReconcileScheduler, Rect, SpaceSwitchCommandOutcome,
+    ProcessId, ReconcileGate, ReconcileScheduler, Rect, SlotDragState, SpaceSwitchCommandOutcome,
     SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving,
     SyncStep, SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
@@ -215,6 +215,7 @@ where
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,
+    slot_drag: Option<SlotDragState>,
     desktop_io_enabled: bool,
     floating_geometry_settling: bool,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
@@ -282,6 +283,7 @@ where
             profile_store: profile_store.clone(),
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
+            slot_drag: None,
             desktop_io_enabled: true,
             floating_geometry_settling: false,
             session_window_set: None,
@@ -1913,7 +1915,7 @@ where
             self.standins.as_mut(),
         );
         self.arm_layout_echoes(&report);
-        self.present_current_interaction();
+        self.present_current_interaction_from_cache();
     }
 
     fn apply_layout_for(&mut self, display: &DisplayInfo) {
@@ -1945,6 +1947,14 @@ where
     }
 
     fn present_current_interaction(&mut self) {
+        self.present_current_interaction_impl(true);
+    }
+
+    fn present_current_interaction_from_cache(&mut self) {
+        self.present_current_interaction_impl(false);
+    }
+
+    fn present_current_interaction_impl(&mut self, read_live_window: bool) {
         let space = self.engine.current_space();
         let display = space.and_then(|space| {
             self.desktop.displays().ok().and_then(|displays| {
@@ -1973,7 +1983,7 @@ where
             self.interaction
                 .update_split_handles_for_space(space, &placements);
         }
-        self.present_focus_backdrop();
+        self.present_focus_backdrop_impl(read_live_window);
     }
 
     fn check_and_update_focus(&mut self) {
@@ -2103,19 +2113,36 @@ where
     }
 
     fn present_focus_backdrop(&mut self) {
+        self.present_focus_backdrop_impl(true);
+    }
+
+    fn present_focus_backdrop_impl(&mut self, read_live_window: bool) {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+            self.interaction.update_slot_drag_handle(None);
             self.backdrop.present(None, None);
             return;
         }
         let Some(display) = self.target_display() else {
+            self.interaction.update_slot_drag_handle(None);
             self.backdrop.present(None, None);
             return;
         };
         let Some(view) = self.engine.current_space_view() else {
+            self.interaction.update_slot_drag_handle(None);
             self.backdrop.present(None, None);
             return;
         };
         let tree = view.spine_tree();
+        let slot_drag_handle = self.engine.current_space().and_then(|space| {
+            SlotDragState::handle_placement(
+                space,
+                &tree,
+                view.focus_owner(),
+                display.visible_frame,
+                spool_domain::InteractionPresentationSpec::default(),
+            )
+        });
+        self.interaction.update_slot_drag_handle(slot_drag_handle);
         let Some(placement) = FocusBackdropPlacement::for_tree(
             &tree,
             view.focus_owner(),
@@ -2129,14 +2156,26 @@ where
             && let Some(window_id) = node
                 .window_id()
                 .or_else(|| node.all_leaves().first().map(|(_, window_id)| *window_id))
-            && let Ok(Some(window)) = self.desktop.live_window(window_id)
         {
-            let covers_screen = node.is_leaf()
-                && window.frame.is_some_and(|frame| {
-                    frame.size.width >= display.visible_frame.size.width - 10.0
-                        && frame.size.height >= display.visible_frame.size.height - 10.0
-                });
-            if window.is_full_screen || covers_screen {
+            let covers_screen = |frame: Rect| {
+                node.is_leaf()
+                    && frame.size.width >= display.visible_frame.size.width - 10.0
+                    && frame.size.height >= display.visible_frame.size.height - 10.0
+            };
+            let hide = if read_live_window {
+                self.desktop
+                    .live_window(window_id)
+                    .ok()
+                    .flatten()
+                    .is_some_and(|window| {
+                        window.is_full_screen || window.frame.is_some_and(covers_screen)
+                    })
+            } else {
+                view.layout_memory()
+                    .interaction_rect(window_id)
+                    .is_some_and(covers_screen)
+            };
+            if hide {
                 self.backdrop.present(None, None);
                 return;
             }

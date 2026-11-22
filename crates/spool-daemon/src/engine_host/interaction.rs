@@ -1,7 +1,8 @@
 use super::EngineHost;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, PointerCursor, PointerEvent, ReconcileGate,
-    WindowWriting, split_handle_at, split_handle_placements,
+    DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, PointerCursor,
+    PointerEvent, ReconcileGate, SlotDragState, SlotDragTarget, WindowWriting, split_handle_at,
+    split_handle_placements,
 };
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -16,7 +17,9 @@ where
         }
         self.report_probe_pointer_event(&event);
         match event {
-            PointerEvent::MouseDown { point, .. } => self.begin_pointer_interaction(point),
+            PointerEvent::MouseDown { origin, point, .. } => {
+                self.begin_pointer_interaction(origin, point);
+            }
             PointerEvent::MouseMoved { point, .. } => self.refresh_pointer_cursor_at(point),
             PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
             PointerEvent::MouseUp { point, .. } => self.end_pointer_interaction(point),
@@ -36,6 +39,10 @@ where
             let hit = point
                 .and_then(|point| split_handle_at(point, &placements))
                 .is_some();
+            let slot_handle = self.current_slot_drag_handle_placement();
+            let slot_handle_hit = point
+                .zip(slot_handle.as_ref())
+                .is_some_and(|(point, placement)| placement.handle_rect.contains(point));
             let mut fields = std::collections::BTreeMap::new();
             fields.insert(
                 "event".into(),
@@ -69,6 +76,23 @@ where
                     .join("|"),
             );
             fields.insert("hit".into(), hit.to_string());
+            fields.insert("slot_handle_hit".into(), slot_handle_hit.to_string());
+            fields.insert(
+                "slot_handle_rect".into(),
+                slot_handle
+                    .map(|placement| {
+                        let rect = placement.handle_rect;
+                        format!(
+                            "{:.1},{:.1},{:.1},{:.1}",
+                            rect.origin.x, rect.origin.y, rect.size.width, rect.size.height
+                        )
+                    })
+                    .unwrap_or_default(),
+            );
+            fields.insert(
+                "slot_drag_active".into(),
+                self.slot_drag.is_some().to_string(),
+            );
             fields.insert(
                 "active".into(),
                 self.split_handle_drag.is_active().to_string(),
@@ -82,10 +106,23 @@ where
         }
     }
 
-    fn begin_pointer_interaction(&mut self, point: spool_domain::Point) {
-        // Split handles are the only pointer interaction owned by chain layout.
-        // Ordinary window drags remain native application/macOS input.
-        if self.split_handle_drag.is_active() {
+    fn begin_pointer_interaction(
+        &mut self,
+        origin: spool_domain::PointerOrigin,
+        point: spool_domain::Point,
+    ) {
+        // Split Handles and the focused Slot's Slot Drag Handle are the only
+        // pointer interactions owned by chain layout. Ordinary window and
+        // content drags remain application/macOS input.
+        if self.split_handle_drag.is_active() || self.slot_drag.is_some() {
+            return;
+        }
+        let slot_drag = self.begin_slot_drag_at(origin, point);
+        if let Some(slot_drag) = slot_drag {
+            self.slot_drag = Some(slot_drag);
+            self.scheduler.set_gate(ReconcileGate::Dragging, false);
+            self.interaction.present_slot_drag_target(None);
+            self.refresh_pointer_cursor_at(point);
             return;
         }
         let placements = self.current_split_handle_placements();
@@ -102,8 +139,109 @@ where
         }
     }
 
+    fn begin_slot_drag_at(
+        &mut self,
+        origin: spool_domain::PointerOrigin,
+        point: spool_domain::Point,
+    ) -> Option<SlotDragState> {
+        if origin != spool_domain::PointerOrigin::Local {
+            return None;
+        }
+        let space = self.engine.current_space()?;
+        let display = self.target_display()?;
+        let (tree, memory, focus_owner, profile, floating_ids) = {
+            let view = self.engine.current_space_view()?;
+            (
+                view.spine_tree(),
+                view.layout_memory().clone(),
+                view.focus_owner(),
+                view.slot_profile().clone(),
+                view.floating_layer().order().to_vec(),
+            )
+        };
+        let presentation = InteractionPresentationSpec::default();
+        let handle = SlotDragState::handle_placement(
+            space,
+            &tree,
+            focus_owner,
+            display.visible_frame,
+            presentation,
+        )?;
+        if !handle.handle_rect.contains(point) {
+            return None;
+        }
+        let windows_front_to_back =
+            self.slot_drag_windows_front_to_back(&display, &floating_ids, &memory)?;
+        SlotDragState::begin(
+            point,
+            spool_domain::SlotDragContext {
+                space_id: space,
+                tree: &tree,
+                memory: &memory,
+                focus_owner,
+                profile: &profile,
+                screen_bounds: display.visible_frame,
+                presentation,
+                windows_front_to_back: &windows_front_to_back,
+            },
+        )
+    }
+
+    fn slot_drag_windows_front_to_back(
+        &mut self,
+        display: &spool_domain::DisplayInfo,
+        floating_ids: &[spool_domain::WindowId],
+        memory: &spool_domain::LayoutMemory,
+    ) -> Option<Vec<spool_domain::SlotDragWindowRect>> {
+        let enumerated = match self.desktop.windows(
+            spool_domain::WindowFilterOptions::on_screen_any_window(),
+            Some(&display.id),
+        ) {
+            Ok(windows) => windows,
+            Err(error) => {
+                self.report_error("slot drag window inventory unreadable", error.to_string());
+                return None;
+            }
+        };
+        let mut windows = enumerated
+            .into_iter()
+            .filter_map(|window| {
+                Some(spool_domain::SlotDragWindowRect {
+                    window_id: window.id,
+                    rect: window.cg_bounds?,
+                })
+            })
+            .collect::<Vec<_>>();
+        // Managed floats are normally already in CG order. If enumeration
+        // omitted one, retain its cached interaction rect and place it in front
+        // of the tiled targets rather than silently allowing a drop through it.
+        for window_id in floating_ids {
+            if windows.iter().any(|window| window.window_id == *window_id) {
+                continue;
+            }
+            if let Some(rect) = memory.interaction_rect(*window_id) {
+                windows.insert(
+                    0,
+                    spool_domain::SlotDragWindowRect {
+                        window_id: *window_id,
+                        rect,
+                    },
+                );
+            }
+        }
+        Some(windows)
+    }
+
     fn update_pointer_drag(&mut self, point: spool_domain::Point) {
-        if self.split_handle_drag.is_active()
+        if let Some(slot_drag) = self.slot_drag.as_ref() {
+            let valid = self.slot_drag_is_current(slot_drag);
+            let target = valid.then(|| slot_drag.target_at(point)).flatten();
+            if !valid {
+                self.cancel_slot_drag();
+            } else {
+                self.interaction.present_slot_drag_target(target);
+            }
+        } else if self.split_handle_drag.is_active()
             && let Some(change) = self.split_handle_drag.drag(point)
         {
             let min_size = self
@@ -131,6 +269,26 @@ where
     }
 
     fn end_pointer_interaction(&mut self, point: spool_domain::Point) {
+        if let Some(slot_drag) = self.slot_drag.take() {
+            let target = self
+                .slot_drag_is_current(&slot_drag)
+                .then(|| slot_drag.target_at(point))
+                .flatten();
+            self.interaction.present_slot_drag_target(None);
+            self.scheduler.set_gate(ReconcileGate::Dragging, true);
+            self.refresh_pointer_cursor_at(point);
+            if let Some(SlotDragTarget { window_id, .. }) = target
+                && self
+                    .engine
+                    .swap_windows(slot_drag.source_window(), window_id)
+            {
+                // Focus Owner stores the source WindowID, so the swap keeps
+                // focus following the dragged content without activation.
+                self.apply_interactive_layout();
+            }
+            return;
+        }
+
         let profile_changed = self.split_handle_profile_changed;
         self.split_handle_profile_changed = false;
         if self.split_handle_drag.end() {
@@ -144,14 +302,22 @@ where
     }
 
     fn refresh_pointer_cursor_at(&mut self, point: spool_domain::Point) {
-        let cursor = self
-            .split_handle_drag
-            .cursor()
-            .or_else(|| {
-                split_handle_at(point, &self.current_split_handle_placements())
-                    .map(PointerCursor::for_handle)
-            })
-            .unwrap_or(PointerCursor::Arrow);
+        let cursor = if self.slot_drag.is_some() {
+            PointerCursor::ClosedHand
+        } else {
+            self.split_handle_drag
+                .cursor()
+                .or_else(|| {
+                    split_handle_at(point, &self.current_split_handle_placements())
+                        .map(PointerCursor::for_handle)
+                })
+                .or_else(|| {
+                    self.current_slot_drag_handle_placement()
+                        .filter(|placement| placement.handle_rect.contains(point))
+                        .map(|_| PointerCursor::OpenHand)
+                })
+                .unwrap_or(PointerCursor::Arrow)
+        };
         self.interaction.set_cursor(cursor);
     }
 
@@ -166,14 +332,49 @@ where
         split_handle_placements(&tree, display.visible_frame)
     }
 
+    fn current_slot_drag_handle_placement(&self) -> Option<spool_domain::SlotDragHandlePlacement> {
+        let display = self.target_display()?;
+        let space = self.engine.current_space()?;
+        let view = self.engine.current_space_view()?;
+        let tree = view.spine_tree();
+        SlotDragState::handle_placement(
+            space,
+            &tree,
+            view.focus_owner(),
+            display.visible_frame,
+            InteractionPresentationSpec::default(),
+        )
+    }
+
+    fn slot_drag_is_current(&self, slot_drag: &SlotDragState) -> bool {
+        let Some(space) = self.engine.current_space() else {
+            return false;
+        };
+        let Some(view) = self.engine.current_space_view() else {
+            return false;
+        };
+        let tree = view.spine_tree();
+        slot_drag.is_valid(space, &tree, view.slot_profile())
+    }
+
+    fn cancel_slot_drag(&mut self) {
+        self.slot_drag = None;
+        self.interaction.present_slot_drag_target(None);
+        self.scheduler.set_gate(ReconcileGate::Dragging, true);
+        self.interaction.set_cursor(PointerCursor::Arrow);
+    }
+
     pub(super) fn cancel_all_pointer_interactions(&mut self) {
         if self.split_handle_profile_changed {
             self.persist_slot_profiles();
         }
         self.split_handle_drag.end();
         self.split_handle_profile_changed = false;
+        self.slot_drag = None;
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
         self.interaction.present_drag_target(None);
+        self.interaction.present_slot_drag_target(None);
+        self.interaction.update_slot_drag_handle(None);
         self.interaction.update_split_handles(&[]);
         self.interaction.set_cursor(PointerCursor::Arrow);
     }

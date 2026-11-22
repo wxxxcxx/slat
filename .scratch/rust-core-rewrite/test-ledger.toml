@@ -551,7 +551,7 @@ legacy_declaration_count = 6
 contracts = ["windowlayerordertests-1"]
 owner = "16 + 20 + 21"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates/spool-domain/src/drag.rs front-to-back tree-member selection tests", "crates/spool-platform/src/cg.rs front-to-back window IDs", "crates/spool-platform/src/bin/spool-system-probe.rs layer-order, AX/CG identity, Spool-stand-in exclusion, and tree-member drag-target probe", "crates/spool-daemon/src/engine_host.rs real layer-order drag source test" ]
+replacement = [ "crates/spool-domain/src/window.rs hit-test order test", "crates/spool-domain/src/drag.rs front-to-back tree-member selection tests", "crates/spool-domain/src/slot_drag.rs frozen Slot/Window interaction-rect target tests and Floating/ignored occlusion exclusion", "crates/spool-platform/src/cg.rs front-to-back window IDs", "crates/spool-platform/src/bin/spool-system-probe.rs layer-order, AX/CG identity, Spool-stand-in exclusion, and tree-member drag-target probe", "crates/spool-daemon/src/engine_host/tests.rs Slot Drag swap, Focus, write-count, geometry-echo, and occlusion scenarios replace the historical native drag target assumption" ]
 evidence = [ "cargo test -p spool-domain", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
 coverage_retained = true
 

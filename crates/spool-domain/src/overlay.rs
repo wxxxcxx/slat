@@ -1,14 +1,16 @@
 //! Split-handle geometry and pointer interaction.
 
 use crate::{
-    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect, SpaceId,
-    SplitOrientation,
+    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
+    SlotDragHandlePlacement, SlotDragTarget, SpaceId, SplitOrientation,
 };
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerCursor {
     Arrow,
+    OpenHand,
+    ClosedHand,
     HorizontalResize,
     VerticalResize,
 }
@@ -22,6 +24,8 @@ pub struct DragSwapPlacement {
 
 pub trait InteractionPresenting {
     fn present_drag_target(&mut self, target: Option<DragSwapPlacement>);
+    fn update_slot_drag_handle(&mut self, _placement: Option<SlotDragHandlePlacement>) {}
+    fn present_slot_drag_target(&mut self, _target: Option<SlotDragTarget>) {}
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);
     fn update_split_handles_for_space(
         &mut self,

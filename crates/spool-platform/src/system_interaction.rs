@@ -11,36 +11,44 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{
     DragSwapPlacement, InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor,
-    Rect, SpaceId, SplitHandlePlacement, WindowId, needs_placement,
+    Rect, SlotDragHandlePlacement, SlotDragTarget, SpaceId, SplitHandlePlacement, WindowId,
+    needs_placement,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
-struct FirstMouseHandleViewIvars {
-    orientation: Cell<spool_domain::SplitOrientation>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum HandleCursor {
+    HorizontalResize,
+    VerticalResize,
+    OpenHand,
+}
+
+struct FirstMouseInteractionViewIvars {
+    cursor: Cell<HandleCursor>,
 }
 
 define_class!(
-    // SAFETY: NSView supports subclassing; this view stores only a Copy orientation.
+    // SAFETY: NSView supports subclassing; this view stores only a Copy cursor kind.
     #[unsafe(super(NSView))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = FirstMouseHandleViewIvars]
-    struct FirstMouseHandleView;
+    #[ivars = FirstMouseInteractionViewIvars]
+    struct FirstMouseInteractionView;
 
-    impl FirstMouseHandleView {
-        #[unsafe(method_id(initWithFrame:orientation:))]
-        fn init_with_frame_orientation(
+    impl FirstMouseInteractionView {
+        #[unsafe(method_id(initWithFrame:cursorKind:))]
+        fn init_with_frame_cursor_kind(
             this: Allocated<Self>,
             frame: NSRect,
-            orientation: isize,
+            cursor_kind: isize,
         ) -> Retained<Self> {
-            let orientation = if orientation == 0 {
-                spool_domain::SplitOrientation::Horizontal
-            } else {
-                spool_domain::SplitOrientation::Vertical
+            let cursor = match cursor_kind {
+                0 => HandleCursor::HorizontalResize,
+                1 => HandleCursor::VerticalResize,
+                _ => HandleCursor::OpenHand,
             };
-            let this = this.set_ivars(FirstMouseHandleViewIvars {
-                orientation: Cell::new(orientation),
+            let this = this.set_ivars(FirstMouseInteractionViewIvars {
+                cursor: Cell::new(cursor),
             });
             unsafe { msg_send![super(this), initWithFrame: frame] }
         }
@@ -59,27 +67,25 @@ define_class!(
         #[unsafe(method(resetCursorRects))]
         fn reset_cursor_rects(&self) {
             unsafe { msg_send![super(self), resetCursorRects] }
-            let cursor = match self.ivars().orientation.get() {
-                spool_domain::SplitOrientation::Horizontal => NSCursor::resizeLeftRightCursor(),
-                spool_domain::SplitOrientation::Vertical => NSCursor::resizeUpDownCursor(),
+            let cursor = match self.ivars().cursor.get() {
+                HandleCursor::HorizontalResize => NSCursor::resizeLeftRightCursor(),
+                HandleCursor::VerticalResize => NSCursor::resizeUpDownCursor(),
+                HandleCursor::OpenHand => NSCursor::openHandCursor(),
             };
             self.addCursorRect_cursor(self.bounds(), &cursor);
         }
     }
 );
 
-impl FirstMouseHandleView {
-    fn with_frame(frame: NSRect, orientation: spool_domain::SplitOrientation) -> Retained<Self> {
+impl FirstMouseInteractionView {
+    fn with_frame(frame: NSRect, cursor: HandleCursor) -> Retained<Self> {
         let view: Allocated<Self> = unsafe { msg_send![Self::class(), alloc] };
-        let raw_orientation = match orientation {
-            spool_domain::SplitOrientation::Horizontal => 0_isize,
-            spool_domain::SplitOrientation::Vertical => 1_isize,
+        let cursor_kind = match cursor {
+            HandleCursor::HorizontalResize => 0_isize,
+            HandleCursor::VerticalResize => 1_isize,
+            HandleCursor::OpenHand => 2_isize,
         };
-        unsafe { msg_send![view, initWithFrame: frame, orientation: raw_orientation] }
-    }
-
-    fn set_orientation(&self, orientation: spool_domain::SplitOrientation) {
-        self.ivars().orientation.set(orientation);
+        unsafe { msg_send![view, initWithFrame: frame, cursorKind: cursor_kind] }
     }
 }
 
@@ -112,13 +118,22 @@ struct HandleKey {
 
 struct SplitHandleWindow {
     window: Retained<NSPanel>,
-    content: Retained<FirstMouseHandleView>,
+    content: Retained<FirstMouseInteractionView>,
     pill: Retained<NSView>,
     tracking: Option<Retained<NSTrackingArea>>,
     placed_rect: Option<Rect>,
 }
 
-/// Production overlays for the drag preview and every split-handle gap.
+struct SlotDragHandleWindow {
+    window: Retained<NSPanel>,
+    content: Retained<FirstMouseInteractionView>,
+    pill: Retained<NSView>,
+    tracking: Option<Retained<NSTrackingArea>>,
+    placement: SlotDragHandlePlacement,
+}
+
+/// Production overlays for Slot Drag, the legacy drag preview, and every
+/// split-handle gap.
 pub struct SystemInteraction {
     marker: MainThreadMarker,
     drag_window: Retained<NSWindow>,
@@ -126,6 +141,9 @@ pub struct SystemInteraction {
     drag_aura: Retained<objc2_app_kit::NSView>,
     drag_placed: Option<DragSwapPlacement>,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
+    slot_drag_handle: Option<SlotDragHandleWindow>,
+    slot_drag_target_window: Retained<NSWindow>,
+    slot_drag_target: Option<SlotDragTarget>,
     cursor: PointerCursor,
     presentation: InteractionPresentationSpec,
 }
@@ -171,6 +189,28 @@ impl SystemInteraction {
         }
         drag_frame.addSubview(&drag_aura);
         drag_window.setContentView(Some(&drag_frame));
+
+        let slot_drag_target_window = borderless_window(
+            marker,
+            true,
+            super::presentation::window_level(presentation.slot_drag_target.window_level),
+        );
+        slot_drag_target_window.setCollectionBehavior(super::presentation::behavior(
+            presentation.slot_drag_target.collection_behavior,
+        ));
+        let slot_drag_target_frame = NSView::initWithFrame(NSView::alloc(marker), frame);
+        slot_drag_target_frame.setWantsLayer(true);
+        if let Some(layer) = slot_drag_target_frame.layer() {
+            layer.setCornerRadius(presentation.slot_drag_target.corner_radius);
+            layer.setMasksToBounds(true);
+            layer.setBorderWidth(presentation.slot_drag_target.border_width);
+            let color = super::presentation::color(presentation.slot_drag_target.border_color)
+                .colorWithAlphaComponent(presentation.slot_drag_target.border_alpha);
+            layer.setBorderColor(Some(&color.CGColor()));
+            layer.setBackgroundColor(Some(&NSColor::clearColor().CGColor()));
+        }
+        slot_drag_target_window.setContentView(Some(&slot_drag_target_frame));
+
         Ok(Self {
             marker,
             drag_window,
@@ -178,6 +218,9 @@ impl SystemInteraction {
             drag_aura,
             drag_placed: None,
             handles: BTreeMap::new(),
+            slot_drag_handle: None,
+            slot_drag_target_window,
+            slot_drag_target: None,
             cursor: PointerCursor::Arrow,
             presentation,
         })
@@ -215,6 +258,18 @@ impl SystemInteraction {
             .values()
             .map(|handle| window_attributes(&handle.window, handle.tracking.as_ref()))
             .collect()
+    }
+
+    pub fn slot_drag_handle_attributes(&self) -> Option<InteractionWindowAttributes> {
+        self.slot_drag_handle
+            .as_ref()
+            .map(|handle| window_attributes(&handle.window, handle.tracking.as_ref()))
+    }
+
+    pub fn slot_drag_target_attributes(&self) -> Option<InteractionWindowAttributes> {
+        self.slot_drag_target
+            .as_ref()
+            .map(|_| window_attributes(&self.slot_drag_target_window, None))
     }
 
     pub const fn current_cursor(&self) -> PointerCursor {
@@ -265,6 +320,61 @@ impl InteractionPresenting for SystemInteraction {
         self.drag_window.orderFrontRegardless();
     }
 
+    fn update_slot_drag_handle(&mut self, placement: Option<SlotDragHandlePlacement>) {
+        let Some(placement) = placement else {
+            if let Some(handle) = self.slot_drag_handle.take() {
+                handle.window.orderOut(None);
+            }
+            return;
+        };
+        if self
+            .slot_drag_handle
+            .as_ref()
+            .is_some_and(|handle| handle.placement == placement && handle.window.isVisible())
+        {
+            return;
+        }
+        if self.slot_drag_handle.is_none() {
+            self.slot_drag_handle = Some(SlotDragHandleWindow::new(
+                self.marker,
+                &placement,
+                self.presentation,
+            ));
+        }
+        let handle = self
+            .slot_drag_handle
+            .as_mut()
+            .expect("the Slot Drag Handle was created above");
+        handle.placement = placement.clone();
+        let frame = engine_rect_to_appkit(placement.handle_rect);
+        handle.window.setFrame_display(frame, true);
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
+        handle.content.setFrame(bounds);
+        handle.pill.setFrame(bounds);
+        handle.update_tracking_area(bounds);
+        handle.window.orderFrontRegardless();
+    }
+
+    fn present_slot_drag_target(&mut self, target: Option<SlotDragTarget>) {
+        let Some(target) = target else {
+            self.slot_drag_target = None;
+            self.slot_drag_target_window.orderOut(None);
+            return;
+        };
+        if self.slot_drag_target.as_ref() == Some(&target)
+            && self.slot_drag_target_window.isVisible()
+        {
+            return;
+        }
+        let frame = engine_rect_to_appkit(target.slot_rect);
+        self.slot_drag_target_window.setFrame_display(frame, true);
+        if let Some(content) = self.slot_drag_target_window.contentView() {
+            content.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
+        }
+        self.slot_drag_target_window.orderFrontRegardless();
+        self.slot_drag_target = Some(target);
+    }
+
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]) {
         self.update_split_handles_for_space(SpaceId(0), placements);
     }
@@ -304,7 +414,6 @@ impl InteractionPresenting for SystemInteraction {
             handle
                 .content
                 .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
-            handle.content.set_orientation(placement.orientation);
             handle
                 .window
                 .invalidateCursorRectsForView(&handle.content.clone());
@@ -362,6 +471,14 @@ impl InteractionPresenting for SystemInteraction {
                 handle.window.orderOut(None);
             }
         }
+        if self
+            .slot_drag_handle
+            .as_ref()
+            .is_some_and(|handle| !visible_spaces.contains(&handle.placement.space_id))
+            && let Some(handle) = self.slot_drag_handle.as_ref()
+        {
+            handle.window.orderOut(None);
+        }
     }
 
     fn set_cursor(&mut self, cursor: PointerCursor) {
@@ -369,6 +486,8 @@ impl InteractionPresenting for SystemInteraction {
         #[allow(deprecated)]
         match cursor {
             PointerCursor::Arrow => NSCursor::arrowCursor().set(),
+            PointerCursor::OpenHand => NSCursor::openHandCursor().set(),
+            PointerCursor::ClosedHand => NSCursor::closedHandCursor().set(),
             PointerCursor::HorizontalResize => NSCursor::resizeLeftRightCursor().set(),
             PointerCursor::VerticalResize => NSCursor::resizeUpDownCursor().set(),
         }
@@ -407,7 +526,13 @@ impl SplitHandleWindow {
         ));
         window.setAcceptsMouseMovedEvents(true);
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-        let content = FirstMouseHandleView::with_frame(frame, placement.orientation);
+        let content = FirstMouseInteractionView::with_frame(
+            frame,
+            match placement.orientation {
+                spool_domain::SplitOrientation::Horizontal => HandleCursor::HorizontalResize,
+                spool_domain::SplitOrientation::Vertical => HandleCursor::VerticalResize,
+            },
+        );
         content.setWantsLayer(true);
         let pill = NSView::initWithFrame(NSView::alloc(marker), frame);
         pill.setWantsLayer(true);
@@ -439,6 +564,69 @@ impl SplitHandleWindow {
             pill,
             tracking: Some(tracking),
             placed_rect: None,
+        }
+    }
+}
+
+impl SlotDragHandleWindow {
+    fn update_tracking_area(&mut self, rect: NSRect) {
+        if let Some(tracking) = self.tracking.take() {
+            self.content.removeTrackingArea(&tracking);
+        }
+        let tracking = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                rect,
+                tracking_options(),
+                Some(&self.content),
+                None,
+            )
+        };
+        self.content.addTrackingArea(&tracking);
+        self.tracking = Some(tracking);
+    }
+
+    fn new(
+        marker: MainThreadMarker,
+        placement: &SlotDragHandlePlacement,
+        presentation: InteractionPresentationSpec,
+    ) -> Self {
+        let spec = presentation.slot_drag_handle;
+        let window = borderless_panel(marker, super::presentation::window_level(spec.window_level));
+        window.setCollectionBehavior(super::presentation::behavior(spec.collection_behavior));
+        window.setAcceptsMouseMovedEvents(true);
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+        let content = FirstMouseInteractionView::with_frame(frame, HandleCursor::OpenHand);
+        content.setWantsLayer(true);
+        let pill = NSView::initWithFrame(NSView::alloc(marker), frame);
+        pill.setWantsLayer(true);
+        if let Some(layer) = pill.layer() {
+            layer.setBackgroundColor(Some(
+                &super::presentation::color(spec.fill_color)
+                    .colorWithAlphaComponent(spec.fill_alpha)
+                    .CGColor(),
+            ));
+            layer.setCornerRadius(spec.corner_radius);
+            layer.setMasksToBounds(true);
+        }
+        content.addSubview(&pill);
+        let tracking = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                frame,
+                tracking_options(),
+                Some(&content),
+                None,
+            )
+        };
+        content.addTrackingArea(&tracking);
+        window.setContentView(Some(&content));
+        Self {
+            window,
+            content,
+            pill,
+            tracking: Some(tracking),
+            placement: placement.clone(),
         }
     }
 }

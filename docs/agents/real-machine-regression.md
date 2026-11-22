@@ -244,8 +244,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、input-monitoring
 - Capability：Global hotkeys and native input pass-through
 
-- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。
-- Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动不改变 Window Chain 顺序且不创建 Spool drag target overlay；内容拖动不改变链且不显示 Spool 目标 UI。
+- Method：验证 exact hotkey 与 downstream event consumption；用 `SessionEventTap` 合成无修饰真实标题栏 mouse down/drag/up，验证普通窗口拖动保持原生且 Window Chain 顺序不变；拖动 helper 内容区域跨越窗口。Slot Drag 只允许从聚焦平铺 Slot 的 Spool 自有 handle 开始，普通标题栏和内容拖动不得命中该入口。
+- Pass：精确热键只派发一次并被消费，非精确组合仍下传；真实标题栏拖动不改变 Window Chain 顺序且不创建 Slot Drag target overlay；内容拖动不改变链、不显示 Slot Drag 目标，也不关闭布局闸门。
 
 ### RM-FOCUS-001 — Focus, focus backdrop, and floating layer
 

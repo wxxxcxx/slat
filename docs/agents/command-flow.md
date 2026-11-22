@@ -124,9 +124,12 @@ SystemPointerInput
   -> Engine Loop drain
   -> contiguous motion coalesced before the interaction state machine
   -> engine_host/interaction.rs
-  -> SplitHandleDrag
-  -> Slot Profile ratio
-  -> apply_interactive_layout
+     SplitHandleDrag
+       -> Slot Profile ratio
+       -> apply_interactive_layout
+     SlotDragState
+       -> frozen current-Space Slot/Window interaction rects
+       -> valid MouseUp: swap_windows + apply_interactive_layout
   -> LayoutMemory cached WindowLimits/live frame/effect
   -> place_interactive / park_interactive on the Engine Loop/AppKit main thread
   -> LoopBoundary checks Dirty Mark once after the whole pointer batch
@@ -137,7 +140,10 @@ Important invariants:
 - Pointer events carry their event-time coordinate; daemon code never rereads the current global pointer while draining a queued event.
 - Pointer motion coalescing is contiguous only. `MouseDown` and `MouseUp` are control boundaries and are never merged or crossed by non-pointer inputs.
 - Native mouse events remain owned by the application and macOS; Spool observes them without consuming, rewriting, or replaying them.
-- Ordinary window drags and content drags remain native application/macOS input. They must not arm swap/insert, show Drop Zone feedback, alter Window Chain order, or create a drag Dirty Mark.
+- Slot Drag begins only from a local MouseDown on the focused tiled Slot's Spool-owned Slot Drag Handle. MouseDown freezes the source WindowID/Slot, current Known Space, Slot Profile, Window Chain, candidate Slot/Window interaction rects, and the front-to-back on-screen window rects that can occlude them; motion resolves only those frozen targets with event-time coordinates.
+- A valid MouseUp swaps exactly the source and target Window Chain contents, leaves Focus Owner on the source WindowID, and performs one interactive layout against cached facts. Cancel and the existing Space/display/Stage Manager interruption paths do not write windows or enqueue a drag Dirty Mark.
+- Ordinary window drags and content drags remain native application/macOS input. They must not begin Slot Drag, arm swap/insert, show Drop Zone feedback, alter Window Chain order, or create a drag Dirty Mark.
+- Slot Drag's target outline is a border-only, mouse-ignoring overlay derived from `spool-domain::presentation`; it does not activate or raise either window.
 - Split Handle interaction never performs live AX reads, readback waits, or settled retries.
 - Interactive layout still re-evaluates Normal / Centered / SnapshotProxy / IconOnly from cached constraints.
 - AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile.

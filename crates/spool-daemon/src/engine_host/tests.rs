@@ -11,12 +11,13 @@ use spool_domain::{
     FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
     InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
     PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
-    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget,
-    SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
-    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
-    StandInPresenter, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
+    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SlotDragState,
+    SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
+    SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
+    StandIn, StandInContent, StandInPresenter, Window, WindowClass, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, frame_is_visible,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -46,6 +47,7 @@ struct TestWorld {
     fail_live_window_for: Option<WindowId>,
     fail_live_after_write_for: Option<WindowId>,
     fail_displays: bool,
+    fail_windows: bool,
     clamp_frames_to: Option<Rect>,
     reject_writes_for: Option<WindowId>,
     reject_activation_for: Option<WindowId>,
@@ -76,6 +78,11 @@ impl WindowReading for TestDesktop {
         display: Option<&DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
         let mut world = self.0.borrow_mut();
+        if world.fail_windows {
+            return Err(ReadError::Unavailable(
+                "synthetic window enumeration".into(),
+            ));
+        }
         world.reads += 1;
         let current_space = display
             .and_then(|display_id| {
@@ -372,6 +379,25 @@ impl InteractionPresenting for RecordingInteraction {
             .borrow_mut()
             .push(format!("drag:{}", target.is_some()));
     }
+    fn update_slot_drag_handle(
+        &mut self,
+        placement: Option<spool_domain::SlotDragHandlePlacement>,
+    ) {
+        self.events.borrow_mut().push(format!(
+            "slot-handle:{}",
+            placement
+                .map(|placement| format!("{}:{}", placement.source_window.0, placement.source_slot))
+                .unwrap_or_else(|| "none".into())
+        ));
+    }
+    fn present_slot_drag_target(&mut self, target: Option<spool_domain::SlotDragTarget>) {
+        self.events.borrow_mut().push(format!(
+            "slot-target:{}",
+            target
+                .map(|target| target.slot.to_string())
+                .unwrap_or_else(|| "none".into())
+        ));
+    }
     fn update_split_handles(&mut self, placements: &[spool_domain::SplitHandlePlacement]) {
         self.calls.borrow_mut().push((SpaceId(0), placements.len()));
     }
@@ -591,6 +617,7 @@ fn host_with_state_components_and_stage_manager(
         fail_live_window_for: None,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_windows: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -3234,6 +3261,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_live_window_for: None,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_windows: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -4174,6 +4202,49 @@ fn install_drag_tree(host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnost
     );
 }
 
+fn install_slot_drag_tree(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    windows: &[WindowId],
+) -> spool_domain::SlotProfile {
+    let config = current_view(&host.engine).spine_tree().config;
+    let chain = spool_domain::WindowChain::from_entries(
+        windows
+            .iter()
+            .enumerate()
+            .map(|(index, window_id)| spool_domain::WindowChainEntry {
+                window_id: *window_id,
+                first_seen_seq: index as u64,
+            })
+            .collect(),
+    );
+    let profile = spool_domain::SlotProfile::from_ratios(vec![0.31, 0.47, 0.59]).unwrap();
+    let tree = spool_domain::spine_tree(&chain, &profile, config);
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(tree.root().unwrap().clone())
+            .focused_on_window(windows[0])
+            .without_layout_facts(),
+    );
+    profile
+}
+
+fn slot_drag_handle(
+    host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+) -> spool_domain::SlotDragHandlePlacement {
+    let display = host.target_display().unwrap();
+    let space = host.engine.current_space().unwrap();
+    let view = current_view(&host.engine);
+    SlotDragState::handle_placement(
+        space,
+        &view.spine_tree(),
+        view.focus_owner(),
+        display.visible_frame,
+        spool_domain::InteractionPresentationSpec::default(),
+    )
+    .expect("the focused tiled Slot exposes a Slot Drag Handle")
+}
+
 /// A settled layout pass — including the one `start` runs before any test installs
 /// its drag tree — makes every window it wrote report its own `WindowMoved` and
 /// `WindowResized`. `on_window_fact` absorbs one of each per accepted write, so
@@ -4360,6 +4431,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
 
     let regular_writes_before = world.borrow().writes;
     let interactive_writes_before = world.borrow().interactive_writes;
+    let reads_before = world.borrow().reads;
     world.borrow_mut().pointer = Point::new(500.0, 400.0);
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
@@ -4367,6 +4439,11 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         origin: PointerOrigin::Local,
         point: pointer,
     });
+    assert_eq!(
+        world.borrow().reads,
+        reads_before,
+        "Split Handle MouseDown must not take a Slot Drag window snapshot"
+    );
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
 
     world.borrow_mut().pointer = Point::new(600.0, 400.0);
@@ -4416,6 +4493,485 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
             .expect("unrelated geometry facts still schedule a reconcile")
             .contains(spool_domain::DirtyReason::WindowMoved)
     );
+}
+
+#[test]
+fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    world
+        .borrow_mut()
+        .windows
+        .extend([scripted_window(3), scripted_window(4), scripted_window(5)]);
+    for window_id in [WindowId(3), WindowId(4), WindowId(5)] {
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(7)]);
+    }
+    host.start();
+    let _ = install_slot_drag_tree(
+        &mut host,
+        &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
+    );
+    let profile = current_view(&host.engine).slot_profile().clone();
+    host.engine.add_floating_window(WindowId(5));
+    let floating_before = (
+        current_view(&host.engine).floating_layer().order().to_vec(),
+        current_view(&host.engine)
+            .floating_layer()
+            .recency()
+            .to_vec(),
+    );
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let display = host.target_display().unwrap();
+    let tree_before = current_view(&host.engine).spine_tree();
+    let layouts_before = tree_before.compute_layout(display.visible_frame);
+    let leaf_nodes = tree_before.all_leaves();
+    let source_node = leaf_nodes
+        .iter()
+        .find_map(|(node, window)| (*window == WindowId(1)).then_some(*node))
+        .unwrap();
+    let target_node = leaf_nodes
+        .iter()
+        .find_map(|(node, window)| (*window == WindowId(3)).then_some(*node))
+        .unwrap();
+    let source_rect = layouts_before[&source_node];
+    let target_rect = layouts_before[&target_node];
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    let target_center = Point::new(
+        target_rect.origin.x + target_rect.size.width / 2.0,
+        target_rect.origin.y + target_rect.size.height / 2.0,
+    );
+
+    world.borrow_mut().activated.clear();
+    world.borrow_mut().raised.clear();
+    interaction.events.borrow_mut().clear();
+    let regular_writes_before = world.borrow().writes;
+    let interactive_writes_before = world.borrow().interactive_writes;
+    let reads_before = world.borrow().reads;
+    let live_reads_before = world.borrow().live_read_ids.len();
+    let limits_reads_before = world.borrow().limits_reads;
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+    let reads_after_snapshot = world.borrow().reads;
+    assert_eq!(
+        reads_after_snapshot,
+        reads_before + 1,
+        "MouseDown snapshots the current display's window facts once"
+    );
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+
+    let view = current_view(&host.engine);
+    assert_eq!(
+        view.window_chain().window_ids(),
+        vec![WindowId(3), WindowId(2), WindowId(1), WindowId(4)],
+        "only the source and target Slot contents exchange"
+    );
+    assert_eq!(view.slot_profile(), &profile);
+    assert_eq!(view.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    assert_eq!(
+        (
+            view.floating_layer().order().to_vec(),
+            view.floating_layer().recency().to_vec(),
+        ),
+        floating_before,
+        "Slot Drag does not change Floating Layer stack or MRU order"
+    );
+    assert!(world.borrow().activated.is_empty());
+    assert!(world.borrow().raised.is_empty());
+    assert_eq!(world.borrow().writes, regular_writes_before);
+    assert_eq!(
+        world.borrow().interactive_writes - interactive_writes_before,
+        2,
+        "one interactive layout writes only the two swapped windows"
+    );
+    assert_eq!(world.borrow().reads, reads_after_snapshot);
+    assert_eq!(world.borrow().live_read_ids.len(), live_reads_before);
+    assert_eq!(world.borrow().limits_reads, limits_reads_before);
+
+    let tree_after = view.spine_tree();
+    assert_eq!(
+        tree_after.compute_layout(display.visible_frame),
+        layouts_before,
+        "the swap changes content, not any Slot rectangle"
+    );
+    assert_eq!(
+        tree_after
+            .all_leaves()
+            .into_iter()
+            .map(|(node, _)| node)
+            .collect::<Vec<_>>(),
+        leaf_nodes.iter().map(|(node, _)| *node).collect::<Vec<_>>(),
+        "split direction and node identity remain in place"
+    );
+    assert_eq!(world.borrow().frames[&WindowId(1)], target_rect);
+    assert_eq!(world.borrow().frames[&WindowId(3)], source_rect);
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "successful Slot Drag must not enqueue a settled reconcile"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "slot-target:2")
+    );
+
+    for window_id in [WindowId(1), WindowId(3)] {
+        host.on_window_fact(WindowFactChange::Moved(window_id));
+        host.on_window_fact(WindowFactChange::Resized(window_id));
+    }
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "interactive Layout Geometry Echoes are absorbed"
+    );
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+        "unrelated geometry facts still dirty the scheduler"
+    );
+}
+
+#[test]
+fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, _, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    interaction.events.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Tiling(WindowId(2)),
+            ..
+        }
+    ));
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "slot-handle:2:1")
+    );
+
+    interaction.events.borrow_mut().clear();
+    let _ = host.execute(EngineCommand::ToggleFloating);
+    assert_eq!(
+        interaction.events.borrow().last().map(String::as_str),
+        Some("slot-handle:none")
+    );
+}
+
+#[test]
+fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let chain_before = current_view(&host.engine).window_chain().window_ids();
+    let writes_before = world.borrow().interactive_writes;
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    world.borrow_mut().fail_windows = true;
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+
+    assert!(host.slot_drag.is_none());
+    assert_eq!(
+        current_view(&host.engine).window_chain().window_ids(),
+        chain_before
+    );
+    assert_eq!(world.borrow().interactive_writes, writes_before);
+    assert!(host.scheduler.take_for_tick().is_none());
+    assert!(diagnostics.0.borrow().iter().any(|event| {
+        event.message == "slot drag window inventory unreadable"
+            && event
+                .fields
+                .get("reason")
+                .is_some_and(|reason| reason.contains("synthetic window enumeration"))
+    }));
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+}
+
+#[test]
+fn invalid_slot_drag_release_has_no_effect_and_reopens_the_gate() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    world
+        .borrow_mut()
+        .windows
+        .extend([scripted_window(3), scripted_window(4)]);
+    for window_id in [WindowId(3), WindowId(4)] {
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(7)]);
+    }
+    host.start();
+    let _ = install_slot_drag_tree(
+        &mut host,
+        &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
+    );
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let view = current_view(&host.engine);
+    let chain_before = view.window_chain().window_ids();
+    let profile_before = view.slot_profile().clone();
+    let focus_before = view.focus_owner();
+    let frames_before = world.borrow().frames.clone();
+    let writes_before = world.borrow().interactive_writes;
+    let regular_writes_before = world.borrow().writes;
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    let source_center = Point::new(
+        handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0,
+        handle.slot_rect.origin.y + handle.slot_rect.size.height / 2.0,
+    );
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: source_center,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: source_center,
+    });
+
+    let view = current_view(&host.engine);
+    assert_eq!(view.window_chain().window_ids(), chain_before);
+    assert_eq!(view.slot_profile(), &profile_before);
+    assert_eq!(view.focus_owner(), focus_before);
+    assert_eq!(world.borrow().frames, frames_before);
+    assert_eq!(world.borrow().interactive_writes, writes_before);
+    assert_eq!(world.borrow().writes, regular_writes_before);
+    assert!(host.scheduler.take_for_tick().is_none());
+    assert_eq!(
+        interaction.events.borrow().last().map(String::as_str),
+        Some("cursor:Arrow")
+    );
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+}
+
+#[test]
+fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    world
+        .borrow_mut()
+        .windows
+        .extend([scripted_window(3), scripted_window(4)]);
+    for window_id in [WindowId(3), WindowId(4)] {
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(7)]);
+    }
+    host.start();
+    let _ = install_slot_drag_tree(
+        &mut host,
+        &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
+    );
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    interaction.events.borrow_mut().clear();
+
+    let frames_before = world.borrow().frames.clone();
+    let writes_before = world.borrow().interactive_writes;
+    let handle = slot_drag_handle(&host);
+    let content_point = Point::new(
+        handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0,
+        handle.slot_rect.origin.y + handle.slot_rect.size.height / 2.0,
+    );
+    let titlebar_point = Point::new(
+        handle.slot_rect.origin.x + handle.slot_rect.size.width * 0.25,
+        handle.slot_rect.origin.y + 10.0,
+    );
+    let target_point = Point::new(
+        handle.slot_rect.origin.x + handle.slot_rect.size.width * 0.8,
+        handle.slot_rect.origin.y + handle.slot_rect.size.height * 0.8,
+    );
+
+    for start in [content_point, titlebar_point] {
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::empty(),
+            origin: PointerOrigin::Local,
+            point: start,
+        });
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point: target_point,
+        });
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Local,
+            point: target_point,
+        });
+    }
+
+    assert_eq!(world.borrow().frames, frames_before);
+    assert_eq!(world.borrow().interactive_writes, writes_before);
+    assert!(host.scheduler.take_for_tick().is_none());
+    let events = interaction.events.borrow();
+    assert!(!events.iter().any(|event| event == "cursor:ClosedHand"));
+    assert!(!events.iter().any(|event| event.starts_with("slot-target:")));
+}
+
+#[test]
+fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
+    for (occluder, floating) in [(WindowId(5), true), (WindowId(6), false)] {
+        let interaction = RecordingInteraction::default();
+        let (mut host, world, _) = host_with_state_components(
+            Box::new(TestStandIns::default()),
+            Box::new(interaction.clone()),
+        );
+        world
+            .borrow_mut()
+            .windows
+            .insert(0, scripted_window(occluder.0));
+        world
+            .borrow_mut()
+            .windows
+            .extend([scripted_window(3), scripted_window(4)]);
+        for window_id in [WindowId(3), WindowId(4), occluder] {
+            world
+                .borrow_mut()
+                .spaces
+                .insert(window_id, vec![SpaceId(7)]);
+        }
+        host.start();
+        let _ = install_slot_drag_tree(
+            &mut host,
+            &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
+        );
+        if floating {
+            host.engine.add_floating_window(occluder);
+        }
+
+        let display = host.target_display().unwrap();
+        let tree = current_view(&host.engine).spine_tree();
+        let target_node = tree
+            .all_leaves()
+            .into_iter()
+            .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+            .unwrap();
+        let target_rect = tree.compute_layout(display.visible_frame)[&target_node];
+        if let Some(window) = world
+            .borrow_mut()
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == occluder)
+        {
+            window.window.cg_bounds = Some(target_rect);
+            window.window.layer = if floating {
+                WindowLayer::Normal
+            } else {
+                WindowLayer::Dock
+            };
+            window.frame = Some(target_rect);
+        }
+        host.apply_current_layout();
+        absorb_settled_layout_echoes(&mut host);
+        let _ = host.scheduler.take_for_tick();
+        interaction.events.borrow_mut().clear();
+
+        let chain_before = current_view(&host.engine).window_chain().window_ids();
+        let writes_before = world.borrow().interactive_writes;
+        let handle = slot_drag_handle(&host);
+        let handle_center = Point::new(
+            handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+            handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+        );
+        let target_center = Point::new(
+            target_rect.origin.x + target_rect.size.width / 2.0,
+            target_rect.origin.y + target_rect.size.height / 2.0,
+        );
+
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::empty(),
+            origin: PointerOrigin::Local,
+            point: handle_center,
+        });
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point: target_center,
+        });
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Local,
+            point: target_center,
+        });
+
+        assert_eq!(
+            current_view(&host.engine).window_chain().window_ids(),
+            chain_before,
+            "occluder {occluder:?} must prevent a Slot swap"
+        );
+        assert_eq!(world.borrow().interactive_writes, writes_before);
+        assert!(
+            interaction
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event == "slot-target:none")
+        );
+    }
 }
 
 #[test]

@@ -102,6 +102,64 @@ impl Default for FocusBackdropPresentationSpec {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotDragHandlePresentationSpec {
+    pub width: f64,
+    pub height: f64,
+    pub top_inset: f64,
+    pub corner_radius: f64,
+    pub fill_color: PresentationColor,
+    pub fill_alpha: f64,
+    pub window_level: PresentationWindowLevel,
+    pub collection_behavior: PresentationCollectionBehavior,
+}
+
+impl Default for SlotDragHandlePresentationSpec {
+    fn default() -> Self {
+        Self {
+            width: 24.0,
+            height: 18.0,
+            top_inset: 6.0,
+            corner_radius: 6.0,
+            fill_color: PresentationColor::Accent,
+            fill_alpha: 0.68,
+            window_level: PresentationWindowLevel::Floating,
+            collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: false,
+                can_join_all_spaces: false,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SlotDragTargetPresentationSpec {
+    pub border_color: PresentationColor,
+    pub border_width: f64,
+    pub border_alpha: f64,
+    pub corner_radius: f64,
+    pub window_level: PresentationWindowLevel,
+    pub collection_behavior: PresentationCollectionBehavior,
+}
+
+impl Default for SlotDragTargetPresentationSpec {
+    fn default() -> Self {
+        Self {
+            border_color: PresentationColor::Accent,
+            border_width: 2.0,
+            border_alpha: 0.9,
+            corner_radius: 8.0,
+            window_level: PresentationWindowLevel::Floating,
+            collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: true,
+                can_join_all_spaces: false,
+            },
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
     pub window_level: PresentationWindowLevel,
     pub corner_radius: f64,
@@ -119,6 +177,8 @@ pub struct InteractionPresentationSpec {
     pub handle_thumb_fraction: f64,
     pub handle_thumb_alpha: f64,
     pub collection_behavior: PresentationCollectionBehavior,
+    pub slot_drag_handle: SlotDragHandlePresentationSpec,
+    pub slot_drag_target: SlotDragTargetPresentationSpec,
 }
 
 impl Default for InteractionPresentationSpec {
@@ -144,6 +204,8 @@ impl Default for InteractionPresentationSpec {
                 ignores_cycle: false,
                 can_join_all_spaces: false,
             },
+            slot_drag_handle: SlotDragHandlePresentationSpec::default(),
+            slot_drag_target: SlotDragTargetPresentationSpec::default(),
         }
     }
 }
@@ -180,5 +242,29 @@ mod tests {
         assert_eq!(interaction.swap_drop_zone_width, 320.0);
         assert_eq!(interaction.swap_drop_zone_height, 200.0);
         assert!(!interaction.collection_behavior.can_join_all_spaces);
+        assert_eq!(interaction.slot_drag_handle.width, 24.0);
+        assert_eq!(interaction.slot_drag_handle.height, 18.0);
+        assert_eq!(interaction.slot_drag_handle.top_inset, 6.0);
+        assert_eq!(
+            interaction.slot_drag_handle.fill_color,
+            PresentationColor::Accent
+        );
+        assert_eq!(interaction.slot_drag_target.border_width, 2.0);
+        assert_eq!(
+            interaction.slot_drag_target.border_color,
+            PresentationColor::Accent
+        );
+        assert!(
+            interaction
+                .slot_drag_target
+                .collection_behavior
+                .ignores_cycle
+        );
+        assert!(
+            !interaction
+                .slot_drag_target
+                .collection_behavior
+                .can_join_all_spaces
+        );
     }
 }

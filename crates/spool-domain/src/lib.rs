@@ -23,6 +23,7 @@ mod ports;
 mod presentation;
 mod reconcile;
 mod restore;
+mod slot_drag;
 mod standin;
 mod tree;
 mod window;
@@ -93,7 +94,8 @@ pub use ports::{
 pub use presentation::{
     FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationBlending,
     PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
-    PresentationWindowLevel, StandInPresentationSpec,
+    PresentationWindowLevel, SlotDragHandlePresentationSpec, SlotDragTargetPresentationSpec,
+    StandInPresentationSpec,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,
@@ -101,6 +103,9 @@ pub use reconcile::{
 pub use restore::{
     RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE, RescueOutcome, RescueSummary,
     RestoreService, centered, frame_is_visible, is_offscreen,
+};
+pub use slot_drag::{
+    SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
 };
 pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};

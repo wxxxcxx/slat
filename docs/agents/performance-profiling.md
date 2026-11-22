@@ -78,8 +78,9 @@ For pointer and split-handle paths, assert a user-visible wall-clock budget. A r
 Current pointer/interaction contract:
 
 - consecutive same-handle drag under the Engine Loop latency case: the second profile result must become observable within `500ms`;
-- ordinary native titlebar/content drags under `RM-INPUT-001` remain application/macOS input: no Spool target overlay is created and Window Chain order does not change;
-- native window drags have no Spool drag-to-swap latency budget because Spool does not interpret them as swap/insert;
+- ordinary native titlebar/content drags under `RM-INPUT-001` remain application/macOS input: no Slot Drag target is created and Window Chain order does not change;
+- Slot Drag is measured only from the Spool-owned focused-Slot handle; a valid drop must produce one interactive layout without a settled readback or reconcile;
+- native window drags have no Slot Drag latency budget because Spool does not interpret them as swap/insert;
 - the probe must wait for a real handle/tree fact, not a fixed sleep;
 - before measuring, wait `750ms` and require three consecutive `status` RPCs within `75ms`; log `daemon_quiescent=pass` with the maximum RPC latency;
 - the daemon must remain responsive during the interval;
