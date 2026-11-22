@@ -1,0 +1,86 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "1170dc5f8a016e4e425a59622676f72693ed9537",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "input-monitoring": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    },
+    {
+      "command": "swift -e 'import CoreGraphics; print(CGPreflightListenEventAccess())'",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
+      "status": "PASS",
+      "run_id": "20261122T164342-17083"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261122T164342-17083",
+      "case": "RM-PERF-002",
+      "status": "PASS",
+      "duration_seconds": 16.114,
+      "dirty": false,
+      "window_ids": [175988, 175989],
+      "manifest": ".build/real-machine-regression/20261122T164342-17083/manifest.json"
+    }
+  ],
+  "manual_observations": [
+    {
+      "check": "Deterministic domain and EngineHost tests cover the scoped Slot Drag capability.",
+      "status": "PASS",
+      "detail": "Tests cover handle-only entry, Local titlebar/content misses, frozen source/Space/profile/candidate snapshots, front-to-back floating/ignored occlusion, swap-not-insert semantics, unchanged profile/geometry, Focus following, no activation/raise, one interactive layout, write counts, Dirty/Reconcile refutation, and cancel zero side effects."
+    },
+    {
+      "check": "Presentation policy remains in spool-domain and platform only maps explicit specs.",
+      "status": "PASS",
+      "detail": "Slot Drag handle and hover-target dimensions, level, colors, alpha, corner radius, and collection behavior are domain presentation values consumed by SystemInteraction."
+    },
+    {
+      "check": "Independent standards and specification reviews completed without remaining high- or medium-severity findings.",
+      "status": "PASS"
+    }
+  ],
+  "scope_note": "Runtime commit 1170dc5f implements ticket 01 only. Targeted RM-PERF-002 passed on that clean commit with Accessibility, Screen Recording, and input monitoring available. The full test-system run and full core suite were executed but did not pass: both hit pre-existing synthetic hotkey/focus or reconcile timing failures unrelated to this ticket, and the single-display host leaves multi-display cases BLOCKED. No whole-suite PASS is claimed.",
+  "remaining_boundaries": [
+    "Full ./scripts/test-system did not pass on this host; the final observed failure was the existing floating focus fallback assertion, while earlier runs also reproduced the global-hotkey extra-modifier timing assertion.",
+    "Full core run 20261122T163859-14368 FAILed at RM-PERF-003, RM-INPUT-001, and RM-FOCUS-001, and BLOCKED multi-display cases because the host has one display. Targeted RM-PERF-002 passed separately on runtime commit 1170dc5f.",
+    "Target overview, source highlighting, full lifecycle interruption handling, and legacy native Drop Zone cleanup remain tickets 02 and 03."
+  ]
+}
