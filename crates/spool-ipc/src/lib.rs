@@ -7,5 +7,6 @@ mod protocol;
 mod server;
 
 pub use client::RpcClient;
+pub use protocol::FloatingMove;
 pub use protocol::{EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};
 pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};

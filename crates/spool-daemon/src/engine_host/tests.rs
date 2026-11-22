@@ -1,19 +1,23 @@
-use super::{EngineHost, EngineHostDependencies, EngineUiPorts, LayoutGeometryEcho};
+use super::{
+    EngineHost, EngineHostDependencies, EngineUiPorts, LAYOUT_GEOMETRY_ECHO_BURST,
+    LayoutGeometryEcho,
+};
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
     ContainerId, ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent,
     DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo,
-    DragSwapPlacement, EngineCommand, EngineCommandResult, EngineState, FocusBackdropPlacement,
-    FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
-    InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
-    PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
-    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SnapshotTarget,
-    SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
-    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
-    StandInPresenter, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowLimits, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible,
+    DragSwapPlacement, EngineCommand, EngineCommandResult, EngineState, FloatingMoveOutcome,
+    FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner,
+    GeometryOutcome, InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow,
+    ManualReconcileOutcome, PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin,
+    PointerReading, PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect,
+    RescueOutcome, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
+    SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation,
+    StageManagerObserving, StandIn, StandInContent, StandInPresenter, Window, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, frame_is_visible,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -23,6 +27,7 @@ use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc;
+use std::time::Duration;
 
 #[derive(Clone)]
 struct TestDesktop(Rc<RefCell<TestWorld>>);
@@ -40,6 +45,8 @@ struct TestWorld {
     interactive_writes: usize,
     fail_spaces_for: Option<WindowId>,
     fail_live_window_for: Option<WindowId>,
+    fail_live_after_write_for: Option<WindowId>,
+    fail_displays: bool,
     clamp_frames_to: Option<Rect>,
     reject_writes_for: Option<WindowId>,
     reject_activation_for: Option<WindowId>,
@@ -224,6 +231,9 @@ impl WindowSpaceMoving for TestDesktop {
 impl DisplayAndSpaceReading for TestDesktop {
     fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
         let world = self.0.borrow();
+        if world.fail_displays {
+            return Err(ReadError::Unavailable("synthetic display read".into()));
+        }
         if !world.displays.is_empty() {
             return Ok(world.displays.clone());
         }
@@ -284,6 +294,9 @@ impl WindowWriting for TestWriter {
         }
         let stored_frame = world.clamp_frames_to.unwrap_or(frame);
         world.frames.insert(window_id, stored_frame);
+        if world.fail_live_after_write_for == Some(window_id) {
+            world.fail_live_window_for = Some(window_id);
+        }
         Ok(())
     }
 
@@ -575,6 +588,8 @@ fn host_with_state_components_and_stage_manager(
         interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
+        fail_live_after_write_for: None,
+        fail_displays: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -923,6 +938,25 @@ fn current_view(engine: &EngineState) -> KnownSpaceView<'_> {
     engine
         .current_space_view()
         .expect("the fixture left a Known Space active")
+}
+
+fn layout_truth_snapshot(
+    host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+) -> (
+    Vec<WindowId>,
+    Vec<f64>,
+    FocusOwner,
+    Vec<WindowId>,
+    Vec<WindowId>,
+) {
+    let view = current_view(&host.engine);
+    (
+        view.window_chain().window_ids(),
+        view.slot_profile().ratios().to_vec(),
+        view.focus_owner(),
+        view.floating_layer().order().to_vec(),
+        view.floating_layer().recency().to_vec(),
+    )
 }
 
 /// The two-leaf world every Drag to Swap scenario starts from: windows 1 and 2
@@ -3046,6 +3080,8 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
+        fail_live_after_write_for: None,
+        fail_displays: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -3549,6 +3585,299 @@ fn a_partial_floating_write_is_reported_as_a_clamped_actual_frame() {
     assert_eq!(
         host.move_floating(FocusDirection::Right),
         Some(GeometryOutcome::Clamped(clamped))
+    );
+}
+
+#[test]
+fn scripted_floating_move_preserves_layout_truth_and_absorbs_its_geometry_echo() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    host.execute(EngineCommand::SetSlotProfileRatio {
+        slot: 0,
+        ratio: 0.37,
+    });
+    host.engine.add_floating_window(WindowId(3));
+    host.engine.focus_floating_window(WindowId(3));
+    host.poll_session_window_set();
+    let _ = host.scheduler.take_for_tick();
+
+    let before_frame = desktop.state().borrow().windows[2].frame.unwrap();
+    let before_view = current_view(&host.engine);
+    let before_chain = before_view.window_chain().window_ids();
+    let before_profile = before_view.slot_profile().clone();
+    let before_order = before_view.floating_layer().order().to_vec();
+    let before_recency = before_view.floating_layer().recency().to_vec();
+    let before_focus = before_view.focus_owner();
+    let reconciles_before = host.completed_reconciles;
+    writer.writes().borrow_mut().clear();
+
+    assert_eq!(
+        host.move_floating_by(-24.0, -13.0),
+        FloatingMoveOutcome::Applied
+    );
+
+    let writes = writer.writes().borrow().clone();
+    assert_eq!(writes.len(), 1);
+    assert_eq!(writes[0].window_id, WindowId(3));
+    assert_eq!(writes[0].kind, spool_testkit::ScriptedWriteKind::Place);
+    assert_eq!(
+        writes[0].frame,
+        Some(Rect::new(
+            before_frame.origin.x - 24.0,
+            before_frame.origin.y - 13.0,
+            before_frame.size.width,
+            before_frame.size.height,
+        ))
+    );
+
+    let after_view = current_view(&host.engine);
+    assert_eq!(after_view.window_chain().window_ids(), before_chain);
+    assert_eq!(after_view.slot_profile(), &before_profile);
+    assert_eq!(after_view.focus_owner(), before_focus);
+    assert_eq!(after_view.floating_layer().order(), before_order);
+    assert_eq!(after_view.floating_layer().recency(), before_recency);
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
+    host.on_window_fact(WindowFactChange::Resized(WindowId(3)));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the move's geometry echoes must not leave a Dirty Mark"
+    );
+    host.on_tick();
+    assert_eq!(host.completed_reconciles, reconciles_before);
+    assert_eq!(writer.writes().borrow().len(), 1);
+}
+
+#[test]
+fn floating_move_reports_no_focus_refusal_and_unreadable_geometry_without_writes() {
+    let (mut host, world, _, _) = host_with_dialog();
+    world.borrow_mut().writes = 0;
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.move_floating_by(10.0, 10.0),
+        FloatingMoveOutcome::NoFloatingFocus
+    );
+    host.engine.set_focused_window(None);
+    assert_eq!(
+        host.move_floating_by(10.0, 10.0),
+        FloatingMoveOutcome::NoFloatingFocus
+    );
+    assert_eq!(world.borrow().writes, 0);
+
+    let (mut host, world, _, id) = host_with_dialog();
+    let truth = layout_truth_snapshot(&host);
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == id)
+        .unwrap()
+        .is_movable = false;
+    world.borrow_mut().writes = 0;
+    assert_eq!(
+        host.move_floating_by(10.0, 10.0),
+        FloatingMoveOutcome::Refused
+    );
+    assert_eq!(world.borrow().writes, 0);
+    assert_eq!(layout_truth_snapshot(&host), truth);
+
+    world.borrow_mut().fail_live_window_for = Some(id);
+    assert_eq!(
+        host.move_floating_by(10.0, 10.0),
+        FloatingMoveOutcome::Failed
+    );
+    assert_eq!(world.borrow().writes, 0);
+    assert_eq!(layout_truth_snapshot(&host), truth);
+    world.borrow_mut().fail_live_window_for = None;
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == id)
+        .unwrap()
+        .is_movable = true;
+    world.borrow_mut().frames.remove(&id);
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == id)
+        .unwrap()
+        .frame = None;
+    assert_eq!(
+        host.move_floating_by(10.0, 10.0),
+        FloatingMoveOutcome::Failed
+    );
+    assert_eq!(world.borrow().writes, 0);
+    assert_eq!(layout_truth_snapshot(&host), truth);
+
+    world
+        .borrow_mut()
+        .frames
+        .insert(id, Rect::new(300.0, 200.0, 400.0, 300.0));
+    world.borrow_mut().fail_displays = true;
+    assert_eq!(
+        host.move_floating_by(10.0, 10.0),
+        FloatingMoveOutcome::Failed
+    );
+    assert_eq!(world.borrow().writes, 0);
+    assert_eq!(layout_truth_snapshot(&host), truth);
+}
+
+#[test]
+fn floating_move_reports_clamping_and_still_writes_the_target_once() {
+    let (mut host, world, _, id) = host_with_dialog();
+    let before = world.borrow().frames[&id];
+    world.borrow_mut().writes = 0;
+
+    assert_eq!(
+        host.move_floating_by(1_000.0, 0.0),
+        FloatingMoveOutcome::Clamped(Rect::new(600.0, 200.0, 400.0, 300.0))
+    );
+    assert_eq!(world.borrow().writes, 1);
+    assert_eq!(world.borrow().frames[&id].size, before.size);
+}
+
+#[test]
+fn floating_move_reports_a_platform_clamp_from_the_observed_frame() {
+    let (mut host, world, _, id) = host_with_dialog();
+    let actual = Rect::new(350.0, 200.0, 400.0, 300.0);
+    world.borrow_mut().writes = 0;
+    world.borrow_mut().clamp_frames_to = Some(actual);
+
+    assert_eq!(
+        host.move_floating_by(24.0, 0.0),
+        FloatingMoveOutcome::Clamped(actual)
+    );
+    assert_eq!(world.borrow().writes, 1);
+    assert_eq!(world.borrow().frames[&id], actual);
+}
+
+#[test]
+fn floating_move_fails_when_the_target_becomes_unreadable_after_the_write() {
+    let (mut host, world, _, id) = host_with_dialog();
+    world.borrow_mut().writes = 0;
+    world.borrow_mut().fail_live_after_write_for = Some(id);
+
+    assert_eq!(
+        host.move_floating_by(24.0, 0.0),
+        FloatingMoveOutcome::Failed
+    );
+    assert_eq!(world.borrow().writes, 1);
+    host.on_window_fact(WindowFactChange::Moved(id));
+    host.on_window_fact(WindowFactChange::Resized(id));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a potentially applied write must suppress its geometry echoes even when readback failed"
+    );
+}
+
+#[test]
+fn subpoint_floating_moves_write_once_and_oversized_windows_keep_their_display() {
+    let (mut host, world, _, id) = host_with_dialog();
+    let before = world.borrow().frames[&id];
+    world.borrow_mut().writes = 0;
+    assert_eq!(
+        host.move_floating_by(0.5, -0.25),
+        FloatingMoveOutcome::Applied
+    );
+    assert_eq!(world.borrow().writes, 1);
+    assert_eq!(
+        world.borrow().frames[&id],
+        Rect::new(
+            before.origin.x + 0.5,
+            before.origin.y - 0.25,
+            before.size.width,
+            before.size.height,
+        )
+    );
+
+    world
+        .borrow_mut()
+        .frames
+        .insert(id, Rect::new(-100.0, 25.0, 1_200.0, 900.0));
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == id)
+        .unwrap()
+        .frame = Some(Rect::new(-100.0, 25.0, 1_200.0, 900.0));
+    world.borrow_mut().writes = 0;
+    assert_eq!(
+        host.move_floating_by(3_000.0, -3_000.0),
+        FloatingMoveOutcome::Clamped(Rect::new(960.0, 25.0, 1_200.0, 900.0))
+    );
+    assert_eq!(
+        host.move_floating_by(-24.0, -13.0),
+        FloatingMoveOutcome::Clamped(Rect::new(936.0, 25.0, 1_200.0, 900.0))
+    );
+    assert_eq!(world.borrow().writes, 2);
+}
+
+#[test]
+fn a_zero_floating_move_is_a_noop_and_a_platform_refusal_is_an_outcome() {
+    let (mut host, world, _, id) = host_with_dialog();
+    let before = world.borrow().frames[&id];
+    world.borrow_mut().writes = 0;
+    world.borrow_mut().fail_displays = true;
+    assert_eq!(
+        host.move_floating_by(0.0, 0.0),
+        FloatingMoveOutcome::Applied
+    );
+    assert_eq!(world.borrow().writes, 0);
+    assert_eq!(world.borrow().frames[&id], before);
+
+    world.borrow_mut().fail_displays = false;
+    world.borrow_mut().reject_writes_for = Some(id);
+    assert_eq!(
+        host.move_floating_by(10.0, 10.0),
+        FloatingMoveOutcome::Refused
+    );
+}
+
+#[test]
+fn floating_move_echo_suppression_stays_window_scoped_typed_and_time_bounded() {
+    let (mut host, _, _, id) = host_with_dialog();
+    let _ = host.scheduler.take_for_tick();
+    assert_eq!(
+        host.move_floating_by(-10.0, 0.0),
+        FloatingMoveOutcome::Applied
+    );
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(999)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+        "an unrelated window's real move must remain dirty"
+    );
+    host.on_window_fact(WindowFactChange::Resized(WindowId(998)));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowResized)),
+        "an unrelated window's real resize must remain dirty"
+    );
+    host.on_window_fact(WindowFactChange::Minimized(id));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMinimized)),
+        "a different fact type must not be absorbed"
+    );
+
+    std::thread::sleep(LAYOUT_GEOMETRY_ECHO_BURST + Duration::from_millis(1));
+    host.on_window_fact(WindowFactChange::Moved(id));
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+        "an echo outside the suppression window must remain dirty"
     );
 }
 

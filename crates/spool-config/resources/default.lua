@@ -4,6 +4,7 @@
 padding = { top = 12, bottom = 12, left = 12, right = 12 }
 gap = 12
 loopHz = 60
+floatingMoveStep = 24
 offscreenCorner = "bottomRight"
 iconOnlyThreshold = { width = 200, height = 150 }
 snapshotRefreshIntervalMs = 500

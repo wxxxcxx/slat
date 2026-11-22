@@ -69,6 +69,20 @@ impl RPCResponse {
     }
 }
 
+#[typeshare]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FloatingMove {
+    pub dx: f64,
+    pub dy: f64,
+}
+
+impl FloatingMove {
+    pub fn new(dx: f64, dy: f64) -> Option<Self> {
+        (dx.is_finite() && dy.is_finite()).then_some(Self { dx, dy })
+    }
+}
+
 #[typeshare(swift = "CaseIterable")]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -82,6 +96,7 @@ pub enum RPCMethod {
     Layout,
     Quit,
     MoveWindow,
+    FloatingMove,
     ResizeWindow,
     ToggleFloating,
     Tree,
@@ -92,7 +107,7 @@ pub enum RPCMethod {
 }
 
 impl RPCMethod {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 17] = [
         Self::Status,
         Self::Reconcile,
         Self::Focus,
@@ -102,6 +117,7 @@ impl RPCMethod {
         Self::Layout,
         Self::Quit,
         Self::MoveWindow,
+        Self::FloatingMove,
         Self::ResizeWindow,
         Self::ToggleFloating,
         Self::Tree,
@@ -122,6 +138,7 @@ impl RPCMethod {
             Self::Layout => "layout",
             Self::Quit => "quit",
             Self::MoveWindow => "moveWindow",
+            Self::FloatingMove => "floatingMove",
             Self::ResizeWindow => "resizeWindow",
             Self::ToggleFloating => "toggleFloating",
             Self::Tree => "tree",
@@ -161,7 +178,7 @@ impl std::fmt::Display for RPCMethod {
 
 #[cfg(test)]
 mod tests {
-    use super::{RPCMethod, RPCRequest};
+    use super::{FloatingMove, RPCMethod, RPCRequest};
 
     #[test]
     fn typed_methods_are_the_single_wire_vocabulary() {
@@ -173,5 +190,23 @@ mod tests {
             );
         }
         assert_eq!(RPCMethod::parse("custom"), None);
+    }
+
+    #[test]
+    fn floating_move_is_a_finite_pixel_command_with_the_stable_wire_name() {
+        assert_eq!(
+            RPCMethod::parse("floatingMove"),
+            Some(RPCMethod::FloatingMove)
+        );
+        assert_eq!(
+            FloatingMove::new(1.5, -24.0),
+            Some(FloatingMove { dx: 1.5, dy: -24.0 })
+        );
+        assert_eq!(
+            FloatingMove::new(0.0, 0.0),
+            Some(FloatingMove { dx: 0.0, dy: 0.0 })
+        );
+        assert_eq!(FloatingMove::new(f64::NAN, 0.0), None);
+        assert_eq!(FloatingMove::new(0.0, f64::INFINITY), None);
     }
 }

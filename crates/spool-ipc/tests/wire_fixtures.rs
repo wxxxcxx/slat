@@ -91,19 +91,7 @@ fn unknown_response_fields_are_ignored() {
 
 #[test]
 fn all_known_rpc_methods_round_trip() {
-    for method in [
-        RPCMethod::Status,
-        RPCMethod::Reconcile,
-        RPCMethod::Focus,
-        RPCMethod::Toggle,
-        RPCMethod::Rescue,
-        RPCMethod::Swap,
-        RPCMethod::Layout,
-        RPCMethod::Quit,
-        RPCMethod::MoveWindow,
-        RPCMethod::ResizeWindow,
-        RPCMethod::ToggleFloating,
-    ] {
+    for method in RPCMethod::ALL {
         let encoded = serde_json::to_string(&method).unwrap();
         let decoded: RPCMethod = serde_json::from_str(&encoded).unwrap();
         assert_eq!(decoded, method);

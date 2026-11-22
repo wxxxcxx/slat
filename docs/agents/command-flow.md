@@ -67,6 +67,23 @@ crates/spool-config/resources/default.lua
 - Legacy `spool swap ...` and RPC `swap` retain explicit ContainerID compatibility, while `spool layout swap` is the Window Chain command shared by finalized hotkeys and the CLI.
 - `config show` prints the bundled default; `config effective` prints the active user configuration after parsing and defaulting.
 
+### Floating Move command path
+
+```text
+spool floating move --dx N --dy M
+  -> RPCMethod::FloatingMove with params { dx, dy }
+  -> EngineHost::move_floating_by
+  -> current Floating Focus + live frame + owning display visibleFrame
+  -> FloatingGeometry::clamped_move_target
+  -> WindowWriter::place once (origin-only)
+  -> bounded geometry settle readback for the actual applied/clamped/refused outcome
+  -> Layout Geometry Echo for the target window
+```
+
+Both numeric parameters are required and must be finite; `0/0` is a no-op. Invalid parameters are rejected before any window read or write. No floating focus returns `noFloatingFocus`; an immovable window or rejected write returns `refused`; unreadable display/frame facts or an unowned frame return `failed`. A frame that fits stays wholly inside the owning display's `visibleFrame`; an oversized frame keeps at least a 40pt titlebar region visible. The command never mutates Window Chain, Slot Profile, Focus Owner, Floating Layer order, or MRU order.
+
+`Floating Move` is an explicit one-shot geometry command, not an interactive pointer frame. It retains the existing bounded settle readback so the returned geometry outcome reflects what the platform actually applied; the ordering and pointer-latency rules above still forbid readback inside pointer-interactive paths.
+
 Minimum verification for a new action or scope:
 
 ```shell

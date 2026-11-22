@@ -1047,6 +1047,15 @@ def command_surface(binary: Path, root: Path) -> None:
                 request_method=method,
                 params={"direction": "right"},
             )
+    for outcome in ("applied", "failed", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
+        check(
+            f"floating move outcome {outcome}",
+            ["floating", "move", "--dx", "-24.5", "--dy", "13"],
+            {"outcome": outcome},
+            stdout=f"Floating move: {outcome}",
+            request_method="floatingMove",
+            params={"dx": "-24.5", "dy": "13"},
+        )
     for layer, text in (
         ("tiled", "now tiled"),
         ("floating", "now floating"),
@@ -1075,6 +1084,12 @@ def command_surface(binary: Path, root: Path) -> None:
         ["swap", "4200123"],
         ["move"],
         ["resize"],
+        ["floating"],
+        ["floating", "move"],
+        ["floating", "move", "--dx", "24"],
+        ["floating", "move", "--dx", "NaN", "--dy", "1"],
+        ["floating", "move", "--dx", "1", "--dy", "inf"],
+        ["floating", "move", "--dx", "1", "--dy", "2", "extra"],
     )
     for args in argument_failures:
         code, output, error = capture([str(binary), *args], env)
@@ -1103,6 +1118,7 @@ def command_surface(binary: Path, root: Path) -> None:
         ["space", "move", "prev", "--follow"],
         ["display", "focus", "right"],
         ["display", "move", "right"],
+        ["floating", "move", "--dx", "24", "--dy", "-13"],
         ["move", "right"],
         ["resize", "down"],
         ["rescue"],
@@ -1199,6 +1215,11 @@ def rpc_matrix(binary: Path, root: Path) -> None:
             ("moveWindow", None),
             ("moveWindow", {"direction": "right"}),
             ("moveWindow", {"direction": "diagonal"}),
+            ("floatingMove", None),
+            ("floatingMove", {"dx": "24"}),
+            ("floatingMove", {"dx": "24", "dy": "NaN"}),
+            ("floatingMove", {"dx": "24", "dy": "inf"}),
+            ("floatingMove", {"dx": "24", "dy": "-13"}),
             ("resizeWindow", None),
             ("resizeWindow", {"direction": "left"}),
             ("resizeWindow", {"direction": "diagonal"}),
@@ -1644,7 +1665,7 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     env["SPOOL_E2E_FLOATING_TREE"] = "1"
-    env["SPOOL_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied"
+    env["SPOOL_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied,applied,applied"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Rust floating daemon")
@@ -1693,6 +1714,26 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
             "error": "Unknown move direction 'diagonal'",
         }
 
+        floating_move = rpc(
+            socket_path,
+            "floatingMove",
+            "floating-pixel-move-applied",
+            params={"dx": "24", "dy": "-13"},
+        )
+        assert floating_move == {
+            "id": "floating-pixel-move-applied",
+            "success": True,
+            "data": {"outcome": "applied"},
+        }
+        invalid_floating_move = rpc(
+            socket_path,
+            "floatingMove",
+            "floating-pixel-move-invalid",
+            params={"dx": "24"},
+        )
+        assert invalid_floating_move["success"] is False
+        assert "dx" in invalid_floating_move["error"] or "floatingMove" in invalid_floating_move["error"]
+
         to_tiled = rpc(socket_path, "toggleFloating", "floating-toggle-tiled")
         assert to_tiled == {
             "id": "floating-toggle-tiled",
@@ -1706,6 +1747,10 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
             "data": {"layer": "floating"},
         }
 
+        floating_cli = run(
+            [str(binary), "floating", "move", "--dx", "24", "--dy", "-13"], env=env
+        )
+        assert "↔️  Floating move: applied" in floating_cli.stdout
         cli = run([str(binary), "move", "right"], env=env)
         assert "↔️  Move right: applied" in cli.stdout
         resize_cli = run([str(binary), "resize", "down"], env=env)

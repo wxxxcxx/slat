@@ -44,8 +44,8 @@ pub use engine::{
 };
 pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
 pub use floating_geometry::{
-    FloatingGeometry, GeometryOutcome, MOVE_STEP, RESIZE_STEP, SETTLE_POLL_INTERVAL_MILLIS,
-    SETTLE_TIMEOUT_MILLIS,
+    FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,
+    SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,
 };
 pub use focus::{
     FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner,

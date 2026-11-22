@@ -29,6 +29,7 @@ pub fn run(args: &[String]) -> i32 {
         "tree" => tree(&args[1..]),
         "space" => space(&args[1..]),
         "display" => display(&args[1..]),
+        "floating" => floating(&args[1..]),
         "move" => move_floating(&args[1..]),
         "resize" => resize_floating(&args[1..]),
         "toggle" => toggle(),
@@ -195,6 +196,77 @@ fn move_floating(args: &[String]) -> i32 {
 
 fn resize_floating(args: &[String]) -> i32 {
     geometry_command(args, RPCMethod::ResizeWindow, "Resize", "⤢")
+}
+
+const FLOATING_MOVE_USAGE: &str = "Usage:\n  spool floating move --dx N --dy M    Move the focused floating window by signed pixels";
+
+fn floating(args: &[String]) -> i32 {
+    if requests_help(args) {
+        println!("{FLOATING_MOVE_USAGE}");
+        return 0;
+    }
+    let Some((dx, dy)) = parse_floating_move_args(args) else {
+        println!(
+            "Invalid floating move: --dx and --dy must each be provided once as finite numbers."
+        );
+        println!("{FLOATING_MOVE_USAGE}");
+        return 1;
+    };
+    let command = spool_ipc::FloatingMove::new(dx, dy)
+        .expect("finite CLI arguments produce a valid FloatingMove");
+    let mut request = request(RPCMethod::FloatingMove);
+    request.params = Some(std::collections::HashMap::from([
+        ("dx".into(), command.dx.to_string()),
+        ("dy".into(), command.dy.to_string()),
+    ]));
+    let response = match RpcClient::new(socket_path()).call(request, Duration::from_secs(3)) {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 0;
+        }
+    };
+    if response.success {
+        let outcome = response
+            .data
+            .as_ref()
+            .and_then(|data| data.get("outcome"))
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown");
+        println!("↔️  Floating move: {outcome}");
+    } else {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+    }
+    0
+}
+
+fn parse_floating_move_args(args: &[String]) -> Option<(f64, f64)> {
+    if args.first().map(String::as_str) != Some("move") {
+        return None;
+    }
+    let mut dx = None;
+    let mut dy = None;
+    let mut index = 1;
+    while index < args.len() {
+        let slot = match args[index].as_str() {
+            "--dx" if dx.is_none() => &mut dx,
+            "--dy" if dy.is_none() => &mut dy,
+            _ => return None,
+        };
+        let raw = args.get(index + 1)?;
+        let value = raw.parse::<f64>().ok()?;
+        if !value.is_finite() {
+            return None;
+        }
+        *slot = Some(value);
+        index += 2;
+    }
+    Some((dx?, dy?))
 }
 
 fn geometry_command(args: &[String], method: RPCMethod, label: &str, icon: &str) -> i32 {
@@ -973,6 +1045,7 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   space move <t>    Move Focused Container to a Space; optional --follow
   display focus <t> Focus a Display: left | right | up | down | <display-id>
   display move <t>  Move Focused Container to a Display; optional --follow
+  floating move --dx N --dy M Move the focused floating window by signed pixels
   layout swap <dir> Swap focused window with its directional Window Chain neighbour
   layout insert <id> <slot> Move an existing Window Chain entry to an exact slot
   layout profile set <slot> <ratio> Set one current-Space slot ratio (0 < ratio < 1)
@@ -1025,6 +1098,48 @@ mod tests {
                 0,
                 "layout profile set {help}"
             );
+            assert_eq!(floating(&[help.to_string()]), 0, "floating {help}");
+            assert_eq!(
+                floating(&["move".to_string(), help.to_string()]),
+                0,
+                "floating move {help}"
+            );
+        }
+    }
+
+    #[test]
+    fn floating_move_arguments_require_one_finite_dx_and_dy_pair() {
+        assert_eq!(
+            parse_floating_move_args(&[
+                "move".into(),
+                "--dx".into(),
+                "-24.5".into(),
+                "--dy".into(),
+                "13".into(),
+            ]),
+            Some((-24.5, 13.0))
+        );
+        assert_eq!(
+            parse_floating_move_args(&[
+                "move".into(),
+                "--dy".into(),
+                "13".into(),
+                "--dx".into(),
+                "-24.5".into(),
+            ]),
+            Some((-24.5, 13.0))
+        );
+        for args in [
+            vec!["move", "--dx", "1"],
+            vec!["move", "--dy", "1"],
+            vec!["move", "--dx", "NaN", "--dy", "1"],
+            vec!["move", "--dx", "1", "--dy", "inf"],
+            vec!["move", "--dx", "1", "--dx", "2"],
+            vec!["move", "--dx", "1", "--dy", "2", "extra"],
+            vec!["not-move", "--dx", "1", "--dy", "2"],
+        ] {
+            let args = args.into_iter().map(str::to_string).collect::<Vec<_>>();
+            assert_eq!(parse_floating_move_args(&args), None, "{args:?}");
         }
     }
 

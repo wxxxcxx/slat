@@ -15,6 +15,8 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
     let padding = read_padding(&globals, built_in.padding)?;
     let gap = read_number(&globals, "gap")?.unwrap_or(built_in.gap);
     let loop_hz = read_loop_hz(&globals)?.unwrap_or(built_in.loop_hz);
+    let floating_move_step =
+        read_positive_number(&globals, "floatingMoveStep")?.unwrap_or(built_in.floating_move_step);
     let backdrop_spread = read_number(&globals, "backdropSpread")?.unwrap_or_else(|| gap / 2.0);
     let offscreen_corner = read_offscreen_corner(&globals)?.unwrap_or(built_in.offscreen_corner);
     let icon_only_threshold =
@@ -32,6 +34,7 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         padding,
         gap,
         loop_hz,
+        floating_move_step,
         backdrop_spread,
         offscreen_corner,
         icon_only_threshold,
@@ -122,6 +125,18 @@ fn read_whole_number(globals: &Table, name: &str) -> Result<Option<i64>, ConfigE
         )));
     }
     Ok(Some(number as i64))
+}
+
+fn read_positive_number(globals: &Table, name: &str) -> Result<Option<f64>, ConfigError> {
+    let Some(value) = read_number(globals, name)? else {
+        return Ok(None);
+    };
+    if !value.is_finite() || value <= 0.0 {
+        return Err(prefixed(format!(
+            "{name} is {value}, expected a finite number greater than zero"
+        )));
+    }
+    Ok(Some(value))
 }
 
 fn read_loop_hz(globals: &Table) -> Result<Option<u32>, ConfigError> {
@@ -352,6 +367,7 @@ mod tests {
         );
         assert_eq!(config.gap, 12.0);
         assert_eq!(config.loop_hz, 60);
+        assert_eq!(config.floating_move_step, 24.0);
         assert_eq!(config.backdrop_spread, 6.0);
         assert_eq!(config.focus_wrapping, FocusWrapping::Off);
         assert_eq!(config.icon_only_threshold, defaults.icon_only_threshold);
@@ -414,6 +430,33 @@ mod tests {
         ] {
             let error = parse_source(source, "config.lua").unwrap_err();
             assert!(error.to_string().contains("loopHz"), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn floating_move_step_defaults_to_24_and_requires_a_finite_positive_number() {
+        assert_eq!(
+            parse_source("", "config.lua").unwrap().floating_move_step,
+            24.0
+        );
+        assert_eq!(
+            parse_source("floatingMoveStep = 13.5", "config.lua")
+                .unwrap()
+                .floating_move_step,
+            13.5
+        );
+        for source in [
+            "floatingMoveStep = 0",
+            "floatingMoveStep = -1",
+            "floatingMoveStep = 1 / 0",
+            "floatingMoveStep = 0 / 0",
+            "floatingMoveStep = '24'",
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err();
+            assert!(
+                error.to_string().contains("floatingMoveStep"),
+                "{source}: {error}"
+            );
         }
     }
 
@@ -614,6 +657,7 @@ mod tests {
             "iconOnlyThreshold = { width = 200 }",
             "offscreenCorner = 'nowhere'",
             "focusWrapping = 'sometimes'",
+            "floatingMoveStep = 0",
             "snapshotRefreshIntervalMs = 1.5",
             "keys = { { chord = 'cmd+nosuchkey', action = 'reconcile' } }",
             "keys = { { chord = 'cmd+alt+h', action = 'retile' } }",
@@ -631,9 +675,13 @@ mod tests {
 
     #[test]
     fn load_from_source_falls_back_to_the_bundled_chunk_then_built_in_defaults() {
-        let bundled = "gap = 37\nkeys = { { chord = 'cmd+alt+r', action = 'reconcile' } }";
-        let config = load_from_source("gap = 40\nwindowCornerRadius = 'round'", Some(bundled));
+        let bundled = "gap = 37\nfloatingMoveStep = 31\nkeys = { { chord = 'cmd+alt+r', action = 'reconcile' } }";
+        let config = load_from_source(
+            "gap = 40\nfloatingMoveStep = 0\nwindowCornerRadius = 'round'",
+            Some(bundled),
+        );
         assert_eq!(config.gap, 37.0);
+        assert_eq!(config.floating_move_step, 31.0);
         assert_eq!(config.backdrop_spread, 18.5);
         assert_eq!(config.key_bindings[0].command, HotkeyCommand::Reconcile);
 

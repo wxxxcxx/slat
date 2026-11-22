@@ -594,6 +594,7 @@ fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
             | RPCMethod::Layout
             | RPCMethod::Rescue
             | RPCMethod::MoveWindow
+            | RPCMethod::FloatingMove
             | RPCMethod::ResizeWindow
             | RPCMethod::ToggleFloating
             | RPCMethod::SwitchSpace
@@ -619,7 +620,10 @@ fn rpc_admission(
     if !settling || matches!(method, RPCMethod::Status | RPCMethod::Reconcile) {
         return RpcAdmission::Handle;
     }
-    if matches!(method, RPCMethod::MoveWindow | RPCMethod::ResizeWindow) {
+    if matches!(
+        method,
+        RPCMethod::MoveWindow | RPCMethod::FloatingMove | RPCMethod::ResizeWindow
+    ) {
         return RpcAdmission::GeometryBusy;
     }
     RpcAdmission::Busy
@@ -872,6 +876,14 @@ fn dispatch_value(
                 .map(|outcome| outcome.to_string())
                 .unwrap_or_else(|| "noFloatingFocus".into());
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
+        }
+        RPCMethod::FloatingMove => {
+            let command = match parse_floating_move(request.params.as_ref()) {
+                Ok(command) => command,
+                Err(message) => return RPCResponse::failure(request.id.clone(), message),
+            };
+            let outcome = engine.move_floating_by(command.dx, command.dy);
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome.to_string()}))
         }
         RPCMethod::ResizeWindow => {
             let raw_direction = request
@@ -1149,6 +1161,33 @@ fn parse_follow(params: Option<&std::collections::HashMap<String, String>>) -> O
     }
 }
 
+fn parse_floating_move(
+    params: Option<&std::collections::HashMap<String, String>>,
+) -> Result<spool_ipc::FloatingMove, String> {
+    let params = params.ok_or_else(|| {
+        "floatingMove requires exactly two finite numbers: 'dx' and 'dy'".to_string()
+    })?;
+    if params.len() != 2
+        || params
+            .keys()
+            .any(|key| !matches!(key.as_str(), "dx" | "dy"))
+    {
+        return Err("floatingMove requires exactly two finite numbers: 'dx' and 'dy'".into());
+    }
+    let dx = params
+        .get("dx")
+        .ok_or_else(|| "floatingMove is missing 'dx'".to_string())?
+        .parse::<f64>()
+        .map_err(|_| "floatingMove 'dx' must be a finite number".to_string())?;
+    let dy = params
+        .get("dy")
+        .ok_or_else(|| "floatingMove is missing 'dy'".to_string())?
+        .parse::<f64>()
+        .map_err(|_| "floatingMove 'dy' must be a finite number".to_string())?;
+    spool_ipc::FloatingMove::new(dx, dy)
+        .ok_or_else(|| "floatingMove 'dx' and 'dy' must be finite numbers".to_string())
+}
+
 fn restore_probe_window_ids() -> Option<Vec<spool_domain::WindowId>> {
     crate::debug_seam::system_probe_window_ids().map(|window_ids| window_ids.into_iter().collect())
 }
@@ -1253,8 +1292,8 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        DaemonStatusSnapshot, RpcAdmission, parse_display_target, parse_follow, parse_space_target,
-        rpc_admission, rpc_response_timeout, status_payload,
+        DaemonStatusSnapshot, RpcAdmission, parse_display_target, parse_floating_move,
+        parse_follow, parse_space_target, rpc_admission, rpc_response_timeout, status_payload,
     };
     use serde_json::json;
     use spool_ipc::{EngineLoopStatus, RPCMethod};
@@ -1326,6 +1365,7 @@ mod tests {
             RPCMethod::Layout,
             RPCMethod::Rescue,
             RPCMethod::MoveWindow,
+            RPCMethod::FloatingMove,
             RPCMethod::ResizeWindow,
             RPCMethod::ToggleFloating,
             RPCMethod::SwitchSpace,
@@ -1616,6 +1656,47 @@ mod tests {
     }
 
     #[test]
+    fn floating_move_params_require_exactly_two_finite_numbers() {
+        assert_eq!(
+            parse_floating_move(Some(&HashMap::from([
+                ("dx".into(), "-24.5".into()),
+                ("dy".into(), "0".into()),
+            ]))),
+            Ok(spool_ipc::FloatingMove { dx: -24.5, dy: 0.0 })
+        );
+        assert_eq!(
+            parse_floating_move(Some(&HashMap::from([
+                ("dx".into(), "0".into()),
+                ("dy".into(), "0".into()),
+            ]))),
+            Ok(spool_ipc::FloatingMove { dx: 0.0, dy: 0.0 })
+        );
+        for invalid in [
+            None,
+            Some(HashMap::from([("dx".into(), "1".into())])),
+            Some(HashMap::from([
+                ("dx".into(), "1".into()),
+                ("dy".into(), "2".into()),
+                ("extra".into(), "3".into()),
+            ])),
+            Some(HashMap::from([
+                ("dx".into(), "NaN".into()),
+                ("dy".into(), "0".into()),
+            ])),
+            Some(HashMap::from([
+                ("dx".into(), "0".into()),
+                ("dy".into(), "inf".into()),
+            ])),
+            Some(HashMap::from([
+                ("dx".into(), "left".into()),
+                ("dy".into(), "0".into()),
+            ])),
+        ] {
+            assert!(parse_floating_move(invalid.as_ref()).is_err());
+        }
+    }
+
+    #[test]
     fn long_running_rpc_methods_outlive_the_default_main_thread_timeout() {
         assert_eq!(
             rpc_response_timeout(Some(RPCMethod::Status)),
@@ -1649,6 +1730,10 @@ mod tests {
         );
         assert_eq!(
             rpc_admission(Some(RPCMethod::MoveWindow), true, None),
+            RpcAdmission::GeometryBusy
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::FloatingMove), true, None),
             RpcAdmission::GeometryBusy
         );
         assert_eq!(

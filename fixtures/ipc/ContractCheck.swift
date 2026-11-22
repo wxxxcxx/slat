@@ -76,7 +76,10 @@ struct ContractCheck {
         )
         precondition(forward.success)
 
-        precondition(RPCMethod.allCases.count == 16)
+        let floatingMove = FloatingMove(dx: 12.5, dy: -24)
+        precondition(floatingMove.dx == 12.5 && floatingMove.dy == -24)
+        precondition(RPCMethod.floatingMove.rawValue == "floatingMove")
+        precondition(RPCMethod.allCases.count == 17)
         print("Swift IPC contract checks passed.")
     }
 
