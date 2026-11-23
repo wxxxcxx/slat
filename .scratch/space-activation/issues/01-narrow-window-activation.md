@@ -1,6 +1,6 @@
 # 01 — 窄化 Window Activation：不再请求 ActivateAllWindows
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 Requires: none
 
@@ -43,11 +43,12 @@ display focus（`:1231`）、容器跨屏 follow（`:1455`）、
 
 ## 验收
 
-- [ ] production 与 probe 的激活选项都不含 `ActivateAllWindows`。
-- [ ] `SystemWindowWriter::activate` 仍保留 `AXRaise` / `AXMain` / `AXFocused`
-      三连，顺序不变。
-- [ ] 新增单测覆盖激活选项；`cargo test -p spool-platform` 通过。
-- [ ] 代码注释记录"为什么不使用 ActivateAllWindows"，指向 ADR-0026。
+- [x] production 与 probe 的激活选项都不含 `ActivateAllWindows`（两个入口共用
+      `activation_options()`，见下方「范围外遗留」关于 probe 二进制内直调点的说明）。
+- [x] `SystemWindowWriter::activate` 仍保留 `AXRaise` / `AXMain` / `AXFocused`
+      三连，顺序不变（该文件无改动）。
+- [x] 新增单测覆盖激活选项；`cargo test -p spool-platform` 通过。
+- [x] 代码注释记录"为什么不使用 ActivateAllWindows"，指向 ADR-0026。
 
 ## 测试范围
 
@@ -61,4 +62,31 @@ display focus（`:1231`）、容器跨屏 follow（`:1455`）、
 
 ## Answer
 
-（未实现）
+已实现窄化激活。`crates/spool-platform/src/appkit.rs`：
+
+- 新增纯函数 seam `activation_options()`，返回
+  `NSApplicationActivationOptions::empty()`，doc comment 记录不请求
+  `ActivateAllWindows` 的原因（只应抬升目标窗口；聚焦语义由
+  `SystemWindowWriter::activate` 的 `AXRaise` → `AXMain` → `AXFocused` 保证）
+  并指向 ADR-0026。
+- `activate_application`（production）与 `activate_application_for_probe`（probe）
+  都改为调用该 seam，二者不再直接构造选项。
+- 新增单测 `appkit::tests::activation_options_do_not_request_all_windows`，
+  断言选项不含 `ActivateAllWindows` 且为空集；纯值断言，不驱动真实 AppKit 激活。
+- `system_window_writer.rs`、`WindowWriting` port 签名、collection behavior、
+  层级与定时器均未改动。
+
+执行命令与结果：
+
+- `cargo test -p spool-platform` → 61 + 16 passed, 0 failed（含新增单测）。
+- `cargo check -p spool-daemon -p spool-cli -p spool`（下游）→ Finished。
+- 按 owner 指示未运行 `cargo test --workspace`、`swift test`、`./scripts/check`
+  与 pre-commit hook（提交使用 `--no-verify`）。
+
+范围外遗留（需 owner 决策）：probe 二进制内仍有 5 处**直接**调用
+`activateWithOptions(ActivateAllWindows)`，未经过本票的两个入口：
+`src/bin/spool-system-probe.rs:665`、`src/bin/spool_system_probe/{interaction.rs:44,140,
+engine_loop.rs:356, restore.rs:546}`。本票「范围」只点名 `appkit.rs` 的两个入口，
+故未改动；但 spec §5 验收与 ADR-0026 对 probe 的表述更宽，建议另开票或确认可接受。
+真机行为仍由 `05-real-machine-verification.md` 覆盖。
+
