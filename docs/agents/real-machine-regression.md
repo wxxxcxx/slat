@@ -200,14 +200,14 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：枚举 on-screen 窗口，读取 helper frame/title/层序/约束，再读取 display visible frame、managed Space、active Space 和窗口 Space membership。
 - Pass：helper 出现在枚举和层序中；约束为 320x200 到 900x700；active Space 属于当前显示器且窗口归属一致；pointer location 为有限值。
 
-### RM-WRITE-001 — Geometry writes, readback, clamps, and four-state selection
+### RM-WRITE-001 — Geometry writes, readback, clamps, and three-state selection
 
 - Class：desktop-disruptive
 - Profile：macos-27、accessibility、skylight
-- Capability：Geometry writes, readback, clamps, and four-state selection
+- Capability：Geometry writes, readback, clamps, and three-state selection
 
-- Method：向 helper 发出 Normal 和 Centered frame 的写入请求；每次请求后读取真实 frame，若与请求不符则再发一次（充当下一趟布局的重写），并在 2 秒内等待 frame 收敛；随后请求低于最小尺寸的 frame 并等待真实 frame 离开上一状态；再用真实 constraints 评估 Snapshot Proxy 与 Icon-Only。
-- Pass：两条写入请求都已发出，且在请求或其后一次重写后落入 domain tolerance；低于最小尺寸的请求被系统夹到不小于最小值；写入不改变 container geometry；两个 proxy 状态被正确选中。写入本身不等待确认，因此这里判定的是「请求已发出」加「下一趟能观察到不符并重写」，不是同趟内收敛。
+- Method：向 helper 发出 Normal 和 Centered frame 的写入请求；每次请求后读取真实 frame，若与请求不符则再发一次（充当下一趟布局的重写），并在 2 秒内等待 frame 收敛；随后请求低于最小尺寸的 frame 并等待真实 frame 离开上一状态；再用真实 constraints 评估常规容器与低于旧阈值的小容器，二者都应选出 Snapshot Proxy。
+- Pass：两条写入请求都已发出，且在请求或其后一次重写后落入 domain tolerance；低于最小尺寸的请求被系统夹到不小于最小值；写入不改变 container geometry；常规容器与小容器都被选中为 Snapshot Proxy（三态模型下不再有 Icon-Only）。写入本身不等待确认，因此这里判定的是「请求已发出」加「下一趟能观察到不符并重写」，不是同趟内收敛。
 
 ### RM-CAPTURE-001 — ScreenCaptureKit and stand-in lifecycle
 

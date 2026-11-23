@@ -108,14 +108,14 @@ CASES: Tuple[RegressionCase, ...] = (
     ),
     RegressionCase(
         "RM-WRITE-001",
-        "Geometry writes, readback, clamps, and four-state selection",
+        "Geometry writes, readback, clamps, and three-state selection",
         "core",
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "skylight"),
-        "Write real AX geometry and verify Normal, Centered, minimum clamp, Snapshot Proxy, and Icon-Only selection.",
-        ("Issue Normal and Centered write requests and rewrite once when the live frame disagrees.", "Request a frame below the application minimum.", "Evaluate proxy and icon-only states from the real constraints."),
-        ("Both write requests are issued and the live frame reaches the requested geometry after at most one rewrite.", "The system clamp is observed without mutating container geometry.", "Both proxy states are selected for their intended containers."),
+        "Write real AX geometry and verify Normal, Centered, minimum clamp, and Snapshot Proxy selection.",
+        ("Issue Normal and Centered write requests and rewrite once when the live frame disagrees.", "Request a frame below the application minimum.", "Evaluate the regular and small-container proxy states from the real constraints."),
+        ("Both write requests are issued and the live frame reaches the requested geometry after at most one rewrite.", "The system clamp is observed without mutating container geometry.", "Both proxy containers are selected as Snapshot Proxy."),
         ("Move/dismiss helper-owned windows through normal probe cleanup.",),
     ),
     RegressionCase(

@@ -1850,7 +1850,7 @@ def config_surface(binary: Path, root: Path) -> None:
 
 
 def deterministic_standin_slices() -> None:
-    """Exercise the four-state, stand-in port and worker slices without Apple APIs.
+    """Exercise the three-state, stand-in port and worker slices without Apple APIs.
 
     Real ScreenCaptureKit and NSWindow evidence belongs to `./scripts/test-system`;
     these commands are deterministic and therefore allowed in the default E2E lane.
@@ -1967,7 +1967,7 @@ def main() -> int:
         rust_queued_reconcile(binary, directories["queued"])
         print("Rust Lua config command surface without a daemon: ok")
         config_surface(binary, directories["config"])
-        print("Deterministic drag/swap/split-handle/four-state slices: ok")
+        print("Deterministic drag/swap/split-handle/three-state slices: ok")
         deterministic_standin_slices()
         print("Deterministic Lua-to-hotkey command and tap fallback slices: ok")
         deterministic_hotkey_slices()

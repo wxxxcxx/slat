@@ -72,7 +72,6 @@ pub(crate) enum SnapshotWorkerEvent {
     Unavailable {
         window_id: WindowId,
         generation: u64,
-        reason: String,
     },
 }
 
@@ -177,7 +176,7 @@ where
         Err(CaptureFailure::PermissionDenied) => {
             let event = DiagnosticEvent::new(
                 DiagnosticLevel::Error,
-                "Screen Recording permission denied; stand-in degraded to icon-only",
+                "Screen Recording permission denied; stand-in keeps its current content until a new snapshot arrives",
                 diagnostic_fields(target.window_id, None),
                 BTreeMap::new(),
             );
@@ -199,7 +198,6 @@ where
             Some(SnapshotWorkerEvent::Unavailable {
                 window_id: target.window_id,
                 generation: target.generation,
-                reason,
             })
         }
     }

@@ -209,12 +209,13 @@ impl EngineStandIns for ManagedStandIns {
                         StandInContent::Snapshot(Some(screenshot)),
                     );
                 }
-                SnapshotWorkerEvent::PermissionDenied { .. } => {
+                SnapshotWorkerEvent::PermissionDenied { .. }
+                | SnapshotWorkerEvent::Unavailable { .. } => {
+                    // A denied or failed capture is "no new snapshot", not a
+                    // separate render state: keep the previous frame if there
+                    // is one and otherwise leave the backdrop plus badge.
                     self.presenter
-                        .present(window_id, rect, StandInContent::IconOnly);
-                }
-                SnapshotWorkerEvent::Unavailable { reason, .. } => {
-                    let _ = reason;
+                        .present(window_id, rect, StandInContent::Snapshot(None));
                 }
             }
         }
@@ -600,9 +601,73 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![
                 StandInContent::Snapshot(None),
-                StandInContent::IconOnly,
+                StandInContent::Snapshot(None),
                 StandInContent::Snapshot(Some(screenshot(7))),
-            ]
+            ],
+            "a denied capture keeps the stand-in without snapshot content instead of \
+             switching render states"
+        );
+    }
+
+    #[test]
+    fn a_denied_refresh_keeps_the_existing_standin_and_reports_no_new_frame() {
+        let presented = Rc::new(RefCell::new(Vec::new()));
+        let dismissed = Rc::new(RefCell::new(Vec::new()));
+        let presenter = Presenter {
+            events: presented.clone(),
+            dismissed: dismissed.clone(),
+        };
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let mut managed = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(runtime.clone()),
+            Box::new(RecordingWriter::default()),
+        );
+        let window_id = WindowId(64);
+        managed.present(
+            window_id,
+            Rect::new(5.0, 6.0, 400.0, 200.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::Ready {
+                window_id,
+                generation,
+                screenshot: screenshot(3),
+            });
+        managed.drain_events();
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::PermissionDenied {
+                window_id,
+                generation,
+            });
+        managed.drain_events();
+
+        assert_eq!(
+            presented
+                .borrow()
+                .last()
+                .map(|(_, content)| content.clone()),
+            Some(StandInContent::Snapshot(None)),
+            "the denied refresh reports no new frame so the presenter keeps the old one"
+        );
+        assert!(
+            dismissed.borrow().is_empty(),
+            "a denied refresh must not tear down the stand-in"
         );
     }
 

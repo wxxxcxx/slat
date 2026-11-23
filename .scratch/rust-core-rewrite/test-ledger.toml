@@ -515,7 +515,7 @@ legacy_declaration_count = 8
 contracts = ["tilingevaluatortests-1"]
 owner = "17 + 22"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/layout.rs Normal/Centered and eight-point minimum-slack tests", "crates/spool-domain/src/layout.rs Snapshot Proxy, Icon-Only Proxy, all corners and best-capture-size tests", "spool-system-probe.rs real Normal/Centered/Snapshot/Icon state selection" ]
+replacement = [ "crates/spool-domain/src/layout.rs Normal/Centered and eight-point minimum-slack tests", "crates/spool-domain/src/layout.rs Snapshot Proxy for regular and small containers, all corners and best-capture-size tests", "crates/spool-domain/src/layout.rs::snapshot_proxy_uses_the_container_ratio_and_offscreen_anchor replaces crates/spool-domain/src/layout.rs::snapshot_and_icon_proxy_use_the_container_ratio_and_offscreen_anchor", "crates/spool-domain/src/layout.rs::a_small_container_proxy_presents_snapshot_content_and_registers_capture replaces crates/spool-domain/src/layout.rs::icon_only_proxy_registers_icon_content_and_unregisters_snapshots and asserts the capture target is registered for a small container", "spool-system-probe.rs real Normal/Centered/Snapshot three-state selection for regular and small containers" ]
 evidence = [ "cargo test -p spool-domain layout::tests", "./scripts/test-e2e", "./scripts/test-system" ]
 coverage_retained = true
 

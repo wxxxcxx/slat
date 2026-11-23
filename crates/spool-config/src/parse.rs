@@ -19,8 +19,6 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         read_positive_number(&globals, "floatingMoveStep")?.unwrap_or(built_in.floating_move_step);
     let backdrop_spread = read_number(&globals, "backdropSpread")?.unwrap_or_else(|| gap / 2.0);
     let offscreen_corner = read_offscreen_corner(&globals)?.unwrap_or(built_in.offscreen_corner);
-    let icon_only_threshold =
-        read_size(&globals, "iconOnlyThreshold")?.unwrap_or(built_in.icon_only_threshold);
     let snapshot_refresh_interval_ms = read_whole_number(&globals, "snapshotRefreshIntervalMs")?
         .unwrap_or(built_in.snapshot_refresh_interval_ms);
     let min_container_size =
@@ -37,7 +35,6 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         floating_move_step,
         backdrop_spread,
         offscreen_corner,
-        icon_only_threshold,
         snapshot_refresh_interval_ms,
         min_container_size,
         window_corner_radius,
@@ -370,7 +367,6 @@ mod tests {
         assert_eq!(config.floating_move_step, 24.0);
         assert_eq!(config.backdrop_spread, 6.0);
         assert_eq!(config.focus_wrapping, FocusWrapping::Off);
-        assert_eq!(config.icon_only_threshold, defaults.icon_only_threshold);
         assert_eq!(config.min_container_size, defaults.min_container_size);
         assert_eq!(config.window_corner_radius, 10.0);
         assert_eq!(config.snapshot_refresh_interval_ms, 500);
@@ -654,7 +650,6 @@ mod tests {
         for source in [
             "gap = 'wide'",
             "padding = 12",
-            "iconOnlyThreshold = { width = 200 }",
             "offscreenCorner = 'nowhere'",
             "focusWrapping = 'sometimes'",
             "floatingMoveStep = 0",
@@ -671,6 +666,20 @@ mod tests {
                 "accepted {source}"
             );
         }
+    }
+
+    #[test]
+    fn a_leftover_icon_only_threshold_is_ignored_without_reverting_the_config() {
+        let config = parse_source(
+            "gap = 37\nsnapshotRefreshIntervalMs = 250\n\
+             iconOnlyThreshold = { width = 200 }",
+            "config.lua",
+        )
+        .expect("an unknown top-level global must not reject the chunk");
+
+        assert_eq!(config.gap, 37.0);
+        assert_eq!(config.snapshot_refresh_interval_ms, 250);
+        assert_ne!(config.gap, LayoutConfig::default().gap);
     }
 
     #[test]

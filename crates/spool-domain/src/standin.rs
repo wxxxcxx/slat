@@ -4,10 +4,12 @@ use crate::{Rect, Size, WindowId, WindowScreenshot};
 
 pub type StandIn = WindowId;
 
+/// What a stand-in shows. There is a single content kind: a snapshot that may
+/// not have arrived yet. `Snapshot(None)` means "keep the previous frame if
+/// there is one; otherwise show the backdrop and badge".
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StandInContent {
     Snapshot(Option<WindowScreenshot>),
-    IconOnly,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -16,7 +18,7 @@ pub struct SnapshotTarget {
     pub best_capture_size: Size,
 }
 
-/// Engine-facing side effects for the two overflow proxy states.
+/// Engine-facing side effects for the snapshot proxy state.
 ///
 /// The concrete Apple window implementation lives in `spool-platform`. The
 /// snapshot registration methods let the daemon's coordinator invalidate late

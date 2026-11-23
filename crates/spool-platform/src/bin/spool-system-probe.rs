@@ -1787,7 +1787,10 @@ fn probe_window_writes(
             "Proxy probe selected the wrong state: {proxy_state:?}"
         )));
     };
-    let icon_state = evaluate_window_state(
+    // A container well below the minimum and below the removed icon-only
+    // threshold still selects the single snapshot proxy state with a capture
+    // target.
+    let tiny_state = evaluate_window_state(
         limits,
         Rect::new(
             visible_frame.origin.x + 20.0,
@@ -1798,17 +1801,26 @@ fn probe_window_writes(
         visible_frame,
         &config,
     );
-    if !matches!(icon_state, WindowTileState::IconOnlyProxy { .. }) {
+    let WindowTileState::SnapshotProxy {
+        target_aspect_ratio: tiny_ratio,
+        best_capture_size: tiny_capture_size,
+        ..
+    } = tiny_state
+    else {
         return Err(ProbeFailure::Failed(format!(
-            "Icon-Only probe selected the wrong state: {icon_state:?}"
+            "small-container proxy probe selected the wrong state: {tiny_state:?}"
         )));
-    }
+    };
     probe_log!(
         "write_state=SnapshotProxy ratio:{target_aspect_ratio:.2} capture:{:.0}x{:.0}",
         best_capture_size.width,
         best_capture_size.height
     );
-    probe_log!("write_state=IconOnlyProxy");
+    probe_log!(
+        "write_state=SnapshotProxy small_container ratio:{tiny_ratio:.2} capture:{:.0}x{:.0}",
+        tiny_capture_size.width,
+        tiny_capture_size.height
+    );
 
     Ok(())
 }

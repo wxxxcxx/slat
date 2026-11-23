@@ -1,4 +1,4 @@
-//! Pure four-state layout selection and the injected layout pass.
+//! Pure three-state layout selection and the injected layout pass.
 
 use crate::{
     ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LayoutConfig,
@@ -89,25 +89,19 @@ pub enum WindowTileState {
         target_aspect_ratio: f64,
         best_capture_size: Size,
     },
-    IconOnlyProxy {
-        proxy_rect: Rect,
-        offscreen_rect: Rect,
-    },
 }
 
 impl WindowTileState {
     pub fn target_frame(&self) -> Rect {
         match self {
             Self::Normal { frame } | Self::Centered { frame, .. } => *frame,
-            Self::SnapshotProxy { offscreen_rect, .. }
-            | Self::IconOnlyProxy { offscreen_rect, .. } => *offscreen_rect,
+            Self::SnapshotProxy { offscreen_rect, .. } => *offscreen_rect,
         }
     }
 
     pub fn offscreen_frame(&self) -> Option<Rect> {
         match self {
-            Self::SnapshotProxy { offscreen_rect, .. }
-            | Self::IconOnlyProxy { offscreen_rect, .. } => Some(*offscreen_rect),
+            Self::SnapshotProxy { offscreen_rect, .. } => Some(*offscreen_rect),
             Self::Normal { .. } | Self::Centered { .. } => None,
         }
     }
@@ -117,12 +111,11 @@ impl WindowTileState {
             Self::Normal { .. } => "normal",
             Self::Centered { .. } => "centered",
             Self::SnapshotProxy { .. } => "snapshot proxy",
-            Self::IconOnlyProxy { .. } => "icon only proxy",
         }
     }
 }
 
-/// Select one of the four rendering states without mutating the Container Tree.
+/// Select one of the three rendering states without mutating the Container Tree.
 pub fn evaluate_window_state(
     limits: WindowLimits,
     container_rect: Rect,
@@ -183,12 +176,6 @@ pub fn evaluate_window_state_with_frame(
         let offscreen_rect =
             calculate_offscreen_rect(best_capture_size, screen_bounds, config.offscreen_corner);
 
-        if width < config.icon_only_threshold.width || height < config.icon_only_threshold.height {
-            return WindowTileState::IconOnlyProxy {
-                proxy_rect: container_rect,
-                offscreen_rect,
-            };
-        }
         return WindowTileState::SnapshotProxy {
             proxy_rect: container_rect,
             offscreen_rect,
@@ -279,10 +266,6 @@ pub(crate) enum LayoutEffect {
         target_aspect_ratio: f64,
         best_capture_size: Size,
     },
-    IconProxy {
-        proxy_rect: Rect,
-        offscreen_rect: Rect,
-    },
     ParkedRealWindow {
         offscreen_rect: Rect,
     },
@@ -302,13 +285,6 @@ impl LayoutEffect {
                 offscreen_rect,
                 target_aspect_ratio,
                 best_capture_size,
-            },
-            Self::IconProxy {
-                proxy_rect,
-                offscreen_rect,
-            } => WindowTileState::IconOnlyProxy {
-                proxy_rect,
-                offscreen_rect,
             },
             Self::ParkedRealWindow { offscreen_rect } => WindowTileState::Normal {
                 frame: offscreen_rect,
@@ -332,13 +308,6 @@ impl LayoutEffect {
                 target_aspect_ratio: *target_aspect_ratio,
                 best_capture_size: *best_capture_size,
             },
-            WindowTileState::IconOnlyProxy {
-                proxy_rect,
-                offscreen_rect,
-            } => Self::IconProxy {
-                proxy_rect: *proxy_rect,
-                offscreen_rect: *offscreen_rect,
-            },
         }
     }
 
@@ -346,7 +315,6 @@ impl LayoutEffect {
         match self {
             Self::PlaceRealWindow(frame) => frame,
             Self::SnapshotProxy { offscreen_rect, .. }
-            | Self::IconProxy { offscreen_rect, .. }
             | Self::ParkedRealWindow { offscreen_rect } => offscreen_rect,
         }
     }
@@ -403,8 +371,7 @@ impl LayoutMemory {
     pub fn parked_frame(&self, window_id: WindowId) -> Option<Rect> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::ParkedRealWindow { offscreen_rect } => Some(*offscreen_rect),
-            LayoutEffect::SnapshotProxy { offscreen_rect, .. }
-            | LayoutEffect::IconProxy { offscreen_rect, .. } => Some(*offscreen_rect),
+            LayoutEffect::SnapshotProxy { offscreen_rect, .. } => Some(*offscreen_rect),
             LayoutEffect::PlaceRealWindow(_) => None,
         }
     }
@@ -412,8 +379,7 @@ impl LayoutMemory {
     pub fn interaction_rect(&self, window_id: WindowId) -> Option<Rect> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::PlaceRealWindow(frame) => Some(*frame),
-            LayoutEffect::SnapshotProxy { proxy_rect, .. }
-            | LayoutEffect::IconProxy { proxy_rect, .. } => Some(*proxy_rect),
+            LayoutEffect::SnapshotProxy { proxy_rect, .. } => Some(*proxy_rect),
             LayoutEffect::ParkedRealWindow { .. } => None,
         }
     }
@@ -422,7 +388,7 @@ impl LayoutMemory {
     pub fn has_standin_proxy(&self, window_id: WindowId) -> bool {
         matches!(
             self.last_applied.get(&window_id),
-            Some(LayoutEffect::SnapshotProxy { .. } | LayoutEffect::IconProxy { .. })
+            Some(LayoutEffect::SnapshotProxy { .. })
         )
     }
 
@@ -431,9 +397,7 @@ impl LayoutMemory {
     pub fn state_for_window(&self, window_id: WindowId) -> Option<WindowTileState> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::PlaceRealWindow(frame) => Some(WindowTileState::Normal { frame: *frame }),
-            effect @ (LayoutEffect::SnapshotProxy { .. } | LayoutEffect::IconProxy { .. }) => {
-                Some(effect.to_state())
-            }
+            effect @ LayoutEffect::SnapshotProxy { .. } => Some(effect.to_state()),
             LayoutEffect::ParkedRealWindow { .. } => None,
         }
     }
@@ -517,10 +481,6 @@ fn prepare_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn 
                 },
             );
         }
-        LayoutEffect::IconProxy { proxy_rect, .. } => {
-            standins.present(window_id, proxy_rect, StandInContent::IconOnly);
-            standins.unregister_snapshot(window_id);
-        }
         LayoutEffect::ParkedRealWindow { .. } => {
             standins.dismiss(window_id);
             standins.unregister_snapshot(window_id);
@@ -557,7 +517,6 @@ fn write_effect(
             })
         }
         LayoutEffect::SnapshotProxy { offscreen_rect, .. }
-        | LayoutEffect::IconProxy { offscreen_rect, .. }
         | LayoutEffect::ParkedRealWindow { offscreen_rect } => {
             writer.park(window_id, offscreen_rect).inspect_err(|error| {
                 report_error(
@@ -1136,10 +1095,6 @@ pub fn apply_interactive_layout_with_policy(
                         1.0
                     },
                     best_capture_size,
-                },
-                Some(LayoutEffect::IconProxy { offscreen_rect, .. }) => LayoutEffect::IconProxy {
-                    proxy_rect: container_rect,
-                    offscreen_rect,
                 },
             }
         };
@@ -2245,7 +2200,7 @@ mod tests {
     }
 
     #[test]
-    fn snapshot_and_icon_proxy_use_the_container_ratio_and_offscreen_anchor() {
+    fn snapshot_proxy_uses_the_container_ratio_and_offscreen_anchor() {
         let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
         let config = LayoutConfig::default();
         let limits = WindowLimits {
@@ -2274,13 +2229,17 @@ mod tests {
         assert_eq!(best_capture_size, crate::Size::new(500.0, 500.0));
         assert_eq!(offscreen_rect.origin, Point::new(1919.0, 1079.0));
 
-        let icon =
+        // A container below the old icon-only threshold still renders the same
+        // snapshot proxy and keeps its capture target.
+        let small =
             evaluate_window_state(limits, Rect::new(50.0, 50.0, 150.0, 120.0), screen, &config);
         assert_eq!(
-            icon,
-            WindowTileState::IconOnlyProxy {
+            small,
+            WindowTileState::SnapshotProxy {
                 proxy_rect: Rect::new(50.0, 50.0, 150.0, 120.0),
                 offscreen_rect: Rect::new(1919.0, 1079.0, 500.0, 400.0),
+                target_aspect_ratio: 1.25,
+                best_capture_size: crate::Size::new(500.0, 400.0),
             }
         );
     }
@@ -2500,7 +2459,7 @@ mod tests {
     }
 
     #[test]
-    fn icon_only_proxy_registers_icon_content_and_unregisters_snapshots() {
+    fn a_small_container_proxy_presents_snapshot_content_and_registers_capture() {
         let id = WindowId(5_300_102);
         let mut fixture = fixture(
             id,
@@ -2528,7 +2487,8 @@ mod tests {
 
         assert_eq!(
             fixture.standins.presentations.borrow()[0].2,
-            StandInContent::IconOnly
+            StandInContent::Snapshot(None),
+            "a container below the minimum still presents snapshot content"
         );
         let events = &fixture.state.borrow().events;
         assert!(
@@ -2537,9 +2497,10 @@ mod tests {
                 .any(|event| event == "standin:present:5300102")
         );
         assert!(
-            !events
+            events
                 .iter()
-                .any(|event| event.starts_with("standin:snapshot:"))
+                .any(|event| event == "standin:snapshot:5300102"),
+            "every proxy state registers the capture target: {events:?}"
         );
     }
 

@@ -1731,10 +1731,6 @@ where
                                     spool_domain::WindowTileState::SnapshotProxy {
                                         proxy_rect,
                                         ..
-                                    }
-                                    | spool_domain::WindowTileState::IconOnlyProxy {
-                                        proxy_rect,
-                                        ..
                                     } => proxy_rect,
                                 },
                             ),

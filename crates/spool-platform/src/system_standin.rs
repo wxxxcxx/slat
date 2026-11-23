@@ -265,11 +265,9 @@ impl StandInPresenter for SystemStandInPresenter {
             }
             StandInContent::Snapshot(None) => {
                 // Keep the last frame while the worker refreshes the proxy. The
-                // image is stretched to the new bounds by AppKit.
+                // image is stretched to the new bounds by AppKit. With no frame
+                // yet this leaves the backdrop and badge visible.
                 window.snapshot_view.setHidden(false);
-            }
-            StandInContent::IconOnly => {
-                window.snapshot_view.setHidden(true);
             }
         }
         window.window.orderFrontRegardless();

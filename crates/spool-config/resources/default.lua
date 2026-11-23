@@ -6,7 +6,6 @@ gap = 12
 loopHz = 60
 floatingMoveStep = 24
 offscreenCorner = "bottomRight"
-iconOnlyThreshold = { width = 200, height = 150 }
 snapshotRefreshIntervalMs = 500
 minContainerSize = { width = 80, height = 80 }
 windowCornerRadius = 10
