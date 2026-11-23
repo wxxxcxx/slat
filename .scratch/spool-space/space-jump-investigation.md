@@ -103,6 +103,56 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 - [ ] `KnownSpaces` 对 fullscreen Space 的处理
 - [ ] 建立可跑的反馈回路
 
+## 阶段记录 2：真机日志证据（2026-11-23）
+
+### 数据源
+
+- daemon 结构化日志：`/tmp/spool-daemon.log`（默认 `SPOOL_DAEMON_LOG`），
+  2662 行，覆盖 2026-11-23 15:00–20:20，用户当天真实使用。
+- `spool status`（只读）：当前显示器 Spaces `[1, 3794]`，Current `#1`。
+  说明 **3794 是第二个普通桌面 Space**；日志里 3761/3765/3782/3787/3586 等
+  是期间出现过的其它 Space（含全屏 Space）。
+
+### 日志事实
+
+1. **157 次 `space changed` 事件**。其中 **54 次是切到 Space 1**。
+2 . 几乎每一次 `space changed` 的前一条 reconcile 原因都包含 `ApplicationActivated`
+   （系统 `NSWorkspaceDidActivateApplicationNotification`）。也就是说：**是"某个 App 被激活"
+   导致 macOS 切到了该 App 窗口所在的 Space**，而不是 Spool 主动 `switch_space`
+   （Spool 主动切换会留下 hotkey_action 记录）。
+3. **54 次跳到 Space 1 中，52 次前后 ±3s 内没有任何 Spool hotkey/RPC 动作**
+   （只有 2 次与 `toggleFloating`/`reconcile` 相邻）。所以不是用户按了 Spool 快捷键。
+4. 反复出现 **1 ↔ 3765**、**1 ↔ 3794** 的 2–10 秒往返：用户在别的 Space 操作被弹回 1，
+   再手动切回去，再被弹回。这正是用户描述的现象。
+5. `engine loop reconcile` 里 `SpaceChanged` 与 `ApplicationActivated` 同时出现的模式，
+   说明激活与切 Space 是同一批事件。
+
+### 已确认的激活原语
+
+- `NSRunningApplication.activateWithOptions(.ActivateAllWindows)`
+  （`crates/spool-platform/src/appkit.rs:97-101`，被 `system_window_writer.rs:127` 调用）。
+- 公开文档确认：激活是否切换 Space 取决于系统设置
+  "When switching to an application, switch to a Space with open windows"（默认开）。
+
+### 关键的结构性发现：替身会在别的 Space 上被反复 order front
+
+- 快照线程每 ~500ms 为每个受管窗口产出 `Ready` 帧；
+  `ManagedStandIns::drain_events()`（`crates/spool-daemon/src/standin_host.rs:144-183`）
+  在 **每个 tick**（`engine_host/reconcile.rs:59`）消费这些事件并对**所有已呈现替身**
+  （包括属于其它 Space 的）调用 `presenter.present(...)`。
+- `SystemStandInPresenter::present()` 结尾**无条件**
+  `window.orderFrontRegardless()`（`system_standin.rs:262`）。
+- `retain_managed_standins()`（`engine_host.rs:1956-1964`）用
+  `all_managed_window_ids()`（**所有 Space 的树**）作为保留集合，
+  所以其它 Space 的替身**始终保留在 `presented_rects` 里**，也始终会被重新 present。
+- 结论：**用户在全屏 Space 时，属于 Space 1 的替身窗口仍每 500ms 被
+  `orderFrontRegardless` 一次。** 这是 tick 驱动、无需用户命令的跨 Space 窗口操作。
+
 ## 排除项
 
 - `canJoinAllSpaces` / `moveToActiveSpace`：仓库未使用（见上表）。
+- tick 路径主动调用 `writer.activate`：**未发现**。所有 `writer.activate` 调用点都在
+  用户命令（Focus / ToggleFloating）、显示器聚焦命令、容器跨屏移动，或**指针命中替身**
+  （`engine_host/interaction.rs:104-112`）里，且后者有 `tree.find_leaf` 过滤，当前 Space
+  的树为空（全屏 Space）时不会命中。
+- `set_application_hidden`（会 `unhide()`，有激活风险）：**无 production 调用方**。
