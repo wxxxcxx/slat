@@ -31,7 +31,7 @@ Type: task
 自动侧已完成的准备：
 
 - `./scripts/build`：PASS，`.build/product/spool` 与 `SpoolApp` 已 stage。
-- 守护进程：`.build/product/spool run` 已在 `/tmp/spool.sock` 上运行（`spool status` 显示 daemon active、Managed Windows 4、Engine Loop 60.0 Hz target / 59.7 Hz actual）。
+- 守护进程：`spool status` 显示 `/tmp/spool.sock` 上有一个 daemon（Managed Windows 4）。但它是 18:39 从 `target/debug/spool` 起的既有进程（旧于本轮合并的提交），本次 `.build/product/spool run` 因 lock 被占用**未能启动**。因此人工观察必须在把 daemon 换成当前构建之后进行，否则看到的是旧行为。
 - `./scripts/real-machine-regression prepare RM-VISUAL-002 --json`：run `20261123T222420-79539`，manifest `PREPARED`，instructions `.build/real-machine-regression/20261123T222420-79539/human-instructions.md`，evidence dir 同目录 `evidence/`。
 
 未执行：真实 pointer 触发 real→Snapshot Proxy 与反向、`Snapshot(None)` 占位、截图/录像、人眼闪烁与 presentation spec 判断。因此本票**没有**任何 PASS；`visual-observation` 仍为人工项。
