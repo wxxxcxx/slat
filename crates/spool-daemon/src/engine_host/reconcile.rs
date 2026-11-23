@@ -121,6 +121,7 @@ where
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.finish_maximize_lifecycle_exits();
             if !self.desktop.prepare_window_snapshot() {
+                self.adopt_focus_from_background_fact();
                 self.scheduler.requeue_for_tick(mark);
                 return;
             }
@@ -136,6 +137,77 @@ where
             self.sync_windows();
             self.desktop.commit_window_snapshot();
         }
+    }
+
+    fn adopt_focus_from_background_fact(&mut self) {
+        let Some(focused) = self.desktop.recent_focused_window() else {
+            return;
+        };
+        if self.engine.is_maximizing()
+            && self
+                .engine
+                .maximize_target()
+                .is_some_and(|target| target != focused.id())
+        {
+            self.present_focus_backdrop();
+            return;
+        }
+        if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus
+            && suppressed_window == focused.id()
+            && self
+                .desktop
+                .pointer_location()
+                .is_ok_and(|pointer| pointer == suppressed_pointer)
+        {
+            // The activation was refused and the pointer has not moved, so the
+            // stale system focus must not win back the Focus Owner.
+            self.present_focus_backdrop();
+            return;
+        }
+        self.suppressed_system_focus = None;
+        let floating_focused = self
+            .engine
+            .current_space_view()
+            .is_some_and(|view| view.floating_layer().contains(focused.id()));
+        if floating_focused {
+            self.engine.focus_floating_window(focused.id());
+            self.raise_floating_windows();
+            self.present_focus_backdrop();
+            return;
+        }
+        if self.engine.focus_owner() == spool_domain::FocusOwner::Tiling(focused.id()) {
+            self.present_focus_backdrop();
+            return;
+        }
+        let Some(space) = self.engine.window_space(focused.id()) else {
+            return;
+        };
+        if !self
+            .engine
+            .current_space_view()
+            .is_some_and(|view| view.window_chain().contains(focused.id()))
+            && !self
+                .engine
+                .view(space)
+                .is_some_and(|view| view.window_chain().contains(focused.id()))
+        {
+            return;
+        }
+        if let Ok(displays) = self.desktop.displays()
+            && let Some(display) = displays.iter().find(|display| {
+                display
+                    .current_space
+                    .is_some_and(|focused_space| focused_space == space)
+            })
+        {
+            self.focus_display_id = Some(display.id.clone());
+        }
+        if self.engine.current_space() != Some(space) {
+            self.engine.ensure_space(space);
+            self.engine.switch_space(space);
+        }
+        self.engine.set_focused_window(Some(focused.id()));
+        self.present_focus_backdrop();
     }
 
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {

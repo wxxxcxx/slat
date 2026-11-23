@@ -63,6 +63,8 @@ struct TestWorld {
     displays: Vec<DisplayInfo>,
     focused_window: Option<WindowId>,
     fail_focused_window: bool,
+    latest_window_facts: HashMap<WindowId, spool_domain::WindowFact>,
+    latest_focused: Option<WindowId>,
     window_move_outcome: WindowSpaceMoveOutcome,
     move_window_limit: Option<usize>,
     window_move_memberships: Option<HashMap<WindowId, Vec<SpaceId>>>,
@@ -176,6 +178,20 @@ impl WindowReading for TestDesktop {
             live.frame = world.frames.get(&window_id).copied();
         }
         Ok(live)
+    }
+
+    fn latest_window_fact(&self, window_id: WindowId) -> Option<spool_domain::WindowFact> {
+        self.0.borrow().latest_window_facts.get(&window_id).copied()
+    }
+
+    fn recent_focused_window(&self) -> Option<LiveWindow> {
+        let world = self.0.borrow();
+        let window_id = world.latest_focused?;
+        world
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .cloned()
     }
 
     fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
@@ -671,6 +687,8 @@ fn host_with_state_components_and_stage_manager(
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        latest_focused: None,
+        latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
         window_move_memberships: None,
@@ -1218,6 +1236,8 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
+            latest_focused: None,
+            latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
             move_window_limit: None,
             window_move_memberships: None,
@@ -1372,6 +1392,8 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
+            latest_focused: None,
+            latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
             move_window_limit: None,
             window_move_memberships: None,
@@ -2039,6 +2061,8 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        latest_focused: None,
+        latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
         window_move_memberships: None,
@@ -5168,6 +5192,8 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        latest_focused: None,
+        latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
         window_move_memberships: None,
@@ -5281,6 +5307,8 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        latest_focused: None,
+        latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
         move_window_limit: None,
         window_move_memberships: None,
@@ -5460,6 +5488,8 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
+            latest_focused: None,
+            latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
             move_window_limit: None,
             window_move_memberships: None,
@@ -5868,6 +5898,415 @@ fn focus_command_activates_the_winner_and_presents_the_same_owner() {
 
     host.execute(EngineCommand::Toggle);
     assert_eq!(world.borrow().backdrop.last(), Some(&None));
+}
+
+#[test]
+fn focus_command_presents_tree_geometry_before_known_full_screen_coverage() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(2))
+        .expect("winner is a live window")
+        .is_full_screen = true;
+
+    let result = host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    assert!(matches!(
+        result,
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Tiling(_),
+            focused_window: Some(WindowId(2)),
+            ..
+        }
+    ));
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref().map(|placement| placement.node_id),
+        Some(
+            current_view(&host.engine)
+                .spine_tree()
+                .find_leaf(WindowId(2))
+                .unwrap()
+                .0
+        ),
+        "focus adoption must publish the new Focus Owner's tree geometry before coverage is known"
+    );
+}
+
+#[test]
+fn focus_command_presents_tree_geometry_while_snapshot_is_pending_and_live_read_fails() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_live_window_for = Some(WindowId(2));
+
+    let result = host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    assert!(matches!(
+        result,
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Tiling(_),
+            focused_window: Some(WindowId(2)),
+            ..
+        }
+    ));
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref().map(|placement| placement.node_id),
+        Some(
+            current_view(&host.engine)
+                .spine_tree()
+                .find_leaf(WindowId(2))
+                .unwrap()
+                .0
+        ),
+        "an invalidated snapshot and refused live read must not block tree placement"
+    );
+}
+
+#[test]
+fn focus_command_keeps_tree_geometry_when_coverage_fact_is_unknown() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().fail_live_window_for = Some(WindowId(2));
+
+    host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref().map(|placement| placement.node_id),
+        Some(
+            current_view(&host.engine)
+                .spine_tree()
+                .find_leaf(WindowId(2))
+                .unwrap()
+                .0
+        ),
+        "an unknown coverage fact must not hide the new Focus Owner's bubble"
+    );
+}
+
+#[test]
+fn focus_command_hides_for_a_known_full_screen_fact() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().latest_window_facts.insert(
+        WindowId(2),
+        spool_domain::WindowFact {
+            frame: None,
+            is_full_screen: true,
+        },
+    );
+
+    host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    assert_eq!(
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "a known full-screen fact must keep the border from being drawn"
+    );
+}
+
+#[test]
+fn focus_command_hides_for_a_known_screen_covering_frame() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let visible = host.target_display().expect("display").visible_frame;
+    world.borrow_mut().latest_window_facts.insert(
+        WindowId(2),
+        spool_domain::WindowFact {
+            frame: Some(visible),
+            is_full_screen: false,
+        },
+    );
+
+    host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    assert_eq!(
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "a remembered frame that covers the visible frame must count as coverage"
+    );
+}
+
+#[test]
+fn focus_command_uses_the_latest_remembered_coverage_fact() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let visible = host.target_display().expect("display").visible_frame;
+    world.borrow_mut().latest_window_facts.insert(
+        WindowId(2),
+        spool_domain::WindowFact {
+            frame: Some(visible),
+            is_full_screen: true,
+        },
+    );
+    host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    assert_eq!(world.borrow().backdrop.last(), Some(&None));
+    world.borrow_mut().latest_window_facts.insert(
+        WindowId(2),
+        spool_domain::WindowFact {
+            frame: Some(Rect::new(0.0, 25.0, 400.0, 300.0)),
+            is_full_screen: false,
+        },
+    );
+    host.execute(EngineCommand::Focus {
+        command: FocusCommand::Left,
+        floating_entry: None,
+    });
+    host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref().map(|placement| placement.node_id),
+        Some(
+            current_view(&host.engine)
+                .spine_tree()
+                .find_leaf(WindowId(2))
+                .unwrap()
+                .0
+        ),
+        "a newer non-covering fact must replace the earlier full-screen fact"
+    );
+}
+
+#[test]
+fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().latest_focused = Some(WindowId(2));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(2)),
+        "background focus facts must be adopted without waiting for a full snapshot"
+    );
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref().map(|placement| placement.node_id),
+        Some(
+            current_view(&host.engine)
+                .spine_tree()
+                .find_leaf(WindowId(2))
+                .unwrap()
+                .0
+        ),
+        "the backdrop must follow the adopted focus before the snapshot gate opens"
+    );
+}
+
+#[test]
+fn system_activation_without_a_background_focus_fact_keeps_the_previous_owner() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(1)),
+        "an unknown focus fact must never guess a new Focus Owner"
+    );
+}
+
+#[test]
+fn system_activation_fast_path_still_requeues_the_full_reconcile() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().latest_focused = Some(WindowId(2));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.scheduler
+            .dirty_reason_counts()
+            .get(&spool_domain::DirtyReason::ApplicationActivated)
+            .copied(),
+        Some(1),
+        "the early focus adoption must not consume the dirty mark"
+    );
+
+    assert!(
+        !host.scheduler.dirty_reason_counts().is_empty(),
+        "the clock must retain the dirty mark while the snapshot is pending"
+    );
+    world.borrow_mut().snapshot_pending = false;
+    host.on_tick();
+    assert!(
+        world.borrow_mut().snapshot_commits > 0,
+        "the next snapshot must run the full reconcile and commit"
+    );
+}
+
+#[test]
+fn background_focus_adoption_respects_maximize_target() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    assert!(matches!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    ));
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().latest_focused = Some(WindowId(2));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(1)),
+        "a transient auxiliary window must not steal the Maximize target's focus"
+    );
+}
+
+#[test]
+fn background_focus_adoption_follows_a_changed_focused_window() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(2)));
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().latest_focused = Some(WindowId(1));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(1)),
+        "the early path must adopt the latest background focused fact"
+    );
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref().map(|placement| placement.node_id),
+        Some(
+            current_view(&host.engine)
+                .spine_tree()
+                .find_leaf(WindowId(1))
+                .unwrap()
+                .0
+        )
+    );
+}
+
+#[test]
+fn background_focus_adoption_raises_the_floating_layer_like_the_slow_path() {
+    let (mut host, world, _, floating) = host_with_dialog();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().raised.clear();
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().latest_focused = Some(floating);
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(host.focused_window_id(), Some(floating));
+    assert!(
+        world.borrow().raised.contains(&floating),
+        "a floating focus adopted from background facts must still be raised"
+    );
+}
+
+#[test]
+fn background_focus_adoption_ignores_suppressed_system_focus_until_the_pointer_moves() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    host.suppressed_system_focus = Some((WindowId(2), world.borrow().pointer));
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().latest_focused = Some(WindowId(2));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(1)),
+        "a refused activation must not reclaim focus before the pointer moves"
+    );
+}
+
+#[test]
+fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    host.suppressed_system_focus = Some((WindowId(2), Point::new(50.0, 50.0)));
+    world.borrow_mut().snapshot_pending = true;
+    world.borrow_mut().fail_focused_window = true;
+    world.borrow_mut().latest_focused = Some(WindowId(2));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.suppressed_system_focus, None,
+        "adopting a new focus fact must release the stale suppression"
+    );
 }
 
 fn dialog_window(id: WindowId) -> LiveWindow {

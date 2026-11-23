@@ -12,6 +12,12 @@ pub struct PermissionStatus {
     pub screen_capture_granted: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WindowFact {
+    pub frame: Option<Rect>,
+    pub is_full_screen: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ReadError {
     AccessibilityDenied,
@@ -134,6 +140,18 @@ pub trait WindowReading {
     ) -> Result<Vec<Window>, ReadError>;
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError>;
+
+    /// Latest background-maintained per-window fact. Unlike the full snapshot
+    /// this remains readable when a newer snapshot is still pending.
+    fn latest_window_fact(&self, _window_id: WindowId) -> Option<WindowFact> {
+        None
+    }
+
+    /// Latest background-maintained focused-window fact. Returns `None` when
+    /// no usable fact is known yet (never captured, or capture failed).
+    fn recent_focused_window(&self) -> Option<LiveWindow> {
+        None
+    }
 
     /// Read a set of live windows. Adapters may batch per-application work;
     /// the default preserves the single-window capability for fakes.

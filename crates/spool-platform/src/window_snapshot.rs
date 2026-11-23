@@ -41,6 +41,13 @@ pub(crate) struct WindowSnapshot {
     pub(crate) capture_error: Option<ReadError>,
 }
 
+#[derive(Debug, Clone)]
+pub(crate) struct RecentFocusedWindow {
+    pub(crate) window: Window,
+    pub(crate) facts: AXWindowFacts,
+    pub(crate) hidden: bool,
+}
+
 impl WindowSnapshot {
     fn failed(error: ReadError) -> Self {
         Self {
@@ -73,9 +80,17 @@ struct RefreshRequest {
     invalidation_epoch: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct RecentWindowFact {
+    pub(crate) frame: Option<spool_domain::Rect>,
+    pub(crate) is_full_screen: bool,
+}
+
 #[derive(Debug, Default)]
 struct SnapshotCacheState {
     snapshot: Option<Arc<WindowSnapshot>>,
+    recent_window_facts: HashMap<WindowId, RecentWindowFact>,
+    recent_focused: Option<RecentFocusedWindow>,
     latest_invalidation: u64,
     next_request: u64,
     in_flight: Option<RefreshRequest>,
@@ -137,12 +152,80 @@ impl SnapshotCacheState {
         self.in_flight
     }
 
+    fn recent_window_fact(&self, window_id: WindowId) -> Option<RecentWindowFact> {
+        self.recent_window_facts.get(&window_id).cloned()
+    }
+
+    fn recent_focused_window(&self) -> Option<RecentFocusedWindow> {
+        self.recent_focused.clone()
+    }
+
+    fn replace_focused(&mut self, focused: Result<Option<FocusedWindowSnapshot>, ReadError>) {
+        match focused {
+            Ok(Some(focused)) => {
+                self.recent_focused = Some(RecentFocusedWindow {
+                    window: Window {
+                        id: focused.window_id,
+                        pid: focused.pid,
+                        app_name: None,
+                        layer: spool_domain::WindowLayer::Normal,
+                        is_on_screen: true,
+                        snapshot: None,
+                        cg_bounds: None,
+                    },
+                    facts: focused.facts,
+                    hidden: false,
+                });
+            }
+            Ok(None) => self.recent_focused = None,
+            Err(_) => {}
+        }
+    }
+
     fn publish(&mut self, request: RefreshRequest, mut snapshot: WindowSnapshot) -> bool {
         if request.invalidation_epoch < self.latest_invalidation {
             return false;
         }
         snapshot.request_id = request.id;
         snapshot.invalidation_epoch = request.invalidation_epoch;
+        for window in &snapshot.windows {
+            let Some(facts) = snapshot.facts_by_window.get(&window.id) else {
+                continue;
+            };
+            self.recent_window_facts.insert(
+                window.id,
+                RecentWindowFact {
+                    frame: facts.frame,
+                    is_full_screen: facts.is_full_screen,
+                },
+            );
+        }
+        if let Ok(Some(focused)) = &snapshot.focused {
+            let window = snapshot
+                .windows_by_id
+                .get(&focused.window_id)
+                .cloned()
+                .unwrap_or(Window {
+                    id: focused.window_id,
+                    pid: focused.pid,
+                    app_name: None,
+                    layer: spool_domain::WindowLayer::Normal,
+                    is_on_screen: true,
+                    snapshot: None,
+                    cg_bounds: None,
+                });
+            self.recent_focused = Some(RecentFocusedWindow {
+                window,
+                facts: focused.facts.clone(),
+                hidden: snapshot
+                    .hidden_by_pid
+                    .get(&focused.pid)
+                    .copied()
+                    .unwrap_or(false),
+            });
+        } else if matches!(snapshot.focused, Ok(None)) {
+            self.recent_focused = None;
+        }
         self.snapshot = Some(Arc::new(snapshot));
         self.completed_request = request.id;
         self.completed_invalidation = request.invalidation_epoch;
@@ -181,6 +264,12 @@ impl WindowSnapshotCache {
     pub(crate) fn invalidate_if_initialized() {
         if let Some(cache) = SHARED.get() {
             cache.invalidate();
+        }
+    }
+
+    pub(crate) fn refresh_focused_if_initialized() {
+        if let Some(cache) = SHARED.get() {
+            cache.refresh_focused();
         }
     }
 
@@ -265,6 +354,34 @@ impl WindowSnapshotCache {
         state.invalidate();
         drop(state);
         self.shared.ready.notify_all();
+    }
+
+    fn refresh_focused(&self) {
+        let focused = capture_focused();
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.replace_focused(focused);
+    }
+
+    pub(crate) fn recent_window_fact(&self, window_id: WindowId) -> Option<RecentWindowFact> {
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.recent_window_fact(window_id)
+    }
+
+    pub(crate) fn recent_focused_window(&self) -> Option<RecentFocusedWindow> {
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.recent_focused_window()
     }
 
     pub(crate) fn current(&self) -> Result<Arc<WindowSnapshot>, ReadError> {
@@ -359,17 +476,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
         }
     }
 
-    let focused = accessibility::focused_window().and_then(|focused| {
-        focused
-            .map(|(window_id, pid, element)| {
-                accessibility::read_facts(&element).map(|facts| FocusedWindowSnapshot {
-                    window_id,
-                    pid,
-                    facts,
-                })
-            })
-            .transpose()
-    });
+    let focused = capture_focused();
     let windows_by_id = windows
         .iter()
         .cloned()
@@ -391,10 +498,24 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
     })
 }
 
+fn capture_focused() -> Result<Option<FocusedWindowSnapshot>, ReadError> {
+    accessibility::focused_window().and_then(|focused| {
+        focused
+            .map(|(window_id, pid, element)| {
+                accessibility::read_facts(&element).map(|facts| FocusedWindowSnapshot {
+                    window_id,
+                    pid,
+                    facts,
+                })
+            })
+            .transpose()
+    })
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{SnapshotCacheState, WindowSnapshot};
-    use spool_domain::ReadError;
+    use super::{RecentWindowFact, SnapshotCacheState, WindowSnapshot};
+    use spool_domain::{ProcessId, ReadError, Window, WindowId};
 
     fn snapshot() -> WindowSnapshot {
         WindowSnapshot {
@@ -412,6 +533,35 @@ mod tests {
         }
     }
 
+    fn snapshot_with_recent_fact(
+        window_id: WindowId,
+        frame: spool_domain::Rect,
+        full_screen: bool,
+    ) -> WindowSnapshot {
+        let mut snapshot = snapshot();
+        snapshot.windows.push(Window {
+            id: window_id,
+            pid: ProcessId(1),
+            app_name: None,
+            layer: spool_domain::WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: None,
+        });
+        snapshot
+            .windows_by_id
+            .insert(window_id, snapshot.windows[0].clone());
+        snapshot.facts_by_window.insert(
+            window_id,
+            crate::accessibility::AXWindowFacts {
+                frame: Some(frame),
+                is_full_screen: full_screen,
+                ..Default::default()
+            },
+        );
+        snapshot
+    }
+
     #[test]
     fn prepare_consumes_one_generation_then_requests_the_next() {
         let mut state = SnapshotCacheState::default();
@@ -426,6 +576,130 @@ mod tests {
         assert_ne!(
             state.next_refresh().map(|request| request.id),
             Some(request.id)
+        );
+    }
+
+    #[test]
+    fn recent_window_fact_survives_snapshot_invalidation() {
+        let mut state = SnapshotCacheState::default();
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        assert!(state.publish(
+            request,
+            snapshot_with_recent_fact(
+                WindowId(7),
+                spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0),
+                true
+            )
+        ));
+        state.invalidate();
+        assert_eq!(
+            state.recent_window_fact(WindowId(7)),
+            Some(RecentWindowFact {
+                frame: Some(spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0)),
+                is_full_screen: true,
+            }),
+            "the last known per-window fact must remain readable after invalidation"
+        );
+        assert!(matches!(state.current(), Err(ReadError::Unavailable(_))));
+    }
+
+    #[test]
+    fn recent_window_fact_uses_the_latest_published_generation() {
+        let mut state = SnapshotCacheState::default();
+        assert!(state.prepare().is_none());
+        let first = state.next_refresh().expect("refresh is in flight");
+        assert!(state.publish(
+            first,
+            snapshot_with_recent_fact(
+                WindowId(7),
+                spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0),
+                true
+            )
+        ));
+        state.consume();
+        assert!(state.prepare().is_none());
+        let second = state.next_refresh().expect("refresh is in flight");
+        assert!(state.publish(
+            second,
+            snapshot_with_recent_fact(
+                WindowId(7),
+                spool_domain::Rect::new(50.0, 60.0, 70.0, 80.0),
+                false
+            )
+        ));
+        assert_eq!(
+            state.recent_window_fact(WindowId(7)),
+            Some(RecentWindowFact {
+                frame: Some(spool_domain::Rect::new(50.0, 60.0, 70.0, 80.0)),
+                is_full_screen: false,
+            }),
+            "a newer published generation must replace the remembered fact"
+        );
+    }
+
+    #[test]
+    fn recent_window_fact_is_unknown_before_any_snapshot() {
+        let state = SnapshotCacheState::default();
+        assert_eq!(state.recent_window_fact(WindowId(7)), None);
+    }
+
+    #[test]
+    fn focused_fact_refresh_does_not_require_a_full_snapshot_generation() {
+        let mut state = SnapshotCacheState::default();
+        state.replace_focused(Ok(Some(super::FocusedWindowSnapshot {
+            window_id: WindowId(8),
+            pid: ProcessId(2),
+            facts: crate::accessibility::AXWindowFacts {
+                frame: Some(spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0)),
+                ..Default::default()
+            },
+        })));
+        let focused = state.recent_focused_window().expect("focused fact");
+        assert_eq!(focused.window.id, WindowId(8));
+        assert_eq!(
+            focused.facts.frame,
+            Some(spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0))
+        );
+        assert!(
+            state.next_refresh().is_none(),
+            "an explicit focused refresh must not enqueue a full snapshot generation"
+        );
+    }
+
+    #[test]
+    fn focused_fact_refresh_keeps_the_last_known_focus_when_capture_fails() {
+        let mut state = SnapshotCacheState::default();
+        state.replace_focused(Ok(Some(super::FocusedWindowSnapshot {
+            window_id: WindowId(8),
+            pid: ProcessId(2),
+            facts: crate::accessibility::AXWindowFacts::default(),
+        })));
+        state.replace_focused(Err(ReadError::Unavailable("synthetic refusal".into())));
+        assert_eq!(
+            state
+                .recent_focused_window()
+                .map(|focused| focused.window.id),
+            Some(WindowId(8)),
+            "a failed focused refresh must not erase a usable prior fact"
+        );
+    }
+
+    #[test]
+    fn focused_fact_invalidation_keeps_the_last_known_focus() {
+        let mut state = SnapshotCacheState::default();
+        state.replace_focused(Ok(Some(super::FocusedWindowSnapshot {
+            window_id: WindowId(8),
+            pid: ProcessId(2),
+            facts: crate::accessibility::AXWindowFacts::default(),
+        })));
+        state.invalidate();
+        assert_eq!(
+            state
+                .recent_focused_window()
+                .map(|focused| focused.window.id),
+            Some(WindowId(8)),
+            "snapshot invalidation must not erase the background focused fact"
         );
     }
 

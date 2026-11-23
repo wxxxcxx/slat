@@ -90,8 +90,8 @@ pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
     DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
-    ReadError, SpaceSwitching, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriteError, WindowWriting,
+    ReadError, SpaceSwitching, WindowFact, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 pub use presentation::{
     FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationBlending,

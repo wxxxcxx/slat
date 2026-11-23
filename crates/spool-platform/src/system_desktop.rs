@@ -1,8 +1,8 @@
 use spool_domain::{
     DisplayAndSpaceReading, DisplayId, DisplayInfo, LiveWindow, PermissionReading,
     PermissionStatus, PointerReading, PointerWriting, ProcessId, ReadError, SpaceId, SpaceInfo,
-    SpaceSwitchOutcome, SpaceSwitching, Window, WindowFilterOptions, WindowId, WindowLimits,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    SpaceSwitchOutcome, SpaceSwitching, Window, WindowFact, WindowFilterOptions, WindowId,
+    WindowLimits, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
 };
 use std::collections::HashMap;
 
@@ -155,6 +155,21 @@ impl WindowReading for SystemDesktop {
         Ok(Some(super::accessibility::live_window(
             window, facts, hidden,
         )))
+    }
+
+    fn latest_window_fact(&self, window_id: WindowId) -> Option<WindowFact> {
+        self.snapshots
+            .recent_window_fact(window_id)
+            .map(|fact| WindowFact {
+                frame: fact.frame,
+                is_full_screen: fact.is_full_screen,
+            })
+    }
+
+    fn recent_focused_window(&self) -> Option<LiveWindow> {
+        self.snapshots.recent_focused_window().map(|focused| {
+            super::accessibility::live_window(focused.window, Some(&focused.facts), focused.hidden)
+        })
     }
 
     fn live_windows(

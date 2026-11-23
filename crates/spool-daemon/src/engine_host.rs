@@ -35,6 +35,13 @@ use std::time::{Duration, Instant};
 
 const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum WindowCoverage {
+    Unknown,
+    NotCovered,
+    Covered,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum FloatingMoveObservation {
     Observed(Rect),
@@ -2432,14 +2439,14 @@ where
     }
 
     fn present_current_interaction(&mut self) {
-        self.present_current_interaction_impl(true);
+        self.present_current_interaction_impl();
     }
 
     fn present_current_interaction_from_cache(&mut self) {
-        self.present_current_interaction_impl(false);
+        self.present_current_interaction_impl();
     }
 
-    fn present_current_interaction_impl(&mut self, read_live_window: bool) {
+    fn present_current_interaction_impl(&mut self) {
         let space = self.engine.current_space();
         let display = space.and_then(|space| {
             self.desktop.displays().ok().and_then(|displays| {
@@ -2468,7 +2475,7 @@ where
             self.interaction
                 .update_split_handles_for_space(space, &placements);
         }
-        self.present_focus_backdrop_impl(read_live_window);
+        self.present_focus_backdrop();
     }
 
     fn check_and_update_focus(&mut self) {
@@ -2610,10 +2617,10 @@ where
     }
 
     fn present_focus_backdrop(&mut self) {
-        self.present_focus_backdrop_impl(true);
+        self.present_focus_backdrop_impl();
     }
 
-    fn present_focus_backdrop_impl(&mut self, read_live_window: bool) {
+    fn present_focus_backdrop_impl(&mut self) {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             self.interaction.update_slot_drag_handle(None);
             self.backdrop.present(None, None);
@@ -2659,26 +2666,28 @@ where
                     && frame.size.width >= display.visible_frame.size.width - 10.0
                     && frame.size.height >= display.visible_frame.size.height - 10.0
             };
-            let hide = if read_live_window {
-                self.desktop
-                    .live_window(window_id)
-                    .ok()
-                    .flatten()
-                    .is_some_and(|window| {
-                        window.is_full_screen || window.frame.is_some_and(covers_screen)
-                    })
-            } else {
-                view.layout_memory()
-                    .interaction_rect(window_id)
-                    .is_some_and(covers_screen)
-            };
-            if hide {
-                self.backdrop.present(None, None);
-                return;
+            let coverage = self
+                .desktop
+                .latest_window_fact(window_id)
+                .map(|fact| {
+                    if fact.is_full_screen || fact.frame.is_some_and(covers_screen) {
+                        WindowCoverage::Covered
+                    } else {
+                        WindowCoverage::NotCovered
+                    }
+                })
+                .unwrap_or(WindowCoverage::Unknown);
+            match coverage {
+                WindowCoverage::Unknown | WindowCoverage::NotCovered => {
+                    self.backdrop
+                        .present(self.engine.current_space(), Some(placement));
+                }
+                WindowCoverage::Covered => self.backdrop.present(None, None),
             }
+        } else {
+            self.backdrop
+                .present(self.engine.current_space(), Some(placement));
         }
-        self.backdrop
-            .present(self.engine.current_space(), Some(placement));
     }
 
     pub(crate) fn poll_session_window_set(&mut self) {

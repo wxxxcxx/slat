@@ -28,6 +28,7 @@ const WINDOW_RESIZED: &str = "AXWindowResized";
 const WINDOW_MINIATURIZED: &str = "AXWindowMiniaturized";
 const WINDOW_DEMINIATURIZED: &str = "AXWindowDeminiaturized";
 const WINDOW_DESTROYED: &str = "AXUIElementDestroyed";
+const FOCUSED_WINDOW_CHANGED: &str = "AXFocusedWindowChanged";
 
 static NEXT_OBSERVER_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -185,6 +186,10 @@ impl ObserverWorker {
         }
     }
 
+    fn refresh_focused_fact(&self) {
+        WindowSnapshotCache::refresh_focused_if_initialized();
+    }
+
     fn record_failure(&self, pid: ProcessId, reason: String) {
         let mut state = self
             .shared
@@ -234,6 +239,15 @@ impl ObserverWorker {
             WINDOW_CREATED,
             observation.context_pointer,
         )?;
+        // Focus tracking is an enhancement: some applications do not expose
+        // `AXFocusedWindowChanged`, and losing window observation because of it
+        // would be worse than losing the fast focus path.
+        let _ = add_notification(
+            &observation._observer,
+            &application,
+            FOCUSED_WINDOW_CHANGED,
+            observation.context_pointer,
+        );
         self.observations.insert(pid, observation);
         self.register_windows(pid).map(|_| ())
     }
@@ -298,6 +312,7 @@ impl ObserverWorker {
                     self.emit(WindowFactChange::Vanished(window_id));
                 }
             }
+            FOCUSED_WINDOW_CHANGED => self.refresh_focused_fact(),
             _ => {}
         }
     }
