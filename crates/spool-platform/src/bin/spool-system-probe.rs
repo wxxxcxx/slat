@@ -327,13 +327,15 @@ fn schedule_probe_on_run_loop(case: Option<ProbeCase>) {
         release: None,
         copyDescription: None,
     };
-    let Some(timer) = (unsafe {
-        CFRunLoopTimer::new(None, fire_date, 0.0, 0, 0, Some(fire), &mut context)
-    }) else {
+    let Some(timer) =
+        (unsafe { CFRunLoopTimer::new(None, fire_date, 0.0, 0, 0, Some(fire), &mut context) })
+    else {
         unsafe { drop(Box::from_raw(info)) };
         report_probe_result(
             case,
-            Err(ProbeFailure::Failed("probe CFRunLoopTimer was not created".into())),
+            Err(ProbeFailure::Failed(
+                "probe CFRunLoopTimer was not created".into(),
+            )),
         );
     };
     run_loop.add_timer(Some(&timer), unsafe { kCFRunLoopDefaultMode });
