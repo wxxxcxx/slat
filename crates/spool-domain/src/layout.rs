@@ -54,6 +54,7 @@ pub enum LayoutWindowReason {
     GeometryMismatch,
     WriteRefused,
     WindowUnavailable,
+    MaximizeWindowPassedThrough,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -821,6 +822,10 @@ pub struct MaximizeLayoutContext<'a> {
     pub desktop: &'a dyn WindowReading,
     pub writer: &'a dyn WindowWriting,
     pub diagnostics: &'a dyn DiagnosticsReporting,
+    /// Frames of newly parked windows, captured before their first offscreen
+    /// write so exit can restore them. Existing entries are left alone to keep
+    /// dirty retries idempotent.
+    pub parked_return_frames: &'a mut BTreeMap<WindowId, Rect>,
 }
 
 /// Apply a transient Maximize pass. The target alone owns the visible frame;
@@ -840,6 +845,7 @@ pub fn apply_maximize_layout(
         desktop,
         writer,
         diagnostics,
+        parked_return_frames,
     } = context;
     let mut report = LayoutPassReport::default();
     let mut effects = Vec::with_capacity(window_ids.len());
@@ -869,6 +875,22 @@ pub fn apply_maximize_layout(
                 continue;
             }
         };
+        if crate::maximize_window_disposition(&live)
+            == crate::MaximizeWindowDisposition::LeaveVisible
+        {
+            report.window_results.push(LayoutWindowReport {
+                window_id: *window_id,
+                transition: InstantTransition.transition(None, live.frame.unwrap_or(screen_bounds)),
+                status: LayoutWindowStatus::Skipped(
+                    LayoutWindowReason::MaximizeWindowPassedThrough,
+                ),
+            });
+            report.skipped += 1;
+            continue;
+        }
+        if let Some(frame) = live.frame {
+            parked_return_frames.entry(*window_id).or_insert(frame);
+        }
         live_frames.insert(*window_id, live.frame);
         let size = live
             .frame
@@ -1287,7 +1309,7 @@ mod tests {
         WindowLayer, WindowLimits, WindowReading, WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
     use std::rc::Rc;
 
     #[derive(Default)]
@@ -1529,6 +1551,7 @@ mod tests {
             frame: Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
             title: Some("Synthetic".into()),
             subrole: Some(["AX", "StandardWindow"].concat()),
+            identifier: None,
             has_titlebar: true,
             is_movable: true,
             is_resizable: true,
@@ -2640,6 +2663,7 @@ mod tests {
         let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
         fixture.screen = screen;
         fixture.state.borrow_mut().events.clear();
+        let mut parked_return_frames = BTreeMap::new();
 
         let report = apply_maximize_layout(
             super::MaximizeLayoutContext {
@@ -2650,6 +2674,7 @@ mod tests {
                 desktop: &fixture.desktop,
                 writer: &fixture.writer,
                 diagnostics: &fixture.diagnostics,
+                parked_return_frames: &mut parked_return_frames,
             },
             &mut memory,
             &mut fixture.standins,
@@ -2689,6 +2714,11 @@ mod tests {
             target < park,
             "target owns visible frame before parking others: {events:?}"
         );
+        assert_eq!(
+            parked_return_frames.get(&ids[1]).copied(),
+            Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
+            "the parked window keeps its pre-maximize frame for exit"
+        );
     }
 
     #[test]
@@ -2699,6 +2729,7 @@ mod tests {
         let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
         fixture.screen = screen;
         fixture.state.borrow_mut().rejected_window = Some(id);
+        let mut parked_return_frames = BTreeMap::new();
 
         let first = apply_maximize_layout(
             super::MaximizeLayoutContext {
@@ -2709,6 +2740,7 @@ mod tests {
                 desktop: &fixture.desktop,
                 writer: &fixture.writer,
                 diagnostics: &fixture.diagnostics,
+                parked_return_frames: &mut parked_return_frames,
             },
             &mut memory,
             &mut fixture.standins,
@@ -2727,6 +2759,7 @@ mod tests {
                 desktop: &fixture.desktop,
                 writer: &fixture.writer,
                 diagnostics: &fixture.diagnostics,
+                parked_return_frames: &mut parked_return_frames,
             },
             &mut memory,
             &mut fixture.standins,
@@ -2743,5 +2776,90 @@ mod tests {
                 .all(|event| event != "read:frame:5400003"),
             "maximize retry uses the recorded effect, not a frame readback"
         );
+    }
+
+    #[test]
+    fn maximize_layout_leaves_a_dialog_and_open_panel_visible() {
+        let ids = [
+            WindowId(5_400_010),
+            WindowId(5_400_011),
+            WindowId(5_400_012),
+        ];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let dialog_frame = Rect::new(300.0, 200.0, 420.0, 180.0);
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&ids[1])
+            .unwrap()
+            .subrole = Some(["AX", "Dialog"].concat());
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&ids[1])
+            .unwrap()
+            .frame = Some(dialog_frame);
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&ids[2])
+            .unwrap()
+            .frame = Some(dialog_frame);
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&ids[2])
+            .unwrap()
+            .identifier = Some("save-panel".into());
+        let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
+        let mut memory = LayoutMemory::default();
+        let mut parked_return_frames = BTreeMap::new();
+
+        let report = apply_maximize_layout(
+            super::MaximizeLayoutContext {
+                window_ids: &ids,
+                target: ids[0],
+                screen_bounds: screen,
+                config: &fixture.tree.config,
+                desktop: &fixture.desktop,
+                writer: &fixture.writer,
+                diagnostics: &fixture.diagnostics,
+                parked_return_frames: &mut parked_return_frames,
+            },
+            &mut memory,
+            &mut fixture.standins,
+        );
+
+        assert_eq!(report.writes, 1, "only the target is written");
+        assert_eq!(
+            fixture.state.borrow().windows[&ids[1]].frame,
+            Some(dialog_frame),
+            "a dialog keeps its frame"
+        );
+        assert_eq!(
+            fixture.state.borrow().windows[&ids[2]].frame,
+            Some(dialog_frame),
+            "an open/save panel keeps its frame even with a standard-window subrole"
+        );
+        for passed in [ids[1], ids[2]] {
+            assert_eq!(
+                report
+                    .window_results
+                    .iter()
+                    .find(|result| result.window_id == passed)
+                    .map(|result| result.status.clone()),
+                Some(LayoutWindowStatus::Skipped(
+                    LayoutWindowReason::MaximizeWindowPassedThrough
+                ))
+            );
+            assert!(
+                !parked_return_frames.contains_key(&passed),
+                "passed-through panels are not recorded as parked"
+            );
+        }
     }
 }

@@ -256,6 +256,7 @@ impl KnownSpaceState {
         window_id: WindowId,
         first_seen_seq: u64,
     ) -> Option<usize> {
+        let focus_before_insert = self.focus_owner;
         let entry = WindowChainEntry {
             window_id,
             first_seen_seq,
@@ -268,7 +269,16 @@ impl KnownSpaceState {
             None
         };
         self.ensure_profile_for_chain();
-        self.focus_owner = FocusOwner::Tiling(window_id);
+        let maximizes_this_window = self
+            .maximize
+            .as_ref()
+            .is_some_and(|maximize| maximize.target == window_id);
+        if self.maximize.is_some() && !maximizes_this_window {
+            self.focus_owner = focus_before_insert;
+            self.restore_focus_owner();
+        } else {
+            self.focus_owner = FocusOwner::Tiling(window_id);
+        }
         restored_slot
     }
 
@@ -1065,11 +1075,21 @@ impl KnownSpaces {
                 }
             }
             WindowClass::Floating => {
+                let focus_before = state.focus_owner;
                 state.remove_tiling_window(window_id);
                 if !state.floating_layer.contains(window_id) {
                     state.floating_layer.add(window_id);
                 }
-                if state.focus_owner == FocusOwner::None {
+                let maximizes_this_window = state
+                    .maximize
+                    .as_ref()
+                    .is_some_and(|maximize| maximize.target == window_id);
+                if maximizes_this_window {
+                    state.focus_owner = FocusOwner::Floating(window_id);
+                } else if state.maximize.is_some() {
+                    state.focus_owner = focus_before;
+                    state.restore_focus_owner();
+                } else if state.focus_owner == FocusOwner::None {
                     state.focus_owner = FocusOwner::Floating(window_id);
                 }
                 None
@@ -1630,7 +1650,8 @@ impl KnownSpaces {
             return LayoutPassReport::default();
         };
         let window_ids = state.window_ids();
-        crate::apply_maximize_layout(
+        let mut parked_return_frames = maximize.parked_return_frames.clone();
+        let report = crate::apply_maximize_layout(
             crate::MaximizeLayoutContext {
                 window_ids: &window_ids,
                 target: maximize.target,
@@ -1639,10 +1660,15 @@ impl KnownSpaces {
                 desktop,
                 writer,
                 diagnostics,
+                parked_return_frames: &mut parked_return_frames,
             },
             &mut state.layout_memory,
             standins,
-        )
+        );
+        if let Some(maximize) = &mut state.maximize {
+            maximize.parked_return_frames = parked_return_frames;
+        }
+        report
     }
 
     pub fn clear_current_layout_memory(&mut self) -> ActiveSpaceOutcome {
@@ -1752,6 +1778,7 @@ mod tests {
             frame: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
             title: Some("Fixture".into()),
             subrole: Some(["AX", "StandardWindow"].concat()),
+            identifier: None,
             has_titlebar,
             is_movable: true,
             is_resizable: true,

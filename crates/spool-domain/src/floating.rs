@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 const STANDARD_WINDOW_SUBROLE: &str = concat!("AX", "StandardWindow");
 const DIALOG_SUBROLE: &str = concat!("AX", "Dialog");
 const SYSTEM_DIALOG_SUBROLE: &str = concat!("AX", "SystemDialog");
+const OPEN_PANEL_IDENTIFIER: &str = "open-panel";
+const SAVE_PANEL_IDENTIFIER: &str = "save-panel";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WindowClass {
@@ -68,6 +70,39 @@ impl WindowClassifier {
 
     pub fn needs_size_probe(facts: WindowFacts) -> bool {
         Self::local_classify(facts).is_none()
+    }
+}
+
+/// What Maximize does with a managed window that is not the maximized target.
+/// Ordinary standard windows are parked at the configured offscreen corner;
+/// sheets, dialogs, system dialogs and file panels stay where the user can
+/// interact with them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaximizeWindowDisposition {
+    Park,
+    LeaveVisible,
+}
+
+/// Classify a still-managed window for Maximize parking. This lives in the
+/// domain so the daemon never has to re-encode AX subrole or identifier strings.
+/// The Open/Save panel identifiers are checked first because those panels can
+/// report either a sheet/dialog subrole or a standard-window subrole depending
+/// on how the app presents them. A window that cannot receive a layout write is
+/// left alone so Maximize never turns a transient AX read gap into a park.
+pub fn maximize_window_disposition(live: &LiveWindow) -> MaximizeWindowDisposition {
+    if !live.is_layout_writable_ignoring_on_screen() {
+        return MaximizeWindowDisposition::LeaveVisible;
+    }
+    if live.identifier.as_deref().is_some_and(|identifier| {
+        identifier.eq_ignore_ascii_case(OPEN_PANEL_IDENTIFIER)
+            || identifier.eq_ignore_ascii_case(SAVE_PANEL_IDENTIFIER)
+    }) {
+        return MaximizeWindowDisposition::LeaveVisible;
+    }
+    if live.is_standard_window() {
+        MaximizeWindowDisposition::Park
+    } else {
+        MaximizeWindowDisposition::LeaveVisible
     }
 }
 
@@ -472,6 +507,7 @@ mod tests {
             frame: None,
             title: None,
             subrole: Some(STANDARD_WINDOW_SUBROLE.into()),
+            identifier: None,
             has_titlebar: true,
             is_movable: true,
             is_resizable: true,
@@ -483,5 +519,77 @@ mod tests {
         assert_eq!(facts.layer, WindowLayer::Normal);
         assert!(facts.is_on_screen);
         assert_eq!(facts.subrole.as_deref(), Some(STANDARD_WINDOW_SUBROLE));
+    }
+
+    #[test]
+    fn maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible() {
+        let mut live = LiveWindow {
+            window: crate::Window {
+                id: WindowId(30),
+                pid: crate::ProcessId(9),
+                app_name: Some("Synthetic".into()),
+                layer: WindowLayer::Normal,
+                is_on_screen: true,
+                snapshot: None,
+                cg_bounds: None,
+            },
+            frame: Some(crate::Rect::new(0.0, 0.0, 400.0, 300.0)),
+            title: Some("Standard".into()),
+            subrole: Some(STANDARD_WINDOW_SUBROLE.into()),
+            identifier: None,
+            has_titlebar: true,
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        };
+        assert_eq!(
+            super::maximize_window_disposition(&live),
+            super::MaximizeWindowDisposition::Park
+        );
+        for subrole in [DIALOG_SUBROLE, SYSTEM_DIALOG_SUBROLE, SHEET_SUBROLE] {
+            live.subrole = Some(subrole.into());
+            assert_eq!(
+                super::maximize_window_disposition(&live),
+                super::MaximizeWindowDisposition::LeaveVisible,
+                "{subrole}"
+            );
+        }
+        for identifier in ["open-panel", "save-panel", "Open-Panel", "SAVE-PANEL"] {
+            live.subrole = Some(STANDARD_WINDOW_SUBROLE.into());
+            live.identifier = Some(identifier.into());
+            assert_eq!(
+                super::maximize_window_disposition(&live),
+                super::MaximizeWindowDisposition::LeaveVisible,
+                "{identifier}"
+            );
+        }
+        live.identifier = None;
+        live.subrole = None;
+        assert_eq!(
+            super::maximize_window_disposition(&live),
+            super::MaximizeWindowDisposition::LeaveVisible,
+            "an unreadable subrole stays visible instead of being parked"
+        );
+        live.subrole = Some(format!("{STANDARD_WINDOW_SUBROLE}Extra"));
+        assert_eq!(
+            super::maximize_window_disposition(&live),
+            super::MaximizeWindowDisposition::LeaveVisible,
+            "a suffix variation of the standard-window subrole is not a standard window"
+        );
+        live.subrole = Some(STANDARD_WINDOW_SUBROLE.into());
+        live.window.is_on_screen = false;
+        assert_eq!(
+            super::maximize_window_disposition(&live),
+            super::MaximizeWindowDisposition::Park,
+            "an already-parked window stays the same idempotent target"
+        );
+        live.window.is_on_screen = true;
+        live.window.layer = WindowLayer::Dock;
+        assert_eq!(
+            super::maximize_window_disposition(&live),
+            super::MaximizeWindowDisposition::LeaveVisible
+        );
     }
 }

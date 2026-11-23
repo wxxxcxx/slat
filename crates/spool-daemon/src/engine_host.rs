@@ -551,15 +551,16 @@ where
         let window_ids = self.engine.window_ids_for_space(space);
         let mut parked_return_frames = std::collections::BTreeMap::new();
         for window_id in window_ids.iter().filter(|window_id| **window_id != target) {
+            let live = self.desktop.live_window(*window_id).ok().flatten();
+            if live.as_ref().is_some_and(|live| {
+                spool_domain::maximize_window_disposition(live)
+                    == spool_domain::MaximizeWindowDisposition::LeaveVisible
+            }) {
+                continue;
+            }
             let frame = memory
                 .and_then(|memory| memory.interaction_rect(*window_id))
-                .or_else(|| {
-                    self.desktop
-                        .live_window(*window_id)
-                        .ok()
-                        .flatten()
-                        .and_then(|live| live.frame)
-                });
+                .or_else(|| live.and_then(|live| live.frame));
             if let Some(frame) = frame {
                 parked_return_frames.insert(*window_id, frame);
             }
@@ -655,6 +656,22 @@ where
 
         for (window_id, frame) in &exit.parked_return_frames {
             if window_id == &target {
+                continue;
+            }
+            // A sheet/dialog/panel that was never parked keeps the frame the
+            // user put it in. But a window that really carries an offscreen
+            // park effect must come back even if its AX subrole has changed
+            // since, otherwise exit would leave it hidden offscreen.
+            let passed_through = self
+                .desktop
+                .live_window(*window_id)
+                .ok()
+                .flatten()
+                .is_some_and(|live| {
+                    spool_domain::maximize_window_disposition(&live)
+                        == spool_domain::MaximizeWindowDisposition::LeaveVisible
+                });
+            if passed_through && !self.engine.parks_real_window(*window_id) {
                 continue;
             }
             if self.engine.is_floating_container(*window_id) {
@@ -2157,11 +2174,7 @@ where
                 if !live.is_layout_writable() {
                     continue;
                 }
-                let standard = live
-                    .subrole
-                    .as_deref()
-                    .is_some_and(|subrole| subrole.ends_with("StandardWindow"));
-                if !standard || !live.is_resizable {
+                if !live.is_standard_window() || !live.is_resizable {
                     continue;
                 }
                 let Ok(Some(spaces)) = self.desktop.spaces_of_window(window.id) else {
@@ -2416,6 +2429,18 @@ where
             self.present_focus_backdrop();
             return;
         };
+        if self.engine.is_maximizing()
+            && self
+                .engine
+                .maximize_target()
+                .is_some_and(|target| target != focused.id())
+        {
+            // A sheet, dialog, or newly appeared auxiliary window may briefly
+            // own system focus while Maximize is active. The target remains the
+            // Focus Owner, and its parked neighbours stay parked.
+            self.present_focus_backdrop();
+            return;
+        }
         if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus {
             let pointer_unchanged = self
                 .desktop

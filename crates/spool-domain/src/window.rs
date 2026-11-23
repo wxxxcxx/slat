@@ -26,6 +26,10 @@ pub struct LiveWindow {
     pub frame: Option<Rect>,
     pub title: Option<String>,
     pub subrole: Option<String>,
+    /// Raw `AXIdentifier` when Accessibility exposes it. Auxiliary panels such
+    /// as the system Open/Save panels keep a stable identifier even when their
+    /// subrole varies across presentation modes.
+    pub identifier: Option<String>,
     pub has_titlebar: bool,
     pub is_movable: bool,
     pub is_resizable: bool,
@@ -70,11 +74,15 @@ impl LiveWindow {
 
     /// The Window Chain's entry whitelist. Dialog-like auxiliary windows are
     /// excluded by requiring the exact standard-window subrole.
+    pub fn is_standard_window(&self) -> bool {
+        self.subrole.as_deref() == Some(["AX", "StandardWindow"].concat().as_str())
+    }
+
     pub fn is_tiling_eligible(&self) -> bool {
         self.is_layout_writable()
             && self.is_resizable
             && self.has_titlebar
-            && self.subrole.as_deref() == Some(["AX", "StandardWindow"].concat().as_str())
+            && self.is_standard_window()
     }
 }
 
@@ -599,6 +607,7 @@ mod tests {
             frame: Some(Rect::new(10.0, 20.0, 300.0, 400.0)),
             title: None,
             subrole: Some("standard".into()),
+            identifier: None,
             has_titlebar: true,
             is_movable: true,
             is_resizable: true,
@@ -624,6 +633,7 @@ mod tests {
             frame: Some(Rect::new(10.0, 20.0, 300.0, 400.0)),
             title: None,
             subrole: Some(["AX", "StandardWindow"].concat()),
+            identifier: None,
             has_titlebar: true,
             is_movable: true,
             is_resizable: true,

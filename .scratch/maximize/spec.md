@@ -63,7 +63,7 @@
 
 - **状态归属。** Maximize 状态属于 `KnownSpaceState`，不进入 `Window Chain`、`Slot Profile`、`Floating Layer`、`user_floating` 或全局 `EngineState`。内容为被放大的 `WindowID`、原层级、Maximize Return Frame，以及用于退出时判断是否还原替身的原始 effect/frame。
 - **唯一布局真值不变。** 不建立第二棵布局树或“最大化窗口列表”。平铺窗口仍在 Window Chain 中，浮动窗口仍在 Floating Layer 中；临时停放由 Layout Memory 的 offscreen effect 投影表达。
-- **焦点语义。** 进入 Maximize 时 Focus Owner 仍指向被放大窗口；退出仍指向同一窗口。若窗口关闭，按现有 removal 规则回退焦点。其他窗口的临时停放不改 Focus Owner。
+- **焦点语义。** 进入 Maximize 时 Focus Owner 仍指向被放大窗口；退出仍指向同一窗口。若窗口关闭，按现有 removal 规则回退焦点。其他窗口的临时停放不改 Focus Owner。Maximize 期间若系统焦点短暂落到非目标窗口（通常来自新出现的 sheet/dialog/panel），FocusCheck 仍保留放大目标为 Focus Owner，避免下一轮对账把停放窗口拉回或替换目标。
 - **键位与消费。** Alt+Enter 使用现有 `KeyChord` / `KeyBindingTable` / `HotkeyAction` / `HotkeyCommand` 路径，新增 `maximize` 动作与 `alt+return` bundled binding。平台 tap 的精确匹配仍负责识别 chord；是否消费由 daemon 在系统焦点窗口是否受管这一点上决定。未受管时事件保持原样下传；受管时消费并发送一次 maximize toggle。
 - **RPC 与命令入口。** 新增 typed `maximize` Local IPC 方法与 RPC 路由；全局 hotkey 只生成这一命令请求。CLI 不新增用户入口。`spool-rpc-v1` schema 保持不变，generated Swift DTO 同步生成。
 - **进入写入次序。** 若目标窗口当前由替身覆盖，先召回真实窗口 `orderFront`（不激活、不抢焦点），下一帧发出当前最大化 frame 写入，写入成功发起后再 dismiss 替身。若真实窗口已被 park，则先把目标窗口放回可见区，再按同一次序恢复代态。写入失败保留替身，下一次 dirty reconcile 幂等重写。
@@ -71,7 +71,10 @@
 - **parking 的坐标。** offscreen frame 由现有 `calculate_offscreen_rect` + `offscreenCorner` 计算；不新增第二个 corner 规则，也不新增“最大化专用”几何常量。
 - **退出写入次序。** 退出先重建平铺窗口几何，再拉回被临时停放的窗口。对原为浮动窗口的目标，回到 Maximize Return Frame；对原著为替身代态的窗口，不直接用普通 `place` 当作已还原，而是通过现有 reveal-first / proxy decision 再次决定是 Normal、Centered、Snapshot 还是 IconOnly。
 - **幂等失败。** 不等待 frame 落地、不读回。被拒绝/未落地的写入沿用 Layout Memory 的 Unconfirmed Retry 语义；不引入“maximize 连续失败就停手”的状态。
-- **新窗口规则。** 对已识别为 standard window 的新窗口，在最大化状态下计算 offscreen effect 并 park；dialog、sheet、system dialog 与保存/password 面板放行。分类使用既有 AX subrole/Window Facts 和现有窗口分类边界，避免在 daemon 中重新硬编码顶层窗口角色字符串。
+- **新窗口规则。** 对已识别为 standard window 的新窗口，在最大化状态下计算 offscreen effect 并 park；dialog、sheet、system dialog 与保存/password 面板放行。分类由 domain 的 `maximize_window_disposition(&LiveWindow)` 单点决定，daemon 只消费 `Park` / `LeaveVisible`，不再解码顶层 AX subrole 字符串。
+- **新窗口分类依据。** 只有仍在当前可见 Known Space 内、可 layout 写入且顶层 subrole 精确等于 `AXStandardWindow` 的窗口进入 park；`AXIdentifier` 为 `open-panel` / `save-panel` 时优先放行，因为系统打开/保存面板可能按呈现模式报告 standard-window subrole。dialog、sheet、floating/system floating、空或不可读 subrole，以及不可写窗口都保持可见。判定使用 `is_layout_writable_ignoring_on_screen`：已被 park 的窗口在下一轮仍是同一幂等目标，不能因为 WindowServer 的 on-screen 事实变化而被误判为放行。该判定只使用 `LiveWindow` 的原始事实，不扩宽三字段 `WindowFacts` 分类器（ADR-0008）。
+- **新窗口 park 的返回 frame。** 新窗口第一次写入 offscreen effect 前，把当时的 live frame 幂等写入 `MaximizeState.parked_return_frames`；已有条目不覆盖。写入被拒时该窗口仍保持可见，Layout Memory 不记录已完成的 park，下一轮 dirty reconcile 从同一目标重新 park，不等待、不回读。退出时只有“当前仍属于 `LeaveVisible` 且 Layout Memory 从未记录 offscreen park”的窗口跳过 return-frame 拉回，避免把从未停放的 sheet/panel 按旧 frame 移走；已经真正停放过的窗口即使 subrole 后来读成 dialog/sheet，也按 recorded effect 拉回，不遗留 offscreen effect。
+- **新窗口焦点。** Maximize 期间插入非目标窗口不改变 Focus Owner；Window Chain 插入顺序仍按 arrival 规则处理，Focus Owner 继续指向被放大目标。sheet/panel 出现也不抢走该焦点。
 - **退出触发。** Alt+Enter toggle、放大目标关闭、daemon 重启、display topology 变化。daemon 重启后 `EngineState::new` 不包含 maximize 状态，启动 layout 与 graceful restore 将窗口拉回；显示器变化在 dirty reconcile 前清除状态，然后用新 visibleFrame 布局。
 - **不做动画。** 继续使用 `InstantTransition` / `TransitionKind::Instant`；不新增 `MaximizeTransitionPolicy`。
 - **不做 native fullscreen。** 不调用 `AXFullScreen`，不改变 menu bar / Dock behavior，不使用 `NSWindow` fullscreen style。
@@ -96,6 +99,7 @@
   - 浮动目标使用 Maximize Return Frame；
   - 关闭目标自动退出；
   - 新窗口 park 与 dialog/sheet 放行分类；
+  - 非可见 Known Space / 非当前 Space 的新窗口不误 park；
   - 写入拒绝后幂等重试。
 - **daemon seam。** 在 `EngineHost` 的 scripted desktop/writer 覆盖：
   - Alt+Enter 受管焦点消费，未受管焦点透传；
@@ -121,7 +125,7 @@
 - 最大化窗口的拖动、缩放、split handle 交互或手动 resize 语义。
 - 多显示器之间迁移最大化窗口；显示器拓扑变化只退出 Maximize。
 - CLI、App 菜单或脚本 API 新增独立 maximize 命令；只保留 typed RPC 供 hotkey router 使用。
-- 最大化状态下新出现的非标准辅助窗口的全局分类重写；使用既有 Window Facts/分类边界。
+- 最大化状态下新出现的非标准辅助窗口的全局分类重写；只使用 `maximize_window_disposition` 这一处 Maximize 专用判定，既有 Window Facts/分类边界保持不变。
 - 真机 Accessibility、WindowServer、SkyLight、AppKit 与人眼视觉验收；这些保持待人工验收。
 
 ## 补充说明

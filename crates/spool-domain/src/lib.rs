@@ -39,7 +39,10 @@ pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
     MaximizeOutcome, PauseReason,
 };
-pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
+pub use floating::{
+    FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
+    maximize_window_disposition,
+};
 pub use floating_geometry::{
     FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,
     SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,

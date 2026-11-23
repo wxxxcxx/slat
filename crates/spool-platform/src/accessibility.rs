@@ -19,6 +19,7 @@ pub(crate) struct AXWindowFacts {
     pub frame: Option<Rect>,
     pub title: Option<String>,
     pub subrole: Option<String>,
+    pub identifier: Option<String>,
     pub has_titlebar: bool,
     pub min_width: Option<f64>,
     pub min_height: Option<f64>,
@@ -175,6 +176,7 @@ pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadErr
         frame: frame(element),
         title: string_attribute(element, "AXTitle")?.filter(|title| !title.is_empty()),
         subrole: string_attribute(element, "AXSubrole")?,
+        identifier: string_attribute(element, "AXIdentifier")?,
         has_titlebar: copy_attribute(element, "AXCloseButton")?.is_some(),
         min_width: min_size.map(|size| size.width).filter(|value| *value > 0.0),
         min_height: min_size
@@ -315,6 +317,7 @@ pub(crate) fn live_window(
         frame: facts.and_then(|facts| facts.frame),
         title: facts.and_then(|facts| facts.title.clone()),
         subrole: facts.and_then(|facts| facts.subrole.clone()),
+        identifier: facts.and_then(|facts| facts.identifier.clone()),
         has_titlebar: facts.is_some_and(|facts| facts.has_titlebar),
         is_movable: facts.is_some_and(|facts| facts.is_movable),
         is_resizable: facts.is_some_and(|facts| facts.is_resizable),
