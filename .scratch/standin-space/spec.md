@@ -62,7 +62,7 @@
 ### 不一致时的动作
 
 - Space 不一致：`dismiss` 该替身，销毁窗口并清掉 present 缓存（矩形、截图缓存、snapshot 注册），**不做移动**，也不写真实窗口；随后把该 window id 标记为待重建。
-- 矩形不一致分两级：第一次观测到替身 frame 与 `LayoutMemory.interaction_rect` 超出既有容差（原点 1pt、尺寸 2pt）时，只重写一次替身 frame；同一窗口在重写后再次被观测到矩形不一致，才按 Space 错位同样的路径销毁并标记待重建。
+- 矩形不一致分两级：第一次观测到替身 frame 与 `LayoutMemory.interaction_rect` 超出既有容差（原点 1pt、尺寸 2pt）时，只重写一次替身 frame；同一窗口在重写后再次被观测到矩形不一致，才按 Space 错位同样的路径销毁并标记待重建。矩形偏差触发的销毁复用 01 的连续失败计数，持续被夹紧的窗口同样在 3 次后放弃，避免无限重写—销毁—重建。
 - 矩形比较的双方都是 Spool 自己的事实：期望值来自布局记忆，实际值来自 Spool 自有 NSWindow 的 frame。它不读真实应用窗口的 live frame，因此不违反无回读协议。
 - 每次销毁都走同一条 `dismiss` 语义，保证 presented 缓存、截图缓存与 worker 注册一起清掉；不允许只 `orderOut` 而留下缓存。
 
