@@ -1,6 +1,6 @@
 # 替身切换采用先覆盖后撤离的即时次序
 
-替身与真实窗口切换时，桌面不能被露出来：进入 Snapshot Proxy / Icon-Only Proxy 必须先呈现替身，再停放真实窗口；回到 Normal / Centered 必须先成功发起真实窗口 frame 写入，再撤销替身。写入被拒绝时保留替身。该次序由布局写入路径固定，不依赖视觉偶合。
+替身与真实窗口切换时，桌面不能被露出来：进入 Snapshot Proxy 必须先呈现替身，再停放真实窗口；回到 Normal / Centered 必须先成功发起真实窗口 frame 写入，再撤销替身。写入被拒绝时保留替身。该次序由布局写入路径固定，不依赖视觉偶合。
 
 当前过渡策略是 `InstantTransition`，不执行渐隐渐现。未来动画只能扩展 `TransitionPolicy` / `TransitionKind` 并复用同一覆盖/撤离次序，不能重新发明第二条切换路径。
 

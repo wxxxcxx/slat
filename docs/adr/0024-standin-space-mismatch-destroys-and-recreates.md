@@ -16,7 +16,7 @@
 
 ## 后果
 
-- 错位的替身会先消失再在正确 Space 出现，允许出现一次短暂空白；放弃重建时保留 `IconOnly` 占位并记 `standin-space` 诊断。
+- 错位的替身会先消失再在正确 Space 出现，允许出现一次短暂空白；放弃重建时保留无截图的 Snapshot 占位（含徽标）并记 `standin-space` 诊断。
 - `EngineStandIns` 需要暴露「已呈现替身的 NSWindow number 与自有 frame」两项只读事实；Space 归属仍经既有 `spaces_of_window` 读取，不新增 SkyLight 直调。
 - ADR-0011 的 category 表增加 `standin-space`；诊断级别保持五档不变，用户口中的 `warn` 落为 `Notice`。
 - 本决策不改变 Window Chain、Slot Profile、Focus Owner、Layout Memory 或真实窗口的写入路径。

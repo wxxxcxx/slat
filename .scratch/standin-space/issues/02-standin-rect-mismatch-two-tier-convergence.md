@@ -2,7 +2,7 @@
 
 **需要构建：** 同一趟替身对账里把替身自有窗口的 frame 与 `LayoutMemory.interaction_rect` 比较（原点 1pt、尺寸 2pt，沿用既有容差）。第一次不一致只重写一次替身 frame；同一窗口再次被观测到不一致才升级为销毁并标记待重建。矩形比较只读 Spool 自有窗口事实，不读真实应用窗口的 live frame。
 
-**阻塞于：** 01「发现替身贴错 Space 后销毁并在目标 Space 重建」
+**阻塞于：** `standin-unify/01`「替身内容统一为截图」、`standin-unify/02`「替身应用图标徽标」、01「发现替身贴错 Space 后销毁并在目标 Space 重建」
 
 **Status:** ready-for-agent
 

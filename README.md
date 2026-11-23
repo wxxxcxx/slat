@@ -9,7 +9,7 @@ macOS 平铺窗口管理器
 Spool 用每个 Known Space 的 Window Chain + Slot Profile 保存平铺真值：链决定窗口顺序，槽位比例决定屏幕怎么切分；每趟布局从这里临时重建 Spine Tree。窗口自身的尺寸限制只影响渲染方式，不影响槽位几何 —— 装不下的窗口降级为代理。
 
 - **Window Chain 布局**：链式槽位按深度交替横/纵向分割，比例绑在槽位上，swap/insert 后比例留在原地。
-- **四态渲染**：Normal / Centered / Snapshot Proxy / Icon-Only Proxy。装不下就显示同比例缩放的截图，太小的容器退化为应用图标。
+- **三态渲染**：Normal / Centered / Snapshot Proxy。装不下就显示同比例缩放的截图，无论容器多小；每个替身都叠一枚居中定比的应用徽标。
 - **零闪烁约束读取**：通过 SkyLight 只读接口取窗口的最小/最大尺寸，不靠试探缩放，屏幕不会抖。
 - **Window Chain 导航**：方向聚焦只在当前链内解析，另有 prev/next 与首尾命令；四档回环策略默认 `off`。
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
@@ -106,7 +106,6 @@ offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right
 snapshotRefreshIntervalMs = 500
 
 minContainerSize = { width = 80, height = 80 }
-iconOnlyThreshold = { width = 200, height = 150 }
 
 -- Set keys = {} to have no global hotkeys at all.
 keys = {
@@ -171,7 +170,7 @@ keys = {
 
 字段语义与每条规则的理由见：
 
-- 布局、四态、气泡底板、分割把手、拖拽交换：`.scratch/chain-layout/spec.md`
+- 布局、三态、气泡底板、分割把手、拖拽交换：`.scratch/chain-layout/spec.md`
 - Manual Reconcile、窗口层序与拖动手势：`.scratch/manual-reconcile/spec.md`
 - 方向聚焦、焦点栈、回环策略：`.scratch/focus-navigation/spec.md`
 - 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`

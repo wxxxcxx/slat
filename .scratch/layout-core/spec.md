@@ -100,6 +100,7 @@
 - 后台按 `targetAspectRatio` 与 `bestCaptureSize` 同步真实窗口比例并周期刷新画面。
 
 **§3.4 纯图标代理（Icon-Only Proxy）。** 适用条件：装不下，且 `Wc < iconOnlyThreshold.width` 或 `Hc < iconOnlyThreshold.height`。
+> 已由 ADR-0025 取代：本态已删除，小容器同样走 Snapshot Proxy 并注册截图；应用图标改为所有替身共有的徽标。此节保留为历史记录，不再作为实现依据。
 - 真实窗口同样离屏停放。
 - 原位只显示毛玻璃底板 + 居中应用图标。
 - 该窗口从截图目标中**注销**，不再消耗截图开销。

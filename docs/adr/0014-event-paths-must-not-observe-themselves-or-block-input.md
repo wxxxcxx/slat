@@ -36,7 +36,7 @@
 
 拖动过程只更新 domain ratio、拖拽目标 overlay 和窗口树，不写被管理窗口。split-handle mouse-up 与成功的 drag-to-swap drop 都使用 `WindowWriting::place_interactive` / `park_interactive` 做交互式落地，目标只能由新树、屏幕范围、上一轮 `LayoutMemory` effect 以及最近一次标准 layout 缓存的 `WindowLimits` / live frame 推导；不得读取 live window、size limits、等待 AX readback 或执行重试，也不得把成功 drop 重新变成一次立即执行的 settled reconcile。
 
-交互帧仍必须重新执行四态判断：容器跨过窗口最小尺寸时立即呈现 Snapshot/Icon stand-in，回到约束范围内时立即 dismiss 并恢复真实窗口。缓存只消除读取，不消除引擎策略。窗口约束发生变化时由下一次标准 reconcile 更新缓存。
+交互帧仍必须重新执行三态判断：容器跨过窗口最小尺寸时立即呈现 Snapshot stand-in，回到约束范围内时立即 dismiss 并恢复真实窗口。缓存只消除读取，不消除引擎策略。窗口约束发生变化时由下一次标准 reconcile 更新缓存。
 
 不得为 drag-to-swap 激活目标应用、调用 application unhide 或写入 `AXHidden`。普通原生拖动由应用和 macOS 持有；`Option` 不再是换位修饰键。相关产品边界见 ADR 0015。
 

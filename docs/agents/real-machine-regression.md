@@ -9,7 +9,7 @@
 修改以下任一区域后，读取本文件并确认受影响 case。真机套件默认不在 agent 流程中自动运行；只有用户显式要求时才运行，票里的真机项保持 `待人工验收`。
 
 - `spool-platform` 的 AX、CoreGraphics、SkyLight、AppKit、ScreenCaptureKit adapter；
-- 窗口写入、readback、约束、四态与 stand-in；
+- 窗口写入、readback、约束、三态与 stand-in；
 - display、Known Space、Visible Space、Space 切换与跨屏行为；
 - 焦点、方向导航、focus backdrop、floating layer；
 - 指针、全局热键、拖动换位、split handle 与 overlay；
@@ -216,7 +216,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Capability：ScreenCaptureKit and stand-in lifecycle
 
 - Method：抓取 helper 窗口，保存 PNG 到 evidence，呈现 production stand-in，读取 AppKit attributes 和 Space membership，然后连续 dismiss 两次。
-- Pass：截图非空且像素尺寸非零；stand-in 为 level 0、transient、非 managed、非 all-Spaces；第二次 dismiss 幂等；证据文件保留。
+- Pass：截图非空且像素尺寸非零；stand-in 为 level 0、transient、非 managed、非 all-Spaces；替身在三态模型下呈现截图并叠加可见的应用徽标（居中、定比、不超过 48pt）；第二次 dismiss 幂等；证据文件保留。
 
 ### RM-PERF-002 — Interactive pointer latency
 
@@ -371,7 +371,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 
 - Method：通过真实 daemon 连续拖动横向与纵向 Split Handle，读取 Profile Store 与树比例；再拖横向 handle 到可见区边界，使受限窗口达到 AX 最小宽度并确认 profile 不回写；提交越界 ratio 验证零副作用；执行 reset、undoReset、再次 reset 后 profile set，验证快照替换与失效规则；最后重启同一临时 daemon，验证 profile 恢复且内存 undo 快照不恢复。
 - Pass：两个 handle 方向都改变 Slot Profile，第二次拖动仍在既有延迟边界内；最小尺寸下实际 frame 满足 AX 最小宽度，而存储 profile 保持 handle 编辑值；非法 ratio 不改变内存、持久化或布局；reset 将当前 Space 的完整 profile 填为默认，undoReset 只恢复一次完整快照，成功 profile set 后旧快照返回 `noResetSnapshot`；重启后 profile 恢复且 undoReset 仍返回 `noResetSnapshot`。
-- Evidence boundary：最小尺寸导致的窗口四态/实际 frame 约束仍由 `RM-WRITE-001` 验证；本 case 只证明 profile 不接收该 frame 约束写回，不把 deterministic frame 测试冒充真机通过。
+- Evidence boundary：最小尺寸导致的窗口三态/实际 frame 约束仍由 `RM-WRITE-001` 验证；本 case 只证明 profile 不接收该 frame 约束写回，不把 deterministic frame 测试冒充真机通过。
 
 ### RM-APP-001 — Representative real-application lifecycle
 

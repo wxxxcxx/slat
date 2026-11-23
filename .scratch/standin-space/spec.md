@@ -15,13 +15,13 @@
 把替身纳入 reconcile 对账，发现不一致后**销毁并在正确的 Space 重建**：
 
 - 每趟消费 Dirty Mark 的 reconcile 末尾，枚举「已呈现的替身窗口」，用平台层已有的 SkyLight 窗口 Space 查询读取它实际所在 Space；与 engine 的 `window_space` 真值比较。
-- 实际 Space 不含应属 Space 时：先在待重建条目里捕获该替身当时的 content（上一张截图或 `IconOnly`）与 snapshot target，再 `dismiss` 该替身（销毁窗口并清掉 present 缓存），**不尝试移动它**。
+- 实际 Space 不含应属 Space 时：先在待重建条目里捕获该替身当时的 content（上一张截图或无截图）与 snapshot target，再 `dismiss` 该替身（销毁窗口并清掉 present 缓存），**不尝试移动它**。
 - 待重建只在目标 Space 成为 Visible Space 时兑现：用该 Space 的 owner display、缓存 rect 与捕获的 content 重新 `present`，并按捕获的 snapshot target 重新注册后台截图；后台期间保持标记，不提前重建。
 - 同一窗口在矩形容差内不成立时先重写一次替身 frame；同一窗口再次被观测到矩形不一致才升级为销毁重建。
 - 同一 tick 最多重建 2 个替身；同一窗口连续 3 次重建失败即放弃本轮，保留占位呈现并记日志；成功一次清零。
 - 重建只重新呈现替身：不写真实窗口、不读真实窗口 live frame，content 用缓存截图，没有缓存就 `Snapshot(None)`。
 
-这套动作只把「已呈现的替身事实」纳入对账，不改变窗口四态选择、不改变真实窗口的布局写入，也不引入 Managed collection behavior。
+这套动作只把「已呈现的替身事实」纳入对账，不改变窗口三态选择、不改变真实窗口的布局写入，也不引入 Managed collection behavior。
 
 ## 用户故事
 
@@ -71,8 +71,8 @@
 - 待重建标记属于呈现层，不持久化，不写入引擎状态；每条目只保存重建所需的 window id、目标 Space、rect、content 与 snapshot target。成功 `present`、窗口不再平铺、`dismiss_all` 三者之一清除标记。
 - 重建条件：目标 Space 出现在当前 Visible Space 集合中。Visible Space 集合与 owner display 沿用既有 `visible_spaces` / `presentation_owner_display` 规则；同一 Space 出现在多块屏时用 owner display 的 `visibleFrame`。
 - 反条件：目标 Space 不可见时保持待重建，不提前重建，也不在后台 rerun layout 来「顺便」修它。
-- 重建内容：只重新 `present` 替身。不重放完整 `apply_layout`、不写真实窗口、不读 live frame、不重新计算四态。content 用销毁前捕获的上一张截图；没有截图时用 `Snapshot(None)`，等 snapshot worker 的 `Ready` 替换。`dismiss` 会清掉 `ManagedStandIns` 的截图缓存，因此捕获必须发生在销毁之前，不能指望 dismiss 之后再读缓存。
-- snapshot target：销毁前存在注册的 target 时一并捕获；重建时重新 `register_snapshot`，否则替身会停在旧截图或空快照上不再刷新。原本是 `IconOnly` 的替身不注册 target。
+- 重建内容：只重新 `present` 替身。不重放完整 `apply_layout`、不写真实窗口、不读 live frame、不重新计算三态。content 用销毁前捕获的上一张截图；没有截图时用 `Snapshot(None)`，等 snapshot worker 的 `Ready` 替换。`dismiss` 会清掉 `ManagedStandIns` 的截图缓存，因此捕获必须发生在销毁之前，不能指望 dismiss 之后再读缓存。
+- snapshot target：销毁前存在注册的 target 时一并捕获；重建时重新 `register_snapshot`，否则替身会停在旧截图或空快照上不再刷新。三态模型下所有代理替身都注册 target（ADR-0025），因此重建时一律重新注册。
 - 重建 rect 用 `LayoutMemory.interaction_rect` 的缓存值；没有缓存时放弃本次重建并按失败计数，而不是去读真实窗口几何。
 
 ### 防抖与放弃
@@ -80,7 +80,7 @@
 - 单 tick 最多重建 2 个替身；超出上限的待重建条目留到下一个消费 Dirty Mark 的 reconcile，不排队到后台 continuation。已经存在待重建条目但本 tick 因上限未消耗时，必须 mark dirty 让下一趟 reconcile 兑现剩余条目，否则它们会永久停在后台。
 - 重建成功后，若该窗口已不属于平铺（`tiling_window_ids` 不含它），同步删除待重建条目，不等下一次 `retain_presented`。
 - 同一窗口连续失败 3 次：放弃本轮。计数在成功重建一次后清零；目标 Space 的可见性发生一次转换（可见→不可见或反向）时清除放弃标并允许新的一轮。
-- 放弃后不再销毁/重建该窗口，但仍然画一个 `IconOnly` 占位替身（一次），并记一条 Error，字段包含放弃原因。若这个占位替身本身也被读成错位，保持不动直到下一次可见性转换，不在同一轮内继续抖动。
+- 放弃后不再销毁/重建该窗口，但仍然画一个无截图的 Snapshot 占位（含徽标，一次），并记一条 Error，字段包含放弃原因。若这个占位替身本身也被读成错位，保持不动直到下一次可见性转换，不在同一轮内继续抖动。
 - 连续失败计数只用于这条重建路径，不复用 ADR-0006 的 `retryStreak`，也不影响真实窗口的布局重试。
 
 ### 诊断

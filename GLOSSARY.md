@@ -114,7 +114,7 @@ _避免_：refresh、reconcile（两者可能保留现有 Window Chain）
 
 **Layout Effect（一趟布局的写入内容）**：
 一趟布局对某个窗口要做的写入，约简成"那些写入读到的值"的集合（摆真实窗口的矩形、替身的矩形与离屏矩形、截图目标比例与最佳截图尺寸）。两个相等的 effect 产生同样的写入，所以记录相等、且实时 frame 仍在位时可以整趟跳过。
-_避免_：窗口状态、tile state（那是四态选择，effect 是它的写入投影）
+_避免_：窗口状态、tile state（那是三态选择，effect 是它的写入投影）
 
 **Unconfirmed Retry（未确认重试）**：
 当 `lastApplied == effect`，但实时 frame 与 effect 不符或读不到时，布局记录一条 `error`，并在当前 pass 继续重写该 effect。不存在按连续失败次数停手的状态；每个后续 settled layout pass 都会重新核对并重试。effect 变化、记录清理或窗口离开管理集合后，旧重试自然失效。
@@ -122,10 +122,10 @@ _避免_：窗口状态、tile state（那是四态选择，effect 是它的写�
 实时 frame 仍是每次跳过的必要条件，因此 "只看记录" 仍然被否决。代价是永久拒绝同一写入的应用可能让 Spool 随 dirty fact 重复尝试并重复报告；该取舍记录在 ADR-0006「修订五」。
 _避免_：放弃窗口、停止重试、Unconfirmed Give-Up（旧版会永久跳过同一 effect）
 
-### 四态渲染（Four-State Rendering）
+### 三态渲染（Three-State Rendering）
 
 **Tile State（平铺状态）**：
-一个容器最终采用哪一种渲染方式，只有四种：Normal、Centered、Snapshot Proxy、Icon-Only Proxy。类型为 `WindowTileState`。
+一个容器最终采用哪一种渲染方式，只有三种：Normal、Centered、Snapshot Proxy。类型为 `WindowTileState`。
 
 **Normal（完美平铺）**：
 容器装得下窗口且不超过窗口上限，真实窗口正好占满容器矩形。
@@ -134,22 +134,24 @@ _避免_：放弃窗口、停止重试、Unconfirmed Give-Up（旧版会永久�
 容器大于窗口的 max 约束，真实窗口取上限尺寸并在容器正中央对齐，四周留空。
 
 **Snapshot Proxy（模糊截图代理）**：
-容器小于窗口 min 约束但还大于 `iconOnlyThreshold`，真实窗口离屏停放，原位显示同比例缩放的截图。
-
-**Icon-Only Proxy（纯图标代理）**：
-容器小到低于 `iconOnlyThreshold`，真实窗口离屏停放，原位只显示毛玻璃底板加居中应用图标。此时后台不再为它截图。
+容器小于窗口 min 约束，真实窗口离屏停放，原位显示同比例缩放的截图并持续刷新；容器再小也走这一态，不再有纯图标分支（ADR-0025）。
 
 **Overflow Proxy Window（超限代理窗口）**：
-为被停放的窗口立在场上的替身窗口，属于 Spool 自己的进程。它是 Snapshot Proxy 与 Icon-Only Proxy 的共同载体。
-属引擎层的四态渲染，不属系统能力层。
+为被停放的窗口立在场上的替身窗口，属于 Spool 自己的进程。它是 Snapshot Proxy 的唯一载体。
+属引擎层的三态渲染，不属系统能力层。
 _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
+
+**Stand-In Badge（替身徽标）**：
+叠在每一个替身窗口截图之上的应用图标，位于替身正中，边长按容器短边的 0.4 定比且不超过 48pt。它标明「这是 Spool 的替身窗口」，与「有没有截图」无关；截图尚未就绪或抓取失败时，替身就是毛玻璃底板加这枚徽标，永远不出现全空白。
+属引擎层的三态渲染，不属系统能力层。
+_避免_：占位图标、降级图标（两者会把徽标误读成「无截图的替代品」）
 
 **Parking / Offscreen Parking（离屏停放）**：
 把真实窗口移到屏幕之外（保留 1px 在屏幕内作为锚点），使它在场上不可见但仍活着、仍可被写入。
-属引擎层的四态渲染，不属系统能力层。
+属引擎层的三态渲染，不属系统能力层。
 
 **Stand-In Switch（替身切换）**：
-真实窗口与 Snapshot Proxy / Icon-Only Proxy 之间的一次四态切换。进入代理态必须先呈现替身再停放真实窗口；离开代理态必须先成功发起真实窗口 frame 写入再撤销替身。
+真实窗口与 Snapshot Proxy 之间的一次三态切换。进入代理态必须先呈现替身再停放真实窗口；离开代理态必须先成功发起真实窗口 frame 写入再撤销替身。
 _避免_：窗口替换、proxy swap（两者没有表达覆盖与撤离的次序）
 
 **Stand-In Space Reconcile（替身 Space 对账）**：
@@ -366,7 +368,7 @@ _避免_：系统工具、基础层（两者没有说明它实现 domain 的 por
 不含任何 Spool 判断。
 
 **Layout Memory（布局记忆）**：
-`LayoutMemory` 保存每个窗口最近一次标准布局得到的 effect，以及最近一次成功读取的 `WindowLimits` / live frame。交互快路径使用这些缓存重新选择窗口四态，避免 AX 读取，同时不自造第二套布局策略。
+`LayoutMemory` 保存每个窗口最近一次标准布局得到的 effect，以及最近一次成功读取的 `WindowLimits` / live frame。交互快路径使用这些缓存重新选择窗口三态，避免 AX 读取，同时不自造第二套布局策略。
 _避免_：窗口状态缓存（它只保存布局所需的最近事实，不是 WindowServer 真相源）
 
 **Window Fact Change（窗口事实变化）**：
@@ -389,11 +391,11 @@ _避免_：当前 Space 窗口列表、屏上窗口（容易读成某一块屏�
 _避免_：窗口关闭事件（不存在这样的通用公开事件）、轮询对账器（那是 Layout Scheduler 的职责）
 
 **Window Writer（窗口写入器）**：
-`WindowWriting`。以任务为单位的写入 port：`place`/`park` 与 `place_interactive`/`park_interactive` 都只发出写入请求就返回，不读回、不重试、不睡眠（ADR-0014 §4）。所以被应用拒绝的写入不在同一趟内被判定，通常要等下一次布局趟次读到真实矩形、发现与记录的 effect 不符（见 Unconfirmed Retry）才被重写；若之后没有脏事实，窗口就可能停在错误位置。交互布局只能依据新树、上一轮 `LayoutMemory` effect 以及缓存的 `WindowLimits` / live frame 计算目标，不得读取 live window 或 size limits；但仍必须重新评估 Normal / Centered / SnapshotProxy / IconOnly，保证替身随约束边界出现和销毁。`raise`/`activate`/`minimize` 保持独立动作。
+`WindowWriting`。以任务为单位的写入 port：`place`/`park` 与 `place_interactive`/`park_interactive` 都只发出写入请求就返回，不读回、不重试、不睡眠（ADR-0014 §4）。所以被应用拒绝的写入不在同一趟内被判定，通常要等下一次布局趟次读到真实矩形、发现与记录的 effect 不符（见 Unconfirmed Retry）才被重写；若之后没有脏事实，窗口就可能停在错误位置。交互布局只能依据新树、上一轮 `LayoutMemory` effect 以及缓存的 `WindowLimits` / live frame 计算目标，不得读取 live window 或 size limits；但仍必须重新评估 Normal / Centered / Snapshot Proxy，保证替身随约束边界出现和销毁。`raise`/`activate`/`minimize` 保持独立动作。
 停车位几何、离屏角选择、容器降级判定**不在**这里，属引擎策略。
 
 **Stand-In Presenter（替身呈现器）**：
-`StandInPresenter`。呈现与销毁替身窗口的 port，`StandIn` 是窗口标识，`StandInContent` 只有带截图与纯图标。
+`StandInPresenter`。呈现与销毁替身窗口的 port，`StandIn` 是窗口标识，`StandInContent` 只有「有截图」与「无截图」两种内容（后者表现为底板加徽标，见 **Stand-In Badge**）。
 port 与产品策略属引擎层；`spool-platform` 的 AppKit adapter 只执行显式 `StandInPresentationSpec`。毛玻璃材质、层级、collection behavior、图标比例与最大尺寸都不得在 adapter 内硬编码。
 
 **Presentation Spec（呈现规格）**：

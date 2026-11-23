@@ -4,7 +4,7 @@
 
 决定让每一趟布局先判断"这个窗口还需不需要再写一遍"，条件是两个，缺一不可：
 
-1. **写的内容没变**：把四态归纳成 `LayoutEffect`（`placeRealWindow(frame)` / `snapshotProxy(proxyRect, offscreenRect, targetAspectRatio, bestCaptureSize)` / `iconProxy(proxyRect, offscreenRect)`），与上次记录的 effect 比较。不比较整个 `WindowTileState`，因为 State 2 携带的 `containerRect` 从不会被写入。
+1. **写的内容没变**：把四态归纳成 `LayoutEffect`（`placeRealWindow(frame)` / `snapshotProxy(proxyRect, offscreenRect, targetAspectRatio, bestCaptureSize)` / (ADR-0025 已移除 `iconProxy`)），与上次记录的 effect 比较。不比较整个 `WindowTileState`，因为 State 2 携带的 `containerRect` 从不会被写入。
 2. **窗口确实还在原地**：记录只是对过去的主张，只有 Accessibility 能回答现在。停放中的窗口**只比较原点**，因为它的尺寸归后台截图 worker 管；在场窗口比较完整 frame，位置容差 1pt（Accessibility 报告的是已取整的 frame，而 `computeLayout` 产出小数，精确比较永远不会命中）。尺寸这一半后来被放宽到 2pt，见下面的「修订一」。
 
 ## 修订一：尺寸容差从 1pt 放宽到 2pt（行为对，裁决原先只落在代码里）
@@ -24,7 +24,7 @@
 
 `lastApplied == effect` 且 `liveWindowIsInPlace` 判否时，`ManagedWindows` 记一次未确认；连到 `unconfirmedRetryLimit`（2）之后，这条 effect 不再被重写，并报一条 `fault`，直到下面任一退出条件成立：
 
-- **effect 变了**（容器几何或四态选择变化，于是记录不再相等）；
+- **effect 变了**（容器几何或三态选择变化，于是记录不再相等）；
 - **记录被清掉**（`forget` / `forgetAppliedEffect` / `pruneCaches` / `discardAllProxies` / `hideAllProxies`）；
 - 窗口本身**被忘掉**并离开管理集合。
 

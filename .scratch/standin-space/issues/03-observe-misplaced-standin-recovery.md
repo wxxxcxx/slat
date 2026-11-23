@@ -2,7 +2,7 @@
 
 **需要构建：** 在两个 Space、一个 Chrome 替身的真机场景里确认：替身贴错 Space 时会被销毁，目标 Space 成为前台时重建一次且只一次；同时确认 collection behavior 仍为非 managed、非 all-Spaces。
 
-**阻塞于：** 01「发现替身贴错 Space 后销毁并在目标 Space 重建」、02「替身矩形不一致的两级收敛」
+**阻塞于：** 01「发现替身贴错 Space 后销毁并在目标 Space 重建」、02「替身矩形不一致的两级收敛」、`standin-unify/01`「替身内容统一为截图」、`standin-unify/02`「替身应用图标徽标」
 
 **Status:** ready-for-agent
 

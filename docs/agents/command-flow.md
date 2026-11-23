@@ -147,7 +147,7 @@ Important invariants:
 - Native drags never arm, commit, or cancel Slot Drag. A titlebar, content, or text drag that starts outside the Slot Drag Handle and crosses another Slot produces no Slot Drag state, no feedback, no Split Handle gesture, no interactive layout, and no drag Dirty Mark.
 - Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation clears every feedback surface, restores the cursor, and reopens the layout gate without writing windows.
 - Split Handle interaction never performs live AX reads, readback waits, or settled retries.
-- Interactive layout still re-evaluates Normal / Centered / SnapshotProxy / IconOnly from cached constraints.
+- Interactive layout still re-evaluates Normal / Centered / SnapshotProxy from cached constraints.
 - AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile.
 - Application termination and Space/display changes cancel a pending split-handle gesture, restore the cursor, and release the drag gate.
 - If an interaction leaves an unrelated geometry fact dirty, the LoopBoundary after that pointer batch schedules the settled reconcile; sources never reconcile directly.
