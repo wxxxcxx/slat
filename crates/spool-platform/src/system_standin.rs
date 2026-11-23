@@ -28,6 +28,15 @@ pub struct StandInWindowAttributes {
     pub masks_to_bounds: bool,
     pub stretches_snapshot: bool,
     pub snapshot_fills_bounds: bool,
+    pub badge: StandInBadgeAttributes,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInBadgeAttributes {
+    pub frame: Rect,
+    pub hidden: bool,
+    pub has_image: bool,
+    pub above_snapshot: bool,
 }
 
 /// Spool-owned stand-ins must never inherit AppKit's automatic orderFront or
@@ -46,8 +55,64 @@ fn snapshot_frame(bounds: NSRect) -> NSRect {
     bounds
 }
 
-fn resized_child_frames(bounds: NSRect) -> (NSRect, NSRect) {
-    (snapshot_frame(bounds), snapshot_frame(bounds))
+fn icon_frame(bounds: NSRect, presentation: StandInPresentationSpec) -> NSRect {
+    let icon_side = bounds
+        .size
+        .width
+        .min(bounds.size.height)
+        .mul_add(presentation.icon_side_fraction, 0.0)
+        .min(presentation.icon_max_side);
+    NSRect::new(
+        NSPoint::new(
+            (bounds.size.width - icon_side) / 2.0,
+            (bounds.size.height - icon_side) / 2.0,
+        ),
+        NSSize::new(icon_side, icon_side),
+    )
+}
+
+fn resized_child_frames(bounds: NSRect, presentation: StandInPresentationSpec) -> (NSRect, NSRect) {
+    (snapshot_frame(bounds), icon_frame(bounds, presentation))
+}
+
+fn icon_is_above_snapshot(
+    effect_view: &Retained<NSVisualEffectView>,
+    snapshot_view: &Retained<NSImageView>,
+    icon_view: &Retained<NSImageView>,
+) -> bool {
+    let subviews = effect_view.subviews().to_vec();
+    let snapshot_pointer = Retained::as_ptr(snapshot_view).cast::<c_void>();
+    let icon_pointer = Retained::as_ptr(icon_view).cast::<c_void>();
+    let mut snapshot_index = None;
+    let mut icon_index = None;
+    for (index, view) in subviews.iter().enumerate() {
+        let pointer = Retained::as_ptr(view).cast::<c_void>();
+        if pointer == snapshot_pointer {
+            snapshot_index = Some(index);
+        }
+        if pointer == icon_pointer {
+            icon_index = Some(index);
+        }
+    }
+    matches!(
+        (snapshot_index, icon_index),
+        (Some(snapshot), Some(icon)) if icon > snapshot
+    )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChildVisibility {
+    snapshot_hidden: bool,
+    icon_hidden: bool,
+}
+
+/// The badge is part of every stand-in: it marks the window as a Spool proxy
+/// regardless of whether a snapshot has arrived yet.
+fn child_visibility(_content: &StandInContent) -> ChildVisibility {
+    ChildVisibility {
+        snapshot_hidden: false,
+        icon_hidden: false,
+    }
 }
 
 fn configure_effect_layer(layer: &CALayer, corner_radius: f64) {
@@ -83,6 +148,7 @@ impl SystemStandInPresenter {
         let window = &standin.window;
         let behavior = window.collectionBehavior();
         let layer = standin.effect_view.layer();
+        let icon_frame = standin.icon_view.frame();
         Some(StandInWindowAttributes {
             window_id: WindowId(window.windowNumber().max(0) as u32),
             level: window.level() as i64,
@@ -102,6 +168,21 @@ impl SystemStandInPresenter {
                     && frame.origin.y.abs() < f64::EPSILON
                     && (frame.size.width - bounds.size.width).abs() < f64::EPSILON
                     && (frame.size.height - bounds.size.height).abs() < f64::EPSILON
+            },
+            badge: StandInBadgeAttributes {
+                frame: Rect::new(
+                    icon_frame.origin.x,
+                    icon_frame.origin.y,
+                    icon_frame.size.width,
+                    icon_frame.size.height,
+                ),
+                hidden: standin.icon_view.isHidden(),
+                has_image: standin.icon_view.image().is_some(),
+                above_snapshot: icon_is_above_snapshot(
+                    &standin.effect_view,
+                    &standin.snapshot_view,
+                    &standin.icon_view,
+                ),
             },
         })
     }
@@ -246,9 +327,13 @@ impl StandInPresenter for SystemStandInPresenter {
         if let Some(layer) = window.effect_view.layer() {
             configure_effect_layer(&layer, presentation.corner_radius);
         }
-        let (snapshot_frame, icon_frame) = resized_child_frames(bounds);
+        let (snapshot_frame, icon_frame) = resized_child_frames(bounds, presentation);
         window.snapshot_view.setFrame(snapshot_frame);
         window.icon_view.setFrame(icon_frame);
+
+        let visibility = child_visibility(&content);
+        window.snapshot_view.setHidden(visibility.snapshot_hidden);
+        window.icon_view.setHidden(visibility.icon_hidden);
 
         match content {
             StandInContent::Snapshot(Some(screenshot)) => {
@@ -261,13 +346,11 @@ impl StandInPresenter for SystemStandInPresenter {
                 if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
                     window.snapshot_view.setImage(Some(&image));
                 }
-                window.snapshot_view.setHidden(false);
             }
             StandInContent::Snapshot(None) => {
                 // Keep the last frame while the worker refreshes the proxy. The
                 // image is stretched to the new bounds by AppKit. With no frame
                 // yet this leaves the backdrop and badge visible.
-                window.snapshot_view.setHidden(false);
             }
         }
         window.window.orderFrontRegardless();
@@ -287,44 +370,87 @@ impl StandInPresenter for SystemStandInPresenter {
 #[cfg(test)]
 mod tests {
     use super::{
-        STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec, configure_effect_layer,
-        resized_child_frames,
+        STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec, child_visibility,
+        configure_effect_layer, resized_child_frames,
     };
     use objc2_app_kit::NSWindowAnimationBehavior;
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CALayer;
+    use spool_domain::{StandInContent, WindowScreenshot};
 
     fn assert_rect(actual: NSRect, expected: NSRect) {
-        assert!((actual.origin.x - expected.origin.x).abs() < f64::EPSILON);
-        assert!((actual.origin.y - expected.origin.y).abs() < f64::EPSILON);
-        assert!((actual.size.width - expected.size.width).abs() < f64::EPSILON);
-        assert!((actual.size.height - expected.size.height).abs() < f64::EPSILON);
+        assert_rect_close(actual, expected, f64::EPSILON);
+    }
+
+    fn assert_rect_close(actual: NSRect, expected: NSRect, tolerance: f64) {
+        assert!((actual.origin.x - expected.origin.x).abs() < tolerance);
+        assert!((actual.origin.y - expected.origin.y).abs() < tolerance);
+        assert!((actual.size.width - expected.size.width).abs() < tolerance);
+        assert!((actual.size.height - expected.size.height).abs() < tolerance);
     }
 
     #[test]
     fn resized_standin_children_fill_new_content_bounds_without_new_snapshot() {
+        let presentation = StandInPresentationSpec::default();
         let initial_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0));
-        let (initial_snapshot, initial_icon) = resized_child_frames(initial_bounds);
+        let (initial_snapshot, _) = resized_child_frames(initial_bounds, presentation);
         assert_rect(
             initial_snapshot,
             NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0)),
         );
-        assert_rect(
-            initial_icon,
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0)),
-        );
 
         let resized_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0));
-        let (resized_snapshot, resized_icon) = resized_child_frames(resized_bounds);
+        let (resized_snapshot, _) = resized_child_frames(resized_bounds, presentation);
         assert_rect(
             resized_snapshot,
             NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0)),
         );
-        assert_rect(
-            resized_icon,
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0)),
-        );
         assert_ne!(resized_snapshot.size.width, initial_snapshot.size.width);
+    }
+
+    #[test]
+    fn standin_badge_centers_a_capped_icon_on_a_large_container() {
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0));
+        let (_, badge) = resized_child_frames(bounds, StandInPresentationSpec::default());
+
+        assert_rect(
+            badge,
+            NSRect::new(NSPoint::new(136.0, 66.0), NSSize::new(48.0, 48.0)),
+        );
+    }
+
+    #[test]
+    fn standin_badge_scales_with_the_container_short_side_and_stays_centered() {
+        let presentation = StandInPresentationSpec::default();
+        let small = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(120.0, 100.0));
+        let (_, small_badge) = resized_child_frames(small, presentation);
+        assert_rect_close(
+            small_badge,
+            NSRect::new(NSPoint::new(40.0, 30.0), NSSize::new(40.0, 40.0)),
+            1e-9,
+        );
+
+        let wide = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0));
+        let (_, wide_badge) = resized_child_frames(wide, presentation);
+        assert_rect(
+            wide_badge,
+            NSRect::new(NSPoint::new(376.0, 76.0), NSSize::new(48.0, 48.0)),
+        );
+    }
+
+    #[test]
+    fn standin_badge_stays_visible_before_and_after_a_snapshot_arrives() {
+        let without_snapshot = child_visibility(&StandInContent::Snapshot(None));
+        let with_snapshot = child_visibility(&StandInContent::Snapshot(Some(WindowScreenshot {
+            data: vec![0],
+            pixel_width: 1,
+            pixel_height: 1,
+        })));
+
+        assert!(!without_snapshot.icon_hidden);
+        assert!(!with_snapshot.icon_hidden);
+        assert!(!without_snapshot.snapshot_hidden);
+        assert!(!with_snapshot.snapshot_hidden);
     }
 
     #[test]

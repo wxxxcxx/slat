@@ -126,8 +126,8 @@ CASES: Tuple[RegressionCase, ...] = (
         "probe",
         ("macos-27", "screen-recording", "accessibility", "skylight"),
         "Capture a real helper window and prove the production stand-in presenter creates, places, and dismisses an AppKit stand-in.",
-        ("Capture the helper window.", "Preserve a PNG in the run evidence directory.", "Present the stand-in and verify collection behavior and Space membership.", "Dismiss it twice."),
-        ("The screenshot is non-empty and has non-zero pixels.", "The stand-in is level 0, transient, unmanaged, and not all-Spaces.", "The second dismiss is idempotent and leaves no stand-in."),
+        ("Capture the helper window.", "Preserve a PNG in the run evidence directory.", "Present the stand-in and verify collection behavior, Space membership, and the badge layered above the snapshot.", "Dismiss it twice."),
+        ("The screenshot is non-empty and has non-zero pixels.", "The stand-in is level 0, transient, unmanaged, and not all-Spaces.", "The stand-in shows a visible application badge layered above the snapshot, centered at the fixed ratio and never larger than 48pt.", "The second dismiss is idempotent and leaves no stand-in."),
         ("Remove any remaining stand-in window.", "Verify no helper process remains."),
     ),
     RegressionCase(

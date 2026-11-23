@@ -1486,6 +1486,105 @@ fn probe_multidisplay_restore(
     Ok(())
 }
 
+#[derive(Debug, PartialEq)]
+struct StandInPresentationFields {
+    level: i64,
+    transient: bool,
+    managed: bool,
+    can_join_all_spaces: bool,
+    animation_behavior: i64,
+    has_shadow: bool,
+    corner_radius: f64,
+    masks_to_bounds: bool,
+    stretches_snapshot: bool,
+    snapshot_fills_bounds: bool,
+    badge: spool_platform::StandInBadgeAttributes,
+}
+
+impl From<&spool_platform::StandInWindowAttributes> for StandInPresentationFields {
+    fn from(attributes: &spool_platform::StandInWindowAttributes) -> Self {
+        Self {
+            level: attributes.level,
+            transient: attributes.transient,
+            managed: attributes.managed,
+            can_join_all_spaces: attributes.can_join_all_spaces,
+            animation_behavior: attributes.animation_behavior,
+            has_shadow: attributes.has_shadow,
+            corner_radius: attributes.corner_radius,
+            masks_to_bounds: attributes.masks_to_bounds,
+            stretches_snapshot: attributes.stretches_snapshot,
+            snapshot_fills_bounds: attributes.snapshot_fills_bounds,
+            badge: attributes.badge,
+        }
+    }
+}
+
+fn standin_attributes(
+    presenter: &SystemStandInPresenter,
+    stand_in: WindowId,
+    stage: &str,
+) -> Result<spool_platform::StandInWindowAttributes, ProbeFailure> {
+    presenter
+        .window_attributes(stand_in)
+        .ok_or_else(|| ProbeFailure::Failed(format!("{stage} stand-in window was not found")))
+}
+
+fn assert_standin_badge(
+    attributes: &spool_platform::StandInWindowAttributes,
+    container: Rect,
+    presentation: StandInPresentationSpec,
+    stage: &str,
+) -> Result<(), ProbeFailure> {
+    let badge = attributes.badge;
+    if badge.hidden || !badge.has_image {
+        return Err(ProbeFailure::Failed(format!(
+            "{stage} stand-in badge is not visible: {attributes:?}"
+        )));
+    }
+    if !badge.above_snapshot {
+        return Err(ProbeFailure::Failed(format!(
+            "{stage} stand-in badge is not layered above the snapshot: {attributes:?}"
+        )));
+    }
+    let side = (container.size.width.min(container.size.height) * presentation.icon_side_fraction)
+        .min(presentation.icon_max_side);
+    let expected = Rect::new(
+        (container.size.width - side) / 2.0,
+        (container.size.height - side) / 2.0,
+        side,
+        side,
+    );
+    let frame = badge.frame;
+    let tolerance = 1e-6;
+    if (frame.origin.x - expected.origin.x).abs() > tolerance
+        || (frame.origin.y - expected.origin.y).abs() > tolerance
+        || (frame.size.width - expected.size.width).abs() > tolerance
+        || (frame.size.height - expected.size.height).abs() > tolerance
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "{stage} stand-in badge is not centered at the fixed ratio: expected {expected:?}, got {frame:?}"
+        )));
+    }
+    if frame.size.width > presentation.icon_max_side + tolerance
+        || frame.size.height > presentation.icon_max_side + tolerance
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "{stage} stand-in badge exceeds {}pt: {frame:?}",
+            presentation.icon_max_side
+        )));
+    }
+    probe_log!(
+        "standin_badge={stage} frame:{:.0}x{:.0} at {:.0},{:.0} visible:{} above_snapshot:{}",
+        frame.size.width,
+        frame.size.height,
+        frame.origin.x,
+        frame.origin.y,
+        !badge.hidden,
+        badge.above_snapshot
+    );
+    Ok(())
+}
+
 fn probe_capture_and_standin(
     desktop: &SystemDesktop,
     helper_window_id: WindowId,
@@ -1554,9 +1653,9 @@ fn probe_capture_and_standin(
             .map_or_else(|| "<temporary>".into(), |path| path.display().to_string())
     );
 
-    let mut presenter =
-        SystemStandInPresenter::new(SystemDesktop::new(), StandInPresentationSpec::default())
-            .map_err(ProbeFailure::Failed)?;
+    let presentation = StandInPresentationSpec::default();
+    let mut presenter = SystemStandInPresenter::new(SystemDesktop::new(), presentation)
+        .map_err(ProbeFailure::Failed)?;
     let standin_rect = Rect::new(
         visible_frame.origin.x + 40.0,
         visible_frame.origin.y + 40.0,
@@ -1566,11 +1665,40 @@ fn probe_capture_and_standin(
     presenter.present(
         helper_window_id,
         standin_rect,
+        StandInContent::Snapshot(None),
+    );
+    let before_snapshot = standin_attributes(&presenter, helper_window_id, "production")?;
+    assert_standin_badge(
+        &before_snapshot,
+        standin_rect,
+        presentation,
+        "before_snapshot",
+    )?;
+    presenter.present(
+        helper_window_id,
+        standin_rect,
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
-    let attributes = presenter
-        .window_attributes(helper_window_id)
-        .ok_or_else(|| ProbeFailure::Failed("production stand-in window was not found".into()))?;
+    let attributes = standin_attributes(&presenter, helper_window_id, "production")?;
+    assert_standin_badge(&attributes, standin_rect, presentation, "with_snapshot")?;
+    let small_rect = Rect::new(standin_rect.origin.x, standin_rect.origin.y, 120.0, 100.0);
+    presenter.present(
+        helper_window_id,
+        small_rect,
+        StandInContent::Snapshot(Some(screenshot.clone())),
+    );
+    let small_attributes = standin_attributes(&presenter, helper_window_id, "small")?;
+    assert_standin_badge(
+        &small_attributes,
+        small_rect,
+        presentation,
+        "small_container",
+    )?;
+    presenter.present(
+        helper_window_id,
+        standin_rect,
+        StandInContent::Snapshot(Some(screenshot.clone())),
+    );
     if attributes.level != 0
         || !attributes.transient
         || attributes.managed
@@ -1620,24 +1748,8 @@ fn probe_capture_and_standin(
         standin_rect,
         StandInContent::Snapshot(Some(screenshot)),
     );
-    let recreated = presenter
-        .window_attributes(helper_window_id)
-        .ok_or_else(|| ProbeFailure::Failed("recreated stand-in window was not found".into()))?;
-    let presentation_fields = |attributes: &spool_platform::StandInWindowAttributes| {
-        (
-            attributes.level,
-            attributes.transient,
-            attributes.managed,
-            attributes.can_join_all_spaces,
-            attributes.corner_radius,
-            attributes.masks_to_bounds,
-            attributes.stretches_snapshot,
-            attributes.snapshot_fills_bounds,
-            attributes.animation_behavior,
-            attributes.has_shadow,
-        )
-    };
-    if presentation_fields(&recreated) != presentation_fields(&attributes) {
+    let recreated = standin_attributes(&presenter, helper_window_id, "recreated")?;
+    if StandInPresentationFields::from(&recreated) != StandInPresentationFields::from(&attributes) {
         return Err(ProbeFailure::Failed(format!(
             "recreated stand-in attributes drifted: before={attributes:?} after={recreated:?}"
         )));
