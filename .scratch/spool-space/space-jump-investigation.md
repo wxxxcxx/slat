@@ -48,6 +48,61 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 - [ ] 区分两类"跳 Space"：`activate` 引起的系统自动切换 vs CGSSpace 显式切换
 - [ ] 确定"只在全屏"的机制解释
 
+## 阶段记录 1：代码路径勘察（2026-11-23）
+
+### 窗口 collection behavior 的真相（推翻旧假设的一部分）
+
+`crates/spool-platform/src/presentation.rs:48-60` 把 `PresentationCollectionBehavior` 映射为
+`NSWindowCollectionBehavior`。三种产品窗口（替身、焦点底板、交互覆盖）的默认值都在
+`crates/spool-domain/src/presentation.rs`：
+
+| 窗口 | spec 行 | transient | ignoresCycle | canJoinAllSpaces | level |
+| --- | --- | --- | --- | --- | --- |
+| 替身 StandIn | `presentation.rs:63-67` | true | true | **false** | Normal |
+| 焦点底板 FocusBackdrop | `presentation.rs:95-99` | true | true | **false** | BelowNormal(1) |
+| 交互覆盖 Interaction | `presentation.rs:142-146` | true | false | **false** | Floating |
+
+**结论：没有任何产品窗口使用 `canJoinAllSpaces` 或 `moveToActiveSpace`。**
+`moveToActiveSpace` 在整个仓库根本没有被映射（`presentation.rs` 只 union 三个 flag）。
+所以「窗口被设为加入所有 Space」这一支**排除**。
+
+### 会真正移动当前 Space 的两个原语
+
+1. `crates/spool-platform/src/skylight.rs:225-249` `switch_space()` →
+   `SLSManagedDisplaySetCurrentSpace`（私有 API，显式切 Space）。
+   调用者（`grep` 结果）只有 `engine_host.rs` 的：
+   - `:457` `switch_space_target`（用户命令）
+   - `:794` 容器跨 Space 移动且 `follow`（用户命令）
+   - `:856` `restore_follow_source`（上一命令的失败回滚）
+   全部是**命令驱动**，tick 不会调用。暂排除「Spool 主动切回 Space 1」。
+
+2. `crates/spool-platform/src/system_window_writer.rs:123-137` `activate()` →
+   `crates/spool-platform/src/appkit.rs:97-101` `activate_application()` →
+   `NSRunningApplication.activateWithOptions(.ActivateAllWindows)`。
+   **`ActivateAllWindows` 会让系统切到该 App 窗口所在的 Space**（这是 macOS 的
+   "activate app → 跟随到它窗口的 Space" 语义）。这是最可疑的"被动切 Space"来源。
+
+### tick 驱动的窗口原语（候选）
+
+- 替身每次 `present()` **无条件** `orderFrontRegardless()`：
+  `crates/spool-platform/src/system_standin.rs:262`。
+- 焦点底板 `present()` → `orderFront(None)`：`crates/spool-platform/src/focus_backdrop.rs:160`。
+- 二者都是 `.transient`、非 `canJoinAllSpaces`、各自绑定单 Space。
+
+### 已确认的架构约束（spec）
+
+- `space-isolation/spec.md` §1.4/§1.5：替身/底板必须单 Space 亲和，**不得**
+  `canJoinAllSpaces`，切 Space 不主动 `orderOut`。
+- §4.4：原生全屏 Space 上的窗口**不接管**。
+- §7：点替身时要把焦点交给真实窗口（唤醒 App + AX main/focused）——这里会走 activate。
+
+## 下一步
+
+- [ ] tick 路径里是否有可能调用 `writer.activate`（重点：focus 检查、观察回调、stand-in 点击）
+- [ ] `.transient` 在「其他 App 全屏 Space 激活时」的窗口服务器语义
+- [ ] `KnownSpaces` 对 fullscreen Space 的处理
+- [ ] 建立可跑的反馈回路
+
 ## 排除项
 
-（待补）
+- `canJoinAllSpaces` / `moveToActiveSpace`：仓库未使用（见上表）。
