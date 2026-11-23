@@ -215,8 +215,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、screen-recording、accessibility、skylight
 - Capability：ScreenCaptureKit and stand-in lifecycle
 
-- Method：抓取 helper 窗口，保存 PNG 到 evidence，呈现 production stand-in，读取 AppKit attributes（含徽标 frame、可见性与层序）和 Space membership，然后连续 dismiss 两次。
-- Pass：截图非空且像素尺寸非零；stand-in 为 level 0、transient、非 managed、非 all-Spaces；替身在三态模型下呈现截图并叠加可见的应用徽标（居中、定比、不超过 48pt）；第二次 dismiss 幂等；证据文件保留。
+- Method：抓取 helper 窗口，保存 PNG 到 evidence，呈现 production stand-in，读取 AppKit attributes（含徽标 frame、可见性、所解析的 owner pid 与层序）和 Space membership，然后连续 dismiss 两次。徽标图标属于被代理窗口的 owner application：先读 AX 快照，快照被窗口通知 invalidate 时回退到 WindowServer 的 `CGWindowID` owner 记录；每次 run 记录 `standin_icon_diag`（AX 结果、CG pid、解析 pid、`NSRunningApplication` 是否存在、bundle id、icon 是否存在）与 `standin_badge=... owner_pid:...`。
+- Pass：截图非空且像素尺寸非零；stand-in 为 level 0、transient、非 managed、非 all-Spaces；替身在三态模型下呈现截图并叠加可见的应用徽标（居中、定比、不超过 48pt），徽标解析到了 owner pid 且该 owner application 提供了图标；第二次 dismiss 幂等；证据文件保留。若 `standin_icon_diag` 显示 `app_present:true icon_present:false`，是 helper 无图标而非解析失败，必须作为独立结论记录，不能改写成 PASS。
 
 ### RM-PERF-002 — Interactive pointer latency
 

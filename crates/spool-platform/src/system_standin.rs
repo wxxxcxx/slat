@@ -9,8 +9,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresentationSpec,
-    StandInPresenter, WindowId, WindowReading,
+    DisplayAndSpaceReading, ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
+    StandInPresentationSpec, StandInPresenter, WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -36,6 +36,10 @@ pub struct StandInBadgeAttributes {
     pub frame: Rect,
     pub hidden: bool,
     pub has_image: bool,
+    /// Owner process the badge icon was resolved from. `None` means neither the
+    /// AX snapshot nor the WindowServer ownership record named a process, so no
+    /// application icon could be loaded.
+    pub owner_pid: Option<ProcessId>,
     pub above_snapshot: bool,
 }
 
@@ -58,6 +62,7 @@ struct StandInWindow {
     effect_view: Retained<NSVisualEffectView>,
     snapshot_view: Retained<NSImageView>,
     icon_view: Retained<NSImageView>,
+    owner_pid: Option<ProcessId>,
 }
 
 fn snapshot_frame(bounds: NSRect) -> NSRect {
@@ -129,6 +134,27 @@ fn configure_effect_layer(layer: &CALayer, corner_radius: f64) {
     layer.setCornerRadius(corner_radius);
 }
 
+/// Resolves the owner process whose application icon becomes the stand-in badge.
+///
+/// The AX window snapshot is invalidated by every observed window change, and a
+/// full recapture can outlast the moment a stand-in is created. `live_window`
+/// therefore routinely fails right here, and a swallowed failure used to leave
+/// the badge without an image for the stand-in's whole lifetime. The
+/// WindowServer still reports the owner process for the same `CGWindowID`, so
+/// that record is the fallback. PID 0 is the kernel and never names a running
+/// application, so it counts as unresolved.
+fn badge_owner_pid(
+    stand_in: WindowId,
+    ax_lookup: impl FnOnce(WindowId) -> Result<Option<ProcessId>, ReadError>,
+    cg_lookup: impl FnOnce(WindowId) -> Result<Option<ProcessId>, ReadError>,
+) -> Option<ProcessId> {
+    ax_lookup(stand_in)
+        .ok()
+        .flatten()
+        .filter(|pid| pid.0 > 0)
+        .or_else(|| cg_lookup(stand_in).ok().flatten().filter(|pid| pid.0 > 0))
+}
+
 pub struct SystemStandInPresenter {
     marker: MainThreadMarker,
     desktop: super::SystemDesktop,
@@ -186,6 +212,7 @@ impl SystemStandInPresenter {
                 ),
                 hidden: standin.icon_view.isHidden(),
                 has_image: standin.icon_view.image().is_some(),
+                owner_pid: standin.owner_pid,
                 above_snapshot: icon_is_above_snapshot(
                     &standin.effect_view,
                     &standin.snapshot_view,
@@ -288,15 +315,20 @@ impl SystemStandInPresenter {
             effect_view.addSubview(&icon_view);
             window.setContentView(Some(&effect_view));
 
-            let pid = self
-                .desktop
-                .live_window(stand_in)
-                .ok()
-                .flatten()
-                .map(|live| live.window.pid.0)
-                .unwrap_or(0);
-            if let Some(application) =
-                NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            let owner_pid = badge_owner_pid(
+                stand_in,
+                |stand_in| {
+                    self.desktop
+                        .live_window(stand_in)
+                        .map(|live| live.map(|live| live.window.pid))
+                },
+                |stand_in| {
+                    crate::cg::window_by_id(stand_in).map(|window| window.map(|window| window.pid))
+                },
+            );
+            if let Some(pid) = owner_pid
+                && let Some(application) =
+                    NSRunningApplication::runningApplicationWithProcessIdentifier(pid.0)
                 && let Some(icon) = application.icon()
             {
                 icon_view.setImage(Some(&icon));
@@ -309,6 +341,7 @@ impl SystemStandInPresenter {
                     effect_view,
                     snapshot_view,
                     icon_view,
+                    owner_pid,
                 },
             );
         }
@@ -388,12 +421,12 @@ impl StandInPresenter for SystemStandInPresenter {
 mod tests {
     use super::{
         SNAPSHOT_IMAGE_SCALING, STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec,
-        child_visibility, configure_effect_layer, resized_child_frames,
+        badge_owner_pid, child_visibility, configure_effect_layer, resized_child_frames,
     };
     use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CALayer;
-    use spool_domain::{StandInContent, WindowScreenshot};
+    use spool_domain::{ProcessId, ReadError, StandInContent, WindowId, WindowScreenshot};
 
     fn assert_rect(actual: NSRect, expected: NSRect) {
         assert_rect_close(actual, expected, f64::EPSILON);
@@ -530,6 +563,63 @@ mod tests {
 
         assert!(layer.masksToBounds());
         assert!((layer.cornerRadius() - 10.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn badge_owner_pid_prefers_the_accessibility_snapshot() {
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |window| {
+                assert_eq!(window, WindowId(7));
+                Ok(Some(ProcessId(42)))
+            },
+            |_| panic!("the WindowServer fallback must not run when AX resolved the owner"),
+        );
+
+        assert_eq!(owner, Some(ProcessId(42)));
+    }
+
+    #[test]
+    fn badge_owner_pid_falls_back_to_the_window_server_when_ax_is_invalidated() {
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |_| {
+                Err(ReadError::Unavailable(
+                    "AX window snapshot was invalidated".into(),
+                ))
+            },
+            |window| {
+                assert_eq!(window, WindowId(7));
+                Ok(Some(ProcessId(42)))
+            },
+        );
+
+        assert_eq!(owner, Some(ProcessId(42)));
+    }
+
+    #[test]
+    fn badge_owner_pid_treats_kernel_pid_zero_as_unresolved() {
+        // The old code turned an unavailable AX read into pid 0 and asked
+        // NSRunningApplication for it, which never resolves. PID 0 must count as
+        // "no owner" so the WindowServer fallback is still consulted.
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |_| Ok(Some(ProcessId(0))),
+            |_| Ok(Some(ProcessId(42))),
+        );
+
+        assert_eq!(owner, Some(ProcessId(42)));
+    }
+
+    #[test]
+    fn badge_owner_pid_is_none_when_neither_source_names_a_process() {
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |_| Ok(None),
+            |_| Err(ReadError::Unavailable("CoreGraphics window list".into())),
+        );
+
+        assert_eq!(owner, None);
     }
 
     #[test]

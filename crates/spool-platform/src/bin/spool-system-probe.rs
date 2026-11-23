@@ -1596,9 +1596,20 @@ fn assert_standin_badge(
     stage: &str,
 ) -> Result<(), ProbeFailure> {
     let badge = attributes.badge;
-    if badge.hidden || !badge.has_image {
+    if badge.hidden {
         return Err(ProbeFailure::Failed(format!(
-            "{stage} stand-in badge is not visible: {attributes:?}"
+            "{stage} stand-in badge is hidden: {attributes:?}"
+        )));
+    }
+    let Some(owner_pid) = badge.owner_pid else {
+        return Err(ProbeFailure::Failed(format!(
+            "{stage} stand-in badge has no owner pid, so no application icon could be loaded: {attributes:?}"
+        )));
+    };
+    if !badge.has_image {
+        return Err(ProbeFailure::Failed(format!(
+            "{stage} stand-in badge did not load an icon for owner pid {}: {attributes:?}",
+            owner_pid.0
         )));
     }
     if !badge.above_snapshot {
@@ -1634,15 +1645,63 @@ fn assert_standin_badge(
         )));
     }
     probe_log!(
-        "standin_badge={stage} frame:{:.0}x{:.0} at {:.0},{:.0} visible:{} above_snapshot:{}",
+        "standin_badge={stage} frame:{:.0}x{:.0} at {:.0},{:.0} visible:{} above_snapshot:{} owner_pid:{}",
         frame.size.width,
         frame.size.height,
         frame.origin.x,
         frame.origin.y,
         !badge.hidden,
-        badge.above_snapshot
+        badge.above_snapshot,
+        owner_pid.0
     );
     Ok(())
+}
+
+/// Explains a badge with no image: was the owner process resolved at all, does
+/// it have a running application, and does that application expose an icon?
+fn log_standin_icon_diagnostic(desktop: &SystemDesktop, helper_window_id: WindowId) {
+    let ax = desktop.live_window(helper_window_id);
+    let cg_pid = desktop
+        .window_rects(None)
+        .ok()
+        .and_then(|windows| {
+            windows
+                .into_iter()
+                .find(|window| window.id == helper_window_id)
+        })
+        .map(|window| window.pid);
+    let resolved = ax
+        .as_ref()
+        .ok()
+        .and_then(|live| live.as_ref())
+        .map(|live| live.window.pid)
+        .filter(|pid| pid.0 > 0)
+        .or_else(|| cg_pid.filter(|pid| pid.0 > 0));
+    let application = resolved
+        .and_then(|pid| NSRunningApplication::runningApplicationWithProcessIdentifier(pid.0));
+    probe_log!(
+        "standin_icon_diag ax:{} cg_pid:{} resolved_pid:{} app_present:{} bundle:{:?} icon_present:{}",
+        match &ax {
+            Ok(Some(live)) => format!("ok pid:{}", live.window.pid.0),
+            Ok(None) => "missing".to_string(),
+            Err(error) => format!("error {error}"),
+        },
+        cg_pid
+            .map(|pid| pid.0.to_string())
+            .unwrap_or_else(|| "none".into()),
+        resolved
+            .map(|pid| pid.0.to_string())
+            .unwrap_or_else(|| "none".into()),
+        application.is_some(),
+        application
+            .as_ref()
+            .and_then(|application| application.bundleIdentifier())
+            .map(|identifier| identifier.to_string()),
+        application
+            .as_ref()
+            .and_then(|application| application.icon())
+            .is_some(),
+    );
 }
 
 fn probe_capture_and_standin(
@@ -1722,6 +1781,7 @@ fn probe_capture_and_standin(
         320.0,
         180.0,
     );
+    log_standin_icon_diagnostic(desktop, helper_window_id);
     presenter.present(
         helper_window_id,
         standin_rect,
