@@ -122,6 +122,26 @@ pub fn display_for_space(displays: &[DisplayInfo], space: SpaceId) -> Option<&Di
     })
 }
 
+/// Resolves the single display that owns a Visible Space's presentation.
+///
+/// A Space can appear in several displays' data. The active display wins,
+/// otherwise the first display in inventory order that currently shows the
+/// Space. A display that merely lists the Space in its inventory but shows
+/// another Space does not own the presentation.
+pub fn presentation_owner_display(
+    displays: &[DisplayInfo],
+    space: SpaceId,
+) -> Option<&DisplayInfo> {
+    displays
+        .iter()
+        .find(|display| display.is_active && display.current_space == Some(space))
+        .or_else(|| {
+            displays
+                .iter()
+                .find(|display| display.current_space == Some(space))
+        })
+}
+
 pub fn resolve_space_target(
     displays: &[DisplayInfo],
     focus_display_id: &DisplayId,
@@ -250,8 +270,8 @@ fn directional_gap(
 mod tests {
     use super::{
         ContainerMoveOutcome, DisplayTarget, SpaceStep, SpaceTarget, adjacent_display,
-        display_for_space, focus_display, resolve_display_target, resolve_space_target,
-        user_space_neighbour,
+        display_for_space, focus_display, presentation_owner_display, resolve_display_target,
+        resolve_space_target, user_space_neighbour,
     };
     use crate::{DisplayId, DisplayInfo, FocusDirection, Rect, SpaceId, SpaceInfo, SpaceType};
 
@@ -274,6 +294,68 @@ mod tests {
             id: SpaceId(id),
             kind,
         }
+    }
+
+    #[test]
+    fn presentation_owner_prefers_the_active_display_even_when_listed_later() {
+        let mut displays = vec![
+            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(1, SpaceType::UserDesktop)],
+            ),
+        ];
+        displays[0].is_active = false;
+        displays[1].is_active = true;
+        assert_eq!(
+            presentation_owner_display(&displays, SpaceId(1)).map(|display| display.id.clone()),
+            Some(DisplayId("right".into()))
+        );
+    }
+
+    #[test]
+    fn presentation_owner_ignores_a_display_that_only_lists_the_space() {
+        let mut displays = vec![
+            display(
+                "main",
+                0.0,
+                1000.0,
+                vec![
+                    space(1, SpaceType::UserDesktop),
+                    space(2, SpaceType::UserDesktop),
+                ],
+            ),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(9, SpaceType::UserDesktop)],
+            ),
+        ];
+        displays[0].current_space = Some(SpaceId(2));
+        assert!(
+            presentation_owner_display(&displays, SpaceId(1)).is_none(),
+            "a Space that no display currently shows has no presentation owner"
+        );
+    }
+
+    #[test]
+    fn presentation_owner_falls_back_to_the_first_current_display() {
+        let displays = vec![
+            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![space(1, SpaceType::UserDesktop)],
+            ),
+        ];
+        assert_eq!(
+            presentation_owner_display(&displays, SpaceId(1)).map(|display| display.id.clone()),
+            Some(DisplayId("main".into()))
+        );
     }
 
     #[test]

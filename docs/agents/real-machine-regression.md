@@ -469,6 +469,17 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：人类拔插副屏，Agent 在每次变化前后记录 display、Space、window membership、focus 与最终可见性。
 - Pass：无窗口滞留屏外；副屏窗口不被错误吸到主屏；replug 后 Space 与焦点可恢复。
 
+### RM-DISPLAY-005 — Multi-display owner-screen split handles
+
+- Class：human-required
+- Profile：macos-27、accessibility、input-monitoring、multi-display、visual-observation
+- Capability：Multi-display owner-screen split handles
+- Granularity：Owner-screen geometry, empty/float-only suppression, cross-screen Space-switch isolation, and duplicate-Space geometry share one two-display Visible Space fixture because each observation defines the same user-visible ownership boundary and cannot be independently set up without repeating the multi-display topology.
+
+- Method：Agent `prepare` 一个临时 daemon：每块显示器各有一条两窗口 Window Chain，并分别显示不同 Space；人类观察 on-screen Split Handle 数量，并把每套把手几何对到所属显示器的 `visibleFrame`；随后人类在拖动一块屏的把手时，Agent 切换另一块屏的 Space，确认拖动继续且另一块屏的把手不隐藏、不移动；最后切到同时出现在两块显示器数据中的 Space，确认只呈现一套几何。
+- Pass：每块有平铺边界的屏只显示自己 Visible Space 的一套把手，且 frame 落在 owner display 坐标内；空 Space 或仅浮窗的屏没有把手；切换一块屏的 Space 不隐藏、移动或取消另一块屏仍可见的把手与活动拖动；同一 Space 在多块显示器数据中出现时只由活动或首块 owner display 呈现一套几何。缺少 `accessibility`、`input-monitoring`、`multi-display` 或 `visual-observation` 时记录 `BLOCKED`，不得写成 `PASS`。
+- Cleanup：释放任何进行中的拖动，通过 Local IPC 退出临时 daemon，恢复两块显示器原 Space，并执行 cleanup check 确认无残留 fixture、socket、helper 或 daemon。
+
 ## Current HEAD Evidence
 
 PENDING_FINAL_ORCHESTRATION_RUN_ID

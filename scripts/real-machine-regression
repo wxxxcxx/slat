@@ -460,6 +460,26 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Reconnect the display.", "Run Manual Reconcile only after recording pre-reconcile facts."),
         300,
     ),
+    RegressionCase(
+        "RM-DISPLAY-005",
+        "Multi-display owner-screen split handles",
+        "human",
+        "human-required",
+        "human",
+        (
+            "macos-27",
+            "accessibility",
+            "input-monitoring",
+            "multi-display",
+            "visual-observation",
+        ),
+        "Verify each Visible Space presents only its owner display's adjustable Split Handles, that empty or float-only screens show none, and that switching one screen's Space leaves another screen's handles and drag untouched.",
+        ("Run prepare and let the Agent start a temporary daemon with a two-window Window Chain on each display, each display showing a different Space.", "A human observes the on-screen Split Handle count and abuts each handle's frame to the owning display's visibleFrame.", "A human drags one screen's handle while the Agent switches the other screen to another Space, then confirms the drag continues and the untouched screen's handles neither hide nor move.", "A human switches to the Space whose window data appears on both displays and confirms only one geometry set is presented."),
+        ("Each screen with a tiled split boundary shows exactly one handle set inside its own owner display's coordinates.", "A screen showing an empty or float-only Space shows no Split Handle.", "Changing one screen's current Space never hides, moves, or cancels the other screen's visible handle or active drag.", "When one Space appears in multiple displays' data, only the active-or-first owner display presents one geometry set.", "No physical input, Accessibility, input monitoring, or visual observation records BLOCKED rather than PASS."),
+        ("Release any in-progress drag.", "Quit the temporary daemon through Local IPC.", "Restore each display's original Space.", "Run cleanup check and verify no fixture, socket, helper, or daemon remains."),
+        300,
+        granularity_rationale="Owner-screen geometry, empty/float-only suppression, cross-screen Space-switch isolation, and duplicate-Space geometry share one two-display Visible Space fixture because each observation defines the same user-visible ownership boundary and cannot be independently set up without repeating the multi-display topology.",
+    ),
 )
 
 

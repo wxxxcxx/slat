@@ -1892,16 +1892,14 @@ where
     fn visible_spaces(&self) -> Result<Vec<(spool_domain::SpaceId, DisplayInfo)>, String> {
         let displays = self.desktop.displays().map_err(|error| error.to_string())?;
         let mut by_space: BTreeMap<spool_domain::SpaceId, DisplayInfo> = BTreeMap::new();
-        for display in displays {
+        for display in &displays {
             let Some(space) = display.current_space else {
                 continue;
             };
-            match by_space.get(&space) {
-                Some(existing) if existing.is_active || !display.is_active => {}
-                _ => {
-                    by_space.insert(space, display);
-                }
-            }
+            let owner = spool_domain::presentation_owner_display(&displays, space)
+                .cloned()
+                .unwrap_or_else(|| display.clone());
+            by_space.insert(space, owner);
         }
         if by_space.is_empty()
             && let Some(space) = self.read_active_space()
@@ -1917,11 +1915,7 @@ where
             Ok(displays) => {
                 let current_space = self.engine.current_space();
                 let target = current_space
-                    .and_then(|space| {
-                        displays
-                            .iter()
-                            .find(|display| display.current_space == Some(space))
-                    })
+                    .and_then(|space| spool_domain::presentation_owner_display(&displays, space))
                     .or_else(|| displays.iter().find(|display| display.is_active))
                     .or_else(|| displays.first())
                     .cloned();
@@ -2450,17 +2444,7 @@ where
         let space = self.engine.current_space();
         let display = space.and_then(|space| {
             self.desktop.displays().ok().and_then(|displays| {
-                displays
-                    .iter()
-                    .find(|display| display.current_space == Some(space))
-                    .or_else(|| {
-                        displays.iter().find(|display| {
-                            display.spaces.as_ref().is_some_and(|spaces| {
-                                spaces.iter().any(|candidate| candidate.id == space)
-                            })
-                        })
-                    })
-                    .cloned()
+                spool_domain::presentation_owner_display(&displays, space).cloned()
             })
         });
         if let (Some(space), Some(display)) = (space, display) {
