@@ -1,4 +1,4 @@
-# Spool 激活与 Space 边界规格（窄化激活、跨 Space 显式切换、可见 Space 不变式）
+# Spool 激活与 Space 边界规格（窄化激活、方向导航不跨 Space、可见 Space 不变式）
 
 ## 问题陈述
 
@@ -40,9 +40,14 @@
 
 ## 已定决策（owner 拍板；第 3 条的成因描述已按 main 语义校正）
 
-1. **跨 Space 的 focus 命令：显式切到目标 Space。** 目标窗口不在当前可见 Space 时，
-   调用既有 `switch_space`（`crates/spool-platform/src/skylight.rs`，经
-   `engine_host.rs` 的命令路径）明确跳过去；不是「不激活」，也不是「仍激活靠系统行为」。
+1. **方向导航永不切换 Space；只有显式指定目标的命令才切换。**（2026-11-23 owner 修订，
+   原文：*「方向导航不应该切换不同的 space，方向导航应该找不到窗口，不切换是正确的行为。
+   只有明确指定 id 才切换。」*）方向导航（`focus left/right/up/down/first/last/next/prev`、
+   `focus tiling/floating`、display focus 的链内解析等）只在自身可见 Space 链内解析；
+   找不到目标就是 no-op，不调用 `switch_space`，也不激活别的 Space 的窗口。
+   `space switch <id>`、`space move <space> --follow` 这类用户点名 Space/目标的命令
+   仍走既有 `switch_space_target` / follow 路径显式切换。这推翻了本规格初版
+   「跨 Space 的 focus 命令显式切过去」的决策。
 2. **`check_and_update_focus`：忽略位于不可见 Space 的 AX 焦点。**
    `engine.current_space` 保持不变，只记一条诊断；不得把当前树切到任何显示器上不可见的 Space。
 3. **不做「全屏硬跳过」这条独立特判。** 理由（owner 已确认理解）：替身绑定在 Space #1，
@@ -59,15 +64,18 @@
 
 **Activation Space Invariant（激活 Space 不变式）：**
 Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
-**Window Activation**；目标不在 Visible Space 时，命令路径显式 `switch_space`
-过去，指针路径直接放弃这次激活。实时 Space 读取失败或为空时，一律不激活。
+**Window Activation**；目标不在 Visible Space 时，任何激活路径都不激活、不切换
+（方向导航视为「找不到窗口」），只记一条诊断。实时 Space 读取失败或为空时，一律不激活。
+Space 切换只能来自显式指定目标的命令（`space switch`、`space move --follow`），
+它们走既有的 `switch_space_target` / follow 路径，不经过激活守卫。
 
 配套：激活只影响**目标窗口**，不再请求把同一 App 的其他窗口一起抬到前台。
 
 ## 用户故事
 
-1. 作为一个在其他 Space 用 Spool 焦点命令的用户，我想要 Spool 明确切到目标窗口的 Space，
-   以便行为可预期，而不是由 macOS 的隐式激活规则决定。
+1. 作为一个在其他 Space 用 Spool 方向焦点命令的用户，我想要 Spool 把目标当作找不到、
+   不切换我的 Space，以便方向键只在我看得见的 Space 里移动焦点。
+   只有我明确点名 Space/目标的命令才允许切换。
 2. 作为一个在全屏 Space 里点击的用户，我想要点击不会把我弹回第一个 Space，以便操作不被打断。
 3. 作为一个 AX 焦点短暂落在不可见 Space 窗口上的用户，我想要引擎的当前树保持不变，
    以便气泡与分割把手不会跑到看不见的 Space 上。
@@ -85,26 +93,26 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
   指针不在任何显示器内时退回 `active_space()`。
 - `Ok(Some(list))` 且 `list` 含该 Visible Space → 允许激活。
 - `Err`、`Ok(None)`、`Ok(Some(空))` → **不激活**，只记诊断。
+- 目标窗口不属于任何 Visible Space → **不激活、不切换**，只记诊断；
+  方向导航把它当作「找不到窗口」（no-op）。
 - 激活原语本身（`WindowWriting` / `SystemWindowWriter`）不感知 Space；
   不变式由 `EngineHost` 在调用前保证。
 
-### §2 命令路径：跨 Space 显式切换
+### §2 命令路径：方向导航不跨 Space
 
 - 适用：`EngineCommandResult::Focused`、`EngineCommandResult::ToggledFloating`，
-  以及任何以"把焦点交给某窗口"为目的的命令结果。
-- 目标窗口**在** Visible Space → 照常激活（行为与今天一致）。
-- 目标窗口**不在** Visible Space →
-  1. 从 `displays()` 解析出显示该 Space 的显示器（`current_space == Some(space)` 优先，
-     否则 `spaces` 列表包含该 Space；多块屏时活动显示器优先）。解析不到 → 不激活 + 诊断。
-  2. 复用 `switch_space_target` 已验证的序列：
-     `desktop.switch_space(space, display)` → 确认返回 `Switched`/`Noop`
-     → `engine.switch_space(space)` → `adopt_space_if_needed`
-     → `apply_layout_for(display)`。
-  3. 切换确认后再激活目标窗口。
-- 切换返回 `Unsupported`/`Failed` → **不激活**，返回失败结果并记诊断；
-  不退化成"仍激活、靠系统隐式行为"。
+  以及任何以"把焦点交给某窗口"为目的、但没有点名具体目标的命令结果。
+- 方向导航（`focus left/right/up/down/first/last/next/prev`、`focus tiling/floating`、
+  display focus 的链内解析等）只在当前可见 Space 链内解析。
+  目标窗口**在** Visible Space → 照常激活（行为与今天一致）。
+- 目标窗口**不在** Visible Space → **不激活、不调用 `switch_space`**，记一条诊断；
+  对用户就是"这个方向没有窗口"。
+- 只有显式指定目标的命令可以切换 Space：
+  `space switch <id|next|prev>`（`switch_space_target`）与
+  `space move <space> --follow`（follow 路径，见 `engine_host.rs` 的容器迁移）。
+  它们本来就以"切换 Space"为目的，沿用既有 2s 确认序列，不受本守卫影响。
 - 已经由 `switch_space_target` / 容器跨屏 follow 确认切换后的激活
-  （`try_activate_focused_container`、`engine_host.rs:1455`）视为已满足不变式，
+  （`try_activate_focused_container`、容器 follow）视为已满足不变式，
   不重复切换；但若目标窗口的实时 Space 仍不可读或与确认值不符，则不激活。
 
 ### §3 指针路径：实时归属，失败即不激活
@@ -156,8 +164,9 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 
 - §1：四个 daemon 激活点（`engine_host.rs:1231`、`:1455`、`:2788`、`:2795`）
   在目标 Space 不可读/不可见时都不调用 `WindowWriting::activate`。
-- §2：目标窗口不在 Visible Space 时，命令发起一次 `SpaceSwitching::switch_space`，
-  且激活发生在切换确认之后；切换失败时不激活。
+- §2：目标窗口不在 Visible Space 时，方向导航不调用 `SpaceSwitching::switch_space`、
+  不激活，只记一条诊断；只有显式指定目标的 `space switch` / `space move --follow`
+  仍会切换。
 - §3：替身属于不可见 Space 时，同一坐标的 mouse-down 不产生激活、不产生替身拖拽；
   Space 读取失败同样不激活。
 - §4：AX 焦点窗口属于不可见 Space 时，`engine.current_space()` 与本趟可见集合保持一致；
@@ -194,8 +203,9 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 - §1/§3：`fail_spaces_for = Some(standin)` → 同样不激活。
 - §3：替身与可见 Space 一致 → 激活，且只有一个目标窗口。
 - §2：目标窗口 `spaces` 为 `[8]`、可见为 `[7]`、`displays()` 列出 Space 8 →
-  命令产生一次 `switch_space`，激活发生在切换之后；`switch_space_outcome = Failed`
-  → 不激活。
+  方向导航不激活、`space_switch_requests` 为空、有一条诊断；
+  反向验证：把守卫改回「切换+激活」，该用例必须变红。
+  显式 `space switch` 路径由既有 `switch_space_target` 测试覆盖。
 - §4：`focused_window` 属于 Space 8、可见集合为 `[7]` → `engine.current_space()` 仍为 7。
 - §5：激活选项不包含 `ActivateAllWindows`（production 与 probe 两个入口）。
 
@@ -225,5 +235,5 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 - 本规格描述**待实现**的行为；根因、日志证据与被推翻的备选假设见
   [`.scratch/spool-space/space-jump-investigation.md`](../spool-space/space-jump-investigation.md)。
 - 架构裁决见 [ADR-0026](../../docs/adr/0026-activation-never-implies-a-space-switch.md)。
-- 本规格不改 `GLOSSARY.md`；"Window Activation" 目前只作为
-  `WindowWriting::activate` 的动作名出现，若将来需要术语条目另起 `w-domain-modeling`。
+- `GLOSSARY.md` 的 **Window Activation** 条目已随 2026-11-23 owner 修订同步：
+  方向导航不跨 Space，只有显式指定目标的命令可以切换。

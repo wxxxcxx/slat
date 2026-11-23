@@ -12236,7 +12236,7 @@ fn rects_differing_exactly_at_the_tolerance_boundary_stay_untouched() {
 // ---------------------------------------------------------------------------
 
 #[test]
-fn focus_command_switches_to_the_target_space_before_activating() {
+fn directional_focus_never_switches_to_the_target_space() {
     let (mut host, world, diagnostics) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
@@ -12251,72 +12251,25 @@ fn focus_command_switches_to_the_target_space_before_activating() {
     world.borrow_mut().activation_order.clear();
     let diagnostics_before = diagnostics.0.borrow().len();
 
-    let result = host.execute(EngineCommand::Focus {
+    let _ = host.execute(EngineCommand::Focus {
         command: FocusCommand::Right,
         floating_entry: None,
     });
 
-    assert!(matches!(
-        result,
-        EngineCommandResult::Focused {
-            focused_window: Some(WindowId(2)),
-            ..
-        }
-    ));
-    assert_eq!(
-        world.borrow().space_switch_requests,
-        vec![(SpaceId(8), DisplayId("main".into()))],
-        "a cross-Space focus command performs exactly one explicit switch"
-    );
+    let activated = world.borrow().activated.clone();
+    let switch_requests = world.borrow().space_switch_requests.clone();
     let order = world.borrow().activation_order.clone();
-    let switch = order
-        .iter()
-        .position(|event| event == "switch_space:8")
-        .expect("the command switched to the target Space");
-    let activate = order
-        .iter()
-        .position(|event| event == "activate:2")
-        .expect("the command activated the target window");
     assert!(
-        switch < activate,
-        "activation must follow the confirmed switch: {order:?}"
+        activated.is_empty(),
+        "directional navigation must not activate a window outside the Visible Space: {activated:?}"
     );
     assert!(
-        diagnostics.0.borrow()[diagnostics_before..]
-            .iter()
-            .any(|event| event.message == "activation switched Space before activating"),
-        "the cross-Space activation is recorded"
+        switch_requests.is_empty(),
+        "directional navigation never switches Spaces: {switch_requests:?}"
     );
-}
-
-#[test]
-fn focus_command_refuses_to_activate_when_the_space_switch_fails() {
-    let (mut host, world, diagnostics) = host_with_state();
-    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
-    host.start();
-    host.engine.set_focused_window(Some(WindowId(1)));
-    world
-        .borrow_mut()
-        .spaces
-        .insert(WindowId(2), vec![SpaceId(8)]);
-    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Failed;
-    world.borrow_mut().activated.clear();
-    let diagnostics_before = diagnostics.0.borrow().len();
-
-    let result = host.execute(EngineCommand::Focus {
-        command: FocusCommand::Right,
-        floating_entry: None,
-    });
-
-    assert!(matches!(result, EngineCommandResult::Focused { .. }));
     assert!(
-        world.borrow().activated.is_empty(),
-        "a failed Space switch must not fall back to activating across Spaces"
-    );
-    assert_eq!(
-        world.borrow().space_switch_requests,
-        vec![(SpaceId(8), DisplayId("main".into()))],
-        "the command did attempt the explicit switch"
+        order.is_empty(),
+        "neither a Space switch nor an activation happened: {order:?}"
     );
     assert_eq!(
         diagnostics.0.borrow()[diagnostics_before..]

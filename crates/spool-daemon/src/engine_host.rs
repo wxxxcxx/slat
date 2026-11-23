@@ -41,8 +41,10 @@ const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 /// currently showing. Reported once per `(focused_space, current_space)` pair.
 const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Space ignored";
 
-/// Who asked for a Window Activation. The command path may cross a Space
-/// boundary explicitly; the pointer path must never move the user's Space.
+/// Who asked for a Window Activation. Neither path may move the user's Space:
+/// directional commands treat an invisible target as "no window found", and a
+/// click operates only on what is already visible. Only commands that name an
+/// explicit target go through the Space-switching path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActivationSpaceOrigin {
     Command,
@@ -1210,9 +1212,11 @@ where
     /// The Activation Space invariant: a Window Activation is only allowed
     /// while the window's live Space membership intersects the Visible Spaces.
     ///
-    /// The command path explicitly switches to the window's Space first and
-    /// activates after that switch is confirmed. The pointer path refuses,
-    /// because a click operates on what is already visible.
+    /// Neither origin switches Space here. Directional navigation resolves
+    /// inside the current Visible Space chain, so an invisible target means
+    /// "no window found": refuse and diagnose. A pointer click operates on
+    /// what is already visible. Commands that name an explicit target switch
+    /// through `switch_space_target` / the follow path instead of this guard.
     fn activate_in_visible_space(
         &mut self,
         window_id: WindowId,
@@ -1252,75 +1256,16 @@ where
         if live_spaces.iter().any(|space| visible.contains(space)) {
             return self.activate_window(window_id);
         }
-        match origin {
+        let reason = match origin {
             ActivationSpaceOrigin::Pointer => {
-                self.report_activation_space_refusal(
-                    window_id,
-                    format!("window is outside every Visible Space {visible:?}"),
-                );
-                false
+                format!("window is outside every Visible Space {visible:?}")
             }
-            ActivationSpaceOrigin::Command => {
-                self.switch_to_window_space_and_activate(window_id, &live_spaces)
-            }
-        }
-    }
-
-    /// Command-path half of the invariant: resolve the display that carries one
-    /// of the window's Spaces, switch explicitly, then activate.
-    fn switch_to_window_space_and_activate(
-        &mut self,
-        window_id: WindowId,
-        live_spaces: &[SpaceId],
-    ) -> bool {
-        let displays = match self.desktop.displays() {
-            Ok(displays) => displays,
-            Err(error) => {
-                self.report_error("display inventory unreadable", error.to_string());
-                return false;
-            }
+            ActivationSpaceOrigin::Command => format!(
+                "window is outside every Visible Space {visible:?}; this activation never switches Spaces"
+            ),
         };
-        let Some((space, display)) = display_for_activation_space(&displays, live_spaces) else {
-            self.report_activation_space_refusal(
-                window_id,
-                format!("no display carries any of the window's Spaces {live_spaces:?}"),
-            );
-            return false;
-        };
-        let outcome = self.desktop.switch_space(space, &display.id);
-        match outcome {
-            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
-                self.engine.ensure_space(space);
-                self.engine.switch_space(space);
-                self.focus_display_id = Some(display.id.clone());
-                self.adopt_space_if_needed(space, &display);
-                self.apply_layout_for(&display);
-                self.report_activation_space_event(
-                    spool_domain::DiagnosticLevel::Notice,
-                    "activation switched Space before activating",
-                    window_id,
-                    format!("space #{} on display {}", space.0, display.id.0),
-                );
-                // Read membership again after the confirmed switch: the
-                // invariant applies to every activation, not just to the
-                // pre-switch decision.
-                if !self.verify_window_in_confirmed_space(
-                    window_id,
-                    space,
-                    "activation switched Space before activating",
-                ) {
-                    return false;
-                }
-                self.activate_window(window_id)
-            }
-            SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
-                self.report_activation_space_refusal(
-                    window_id,
-                    format!("Space switch to #{} returned {}", space.0, outcome.as_str()),
-                );
-                false
-            }
-        }
+        self.report_activation_space_refusal(window_id, reason);
+        false
     }
 
     /// The caller already switched to `space`; never switch again. Only accept
@@ -3313,38 +3258,6 @@ fn valid_frame(frame: Rect) -> bool {
         && frame.size.height.is_finite()
         && frame.size.width >= 0.0
         && frame.size.height >= 0.0
-}
-
-/// Resolves which display should carry a Space before an explicit switch.
-///
-/// A display that currently shows the Space wins over one that merely lists it
-/// in its inventory, and the active display wins among several candidates.
-fn display_for_activation_space(
-    displays: &[DisplayInfo],
-    spaces: &[SpaceId],
-) -> Option<(SpaceId, DisplayInfo)> {
-    for space in spaces {
-        if let Some(display) = spool_domain::presentation_owner_display(displays, *space) {
-            return Some((*space, display.clone()));
-        }
-    }
-    for space in spaces {
-        if let Some(display) = displays
-            .iter()
-            .find(|display| display.is_active && display_lists_space(display, *space))
-            .or_else(|| spool_domain::display_for_space(displays, *space))
-        {
-            return Some((*space, display.clone()));
-        }
-    }
-    None
-}
-
-fn display_lists_space(display: &DisplayInfo, space: SpaceId) -> bool {
-    display
-        .spaces
-        .as_ref()
-        .is_some_and(|candidates| candidates.iter().any(|candidate| candidate.id == space))
 }
 
 fn display_owning_frame(displays: &[DisplayInfo], frame: Rect) -> Option<DisplayInfo> {

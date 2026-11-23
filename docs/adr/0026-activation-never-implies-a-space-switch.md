@@ -1,4 +1,4 @@
-# 窗口激活不隐含 Space 切换：Spool 只在可见 Space 上激活，跨 Space 由命令显式切换
+# 窗口激活不隐含 Space 切换：Spool 只在可见 Space 上激活，只有显式指定目标的命令才切换
 
 macOS 的 `NSRunningApplication.activate` 会在系统设置
 "When switching to an application, switch to a Space with open windows"（默认开启）下，
@@ -11,10 +11,12 @@ macOS 的 `NSRunningApplication.activate` 会在系统设置
 决定把两件事拆开：
 
 - **Window Activation 只负责把系统焦点交给一个已知窗口**，不代表任何 Space 变更。
-- **Space 变更只能由显式动作发起。** 目标窗口不在 Visible Space 时：
-  命令路径（焦点、toggle floating 等）调用既有 `SpaceSwitching::switch_space`
-  明确切过去，确认切换后再激活；指针路径不激活跨 Space 的替身，
-  因为点击是对当前可见内容的操作。
+- **Space 变更只能由显式指定目标的命令发起。** 方向导航（`focus` 各方向、
+  `focus tiling/floating`、display focus 的链内解析等）永不切换 Space：
+  目标窗口不在 Visible Space 时视为「找不到窗口」，不激活、不切换，只记诊断；
+  指针路径同样不激活跨 Space 的替身，因为点击是对当前可见内容的操作。
+  只有 `space switch`、`space move --follow` 这类用户点名 Space/目标的命令
+  走既有 `SpaceSwitching::switch_space` 路径显式切换。
 - 任何一次激活前都必须用实时 `spaces_of_window` 确认目标窗口属于一个 Visible Space；
   实时 Space 读取失败或为空时**不激活**（fail closed）。
 - 激活不再请求 `.ActivateAllWindows`，只抬目标窗口；聚焦语义仍由
@@ -29,8 +31,12 @@ macOS 的 `NSRunningApplication.activate` 会在系统设置
 
 - **继续依赖 macOS 的隐式激活切 Space**：否决。是否切换取决于用户系统设置，
   行为不可预测；且目标 Space 由 App 的窗口分布决定，而不是用户当前操作的上下文。
-- **跨 Space 时不激活（只改焦点状态）**：否决。用户会看到焦点状态变了但键盘输入
-  还在旧窗口，违背"焦点必须可操作"的既有语义。
+- **方向导航跨 Space 时切换过去再激活**：否决（2026-11-23 owner 修订）。
+  方向导航应当只作用于用户看得见的 Space；目标不在可见 Space 就是"找不到窗口"，
+  切换会替用户改变上下文。
+- **跨 Space 时不激活、只改焦点状态**：否决。用户会看到焦点状态变了但键盘输入
+  还在旧窗口，违背"焦点必须可操作"的既有语义。方向导航因此在引擎里就只在
+  可见 Space 链内解析，激活守卫的拒绝只是实时归属与引擎不一致时的兜底。
 - **在全屏 Space 上硬跳过激活**：否决。替身绑定在各自 Space，不会出现在全屏 Space，
   "全屏 + 替身同时可见"并不存在；真实成因是替身命中缺少 Space 守卫
   （`stand_in_at` 按所有 Space 的 `presented_rects` 命中，命中即激活），引擎 adopt
@@ -46,7 +52,8 @@ macOS 的 `NSRunningApplication.activate` 会在系统设置
 
 - 所有 daemon 激活点在调用 `WindowWriting::activate` 前共享同一条 Space 不变式；
   目标在 Visible Space 时的激活结果与改动前一致。
-- 跨 Space 的焦点命令多一次 `switch_space`（既有 2s 确认），失败时不激活并留下诊断。
+- 方向导航在目标不属于可见 Space 时不切换、不激活，只留下一条诊断；只有显式指定
+  目标的命令（`space switch`、`space move --follow`）才会 `switch_space`。
 - 指针命中的替身若属于不可见 Space，不再参与激活或拖拽；读取失败时行为是"什么都不做"。
 - `check_and_update_focus` 不再把 `engine.current_space` 指向不可见 Space，
   当前树、气泡与分割把手只跟随可见 Space。

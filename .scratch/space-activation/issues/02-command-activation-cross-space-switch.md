@@ -144,3 +144,62 @@ Type: task
   它们不在本票四个激活点内。
 - 指针路径（03）、`check_and_update_focus`（04）、`switch_space` 的 2s 确认、
   全屏特判、collection behavior、层级与定时器均未改动。
+
+### 2026-11-23 owner 修订：方向导航永不切换 Space
+
+owner 推翻了本票原定的「跨 Space 的 focus 命令显式切过去」，原文：
+
+> 方向导航不应该切换不同的 space，方向导航应该找不到窗口，不切换是正确的行为。
+> 只有明确指定 id 才切换。
+
+语义变更（`crates/spool-daemon/src/engine_host.rs`）：
+
+- `activate_in_visible_space` 的 `ActivationSpaceOrigin::Command` 分支不再调用
+  `switch_to_window_space_and_activate`。目标窗口不在 Visible Space 时，与指针路径一样
+  **不激活**，只记一条 `activation refused across a Space boundary` 诊断并返回 `false`；
+  对方向导航就是「找不到窗口」。
+- 删除 `switch_to_window_space_and_activate`、`display_for_activation_space` 与
+  `display_lists_space`：守卫改为永不切换后已无调用方，不留死代码。
+- 显式指定目标的命令不受影响：`space switch <id|next|prev>` 走
+  `switch_space_target`，`space move <space> --follow` / `display move <target> --follow`
+  走既有 follow 路径，它们仍按原语义显式切换。
+- `verify_window_in_confirmed_space` 保留：display focus、容器 follow 与
+  `try_activate_focused_container` 仍在确认切换后用它复核实时归属。
+
+测试变化（`crates/spool-daemon/src/engine_host/tests.rs`）：
+
+- `focus_command_switches_to_the_target_space_before_activating` 改写为
+  `directional_focus_never_switches_to_the_target_space`：目标在 Space 8、可见 Space 7 →
+  `activated` 为空、`space_switch_requests` 为空、`activation_order` 为空、一条诊断。
+  反向验证：把 Command 分支临时改回直接 `activate_window`，该用例变红
+  （`directional navigation must not activate a window outside the Visible Space: [WindowId(2)]`）。
+- 删除原 `focus_command_refuses_to_activate_when_the_space_switch_fails`：方向导航不再
+  发起切换，`switch_space_outcome` 对该路径已无意义；其失败语义被「完全不调用
+  switch_space」的断言覆盖。
+- `focus_command_in_the_visible_space_activates_without_switching` 与
+  `focus_command_refuses_activation_when_the_live_space_is_unreadable` 保持不变并通过。
+- 显式 `space switch` 路径由既有 `switch_space_target_*` 测试覆盖，均通过。
+
+执行结果：`cargo test -p spool-daemon` → 265 passed, 0 failed。
+
+「显式指定目标」的命令清单（均未改动，仍会切换 Space）：
+
+- `spool space switch <id|next|prev>` → `EngineHost::switch_space_target`。
+- `spool space move <id|next|prev> --follow` → 容器迁移的 follow 分支
+  （`desktop.switch_space` → 确认 → `verify_window_in_confirmed_space` → 激活）。
+- `spool display move <left|right|up|down|display-id> --follow` → 同一 follow 分支
+  （目标显示器当前 Space 是显式指定的迁移目标）。
+
+不属于「显式目标」、因而不切换 Space 的入口：`spool focus <dir|tiling|floating|...>`、
+`spool swap <dir>`、`spool toggleFloating`、方向热键，以及 `display focus`
+（只在目标显示器当前显示的 Visible Space 内激活，本来就不切换）。
+`EngineHost` 里 maximize enter/exit 与 `activate_restored_windows` 仍直接调用
+`activate_window`（本票已登记为范围外发现），它们既不经过本守卫，也不属于方向导航。
+
+遗留同步项（本票边界外）：`issues/05-real-machine-verification.md` 的路径 A 仍写着
+「跨 Space 的焦点命令只产生一次显式切换」，已被本次修订推翻；owner 人工验收时应改为
+「跨 Space 的方向导航不切换、不激活」。
+
+已知限制（修订后仍成立）：守卫只拒绝激活与切换，不会回滚引擎已经前移的 focus target；
+当引擎树与实时 Space 归属不一致时，RPC 的 `focusedWindow` 仍可能回显该目标。
+正常的方向导航在可见 Space 链内解析，不存在跨 Space 目标，因此这是实时事实漂移时的兜底。
