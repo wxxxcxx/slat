@@ -204,8 +204,9 @@ daemon `space changed` 事件的**有符号时差**：
 - `canJoinAllSpaces` / `moveToActiveSpace`：仓库未使用（见上表）。
 - tick 路径主动调用 `writer.activate`：**未发现**。所有 `writer.activate` 调用点都在
   用户命令（Focus / ToggleFloating）、显示器聚焦命令、容器跨屏移动，或**指针命中替身**
-  （`engine_host/interaction.rs:104-112`）里，且后者有 `tree.find_leaf` 过滤，当前 Space
-  的树为空（全屏 Space）时不会命中。
+  （`engine_host/interaction.rs:104-112`）里，且后者有 `tree.find_leaf` 过滤。
+  **注意**：这个过滤只在引擎已经 adopt 目标 Space 后成立；adopt 滞后期间它挡不住，
+  这正是最终结论里的触发路径 B。
 - `set_application_hidden`（会 `unhide()`，有激活风险）：**无 production 调用方**。
 
 ---
