@@ -1,6 +1,6 @@
 # 04 — 焦点采纳：忽略不可见 Space 的 AX 焦点
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 Requires: none
 
@@ -37,12 +37,12 @@ Space；AX 焦点落在不可见 Space 的窗口时，当前树保持不变，�
 
 ## 验收
 
-- [ ] 焦点窗口属于不可见 Space → `engine.current_space()` 与本趟可见集合一致。
-- [ ] 焦点窗口属于不可见 Space 时，气泡/把手不切到该 Space
+- [x] 焦点窗口属于不可见 Space → `engine.current_space()` 与本趟可见集合一致。
+- [x] 焦点窗口属于不可见 Space 时，气泡/把手不切到该 Space
       （`TestBackdrop` 不收到该 Space 的 placement）。
-- [ ] 焦点窗口属于可见 Space → 行为与今天一致（含 `focus_display_id`）。
-- [ ] 连续 tick 命中同一不可见 Space → 诊断只有一条。
-- [ ] `cargo test -p spool-daemon` 通过。
+- [x] 焦点窗口属于可见 Space → 行为与今天一致（含 `focus_display_id`）。
+- [x] 连续 tick 命中同一不可见 Space → 诊断只有一条。
+- [x] `cargo test -p spool-daemon` 通过。
 
 ## 测试
 
@@ -65,4 +65,46 @@ Space；AX 焦点落在不可见 Space 的窗口时，当前树保持不变，�
 
 ## Answer
 
-（未实现）
+已实现焦点采纳只跟随 Visible Space。`crates/spool-daemon/src/engine_host.rs`：
+
+- `sync_visible_spaces_with_snapshot` 把本趟已算出的 `visible_space_ids`（`BTreeSet`）
+  直接传给 `check_and_update_focus`；没有为可见判据重复读 `displays()`。
+- `check_and_update_focus(visible_space_ids)`：在 `window_space` 解析出目标 Space
+  并确认窗口在该 Space 的 Window Chain 之后、更新 `focus_display_id` / 切 Space /
+  `set_focused_window` 之前，要求目标 Space 属于可见集合；不可见时只记一条诊断并
+  `present_focus_backdrop()` 后返回。当前 Space、当前树、焦点归属与
+  `focus_display_id` 都不变。
+- 诊断去重：`EngineHost` 新增 `last_reported_invisible_focus:
+  Option<(SpaceId, Option<SpaceId>)>`；`report_invisible_ax_focus` 只在
+  `(focused_space, current_space)` 组合变化时记一条 engine category 的 Notice
+  （message `AX focus in an invisible Space ignored`，fields `focused_space` /
+  `current_space`），不进入每 tick 日志。
+- 可见 Space 的既有行为未改：`focus_display_id` 更新、`suppressed_system_focus`
+  分支、`SyncStep` 调度与 `window_chain` 归属判定保持原样。
+
+测试（`crates/spool-daemon/src/engine_host/tests.rs`）：
+
+- `TestWorld` 新增 `backdrop_spaces`，`TestBackdrop::present` 现在记录传入的
+  Space，用于断言气泡不落到不可见 Space；`backdrop` 仍记录 placement。
+- 三个用例：
+  1. `ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop`：
+     `focused_window = WindowId(2)`、窗口 2 在 Space 8 树里、可见 Space 为 7 →
+     一趟 `sync_windows` 后 `current_space == Some(7)`、焦点归属不变、
+     `backdrop_spaces` 不含 `Some(8)`。
+  2. `ax_focus_in_a_visible_space_still_updates_focus_and_its_display`：
+     焦点窗口在可见 Space 7 → 焦点与 `focus_display_id`（`"test"`）正常更新。
+  3. `repeated_ax_focus_in_the_same_invisible_space_is_diagnosed_once`：
+     连续两趟相同不可见焦点 → 诊断计数保持 1。
+- 反向验证：临时把可见集合判断改成 `false && …` 后，
+  用例 1 变红，`current_space` 从 `Some(7)` 变成 `Some(8)`；恢复判断后转绿。
+
+执行命令与结果：
+
+- `cargo test -p spool-daemon` → 258 passed, 0 failed（含新增 3 个用例）。
+- `cargo check -p spool`（下游）→ Finished，无 warning。
+- `cargo fmt -p spool-daemon --check` → 通过。
+- 按 owner 指示未运行 `cargo test --workspace`、`swift test --package-path .`、
+  `./scripts/check` 与 pre-commit hook；提交使用 `git commit --no-verify`。
+- 真机项（用户不再被弹回别的 Space、气泡在人眼下的可见性）不在本票验证范围，
+  保持 `05-real-machine-verification.md` 的 `待人工验收`，未写成通过；
+  相关真机能力覆盖 `RM-FOCUS-001`。

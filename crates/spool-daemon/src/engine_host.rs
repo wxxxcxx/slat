@@ -37,6 +37,10 @@ use std::time::{Duration, Instant};
 
 const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 
+/// Diagnosed when AX focus lands on a window whose Known Space no display is
+/// currently showing. Reported once per `(focused_space, current_space)` pair.
+const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Space ignored";
+
 /// Who asked for a Window Activation. The command path may cross a Space
 /// boundary explicitly; the pointer path must never move the user's Space.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,6 +232,9 @@ where
     engine: EngineState,
     focus_display_id: Option<DisplayId>,
     suppressed_system_focus: Option<(WindowId, spool_domain::Point)>,
+    /// The last `(focused_space, current_space)` pair whose AX focus was
+    /// ignored because the focused Space is not visible.
+    last_reported_invisible_focus: Option<(SpaceId, Option<SpaceId>)>,
     desktop: D,
     writer: W,
     diagnostics: G,
@@ -306,6 +313,7 @@ where
             engine: EngineState::with_slot_profiles(config, loaded.profiles),
             focus_display_id: None,
             suppressed_system_focus: None,
+            last_reported_invisible_focus: None,
             desktop,
             writer,
             diagnostics,
@@ -2314,7 +2322,7 @@ where
         }
         for step in SyncStep::steps(membership_changed) {
             if step == SyncStep::FocusCheck {
-                self.check_and_update_focus();
+                self.check_and_update_focus(&visible_space_ids);
             }
         }
         // Multi-display reconciliation temporarily visits every visible
@@ -2913,7 +2921,7 @@ where
         self.present_focus_backdrop();
     }
 
-    fn check_and_update_focus(&mut self) {
+    fn check_and_update_focus(&mut self, visible_space_ids: &BTreeSet<spool_domain::SpaceId>) {
         if !self.desktop_io_enabled {
             return;
         }
@@ -2983,6 +2991,15 @@ where
                 .view(space)
                 .is_some_and(|view| view.window_chain().contains(focused.id()))
         {
+            self.present_focus_backdrop();
+            return;
+        }
+        // AX focus may briefly land on a window in a Space no display shows.
+        // Adopting it would point the current tree, focus backdrop, and split
+        // handles at something the user cannot see, so leave every piece of
+        // focus state on the visible Space.
+        if !visible_space_ids.contains(&space) {
+            self.report_invisible_ax_focus(space);
             self.present_focus_backdrop();
             return;
         }
@@ -3244,6 +3261,32 @@ where
         self.desktop_diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Notice,
             message,
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// Reports AX focus landing in an invisible Space, at most once per
+    /// `(focused_space, current_space)` pair so a stuck AX focus does not log
+    /// on every tick.
+    fn report_invisible_ax_focus(&mut self, focused_space: SpaceId) {
+        let current_space = self.engine.current_space();
+        let pair = (focused_space, current_space);
+        if self.last_reported_invisible_focus == Some(pair) {
+            return;
+        }
+        self.last_reported_invisible_focus = Some(pair);
+        let mut fields = BTreeMap::new();
+        fields.insert("focused_space".into(), focused_space.0.to_string());
+        fields.insert(
+            "current_space".into(),
+            current_space
+                .map(|space| space.0.to_string())
+                .unwrap_or_else(|| "none".into()),
+        );
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            INVISIBLE_AX_FOCUS_MESSAGE,
             fields,
             BTreeMap::new(),
         ));

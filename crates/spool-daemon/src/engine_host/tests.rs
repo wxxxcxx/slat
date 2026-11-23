@@ -1,6 +1,6 @@
 use super::{
-    EngineHost, EngineHostDependencies, EngineUiPorts, LAYOUT_GEOMETRY_ECHO_BURST,
-    LayoutGeometryEcho,
+    EngineHost, EngineHostDependencies, EngineUiPorts, INVISIBLE_AX_FOCUS_MESSAGE,
+    LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho,
 };
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
@@ -58,6 +58,8 @@ struct TestWorld {
     activated: Vec<WindowId>,
     raised: Vec<WindowId>,
     backdrop: Vec<Option<FocusBackdropPlacement>>,
+    /// Space each backdrop presentation was tagged with, aligned with `backdrop`.
+    backdrop_spaces: Vec<Option<SpaceId>>,
     pointer: Point,
     layer_order: Vec<WindowId>,
     displays: Vec<DisplayInfo>,
@@ -109,6 +111,7 @@ impl Default for TestWorld {
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             layer_order: Vec::new(),
             displays: Vec::new(),
@@ -467,8 +470,10 @@ impl WindowWriting for TestWriter {
 struct TestBackdrop(Rc<RefCell<TestWorld>>);
 
 impl FocusBackdropPresenting for TestBackdrop {
-    fn present(&mut self, _space: Option<SpaceId>, placement: Option<FocusBackdropPlacement>) {
-        self.0.borrow_mut().backdrop.push(placement);
+    fn present(&mut self, space: Option<SpaceId>, placement: Option<FocusBackdropPlacement>) {
+        let mut world = self.0.borrow_mut();
+        world.backdrop.push(placement);
+        world.backdrop_spaces.push(space);
     }
 }
 
@@ -837,6 +842,7 @@ fn host_with_state_components_and_stage_manager(
         activated: Vec::new(),
         raised: Vec::new(),
         backdrop: Vec::new(),
+        backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
         layer_order: Vec::new(),
         displays: Vec::new(),
@@ -1485,6 +1491,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             layer_order: Vec::new(),
             displays: Vec::new(),
@@ -1643,6 +1650,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             layer_order: Vec::new(),
             displays: Vec::new(),
@@ -2314,6 +2322,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         activated: Vec::new(),
         raised: Vec::new(),
         backdrop: Vec::new(),
+        backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
         layer_order: Vec::new(),
         displays: Vec::new(),
@@ -5906,6 +5915,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         activated: Vec::new(),
         raised: Vec::new(),
         backdrop: Vec::new(),
+        backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
         layer_order: Vec::new(),
         displays: Vec::new(),
@@ -6023,6 +6033,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         activated: Vec::new(),
         raised: Vec::new(),
         backdrop: Vec::new(),
+        backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
         layer_order: Vec::new(),
         displays: Vec::new(),
@@ -6206,6 +6217,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             activated: Vec::new(),
             raised: Vec::new(),
             backdrop: Vec::new(),
+            backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
             layer_order: Vec::new(),
             displays: Vec::new(),
@@ -12027,5 +12039,99 @@ fn focus_command_refuses_activation_when_the_live_space_is_unreadable() {
             .count(),
         1,
         "the unreadable membership is diagnosed once"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Focus adoption only follows Visible Spaces (space-activation/04)
+// ---------------------------------------------------------------------------
+
+/// A host where Space 7 is the only visible Space, but AX focus sits on
+/// window 2, which the engine knows lives in the hidden Space 8.
+fn host_with_ax_focus_in_a_hidden_space() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    // Both windows start in Space 7. Move window 2 into the known but hidden
+    // Space 8 so the engine's tree for Space 8 owns it.
+    host.engine.set_focused_window(Some(WindowId(2)));
+    let moved =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(SpaceId(8)), false);
+    assert_eq!(moved, spool_domain::ContainerMoveOutcome::Moved);
+    // AX focus now lands on the window that lives in the hidden Space.
+    world.borrow_mut().focused_window = Some(WindowId(2));
+    (host, world, diagnostics)
+}
+
+#[test]
+fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
+    let (mut host, world, _) = host_with_ax_focus_in_a_hidden_space();
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .expect("Space 8 is known")
+            .all_window_ids(),
+        vec![WindowId(2)]
+    );
+    world.borrow_mut().backdrop.clear();
+    world.borrow_mut().backdrop_spaces.clear();
+    let focus_before = host.engine.focused_window_id();
+
+    host.sync_windows();
+
+    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(
+        host.engine.focused_window_id(),
+        focus_before,
+        "focus ownership must not move to the invisible Space"
+    );
+    assert!(
+        !world.borrow().backdrop_spaces.contains(&Some(SpaceId(8))),
+        "the focus backdrop must never be presented on the invisible Space"
+    );
+}
+
+#[test]
+fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(2));
+
+    host.sync_windows();
+
+    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
+    assert_eq!(host.engine.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.focus_display_id,
+        Some(DisplayId("test".into())),
+        "a visible-Space focus still records the display that shows it"
+    );
+}
+
+#[test]
+fn repeated_ax_focus_in_the_same_invisible_space_is_diagnosed_once() {
+    let (mut host, _world, diagnostics) = host_with_ax_focus_in_a_hidden_space();
+    let count = |diagnostics: &TestDiagnostics| {
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == INVISIBLE_AX_FOCUS_MESSAGE)
+            .count()
+    };
+
+    host.sync_windows();
+    assert_eq!(count(&diagnostics), 1, "the invisible focus is diagnosed");
+
+    host.sync_windows();
+    assert_eq!(
+        count(&diagnostics),
+        1,
+        "the same (focused_space, current_space) pair is diagnosed only once"
     );
 }
