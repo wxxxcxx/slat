@@ -53,6 +53,9 @@ struct TestWorld {
     /// writes preceding a press: the inventory is unreadable until a caller
     /// waits for a fresh generation with `ensure_window_snapshot`.
     fail_windows_until_snapshot_ensured: bool,
+    /// Models the WindowServer-only bounds inventory, which stays readable
+    /// while the AX snapshot generation is invalidated.
+    cg_inventory_readable: bool,
     clamp_frames_to: Option<Rect>,
     reject_writes_for: Option<WindowId>,
     reject_activation_for: Option<WindowId>,
@@ -108,6 +111,7 @@ impl Default for TestWorld {
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -142,14 +146,17 @@ impl Default for TestWorld {
     }
 }
 
-impl WindowReading for TestDesktop {
-    fn windows(
+impl TestDesktop {
+    fn enumerate_windows(
         &self,
         filter: WindowFilterOptions,
         display: Option<&DisplayId>,
+        allow_when_ax_failed: bool,
     ) -> Result<Vec<Window>, ReadError> {
         let mut world = self.0.borrow_mut();
-        if world.fail_windows || world.fail_windows_until_snapshot_ensured {
+        if !allow_when_ax_failed
+            && (world.fail_windows || world.fail_windows_until_snapshot_ensured)
+        {
             return Err(ReadError::Unavailable(
                 "synthetic window enumeration".into(),
             ));
@@ -178,6 +185,27 @@ impl WindowReading for TestDesktop {
             })
             .map(|live| live.window.clone())
             .collect())
+    }
+}
+
+impl WindowReading for TestDesktop {
+    fn windows(
+        &self,
+        filter: WindowFilterOptions,
+        display: Option<&DisplayId>,
+    ) -> Result<Vec<Window>, ReadError> {
+        self.enumerate_windows(filter, display, false)
+    }
+
+    /// Models the WindowServer-only bounds inventory: it stays readable while
+    /// the AX snapshot generation is invalidated.
+    fn window_rects(&self, display: Option<&DisplayId>) -> Result<Vec<Window>, ReadError> {
+        let readable = self.0.borrow().cg_inventory_readable;
+        self.enumerate_windows(
+            WindowFilterOptions::on_screen_any_window(),
+            display,
+            readable,
+        )
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
@@ -848,6 +876,7 @@ fn host_with_state_components_and_stage_manager(
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -1499,6 +1528,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -1660,6 +1690,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -2334,6 +2365,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -5929,6 +5961,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -6049,6 +6082,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -6235,6 +6269,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -8194,6 +8229,61 @@ fn a_slot_drag_handle_press_survives_an_invalidated_window_inventory() {
         world.borrow().snapshot_commits,
         1,
         "the pointer path releases the pinned generation when it is done"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("slot-feedback:") && event.contains("Source:")),
+        "the drag starts with the source Slot presented"
+    );
+}
+
+/// Occlusion only needs WindowServer bounds. Reading them must not depend on
+/// an AX snapshot generation: a full AX capture outlasts any wait a mouse-down
+/// can afford, so a press would be dropped even though the bounds inventory is
+/// readily available.
+#[test]
+fn a_slot_drag_handle_press_reads_windowserver_bounds_without_waiting_for_ax() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    {
+        let mut world = world.borrow_mut();
+        world.fail_windows = true;
+        world.fail_windows_until_snapshot_ensured = false;
+        world.cg_inventory_readable = true;
+        world.snapshot_ensures = 0;
+        world.snapshot_commits = 0;
+    }
+    interaction.events.borrow_mut().clear();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+
+    assert!(
+        host.slot_drag.is_some(),
+        "the WindowServer bounds inventory arms the drag while the AX snapshot is stale"
+    );
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        0,
+        "the press must not wait for an AX snapshot generation"
     );
     assert!(
         interaction

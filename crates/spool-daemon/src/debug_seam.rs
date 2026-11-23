@@ -27,6 +27,17 @@ pub(crate) fn focus_display_probe() -> bool {
     }
 }
 
+pub(crate) fn pointer_debug_enabled() -> bool {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var_os("SPOOL_DEBUG_POINTER").is_some()
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        false
+    }
+}
+
 pub(crate) fn system_probe_window_ids() -> Option<std::collections::BTreeSet<spool_domain::WindowId>>
 {
     #[cfg(debug_assertions)]

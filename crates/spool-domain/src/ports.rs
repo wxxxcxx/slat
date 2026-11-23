@@ -155,6 +155,18 @@ pub trait WindowReading {
         display: Option<&DisplayId>,
     ) -> Result<Vec<Window>, ReadError>;
 
+    /// WindowServer-level bounds inventory for pointer hit tests.
+    ///
+    /// Unlike [`Self::windows`], an implementation must not wait for a fresh
+    /// Accessibility snapshot generation. The invalidations that trail every
+    /// window write otherwise outlive a synchronous wait, which would drop an
+    /// explicit grab on Spool's own Slot Drag Handle. Only identity and
+    /// CoreGraphics bounds facts are guaranteed; adapters without a cheaper
+    /// source may fall back to [`Self::windows`].
+    fn window_rects(&self, display: Option<&DisplayId>) -> Result<Vec<Window>, ReadError> {
+        self.windows(WindowFilterOptions::on_screen_any_window(), display)
+    }
+
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError>;
 
     /// Latest background-maintained per-window fact. Unlike the full snapshot

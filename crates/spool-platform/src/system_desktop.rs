@@ -138,6 +138,36 @@ impl WindowReading for SystemDesktop {
             .collect())
     }
 
+    /// A broad inventory is a WindowServer scan, so it must not depend on the
+    /// shared AX snapshot generation. The window writes and Space events that
+    /// precede an explicit pointer press routinely invalidate that generation,
+    /// and a background capture can take longer than any wait a press may
+    /// afford. Enumerating CoreGraphics directly keeps the grab: only identity
+    /// and bounds facts are needed to decide which window sits in front of a
+    /// Slot.
+    fn window_rects(&self, display: Option<&DisplayId>) -> Result<Vec<Window>, ReadError> {
+        if !super::accessibility::accessibility_granted() {
+            return Err(ReadError::AccessibilityDenied);
+        }
+        let display_bounds = match display {
+            Some(display_id) => self
+                .displays()?
+                .into_iter()
+                .find(|display| &display.id == display_id)
+                .map(|display| display.frame),
+            None => None,
+        };
+        let own_process = ProcessId(std::process::id() as i32);
+        let filter = WindowFilterOptions::on_screen_any_window();
+        Ok(super::cg::enumerate_all()?
+            .into_iter()
+            .filter(|window| {
+                display_bounds.is_none_or(|bounds| rects_intersect(bounds, window.cg_bounds))
+                    && filter.allows_metadata(window, own_process)
+            })
+            .collect())
+    }
+
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let snapshot = self.snapshots.current()?;
         let Some(window) = snapshot.windows_by_id.get(&window_id).cloned() else {

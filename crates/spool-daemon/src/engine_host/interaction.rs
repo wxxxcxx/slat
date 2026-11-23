@@ -14,6 +14,34 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
+        if crate::debug_seam::pointer_debug_enabled() {
+            let mut fields = std::collections::BTreeMap::new();
+            let (kind, origin, point) = match &event {
+                PointerEvent::MouseDown { origin, point, .. } => ("down", *origin, *point),
+                PointerEvent::MouseDragged { origin, point } => ("drag", *origin, *point),
+                PointerEvent::MouseMoved { origin, point } => ("move", *origin, *point),
+                PointerEvent::MouseUp { origin, point, .. } => ("up", *origin, *point),
+            };
+            fields.insert("kind".into(), kind.into());
+            fields.insert("origin".into(), format!("{origin:?}"));
+            fields.insert("point".into(), format!("{:.1},{:.1}", point.x, point.y));
+            fields.insert(
+                "gate".into(),
+                format!(
+                    "desktop_io={} tiling={} slot_drag={} split_active={}",
+                    self.desktop_io_enabled,
+                    self.engine.effective_tiling_enabled(),
+                    self.slot_drag.is_some(),
+                    self.split_handle_drag.is_active()
+                ),
+            );
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "pointer engine event",
+                fields,
+                std::collections::BTreeMap::new(),
+            ));
+        }
         if !self.desktop_io_enabled || !self.engine.effective_tiling_enabled() {
             return;
         }
@@ -224,18 +252,59 @@ where
             .or_else(|| self.desktop.active_space().ok().flatten())
     }
 
+    fn debug_pointer_stage(
+        &self,
+        stage: &str,
+        origin: spool_domain::PointerOrigin,
+        point: spool_domain::Point,
+        space: Option<SpaceId>,
+    ) {
+        let mut fields = std::collections::BTreeMap::new();
+        fields.insert("stage".into(), stage.into());
+        fields.insert("origin".into(), format!("{origin:?}"));
+        fields.insert("point".into(), format!("{:.1},{:.1}", point.x, point.y));
+        if let Some(space) = space {
+            fields.insert("space".into(), space.0.to_string());
+        }
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "pointer slot drag stage",
+            fields,
+            std::collections::BTreeMap::new(),
+        ));
+    }
+
     fn begin_slot_drag_at(
         &mut self,
         origin: spool_domain::PointerOrigin,
         point: spool_domain::Point,
     ) -> Option<SlotDragState> {
+        let debug = crate::debug_seam::pointer_debug_enabled();
         if origin != spool_domain::PointerOrigin::Local {
+            if debug {
+                self.debug_pointer_stage("origin-not-local", origin, point, None);
+            }
             return None;
         }
-        let space = self.engine.current_space()?;
-        let display = self.target_display()?;
+        let Some(space) = self.engine.current_space() else {
+            if debug {
+                self.debug_pointer_stage("no-current-space", origin, point, None);
+            }
+            return None;
+        };
+        let Some(display) = self.target_display() else {
+            if debug {
+                self.debug_pointer_stage("no-target-display", origin, point, Some(space));
+            }
+            return None;
+        };
         let (tree, memory, focus_owner, profile, floating_ids) = {
-            let view = self.engine.current_space_view()?;
+            let Some(view) = self.engine.current_space_view() else {
+                if debug {
+                    self.debug_pointer_stage("no-space-view", origin, point, Some(space));
+                }
+                return None;
+            };
             (
                 view.spine_tree(),
                 view.layout_memory().clone(),
@@ -245,18 +314,35 @@ where
             )
         };
         let presentation = InteractionPresentationSpec::default();
-        let handle = SlotDragState::handle_placement(
+        let Some(handle) = SlotDragState::handle_placement(
             space,
             &tree,
             focus_owner,
             display.visible_frame,
             presentation,
-        )?;
+        ) else {
+            if debug {
+                self.debug_pointer_stage("no-handle-placement", origin, point, Some(space));
+            }
+            return None;
+        };
         if !handle.handle_rect.contains(point) {
+            if debug {
+                self.debug_pointer_stage("outside-handle", origin, point, Some(space));
+            }
             return None;
         }
-        let windows_front_to_back =
-            self.slot_drag_windows_front_to_back(&display, &floating_ids, &memory)?;
+        let Some(windows_front_to_back) =
+            self.slot_drag_windows_front_to_back(&display, &floating_ids, &memory)
+        else {
+            if debug {
+                self.debug_pointer_stage("inventory-unreadable", origin, point, Some(space));
+            }
+            return None;
+        };
+        if debug {
+            self.debug_pointer_stage("armed", origin, point, Some(space));
+        }
         SlotDragState::begin(
             point,
             spool_domain::SlotDragContext {
@@ -282,15 +368,15 @@ where
         // pinned for it. The window writes and Space events that precede a
         // press routinely invalidate the background AX snapshot, and a read in
         // that gap fails even though the next generation is already on its
-        // way. An explicit grab on Spool's own Slot Drag Handle must not be
-        // lost to that gap, so wait once for a valid generation and retry the
-        // same read. Only a still-unreadable inventory fails the gesture.
-        let filter = spool_domain::WindowFilterOptions::on_screen_any_window();
-        let enumerated = match self.desktop.windows(filter, Some(&display.id)) {
+        // way. Occlusion only needs WindowServer bounds, so the inventory is
+        // read from the cheap bounds port instead of the AX snapshot. Adapters
+        // that can only answer from an AX generation are still retried once
+        // before the gesture is refused.
+        let enumerated = match self.desktop.window_rects(Some(&display.id)) {
             Ok(windows) => windows,
             Err(_) => {
                 self.desktop.ensure_window_snapshot();
-                let retried = self.desktop.windows(filter, Some(&display.id));
+                let retried = self.desktop.window_rects(Some(&display.id));
                 self.desktop.commit_window_snapshot();
                 match retried {
                     Ok(windows) => windows,
@@ -329,6 +415,16 @@ where
                     },
                 );
             }
+        }
+        if crate::debug_seam::pointer_debug_enabled() {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("windows".into(), windows.len().to_string());
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "pointer slot drag inventory",
+                fields,
+                std::collections::BTreeMap::new(),
+            ));
         }
         Some(windows)
     }
@@ -377,10 +473,29 @@ where
 
     fn end_pointer_interaction(&mut self, point: spool_domain::Point) {
         if let Some(slot_drag) = self.slot_drag.take() {
-            let target = self
-                .slot_drag_is_current(&slot_drag)
+            let current = self.slot_drag_is_current(&slot_drag);
+            let target = current
                 .then(|| slot_drag.target_at(point))
                 .flatten();
+            if crate::debug_seam::pointer_debug_enabled() {
+                let mut fields = std::collections::BTreeMap::new();
+                fields.insert("current".into(), current.to_string());
+                fields.insert("source".into(), slot_drag.source_window().0.to_string());
+                fields.insert(
+                    "target".into(),
+                    format!("{:?}", target.as_ref().map(|target| target.window_id)),
+                );
+                fields.insert(
+                    "point".into(),
+                    format!("{:.1},{:.1}", point.x, point.y),
+                );
+                self.diagnostics.report(DiagnosticEvent::new(
+                    spool_domain::DiagnosticLevel::Notice,
+                    "pointer slot drag release",
+                    fields,
+                    std::collections::BTreeMap::new(),
+                ));
+            }
             self.interaction.present_slot_drag_feedback(&[]);
             self.scheduler.set_gate(ReconcileGate::Dragging, true);
             self.refresh_pointer_cursor_at(point);

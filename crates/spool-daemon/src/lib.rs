@@ -143,7 +143,27 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         })));
         let mut pointer = SystemPointerInput::new();
         let pointer_tx = call_tx.clone();
+        let pointer_log_path = run_config.log_path.clone();
+        let pointer_version = run_config.version.clone();
+        let debug_pointer = crate::debug_seam::pointer_debug_enabled();
         pointer.set_on_pointer_event(Some(Box::new(move |event| {
+            if debug_pointer {
+                let fields = match &event {
+                    spool_domain::PointerEvent::MouseDown { origin, point, .. } => {
+                        json!({"kind": "down", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                    spool_domain::PointerEvent::MouseDragged { origin, point } => {
+                        json!({"kind": "drag", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                    spool_domain::PointerEvent::MouseMoved { origin, point } => {
+                        json!({"kind": "move", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                    spool_domain::PointerEvent::MouseUp { origin, point, .. } => {
+                        json!({"kind": "up", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                };
+                log_event(&pointer_log_path, &pointer_version, "pointer_event", fields);
+            }
             let _ = pointer_tx.send(MainThreadInput::Pointer(event));
         })));
         let mut stage_manager = SystemStageManagerObserver::new();

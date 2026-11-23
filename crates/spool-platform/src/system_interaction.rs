@@ -9,6 +9,7 @@ use objc2_app_kit::{
     NSView, NSWindow, NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_quartz_core::CALayer;
 use spool_domain::{
     InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor,
     PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel, Rect,
@@ -68,17 +69,38 @@ define_class!(
         #[unsafe(method(resetCursorRects))]
         fn reset_cursor_rects(&self) {
             unsafe { msg_send![super(self), resetCursorRects] }
-            let cursor = match self.ivars().cursor.get() {
-                HandleCursor::HorizontalResize => NSCursor::resizeLeftRightCursor(),
-                HandleCursor::VerticalResize => NSCursor::resizeUpDownCursor(),
-                HandleCursor::OpenHand => NSCursor::openHandCursor(),
-            };
-            self.addCursorRect_cursor(self.bounds(), &cursor);
+            self.addCursorRect_cursor(self.bounds(), &self.cursor());
+        }
+
+        /// Cursor rects only apply to the key window, and Spool is a
+        /// background accessory application, so its overlays must answer the
+        /// tracking area's cursor update themselves. Without this the handle
+        /// is invisible until it is grabbed: nothing tells the pointer it is
+        /// over Spool's handle.
+        #[allow(deprecated)]
+        #[unsafe(method(cursorUpdate:))]
+        fn cursor_update(&self, _event: Option<&NSEvent>) {
+            self.cursor().set();
+        }
+
+        #[allow(deprecated)]
+        #[unsafe(method(mouseEntered:))]
+        fn mouse_entered(&self, _event: Option<&NSEvent>) {
+            self.cursor().set();
         }
     }
 );
 
 impl FirstMouseInteractionView {
+    #[allow(deprecated)]
+    fn cursor(&self) -> Retained<NSCursor> {
+        match self.ivars().cursor.get() {
+            HandleCursor::HorizontalResize => NSCursor::resizeLeftRightCursor(),
+            HandleCursor::VerticalResize => NSCursor::resizeUpDownCursor(),
+            HandleCursor::OpenHand => NSCursor::openHandCursor(),
+        }
+    }
+
     fn with_frame(frame: NSRect, cursor: HandleCursor) -> Retained<Self> {
         let view: Allocated<Self> = unsafe { msg_send![Self::class(), alloc] };
         let cursor_kind = match cursor {
@@ -125,7 +147,11 @@ struct HandleKey {
 struct SplitHandleWindow {
     window: Retained<NSPanel>,
     content: Retained<FirstMouseInteractionView>,
-    pill: Retained<NSView>,
+    /// The thumb is a layer, not a subview: a decoration subview that covers
+    /// the content would otherwise be the hit view, so `acceptsFirstMouse:`
+    /// would be answered by a plain `NSView` (which returns NO) instead of by
+    /// the interaction view while Spool is inactive.
+    pill: Retained<CALayer>,
     tracking: Option<Retained<NSTrackingArea>>,
     placed_rect: Option<Rect>,
 }
@@ -133,7 +159,8 @@ struct SplitHandleWindow {
 struct SlotDragHandleWindow {
     window: Retained<NSPanel>,
     content: Retained<FirstMouseInteractionView>,
-    pill: Retained<NSView>,
+    /// See [`SplitHandleWindow::pill`].
+    pill: Retained<CALayer>,
     tracking: Option<Retained<NSTrackingArea>>,
     placement: SlotDragHandlePlacement,
 }
@@ -408,18 +435,17 @@ impl SplitHandleWindow {
             },
         );
         content.setWantsLayer(true);
-        let pill = NSView::initWithFrame(NSView::alloc(marker), frame);
-        pill.setWantsLayer(true);
-        if let Some(layer) = pill.layer() {
-            layer.setBackgroundColor(Some(
-                &super::presentation::color(spool_domain::PresentationColor::Label)
-                    .colorWithAlphaComponent(presentation.handle_thumb_alpha)
-                    .CGColor(),
-            ));
-            layer.setCornerRadius(presentation.handle_corner_radius);
-            layer.setMasksToBounds(true);
+        let pill = CALayer::new();
+        pill.setBackgroundColor(Some(
+            &super::presentation::color(spool_domain::PresentationColor::Label)
+                .colorWithAlphaComponent(presentation.handle_thumb_alpha)
+                .CGColor(),
+        ));
+        pill.setCornerRadius(presentation.handle_corner_radius);
+        pill.setMasksToBounds(true);
+        if let Some(layer) = content.layer() {
+            layer.addSublayer(&pill);
         }
-        content.addSubview(&pill);
         let tracking = unsafe {
             NSTrackingArea::initWithRect_options_owner_userInfo(
                 NSTrackingArea::alloc(),
@@ -472,18 +498,17 @@ impl SlotDragHandleWindow {
         let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
         let content = FirstMouseInteractionView::with_frame(frame, HandleCursor::OpenHand);
         content.setWantsLayer(true);
-        let pill = NSView::initWithFrame(NSView::alloc(marker), frame);
-        pill.setWantsLayer(true);
-        if let Some(layer) = pill.layer() {
-            layer.setBackgroundColor(Some(
-                &super::presentation::color(spec.fill_color)
-                    .colorWithAlphaComponent(spec.fill_alpha)
-                    .CGColor(),
-            ));
-            layer.setCornerRadius(spec.corner_radius);
-            layer.setMasksToBounds(true);
+        let pill = CALayer::new();
+        pill.setBackgroundColor(Some(
+            &super::presentation::color(spec.fill_color)
+                .colorWithAlphaComponent(spec.fill_alpha)
+                .CGColor(),
+        ));
+        pill.setCornerRadius(spec.corner_radius);
+        pill.setMasksToBounds(true);
+        if let Some(layer) = content.layer() {
+            layer.addSublayer(&pill);
         }
-        content.addSubview(&pill);
         let tracking = unsafe {
             NSTrackingArea::initWithRect_options_owner_userInfo(
                 NSTrackingArea::alloc(),
