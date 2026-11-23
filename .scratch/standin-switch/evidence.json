@@ -1,0 +1,79 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "77590f863fed5c162daef7db928831f760bebc85",
+  "outcome": "PASS",
+  "profiles": {
+    "macos-27": "BLOCKED",
+    "accessibility": "BLOCKED",
+    "screen-recording": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Stand-in animation behavior and interactive enhanced-UI guard reviewed",
+      "status": "PASS",
+      "detail": "Every SystemStandInPresenter NSWindow sets NSWindowAnimationBehavior::None; the platform attributes expose it; the interactive real-window writer stays inside with_enhanced_ui_disabled; level, transient, managed, all-Spaces, corner radius, mask, and shadow values are unchanged and asserted by the passing deterministic suites."
+    }
+  ],
+  "scope_note": "PASS applies only to this ticket's deterministic and contract scope. Real-machine RM-CAPTURE-001 and RM-VISUAL-002 were intentionally not run per the user instruction and remain environment-blocked / 待人工验收, not PASS.",
+  "remaining_boundaries": [
+    "RM-CAPTURE-001 production stand-in animation-behavior probe is environment-blocked and was not executed.",
+    "RM-VISUAL-002 human visual flicker/material observation belongs to ticket 03 and remains 待人工验收."
+  ],
+  "environment_blocked": [
+    {
+      "command": "./scripts/test-system",
+      "status": "BLOCKED",
+      "attempts": 0,
+      "reason": "User explicitly forbade running ./scripts/test-system or any RM-* real-machine test in this round.",
+      "log": "",
+      "log_excerpt": ""
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-CAPTURE-001 --json",
+      "status": "BLOCKED",
+      "attempts": 0,
+      "reason": "User explicitly forbade running any real-machine RM-* test in this round.",
+      "log": "",
+      "log_excerpt": ""
+    },
+    {
+      "command": "./scripts/real-machine-regression prepare RM-VISUAL-002 --json",
+      "status": "BLOCKED",
+      "attempts": 0,
+      "reason": "RM-VISUAL-002 is human-required and was intentionally not prepared or verified.",
+      "log": "",
+      "log_excerpt": ""
+    }
+  ]
+}

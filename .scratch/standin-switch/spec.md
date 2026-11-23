@@ -1,6 +1,6 @@
 # Stand-In Switch 规格
 
-> **Status:** `ready-for-agent`
+> **Status:** `resolved`
 
 > 决策来源：ADR-0021「替身切换采用先覆盖后撤离的即时次序」、ADR-0014「事件路径不得观察自身或阻塞输入」、ADR-0011「引擎拥有 presentation」。实现前置事实见 `docs/reference/window-move-without-animation.md`。
 
