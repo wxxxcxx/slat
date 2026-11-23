@@ -271,7 +271,7 @@ Space 后，引擎要等下一 tick 才 adopt 新 Space；主循环可能卡 1.5
 `current_space` 仍是 Space #1、树非空，于是点击命中的 Space #1 替身 → 激活 → 跳回 #1。
 
 此外 `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:1809-1829`）会把
-`engine.current_space` 改成"A​X 焦点窗口所属 Space"，**不检查该 Space 是否可见**，
+`engine.current_space` 改成"AX 焦点窗口所属 Space"，**不检查该 Space 是否可见**，
 也可能把引擎的当前树拉回 #1。
 
 ## 建议修法（只给建议，未改代码）
