@@ -16,11 +16,11 @@ Type: task
 ## 背景
 
 当前 `EngineCommandResult::Focused` / `ToggledFloating` 直接
-`activate_window`（`crates/spool-daemon/src/engine_host.rs:288-299`、`:269-278`、
-`:1856-1860`）。macOS 会按被激活 App 的窗口分布自行切 Space——这既是用户报告
+`activate_window`（`crates/spool-daemon/src/engine_host.rs:446-466`、`:424-442`、
+:2794-2798`）。macOS 会按被激活 App 的窗口分布自行切 Space——这既是用户报告
 "跳回第一个 Space"的直接机制，也依赖一个用户可改的系统设置。
 
-`switch_space_target`（`:435-486`）已经验证过正确序列：
+`switch_space_target`（`:1125-1181`）已经验证过正确序列：
 `desktop.switch_space` → `Switched`/`Noop` → `engine.switch_space`
 → `adopt_space_if_needed` → `apply_layout_for` → `try_activate_focused_container`。
 本票复用该序列，不发明新的切换方式。
@@ -35,15 +35,15 @@ Type: task
    - `Err` / `None` / 空列表 / 不含 Visible Space → 按 `origin` 决定：
      命令路径**显式切换**；指针路径（03）**不激活**。
 2. 命令路径接入：
-   - `EngineCommandResult::Focused`（`:288-299`）与
-     `EngineCommandResult::ToggledFloating`（`:269-278`）改走守卫。
+   - `EngineCommandResult::Focused`（`:446-466`）与
+     `EngineCommandResult::ToggledFloating`（`:424-442`）改走守卫。
    - 跨 Space：从 `desktop.displays()` 解析显示该 Space 的显示器
      （`current_space == Some(space)` 优先，否则 `spaces` 列表包含该 Space；
      多屏时活动显示器优先），解析不到 → 不激活 + 诊断。
    - 切换失败（`Unsupported`/`Failed`）→ 不激活、返回失败结果、记诊断。
 3. 已确认切换后的三个激活点加守卫（不重复切换）：
-   display focus（`:580`）、容器 follow（`:809`）、
-   `try_activate_focused_container`（`:1850`）；
+   display focus（`:1231`）、容器 follow（`:1455`）、
+   `try_activate_focused_container`（`:2788`）；
    实时归属不可读或与确认的 `space` 不符时不激活。
 4. 诊断：仅新增"因 Space 边界放弃/切换激活"的事件，不增加每 tick 日志。
 

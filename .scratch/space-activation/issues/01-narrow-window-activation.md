@@ -20,14 +20,14 @@ Type: task
 目标窗口在可见 Space，也能顺带抬升同 App 在别的 Space 的窗口。
 
 grill 结论（已查代码，不是假设）：所有调用方都只关心**一个具体窗口**——
-`Focused`/`ToggledFloating`（`engine_host.rs:288-299`、`:269-278`）、
-display focus（`:580`）、容器跨屏 follow（`:809`）、
-`try_activate_focused_container`（`:1850`）、指针命中替身（`:1857`）。
+`Focused`/`ToggledFloating`（`engine_host.rs:446-466`、`:424-442`）、
+display focus（`:1231`）、容器跨屏 follow（`:1455`）、
+`try_activate_focused_container`（`:2788`）、指针命中替身（`:2795`）。
 `SystemWindowWriter::activate` 在 activate 之后已经执行
-`AXRaise` + `AXMain=true` + `AXFocused=true`（`system_window_writer.rs:133-136`），
+`AXRaise` + `AXMain=true` + `AXFocused=true`（`system_window_writer.rs:130-132`），
 目标窗口的聚焦语义不依赖 `ActivateAllWindows`。
-探针只断言 `application_is_active`（`spool_system_probe/restore.rs:450-466`）
-或 `focused_window`（`focus_floating.rs:386-400`），没有任何调用方消费
+探针只断言 `application_is_active`（`spool_system_probe/restore.rs:441-452`）
+或 `focused_window`（`focus_floating.rs:539-561`），没有任何调用方消费
 "其他窗口被抬升"这一副作用。
 
 ## 范围
@@ -47,7 +47,7 @@ display focus（`:580`）、容器跨屏 follow（`:809`）、
 - [ ] `SystemWindowWriter::activate` 仍保留 `AXRaise` / `AXMain` / `AXFocused`
       三连，顺序不变。
 - [ ] 新增单测覆盖激活选项；`cargo test -p spool-platform` 通过。
-- [ ] 代码注释记录"为什么不使用 ActivateAllWindows"，指向 ADR-0016。
+- [ ] 代码注释记录"为什么不使用 ActivateAllWindows"，指向 ADR-0026。
 
 ## 测试范围
 

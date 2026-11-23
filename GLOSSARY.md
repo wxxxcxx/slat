@@ -173,6 +173,10 @@ _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool �
 **Focus Owner（焦点归属）**：
 当前焦点在哪一层，只有一个真值来源。取值 `tiling(WindowID)` / `floating(WindowID)` / `none`；平铺焦点不再使用跨布局趟次的临时 NodeID。
 
+**Window Activation（窗口激活）**：
+把系统键盘焦点交给一个**真实窗口**的动作。它**不隐含切换 Space**：目标窗口不在 Visible Space 时，命令路径必须先显式 `switch_space` 过去再激活，指针路径则不激活不可见 Space 的替身。激活只抬升目标窗口，不把同一 App 的其他窗口一起带到前台。见 ADR-0026。
+_避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一谈）
+
 **Focus Backdrop（聚焦气泡底板）**：
 垫在聚焦容器下方、向外扩出 `backdropSpread` 的亮色磨砂窗口，用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。
 

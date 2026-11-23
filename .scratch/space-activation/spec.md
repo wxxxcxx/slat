@@ -10,7 +10,7 @@
 
 > Spool 交焦点用的是 `NSRunningApplication.activate(.ActivateAllWindows)`
 > （`crates/spool-platform/src/appkit.rs:97-101`，由
-> `crates/spool-platform/src/system_window_writer.rs:127` 调用）。这个方法会让 macOS
+> `crates/spool-platform/src/system_window_writer.rs:116` 调用）。这个方法会让 macOS
 > **切到被激活 App 的窗口所在的 Space**。而 Spool 的受管窗口**全部在第一个 Space**，
 > 所以只要 Spool 在任何别的 Space（尤其全屏 Space）里执行一次激活，用户就被拉回第一个 Space。
 
@@ -27,8 +27,8 @@
 触发路径有两条：
 
 - **A 命令路径**：任何 Focus / ToggleFloating 命令都会走 `activate_window`
-  （`crates/spool-daemon/src/engine_host.rs:288-299`、`:269-278`、`:1856-1860`），
-  入口包括状态栏菜单（`Sources/SpoolAppCore/AppDelegate.swift:612-641`）、CLI 与热键。
+  （`crates/spool-daemon/src/engine_host.rs:446-466`、`:424-442`、`:2794-2798`），
+  入口包括状态栏菜单（`Sources/SpoolAppCore/AppDelegate.swift:757-794`）、CLI 与热键。
 - **B 指针路径**：全局 mouse-down → `begin_pointer_interaction`
   （`crates/spool-daemon/src/engine_host/interaction.rs:90-129`）命中替身后
   `activate_window`；命中判据用的是 `engine.model().tree`（当前 Space 的树），
@@ -98,7 +98,7 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 - 切换返回 `Unsupported`/`Failed` → **不激活**，返回失败结果并记诊断；
   不退化成"仍激活、靠系统隐式行为"。
 - 已经由 `switch_space_target` / 容器跨屏 follow 确认切换后的激活
-  （`try_activate_focused_container`、`engine_host.rs:809`）视为已满足不变式，
+  （`try_activate_focused_container`、`engine_host.rs:1455`）视为已满足不变式，
   不重复切换；但若目标窗口的实时 Space 仍不可读或与确认值不符，则不激活。
 
 ### §3 指针路径：实时归属，失败即不激活
@@ -117,7 +117,7 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 
 ### §4 焦点采纳：只接受可见 Space
 
-- `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:1809-1829`）
+- `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:2742-2772`）
   在设置 `engine.current_space` 之前，必须确认目标 Space 属于本趟
   `sync_visible_spaces` 的可见集合。
 - 不可见 → 不切换 `engine.current_space`、不改当前树、不移动气泡与把手；
@@ -145,7 +145,7 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 
 ## 验收标准
 
-- §1：四个 daemon 激活点（`engine_host.rs:580`、`:809`、`:1850`、`:1857`）
+- §1：四个 daemon 激活点（`engine_host.rs:1231`、`:1455`、`:2788`、`:2795`）
   在目标 Space 不可读/不可见时都不调用 `WindowWriting::activate`。
 - §2：目标窗口不在 Visible Space 时，命令发起一次 `SpaceSwitching::switch_space`，
   且激活发生在切换确认之后；切换失败时不激活。
@@ -215,6 +215,6 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 
 - 本规格描述**待实现**的行为；根因、日志证据与被推翻的备选假设见
   [`.scratch/spool-space/space-jump-investigation.md`](../spool-space/space-jump-investigation.md)。
-- 架构裁决见 [ADR-0016](../../docs/adr/0016-activation-never-implies-a-space-switch.md)。
+- 架构裁决见 [ADR-0026](../../docs/adr/0026-activation-never-implies-a-space-switch.md)。
 - 本规格不改 `GLOSSARY.md`；"Window Activation" 目前只作为
   `WindowWriting::activate` 的动作名出现，若将来需要术语条目另起 `w-domain-modeling`。

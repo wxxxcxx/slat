@@ -14,7 +14,7 @@ Space；AX 焦点落在不可见 Space 的窗口时，当前树保持不变，�
 
 ## 背景
 
-`check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:1809-1829`）
+`check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:2742-2772`）
 在全部 Known Space 里找 AX 焦点窗口，命中后无条件
 `engine.switch_space(space)`。它不检查该 Space 是否可见，也没用本趟
 `sync_visible_spaces` 已经算出的可见集合。
@@ -25,8 +25,8 @@ Space；AX 焦点落在不可见 Space 的窗口时，当前树保持不变，�
 
 ## 范围
 
-1. `sync_visible_spaces`（`engine_host.rs:1240-1302`）把本趟的可见集合传给
-   `check_and_update_focus`（当前只在 `:1295` 调用一次），避免重复读 `displays()`。
+1. `sync_visible_spaces`（`engine_host.rs:2027-2098`）把本趟的可见集合传给
+   `check_and_update_focus`（当前只在 `:2089` 调用一次），避免重复读 `displays()`。
 2. `check_and_update_focus` 在设置 `engine.current_space` 前要求目标 Space
    属于可见集合；不可见 → 不变更当前 Space、当前树、焦点归属与 `focus_display_id`。
 3. 诊断去重：同一 `(focused_space, current_space)` 组合只记一次；

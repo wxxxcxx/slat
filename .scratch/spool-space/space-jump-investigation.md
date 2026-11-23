@@ -60,7 +60,7 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 | --- | --- | --- | --- | --- | --- |
 | 替身 StandIn | `presentation.rs:63-67` | true | true | **false** | Normal |
 | 焦点底板 FocusBackdrop | `presentation.rs:95-99` | true | true | **false** | BelowNormal(1) |
-| 交互覆盖 Interaction | `presentation.rs:142-146` | true | false | **false** | Floating |
+| 交互覆盖 Interaction | `presentation.rs:218-222` | true | false | **false** | Floating |
 
 **结论：没有任何产品窗口使用 `canJoinAllSpaces` 或 `moveToActiveSpace`。**
 `moveToActiveSpace` 在整个仓库根本没有被映射（`presentation.rs` 只 union 三个 flag）。
@@ -71,12 +71,12 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 1. `crates/spool-platform/src/skylight.rs:225-249` `switch_space()` →
    `SLSManagedDisplaySetCurrentSpace`（私有 API，显式切 Space）。
    调用者（`grep` 结果）只有 `engine_host.rs` 的：
-   - `:457` `switch_space_target`（用户命令）
-   - `:794` 容器跨 Space 移动且 `follow`（用户命令）
-   - `:856` `restore_follow_source`（上一命令的失败回滚）
+   - `:1147` `switch_space_target`（用户命令）
+   - `:1449` 容器跨 Space 移动且 `follow`（用户命令）
+   - `:1507` `restore_follow_source`（上一命令的失败回滚）
    全部是**命令驱动**，tick 不会调用。暂排除「Spool 主动切回 Space 1」。
 
-2. `crates/spool-platform/src/system_window_writer.rs:123-137` `activate()` →
+2. `crates/spool-platform/src/system_window_writer.rs:114-136` `activate()` →
    `crates/spool-platform/src/appkit.rs:97-101` `activate_application()` →
    `NSRunningApplication.activateWithOptions(.ActivateAllWindows)`。
    **`ActivateAllWindows` 会让系统切到该 App 窗口所在的 Space**（这是 macOS 的
@@ -85,7 +85,7 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 ### tick 驱动的窗口原语（候选）
 
 - 替身每次 `present()` **无条件** `orderFrontRegardless()`：
-  `crates/spool-platform/src/system_standin.rs:262`。
+  `crates/spool-platform/src/system_standin.rs:356`。
 - 焦点底板 `present()` → `orderFront(None)`：`crates/spool-platform/src/focus_backdrop.rs:160`。
 - 二者都是 `.transient`、非 `canJoinAllSpaces`、各自绑定单 Space。
 
@@ -130,7 +130,7 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 ### 已确认的激活原语
 
 - `NSRunningApplication.activateWithOptions(.ActivateAllWindows)`
-  （`crates/spool-platform/src/appkit.rs:97-101`，被 `system_window_writer.rs:127` 调用）。
+  （`crates/spool-platform/src/appkit.rs:97-101`，被 `system_window_writer.rs:116` 调用）。
 - 公开文档确认：激活是否切换 Space 取决于系统设置
   "When switching to an application, switch to a Space with open windows"（默认开）。
 
@@ -138,10 +138,10 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 
 - 快照线程每 ~500ms 为每个受管窗口产出 `Ready` 帧；
   `ManagedStandIns::drain_events()`（`crates/spool-daemon/src/standin_host.rs:144-183`）
-  在 **每个 tick**（`engine_host/reconcile.rs:59`）消费这些事件并对**所有已呈现替身**
+  在 **每个 tick**（`engine_host/reconcile.rs:117`）消费这些事件并对**所有已呈现替身**
   （包括属于其它 Space 的）调用 `presenter.present(...)`。
 - `SystemStandInPresenter::present()` 结尾**无条件**
-  `window.orderFrontRegardless()`（`system_standin.rs:262`）。
+  `window.orderFrontRegardless()`（`system_standin.rs:356`）。
 - `retain_managed_standins()`（`engine_host.rs:1956-1964`）用
   `all_managed_window_ids()`（**所有 Space 的树**）作为保留集合，
   所以其它 Space 的替身**始终保留在 `presented_rects` 里**，也始终会被重新 present。
@@ -176,14 +176,14 @@ daemon `space changed` 事件的**有符号时差**：
   且失败）。所以跳转是"某 App 被激活 → macOS 跟随到它的 Space"。
 - 仓库里唯一能让 Spool 触发 App 激活的原语是
   `writer.activate` → `NSRunningApplication.activate(.ActivateAllWindows)`
-  （`system_window_writer.rs:123-137`）。
-- 该原语的调用点全部是命令或**指针命中替身**（`interaction.rs:104-112`）。
+  （`system_window_writer.rs:114-136`）。
+- 该原语的调用点全部是命令或**指针命中替身**（`interaction.rs:141-145`）。
   指针路径用 `tree.find_leaf` 过滤，理论上当前 Space 的树为空时不会命中；
   但 `engine.current_space` 有两个可能失配的来源：
   1. 进入新 Space（尤其全屏 Space）后，事件批处理把 mouse-down 排在
      `SpaceChanged` 之前，或引擎主循环超时（日志记录 max loop 1506 ms、240 次 overrun），
      导致点击时引擎仍认为在旧 Space；
-  2. `check_and_update_focus`（`engine_host.rs:1809-1829`）会把
+  2. `check_and_update_focus`（`engine_host.rs:2742-2772`）会把
      `engine.current_space` 改成 **AX 焦点窗口所在的 Space**，而不管系统当前可见 Space。
      在菜单点击令 AX 焦点短暂落到 Space 1 的窗口时，引擎的"当前树"会变成 Space 1。
 - 一旦"当前树"变成 Space 1，下一次点击落在 Space 1 的替身矩形上就会
@@ -217,7 +217,7 @@ daemon `space changed` 事件的**有符号时差**：
 
 Spool 交焦点用的是 `NSRunningApplication.activate(.ActivateAllWindows)`
 （`crates/spool-platform/src/appkit.rs:97-101`，由
-`crates/spool-platform/src/system_window_writer.rs:127` 调用）。这个方法会让 macOS
+`crates/spool-platform/src/system_window_writer.rs:116` 调用）。这个方法会让 macOS
 **切到被激活 App 的窗口所在的 Space**。而 Spool 的受管窗口**全部在第一个 Space**，
 所以只要 Spool 在任何别的 Space（尤其全屏 Space）里执行一次激活，用户就被拉回第一个 Space。
 
@@ -250,13 +250,13 @@ Space #3794 (no tiling containers)
 ### A. 命令路径（无竞态，最直接）
 
 `EngineCommandResult::Focused` / `ToggledFloating` → `activate_window`
-（`crates/spool-daemon/src/engine_host.rs:288-299`、`:269-278`、`:1856-1860`）。
+（`crates/spool-daemon/src/engine_host.rs:446-466`、`:424-442`、`:2794-2798`）。
 
 可达入口：
-- 全局热键：`crates/spool-daemon/src/hotkey_router.rs:12-19`。
-- **状态栏菜单**：`Sources/SpoolAppCore/AppDelegate.swift:612-641` 的
+- 全局热键：`crates/spool-daemon/src/hotkey_router.rs:7-17`。
+- **状态栏菜单**：`Sources/SpoolAppCore/AppDelegate.swift:757-794` 的
   Focus Left/Right/Up/Down/Parent/Child/Floating/Tiling 全部 `send(.focus, ...)`。
-- CLI `spool focus ...`（`crates/spool-cli/src/lib.rs:153-160`）。
+- CLI `spool focus ...`（`crates/spool-cli/src/lib.rs:156-163`）。
 
 这条路径**不写 `hotkey_action` 日志**，与"52/54 次跳转前后没有热键记录"吻合。
 用户说的"点击菜单之类"很可能就是点了 Spool 自己的状态栏菜单项（或菜单快捷键）。
@@ -271,7 +271,7 @@ Space #3794 (no tiling containers)
 Space 后，引擎要等下一 tick 才 adopt 新 Space；主循环可能卡 1.5 s。在这段窗口里
 `current_space` 仍是 Space #1、树非空，于是点击命中的 Space #1 替身 → 激活 → 跳回 #1。
 
-此外 `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:1809-1829`）会把
+此外 `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:2742-2772`）会把
 `engine.current_space` 改成"AX 焦点窗口所属 Space"，**不检查该 Space 是否可见**，
 也可能把引擎的当前树拉回 #1。
 
@@ -285,7 +285,7 @@ Space 后，引擎要等下一 tick 才 adopt 新 Space；主循环可能卡 1.5
    `desktop.spaces_of_window(window_id)` 必须包含 `desktop.active_space()`
    （或 `displays()` 报的 current_space）。并在 `begin_pointer_interaction` 入口同步重读
    当前 Space，消除 adoption 滞后窗口。
-3. **`crates/spool-daemon/src/engine_host.rs:1809-1829`**
+3. **`crates/spool-daemon/src/engine_host.rs:2742-2772`**
    `check_and_update_focus` 不得把 `engine.current_space` 设成任何显示器上**不可见**的 Space。
 4. （防御）焦点窗口 `is_full_screen` 时，跳过替身命中与指针激活。
 5. **回归测试的 seam**：`begin_pointer_interaction` 已有 `TestDesktop` 注入
