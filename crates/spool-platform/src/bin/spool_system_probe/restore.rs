@@ -540,11 +540,9 @@ pub(super) fn probe_restore_skip_boundaries(
     wait_for_window_fact(window_ids[0], Duration::from_secs(3), |window| {
         !window.is_hidden
     })?;
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
-    {
-        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
-    }
+    // Shared probe seam: empty activation options, no all-windows request
+    // (ADR-0026).
+    let _ = desktop.activate_application(helper_pid);
     pump_main_loop(Duration::from_millis(500));
     Ok(())
 }

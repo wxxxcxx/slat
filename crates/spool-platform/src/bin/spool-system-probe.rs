@@ -3,9 +3,9 @@ use dispatch2::{_dispatch_source_type_signal, DispatchObject, DispatchRetained, 
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
-    NSBackingStoreType, NSEventMask, NSNormalWindowLevel, NSWindow, NSWindowAnimationBehavior,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventMask,
+    NSNormalWindowLevel, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_core_foundation::{
     CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CGPoint, kCFRunLoopCommonModes,
@@ -659,11 +659,10 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         .expect("helper reports at least one window");
     let helper_pid = wait_for_pid_path(&pid_path, Duration::from_secs(8))?;
     cleanup.helper_pid = Some(helper_pid);
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
-    {
-        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
-    }
+    // Activate through the shared probe seam so only the helper app is activated
+    // with empty options. Requesting the all-windows flag would raise every
+    // window of the app and can move the user across Spaces (ADR-0026).
+    let _ = desktop.activate_application(helper_pid);
 
     if !wait_for_ax_window_id(helper_pid, window_id)? {
         return Err(ProbeFailure::Failed(format!(

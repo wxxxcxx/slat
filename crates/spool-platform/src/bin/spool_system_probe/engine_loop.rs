@@ -350,10 +350,11 @@ fn run_real_drag_scenario(
     let frame = live
         .frame
         .ok_or_else(|| ProbeFailure::Failed("drag helper frame is unavailable".into()))?;
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(live.window.pid.0)
-    {
-        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    // The lookup still gates the pump exactly as before; only the activation
+    // primitive changed to the shared probe seam (empty options, no all-windows
+    // request, ADR-0026).
+    if NSRunningApplication::runningApplicationWithProcessIdentifier(live.window.pid.0).is_some() {
+        let _ = desktop.activate_application(live.window.pid);
         pump_main_loop(Duration::from_millis(150));
     }
     let start = titlebar_point(frame);

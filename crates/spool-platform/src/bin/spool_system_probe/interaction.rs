@@ -38,11 +38,9 @@ pub(super) fn probe_mouse_monitors(
         helper_frame.origin.y + helper_frame.size.height / 2.0,
     );
 
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
-    {
-        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
-    }
+    // Shared probe seam: empty activation options, no all-windows request
+    // (ADR-0026). Only the helper app gains focus.
+    let _ = desktop.activate_application(helper_pid);
     pump_main_loop(Duration::from_millis(150));
     let before_global = events.lock().expect("pointer event lock").len();
     let global_poster = post_mouse_pair_async(helper_point, CGEventFlags::MaskAlternate);
@@ -134,11 +132,9 @@ pub(super) fn probe_mouse_monitors(
     window.close();
     probe_log!("mouse_monitor=local down/up");
 
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
-    {
-        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
-    }
+    // Shared probe seam: empty activation options, no all-windows request
+    // (ADR-0026).
+    let _ = desktop.activate_application(helper_pid);
     pump_main_loop(Duration::from_millis(150));
     Ok(())
 }

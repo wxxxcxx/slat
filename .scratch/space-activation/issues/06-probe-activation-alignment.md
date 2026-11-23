@@ -1,6 +1,6 @@
 # 06 — 探针内剩余 ActivateAllWindows 调用对齐空 options
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 Requires: none
 
@@ -44,13 +44,13 @@ Type: task
 
 ## 验收
 
-- [ ] 5 处调用全部改走 `activate_application_for_probe` 或
+- [x] 5 处调用全部改走 `activate_application_for_probe` 或
       `activation_options()`，不再直接请求 `ActivateAllWindows`。
-- [ ] `crates/spool-platform/src/bin/` 源码内不再出现 `ActivateAllWindows`
+- [x] `crates/spool-platform/src/bin/` 源码内不再出现 `ActivateAllWindows`
       （可用 `grep -rn ActivateAllWindows crates/spool-platform/src/bin/` 断言无输出；
       `appkit.rs` 的注释与单测不在该目录内）。
-- [ ] 探针现有行为断言（`is_active` / `focused_window`）保持不变。
-- [ ] `cargo test -p spool-platform` 通过。
+- [x] 探针现有行为断言（`is_active` / `focused_window`）保持不变。
+- [x] `cargo test -p spool-platform` 通过。
 
 ## 测试范围
 
@@ -67,4 +67,58 @@ Type: task
 
 ## Answer
 
-（未实现）
+### 选择：复用既有公开 probe seam，而非放宽 `activation_options()`
+
+票面给的两条路都以「探针与 lib 在同一 crate 内」为前提，但
+`src/bin/spool-system-probe.rs` 是**独立的 bin crate**：lib 的 `pub(crate)`
+与私有 `appkit` 模块对它都不可达，所以 `activation_options()` 无法只放宽到
+`pub(crate)` 就够用。
+
+因此 5 处统一改为调用 `SystemDesktop::activate_application(ProcessId)`
+（`system_desktop.rs:23`，注释即 “Test-probe hook for proving real
+NSRunningApplication activation”）。它内部就是
+`appkit::activate_application_for_probe(pid.0)`：查 App → 以共享的
+`activation_options()`（空 options）激活 → 返回 `bool`。语义与票面选项一
+完全一致，且不改动 lib 的可见性、不新增公开 API、不触碰 production 入口。
+调用点保留 `let _ =` 忽略返回值，与原 `let _ = application.activateWithOptions(..)`
+一致。
+
+### 改动（5 处）
+
+| 文件 | 原行 | 现调用 |
+| --- | --- | --- |
+| `src/bin/spool-system-probe.rs` | 665 | `desktop.activate_application(helper_pid)` |
+| `src/bin/spool_system_probe/interaction.rs` | 44 | `desktop.activate_application(helper_pid)` |
+| `src/bin/spool_system_probe/interaction.rs` | 140 | `desktop.activate_application(helper_pid)` |
+| `src/bin/spool_system_probe/engine_loop.rs` | 356 | `desktop.activate_application(live.window.pid)` |
+| `src/bin/spool_system_probe/restore.rs` | 546 | `desktop.activate_application(helper_pid)` |
+
+行号为改动前位置。`engine_loop.rs` 保留原有的
+`runningApplicationWithProcessIdentifier(..).is_some()` 外层守卫（仅用于
+决定是否 `pump_main_loop(150ms)`），pump 位置与时长在 5 处均未改变。每处
+都加了注释说明选择理由与 ADR-0026 依据。
+
+未改动的范围：`activation_options()` 的取值、`SystemWindowWriter::activate`
+的 AX 三连、探针的等待时长 / pump 次数 / `is_active` / `focused_window`
+断言、collection behavior 与层级。
+
+### 验证
+
+- `grep -rn ActivateAllWindows crates/spool-platform/src/bin/` → 无输出
+  （exit 1）。`appkit.rs` 内只剩 ADR-0026 的说明注释与「不含该 flag」的
+  反向单测，没有调用。
+- `cargo test -p spool-platform` → 通过：lib 61 passed，probe bin 16
+  passed，doc-tests 0。
+- `cargo check -p spool-platform --all-targets` → 无 warning/error。
+- 受影响下游 `cargo check -p spool-cli -p spool-daemon -p spool` → 通过。
+- **按 owner 指示未运行**：`cargo test --workspace`、`swift test`、
+  `./scripts/check`、`scripts/check-*`、pre-commit 护栏。
+- **真机项 `待人工验收`**：空 options 下探针能否取得 focused window 等真实
+  AppKit 行为不在确定性测试范围内，由 [05](05-real-machine-verification.md)
+  覆盖；本票未运行 `./scripts/test-system` 或 `./scripts/real-machine-regression`。
+
+### 评审备注
+
+规范轴提出「激活前缺少 Visible Space 判据」；该判据是 ADR-0026 对 daemon
+production 路径的约束，本票「不在范围」明确排除（属 02/03/04），此处只对齐
+激活 options。
