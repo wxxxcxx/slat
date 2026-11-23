@@ -91,8 +91,15 @@ impl WindowWriting for SystemWindowWriter {
     }
 
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        let element = self.element(window_id)?;
-        let result = Self::run_protocol(&element, frame);
+        let pid = Self::window_pid(window_id)?;
+        let element = Self::element_for_pid(pid, window_id)?;
+        // The interactive path skips readback for latency, but a proxy reveal
+        // still moves a real window across the display. Keep the same
+        // enhanced-UI no-animation scope as the settled path so AppKit's
+        // automatic animation cannot reintroduce the flicker ADR-0021 forbids.
+        let result = super::accessibility::with_enhanced_ui_disabled(pid, || {
+            Self::run_protocol(&element, frame)
+        });
         Self::invalidate_snapshot();
         result
     }

@@ -4,8 +4,8 @@ use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
-    NSBackingStoreType, NSEventMask, NSNormalWindowLevel, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSBackingStoreType, NSEventMask, NSNormalWindowLevel, NSWindow, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_core_foundation::{
     CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CGPoint, kCFRunLoopCommonModes,
@@ -1566,7 +1566,7 @@ fn probe_capture_and_standin(
     presenter.present(
         helper_window_id,
         standin_rect,
-        StandInContent::Snapshot(Some(screenshot)),
+        StandInContent::Snapshot(Some(screenshot.clone())),
     );
     let attributes = presenter
         .window_attributes(helper_window_id)
@@ -1575,6 +1575,8 @@ fn probe_capture_and_standin(
         || !attributes.transient
         || attributes.managed
         || attributes.can_join_all_spaces
+        || attributes.animation_behavior != NSWindowAnimationBehavior::None.0 as i64
+        || !attributes.has_shadow
     {
         return Err(ProbeFailure::Failed(format!(
             "stand-in NSWindow attributes mismatch: {attributes:?}"
@@ -1593,12 +1595,14 @@ fn probe_capture_and_standin(
         )));
     }
     probe_log!(
-        "standin_window=id:{} level:{} transient:{} managed:{} can_join_all_spaces:{} spaces:{:?}",
+        "standin_window=id:{} level:{} transient:{} managed:{} can_join_all_spaces:{} animation_behavior:{} has_shadow:{} spaces:{:?}",
         attributes.window_id.0,
         attributes.level,
         attributes.transient,
         attributes.managed,
         attributes.can_join_all_spaces,
+        attributes.animation_behavior,
+        attributes.has_shadow,
         standin_spaces
     );
     presenter.dismiss(helper_window_id);
@@ -1608,7 +1612,44 @@ fn probe_capture_and_standin(
             "stand-in dismissal did not destroy the window exactly once".into(),
         ));
     }
-    probe_log!("standin_lifecycle=presented,dismissed,idempotent_dismiss");
+    // Recreate the production stand-in and re-read the same attributes. A
+    // one-shot check could pass while later windows silently fall back to the
+    // AppKit default animation behavior.
+    presenter.present(
+        helper_window_id,
+        standin_rect,
+        StandInContent::Snapshot(Some(screenshot)),
+    );
+    let recreated = presenter
+        .window_attributes(helper_window_id)
+        .ok_or_else(|| ProbeFailure::Failed("recreated stand-in window was not found".into()))?;
+    let presentation_fields = |attributes: &spool_platform::StandInWindowAttributes| {
+        (
+            attributes.level,
+            attributes.transient,
+            attributes.managed,
+            attributes.can_join_all_spaces,
+            attributes.corner_radius,
+            attributes.masks_to_bounds,
+            attributes.stretches_snapshot,
+            attributes.snapshot_fills_bounds,
+            attributes.animation_behavior,
+            attributes.has_shadow,
+        )
+    };
+    if presentation_fields(&recreated) != presentation_fields(&attributes) {
+        return Err(ProbeFailure::Failed(format!(
+            "recreated stand-in attributes drifted: before={attributes:?} after={recreated:?}"
+        )));
+    }
+    probe_log!(
+        "standin_window_recreated=id:{} animation_behavior:{} has_shadow:{}",
+        recreated.window_id.0,
+        recreated.animation_behavior,
+        recreated.has_shadow
+    );
+    presenter.dismiss(helper_window_id);
+    probe_log!("standin_lifecycle=presented,dismissed,idempotent_dismiss,recreated,dismissed");
     Ok(())
 }
 

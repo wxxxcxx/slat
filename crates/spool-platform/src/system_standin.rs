@@ -3,8 +3,8 @@
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
     NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView,
-    NSRunningApplication, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSRunningApplication, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
@@ -22,11 +22,18 @@ pub struct StandInWindowAttributes {
     pub transient: bool,
     pub managed: bool,
     pub can_join_all_spaces: bool,
+    pub animation_behavior: i64,
+    pub has_shadow: bool,
     pub corner_radius: f64,
     pub masks_to_bounds: bool,
     pub stretches_snapshot: bool,
     pub snapshot_fills_bounds: bool,
 }
+
+/// Spool-owned stand-ins must never inherit AppKit's automatic orderFront or
+/// orderOut animation. External application windows are handled by the AX
+/// enhanced-UI write scope instead (ADR-0021).
+const STANDIN_ANIMATION_BEHAVIOR: NSWindowAnimationBehavior = NSWindowAnimationBehavior::None;
 
 struct StandInWindow {
     window: Retained<NSWindow>,
@@ -98,6 +105,8 @@ impl SystemStandInPresenter {
             transient: behavior.contains(NSWindowCollectionBehavior::Transient),
             managed: behavior.contains(NSWindowCollectionBehavior::Managed),
             can_join_all_spaces: behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
+            animation_behavior: window.animationBehavior().0 as i64,
+            has_shadow: window.hasShadow(),
             corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
             masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
             stretches_snapshot: standin.snapshot_view.imageScaling()
@@ -176,6 +185,7 @@ impl SystemStandInPresenter {
             };
             window.setOpaque(false);
             window.setBackgroundColor(Some(&NSColor::clearColor()));
+            window.setAnimationBehavior(STANDIN_ANIMATION_BEHAVIOR);
             window.setHasShadow(self.presentation.has_shadow);
             window.setLevel(super::presentation::window_level(
                 self.presentation.window_level,
@@ -301,10 +311,10 @@ impl StandInPresenter for SystemStandInPresenter {
 #[cfg(test)]
 mod tests {
     use super::{
-        StandInPresentationSpec, configure_effect_layer, fills_superview_autoresizing_mask,
-        icon_frame, snapshot_frame,
+        STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec, configure_effect_layer,
+        fills_superview_autoresizing_mask, icon_frame, snapshot_frame,
     };
-    use objc2_app_kit::NSAutoresizingMaskOptions;
+    use objc2_app_kit::{NSAutoresizingMaskOptions, NSWindowAnimationBehavior};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CALayer;
 
@@ -362,5 +372,14 @@ mod tests {
         assert!(behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::Transient));
         assert!(behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle));
         assert!(!behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces));
+    }
+
+    #[test]
+    fn standin_windows_select_the_explicit_no_animation_behavior() {
+        assert_eq!(STANDIN_ANIMATION_BEHAVIOR, NSWindowAnimationBehavior::None);
+        assert_ne!(
+            STANDIN_ANIMATION_BEHAVIOR,
+            NSWindowAnimationBehavior::Default
+        );
     }
 }
