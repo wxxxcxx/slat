@@ -46,7 +46,7 @@ Agent 不得用 `spool-system-probe` 的运行结果冒充产品验证——
 
 ## 验收
 
-- [ ] 路径 A：跨 Space 的焦点命令只产生一次显式切换，行为可预期。
+- [ ] 路径 A：方向导航**从不**切换 Space；目标不在当前 Space 的链内时保持不动（owner 2026-11-23 修订；只有显式指定目标的命令可切换）。
 - [ ] 路径 B：点击不再把用户弹到 Space #1。
 - [ ] 既有正常行为不回退：在同一 Space 内 Focus 立即生效；替身点击仍能聚焦真实窗口。
 - [ ] 结果写入 `Evidence:` 指向的 JSON（profile、命令、run ID、outcome），
@@ -75,7 +75,7 @@ Agent 不得用 `spool-system-probe` 的运行结果冒充产品验证——
 
 1. 起点核对：`spool tree` 显示 Space #1 有受管窗口；`spool status` 显示当前在 #1。
 2. 手动切到另一个 Space（或全屏 Space），在该 Space 的 App 窗口里操作。
-3. **路径 A**：用菜单执行 Focus Left/Right（或 `spool focus left`）。目标窗口在 Space #1 时，Spool 应只显式切到 #1 一次；不得出现“先跳 #1、再切回、再被弹走”的 2–10 秒往返。目标窗口在当前 Space 时不得发生切换。
+3. **路径 A**：用菜单执行 Focus Left/Right（或 `spool focus left`）。**方向导航永不应切换 Space**（owner 2026-11-23 修订）：目标在当前 Space 的链内时正常移动焦点；找不到目标时保持不动；**不得**跳回 #1，也不得出现“先跳 #1、再切回、再被弹走”的 2–10 秒往返。只有显式指定目标的命令（`space switch <id>`、`space move --follow`）才允许切换。
 4. **路径 B**：回到另一个 Space，在屏幕任意位置点击（包括覆盖过 Space #1 替身矩形的坐标）。不得切换 Space、不得激活 #1 的替身。
 5. 路径 A/B 各重复 5 次，逐次记录当前 Space 与 `spool status`。
 6. 回归：同一 Space 内 Focus 立即生效；替身点击仍能聚焦真实窗口。
