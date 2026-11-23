@@ -148,6 +148,57 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 - 结论：**用户在全屏 Space 时，属于 Space 1 的替身窗口仍每 500ms 被
   `orderFrontRegardless` 一次。** 这是 tick 驱动、无需用户命令的跨 Space 窗口操作。
 
+## 阶段记录 3：因果方向判定（关键）
+
+对全部 54 次"跳到 Space 1"，用统一日志（`/usr/bin/log show --info --debug`）
+查 daemon 进程的 WindowServer `AppVisible` / `AppDrawing` assertion 时间，计算与
+daemon `space changed` 事件的**有符号时差**：
+
+- **27 次落在 +0.05 ~ +0.16 s（切换之后）** —— 密集簇在**之后**。
+- 24 次落在 -0.1 ~ -3.7 s（切换之前），但分散、无 0–0.5s 密集簇，
+  更像"上一次可见性事件"或周期性刷新。
+- 3 次窗口内没有。
+
+**结论：Spool 窗口在 Space 1 变得可见，是 Space 切换的*结果*，不是原因。**
+上一轮的主导假设（"Spool 窗口 order front 把 WindowServer 拉回去"）**被时间方向推翻**。
+
+另外：`spool-system-probe` 在 20:18–20:20 运行；20:19:11 那次跳转前 3.5s，
+统一日志明确记录 `spool-system-probe ... BringFrontModifier: pid=13587`、
+`role: UserInteractiveFocal`、`SetFrontProcess ... (SpoolSystemProbe)`。
+**该次跳转是测试探针把自己带到前台造成的，属于测试污染，不是产品缺陷。**
+
+## 阶段记录 4：剩下的候选（按可信度）
+
+### H1（最可能，Spool 侧）：`NSRunningApplication.activate` 引发的系统 Space 切换
+
+- 日志每次跳转前都有 `ApplicationActivated`，而 Spool 的**显式**切 Space
+  （`SLSManagedDisplaySetCurrentSpace`）从未被调用（只有 1 次 `switchSpace` 热键，
+  且失败）。所以跳转是"某 App 被激活 → macOS 跟随到它的 Space"。
+- 仓库里唯一能让 Spool 触发 App 激活的原语是
+  `writer.activate` → `NSRunningApplication.activate(.ActivateAllWindows)`
+  （`system_window_writer.rs:123-137`）。
+- 该原语的调用点全部是命令或**指针命中替身**（`interaction.rs:104-112`）。
+  指针路径用 `tree.find_leaf` 过滤，理论上当前 Space 的树为空时不会命中；
+  但 `engine.current_space` 有两个可能失配的来源：
+  1. 进入新 Space（尤其全屏 Space）后，事件批处理把 mouse-down 排在
+     `SpaceChanged` 之前，或引擎主循环超时（日志记录 max loop 1506 ms、240 次 overrun），
+     导致点击时引擎仍认为在旧 Space；
+  2. `check_and_update_focus`（`engine_host.rs:1809-1829`）会把
+     `engine.current_space` 改成 **AX 焦点窗口所在的 Space**，而不管系统当前可见 Space。
+     在菜单点击令 AX 焦点短暂落到 Space 1 的窗口时，引擎的"当前树"会变成 Space 1。
+- 一旦"当前树"变成 Space 1，下一次点击落在 Space 1 的替身矩形上就会
+  `activate_window` → 系统切到 Space 1。这解释"sometimes"与"点击"。
+
+### H2：非 Spool 原因 —— 用户/系统自身的 App 激活
+
+- 多数跳转前后 6s 内统一日志**没有**任何 `BringFrontModifier`（程序化置前），
+  说明多数激活是用户点击（Dock/窗口/菜单栏）或系统发起。日志无法区分
+  "用户点了别的 App"与"Spool 激活了某 App"。
+
+### H3：测试/探针污染（已证实至少 1 次）
+
+- 见上。
+
 ## 排除项
 
 - `canJoinAllSpaces` / `moveToActiveSpace`：仓库未使用（见上表）。
