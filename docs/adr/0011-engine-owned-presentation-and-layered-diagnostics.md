@@ -19,3 +19,11 @@
 - 调整替身、气泡、拖拽光圈、Slot Drag Handle 或 Slot 目标反馈视觉只需改 domain spec 与统一映射。
 - `scripts/check-workspace` 拒绝 product visual token 回到 platform adapter。
 - 日志查询可按 `subsystem == "com.spool" AND category == "capture"` 等条件归层。
+
+## 修订一：增加 `standin-space` category
+
+> 2026-11-23：由 ADR-0024「替身 Space 错位靠销毁重建收敛，不做迁移」触发。
+
+原来的五类 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` 无法表达「Spool 自有呈现事实与 engine 真值的对账结论」：它既不是系统事实读取（desktop），也不是布局引擎自身的写入结果（engine），更不是截图 worker 的失败（capture）。替身 Space 错位的发现、销毁、重建与放弃需要一条可按 `category == "standin-space"` 过滤的独立日志线。
+
+因此 category 表扩为六类，新增 `standin-space`；诊断级别保持既有五档 `fault / error / notice / info / debug`，不新增第六档。daemon 为呈现宿主装配独立的 reporting 实例，不复用 engine sink。

@@ -152,6 +152,10 @@ _避免_：缩略图窗口、镜像窗口、ghost window、预览窗口
 真实窗口与 Snapshot Proxy / Icon-Only Proxy 之间的一次四态切换。进入代理态必须先呈现替身再停放真实窗口；离开代理态必须先成功发起真实窗口 frame 写入再撤销替身。
 _避免_：窗口替换、proxy swap（两者没有表达覆盖与撤离的次序）
 
+**Stand-In Space Reconcile（替身 Space 对账）**：
+在每趟消费 Dirty Mark 的 reconcile 末尾，把已呈现替身的实际 Space 与 engine 的 `window_space` 真值比较；不一致就销毁该替身并标记待重建，等目标 Space 成为 Visible Space 时重新呈现。它只查 Spool 自有替身窗口的事实，不写焦点，也不回读真实窗口几何。
+_避免_：替身迁移、Space 重绑（平台没有绑定接口，这条路径只销毁后重建）
+
 **Transition Policy（过渡策略）**：
 引擎选择一次 frame 变化如何过渡的纯策略值。当前 `InstantTransition` 只报告无动画的即时变化；未来动画必须扩展同一策略，而不是绕过布局写入路径。
 _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool 自有 NSWindow）
