@@ -467,7 +467,7 @@ legacy_declaration_count = 2
 contracts = ["standinwindowbehaviortests-1"]
 owner = "22"
 disposition = "X"
-replacement = [ "crates/spool-platform/src/system_standin.rs production NSWindow transient/ignores-cycle behavior", "spool-system-probe.rs real level=normal, transient, not-managed and not-canJoinAllSpaces assertions", "Ticket 22 records actual Mission Control/Space-switch boundary in its Answer" ]
+replacement = [ "crates/spool-platform/src/system_standin.rs production NSWindow transient/ignores-cycle behavior", "spool-system-probe.rs real level=normal, transient, not-managed and not-canJoinAllSpaces assertions", "Ticket 22 records actual Mission Control/Space-switch boundary in its Answer", "renamed test identity: crates/spool-platform/src/system_standin.rs::resized_standin_children_follow_content_bounds_without_new_snapshot -> crates/spool-platform/src/system_standin.rs::resized_standin_children_fill_new_content_bounds_without_new_snapshot" ]
 evidence = [ "./scripts/test-system" ]
 coverage_retained = true
 

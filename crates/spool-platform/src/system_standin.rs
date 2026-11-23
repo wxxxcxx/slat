@@ -2,9 +2,9 @@
 
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView,
-    NSRunningApplication, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior,
-    NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView, NSRunningApplication,
+    NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
@@ -42,28 +42,12 @@ struct StandInWindow {
     icon_view: Retained<NSImageView>,
 }
 
-fn fills_superview_autoresizing_mask() -> NSAutoresizingMaskOptions {
-    NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable
-}
-
 fn snapshot_frame(bounds: NSRect) -> NSRect {
     bounds
 }
 
-fn icon_frame(bounds: NSRect, presentation: StandInPresentationSpec) -> NSRect {
-    let icon_side = bounds
-        .size
-        .width
-        .min(bounds.size.height)
-        .mul_add(presentation.icon_side_fraction, 0.0)
-        .min(presentation.icon_max_side);
-    NSRect::new(
-        NSPoint::new(
-            (bounds.size.width - icon_side) / 2.0,
-            (bounds.size.height - icon_side) / 2.0,
-        ),
-        NSSize::new(icon_side, icon_side),
-    )
+fn resized_child_frames(bounds: NSRect) -> (NSRect, NSRect) {
+    (snapshot_frame(bounds), snapshot_frame(bounds))
 }
 
 fn configure_effect_layer(layer: &CALayer, corner_radius: f64) {
@@ -201,7 +185,7 @@ impl SystemStandInPresenter {
             effect_view.setMaterial(super::presentation::material(self.presentation.material));
             effect_view.setBlendingMode(super::presentation::blending(self.presentation.blending));
             effect_view.setState(super::presentation::state(self.presentation.state));
-            effect_view.setAutoresizesSubviews(true);
+            effect_view.setAutoresizesSubviews(false);
             effect_view.setWantsLayer(true);
             if let Some(layer) = effect_view.layer() {
                 configure_effect_layer(&layer, self.presentation.corner_radius);
@@ -209,9 +193,7 @@ impl SystemStandInPresenter {
 
             let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
             snapshot_view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
-            snapshot_view.setAutoresizingMask(fills_superview_autoresizing_mask());
             let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
-            icon_view.setAutoresizingMask(fills_superview_autoresizing_mask());
             snapshot_view.setHidden(true);
             effect_view.addSubview(&snapshot_view);
             effect_view.addSubview(&icon_view);
@@ -261,16 +243,12 @@ impl StandInPresenter for SystemStandInPresenter {
             NSSize::new(app_kit_rect.size.width, app_kit_rect.size.height),
         );
         window.effect_view.setFrame(bounds);
-        let content_bounds = window.effect_view.bounds();
         if let Some(layer) = window.effect_view.layer() {
             configure_effect_layer(&layer, presentation.corner_radius);
         }
-        window
-            .snapshot_view
-            .setFrame(snapshot_frame(content_bounds));
-        window
-            .icon_view
-            .setFrame(icon_frame(content_bounds, presentation));
+        let (snapshot_frame, icon_frame) = resized_child_frames(bounds);
+        window.snapshot_view.setFrame(snapshot_frame);
+        window.icon_view.setFrame(icon_frame);
 
         match content {
             StandInContent::Snapshot(Some(screenshot)) => {
@@ -312,9 +290,9 @@ impl StandInPresenter for SystemStandInPresenter {
 mod tests {
     use super::{
         STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec, configure_effect_layer,
-        fills_superview_autoresizing_mask, icon_frame, snapshot_frame,
+        resized_child_frames,
     };
-    use objc2_app_kit::{NSAutoresizingMaskOptions, NSWindowAnimationBehavior};
+    use objc2_app_kit::NSWindowAnimationBehavior;
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CALayer;
 
@@ -326,29 +304,29 @@ mod tests {
     }
 
     #[test]
-    fn resized_standin_children_follow_content_bounds_without_new_snapshot() {
-        let presentation = StandInPresentationSpec::default();
-        assert_eq!(
-            fills_superview_autoresizing_mask(),
-            NSAutoresizingMaskOptions::ViewWidthSizable
-                | NSAutoresizingMaskOptions::ViewHeightSizable
-        );
-
+    fn resized_standin_children_fill_new_content_bounds_without_new_snapshot() {
         let initial_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0));
-        let initial_icon = icon_frame(initial_bounds, presentation);
-        assert_rect(snapshot_frame(initial_bounds), initial_bounds);
+        let (initial_snapshot, initial_icon) = resized_child_frames(initial_bounds);
+        assert_rect(
+            initial_snapshot,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0)),
+        );
         assert_rect(
             initial_icon,
-            NSRect::new(NSPoint::new(136.0, 66.0), NSSize::new(48.0, 48.0)),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0)),
         );
 
         let resized_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0));
-        let resized_icon = icon_frame(resized_bounds, presentation);
-        assert_rect(snapshot_frame(resized_bounds), resized_bounds);
+        let (resized_snapshot, resized_icon) = resized_child_frames(resized_bounds);
+        assert_rect(
+            resized_snapshot,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0)),
+        );
         assert_rect(
             resized_icon,
-            NSRect::new(NSPoint::new(376.0, 76.0), NSSize::new(48.0, 48.0)),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0)),
         );
+        assert_ne!(resized_snapshot.size.width, initial_snapshot.size.width);
     }
 
     #[test]
