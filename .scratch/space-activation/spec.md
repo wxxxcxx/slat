@@ -1,0 +1,220 @@
+# Spool 激活与 Space 边界规格（窄化激活、跨 Space 显式切换、可见 Space 不变式）
+
+## 问题陈述
+
+用户报告：在其他 Space（非第一个 Space）的**全屏窗口**里操作时（例如点菜单），
+有时会自动跳回**第一个 Space**。
+
+根因已定位（完整证据见
+[`.scratch/spool-space/space-jump-investigation.md`](../spool-space/space-jump-investigation.md)）：
+
+> Spool 交焦点用的是 `NSRunningApplication.activate(.ActivateAllWindows)`
+> （`crates/spool-platform/src/appkit.rs:97-101`，由
+> `crates/spool-platform/src/system_window_writer.rs:127` 调用）。这个方法会让 macOS
+> **切到被激活 App 的窗口所在的 Space**。而 Spool 的受管窗口**全部在第一个 Space**，
+> 所以只要 Spool 在任何别的 Space（尤其全屏 Space）里执行一次激活，用户就被拉回第一个 Space。
+
+三条决定性证据（出处同上）：
+
+1. `spool tree` 实时输出显示唯一有受管窗口的 Space 是 `#1`；`#3761`/`#3765`/`#3794`
+   的树为空。→ 激活目标必然在 `#1`，这解释了"为什么总是第一个 Space"。
+2. daemon 日志里 54 次跳到 Space 1 几乎都伴随 `ApplicationActivated`；
+   `SLSManagedDisplaySetCurrentSpace` 从未被调用。→ 是**激活**触发的系统切 Space，
+   不是 Spool 显式切换。
+3. Spool 窗口的 `AppVisible`/`AppDrawing` assertion 密集出现在跳转**之后**
+   +0.05~0.16 s。→ "窗口 order front 把 WindowServer 拉回去"被因果方向推翻。
+
+触发路径有两条：
+
+- **A 命令路径**：任何 Focus / ToggleFloating 命令都会走 `activate_window`
+  （`crates/spool-daemon/src/engine_host.rs:288-299`、`:269-278`、`:1856-1860`），
+  入口包括状态栏菜单（`Sources/SpoolAppCore/AppDelegate.swift:612-641`）、CLI 与热键。
+- **B 指针路径**：全局 mouse-down → `begin_pointer_interaction`
+  （`crates/spool-daemon/src/engine_host/interaction.rs:90-129`）命中替身后
+  `activate_window`；命中判据用的是 `engine.model().tree`（当前 Space 的树），
+  引擎 adopt 新 Space 滞后时仍按旧树命中。
+
+## 已定决策（owner 拍板，原文）
+
+1. **跨 Space 的 focus 命令：显式切到目标 Space。** 目标窗口不在当前可见 Space 时，
+   调用既有 `switch_space`（`crates/spool-platform/src/skylight.rs`，经
+   `engine_host.rs` 的命令路径）明确跳过去；不是「不激活」，也不是「仍激活靠系统行为」。
+2. **`check_and_update_focus`：忽略位于不可见 Space 的 AX 焦点。**
+   `engine.current_space` 保持不变，只记一条诊断；不得把当前树切到任何显示器上不可见的 Space。
+3. **不做「全屏硬跳过」这条独立特判。** 理由（owner 已确认理解）：替身绑定在 Space #1，
+   不会在全屏 Space 上显示，所以不存在「全屏 + 替身同时可见」。路径 B 的真实成因是引擎
+   adopt 滞后期间按旧树做坐标命中。修法 2（实时 `spaces_of_window` + `active_space` 判据）
+   已堵死；再补的兜底是「**实时 Space 读取失败或为空时一律不激活**」，而不是特判全屏。
+   若将来真需要全屏特判，另开票。
+
+## 解决方案
+
+引入一条不变量，四项修法都是它的推论：
+
+**Activation Space Invariant（激活 Space 不变式）：**
+Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
+**Window Activation**；目标不在 Visible Space 时，命令路径显式 `switch_space`
+过去，指针路径直接放弃这次激活。实时 Space 读取失败或为空时，一律不激活。
+
+配套：激活只影响**目标窗口**，不再请求把同一 App 的其他窗口一起抬到前台。
+
+## 用户故事
+
+1. 作为一个在其他 Space 用 Spool 焦点命令的用户，我想要 Spool 明确切到目标窗口的 Space，
+   以便行为可预期，而不是由 macOS 的隐式激活规则决定。
+2. 作为一个在全屏 Space 里点击的用户，我想要点击不会把我弹回第一个 Space，以便操作不被打断。
+3. 作为一个 AX 焦点短暂落在不可见 Space 窗口上的用户，我想要引擎的当前树保持不变，
+   以便气泡与分割把手不会跑到看不见的 Space 上。
+4. 作为一个激活某个窗口的用户，我想要同一 App 的其他窗口不被一起抬到前台，
+   以便激活一个窗口不会顺带改变别的 Space 的层序。
+
+## 实现决策
+
+### §1 激活 Space 不变式
+
+- 每次 Window Activation 之前，必须确认目标窗口的实时 Space 归属（
+  `DesktopReading::spaces_of_window`）包含一个 **Visible Space**。
+- Visible Space 的判据沿用 `GLOSSARY.md` 与 `EngineHost::visible_spaces()`：
+  某块显示器当前显示的 Space。多显示器时按**指针/目标所在的那块显示器**解析；
+  指针不在任何显示器内时退回 `active_space()`。
+- `Ok(Some(list))` 且 `list` 含该 Visible Space → 允许激活。
+- `Err`、`Ok(None)`、`Ok(Some(空))` → **不激活**，只记诊断。
+- 激活原语本身（`WindowWriting` / `SystemWindowWriter`）不感知 Space；
+  不变式由 `EngineHost` 在调用前保证。
+
+### §2 命令路径：跨 Space 显式切换
+
+- 适用：`EngineCommandResult::Focused`、`EngineCommandResult::ToggledFloating`，
+  以及任何以"把焦点交给某窗口"为目的的命令结果。
+- 目标窗口**在** Visible Space → 照常激活（行为与今天一致）。
+- 目标窗口**不在** Visible Space →
+  1. 从 `displays()` 解析出显示该 Space 的显示器（`current_space == Some(space)` 优先，
+     否则 `spaces` 列表包含该 Space；多块屏时活动显示器优先）。解析不到 → 不激活 + 诊断。
+  2. 复用 `switch_space_target` 已验证的序列：
+     `desktop.switch_space(space, display)` → 确认返回 `Switched`/`Noop`
+     → `engine.switch_space(space)` → `adopt_space_if_needed`
+     → `apply_layout_for(display)`。
+  3. 切换确认后再激活目标窗口。
+- 切换返回 `Unsupported`/`Failed` → **不激活**，返回失败结果并记诊断；
+  不退化成"仍激活、靠系统隐式行为"。
+- 已经由 `switch_space_target` / 容器跨屏 follow 确认切换后的激活
+  （`try_activate_focused_container`、`engine_host.rs:809`）视为已满足不变式，
+  不重复切换；但若目标窗口的实时 Space 仍不可读或与确认值不符，则不激活。
+
+### §3 指针路径：实时归属，失败即不激活
+
+- `begin_pointer_interaction` 在命中替身时，不得再用
+  `engine.model().tree.find_leaf(window_id)` 作为唯一判据。
+- 判据改为：该替身窗口的 `spaces_of_window` 必须包含**指针所在显示器**的
+  `current_space`（该显示器读不到时退回 `active_space()`）。
+- 不满足、读取失败或为空 → 该次 mouse-down **不把该替身当作交互源**：
+  不激活、不发起替身拖拽；继续按真实窗口路径判断（`window_ids_at` + 当前树）。
+- 不做显式切 Space（决策 3）：指针点击是对**当前可见内容**的操作，
+  跨 Space 的替身不该被点中。
+- 开销：`begin_pointer_interaction` 已经为 `current_split_handle_placements()` 读过一次
+  `displays()`；本规则复用这次读取，只新增一次 `spaces_of_window`
+  （Space 隔离规格实测约 0.05ms 量级）。每次 mouse-down 一次，不进入 tick 路径。
+
+### §4 焦点采纳：只接受可见 Space
+
+- `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:1809-1829`）
+  在设置 `engine.current_space` 之前，必须确认目标 Space 属于本趟
+  `sync_visible_spaces` 的可见集合。
+- 不可见 → 不切换 `engine.current_space`、不改当前树、不移动气泡与把手；
+  只记一条诊断。
+- 可见 → 行为与今天一致（含 `focus_display_id` 更新）。
+- 诊断去重：同一 `(focused_space, current_space)` 组合只记一次，
+  不得每 tick 刷一条。
+
+### §5 窄化激活
+
+- `crates/spool-platform/src/appkit.rs:97-101` 的 `activate_application` 去掉
+  `.ActivateAllWindows`，改为空 options。
+- 探针专用的 `activate_application_for_probe`（`appkit.rs:77-81`）**一并**改为空 options：
+  它运行在用户真实桌面上，`ActivateAllWindows` 同样能造成跨 Space 抬升；
+  现有探针只断言 `application_is_active` 或 `focused_window`，不依赖"抬升所有窗口"。
+- `SystemWindowWriter::activate` 仍然是
+  `NSRunningApplication.activate` → `AXRaise` → `AXMain=true` → `AXFocused=true`，
+  目标窗口的聚焦语义不变。
+
+### §6 诊断
+
+- 新增诊断只用于"因 Space 边界而放弃激活/切换"，沿用 `com.spool` 的 `engine`
+  category 与既有 `report_state_transition` / `report_error` 形态。
+- 不得在成功路径新增每 tick 日志。
+
+## 验收标准
+
+- §1：四个 daemon 激活点（`engine_host.rs:580`、`:809`、`:1850`、`:1857`）
+  在目标 Space 不可读/不可见时都不调用 `WindowWriting::activate`。
+- §2：目标窗口不在 Visible Space 时，命令发起一次 `SpaceSwitching::switch_space`，
+  且激活发生在切换确认之后；切换失败时不激活。
+- §3：替身属于不可见 Space 时，同一坐标的 mouse-down 不产生激活、不产生替身拖拽；
+  Space 读取失败同样不激活。
+- §4：AX 焦点窗口属于不可见 Space 时，`engine.current_space()` 与本趟可见集合保持一致；
+  诊断至多一条。
+- §5：production 与 probe 的激活选项都不含 `ActivateAllWindows`；
+  `writer.activate` 仍执行 `AXRaise`/`AXMain`/`AXFocused`。
+- 既有行为不回退：目标窗口本来就在 Visible Space 时，激活结果与今天一致。
+
+## 不做什么（四项修法共同）
+
+- **不**读 live frame 来决定激活（Space 归属用 `spaces_of_window`，不是坐标）。
+- **不**改任何窗口的 `collectionBehavior` / level / `orderFront*`。
+- **不**新增定时器、轮询或后台线程。
+- **不**做"全屏硬跳过"特判（决策 3）。
+- **不**改容器树布局、ratio、swap/move 语义。
+- **不**改 `SpaceSwitching` 的 `switch_space` 实现；只用它。
+- **不**把 Space 判据下沉到 `spool-platform` 的 writer；writer 保持 Space 无关。
+
+## 测试决策
+
+**什么算好测试。** 只测可观察行为，停在既有 seam 上：
+
+| seam | 类型 | 现有测试套件/位置 |
+| --- | --- | --- |
+| `begin_pointer_interaction` + `TestStandIns` + `TestDesktop` | host 行为 | `crates/spool-daemon/src/engine_host/tests.rs` |
+| `check_and_update_focus`（经 `sync_windows`） | host 行为 | 同上 |
+| 命令结果激活（`execute` + `TestWriter::activated`） | host 行为 | 同上 |
+| 激活选项 | 纯值断言 | `spool-platform` 单测（新增纯函数 seam） |
+
+必须守住的断言：
+
+- §1/§3：替身窗口的 `spaces` 只含 Space 8，`world.space`（可见）为 7，
+  mouse-down 命中该替身矩形 → `TestWorld::activated` 为空，且没有替身拖拽。
+- §1/§3：`fail_spaces_for = Some(standin)` → 同样不激活。
+- §3：替身与可见 Space 一致 → 激活，且只有一个目标窗口。
+- §2：目标窗口 `spaces` 为 `[8]`、可见为 `[7]`、`displays()` 列出 Space 8 →
+  命令产生一次 `switch_space`，激活发生在切换之后；`switch_space_outcome = Failed`
+  → 不激活。
+- §4：`focused_window` 属于 Space 8、可见集合为 `[7]` → `engine.current_space()` 仍为 7。
+- §5：激活选项不包含 `ActivateAllWindows`（production 与 probe 两个入口）。
+
+**不测什么。** 不驱动真实窗口、不依赖真实 Space、不测 macOS 的隐式激活行为本身。
+
+## 真机验证
+
+确定性测试无法证明"用户不再被弹走"——那需要真实的多 Space 桌面。
+真机验证单独成票（`issues/05-real-machine-verification.md`），记账方式：
+
+- `Requires: macos-27, accessibility, active_multi_space`
+  （需要 Space 1 有受管窗口、另一个 Space 跑一个 App；
+  有原生全屏 Space 更接近用户报告，但 `active_multi_space` 是硬前提）。
+- 缺少 profile 时结果是 `BLOCKED`，不得写成 `PASS`。
+- 执行等级 `human-required`：需要人手动点菜单/按 Spool 焦点键并观察是否跳 Space。
+- 证据写入 `.scratch/space-activation/evidence.json`，Markdown 只做人类可读摘要。
+
+## 不在范围内
+
+- 跨屏 / 跨 Space 的主动窗口迁移（已有 `.scratch/cross-display-migration/`）。
+- 全屏 Space 的其它特判。
+- 替身窗口的 collection behavior 与视觉。
+- `activate` 的异步完成语义（`switch_space` 已做 2s 确认；不新增等待策略）。
+
+## 补充说明
+
+- 本规格描述**待实现**的行为；根因、日志证据与被推翻的备选假设见
+  [`.scratch/spool-space/space-jump-investigation.md`](../spool-space/space-jump-investigation.md)。
+- 架构裁决见 [ADR-0016](../../docs/adr/0016-activation-never-implies-a-space-switch.md)。
+- 本规格不改 `GLOSSARY.md`；"Window Activation" 目前只作为
+  `WindowWriting::activate` 的动作名出现，若将来需要术语条目另起 `w-domain-modeling`。
