@@ -46,8 +46,6 @@ const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Space ignored
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActivationSpaceOrigin {
     Command,
-    /// Reserved for the pointer path (ticket space-activation/03).
-    #[allow(dead_code)]
     Pointer,
 }
 
@@ -2357,26 +2355,30 @@ where
 
     fn target_display(&self) -> Option<DisplayInfo> {
         match self.desktop.displays() {
-            Ok(displays) => {
-                let current_space = self.engine.current_space();
-                let target = current_space
-                    .and_then(|space| spool_domain::presentation_owner_display(&displays, space))
-                    .or_else(|| displays.iter().find(|display| display.is_active))
-                    .or_else(|| displays.first())
-                    .cloned();
-                if target.is_none() {
-                    self.report_error(
-                        "active display unreadable",
-                        "display inventory was empty".into(),
-                    );
-                }
-                target
-            }
+            Ok(displays) => self.target_display_in(&displays),
             Err(error) => {
                 self.report_error("active display unreadable", error.to_string());
                 None
             }
         }
+    }
+
+    /// `target_display` over an inventory the caller already read, so a caller
+    /// that needs the displays for its own purposes shares one read with it.
+    fn target_display_in(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
+        let current_space = self.engine.current_space();
+        let target = current_space
+            .and_then(|space| spool_domain::presentation_owner_display(displays, space))
+            .or_else(|| displays.iter().find(|display| display.is_active))
+            .or_else(|| displays.first())
+            .cloned();
+        if target.is_none() {
+            self.report_error(
+                "active display unreadable",
+                "display inventory was empty".into(),
+            );
+        }
+        target
     }
 
     fn read_active_space(&self) -> Option<spool_domain::SpaceId> {

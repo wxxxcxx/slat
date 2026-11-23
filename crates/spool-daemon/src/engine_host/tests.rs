@@ -47,6 +47,7 @@ struct TestWorld {
     fail_live_window_for: Option<WindowId>,
     fail_live_after_write_for: Option<WindowId>,
     fail_displays: bool,
+    fail_active_space: bool,
     fail_windows: bool,
     clamp_frames_to: Option<Rect>,
     reject_writes_for: Option<WindowId>,
@@ -100,6 +101,7 @@ impl Default for TestWorld {
             fail_live_window_for: None,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_active_space: false,
             fail_windows: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -385,7 +387,11 @@ impl DisplayAndSpaceReading for TestDesktop {
     }
 
     fn active_space(&self) -> Result<Option<SpaceId>, ReadError> {
-        Ok(Some(self.0.borrow().space))
+        let world = self.0.borrow();
+        if world.fail_active_space {
+            return Err(ReadError::Unavailable("synthetic active Space read".into()));
+        }
+        Ok(Some(world.space))
     }
 
     fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
@@ -831,6 +837,7 @@ fn host_with_state_components_and_stage_manager(
         fail_live_window_for: None,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_active_space: false,
         fail_windows: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -1480,6 +1487,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             fail_live_window_for: None,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_active_space: false,
             fail_windows: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -1639,6 +1647,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             fail_live_window_for: None,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_active_space: false,
             fail_windows: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -2311,6 +2320,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fail_live_window_for: None,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_active_space: false,
         fail_windows: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -5904,6 +5914,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_live_window_for: None,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_active_space: false,
         fail_windows: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -6022,6 +6033,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         fail_live_window_for: None,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_active_space: false,
         fail_windows: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -6206,6 +6218,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fail_live_window_for: None,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_active_space: false,
             fail_windows: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -8868,6 +8881,213 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
         origin: PointerOrigin::Local,
         point: pointer,
     });
+}
+
+/// A host whose only stand-in covers `rect`, with the two-window drag tree
+/// imported and the frame-zero activation log cleared. `displays_override` is
+/// installed before the host starts, so the startup reconcile sees the same
+/// inventory a test will click in; `None` keeps the single default display.
+fn host_with_stand_in_click_target(
+    rect: Rect,
+    displays_override: Option<Vec<DisplayInfo>>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+) {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(1), rect)),
+    };
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    if let Some(displays) = displays_override {
+        world.borrow_mut().displays = displays;
+    }
+    host.start();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(drag_tree())
+            .focused_on_window(WindowId(1))
+            .focused_on_window(WindowId(2)),
+    );
+    {
+        let mut world = world.borrow_mut();
+        world.activated.clear();
+        world.raised.clear();
+        world.backdrop.clear();
+    }
+    let _ = host.scheduler.take_for_tick();
+    (host, world)
+}
+
+fn click_pointer_at(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    world: &Rc<RefCell<TestWorld>>,
+    point: Point,
+) {
+    world.borrow_mut().pointer = point;
+    world.borrow_mut().layer_order.clear();
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point,
+    });
+}
+
+/// A refused click is not a Spool interaction at all: no Window Activation, no
+/// Focus Backdrop, no focus move, and no drag of either kind.
+fn assert_click_was_not_a_spool_interaction(
+    host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    world: &Rc<RefCell<TestWorld>>,
+) {
+    assert!(
+        world.borrow().activated.is_empty(),
+        "a refused click must not activate"
+    );
+    assert!(world.borrow().backdrop.is_empty());
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert!(
+        host.slot_drag.is_none(),
+        "a refused click must not drag a slot"
+    );
+    assert!(
+        !host.split_handle_drag.is_active(),
+        "a refused click must not drag a Split Handle"
+    );
+}
+
+#[test]
+fn clicking_a_stand_in_outside_the_visible_space_does_not_activate() {
+    let (mut host, world) =
+        host_with_stand_in_click_target(Rect::new(0.0, 25.0, 500.0, 750.0), None);
+    // The engine still believes the stand-in's window is here; only the live
+    // Space membership says it belongs elsewhere. A stale engine must not be
+    // what keeps an activation on the pointer path safe.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+
+    assert_click_was_not_a_spool_interaction(&host, &world);
+}
+
+#[test]
+fn clicking_a_stand_in_in_the_visible_space_activates_it_once() {
+    let (mut host, world) =
+        host_with_stand_in_click_target(Rect::new(0.0, 25.0, 500.0, 750.0), None);
+
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+
+    assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+    assert_eq!(host.focused_window_id(), Some(WindowId(1)));
+}
+
+#[test]
+fn clicking_a_stand_in_with_unreadable_space_membership_does_not_activate() {
+    let (mut host, world) =
+        host_with_stand_in_click_target(Rect::new(0.0, 25.0, 500.0, 750.0), None);
+    world.borrow_mut().fail_spaces_for = Some(WindowId(1));
+
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+
+    assert_click_was_not_a_spool_interaction(&host, &world);
+}
+
+#[test]
+fn clicking_a_stand_in_while_no_space_is_readable_does_not_activate() {
+    let display = DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: None,
+        current_space: None,
+        name: "Main".into(),
+        is_active: true,
+    };
+    let (mut host, world) =
+        host_with_stand_in_click_target(Rect::new(0.0, 25.0, 500.0, 750.0), Some(vec![display]));
+    world.borrow_mut().fail_active_space = true;
+
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+
+    assert_click_was_not_a_spool_interaction(&host, &world);
+}
+
+#[test]
+fn clicking_a_stand_in_on_another_display_does_not_activate() {
+    let (mut host, world) = host_with_stand_in_click_target(
+        Rect::new(1000.0, 25.0, 500.0, 750.0),
+        Some(side_by_side_displays(SpaceId(7), SpaceId(8))),
+    );
+    // Window 1 belongs to the left display's Space; the click is on the right
+    // display, where another Space is visible.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(7)]);
+
+    click_pointer_at(&mut host, &world, Point::new(1400.0, 400.0));
+
+    assert_click_was_not_a_spool_interaction(&host, &world);
+}
+
+#[test]
+fn clicking_a_stand_in_in_the_pointer_display_space_activates_it() {
+    let (mut host, world) = host_with_stand_in_click_target(
+        Rect::new(1000.0, 25.0, 500.0, 750.0),
+        Some(side_by_side_displays(SpaceId(7), SpaceId(8))),
+    );
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+
+    click_pointer_at(&mut host, &world, Point::new(1400.0, 400.0));
+
+    assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+}
+
+#[test]
+fn clicking_a_stand_in_off_every_display_falls_back_to_the_active_space() {
+    let (mut host, world) =
+        host_with_stand_in_click_target(Rect::new(2000.0, 25.0, 500.0, 750.0), None);
+
+    click_pointer_at(&mut host, &world, Point::new(2200.0, 400.0));
+
+    assert_eq!(
+        world.borrow().activated,
+        vec![WindowId(1)],
+        "with no display under the pointer the active Space decides"
+    );
+}
+
+#[test]
+fn clicking_a_stand_in_on_a_display_without_a_current_space_uses_the_active_space() {
+    let display = DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: None,
+        name: "Main".into(),
+        is_active: true,
+    };
+    let (mut host, world) =
+        host_with_stand_in_click_target(Rect::new(0.0, 25.0, 500.0, 750.0), Some(vec![display]));
+
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+
+    assert_eq!(
+        world.borrow().activated,
+        vec![WindowId(1)],
+        "a display without a current Space falls back to the active Space"
+    );
 }
 
 #[test]

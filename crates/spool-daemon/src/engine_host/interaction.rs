@@ -1,3 +1,4 @@
+use super::ActivationSpaceOrigin;
 use super::EngineHost;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, PointerCursor,
@@ -127,7 +128,21 @@ where
             self.refresh_pointer_cursor_at(point);
             return;
         }
-        let placements = self.current_split_handle_placements();
+        // One inventory read serves both the Split Handle hit test and the
+        // stand-in Space check below. An unreadable inventory leaves the
+        // pointer display unknown, which is the same position as a pointer
+        // that is on no display: the active Space decides.
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                Vec::new()
+            }
+        };
+        let placements = self
+            .target_display_in(&displays)
+            .map(|display| self.split_handle_placements_for(&display))
+            .unwrap_or_default();
         if self
             .engine
             .current_space()
@@ -139,10 +154,74 @@ where
             return;
         }
         if let Some(window_id) = self.standins.stand_in_at(point) {
+            // A click operates on what is already visible, so a stand-in is
+            // only an interaction source while it really belongs to the Space
+            // under the pointer. Crossing a Space here would yank the user to
+            // another Space through the activation itself.
+            if !self.stand_in_is_in_pointer_space(window_id, point, &displays) {
+                return;
+            }
             self.focus_window_in_current_space(window_id);
-            self.activate_window(window_id);
+            self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Pointer);
             self.present_focus_backdrop();
         }
+    }
+
+    /// Whether a stand-in hit is inside the Visible Space under the pointer.
+    ///
+    /// The pointer's Space is the one its display currently shows; when the
+    /// pointer sits on no display, or that display reports no Space, the
+    /// system active Space stands in. An unreadable Space, or unreadable
+    /// membership, fails closed: the click is not a Spool interaction.
+    fn stand_in_is_in_pointer_space(
+        &self,
+        window_id: spool_domain::WindowId,
+        point: spool_domain::Point,
+        displays: &[spool_domain::DisplayInfo],
+    ) -> bool {
+        let Some(space) = self.visible_space_under_pointer(point, displays) else {
+            self.report_activation_space_refusal(
+                window_id,
+                "pointer Space is unreadable: no display Space and no active Space".into(),
+            );
+            return false;
+        };
+        match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) if spaces.contains(&space) => true,
+            Ok(Some(spaces)) => {
+                self.report_activation_space_refusal(
+                    window_id,
+                    format!(
+                        "stand-in is not in the pointer's Space #{}: live {spaces:?}",
+                        space.0
+                    ),
+                );
+                false
+            }
+            Ok(None) => {
+                self.report_activation_space_refusal(
+                    window_id,
+                    "live Space membership is unavailable".into(),
+                );
+                false
+            }
+            Err(error) => {
+                self.report_activation_space_refusal(window_id, error.to_string());
+                false
+            }
+        }
+    }
+
+    fn visible_space_under_pointer(
+        &self,
+        point: spool_domain::Point,
+        displays: &[spool_domain::DisplayInfo],
+    ) -> Option<SpaceId> {
+        displays
+            .iter()
+            .find(|display| display.frame.contains(point))
+            .and_then(|display| display.current_space)
+            .or_else(|| self.desktop.active_space().ok().flatten())
     }
 
     fn begin_slot_drag_at(
@@ -348,6 +427,13 @@ where
         let Some(display) = self.target_display() else {
             return Vec::new();
         };
+        self.split_handle_placements_for(&display)
+    }
+
+    fn split_handle_placements_for(
+        &self,
+        display: &spool_domain::DisplayInfo,
+    ) -> Vec<spool_domain::SplitHandlePlacement> {
         let Some(view) = self.engine.current_space_view() else {
             return Vec::new();
         };

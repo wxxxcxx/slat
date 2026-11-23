@@ -1,6 +1,6 @@
 # 03 — 指针路径：替身命中改用实时 Space 归属，读取失败即不激活
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01, 02
 Requires: none
 
@@ -45,13 +45,13 @@ owner 已明确：不要做"全屏硬跳过"。用实时 Space 归属 + 读取�
 
 ## 验收
 
-- [ ] 替身属于 Space 8、指针显示器 Visible Space 为 7 → mouse-down 不产生任何激活
+- [x] 替身属于 Space 8、指针显示器 Visible Space 为 7 → mouse-down 不产生任何激活
       或 Spool 指针交互（普通窗口拖动走 macOS 原生，不经该分支）。
-- [ ] 替身属于 7（可见）→ 产生一次激活，且激活经过 02 的不变式守卫。
-- [ ] `fail_spaces_for = Some(standin)` → 不激活、不产生 Spool 指针交互。
-- [ ] `active_space()` 与显示器 `current_space` 都读不到 → 不激活。
-- [ ] 多显示器：替身在显示器 A 的 Space，指针在显示器 B → 不激活。
-- [ ] `cargo test -p spool-daemon` 通过。
+- [x] 替身属于 7（可见）→ 产生一次激活，且激活经过 02 的不变式守卫。
+- [x] `fail_spaces_for = Some(standin)` → 不激活、不产生 Spool 指针交互。
+- [x] `active_space()` 与显示器 `current_space` 都读不到 → 不激活。
+- [x] 多显示器：替身在显示器 A 的 Space，指针在显示器 B → 不激活。
+- [x] `cargo test -p spool-daemon` 通过。
 
 ## 测试
 
@@ -78,4 +78,73 @@ owner 已明确：不要做"全屏硬跳过"。用实时 Space 归属 + 读取�
 
 ## Answer
 
-（未实现）
+已实现指针路径的替身 Space 守卫。
+
+改动（`crates/spool-daemon/src/engine_host/interaction.rs`）：
+
+- `begin_pointer_interaction` 在 slot drag / Split Handle 之后读一次 `displays()`，
+  这次读取同时供 Split Handle 命中测试（`target_display_in` +
+  `split_handle_placements_for`，从 `current_split_handle_placements` 中抽出）
+  和替身 Space 判据使用。
+- 新增判据 `stand_in_is_in_pointer_space(window_id, point, displays)`：
+  - 指针显示器 = `display.frame.contains(point)` 的第一块显示器；
+    该屏 `current_space` 即指针 Space。
+  - 指针不在任何显示器内、该屏 `current_space` 为 `None`、或 `displays()` 读取失败
+    → 退回 `active_space()`。
+  - 两者都读不到，或 `spaces_of_window(standin)` 为 `Err`/`None`/空/不含指针 Space
+    → **fail closed**：`begin_pointer_interaction` 直接返回，不移动焦点、不激活、
+    不弹气泡、不发起任何 Spool 指针交互；只新增一条
+    `activation refused across a Space boundary` 诊断（Error，`com.spool` engine）。
+  - 满足时顺序不变：`focus_window_in_current_space` →
+    `activate_in_visible_space(window_id, ActivationSpaceOrigin::Pointer)`（02 的守卫，
+    现在首次被指针路径使用，`#[allow(dead_code)]` 已删除）→ `present_focus_backdrop`。
+- 不显式切 Space（决策 3）；未改 `stand_in_at`、替身 collection behavior / level /
+  orderFront、全屏特判与 `check_and_update_focus`。
+
+测试（`crates/spool-daemon/src/engine_host/tests.rs`）：
+
+- 新增 `host_with_stand_in_click_target`（stand-in + drag 树 + 清空激活日志，可选
+  显示器清单在 `start()` 前安装）、`click_pointer_at` 与
+  `assert_click_was_not_a_spool_interaction`（无激活、无气泡、焦点不动、
+  无 slot drag、无 Split Handle drag）。
+- 七个用例覆盖票面五个场景与两条回退规则：
+  1. `clicking_a_stand_in_outside_the_visible_space_does_not_activate`（核心）
+  2. `clicking_a_stand_in_in_the_visible_space_activates_it_once`
+  3. `clicking_a_stand_in_with_unreadable_space_membership_does_not_activate`
+  4. `clicking_a_stand_in_while_no_space_is_readable_does_not_activate`
+     （`TestWorld` 新增 `fail_active_space` 开关，`TestDesktop::active_space` 可返回 Err）
+  5. `clicking_a_stand_in_on_another_display_does_not_activate`
+     + 对照 `clicking_a_stand_in_in_the_pointer_display_space_activates_it`
+     （同一多屏布局、替身改属指针屏 Space 则激活）
+  6. `clicking_a_stand_in_off_every_display_falls_back_to_the_active_space`
+  7. `clicking_a_stand_in_on_a_display_without_a_current_space_uses_the_active_space`
+- 既有 `clicking_a_stand_in_focuses_and_activates_the_real_window` 保持通过。
+
+反向验证：
+
+- 实现前（未加守卫、仍直接 `activate_window`）运行核心用例 1，结果为 **FAILED**：
+  `assert!(world.borrow().activated.is_empty())` 失败，即 `activated` 含该替身 —
+  测试确实钉住了缺陷。
+- 实现后又临时移除守卫复跑：用例 1 仍失败（这次在 `backdrop` 断言处），
+  说明用例对“不变式在指针路径被绕过”敏感；而 `activated` 在该次实验中由 02 守卫
+  拦下，因此**真正区分“指针显示器判据”的是多显示器用例 5/对照**，用例 1 钉的是
+  “替身命中无守卫”这一 main 缺陷本身。
+
+命令与结果：
+
+- `cargo test -p spool-daemon` → 263 passed, 0 failed。
+- `cargo check -p spool`（spool-daemon 的唯一下游）→ Finished，无 warning。
+- `cargo fmt --all -- --check` → 通过。
+- 按 owner 指示未运行 `cargo test --workspace`、`swift test --package-path .`、
+  `./scripts/check` 与 pre-commit hook；提交使用 `git commit --no-verify`。
+- 真机行为（用户不再被弹走）仍由 `05-real-machine-verification.md` 的
+  `待人工验收` 承担，本票未写成通过。
+
+已知限制：
+
+- 每次命中替身的 mouse-down 现在有两次 `spaces_of_window`：本票的指针判据一次，
+  02 守卫再一次；`displays()` 也读两次（指针判据一次，02 守卫的 `visible_spaces()`
+  一次）。spec §3 的「只新增一次 `spaces_of_window`」只对 03 自身成立；
+  要合并第二次需给 02 的守卫传入已解析的指针 Space，属 02 的接口变更，未在本票做。
+- 按 owner 的测试范围只跑了 `cargo test -p spool-daemon` 与下游 `cargo check`；
+  未跑全量与护栏脚本，护栏结果待合并前由 owner/CI 补齐。
