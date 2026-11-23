@@ -1,0 +1,50 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "BLOCKED",
+  "runtime_commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+  "profiles": {
+    "macos-27": "PASS",
+    "multi-space": "BLOCKED",
+    "skylight": "UNVERIFIED",
+    "visual-observation": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "note": "BLOCKED: only one ordinary Space exists and RM-CAPTURE-002 is not registered in the runner/runbook (ticket 03's first checkbox is still an implementation item). All probe cases additionally hit the shared AX precondition. No standin-space Notice was collected."
+  }
+}

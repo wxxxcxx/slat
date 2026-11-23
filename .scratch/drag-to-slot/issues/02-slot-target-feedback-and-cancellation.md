@@ -52,3 +52,21 @@ swift test --package-path .                    # PASS (15 tests / 3 suites)
 初始权限探针回报 `AX 0`、`SC 0`。`RM-VISUAL-003` 因当前会话没有可用的人类 `visual-observation` 验收而保持 `BLOCKED`；没有把截图、确定性测试或系统 probe 写成人类视觉 PASS。因此本票不标记 `resolved`，等待具备 Accessibility、Screen Recording 与人类视觉观察的环境完成最后一项验收。
 
 Runtime commit: `6f756f363cdb30365a1484fe0de961ef4099346c`.
+
+### 2026-11-23 真机执行（prepare 完成，人工验收未执行）
+
+- 执行 commit `4f644ac25c93bf7f638aba37234b7e0fddac7cf8`（clean worktree），macOS `27.0.1` build `26A434`，arm64，单显示器；Accessibility 与 Screen Recording granted。
+- `./scripts/real-machine-regression prepare RM-VISUAL-003 --json` → run `20261123T222543-81391`，manifest `PREPARED`，instructions `.build/real-machine-regression/20261123T222543-81391/human-instructions.md`。
+- 人工视觉验收仍未执行；`visual-observation` 无法由 agent 代签，因此 `RM-VISUAL-003` 保持 `BLOCKED`，没有写成 PASS。
+- 同一环境下 `RM-INPUT-002`（Slot Drag 自动交换/隔离）会先撞到共享前置 `AX window notification set mismatch ... got {}`（core run `20261123T222558-81531`），不能作为本次反馈验收的替代证据。
+
+### 给 owner 的逐步操作清单（`RM-VISUAL-003`）
+
+1. 保持 daemon 运行，准备一个含聚焦平铺 Slot 的布局，并打开至少两个同 Space 的有效目标 Slot 和一个 Floating 窗口。
+2. 从聚焦 Slot 的 24×18 Slot Drag Handle 按住开始拖动：确认源 Slot 高亮、所有有效目标出现非遮挡轮廓。
+3. 把指针依次移到：有效目标中心（确认更强的 hover active）、空白区域、Floating 窗口、其他 Space 的窗口区域（确认这些区域不显示可投放状态）。
+4. 在无效区域松手：确认目标反馈全部清除、光标恢复 Arrow、Window Chain / Slot Profile / focus / 槽位几何都不变。
+5. 再在有效目标松手：确认只交换源/目标 Slot 内容、槽位几何不变、focus 跟随源 WindowID、没有残留 overlay。
+6. 分别在拖动中切换 Space、改变窗口最小化/隐藏状态，确认手势取消且没有 stuck 布局闸门。
+7. 截图或短录像后运行 `./scripts/real-machine-regression verify RM-VISUAL-003 --result pass|fail|blocked --evidence <path> --json`。
+8. 判断标准：源/目标/hover 三态清晰且不遮内容；无效区域无反馈；取消与提交都幂等、零残留。

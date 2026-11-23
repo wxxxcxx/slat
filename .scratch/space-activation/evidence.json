@@ -1,0 +1,49 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "BLOCKED",
+  "runtime_commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "active_multi_space": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "note": "BLOCKED: active_ordinary_spaces = 1, so active_multi_space is BLOCKED; tickets 02, 03 and 04 are still ready-for-agent, so the code path is not fully landed either. No path A/B was executed and no spool-system-probe result is used as product verification."
+  }
+}

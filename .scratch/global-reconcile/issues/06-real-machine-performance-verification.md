@@ -41,6 +41,21 @@ Requires: macos-27, multi-display, accessibility, screen-recording, performance-
 
 双轴评审后由一个全新实现窗口一次性修复：同一 tick 只解析一次 Visible Space topology；首次可见测试改走真实 Space-change 事件入口；已管理窗口不再因可管理过滤器或临时缺失 bounds 被误删；不可见浮窗保留并在真实消失时清理；空 Visible 集合零写入；同时更新 floating 与每屏 layout ownership 契约及 ADR。
 
+### 2026-11-23 真机重跑（BLOCKED，未计入 PASS）
+
+执行 commit `4f644ac25c93bf7f638aba37234b7e0fddac7cf8`（clean worktree），macOS `27.0.1` build `26A434`，arm64，单显示器；Accessibility 与 Screen Recording granted。
+
+当前环境 profile（`./scripts/feature-preflight --deep --json`）：`accessibility` PASS、`screen_capture` PASS；`active_multi_space`、`multi_display`、`display_move_targets`、`window_space_write` 全部 **BLOCKED**。`window_space_write` 的理由是共享前置 `AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}`。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `./scripts/real-machine-regression run --case RM-PERF-001 --json` | `20261123T222353-79089` | `UNVERIFIED`（case 契约有文档，但 runner 尚无可执行 fixture） |
+| `./scripts/real-machine-regression run --case RM-PERF-002 --json` | `20261123T222407-79297` | FAIL：AX 前置错误（首轮 `20261123T222346-78971` 被 SIGKILL，未取到 case_result，不计） |
+| `./scripts/real-machine-regression run --case RM-PERF-003 --json` | `20261123T222331-78767` | FAIL：AX 前置错误 |
+| `./scripts/real-machine-regression run --suite core --json` | `20261123T222558-81531` | 2 PASS（`RM-ENV-001` 1.237s、`RM-CLEANUP-001` 0.227s）/ 16 FAIL，全部同一 AX 前置错误；`multi-display` 三项连环境 BLOCKED 都未走到 |
+
+因此本票在 2026-11-23 的可执行部分只有 `RM-ENV-001` 与 `RM-CLEANUP-001`，性能与多显示器验收整体记为 `BLOCKED`：AX 前置阻塞（所有 probe case）+ 单显示器（`multi-display`）+ 无 `RM-PERF-001` fixture。没有把旧 run 的 15 PASS 冒充当前 commit 的证据，也没有把 SIGKILL 轮次写成结果。
+
 ## Comments
 
 - 分诊（2026-11-21）：自动化部分与已记录的人工验收见 Answer。剩余 5 个验收框要求双屏、跨 Space 的窗口关闭/迁移组合、SoC 能耗采样与运行时故障注入；本机只有一块显示器，`powermetrics` 需要 root。因此本票保持 `ready-for-human`，不把暂缓项写成已验证。

@@ -1,0 +1,84 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "BLOCKED",
+  "runtime_commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen-recording": "PASS",
+    "multi-display": "BLOCKED",
+    "multi-space": "BLOCKED",
+    "performance-tools": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "runs": [
+      {
+        "run_id": "20261123T222353-79089",
+        "case": "RM-PERF-001",
+        "status": "UNVERIFIED",
+        "reason": "case contract is documented but no executable fixture is implemented yet"
+      },
+      {
+        "run_id": "20261123T222346-78971",
+        "case": "RM-PERF-002",
+        "status": "FAIL",
+        "reason": "probe exited -9 without a case_result event; not counted as a result"
+      },
+      {
+        "run_id": "20261123T222407-79297",
+        "case": "RM-PERF-002",
+        "status": "FAIL",
+        "reason": "AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      },
+      {
+        "run_id": "20261123T222331-78767",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      },
+      {
+        "run_id": "20261123T222558-81531",
+        "case": "core",
+        "status": "FAIL",
+        "reason": "2 PASS / 16 FAIL; all failures are the shared AX precondition: AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      }
+    ],
+    "note": "Ticket 06: only RM-ENV-001 and RM-CLEANUP-001 are executable on this commit. Ticket 04: real dual-display Visible Space behavior remains BLOCKED (display_count = 1). powermetrics still needs root, so SoC energy/wakeups were not collected."
+  }
+}

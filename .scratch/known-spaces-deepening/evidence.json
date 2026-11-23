@@ -129,5 +129,62 @@
     "RM-PERF-003 real-drag cadence is marginal on this machine: 29.74Hz in the 20261120T040540-52416 core run at 80f314e2 (FAIL against the 30..=75Hz band), 30.26Hz standalone in 20261120T041417-56157, 30.31Hz in the 20261120T043323-69784 core run at 90c9653e, and 30.26Hz in this core run (PASS). The band and the probe were not changed.",
     "RM-PERF-003 debug-only overrun injection is recorded as NOT OBSERVED for release builds, as documented in the runbook.",
     "Two pre-existing risks stay open and need EngineCommand/RPC wire decisions: screen_bounds last-writer-wins, and ToggledFloating { layer: None } reusing one value for two causes."
-  ]
+  ],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "human_prepare": [
+      {
+        "case": "RM-VISUAL-001",
+        "run_id": "20261123T222543-81397",
+        "status": "PREPARED"
+      },
+      {
+        "case": "RM-VISUAL-002",
+        "run_id": "20261123T222420-79539",
+        "status": "PREPARED"
+      },
+      {
+        "case": "RM-VISUAL-003",
+        "run_id": "20261123T222543-81391",
+        "status": "PREPARED"
+      },
+      {
+        "case": "RM-VISUAL-004",
+        "run_id": "20261123T222544-81403",
+        "status": "PREPARED"
+      },
+      {
+        "case": "RM-DISPLAY-002",
+        "run_id": "20261123T222544-81409",
+        "status": "PREPARED"
+      },
+      {
+        "case": "RM-FAIL-001",
+        "run_id": null,
+        "status": "NOT PREPARABLE",
+        "reason": "prepare/verify only accept runner == human; the registry marks RM-FAIL-001 as unverified"
+      }
+    ],
+    "note": "Four of five human cases are prepared; RM-FAIL-001 cannot be prepared by the harness. No verify was executed and no human conclusion is claimed. RM-DRAG-001 no longer exists and is replaced by RM-VISUAL-004 (Chrome tab transfer) plus RM-INPUT-002 (Slot Drag)."
+  }
 }

@@ -32,3 +32,10 @@ Status: ready-for-human
 ## Comments
 
 - 分诊（2026-11-21）："真机验证双显示器分别显示不同 Space 时…"这一条验收框原先被勾选，但 Answer 明确写着本机 `NSScreen.screens.count = 1`、真实双屏拔插与跨屏 Manual Reconcile 未验证。因此取消该勾选并把本票降回 `ready-for-human`，与同一 feature 的 06 号票保持一致；自动化与注入端口证据保留在 Answer 里。
+
+### 2026-11-23 真机执行（BLOCKED，单屏）
+
+- 执行 commit `4f644ac25c93bf7f638aba37234b7e0fddac7cf8`（clean worktree）。
+- `./scripts/real-machine-regression preflight --json`：`display_count = 1`，唯一活动显示器 `37D8832A-2D66-02CA-B9F7-8F30A301B230`（1470×956）。
+- `./scripts/feature-preflight --deep --json`：`multi_display` 与 `display_move_targets` 均 **BLOCKED**。
+- 因此“双显示器分别显示不同 Space”无法构造，本票最后一条验收框保持 `BLOCKED (single display)`，不伪造 PASS。

@@ -25,3 +25,13 @@ Evidence: .scratch/write-protocol-without-readback/evidence.json
 - [ ] `scripts/test-real-machine-doc-contracts.py` 的 `parsed_evidence()` 只更新数值，不改断言
 - [ ] 标记消失后 `./scripts/check` exit 0，且此时它真正校验了真机契约（不再提前返回）
 - [ ] 票据 01 置 `resolved`，`RM-WRITE-001` 重写分支若仍未在真机触发，继续如实记录为「确定性覆盖」
+
+## Answer
+
+### 2026-11-23 真机执行（BLOCKED，单屏）
+
+- 执行 commit `4f644ac25c93bf7f638aba37234b7e0fddac7cf8`（clean worktree）。
+- `preflight`：`display_count = 1`；`feature-preflight --deep --json` 的 `multi_display`、`display_move_targets` 仍为 **BLOCKED**（`window_space_write` 也因共享 AX 前置失败而 BLOCKED）。
+- 本票的全部验收框都依赖第二块显示器，因此在当前主机上整体为 `BLOCKED (single display)`；没有重跑 core suite 冒充 `18/18 PASS`，也没有改 `## Current HEAD Evidence` 的 pending marker。
+- 阻塞边仍成立：票据 01（`ready-for-human`）继续由本票阻塞，本票不解阻。
+- 解除条件不变：接上第二块显示器 → `multi_display`/`display_move_targets` 变 PASS → 在干净 runtime commit 上重跑 core suite、`RM-SPACE-002`、`RM-DISPLAY-003` → 刷新四份 evidence 与 runbook，再让票据 01 转 `resolved`。

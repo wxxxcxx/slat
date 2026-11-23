@@ -77,5 +77,44 @@
     "RM-INPUT-002 Slot Drag swap, focus follow, unchanged Slot Profile, and exactly-one interactive layout are implemented but not executed on a real desktop.",
     "RM-VISUAL-004 Chrome tab transfer has no human visual observation.",
     "Cross-Space, cross-display, and Tiling/Floating inter-drag remain out of scope for this ticket."
-  ]
+  ],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "runs": [
+      {
+        "run_id": "20261123T222558-81531",
+        "case": "RM-INPUT-002",
+        "status": "FAIL",
+        "reason": "AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      }
+    ],
+    "human_prepare": [
+      {
+        "case": "RM-VISUAL-003",
+        "run_id": "20261123T222543-81391",
+        "status": "PREPARED"
+      }
+    ],
+    "note": "RM-VISUAL-003 prepare done; human feedback observation not executed. The automatic RM-INPUT-002 path is blocked by the shared AX precondition."
+  }
 }
