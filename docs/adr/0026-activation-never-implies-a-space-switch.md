@@ -32,8 +32,9 @@ macOS 的 `NSRunningApplication.activate` 会在系统设置
 - **跨 Space 时不激活（只改焦点状态）**：否决。用户会看到焦点状态变了但键盘输入
   还在旧窗口，违背"焦点必须可操作"的既有语义。
 - **在全屏 Space 上硬跳过激活**：否决。替身绑定在各自 Space，不会出现在全屏 Space，
-  "全屏 + 替身同时可见"并不存在；真实成因是引擎 adopt 滞后期间按旧树命中。
-  用可见 Space 判据 + fail closed 已覆盖，特判全屏只会掩盖真实条件。
+  "全屏 + 替身同时可见"并不存在；真实成因是替身命中缺少 Space 守卫
+  （`stand_in_at` 按所有 Space 的 `presented_rects` 命中，命中即激活），引擎 adopt
+  滞后只是加重条件。用可见 Space 判据 + fail closed 已覆盖，特判全屏只会掩盖真实条件。
 - **在 `spool-platform` 的 writer 内部做 Space 判断**：否决。writer 是 Space 无关的
   窗口写入 port；把 Space 策略放进去会让平台 adapter 依赖桌面读数，破坏分层。
 - **只在指针路径修，命令路径保持现状**：否决。命令路径（状态栏菜单/CLI/热键）

@@ -26,15 +26,19 @@
 
 触发路径有两条：
 
-- **A 命令路径**：任何 Focus / ToggleFloating 命令都会走 `activate_window`
+- **A 命令路径**：Focus 命令在焦点实际变化、或显式切层（`FocusCommand::Floating` /
+  `Tiling`）时走 `activate_window`；ToggleFloating 切换层级时同样会激活
   （`crates/spool-daemon/src/engine_host.rs:446-466`、`:424-442`、`:2794-2798`），
   入口包括状态栏菜单（`Sources/SpoolAppCore/AppDelegate.swift:757-794`）、CLI 与热键。
+  注意：菜单点 Focus 但焦点没有变化时**未必**激活——这与"52/54 次跳转前后没有热键
+  记录"的解释有关。
 - **B 指针路径**：全局 mouse-down → `begin_pointer_interaction`
-  （`crates/spool-daemon/src/engine_host/interaction.rs:90-129`）命中替身后
-  `activate_window`；命中判据用的是 `engine.model().tree`（当前 Space 的树），
-  引擎 adopt 新 Space 滞后时仍按旧树命中。
+  （`crates/spool-daemon/src/engine_host/interaction.rs:110-146`）→
+  `standins.stand_in_at(point)` 命中替身 → `activate_window`（`:141-145`）。
+  **命中没有任何 Space 守卫**：`stand_in_at` 按所有 Space 的 `presented_rects` 命中，
+  任意坐标落在任意 Space 的替身矩形上都会无条件激活；引擎 adopt 滞后只是加重条件。
 
-## 已定决策（owner 拍板，原文）
+## 已定决策（owner 拍板；第 3 条的成因描述已按 main 语义校正）
 
 1. **跨 Space 的 focus 命令：显式切到目标 Space。** 目标窗口不在当前可见 Space 时，
    调用既有 `switch_space`（`crates/spool-platform/src/skylight.rs`，经
@@ -42,10 +46,12 @@
 2. **`check_and_update_focus`：忽略位于不可见 Space 的 AX 焦点。**
    `engine.current_space` 保持不变，只记一条诊断；不得把当前树切到任何显示器上不可见的 Space。
 3. **不做「全屏硬跳过」这条独立特判。** 理由（owner 已确认理解）：替身绑定在 Space #1，
-   不会在全屏 Space 上显示，所以不存在「全屏 + 替身同时可见」。路径 B 的真实成因是引擎
-   adopt 滞后期间按旧树做坐标命中。修法 2（实时 `spaces_of_window` + `active_space` 判据）
-   已堵死；再补的兜底是「**实时 Space 读取失败或为空时一律不激活**」，而不是特判全屏。
-   若将来真需要全屏特判，另开票。
+   不会在全屏 Space 上显示，所以不存在「全屏 + 替身同时可见」。路径 B 的成因是
+   **替身命中缺少 Space 守卫**（`stand_in_at` 按所有 Space 的 `presented_rects` 命中，
+   命中即激活）；引擎 adopt 滞后只是加重条件，不是成因。修法 2（实时
+   `spaces_of_window` + 可见 Space 判据）已堵死；再补的兜底是「**实时 Space 读取失败
+   或为空时一律不激活**」，而不是特判全屏。若将来真需要全屏特判，另开票。
+   *（2026-11-23 按 main 语义校正了成因描述，决策内容不变。）*
 
 ## 解决方案
 
@@ -103,12 +109,15 @@ Spool 只在目标窗口属于某个 **Visible Space** 时才对该窗口发起
 
 ### §3 指针路径：实时归属，失败即不激活
 
-- `begin_pointer_interaction` 在命中替身时，不得再用
-  `engine.model().tree.find_leaf(window_id)` 作为唯一判据。
-- 判据改为：该替身窗口的 `spaces_of_window` 必须包含**指针所在显示器**的
+- 现状：`begin_pointer_interaction` 在 `standins.stand_in_at(point)` 命中替身后
+  **没有任何 Space 校验**就 `activate_window`（`interaction.rs:141-145`）；
+  `stand_in_at` 按所有 Space 的 `presented_rects` 命中。旧版本的 `tree.find_leaf`
+  守卫在 main 上已不存在。
+- 必须补上判据：该替身窗口的 `spaces_of_window` 必须包含**指针所在显示器**的
   `current_space`（该显示器读不到时退回 `active_space()`）。
-- 不满足、读取失败或为空 → 该次 mouse-down **不把该替身当作交互源**：
-  不激活、不发起替身拖拽；继续按真实窗口路径判断（`window_ids_at` + 当前树）。
+- 不满足、读取失败或为空 → 该次 mouse-down **不把该替身当作交互源**：不激活、
+  不发起任何 Spool 指针交互。该 handler 只负责 slot drag、split handle 与替身点击；
+  普通窗口拖动由 macOS 原生处理，不存在真实窗口回退分支。
 - 不做显式切 Space（决策 3）：指针点击是对**当前可见内容**的操作，
   跨 Space 的替身不该被点中。
 - 开销：`begin_pointer_interaction` 已经为 `current_split_handle_placements()` 读过一次

@@ -42,8 +42,8 @@ Type: task
      多屏时活动显示器优先），解析不到 → 不激活 + 诊断。
    - 切换失败（`Unsupported`/`Failed`）→ 不激活、返回失败结果、记诊断。
 3. 已确认切换后的三个激活点加守卫（不重复切换）：
-   display focus（`:1231`）、容器 follow（`:1455`）、
-   `try_activate_focused_container`（`:2788`）；
+   display focus（`:1231`；现在直接激活 candidate，不再按 split 展开，守卫同样适用）、
+   容器 follow（`:1455`）、`try_activate_focused_container`（`:2788`）；
    实时归属不可读或与确认的 `space` 不符时不激活。
 4. 诊断：仅新增"因 Space 边界放弃/切换激活"的事件，不增加每 tick 日志。
 

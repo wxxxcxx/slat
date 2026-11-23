@@ -21,7 +21,8 @@ Space；AX 焦点落在不可见 Space 的窗口时，当前树保持不变，�
 
 后果：`engine.current_space` 可以与系统可见 Space 不一致。这会让
 `present_focus_backdrop` / `present_current_interaction` 在不可见 Space 上摆气泡与把手，
-也会让"当前树"错误地包含别的 Space 的窗口——这是 03 那条指针误命中的前置条件之一。
+也会让"当前树"错误地包含别的 Space 的窗口——这会加重 03 那条指针误命中
+（但不是它的必要条件；03 的成因是替身命中缺少 Space 守卫）。
 
 ## 范围
 

@@ -134,19 +134,23 @@ order front / 提升 level / 触发 activate，把 WindowServer 拉回那个 Spa
 - 公开文档确认：激活是否切换 Space 取决于系统设置
   "When switching to an application, switch to a Space with open windows"（默认开）。
 
-### 关键的结构性发现：替身会在别的 Space 上被反复 order front
+### 关键的结构性发现：跨 Space 的替身会被保留，但不再刷新
 
 - 快照线程每 ~500ms 为每个受管窗口产出 `Ready` 帧；
-  `ManagedStandIns::drain_events()`（`crates/spool-daemon/src/standin_host.rs:144-183`）
-  在 **每个 tick**（`engine_host/reconcile.rs:117`）消费这些事件并对**所有已呈现替身**
-  （包括属于其它 Space 的）调用 `presenter.present(...)`。
+  `ManagedStandIns::drain_events()`（`crates/spool-daemon/src/standin_host.rs:178-222`）
+  在 **每个 tick**（`engine_host/reconcile.rs:117`）消费这些事件，但对
+  `!visible_windows.contains(id)` 的事件直接 `continue`，不再刷新。
+- `set_visible_windows()` 每趟 `sync_visible_spaces` 按**可见 Space 的 Window Chain**
+  重设这个集合。
+- `retain_managed_standins()`（`engine_host.rs:2935-2942`）用
+  `engine.tiling_window_ids()`（**所有 Known Space 的 Window Chain**）作为保留集合，
+  所以其它 Space 的替身仍保留在 `presented_rects` 里、窗口不被销毁，只是不再刷新。
 - `SystemStandInPresenter::present()` 结尾**无条件**
-  `window.orderFrontRegardless()`（`system_standin.rs:356`）。
-- `retain_managed_standins()`（`engine_host.rs:1956-1964`）用
-  `all_managed_window_ids()`（**所有 Space 的树**）作为保留集合，
-  所以其它 Space 的替身**始终保留在 `presented_rects` 里**，也始终会被重新 present。
-- 结论：**用户在全屏 Space 时，属于 Space 1 的替身窗口仍每 500ms 被
-  `orderFrontRegardless` 一次。** 这是 tick 驱动、无需用户命令的跨 Space 窗口操作。
+  `window.orderFrontRegardless()`（`system_standin.rs:356`），但现在主要由当前可见
+  Space 的布局与刷新触发。
+- 结论：**不再有"其它 Space 的替身每 500ms 被重新 order front"的现象。**
+  早期实测里的 order-front 本来也不是 Space 切换的原因——因果方向由阶段记录 3
+  独立证明，与本节描述无关。
 
 ## 阶段记录 3：因果方向判定（关键）
 
@@ -177,17 +181,15 @@ daemon `space changed` 事件的**有符号时差**：
 - 仓库里唯一能让 Spool 触发 App 激活的原语是
   `writer.activate` → `NSRunningApplication.activate(.ActivateAllWindows)`
   （`system_window_writer.rs:114-136`）。
-- 该原语的调用点全部是命令或**指针命中替身**（`interaction.rs:141-145`）。
-  指针路径用 `tree.find_leaf` 过滤，理论上当前 Space 的树为空时不会命中；
-  但 `engine.current_space` 有两个可能失配的来源：
-  1. 进入新 Space（尤其全屏 Space）后，事件批处理把 mouse-down 排在
-     `SpaceChanged` 之前，或引擎主循环超时（日志记录 max loop 1506 ms、240 次 overrun），
-     导致点击时引擎仍认为在旧 Space；
-  2. `check_and_update_focus`（`engine_host.rs:2742-2772`）会把
-     `engine.current_space` 改成 **AX 焦点窗口所在的 Space**，而不管系统当前可见 Space。
-     在菜单点击令 AX 焦点短暂落到 Space 1 的窗口时，引擎的"当前树"会变成 Space 1。
-- 一旦"当前树"变成 Space 1，下一次点击落在 Space 1 的替身矩形上就会
-  `activate_window` → 系统切到 Space 1。这解释"sometimes"与"点击"。
+- 该原语的调用点包括命令与**指针命中替身**（`interaction.rs:141-145`）。
+  指针路径**没有任何 Space 守卫**：`stand_in_at` 按所有 Space 的 `presented_rects`
+  命中，命中即激活（旧版本的 `tree.find_leaf` 过滤已在 main 上移除）。
+- 另有一个让引擎状态偏离可见 Space 的来源：`check_and_update_focus`
+  （`engine_host.rs:2742-2772`）会把 `engine.current_space` 改成
+  **AX 焦点窗口所在的 Space**，而不管系统当前可见 Space。它会让"以为在同一 Space"
+  更容易发生，但不是指针激活的必要条件。
+- 因此只要点击落在其它 Space 的替身矩形上就会 `activate_window` →
+  系统切到该替身所在的 Space。这解释"sometimes"与"点击"。
 
 ### H2：非 Spool 原因 —— 用户/系统自身的 App 激活
 
@@ -204,9 +206,9 @@ daemon `space changed` 事件的**有符号时差**：
 - `canJoinAllSpaces` / `moveToActiveSpace`：仓库未使用（见上表）。
 - tick 路径主动调用 `writer.activate`：**未发现**。所有 `writer.activate` 调用点都在
   用户命令（Focus / ToggleFloating）、显示器聚焦命令、容器跨屏移动，或**指针命中替身**
-  （`engine_host/interaction.rs:104-112`）里，且后者有 `tree.find_leaf` 过滤。
-  **注意**：这个过滤只在引擎已经 adopt 目标 Space 后成立；adopt 滞后期间它挡不住，
-  这正是最终结论里的触发路径 B。
+  （`engine_host/interaction.rs:141-145`）里。**注意**：旧版本曾用
+  `engine.model().tree.find_leaf` 过滤替身命中，但该守卫在 main 上已被移除；现在
+  `stand_in_at` 按所有 Space 的 `presented_rects` 命中，命中即激活——这正是路径 B。
 - `set_application_hidden`（会 `unhide()`，有激活风险）：**无 production 调用方**。
 
 ---
@@ -261,33 +263,42 @@ Space #3794 (no tiling containers)
 这条路径**不写 `hotkey_action` 日志**，与"52/54 次跳转前后没有热键记录"吻合。
 用户说的"点击菜单之类"很可能就是点了 Spool 自己的状态栏菜单项（或菜单快捷键）。
 
-### B. 指针路径（解释 "sometimes" 与 "只在全屏"）
+### B. 指针路径（解释 "sometimes"；全屏是最容易撞上的场景之一）
 
 全局 mouse-down（`system_event_sources.rs` 的 global monitor）→
-`begin_pointer_interaction`（`crates/spool-daemon/src/engine_host/interaction.rs:90-129`）
-→ 命中替身 → `activate_window`。
+`begin_pointer_interaction`（`crates/spool-daemon/src/engine_host/interaction.rs:110-146`）
+→ `standins.stand_in_at(point)` 命中替身 → `focus_window_in_current_space` +
+`activate_window` + `present_focus_backdrop`（`interaction.rs:141-145`）。
 
-命中判据是 `engine.model().tree.find_leaf(window_id)`，即"当前 Space 的树"。进入全屏
-Space 后，引擎要等下一 tick 才 adopt 新 Space；主循环可能卡 1.5 s。在这段窗口里
-`current_space` 仍是 Space #1、树非空，于是点击命中的 Space #1 替身 → 激活 → 跳回 #1。
+**成因：替身命中缺少 Space 守卫。** `stand_in_at` 按所有 Space 的 `presented_rects`
+命中；`begin_pointer_interaction` 在命中后不做任何 Space 校验就直接激活该替身对应的
+真实窗口。受管窗口都在 Space #1，于是激活把用户拉回 #1。（旧版本曾用
+`engine.model().tree.find_leaf` 过滤，该守卫在 main 上已被删除。）
+
+**adopt 滞后是加重条件，不是成因。** 引擎状态越旧，越容易在别的 Space 上"以为"
+点到了替身；但即使引擎状态完全新鲜，只要没有 Space 守卫，点击落在其它 Space 的
+替身矩形上照样激活。**全屏只是最容易撞上旧替身矩形的场景之一，不是唯一场景。**
 
 此外 `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:2742-2772`）会把
 `engine.current_space` 改成"AX 焦点窗口所属 Space"，**不检查该 Space 是否可见**，
-也可能把引擎的当前树拉回 #1。
+也可能把引擎的当前树拉回 #1；这是加重条件，不是指针激活的必要条件。
 
-## 建议修法（只给建议，未改代码）
+> 本节是排查阶段（owner 决策前）的原始建议。最终口径以
+> [`.scratch/space-activation/spec.md`](../space-activation/spec.md) 为准：
+> 跨 Space 的命令路径改为显式 `switch_space`，第 4 条的全屏特判已被 owner 决策 3 否决。
 
 1. **`crates/spool-platform/src/appkit.rs:97-101`**（以及 probe 版 `:77-81`）
    去掉 `.ActivateAllWindows`（它会把该 App **所有**窗口抬到前台，放大了跨 Space 风险），
    改用空 options；并在激活前确认目标窗口所在 Space == 当前可见 Space，否则不激活。
-2. **`crates/spool-daemon/src/engine_host/interaction.rs:104-112`**
-   替身命中的判据从 `tree.find_leaf` 改为**实时 Space 归属**：
+2. **`crates/spool-daemon/src/engine_host/interaction.rs:141-145`**
+   给替身命中补上**实时 Space 归属**守卫（当前完全缺失）：
    `desktop.spaces_of_window(window_id)` 必须包含 `desktop.active_space()`
-   （或 `displays()` 报的 current_space）。并在 `begin_pointer_interaction` 入口同步重读
-   当前 Space，消除 adoption 滞后窗口。
+   （或 `displays()` 报的 current_space）。并在 `begin_pointer_interaction` 入口同步
+   重读当前 Space；这道守卫同时消除 adopt 滞后窗口。
 3. **`crates/spool-daemon/src/engine_host.rs:2742-2772`**
    `check_and_update_focus` 不得把 `engine.current_space` 设成任何显示器上**不可见**的 Space。
-4. （防御）焦点窗口 `is_full_screen` 时，跳过替身命中与指针激活。
+4. ~~（防御）焦点窗口 `is_full_screen` 时，跳过替身命中与指针激活。~~
+   **已被 owner 决策 3 否决**：不做全屏特判，改由实时 Space 守卫覆盖。
 5. **回归测试的 seam**：`begin_pointer_interaction` 已有 `TestDesktop` 注入
    （`crates/spool-daemon/src/engine_host/tests.rs`），可断言"替身属于不可见 Space 时点击
    不产生 activate"。这是能钉住该缺陷的正确 seam。
