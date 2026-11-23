@@ -1,13 +1,23 @@
 //! ScreenCaptureKit implementation of the value-level Capture port.
 //!
 //! The capture buffer must be the window's *current* content size in pixels.
-//! ScreenCaptureKit draws the window content at the top-left of the configured
-//! buffer and leaves the remainder transparent when the buffer is larger, so a
-//! buffer derived from stale geometry turns into a snapshot with a transparent
-//! band — the stand-in then shows the picture squeezed into its upper part over
-//! the frosted backdrop. `SCContentFilter::contentRect` is resolved from the
-//! live window when the filter is created for this capture; the cached
-//! `SCWindow::frame` is only a fallback.
+//! ScreenCaptureKit draws the window content at its natural pixel size and only
+//! ever scales it *down*: with `scalesToFit` off (the default for still
+//! captures) a buffer larger than the live content is padded with transparent
+//! pixels instead of scaling the content up. Those pixels survive into the
+//! stand-in, whose image view stretches the padded picture across its bounds,
+//! so the picture covers only part of the container and the rest reads as blank
+//! frosted glass. A buffer *smaller* than the content is safe — the content
+//! scales down to fit — which is why stale geometry is visible when a container
+//! shrinks and invisible when it grows.
+//!
+//! Only the CoreGraphics window list is live. `SCShareableContent` — and every
+//! `SCWindow` and `SCContentFilter` built from one, including
+//! `SCContentFilter::contentRect` — is a snapshot of the window server taken
+//! when the content was fetched, and this module caches that content for
+//! seconds. Both `contentRect` and `SCWindow::frame` therefore describe the
+//! size the window had when the cache was filled, which is exactly the previous
+//! parking frame right after Spool resized it.
 
 use block2::RcBlock;
 use objc2::AnyThread;
@@ -159,15 +169,19 @@ impl Capture for SystemCapture {
             SCContentFilter::initWithDesktopIndependentWindow(SCContentFilter::alloc(), &window)
         };
         let configuration = unsafe { SCStreamConfiguration::new() };
+        // Read the live geometry immediately before the still capture. The
+        // shareable content was located before this, but its geometry is a
+        // snapshot; only the window server knows the size the window has right
+        // now.
+        let live = live_window_size(window_id);
         unsafe {
             configuration.setIgnoreShadowsSingleWindow(true);
             configuration.setCaptureResolution(SCCaptureResolutionType::Best);
-            let content = filter.contentRect();
-            let live = usable_content_size(content.size.width, content.size.height);
+            let filter_rect = filter.contentRect();
+            let snapshot = usable_content_size(filter_rect.size.width, filter_rect.size.height);
             let cached = window.frame().size;
             let (width, height) = capture_pixel_size(
-                live,
-                (cached.width, cached.height),
+                capture_content_size(live, snapshot, (cached.width, cached.height)),
                 f64::from(filter.pointPixelScale()),
             );
             configuration.setWidth(width);
@@ -178,31 +192,52 @@ impl Capture for SystemCapture {
     }
 }
 
-/// Whether the filter reported a usable live content rect, as
-/// `(width, height)` in points. A zero, negative, or non-finite rect means the
-/// filter could not resolve the window and the cached frame is used instead.
+/// Live size of one window in points, read from the CoreGraphics window server.
+///
+/// This is the only geometry source in this module that is not a snapshot:
+/// `SCShareableContent`, `SCWindow`, and therefore `SCContentFilter`, all
+/// describe the window as it was when the shareable content was fetched. The
+/// `None` cases (window unknown to CG or no CG bounds) fall back to the
+/// snapshot geometry.
+fn live_window_size(window_id: WindowId) -> Option<(f64, f64)> {
+    let window = super::cg::window_by_id(window_id).ok().flatten()?;
+    let bounds = window.cg_bounds?;
+    usable_content_size(bounds.size.width, bounds.size.height)
+}
+
+/// Whether a captured size describes a real window, as `(width, height)` in
+/// points. A zero, negative, or non-finite rect means the source could not
+/// resolve the window.
 fn usable_content_size(width: f64, height: f64) -> Option<(f64, f64)> {
     (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
         .then_some((width, height))
 }
 
+/// Content size in points used to size the capture buffer.
+///
+/// Priority: live window-server geometry, then the filter's `contentRect`, then
+/// the cached `SCWindow` frame. The last two come from the same
+/// shareable-content snapshot and can describe the size the window had before
+/// Spool resized it.
+fn capture_content_size(
+    live: Option<(f64, f64)>,
+    snapshot: Option<(f64, f64)>,
+    cached: (f64, f64),
+) -> (f64, f64) {
+    live.or(snapshot).unwrap_or(cached)
+}
+
 /// Pixel size of the capture buffer for one window.
 ///
-/// The live content rect wins over the cached window frame: the shareable
-/// content used to locate the window is cached for seconds, so its frame can
-/// lag behind the size Spool just parked the window at. Sizing the buffer from
-/// the stale frame makes ScreenCaptureKit place the smaller live content at the
-/// top-left of a larger buffer, producing a snapshot with a transparent band.
-fn capture_pixel_size(
-    live: Option<(f64, f64)>,
-    cached: (f64, f64),
-    pixel_scale: f64,
-) -> (usize, usize) {
-    let (width, height) = live.unwrap_or(cached);
+/// The buffer must match the live content exactly: a larger buffer leaves a
+/// transparent band that the stand-in stretches into visible blank glass, and a
+/// smaller one makes ScreenCaptureKit scale the content down (harmless, but
+/// needlessly lossy).
+fn capture_pixel_size(content: (f64, f64), pixel_scale: f64) -> (usize, usize) {
     let scale = pixel_scale.max(1.0);
     (
-        (width * scale).round().max(1.0) as usize,
-        (height * scale).round().max(1.0) as usize,
+        (content.0 * scale).round().max(1.0) as usize,
+        (content.1 * scale).round().max(1.0) as usize,
     )
 }
 
@@ -237,53 +272,89 @@ fn error_message(error: *mut NSError) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{capture_pixel_size, usable_content_size};
+    use super::{capture_content_size, capture_pixel_size, usable_content_size};
 
     #[test]
-    fn capture_buffer_follows_the_live_window_content_not_the_cached_frame() {
-        // The window is parked at 725x584 points, but the shareable-content
-        // cache still holds the previous, taller parking frame. The buffer
-        // must come from the live content; a buffer from the cached frame
-        // would leave a transparent band under the picture.
-        let size = capture_pixel_size(Some((725.0, 584.0)), (805.0, 2015.0), 2.0);
-        assert_eq!(size, (1450, 1168));
+    fn capture_buffer_follows_the_live_window_after_a_shrink() {
+        // A container shrank and Spool parked the window at 626x922 points, but
+        // the shareable-content cache still reports the previous, taller
+        // 626x992 parking frame from both `contentRect` and `SCWindow::frame`.
+        // ScreenCaptureKit never scales content *up* into a larger buffer, so a
+        // 626x992 buffer would hold the smaller live window at natural size
+        // with a 70-point transparent band under it. The stand-in stretches
+        // that padded picture, which is the blank frosted band the owner sees
+        // when shrinking a container.
+        let content =
+            capture_content_size(Some((626.0, 922.0)), Some((626.0, 992.0)), (626.0, 992.0));
+        assert_eq!(content, (626.0, 922.0));
+        assert_eq!(capture_pixel_size(content, 2.0), (1252, 1844));
+        assert_ne!(
+            capture_pixel_size(content, 2.0),
+            capture_pixel_size((626.0, 992.0), 2.0)
+        );
     }
 
     #[test]
-    fn capture_buffer_tracks_a_container_resize_to_the_new_content_aspect() {
-        // The spec captures the parked window at the container aspect and the
-        // stand-in stretches that image across its bounds (ScaleAxesIndependently).
-        // The buffer must therefore be the new content size, so a container
-        // growing 320x180 -> 640x360 yields a 640x360 -> 1280x720 buffer.
+    fn capture_buffer_keeps_a_tall_window_whole_for_a_short_wide_standin() {
+        // Telegram parks at 380x589 points (a tall portrait window) inside a
+        // 218x338 stand-in (shorter and wider). Capture must hold the whole
+        // live window at 760x1178 px — proportional fitting is the image
+        // view's job (`ScaleAxesIndependently`), never the buffer's. Any
+        // transparent padding here would survive the stretch as blank glass.
+        let content = capture_content_size(Some((380.0, 589.0)), None, (380.0, 589.0));
+        assert_eq!(capture_pixel_size(content, 2.0), (760, 1178));
+    }
+
+    #[test]
+    fn capture_buffer_falls_back_to_the_snapshot_geometry_without_a_live_read() {
+        // Live CG read unavailable: the filter rect is the next best source,
+        // then the cached SCWindow frame.
         assert_eq!(
-            capture_pixel_size(Some((320.0, 180.0)), (320.0, 180.0), 2.0),
+            capture_content_size(None, Some((320.0, 180.0)), (640.0, 360.0)),
+            (320.0, 180.0)
+        );
+        assert_eq!(
+            capture_content_size(None, None, (100.0, 50.0)),
+            (100.0, 50.0)
+        );
+        assert_eq!(capture_pixel_size((100.0, 50.0), 2.0), (200, 100));
+        assert_eq!(capture_pixel_size((100.0, 50.0), 1.0), (100, 50));
+    }
+
+    #[test]
+    fn capture_buffer_tracks_a_container_resize_to_the_new_content_size() {
+        // Growing the container re-parks the window larger; the buffer must
+        // follow the new content, so 320x180 -> 640x360 points becomes
+        // 640x360 -> 1280x720 pixels.
+        assert_eq!(
+            capture_pixel_size(
+                capture_content_size(Some((320.0, 180.0)), None, (0.0, 0.0)),
+                2.0
+            ),
             (640, 360)
         );
         assert_eq!(
-            capture_pixel_size(Some((640.0, 360.0)), (320.0, 180.0), 2.0),
+            capture_pixel_size(
+                capture_content_size(Some((640.0, 360.0)), None, (0.0, 0.0)),
+                2.0
+            ),
             (1280, 720)
         );
     }
 
     #[test]
-    fn capture_buffer_falls_back_to_the_cached_frame_without_a_live_rect() {
-        assert_eq!(capture_pixel_size(None, (100.0, 50.0), 2.0), (200, 100));
-        assert_eq!(capture_pixel_size(None, (100.0, 50.0), 1.0), (100, 50));
-    }
-
-    #[test]
     fn capture_buffer_rounds_and_stays_at_least_one_pixel() {
-        // 724.991 * 2 rounds to 1450; the real parked Telegram size is not a
+        // 724.991 * 2 rounds to 1450; the real parked Telegram width is not a
         // whole number of points.
         assert_eq!(
-            capture_pixel_size(Some((724.991_127_399_401_1, 584.0)), (0.0, 0.0), 2.0),
+            capture_pixel_size((724.991_127_399_401_1, 584.0), 2.0),
             (1450, 1168)
         );
-        assert_eq!(capture_pixel_size(Some((0.1, 0.1)), (0.0, 0.0), 1.0), (1, 1));
+        assert_eq!(capture_pixel_size((0.1, 0.1), 1.0), (1, 1));
     }
 
     #[test]
-    fn unusable_content_rects_are_rejected() {
+    fn unusable_content_sizes_are_rejected() {
         assert_eq!(usable_content_size(320.0, 180.0), Some((320.0, 180.0)));
         assert_eq!(usable_content_size(0.0, 180.0), None);
         assert_eq!(usable_content_size(-1.0, 180.0), None);

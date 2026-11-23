@@ -45,11 +45,12 @@ pub struct StandInBadgeAttributes {
 const STANDIN_ANIMATION_BEHAVIOR: NSWindowAnimationBehavior = NSWindowAnimationBehavior::None;
 
 /// Product presentation spec for the snapshot layer: the picture is stretched
-/// across the whole stand-in bounds instead of being letterboxed. Capture keeps
-/// the real window at the container's aspect (`SnapshotTarget::target_aspect_ratio`),
-/// so the stretch stays visually proportional. `StandInWindowAttributes`
-/// exposes both facts (`stretches_snapshot`, `snapshot_fills_bounds`) so the
-/// system probe can assert them.
+/// across the whole stand-in bounds instead of being letterboxed. A capture
+/// whose aspect differs from the stand-in rect (a tall window in a short, wide
+/// slot) distorts rather than cropping or leaving bars, so `system_capture`
+/// must hand over an unpadded bitmap of the whole live window.
+/// `StandInWindowAttributes` exposes both facts (`stretches_snapshot`,
+/// `snapshot_fills_bounds`) so the system probe can assert them.
 const SNAPSHOT_IMAGE_SCALING: NSImageScaling = NSImageScaling::ScaleAxesIndependently;
 
 struct StandInWindow {
@@ -167,8 +168,7 @@ impl SystemStandInPresenter {
             has_shadow: window.hasShadow(),
             corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
             masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
-            stretches_snapshot: standin.snapshot_view.imageScaling()
-                == SNAPSHOT_IMAGE_SCALING,
+            stretches_snapshot: standin.snapshot_view.imageScaling() == SNAPSHOT_IMAGE_SCALING,
             snapshot_fills_bounds: {
                 let frame = standin.snapshot_view.frame();
                 let bounds = standin.effect_view.bounds();
@@ -443,6 +443,35 @@ mod tests {
             assert_eq!(snapshot.size.width, width);
             assert_eq!(snapshot.size.height, height);
         }
+    }
+
+    #[test]
+    fn tall_snapshot_stretches_across_a_short_wide_standin_instead_of_fitting() {
+        // Owner-decided presentation: a tall portrait capture (Telegram parks
+        // at 380x589 points) shown in a short, wide stand-in rect is stretched
+        // to fill the whole rect — it is never aspect-fit (which would leave
+        // side bars) and never cropped. Only `ScaleAxesIndependently` does
+        // this, and the image view covers exactly the bounds regardless of the
+        // image's own aspect.
+        assert_eq!(
+            SNAPSHOT_IMAGE_SCALING,
+            NSImageScaling::ScaleAxesIndependently
+        );
+        assert_ne!(
+            SNAPSHOT_IMAGE_SCALING,
+            NSImageScaling::ScaleProportionallyUpOrDown
+        );
+        let presentation = StandInPresentationSpec::default();
+        let tall_snapshot_points = NSSize::new(380.0, 589.0);
+        let short_wide_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 120.0));
+        let (snapshot, _) = resized_child_frames(short_wide_bounds, presentation);
+        assert_rect(snapshot, short_wide_bounds);
+        let width_scale = snapshot.size.width / tall_snapshot_points.width;
+        let height_scale = snapshot.size.height / tall_snapshot_points.height;
+        assert!(
+            (width_scale - height_scale).abs() > 0.5,
+            "the stand-in must not fit proportionally ({width_scale} vs {height_scale})"
+        );
     }
 
     #[test]
