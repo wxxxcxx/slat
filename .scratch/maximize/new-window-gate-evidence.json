@@ -1,0 +1,86 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "fa2218599eba5c4b7d3eed783b4ab78e2e9193d1",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "A new ordinary standard window that appears during Maximize is parked offscreen and does not replace the maximized target.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visible asserts the new standard window joins the managed Space, its frame leaves the display, and maximize_target stays WindowId(1)."
+    },
+    {
+      "check": "Sheets, dialogs, system dialogs and open/save panels that appear during Maximize keep their original frame and stay interactive.",
+      "status": "PASS",
+      "detail": "The same EngineHost test leaves AXSheet, AXDialog and an open-panel-identified window at their original frames while only the target and standard window are written; layout::tests::maximize_layout_leaves_a_dialog_and_open_panel_visible asserts the domain pass reports Skipped(MaximizeWindowPassedThrough) and records no return frame for them."
+    },
+    {
+      "check": "Focus Owner remains the maximized target when a new sheet or auxiliary window transiently owns system focus.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visible sets system focus to the new sheet and asserts FocusOwner::Tiling(target) both immediately and after a later dirty focus check."
+    },
+    {
+      "check": "A new window in another Known Space or a non-visible Space is not falsely parked in the visible Space.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_does_not_park_a_new_window_that_belongs_to_an_invisible_known_space asserts the window joins Space 8, never joins the visible Space, keeps its frame, and causes no interactive or settled write."
+    },
+    {
+      "check": "A refused new-window park does not wait or read back, and the next dirty reconcile retries the same offscreen target idempotently.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_retries_a_refused_new_window_park_without_reading_back asserts one interactive write attempt, no settled-readback fallback, no recorded park effect on refusal, a same-target interactive retry on the next dirty tick, and the preserved return frame."
+    },
+    {
+      "check": "Exit rebuilds the chain/profile and leaves no residual offscreen effect for new windows, sheets or panels.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_parks_a_new_standard_window_but_leaves_sheets_and_file_panels_visible asserts exit places the new standard window at the current chain layout, sheets/dialogs stay put, the file panel is visibly laid out, and no window retains an offscreen park effect; engine_host::tests::maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_dialog covers a parked window whose subrole changes before exit."
+    },
+    {
+      "check": "Classification lives in the domain and the daemon no longer hard-codes top-level AX subrole strings.",
+      "status": "PASS",
+      "detail": "spool_domain::maximize_window_disposition returns Park/LeaveVisible from LiveWindow facts with exact AXStandardWindow matching and open-panel/save-panel identifier precedence; floating::tests::maximize_parks_standard_windows_and_leaves_auxiliary_panels_visible covers standard, dialog, system dialog, sheet, case-insensitive identifiers, unreadable subrole, suffix variants, and already-parked retries. No production AX subrole literal remains in spool-daemon."
+    },
+    {
+      "check": "LiveWindow carries the raw AXIdentifier needed for panel classification without widening the three-field WindowFacts classifier.",
+      "status": "PASS",
+      "detail": "spool-platform reads AXIdentifier into AXWindowFacts and copies it into LiveWindow; spool-domain consumes it only in maximize_window_disposition, keeping ADR-0008's WindowFacts shape unchanged."
+    }
+  ],
+  "remaining_boundaries": [
+    "Real-machine sheet/dialog/open-save-panel visuals, input routing, and WindowServer layering were not executed; accessibility is BLOCKED in this environment. The visual/input acceptance item stays unchecked as 待人工验收.",
+    "Deterministic EngineHost scripted-desktop tests, domain tests and the E2E suite are not evidence of real AppKit or WindowServer behavior."
+  ]
+}
