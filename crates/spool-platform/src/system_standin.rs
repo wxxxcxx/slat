@@ -365,6 +365,15 @@ impl StandInPresenter for SystemStandInPresenter {
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
 
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+        self.window_attributes(stand_in)
+            .map(|facts| facts.window_id)
+    }
+
+    fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        self.window_frame(stand_in)
+    }
 }
 
 #[cfg(test)]

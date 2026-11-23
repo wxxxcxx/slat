@@ -57,6 +57,29 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn stand_in_at(&self, _point: spool_domain::Point) -> Option<WindowId> {
         None
     }
+    /// Every presented stand-in as `(engine window id, Spool-owned platform
+    /// window number)`. Space reconciliation reads the platform window's actual
+    /// Spaces from this number; stand-ins without a platform window are absent.
+    fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
+        Vec::new()
+    }
+    /// The content a presented stand-in currently shows, captured before
+    /// `dismiss` clears the screenshot cache.
+    fn standin_content(&self, _window_id: WindowId) -> Option<StandInContent> {
+        None
+    }
+    /// The snapshot target registered for a presented stand-in, so a rebuild
+    /// can resume background capture.
+    fn standin_snapshot_target(&self, _window_id: WindowId) -> Option<SnapshotTarget> {
+        None
+    }
+    /// The frame of the Spool-owned platform window for one presented stand-in.
+    /// Rect mismatch convergence (standin-space/02) reads this; Space
+    /// reconciliation itself needs only the window number.
+    #[allow(dead_code)]
+    fn standin_window_frame(&self, _window_id: WindowId) -> Option<Rect> {
+        None
+    }
 }
 
 pub(crate) struct ManagedStandIns {
@@ -287,6 +310,33 @@ impl EngineStandIns for ManagedStandIns {
             .iter()
             .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
     }
+
+    fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
+        self.presented_rects
+            .keys()
+            .filter_map(|window_id| {
+                self.presenter
+                    .stand_in_window_number(*window_id)
+                    .map(|number| (*window_id, number))
+            })
+            .collect()
+    }
+
+    fn standin_content(&self, window_id: WindowId) -> Option<StandInContent> {
+        self.presented_rects
+            .contains_key(&window_id)
+            .then(|| StandInContent::Snapshot(self.last_screenshots.get(&window_id).cloned()))
+    }
+
+    fn standin_snapshot_target(&self, window_id: WindowId) -> Option<SnapshotTarget> {
+        self.snapshot_targets
+            .get(&window_id)
+            .map(|(_, target)| *target)
+    }
+
+    fn standin_window_frame(&self, window_id: WindowId) -> Option<Rect> {
+        self.presenter.stand_in_window_frame(window_id)
+    }
 }
 
 #[cfg(test)]
@@ -309,6 +359,10 @@ mod tests {
     impl StandInPresenter for Presenter {
         fn present(&mut self, stand_in: StandIn, _rect: Rect, content: StandInContent) {
             self.events.borrow_mut().push((stand_in, content));
+        }
+
+        fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+            Some(WindowId(stand_in.0 + 1_000))
         }
 
         fn dismiss(&mut self, stand_in: StandIn) {
@@ -391,6 +445,45 @@ mod tests {
             pixel_width: 100,
             pixel_height: 50,
         }
+    }
+
+    #[test]
+    fn a_presented_standin_reports_its_platform_window_and_captured_presentation() {
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let mut managed = ManagedStandIns::new(
+            Box::new(Presenter::default()),
+            Box::new(runtime),
+            Box::new(RecordingWriter::default()),
+        );
+        let window_id = WindowId(70);
+        let target = SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        };
+        managed.present(
+            window_id,
+            Rect::new(0.0, 0.0, 400.0, 200.0),
+            StandInContent::Snapshot(Some(screenshot(4))),
+        );
+        managed.register_snapshot(window_id, target);
+
+        assert_eq!(
+            managed.presented_standins(),
+            vec![(window_id, WindowId(1_070))],
+            "the engine window maps to the platform window Spool owns"
+        );
+        assert_eq!(
+            managed.standin_content(window_id),
+            Some(StandInContent::Snapshot(Some(screenshot(4)))),
+            "the last screenshot is capturable before dismiss clears it"
+        );
+        assert_eq!(managed.standin_snapshot_target(window_id), Some(target));
+
+        managed.dismiss(window_id);
+
+        assert!(managed.presented_standins().is_empty());
+        assert_eq!(managed.standin_content(window_id), None);
+        assert_eq!(managed.standin_snapshot_target(window_id), None);
     }
 
     #[test]

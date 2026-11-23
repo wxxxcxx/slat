@@ -96,6 +96,7 @@ pub enum DiagnosticCategory {
     Capture,
     Ipc,
     Diagnostics,
+    StandinSpace,
 }
 
 impl DiagnosticCategory {
@@ -106,6 +107,7 @@ impl DiagnosticCategory {
             Self::Capture => "capture",
             Self::Ipc => "ipc",
             Self::Diagnostics => "diagnostics",
+            Self::StandinSpace => "standin-space",
         }
     }
 }

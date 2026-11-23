@@ -6,7 +6,7 @@
 
 Rust 是唯一的非 App production 实现：`spool` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、Lua 配置、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
 
-产品视觉与策略（替身、焦点气泡、拖拽光圈、分割把手的材质、层级、颜色、尺寸与 collection behavior）定义在 `spool-domain::presentation`；`spool-platform` 只把显式 `PresentationSpec` 映射成 AppKit 原语，不得重新硬编码视觉常量。诊断按 `com.spool` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` category 分层。
+产品视觉与策略（替身、焦点气泡、拖拽光圈、分割把手的材质、层级、颜色、尺寸与 collection behavior）定义在 `spool-domain::presentation`；`spool-platform` 只把显式 `PresentationSpec` 映射成 AppKit 原语，不得重新硬编码视觉常量。诊断按 `com.spool` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
 
 Swift Package 只允许四个 target：`SpoolApp`、`SpoolAppCore`、`SpoolIPCClient`、`SpoolAppCoreTests`。App 只能通过 Local IPC 驱动 Rust daemon；`SpoolIPCClient` 只保留 typeshare DTO、`RPCValue`、socket helper 与 client。不要恢复 Swift daemon、CLI、server、业务引擎、旧业务 DTO、Swift/Rust backend selector 或运行时 fallback。
 

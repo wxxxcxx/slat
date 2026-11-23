@@ -20,6 +20,10 @@ pub enum DirtyReason {
     SessionWindowSetChanged,
     StageManagerChanged,
     ManualReconcile,
+    /// A stand-in rebuild is still waiting for the per-tick rebuild budget.
+    /// This is not a new timer: it only asks the next reconcile to consume the
+    /// entries that the current pass could not present.
+    StandinRebuildPending,
 }
 
 impl DirtyReason {
@@ -42,6 +46,7 @@ impl DirtyReason {
             Self::SessionWindowSetChanged => "sessionWindowSetChanged",
             Self::StageManagerChanged => "stageManagerChanged",
             Self::ManualReconcile => "manualReconcile",
+            Self::StandinRebuildPending => "standinRebuildPending",
         }
     }
 }

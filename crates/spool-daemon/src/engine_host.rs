@@ -5,11 +5,13 @@ mod diagnostics;
 mod interaction;
 mod reconcile;
 mod shutdown;
+mod standin_space;
 mod startup;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use diagnostics::FileDiagnostics;
+use standin_space::StandInSpaceReconciler;
 
 use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
@@ -182,6 +184,9 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
     pub writer: W,
     pub diagnostics: G,
     pub desktop_diagnostics: G,
+    /// The presentation host's own sink: `standin-space` reconciliation must
+    /// not borrow the engine's diagnostic category.
+    pub standin_diagnostics: G,
     pub observer: Box<dyn WindowObserving>,
     pub events: Box<dyn SystemEventObserving>,
     pub pointer: Box<dyn PointerEventObserving>,
@@ -217,6 +222,7 @@ where
     writer: W,
     diagnostics: G,
     desktop_diagnostics: G,
+    standin_diagnostics: G,
     observer: Box<dyn WindowObserving>,
     events: Box<dyn SystemEventObserving>,
     pointer: Box<dyn PointerEventObserving>,
@@ -241,6 +247,7 @@ where
     restore_outcome: Option<usize>,
     pending_maximize_standin_dismiss: Option<WindowId>,
     maximize_exits: MaximizeExitTriggers,
+    standin_space: StandInSpaceReconciler,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -266,6 +273,7 @@ where
             writer,
             diagnostics,
             desktop_diagnostics,
+            standin_diagnostics,
             observer,
             events,
             pointer,
@@ -292,6 +300,7 @@ where
             writer,
             diagnostics,
             desktop_diagnostics,
+            standin_diagnostics,
             observer,
             events,
             pointer,
@@ -316,6 +325,7 @@ where
             restore_outcome: None,
             pending_maximize_standin_dismiss: None,
             maximize_exits: MaximizeExitTriggers::default(),
+            standin_space: StandInSpaceReconciler::default(),
         }
     }
 
@@ -418,6 +428,7 @@ where
                     }
                 }
                 self.standins.dismiss_all();
+                self.clear_standin_space_rebuilds();
                 self.backdrop.present(None, None);
                 self.cancel_all_pointer_interactions();
             }
@@ -2021,24 +2032,37 @@ where
         {
             return;
         }
-        self.sync_visible_spaces(true);
+        if let Some(visible) = self.sync_visible_spaces_with_snapshot_pipeline(true) {
+            self.reconcile_standin_spaces(&visible);
+        }
     }
 
     fn sync_visible_spaces(&mut self, apply_layout: bool) {
-        if !self.desktop_io_enabled {
-            return;
-        }
-        self.desktop.ensure_window_snapshot();
-        self.sync_visible_spaces_with_snapshot(apply_layout);
-        self.desktop.commit_window_snapshot();
+        let _ = self.sync_visible_spaces_with_snapshot_pipeline(apply_layout);
     }
 
-    fn sync_visible_spaces_with_snapshot(&mut self, apply_layout: bool) {
+    fn sync_visible_spaces_with_snapshot_pipeline(
+        &mut self,
+        apply_layout: bool,
+    ) -> Option<Vec<(spool_domain::SpaceId, DisplayInfo)>> {
+        if !self.desktop_io_enabled {
+            return None;
+        }
+        self.desktop.ensure_window_snapshot();
+        let visible = self.sync_visible_spaces_with_snapshot(apply_layout);
+        self.desktop.commit_window_snapshot();
+        visible
+    }
+
+    fn sync_visible_spaces_with_snapshot(
+        &mut self,
+        apply_layout: bool,
+    ) -> Option<Vec<(spool_domain::SpaceId, DisplayInfo)>> {
         let visible = match self.visible_spaces() {
             Ok(visible) => visible,
             Err(error) => {
                 self.report_error("visible display Spaces unreadable", error);
-                return;
+                return None;
             }
         };
         if visible.is_empty() {
@@ -2046,7 +2070,7 @@ where
                 "visible display Spaces unreadable",
                 "no display reported a current Space".into(),
             );
-            return;
+            return None;
         }
 
         let visible_space_ids = visible
@@ -2095,6 +2119,7 @@ where
         // syncs that did not run a layout.
         self.present_visible_space_handles(&visible);
         self.present_current_interaction();
+        Some(visible)
     }
 
     fn visible_spaces(&self) -> Result<Vec<(spool_domain::SpaceId, DisplayInfo)>, String> {

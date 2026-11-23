@@ -32,4 +32,17 @@ pub trait StandInPresenter {
     fn reveal_real(&mut self, _stand_in: StandIn) {}
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+    /// The platform window number Spool owns for a presented stand-in.
+    ///
+    /// Space reconciliation queries this number with the desktop's existing
+    /// window-Space read. Presenters that do not own real platform windows
+    /// (fakes) return `None` and are skipped by that reconciliation.
+    fn stand_in_window_number(&self, _stand_in: StandIn) -> Option<WindowId> {
+        None
+    }
+    /// The frame of the platform window Spool owns for a presented stand-in.
+    /// This reads Spool's own window, never the real application window.
+    fn stand_in_window_frame(&self, _stand_in: StandIn) -> Option<Rect> {
+        None
+    }
 }

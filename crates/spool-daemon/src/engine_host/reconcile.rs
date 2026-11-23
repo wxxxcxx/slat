@@ -92,6 +92,7 @@ where
                     self.interaction
                         .retain_split_handle_spaces(&std::collections::BTreeSet::new());
                     self.standins.dismiss_all();
+                    self.clear_standin_space_rebuilds();
                     self.backdrop.present(None, None);
                 }
             }

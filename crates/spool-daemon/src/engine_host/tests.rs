@@ -16,15 +16,15 @@ use spool_domain::{
     SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
     StandIn, StandInContent, StandInPresenter, Window, WindowClass, WindowFactChange,
     WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
-    WindowWriting, frame_is_visible, is_offscreen,
+    WindowObserving, WindowReading, WindowScreenshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    WindowWriteError, WindowWriting, frame_is_visible, is_offscreen,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
     ScriptedScenario, ScriptedWindowWriter,
 };
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -76,6 +76,56 @@ struct TestWorld {
     snapshot_ensures: usize,
     snapshot_commits: usize,
     events: Rc<RefCell<Vec<String>>>,
+}
+
+impl Default for TestWorld {
+    fn default() -> Self {
+        Self {
+            windows: Vec::new(),
+            limits: HashMap::new(),
+            frames: HashMap::new(),
+            spaces: HashMap::new(),
+            space: SpaceId(0),
+            reads: 0,
+            live_read_ids: Vec::new(),
+            limits_reads: 0,
+            writes: 0,
+            interactive_writes: 0,
+            fail_spaces_for: None,
+            fail_live_window_for: None,
+            fail_live_after_write_for: None,
+            fail_displays: false,
+            fail_windows: false,
+            clamp_frames_to: None,
+            reject_writes_for: None,
+            reject_activation_for: None,
+            vanish_activation_for: None,
+            vanish_all_activations: false,
+            reject_pointer_writes: false,
+            ignore_space_filter_for_display_enumeration: false,
+            activated: Vec::new(),
+            raised: Vec::new(),
+            backdrop: Vec::new(),
+            pointer: Point::new(0.0, 0.0),
+            layer_order: Vec::new(),
+            displays: Vec::new(),
+            focused_window: None,
+            fail_focused_window: false,
+            latest_window_facts: HashMap::new(),
+            latest_focused: None,
+            window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
+            move_window_limit: None,
+            window_move_memberships: None,
+            window_move_requests: Vec::new(),
+            space_switch_requests: Vec::new(),
+            switch_space_outcome: SpaceSwitchOutcome::Switched,
+            snapshot_pending: false,
+            snapshot_prepares: 0,
+            snapshot_ensures: 0,
+            snapshot_commits: 0,
+            events: Rc::new(RefCell::new(Vec::new())),
+        }
+    }
 }
 
 impl WindowReading for TestDesktop {
@@ -513,10 +563,29 @@ impl WindowObserving for TestObserver {
     }
 }
 
-#[derive(Clone, Default)]
-struct TestDiagnostics(Rc<RefCell<Vec<DiagnosticEvent>>>);
+#[derive(Clone)]
+struct TestDiagnostics(
+    Rc<RefCell<Vec<DiagnosticEvent>>>,
+    spool_domain::DiagnosticCategory,
+);
+
+impl Default for TestDiagnostics {
+    fn default() -> Self {
+        Self(Rc::default(), spool_domain::DiagnosticCategory::Diagnostics)
+    }
+}
+
+impl TestDiagnostics {
+    fn with_category(category: spool_domain::DiagnosticCategory) -> Self {
+        Self(Rc::default(), category)
+    }
+}
 
 impl DiagnosticsReporting for TestDiagnostics {
+    fn category(&self) -> spool_domain::DiagnosticCategory {
+        self.1
+    }
+
     fn is_enabled(&self, level: spool_domain::DiagnosticLevel) -> bool {
         level != spool_domain::DiagnosticLevel::Debug
     }
@@ -554,14 +623,34 @@ impl EngineStandIns for TestStandIns {
 #[derive(Clone, Default)]
 struct RecordingEngineStandIns {
     events: Rc<RefCell<Vec<String>>>,
-    presented: BTreeSet<WindowId>,
+    /// Engine window id → the platform window number Spool owns for its stand-in.
+    presented: Rc<RefCell<BTreeMap<WindowId, WindowId>>>,
+    presentations: Rc<RefCell<Vec<(WindowId, DomainRect, StandInContent)>>>,
+    content: Rc<RefCell<BTreeMap<WindowId, StandInContent>>>,
+    targets: Rc<RefCell<BTreeMap<WindowId, SnapshotTarget>>>,
+    registered: Rc<RefCell<Vec<(WindowId, SnapshotTarget)>>>,
+    frame_reads: Rc<RefCell<Vec<WindowId>>>,
     dismiss_all_calls: Rc<RefCell<usize>>,
     visible_windows: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
 }
 
+/// Stand-in platform window numbers are derived from the engine window so a
+/// test can pin the stand-in's Space in the scripted desktop.
+fn standin_window_number(stand_in: StandIn) -> WindowId {
+    WindowId(stand_in.0 + 1_000)
+}
+
 impl StandInPresenter for RecordingEngineStandIns {
-    fn present(&mut self, stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {
-        if self.presented.insert(stand_in) {
+    fn present(&mut self, stand_in: StandIn, rect: DomainRect, content: StandInContent) {
+        self.presentations
+            .borrow_mut()
+            .push((stand_in, rect, content.clone()));
+        self.content.borrow_mut().insert(stand_in, content);
+        let mut presented = self.presented.borrow_mut();
+        if presented
+            .insert(stand_in, standin_window_number(stand_in))
+            .is_none()
+        {
             self.events
                 .borrow_mut()
                 .push(format!("present:{}", stand_in.0));
@@ -569,7 +658,9 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
-        if self.presented.remove(&stand_in) {
+        self.content.borrow_mut().remove(&stand_in);
+        self.targets.borrow_mut().remove(&stand_in);
+        if self.presented.borrow_mut().remove(&stand_in).is_some() {
             self.events
                 .borrow_mut()
                 .push(format!("dismiss:{}", stand_in.0));
@@ -577,11 +668,16 @@ impl StandInPresenter for RecordingEngineStandIns {
     }
 
     fn reveal_real(&mut self, stand_in: StandIn) {
-        if self.presented.contains(&stand_in) {
+        if self.presented.borrow().contains_key(&stand_in) {
             self.events
                 .borrow_mut()
                 .push(format!("raise:{}", stand_in.0));
         }
+    }
+
+    fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
+        self.targets.borrow_mut().insert(stand_in, target);
+        self.registered.borrow_mut().push((stand_in, target));
     }
 }
 
@@ -591,19 +687,42 @@ impl EngineStandIns for RecordingEngineStandIns {
     fn drain_events(&mut self) {}
     fn dismiss_all(&mut self) {
         *self.dismiss_all_calls.borrow_mut() += 1;
-        let ids = self.presented.iter().copied().collect::<Vec<_>>();
+        let ids = self.presented.borrow().keys().copied().collect::<Vec<_>>();
         for window_id in ids {
             self.dismiss(window_id);
         }
     }
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
-        let remove = self.presented.difference(keep).copied().collect::<Vec<_>>();
+        let remove = self
+            .presented
+            .borrow()
+            .keys()
+            .copied()
+            .filter(|window_id| !keep.contains(window_id))
+            .collect::<Vec<_>>();
         for window_id in remove {
             self.dismiss(window_id);
         }
     }
     fn set_visible_windows(&mut self, visible: &BTreeSet<WindowId>) {
         self.visible_windows.borrow_mut().push(visible.clone());
+    }
+    fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
+        self.presented
+            .borrow()
+            .iter()
+            .map(|(window_id, number)| (*window_id, *number))
+            .collect()
+    }
+    fn standin_content(&self, window_id: WindowId) -> Option<StandInContent> {
+        self.content.borrow().get(&window_id).cloned()
+    }
+    fn standin_snapshot_target(&self, window_id: WindowId) -> Option<SnapshotTarget> {
+        self.targets.borrow().get(&window_id).copied()
+    }
+    fn standin_window_frame(&self, window_id: WindowId) -> Option<DomainRect> {
+        self.frame_reads.borrow_mut().push(window_id);
+        None
     }
 }
 
@@ -742,6 +861,7 @@ fn host_with_state_components_and_stage_manager(
             writer: TestWriter(state.clone()),
             diagnostics: diagnostics.clone(),
             desktop_diagnostics: diagnostics.clone(),
+            standin_diagnostics: diagnostics.clone(),
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
@@ -838,6 +958,7 @@ fn host_with_scripted_store(
             writer: scenario.writer,
             diagnostics: scenario.diagnostics.clone(),
             desktop_diagnostics: diagnostics,
+            standin_diagnostics: scenario.diagnostics.clone(),
             observer: Box::new(scenario.observer),
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
@@ -1388,6 +1509,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
                 writer: TestWriter(state.clone()),
                 diagnostics: TestDiagnostics::default(),
                 desktop_diagnostics: TestDiagnostics::default(),
+                standin_diagnostics: TestDiagnostics::default(),
                 observer: Box::new(TestObserver::default()),
                 events: Box::new(FakeSystemEvents::default()),
                 pointer: Box::new(FakePointerInput::default()),
@@ -1544,6 +1666,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
                 writer: TestWriter(state.clone()),
                 diagnostics: TestDiagnostics::default(),
                 desktop_diagnostics: TestDiagnostics::default(),
+                standin_diagnostics: TestDiagnostics::default(),
                 observer: Box::new(TestObserver::default()),
                 events: Box::new(FakeSystemEvents::default()),
                 pointer: Box::new(FakePointerInput::default()),
@@ -2203,6 +2326,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
                 writer: TestWriter(world.clone()),
                 diagnostics: TestDiagnostics::default(),
                 desktop_diagnostics: TestDiagnostics::default(),
+                standin_diagnostics: TestDiagnostics::default(),
                 observer: Box::new(TestObserver::default()),
                 events: Box::new(FakeSystemEvents::default()),
                 pointer: Box::new(FakePointerInput::default()),
@@ -5803,6 +5927,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
             writer: TestWriter(state.clone()),
             diagnostics: TestDiagnostics::default(),
             desktop_diagnostics: TestDiagnostics::default(),
+            standin_diagnostics: TestDiagnostics::default(),
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
@@ -5919,6 +6044,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
             writer: TestWriter(state.clone()),
             diagnostics: TestDiagnostics::default(),
             desktop_diagnostics: TestDiagnostics::default(),
+            standin_diagnostics: TestDiagnostics::default(),
             observer: Box::new(TestObserver::default()),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
@@ -6089,6 +6215,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
                 writer: TestWriter(state.clone()),
                 diagnostics: TestDiagnostics::default(),
                 desktop_diagnostics: TestDiagnostics::default(),
+                standin_diagnostics: TestDiagnostics::default(),
                 observer: Box::new(TestObserver::default()),
                 events: Box::new(FakeSystemEvents::default()),
                 pointer: Box::new(FakePointerInput::default()),
@@ -10759,4 +10886,685 @@ fn dirty_tick_waits_for_window_snapshot_without_losing_or_recounting_dirty_reaso
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
     assert!(world.borrow().snapshot_ensures > ensures_before);
     assert!(world.borrow().snapshot_commits > commits_before_manual);
+}
+
+// ---------------------------------------------------------------------------
+// stand-in Space reconciliation (standin-space/01)
+// ---------------------------------------------------------------------------
+
+fn host_with_standin_space_probe(
+    world: TestWorld,
+    standins: RecordingEngineStandIns,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let state = Rc::new(RefCell::new(world));
+    // Distinct sinks per layer: the stand-in Space events must land in their
+    // own `standin-space` reporter, never in the engine's.
+    let engine_diagnostics =
+        TestDiagnostics::with_category(spool_domain::DiagnosticCategory::Engine);
+    let desktop_diagnostics =
+        TestDiagnostics::with_category(spool_domain::DiagnosticCategory::Desktop);
+    let standin_diagnostics =
+        TestDiagnostics::with_category(spool_domain::DiagnosticCategory::StandinSpace);
+    let host = EngineHost::new(
+        LayoutConfig {
+            padding: spool_domain::LayoutPadding {
+                top: 0.0,
+                right: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+            },
+            gap: 0.0,
+            ..LayoutConfig::default()
+        },
+        EngineHostDependencies {
+            desktop: TestDesktop(state.clone()),
+            writer: TestWriter(state.clone()),
+            diagnostics: engine_diagnostics,
+            desktop_diagnostics,
+            standin_diagnostics: standin_diagnostics.clone(),
+            observer: Box::new(TestObserver::default()),
+            events: Box::new(FakeSystemEvents::default()),
+            pointer: Box::new(FakePointerInput::default()),
+            stage_manager: Box::new(FakeStageManager::default()),
+            ui: EngineUiPorts::new(
+                Box::new(standins),
+                Box::new(TestBackdrop(state.clone())),
+                Box::new(TestInteraction),
+            ),
+            profile_store: crate::profile_store::SlotProfileStore::default(),
+        },
+    );
+    (host, state, standin_diagnostics)
+}
+
+/// Window 1 is too large for its container, so it is a snapshot proxy whose
+/// stand-in the scripted desktop pins to `pinned_space`. Window 2 fills its
+/// container normally.
+fn proxied_window_world(pinned_space: SpaceId) -> TestWorld {
+    TestWorld {
+        windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
+        limits: HashMap::from([
+            (
+                WindowId(1),
+                WindowLimits {
+                    min_width: Some(1_500.0),
+                    min_height: Some(1_200.0),
+                    ..WindowLimits::unconstrained()
+                },
+            ),
+            (WindowId(2), WindowLimits::unconstrained()),
+        ]),
+        spaces: HashMap::from([
+            (WindowId(1), vec![SpaceId(7)]),
+            (WindowId(2), vec![SpaceId(7)]),
+            (standin_window_number(WindowId(1)), vec![pinned_space]),
+        ]),
+        space: SpaceId(7),
+        ..TestWorld::default()
+    }
+}
+
+fn standin_space_events(diagnostics: &TestDiagnostics) -> Vec<DiagnosticEvent> {
+    diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message.starts_with("stand-in Space"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+
+    host.start();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1"],
+        "the proxied window starts out covered"
+    );
+    let screenshot = WindowScreenshot {
+        data: vec![7],
+        pixel_width: 10,
+        pixel_height: 5,
+    };
+    standins.content.borrow_mut().insert(
+        WindowId(1),
+        StandInContent::Snapshot(Some(screenshot.clone())),
+    );
+    let target = *standins
+        .targets
+        .borrow()
+        .get(&WindowId(1))
+        .expect("the proxy registered a snapshot target");
+    let writes_before = world.borrow().writes;
+    let live_reads_before = world.borrow().live_read_ids.len();
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1", "present:1"],
+        "the misplaced stand-in is destroyed and presented again exactly once"
+    );
+    let presentations = standins.presentations.borrow();
+    let original_rect = presentations[0].1;
+    let (rebuilt_window, rebuilt_rect, rebuilt_content) =
+        presentations.last().expect("a rebuild present");
+    assert_eq!(*rebuilt_window, WindowId(1));
+    assert_eq!(
+        *rebuilt_rect, original_rect,
+        "the rebuild reuses the layout rect Spool already remembers instead of a live frame"
+    );
+    assert_eq!(
+        *rebuilt_content,
+        StandInContent::Snapshot(Some(screenshot)),
+        "the rebuild reuses the screenshot captured before dismiss cleared the cache"
+    );
+    assert_eq!(
+        standins.registered.borrow().last(),
+        Some(&(WindowId(1), target)),
+        "the rebuild re-registers the captured snapshot target"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "rebuilding a stand-in never writes a real window"
+    );
+    assert!(
+        !world.borrow().live_read_ids[live_reads_before..]
+            .contains(&standin_window_number(WindowId(1))),
+        "rebuilding a stand-in never reads the real window's live frame"
+    );
+    assert!(
+        standins.frame_reads.borrow().is_empty(),
+        "the rebuild path does not need the stand-in's own frame"
+    );
+
+    assert_eq!(
+        diagnostics.category(),
+        spool_domain::DiagnosticCategory::StandinSpace,
+        "stand-in Space events must use the presentation host's own reporter"
+    );
+    let notices = standin_space_events(&diagnostics);
+    assert_eq!(notices.len(), 3, "{notices:?}");
+    assert!(
+        notices
+            .iter()
+            .all(|event| event.level == spool_domain::DiagnosticLevel::Notice)
+    );
+    let mismatch = &notices[0];
+    assert_eq!(mismatch.fields.get("window").map(String::as_str), Some("1"));
+    assert_eq!(
+        mismatch.fields.get("expectedSpace").map(String::as_str),
+        Some("7")
+    );
+    assert_eq!(
+        mismatch.fields.get("actualSpaces").map(String::as_str),
+        Some("8")
+    );
+    assert_eq!(
+        mismatch.fields.get("standinWindow").map(String::as_str),
+        Some("1001")
+    );
+    assert_eq!(
+        mismatch.fields.get("rebuildCount").map(String::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        mismatch.fields.get("abandoned").map(String::as_str),
+        Some("false")
+    );
+}
+
+#[test]
+fn a_pending_rebuild_waits_for_the_target_space_and_then_presents_exactly_once() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
+
+    // The window's Space goes to the background and the stand-in follows the
+    // new front Space, which is exactly the reported defect.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1"],
+        "a background target Space must not be rebuilt behind the user's back"
+    );
+    assert_eq!(standins.presentations.borrow().len(), 1);
+
+    // Returning to the target Space rebuilds the stand-in once.
+    world.borrow_mut().space = SpaceId(7);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1", "present:1"],
+        "the target Space becoming visible rebuilds once and only once"
+    );
+    assert_eq!(standins.presentations.borrow().len(), 2);
+}
+
+fn three_proxied_windows_world(pinned_space: SpaceId) -> TestWorld {
+    TestWorld {
+        windows: (1..=3).map(|id| live_window(WindowId(id))).collect(),
+        limits: (1..=3)
+            .map(|id| {
+                (
+                    WindowId(id),
+                    WindowLimits {
+                        min_width: Some(1_500.0),
+                        min_height: Some(1_200.0),
+                        ..WindowLimits::unconstrained()
+                    },
+                )
+            })
+            .collect(),
+        spaces: (1..=3)
+            .flat_map(|id| {
+                [
+                    (WindowId(id), vec![SpaceId(7)]),
+                    (standin_window_number(WindowId(id)), vec![pinned_space]),
+                ]
+            })
+            .collect(),
+        space: SpaceId(7),
+        ..TestWorld::default()
+    }
+}
+
+#[test]
+fn one_reconcile_rebuilds_at_most_two_standins_and_the_next_one_finishes_the_rest() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _diagnostics) =
+        host_with_standin_space_probe(three_proxied_windows_world(SpaceId(8)), standins.clone());
+    host.start();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "present:2", "present:3"]
+    );
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &[
+            "present:1",
+            "present:2",
+            "present:3",
+            "dismiss:1",
+            "dismiss:2",
+            "dismiss:3",
+            "present:1",
+            "present:2",
+        ],
+        "one reconcile rebuilds at most two stand-ins"
+    );
+    assert_eq!(
+        host.scheduler
+            .dirty_reason_counts()
+            .get(&spool_domain::DirtyReason::StandinRebuildPending)
+            .copied(),
+        Some(1),
+        "the stand-in left over the per-tick budget marks the next reconcile dirty"
+    );
+
+    // The two rebuilt stand-ins land in their expected Space; the third is
+    // still waiting for the budget.
+    for id in [1, 2] {
+        world
+            .borrow_mut()
+            .spaces
+            .insert(standin_window_number(WindowId(id)), vec![SpaceId(7)]);
+    }
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &[
+            "present:1",
+            "present:2",
+            "present:3",
+            "dismiss:1",
+            "dismiss:2",
+            "dismiss:3",
+            "present:1",
+            "present:2",
+            "present:3",
+        ],
+        "the next reconcile consumes the remaining pending rebuild"
+    );
+}
+
+#[test]
+fn three_failed_rebuilds_abandon_the_window_with_a_snapshotless_placeholder() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+    host.start();
+    let screenshot = WindowScreenshot {
+        data: vec![3],
+        pixel_width: 4,
+        pixel_height: 2,
+    };
+    standins.content.borrow_mut().insert(
+        WindowId(1),
+        StandInContent::Snapshot(Some(screenshot.clone())),
+    );
+
+    for _ in 0..4 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+
+    let (presentation_count, last_content) = {
+        let presentations = standins.presentations.borrow();
+        let rebuilds = presentations
+            .iter()
+            .filter(|(_, _, content)| {
+                *content == StandInContent::Snapshot(Some(screenshot.clone()))
+            })
+            .count();
+        assert_eq!(
+            rebuilds, 3,
+            "the stand-in is rebuilt three times, never four"
+        );
+        (
+            presentations.len(),
+            presentations.last().map(|(_, _, content)| content.clone()),
+        )
+    };
+    assert_eq!(
+        last_content,
+        Some(StandInContent::Snapshot(None)),
+        "abandoning draws one snapshot-less placeholder for the container"
+    );
+
+    let errors = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message.starts_with("stand-in Space")
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(errors[0].message, "stand-in Space rebuild abandoned");
+    assert_eq!(
+        errors[0].fields.get("abandoned").map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(
+        errors[0].fields.get("rebuildCount").map(String::as_str),
+        Some("3")
+    );
+    assert!(errors[0].fields.contains_key("reason"));
+
+    let events_after_abandon = standins.events.borrow().clone();
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        events_after_abandon.as_slice(),
+        "an abandoned window is not touched again in this round"
+    );
+    assert_eq!(standins.presentations.borrow().len(), presentation_count);
+}
+
+#[test]
+fn an_unreadable_or_empty_space_membership_never_destroys_the_standin() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+    host.start();
+    let standin_window = standin_window_number(WindowId(1));
+
+    world.borrow_mut().fail_spaces_for = Some(standin_window);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1"],
+        "a transient Space read failure must not tear the stand-in down"
+    );
+    assert_eq!(standins.presentations.borrow().len(), 1);
+
+    world.borrow_mut().fail_spaces_for = None;
+    world.borrow_mut().spaces.insert(standin_window, Vec::new());
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
+    assert_eq!(standins.presentations.borrow().len(), 1);
+
+    let readable = standin_space_events(&diagnostics);
+    let unreadable = readable
+        .iter()
+        .filter(|event| event.message == "stand-in Space membership unreadable")
+        .collect::<Vec<_>>();
+    assert_eq!(unreadable.len(), 2, "{readable:?}");
+    assert!(
+        unreadable
+            .iter()
+            .all(|event| event.level == spool_domain::DiagnosticLevel::Info)
+    );
+    assert!(unreadable[0].fields.contains_key("reason"));
+    assert!(unreadable[1].fields.contains_key("reason"));
+}
+
+#[test]
+fn a_correctly_placed_standin_stays_quiet_on_the_default_path() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    let presentations_before = standins.presentations.borrow().len();
+
+    for _ in 0..3 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+
+    assert!(
+        standin_space_events(&diagnostics).is_empty(),
+        "a consistent stand-in is not logged on every reconcile"
+    );
+    assert_eq!(standins.presentations.borrow().len(), presentations_before);
+    assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
+}
+
+#[test]
+fn dismiss_all_and_stop_clear_pending_rebuilds() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    // Move the window's Space to the background; the stand-in follows the
+    // front Space and a rebuild is now pending.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1"]
+    );
+    let presentations_before_pause = standins.presentations.borrow().len();
+
+    // Stage Manager pause dismisses every stand-in and drops the table, so a
+    // later reconcile cannot resurrect the dismissed stand-in.
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(false));
+    world.borrow_mut().space = SpaceId(7);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_before_pause,
+        "dismiss_all must not leave a pending rebuild behind"
+    );
+
+    // `stop` clears the table as well: the next round starts from a zero
+    // failure count instead of abandoning the window immediately.
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+    host.start();
+    for _ in 0..3 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+    let failures_before_stop = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "stand-in Space mismatch detected")
+        .filter_map(|event| event.fields.get("rebuildCount").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(failures_before_stop, ["0", "1", "2"]);
+
+    host.shutdown();
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    let events = diagnostics.0.borrow();
+    assert!(
+        !events.iter().any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message.starts_with("stand-in Space")
+        }),
+        "stop must not leave a pending rebuild behind: {events:?}"
+    );
+    let last_failure = events
+        .iter()
+        .filter(|event| event.message == "stand-in Space mismatch detected")
+        .filter_map(|event| event.fields.get("rebuildCount").cloned())
+        .next_back();
+    assert_eq!(
+        last_failure.as_deref(),
+        Some("0"),
+        "the cleared table starts a new failure count"
+    );
+}
+
+#[test]
+fn a_target_space_visibility_flip_allows_a_new_rebuild_round() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(8)), standins.clone());
+    host.start();
+    for _ in 0..4 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+    let abandoned = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "stand-in Space rebuild abandoned")
+        .count();
+    assert_eq!(abandoned, 1, "the window abandons after three failures");
+
+    // The target Space leaves the foreground and comes back: one visibility
+    // flip clears the abandonment flag and allows a new round.
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    world.borrow_mut().space = SpaceId(7);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    let rebuild_counts = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "stand-in Space mismatch detected")
+        .filter_map(|event| event.fields.get("rebuildCount").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rebuild_counts.last().map(String::as_str),
+        Some("0"),
+        "the new round starts from a zero failure count: {rebuild_counts:?}"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "stand-in Space stand-in rebuilt"),
+        "the flip allows one more rebuild attempt"
+    );
+}
+
+#[test]
+fn a_window_that_stops_being_a_proxy_drops_its_pending_rebuild() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1"]
+    );
+    let presentations_before = standins.presentations.borrow().len();
+
+    // The window now fits its container, so the layout memory records a real
+    // window instead of a snapshot proxy.
+    world
+        .borrow_mut()
+        .limits
+        .insert(WindowId(1), WindowLimits::unconstrained());
+    world.borrow_mut().space = SpaceId(7);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_before,
+        "a window that is no longer a proxy must not get a stand-in back"
+    );
+    assert!(
+        !diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "stand-in Space stand-in rebuilt"),
+        "the stale pending entry is dropped instead of rebuilt"
+    );
+}
+
+#[test]
+fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1"]
+    );
+
+    // The real window moves to another Known Space while its rebuild is
+    // pending.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(9)]);
+    world.borrow_mut().space = SpaceId(9);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    let expected_spaces = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "stand-in Space mismatch detected")
+        .filter_map(|event| event.fields.get("expectedSpace").cloned())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        expected_spaces.last().map(String::as_str),
+        Some("9"),
+        "the rebuild follows the window into its current Space: {expected_spaces:?}"
+    );
+    let rebuild_rect = standins.presentations.borrow().last().map(|entry| entry.1);
+    assert_eq!(
+        rebuild_rect,
+        Some(DomainRect::new(0.0, 25.0, 1_000.0, 750.0)),
+        "the rebuild uses the current Space's cached rect"
+    );
 }

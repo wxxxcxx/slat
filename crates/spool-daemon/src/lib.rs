@@ -209,6 +209,10 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     run_config.log_path.clone(),
                     spool_domain::DiagnosticCategory::Desktop,
                 ),
+                standin_diagnostics: FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::StandinSpace,
+                ),
                 observer: Box::new(observer),
                 events: Box::new(events),
                 pointer: Box::new(pointer),
