@@ -1,6 +1,6 @@
 # 排查：在非第一个 Space 的全屏窗口操作时跳回第一个 Space
 
-Status: investigating（第三次尝试；前两轮因推理网关 524 中断，成果未落盘）
+Status: root-caused（第三次尝试；前两轮因推理网关 524 中断，成果未落盘）
 Date: 2026-11-23
 Branch: `wxxxcxx/spool-space-jump`
 
@@ -207,3 +207,103 @@ daemon `space changed` 事件的**有符号时差**：
   （`engine_host/interaction.rs:104-112`）里，且后者有 `tree.find_leaf` 过滤，当前 Space
   的树为空（全屏 Space）时不会命中。
 - `set_application_hidden`（会 `unhide()`，有激活风险）：**无 production 调用方**。
+
+---
+
+# 最终结论（根因与修法）
+
+## 一句话根因
+
+Spool 交焦点用的是 `NSRunningApplication.activate(.ActivateAllWindows)`
+（`crates/spool-platform/src/appkit.rs:97-101`，由
+`crates/spool-platform/src/system_window_writer.rs:127` 调用）。这个方法会让 macOS
+**切到被激活 App 的窗口所在的 Space**。而 Spool 的受管窗口**全部在第一个 Space**，
+所以只要 Spool 在任何别的 Space（尤其全屏 Space）里执行一次激活，用户就被拉回第一个 Space。
+
+## 决定性证据
+
+`spool tree`（2026-11-23 20:45，实时只读）：
+
+```text
+Space #1    t:281474976710656 ... 6 个受管窗口 (177815, 174950, 74, 180012, 174707, 156772)
+Space #3761 (no tiling containers)
+Space #3765 (no tiling containers)
+Space #3794 (no tiling containers)
+```
+
+**唯一有受管窗口的 Space 就是 #1。** 因此任何一次 Spool 驱动的 App 激活，目标窗口都在
+#1，系统必然切回 #1 —— 这解释了"为什么总是**第一个** Space"。
+
+配合前面阶段记录：
+
+- 54 次跳到 Space 1，几乎每次同批 reconcile 原因都含 `ApplicationActivated`；
+  Spool 自己的 `SLSManagedDisplaySetCurrentSpace` 从未被调用（唯一一次 `switchSpace`
+  热键还失败了）。→ 跳转是**激活**造成的系统切 Space，不是 Spool 显式切。
+- Spool 窗口可见性 assertion 的密集簇在跳转**之后** +0.05~0.16 s。→ 上一轮"窗口
+  order front 把 WindowServer 拉回去"的假设被**因果方向**推翻。
+- daemon 处理事件相对真实切换平均滞后约 **2 s**（`spool status`：max loop 1506 ms、
+  240 次 overrun）。→ "切 Space 时引擎状态会滞后"成立。
+
+## 两条触发路径
+
+### A. 命令路径（无竞态，最直接）
+
+`EngineCommandResult::Focused` / `ToggledFloating` → `activate_window`
+（`crates/spool-daemon/src/engine_host.rs:288-299`、`:269-278`、`:1856-1860`）。
+
+可达入口：
+- 全局热键：`crates/spool-daemon/src/hotkey_router.rs:12-19`。
+- **状态栏菜单**：`Sources/SpoolAppCore/AppDelegate.swift:612-641` 的
+  Focus Left/Right/Up/Down/Parent/Child/Floating/Tiling 全部 `send(.focus, ...)`。
+- CLI `spool focus ...`（`crates/spool-cli/src/lib.rs:153-160`）。
+
+这条路径**不写 `hotkey_action` 日志**，与"52/54 次跳转前后没有热键记录"吻合。
+用户说的"点击菜单之类"很可能就是点了 Spool 自己的状态栏菜单项（或菜单快捷键）。
+
+### B. 指针路径（解释 "sometimes" 与 "只在全屏"）
+
+全局 mouse-down（`system_event_sources.rs` 的 global monitor）→
+`begin_pointer_interaction`（`crates/spool-daemon/src/engine_host/interaction.rs:90-129`）
+→ 命中替身 → `activate_window`。
+
+命中判据是 `engine.model().tree.find_leaf(window_id)`，即"当前 Space 的树"。进入全屏
+Space 后，引擎要等下一 tick 才 adopt 新 Space；主循环可能卡 1.5 s。在这段窗口里
+`current_space` 仍是 Space #1、树非空，于是点击命中的 Space #1 替身 → 激活 → 跳回 #1。
+
+此外 `check_and_update_focus`（`crates/spool-daemon/src/engine_host.rs:1809-1829`）会把
+`engine.current_space` 改成"A​X 焦点窗口所属 Space"，**不检查该 Space 是否可见**，
+也可能把引擎的当前树拉回 #1。
+
+## 建议修法（只给建议，未改代码）
+
+1. **`crates/spool-platform/src/appkit.rs:97-101`**（以及 probe 版 `:77-81`）
+   去掉 `.ActivateAllWindows`（它会把该 App **所有**窗口抬到前台，放大了跨 Space 风险），
+   改用空 options；并在激活前确认目标窗口所在 Space == 当前可见 Space，否则不激活。
+2. **`crates/spool-daemon/src/engine_host/interaction.rs:104-112`**
+   替身命中的判据从 `tree.find_leaf` 改为**实时 Space 归属**：
+   `desktop.spaces_of_window(window_id)` 必须包含 `desktop.active_space()`
+   （或 `displays()` 报的 current_space）。并在 `begin_pointer_interaction` 入口同步重读
+   当前 Space，消除 adoption 滞后窗口。
+3. **`crates/spool-daemon/src/engine_host.rs:1809-1829`**
+   `check_and_update_focus` 不得把 `engine.current_space` 设成任何显示器上**不可见**的 Space。
+4. （防御）焦点窗口 `is_full_screen` 时，跳过替身命中与指针激活。
+5. **回归测试的 seam**：`begin_pointer_interaction` 已有 `TestDesktop` 注入
+   （`crates/spool-daemon/src/engine_host/tests.rs`），可断言"替身属于不可见 Space 时点击
+   不产生 activate"。这是能钉住该缺陷的正确 seam。
+
+## 无法在本机验证的部分
+
+- 每次复现时究竟哪一次 `writer.activate` **成功**触发了切换：成功的 activate 不写日志，
+  且 daemon 日志时间戳滞后约 2 s。
+- 用户那次"点菜单"是否真的落在替身矩形内（需要复现时插桩）。
+- 关闭 Spool 后同样操作是否仍会跳（用于区分 Spool 与 macOS/用户自身激活）。
+- 54 次跳转里混有正常切 Space 与测试探针（20:19:11 已证实为 `spool-system-probe` 置前）。
+
+## 决定性实验（建议在真机做，临时插桩，不提交）
+
+- 在 `begin_pointer_interaction` 命中替身时记录
+  `(point, standin_id, engine.current_space, desktop.active_space())`。
+- 在 `SystemWindowWriter::activate` 成功前记录
+  `(window, pid, target_spaces, active_space)`。
+
+复现一次即可分辨路径 A / B，并验证修法 2 是否消除跳转。
