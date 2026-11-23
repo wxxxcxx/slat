@@ -44,6 +44,14 @@ pub struct StandInBadgeAttributes {
 /// enhanced-UI write scope instead (ADR-0021).
 const STANDIN_ANIMATION_BEHAVIOR: NSWindowAnimationBehavior = NSWindowAnimationBehavior::None;
 
+/// Product presentation spec for the snapshot layer: the picture is stretched
+/// across the whole stand-in bounds instead of being letterboxed. Capture keeps
+/// the real window at the container's aspect (`SnapshotTarget::target_aspect_ratio`),
+/// so the stretch stays visually proportional. `StandInWindowAttributes`
+/// exposes both facts (`stretches_snapshot`, `snapshot_fills_bounds`) so the
+/// system probe can assert them.
+const SNAPSHOT_IMAGE_SCALING: NSImageScaling = NSImageScaling::ScaleAxesIndependently;
+
 struct StandInWindow {
     window: Retained<NSWindow>,
     effect_view: Retained<NSVisualEffectView>,
@@ -160,7 +168,7 @@ impl SystemStandInPresenter {
             corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
             masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
             stretches_snapshot: standin.snapshot_view.imageScaling()
-                == NSImageScaling::ScaleAxesIndependently,
+                == SNAPSHOT_IMAGE_SCALING,
             snapshot_fills_bounds: {
                 let frame = standin.snapshot_view.frame();
                 let bounds = standin.effect_view.bounds();
@@ -273,7 +281,7 @@ impl SystemStandInPresenter {
             }
 
             let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
-            snapshot_view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+            snapshot_view.setImageScaling(SNAPSHOT_IMAGE_SCALING);
             let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
             snapshot_view.setHidden(true);
             effect_view.addSubview(&snapshot_view);
@@ -379,10 +387,10 @@ impl StandInPresenter for SystemStandInPresenter {
 #[cfg(test)]
 mod tests {
     use super::{
-        STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec, child_visibility,
-        configure_effect_layer, resized_child_frames,
+        SNAPSHOT_IMAGE_SCALING, STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec,
+        child_visibility, configure_effect_layer, resized_child_frames,
     };
-    use objc2_app_kit::NSWindowAnimationBehavior;
+    use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CALayer;
     use spool_domain::{StandInContent, WindowScreenshot};
@@ -415,6 +423,26 @@ mod tests {
             NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0)),
         );
         assert_ne!(resized_snapshot.size.width, initial_snapshot.size.width);
+    }
+
+    #[test]
+    fn standin_snapshot_layer_fills_and_stretches_the_container_at_any_size() {
+        // Product spec: the snapshot is stretched across the stand-in bounds
+        // rather than letterboxed, at every container size. The capture side
+        // keeps the picture at the container aspect so the stretch stays
+        // visually proportional.
+        assert_eq!(
+            SNAPSHOT_IMAGE_SCALING,
+            NSImageScaling::ScaleAxesIndependently
+        );
+        let presentation = StandInPresentationSpec::default();
+        for (width, height) in [(320.0, 180.0), (640.0, 360.0), (800.0, 200.0)] {
+            let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+            let (snapshot, _) = resized_child_frames(bounds, presentation);
+            assert_rect(snapshot, bounds);
+            assert_eq!(snapshot.size.width, width);
+            assert_eq!(snapshot.size.height, height);
+        }
     }
 
     #[test]
