@@ -474,9 +474,7 @@ where
     fn end_pointer_interaction(&mut self, point: spool_domain::Point) {
         if let Some(slot_drag) = self.slot_drag.take() {
             let current = self.slot_drag_is_current(&slot_drag);
-            let target = current
-                .then(|| slot_drag.target_at(point))
-                .flatten();
+            let target = current.then(|| slot_drag.target_at(point)).flatten();
             if crate::debug_seam::pointer_debug_enabled() {
                 let mut fields = std::collections::BTreeMap::new();
                 fields.insert("current".into(), current.to_string());
@@ -485,10 +483,7 @@ where
                     "target".into(),
                     format!("{:?}", target.as_ref().map(|target| target.window_id)),
                 );
-                fields.insert(
-                    "point".into(),
-                    format!("{:.1},{:.1}", point.x, point.y),
-                );
+                fields.insert("point".into(), format!("{:.1},{:.1}", point.x, point.y));
                 self.diagnostics.report(DiagnosticEvent::new(
                     spool_domain::DiagnosticLevel::Notice,
                     "pointer slot drag release",
