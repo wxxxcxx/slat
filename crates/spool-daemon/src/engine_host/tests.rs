@@ -630,6 +630,9 @@ struct RecordingEngineStandIns {
     targets: Rc<RefCell<BTreeMap<WindowId, SnapshotTarget>>>,
     registered: Rc<RefCell<Vec<(WindowId, SnapshotTarget)>>>,
     frame_reads: Rc<RefCell<Vec<WindowId>>>,
+    /// Injected Spool-owned platform window frames. A window absent here has
+    /// no frame fact, so rect convergence skips it rather than guessing.
+    frames: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
     dismiss_all_calls: Rc<RefCell<usize>>,
     visible_windows: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
 }
@@ -722,7 +725,7 @@ impl EngineStandIns for RecordingEngineStandIns {
     }
     fn standin_window_frame(&self, window_id: WindowId) -> Option<DomainRect> {
         self.frame_reads.borrow_mut().push(window_id);
-        None
+        self.frames.borrow().get(&window_id).copied()
     }
 }
 
@@ -11567,4 +11570,287 @@ fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
         Some(DomainRect::new(0.0, 25.0, 1_000.0, 750.0)),
         "the rebuild uses the current Space's cached rect"
     );
+}
+
+// ---------------------------------------------------------------------------
+// stand-in rect convergence (standin-space/02)
+// ---------------------------------------------------------------------------
+
+/// The layout rect the proxy was first presented with. Rect convergence uses
+/// this cached `interaction_rect`, never a live read of the real window.
+fn expected_standin_rect(standins: &RecordingEngineStandIns) -> DomainRect {
+    standins.presentations.borrow()[0].1
+}
+
+fn standin_rect_events(diagnostics: &TestDiagnostics) -> Vec<DiagnosticEvent> {
+    diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message.starts_with("stand-in rect"))
+        .cloned()
+        .collect()
+}
+
+#[test]
+fn a_rect_mismatch_rewrites_the_standin_frame_once_and_never_dismisses() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    let expected = expected_standin_rect(&standins);
+    // The platform clamped the stand-in beyond the layout tolerance.
+    standins.frames.borrow_mut().insert(
+        WindowId(1),
+        DomainRect::new(
+            expected.origin.x,
+            expected.origin.y,
+            expected.size.width + 40.0,
+            expected.size.height + 40.0,
+        ),
+    );
+    let writes_before = world.borrow().writes;
+    let live_reads_before = world.borrow().live_read_ids.len();
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1"],
+        "the first mismatch rewrites the frame in place instead of dismissing"
+    );
+    let presentations = standins.presentations.borrow();
+    assert_eq!(
+        presentations.len(),
+        2,
+        "the first mismatch rewrites exactly one frame"
+    );
+    assert_eq!(
+        presentations[1].1, expected,
+        "the rewrite uses the cached layout rect"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "rewriting a stand-in frame never writes a real window"
+    );
+    assert!(
+        !world.borrow().live_read_ids[live_reads_before..]
+            .contains(&standin_window_number(WindowId(1))),
+        "the comparison reads Spool's own frame, not the real window's live frame"
+    );
+    assert_eq!(
+        standins.frame_reads.borrow().as_slice(),
+        &[WindowId(1)],
+        "rect convergence reads the Spool-owned stand-in frame exactly once"
+    );
+
+    let rect_events = standin_rect_events(&diagnostics);
+    assert_eq!(rect_events.len(), 1, "{rect_events:?}");
+    assert_eq!(rect_events[0].level, spool_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        diagnostics.category(),
+        spool_domain::DiagnosticCategory::StandinSpace
+    );
+}
+
+#[test]
+fn a_second_rect_mismatch_dismisses_and_rebuilds_from_the_cached_rect() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    let expected = expected_standin_rect(&standins);
+    let screenshot = WindowScreenshot {
+        data: vec![7],
+        pixel_width: 10,
+        pixel_height: 5,
+    };
+    standins.content.borrow_mut().insert(
+        WindowId(1),
+        StandInContent::Snapshot(Some(screenshot.clone())),
+    );
+    standins.frames.borrow_mut().insert(
+        WindowId(1),
+        DomainRect::new(
+            expected.origin.x + 30.0,
+            expected.origin.y + 30.0,
+            expected.size.width,
+            expected.size.height,
+        ),
+    );
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1"],
+        "the first observation only rewrites"
+    );
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1", "present:1"],
+        "the second observation takes the dismiss-and-rebuild path"
+    );
+    let presentations = standins.presentations.borrow();
+    assert_eq!(
+        presentations.len(),
+        3,
+        "one rewrite, then one rebuild from the pending table"
+    );
+    let (rebuilt_window, rebuilt_rect, rebuilt_content) = presentations
+        .last()
+        .expect("the pending rebuild presents the stand-in again");
+    assert_eq!(*rebuilt_window, WindowId(1));
+    assert_eq!(
+        *rebuilt_rect, expected,
+        "the rebuild uses the cached interaction rect"
+    );
+    assert_eq!(
+        *rebuilt_content,
+        StandInContent::Snapshot(Some(screenshot)),
+        "the rebuild keeps the content captured before dismiss"
+    );
+
+    let rect_events = standin_rect_events(&diagnostics);
+    assert_eq!(
+        rect_events
+            .iter()
+            .filter(|event| event.message.contains("rewrote"))
+            .count(),
+        1,
+        "{rect_events:?}"
+    );
+    assert_eq!(
+        rect_events
+            .iter()
+            .filter(|event| event.message.contains("dismissed"))
+            .count(),
+        1,
+        "{rect_events:?}"
+    );
+}
+
+#[test]
+fn a_persistently_clamped_rect_abandons_after_three_failed_rebuilds() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    let expected = expected_standin_rect(&standins);
+    // AppKit rejects the frame on every rebuild: without the 3-strike bound
+    // this would rewrite and destroy forever.
+    standins.frames.borrow_mut().insert(
+        WindowId(1),
+        DomainRect::new(
+            expected.origin.x,
+            expected.origin.y,
+            expected.size.width + 40.0,
+            expected.size.height + 40.0,
+        ),
+    );
+
+    for _ in 0..8 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+
+    let errors = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message == "stand-in Space rebuild abandoned"
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert_eq!(
+        errors[0].fields.get("abandoned").map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(
+        errors[0].fields.get("rebuildCount").map(String::as_str),
+        Some("3"),
+        "three failed rebuilds end the round"
+    );
+    assert!(
+        errors[0]
+            .fields
+            .get("reason")
+            .is_some_and(|reason| reason.contains("frame")),
+        "{errors:?}"
+    );
+    let rewrites = standin_rect_events(&diagnostics)
+        .iter()
+        .filter(|event| event.message.contains("rewrote"))
+        .count();
+    assert_eq!(
+        rewrites, 4,
+        "one rewrite per presented stand-in, including each rebuild"
+    );
+
+    // The abandoned placeholder is left alone from here on.
+    let events_after_abandon = standins.events.borrow().clone();
+    let presentations_after_abandon = standins.presentations.borrow().len();
+    let reads_after_abandon = standins.frame_reads.borrow().len();
+    for _ in 0..2 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+    assert_eq!(standins.events.borrow().as_slice(), events_after_abandon);
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_after_abandon,
+        "an abandoned placeholder is not rewritten or rebuilt"
+    );
+    assert_eq!(
+        standins.frame_reads.borrow().len(),
+        reads_after_abandon,
+        "an abandoned placeholder is not compared again"
+    );
+}
+
+#[test]
+fn rects_differing_exactly_at_the_tolerance_boundary_stay_untouched() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, _world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    let expected = expected_standin_rect(&standins);
+    // 1pt of origin drift and exactly 2pt on each size dimension is inside the
+    // tolerances, so the stand-in counts as consistent.
+    standins.frames.borrow_mut().insert(
+        WindowId(1),
+        DomainRect::new(
+            expected.origin.x + 1.0,
+            expected.origin.y - 1.0,
+            expected.size.width + 2.0,
+            expected.size.height - 2.0,
+        ),
+    );
+
+    for _ in 0..2 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+
+    assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        1,
+        "a frame inside the tolerance never triggers a rewrite"
+    );
+    assert_eq!(
+        standins.frame_reads.borrow().len(),
+        2,
+        "the comparison runs on every reconcile even when it finds nothing"
+    );
+    assert!(standin_rect_events(&diagnostics).is_empty());
 }

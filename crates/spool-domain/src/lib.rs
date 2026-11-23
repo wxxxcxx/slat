@@ -71,7 +71,7 @@ pub use layout::{
     LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeLayoutContext,
     ORIGIN_TOLERANCE, SIZE_TOLERANCE, TransitionKind, TransitionPolicy, WindowTileState,
     apply_interactive_layout, apply_interactive_layout_with_policy, apply_layout,
-    apply_maximize_layout, apply_window_state, evaluate_window_state,
+    apply_maximize_layout, apply_window_state, evaluate_window_state, rectangles_within_tolerance,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,

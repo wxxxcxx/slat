@@ -1255,10 +1255,17 @@ fn in_place(effect: LayoutEffect, live_frame: Option<Rect>) -> bool {
         return (live.origin.x - expected.origin.x).abs() <= ORIGIN_TOLERANCE
             && (live.origin.y - expected.origin.y).abs() <= ORIGIN_TOLERANCE;
     }
-    (live.origin.x - expected.origin.x).abs() <= ORIGIN_TOLERANCE
-        && (live.origin.y - expected.origin.y).abs() <= ORIGIN_TOLERANCE
-        && (live.size.width - expected.size.width).abs() <= SIZE_TOLERANCE
-        && (live.size.height - expected.size.height).abs() <= SIZE_TOLERANCE
+    rectangles_within_tolerance(expected, live)
+}
+
+/// Whether two rectangles agree within the layout tolerances: 1pt on each
+/// origin coordinate and 2pt on each size dimension. A difference exactly at
+/// the tolerance counts as equal.
+pub fn rectangles_within_tolerance(expected: Rect, actual: Rect) -> bool {
+    (expected.origin.x - actual.origin.x).abs() <= ORIGIN_TOLERANCE
+        && (expected.origin.y - actual.origin.y).abs() <= ORIGIN_TOLERANCE
+        && (expected.size.width - actual.size.width).abs() <= SIZE_TOLERANCE
+        && (expected.size.height - actual.size.height).abs() <= SIZE_TOLERANCE
 }
 
 #[cfg(test)]
@@ -1266,7 +1273,7 @@ mod tests {
     use super::{
         FrameTransition, LayoutMemory, LayoutPass, LayoutWindowReason, LayoutWindowStatus,
         TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout, apply_layout,
-        apply_maximize_layout, evaluate_window_state,
+        apply_maximize_layout, evaluate_window_state, rectangles_within_tolerance,
     };
     use crate::{
         ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
@@ -2833,5 +2840,28 @@ mod tests {
                 "passed-through panels are not recorded as parked"
             );
         }
+    }
+
+    #[test]
+    fn rectangle_tolerance_counts_the_exact_boundary_as_equal() {
+        let expected = Rect::new(10.0, 20.0, 300.0, 400.0);
+
+        assert!(rectangles_within_tolerance(expected, expected));
+        assert!(
+            rectangles_within_tolerance(expected, Rect::new(11.0, 19.0, 302.0, 398.0)),
+            "1pt of origin drift and exactly 2pt of size drift is consistent"
+        );
+        assert!(!rectangles_within_tolerance(
+            expected,
+            Rect::new(11.5, 20.0, 300.0, 400.0)
+        ));
+        assert!(!rectangles_within_tolerance(
+            expected,
+            Rect::new(10.0, 20.0, 302.5, 400.0)
+        ));
+        assert!(!rectangles_within_tolerance(
+            expected,
+            Rect::new(10.0, 20.0, 300.0, 402.5)
+        ));
     }
 }

@@ -10,7 +10,7 @@
 use super::EngineHost;
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DirtyReason, DisplayInfo, Rect, SnapshotTarget, SpaceId,
-    StandInContent, WindowId, WindowWriting,
+    StandInContent, WindowId, WindowWriting, rectangles_within_tolerance,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -48,15 +48,71 @@ struct PendingRebuild {
     target_visible: bool,
 }
 
+/// Which invariant made a stand-in inconsistent with the engine's facts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StandInMismatch {
+    /// The Spool-owned window sits on a Space the engine does not expect.
+    Space,
+    /// The Spool-owned window's frame drifted from the cached layout rect.
+    Rect,
+}
+
+impl StandInMismatch {
+    fn messages(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Space => (
+                "stand-in Space mismatch detected",
+                "stand-in Space mismatch dismissed the stand-in",
+            ),
+            Self::Rect => (
+                "stand-in rect mismatch detected",
+                "stand-in rect mismatch dismissed the stand-in",
+            ),
+        }
+    }
+}
+
+/// What one rect comparison concluded for a presented stand-in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RectObservation {
+    /// Inside the tolerance: the rebuild, if any, is verified.
+    Consistent,
+    /// Spool has no cached rect or no Spool-owned frame to compare: no fact,
+    /// no action.
+    Unreadable,
+    /// First tier: the frame was rewritten once and the stand-in stayed up.
+    Rewritten,
+    /// Second tier: the stand-in was dismissed and marked for rebuild.
+    Dismissed,
+}
+
+impl RectObservation {
+    /// Only a stand-in whose rect is verified (or cannot be observed) clears
+    /// its pending rebuild. A rewrite keeps the entry so a later dismissal is
+    /// counted as a failed rebuild, and a dismissal installs a new entry.
+    fn verifies_pending_rebuild(self) -> bool {
+        matches!(self, Self::Consistent | Self::Unreadable)
+    }
+}
+
 /// Presentation-layer state for misplaced stand-ins. Never persisted.
 #[derive(Debug, Default)]
 pub(crate) struct StandInSpaceReconciler {
     pending: BTreeMap<WindowId, PendingRebuild>,
+    /// Consecutive rect mismatches per presented stand-in. This is a separate
+    /// counter from `PendingRebuild::rebuilds`: the first observation rewrites
+    /// the frame, the second escalates to destroy-and-rebuild, and a frame
+    /// back inside the tolerance clears it. Dismissing the stand-in ends the
+    /// observation target, so the rebuilt platform window starts at zero.
+    /// The 3-strike rebuild failure counter still bounds a window that stays
+    /// clamped after every rebuild.
+    rect_deviations: BTreeMap<WindowId, u32>,
 }
 
 impl StandInSpaceReconciler {
     fn clear(&mut self) {
         self.pending.clear();
+        self.rect_deviations.clear();
     }
 }
 
@@ -103,9 +159,17 @@ where
                     .is_some_and(|memory| memory.has_standin_proxy(*window_id))
         });
 
-        for (window_id, standin_window) in self.standins.presented_standins() {
-            self.check_standin_space(window_id, standin_window, &visible_spaces);
+        let presented = self.standins.presented_standins();
+        for (window_id, standin_window) in &presented {
+            self.check_standin_space(*window_id, *standin_window, &visible_spaces);
         }
+        // A stand-in that is gone has no frame to converge; forget its count so
+        // a later presentation starts a new observation.
+        self.standin_space.rect_deviations.retain(|window_id, _| {
+            presented
+                .iter()
+                .any(|(presented_id, _)| presented_id == window_id)
+        });
 
         // Entries whose window left the tiling set were pruned above, so
         // every rebuild attempted here is still for a tiled window.
@@ -146,7 +210,26 @@ where
         };
         if actual_spaces.contains(&expected_space) {
             // The stand-in sits where the engine says its window belongs.
-            self.standin_space.pending.remove(&window_id);
+            if self
+                .standin_space
+                .pending
+                .get(&window_id)
+                .is_some_and(|entry| entry.abandoned)
+            {
+                // An abandoned placeholder stays untouched, rect included,
+                // until the target Space's visibility flips.
+                return;
+            }
+            let observation = self.check_standin_rect(
+                window_id,
+                standin_window,
+                expected_space,
+                &actual_spaces,
+                visible_spaces,
+            );
+            if observation.verifies_pending_rebuild() {
+                self.standin_space.pending.remove(&window_id);
+            }
             return;
         }
         if self
@@ -165,7 +248,85 @@ where
             expected_space,
             actual_spaces,
             visible_spaces.contains(&expected_space),
+            StandInMismatch::Space,
         );
+    }
+
+    /// Two-tier rect convergence: the first mismatch rewrites the Spool-owned
+    /// window's frame in place; a second consecutive mismatch on the same
+    /// presented stand-in takes the destroy-and-rebuild path. Both values are
+    /// Spool's own facts, so the real application window is never read.
+    fn check_standin_rect(
+        &mut self,
+        window_id: WindowId,
+        standin_window: WindowId,
+        expected_space: SpaceId,
+        actual_spaces: &[SpaceId],
+        visible_spaces: &BTreeSet<SpaceId>,
+    ) -> RectObservation {
+        let Some(expected_rect) = self.cached_rebuild_rect(window_id, expected_space) else {
+            // Without a cached layout rect there is nothing to compare
+            // against, and the real window's live frame is off limits.
+            return RectObservation::Unreadable;
+        };
+        let Some(actual_rect) = self.standins.standin_window_frame(window_id) else {
+            // No Spool-owned frame fact (for example a fake presenter):
+            // stay quiet instead of guessing.
+            return RectObservation::Unreadable;
+        };
+        if rectangles_within_tolerance(expected_rect, actual_rect) {
+            self.standin_space.rect_deviations.remove(&window_id);
+            return RectObservation::Consistent;
+        }
+
+        let deviations = {
+            let count = self
+                .standin_space
+                .rect_deviations
+                .entry(window_id)
+                .or_insert(0);
+            *count += 1;
+            *count
+        };
+        if deviations == 1 {
+            // First tier: rewrite once through the presenter's rect-write
+            // path. Keep the stand-in on screen and its caches intact. A
+            // pending rebuild keeps its verification state: if the rewrite
+            // does not converge, the next dismissal counts a failed rebuild.
+            let content = self.standin_content_to_keep(window_id);
+            self.standins.present(window_id, expected_rect, content);
+            let rebuilds = self
+                .standin_space
+                .pending
+                .get(&window_id)
+                .map_or(0, |entry| entry.rebuilds);
+            self.report_standin_space(
+                DiagnosticLevel::Notice,
+                "stand-in rect mismatch rewrote the stand-in frame",
+                self.standin_space_fields(
+                    window_id,
+                    expected_space,
+                    actual_spaces,
+                    standin_window,
+                    rebuilds,
+                    false,
+                ),
+            );
+            return RectObservation::Rewritten;
+        }
+
+        // Second tier: the frame stayed outside the tolerance after one
+        // rewrite, so destroy the stand-in and rebuild it from the cached
+        // layout rect like a Space mismatch.
+        self.dismiss_misplaced_standin(
+            window_id,
+            standin_window,
+            expected_space,
+            actual_spaces.to_vec(),
+            visible_spaces.contains(&expected_space),
+            StandInMismatch::Rect,
+        );
+        RectObservation::Dismissed
     }
 
     fn dismiss_misplaced_standin(
@@ -175,6 +336,7 @@ where
         expected_space: SpaceId,
         actual_spaces: Vec<SpaceId>,
         target_visible: bool,
+        mismatch: StandInMismatch,
     ) {
         let (failures, rebuilds) =
             self.standin_space
@@ -192,16 +354,16 @@ where
                 });
         // Capture before dismiss: dismissing clears the screenshot cache and
         // the snapshot registration this rebuild needs.
-        let content = self
-            .standins
-            .standin_content(window_id)
-            .unwrap_or(StandInContent::Snapshot(None));
+        let content = self.standin_content_to_keep(window_id);
         let snapshot_target = self.standins.standin_snapshot_target(window_id);
         self.standins.dismiss(window_id);
+        // The destroyed platform window ended this rect observation round.
+        self.standin_space.rect_deviations.remove(&window_id);
 
+        let (detected_message, dismissed_message) = mismatch.messages();
         self.report_standin_space(
             DiagnosticLevel::Notice,
-            "stand-in Space mismatch detected",
+            detected_message,
             self.standin_space_fields(
                 window_id,
                 expected_space,
@@ -213,7 +375,7 @@ where
         );
         self.report_standin_space(
             DiagnosticLevel::Notice,
-            "stand-in Space mismatch dismissed the stand-in",
+            dismissed_message,
             self.standin_space_fields(
                 window_id,
                 expected_space,
@@ -238,11 +400,15 @@ where
             target_visible,
         };
         if failures >= MAX_REBUILD_FAILURES {
-            self.abandon_standin_rebuild(
-                window_id,
-                &mut entry,
-                "three consecutive rebuilds stayed outside the expected Space",
-            );
+            let reason = match mismatch {
+                StandInMismatch::Space => {
+                    "three consecutive rebuilds stayed outside the expected Space"
+                }
+                StandInMismatch::Rect => {
+                    "three consecutive rebuilds stayed outside the expected frame"
+                }
+            };
+            self.abandon_standin_rebuild(window_id, &mut entry, reason);
         }
         self.standin_space.pending.insert(window_id, entry);
     }
@@ -334,6 +500,14 @@ where
         self.engine
             .layout_memory_for_space(space)
             .and_then(|memory| memory.interaction_rect(window_id))
+    }
+
+    /// The content a frame rewrite or rebuild keeps: the last screenshot if
+    /// one arrived, otherwise the snapshot-less placeholder (ADR-0025).
+    fn standin_content_to_keep(&self, window_id: WindowId) -> StandInContent {
+        self.standins
+            .standin_content(window_id)
+            .unwrap_or(StandInContent::Snapshot(None))
     }
 
     fn abandon_standin_rebuild(
