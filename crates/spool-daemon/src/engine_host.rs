@@ -422,7 +422,7 @@ where
                 {
                     let _ = self.writer.place(window_id, rect, true);
                 }
-                self.apply_current_layout();
+                self.apply_reflow_layout();
                 self.retain_managed_standins();
                 if let Some(window_id) = self.focused_window_id() {
                     self.activate_window(window_id);
@@ -2292,6 +2292,20 @@ where
             return;
         };
         self.apply_layout_for(&display);
+    }
+
+    /// Layer toggles reflow the Window Chain from cached facts. They must not
+    /// read live window frames: one write per changed slot is enough, and the
+    /// next dirty reconcile owns convergence.
+    fn apply_reflow_layout(&mut self) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        if self.engine.is_maximizing() {
+            self.apply_maximize_layout_for(&display);
+            return;
+        }
+        self.apply_interactive_layout_for(&display);
     }
 
     fn apply_interactive_layout(&mut self) {

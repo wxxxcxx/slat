@@ -3195,6 +3195,126 @@ fn layer_toggle_moves_focus_immediately_and_the_next_hotkey_uses_the_new_domain(
     assert_eq!(current_view(&host.engine).slot_profile(), &profile);
 }
 
+fn assert_chain_geometry_matches_slots(
+    host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+) {
+    let display = host
+        .target_display()
+        .expect("fixture has a target display")
+        .visible_frame;
+    let view = current_view(&host.engine);
+    let layouts = view.spine_tree().compute_layout(display);
+    for (slot, window_id) in view.window_chain().window_ids().into_iter().enumerate() {
+        let frame = host
+            .desktop
+            .live_window(window_id)
+            .expect("scripted desktop reads succeed")
+            .expect("window remains live")
+            .frame
+            .expect("fixture windows have frames");
+        assert_eq!(
+            frame,
+            layouts[&spool_domain::spine_leaf_id(slot)],
+            "{window_id:?} must accept its recomputed chain-slot geometry"
+        );
+    }
+}
+
+#[test]
+fn toggling_a_tiled_window_to_floating_reflows_the_chain() {
+    let scenario = scripted_scenario(&[1, 2, 3, 4]);
+    let writer = scenario.writer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(2)));
+    let floating_frame = host
+        .desktop
+        .live_window(WindowId(2))
+        .unwrap()
+        .unwrap()
+        .frame
+        .unwrap();
+    writer.writes().borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Floating)
+        }
+    ));
+    let view = current_view(&host.engine);
+    assert_eq!(
+        view.window_chain().window_ids(),
+        vec![WindowId(1), WindowId(3), WindowId(4)]
+    );
+    assert_eq!(view.window_chain().position(WindowId(3)), Some(1));
+    assert_eq!(view.window_chain().position(WindowId(4)), Some(2));
+    assert!(view.floating_layer().contains(WindowId(2)));
+    assert_eq!(
+        host.desktop
+            .live_window(WindowId(2))
+            .unwrap()
+            .unwrap()
+            .frame,
+        Some(floating_frame),
+        "the floating window keeps its current frame"
+    );
+    assert_chain_geometry_matches_slots(&host);
+}
+
+#[test]
+fn toggling_a_floating_window_back_to_tiling_restores_its_slot_or_appends() {
+    let scenario = scripted_scenario(&[1, 2, 3, 4]);
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(3)));
+
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Floating)
+        }
+    ));
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Tiled)
+        }
+    ));
+    let view = current_view(&host.engine);
+    assert_eq!(
+        view.window_chain().window_ids(),
+        vec![WindowId(1), WindowId(2), WindowId(3), WindowId(4)]
+    );
+    assert_eq!(view.window_chain().position(WindowId(3)), Some(2));
+    assert_chain_geometry_matches_slots(&host);
+
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Floating)
+        }
+    ));
+    host.engine.remove_from_space(SpaceId(1), WindowId(1));
+    host.engine.remove_from_space(SpaceId(1), WindowId(2));
+    assert!(matches!(
+        host.execute(EngineCommand::ToggleFloating),
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Tiled)
+        }
+    ));
+    let view = current_view(&host.engine);
+    assert_eq!(
+        view.window_chain().window_ids(),
+        vec![WindowId(4), WindowId(3)],
+        "a departure slot past the shortened chain appends at the tail"
+    );
+    assert_eq!(view.window_chain().position(WindowId(3)), Some(1));
+    assert_chain_geometry_matches_slots(&host);
+}
+
 #[test]
 fn scripted_directional_focus_and_swap_stay_inside_the_window_chain() {
     let scenario = scripted_scenario(&[1, 2, 3, 99, 100]);
