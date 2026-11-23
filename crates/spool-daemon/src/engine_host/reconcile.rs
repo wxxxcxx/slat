@@ -56,6 +56,7 @@ where
             // drag's own Space disappeared. Read only the current display/Space
             // facts and cancel the gesture when its owner is no longer visible.
             SystemEvent::DisplaysChanged => {
+                self.maximize_exits.displays_changed = true;
                 self.cancel_slot_drag();
                 self.cancel_pointer_interactions_outside_visible_spaces();
             }
@@ -75,6 +76,9 @@ where
             spool_domain::StageManagerObservation::Enabled(enabled) => {
                 if !self.engine.set_stage_manager_enabled(enabled) {
                     return;
+                }
+                if enabled {
+                    self.exit_maximize_in_all_spaces();
                 }
                 self.report_state_transition(
                     "stage manager state changed",
@@ -115,6 +119,7 @@ where
             return;
         }
         if let Some(mark) = self.scheduler.take_for_tick() {
+            self.finish_maximize_lifecycle_exits();
             if !self.desktop.prepare_window_snapshot() {
                 self.scheduler.requeue_for_tick(mark);
                 return;
@@ -141,9 +146,20 @@ where
             .scheduler
             .request_manual(self.engine.effective_tiling_enabled());
         if outcome == ManualReconcileOutcome::Ran {
+            self.finish_maximize_lifecycle_exits();
             self.completed_reconciles += 1;
             self.sync_windows();
         }
         outcome
+    }
+
+    fn finish_maximize_lifecycle_exits(&mut self) {
+        if !self.maximize_exits.displays_changed {
+            return;
+        }
+        if !self.exit_maximize_in_all_spaces() {
+            return;
+        }
+        self.maximize_exits.displays_changed = false;
     }
 }

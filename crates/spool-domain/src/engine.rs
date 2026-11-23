@@ -558,6 +558,25 @@ impl EngineState {
             .apply_layout(screen_bounds, desktop, writer, diagnostics, standins)
     }
 
+    pub fn apply_layout_in_space(
+        &mut self,
+        space: SpaceId,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces.apply_layout_in_space(
+            space,
+            screen_bounds,
+            desktop,
+            writer,
+            diagnostics,
+            standins,
+        )
+    }
+
     pub fn apply_interactive_layout(
         &mut self,
         screen_bounds: Rect,
@@ -605,6 +624,14 @@ impl EngineState {
 
     pub fn stop_maximize(&mut self) -> Option<crate::MaximizeExit> {
         self.spaces.stop_maximize()
+    }
+
+    pub fn stop_maximize_in_space(&mut self, space: SpaceId) -> Option<crate::MaximizeExit> {
+        self.spaces.stop_maximize_in_space(space)
+    }
+
+    pub fn maximizing_spaces(&self) -> Vec<SpaceId> {
+        self.spaces.maximizing_spaces()
     }
 }
 

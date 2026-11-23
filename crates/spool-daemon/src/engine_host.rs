@@ -225,6 +225,12 @@ where
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
     pending_maximize_standin_dismiss: Option<WindowId>,
+    maximize_exits: MaximizeExitTriggers,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct MaximizeExitTriggers {
+    displays_changed: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -294,12 +300,16 @@ where
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
             pending_maximize_standin_dismiss: None,
+            maximize_exits: MaximizeExitTriggers::default(),
         }
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
         if matches!(command, EngineCommand::Maximize) {
             return self.execute_maximize();
+        }
+        if matches!(command, EngineCommand::Toggle) && self.engine.tiling_enabled() {
+            self.exit_maximize_in_all_spaces();
         }
         if self.floating_geometry_settling {
             return match command {
@@ -610,17 +620,53 @@ where
     }
 
     fn exit_maximize(&mut self) -> EngineCommandResult {
-        let Some(exit) = self.engine.stop_maximize() else {
+        let Some(space) = self.engine.current_space() else {
             return EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::Unsupported,
             };
+        };
+        if self.exit_maximize_in_space(space) {
+            EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Exited,
+            }
+        } else {
+            EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            }
+        }
+    }
+
+    /// Global lifecycle exits apply to every Known Space that still holds
+    /// transient Maximize state. Layout Memory is about to be dropped or
+    /// paused as a whole, so leaving a background Space behind would strand
+    /// its parked neighbours.
+    fn exit_maximize_in_all_spaces(&mut self) -> bool {
+        let spaces = self.engine.maximizing_spaces();
+        let mut exited = false;
+        for space in spaces {
+            exited |= self.exit_maximize_in_space(space);
+        }
+        exited
+    }
+
+    /// Ends Maximize for one Known Space and restores its target and parked
+    /// neighbours. The caller owns whether this Space is current: lifecycle
+    /// exits may target a display that just disappeared.
+    fn exit_maximize_in_space(&mut self, space: spool_domain::SpaceId) -> bool {
+        let Some(display) = self.desktop.displays().ok().and_then(|displays| {
+            displays
+                .iter()
+                .find(|display| display.current_space == Some(space))
+                .or_else(|| displays.iter().find(|display| display.is_active))
+                .or_else(|| displays.first())
+                .cloned()
+        }) else {
+            return false;
+        };
+        let Some(exit) = self.engine.stop_maximize_in_space(space) else {
+            return false;
         };
         let target = exit.target;
-        let Some(display) = self.target_display() else {
-            return EngineCommandResult::Maximized {
-                outcome: MaximizeOutcome::Unsupported,
-            };
-        };
         let target_was_proxy = exit.target_was_proxy;
         let target_return_state = if target_was_proxy {
             exit.target_return_state.clone()
@@ -633,9 +679,7 @@ where
         {
             let writer = InteractiveWindowWriter(&self.writer);
             if layer == MaximizeLayer::Tiling {
-                if let Some(space) = self.engine.current_space()
-                    && let Some(view) = self.engine.view(space)
-                {
+                if let Some(view) = self.engine.view(space) {
                     let tree = view.spine_tree();
                     let layouts = tree.compute_layout(display.visible_frame);
                     if let Some(node_id) = tree.find_leaf(target).map(|(node_id, _)| node_id)
@@ -651,7 +695,15 @@ where
 
         self.pending_maximize_standin_dismiss = None;
 
-        self.apply_current_layout();
+        let writer = InteractiveWindowWriter(&self.writer);
+        self.engine.apply_layout_in_space(
+            space,
+            display.visible_frame,
+            &self.desktop,
+            &writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        );
         let writer = InteractiveWindowWriter(&self.writer);
 
         for (window_id, frame) in &exit.parked_return_frames {
@@ -718,9 +770,7 @@ where
             self.raise_floating_windows();
         }
         self.present_focus_backdrop();
-        EngineCommandResult::Maximized {
-            outcome: MaximizeOutcome::Exited,
-        }
+        true
     }
 
     pub(crate) fn move_floating_by(&mut self, dx: f64, dy: f64) -> FloatingMoveOutcome {

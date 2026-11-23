@@ -1875,6 +1875,679 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     );
 }
 
+#[test]
+fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    let changed = DisplayInfo {
+        visible_frame: Rect::new(0.0, 25.0, 1_440.0, 875.0),
+        frame: Rect::new(0.0, 0.0, 1_440.0, 900.0),
+        ..single_display_with_spaces(7, 8)
+    };
+    world.borrow_mut().displays = vec![changed.clone()];
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    assert_eq!(
+        host.engine.maximize_target(),
+        Some(WindowId(1)),
+        "the state survives until its reconcile pass begins"
+    );
+
+    host.on_tick();
+    assert_eq!(host.engine.maximize_target(), None);
+    assert!(!host.engine.is_maximizing());
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(changed.visible_frame);
+    let tree = current_view(&host.engine).spine_tree();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            assert_eq!(
+                world.borrow().frames.get(&window),
+                Some(&frame),
+                "display change rebuilds window {window:?} from the current chain"
+            );
+        }
+    }
+    assert!(
+        !world
+            .borrow()
+            .frames
+            .values()
+            .any(|frame| { frame.origin.x >= 1_000.0 || frame.origin.y >= 900.0 }),
+        "no window remains at the old display's offscreen corner"
+    );
+}
+
+#[test]
+fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let parked = world.borrow().frames[&WindowId(2)];
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    world
+        .borrow_mut()
+        .windows
+        .retain(|window| window.id() != WindowId(1));
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    assert_eq!(host.engine.maximize_target(), None);
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    let expected = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(Rect::new(0.0, 25.0, 1_000.0, 750.0));
+    let node = current_view(&host.engine)
+        .spine_tree()
+        .find_leaf(WindowId(2))
+        .map(|(node_id, _)| node_id)
+        .expect("Window 2 remains in the chain");
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(2)),
+        expected.get(&node),
+        "the parked neighbour returns to its rebuilt chain slot"
+    );
+    assert!(
+        !host.engine.parks_real_window(WindowId(2)),
+        "closing the target leaves no residual offscreen effect for the neighbour"
+    );
+    assert!(
+        spool_domain::frame_is_visible(
+            world.borrow().frames[&WindowId(2)],
+            &[Rect::new(0.0, 0.0, 1_000.0, 800.0)]
+        ),
+        "the neighbour is back on screen, not at the old park frame {parked:?}"
+    );
+}
+
+#[test]
+fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+    let display = host.target_display().unwrap().visible_frame;
+
+    assert_eq!(host.graceful_restore(), 0);
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "shutdown must pull Maximize's temporarily parked neighbour back on screen: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+}
+
+#[test]
+fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows() {
+    let world = Rc::new(RefCell::new(TestWorld {
+        windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
+        limits: HashMap::from([
+            (WindowId(1), WindowLimits::unconstrained()),
+            (WindowId(2), WindowLimits::unconstrained()),
+        ]),
+        frames: HashMap::new(),
+        spaces: HashMap::from([
+            (WindowId(1), vec![SpaceId(7)]),
+            (WindowId(2), vec![SpaceId(7)]),
+        ]),
+        space: SpaceId(7),
+        reads: 0,
+        live_read_ids: Vec::new(),
+        limits_reads: 0,
+        writes: 0,
+        interactive_writes: 0,
+        fail_spaces_for: None,
+        fail_live_window_for: None,
+        fail_live_after_write_for: None,
+        fail_displays: false,
+        fail_windows: false,
+        clamp_frames_to: None,
+        reject_writes_for: None,
+        reject_activation_for: None,
+        vanish_activation_for: None,
+        vanish_all_activations: false,
+        reject_pointer_writes: false,
+        ignore_space_filter_for_display_enumeration: false,
+        activated: Vec::new(),
+        raised: Vec::new(),
+        backdrop: Vec::new(),
+        pointer: Point::new(0.0, 0.0),
+        layer_order: Vec::new(),
+        displays: Vec::new(),
+        focused_window: None,
+        fail_focused_window: false,
+        window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
+        move_window_limit: None,
+        window_move_memberships: None,
+        window_move_requests: Vec::new(),
+        space_switch_requests: Vec::new(),
+        switch_space_outcome: SpaceSwitchOutcome::Switched,
+        snapshot_pending: false,
+        snapshot_prepares: 0,
+        snapshot_ensures: 0,
+        snapshot_commits: 0,
+        events: Rc::new(RefCell::new(Vec::new())),
+    }));
+
+    let make_host = || {
+        EngineHost::new(
+            LayoutConfig::default(),
+            EngineHostDependencies {
+                desktop: TestDesktop(world.clone()),
+                writer: TestWriter(world.clone()),
+                diagnostics: TestDiagnostics::default(),
+                desktop_diagnostics: TestDiagnostics::default(),
+                observer: Box::new(TestObserver::default()),
+                events: Box::new(FakeSystemEvents::default()),
+                pointer: Box::new(FakePointerInput::default()),
+                stage_manager: Box::new(FakeStageManager::default()),
+                ui: EngineUiPorts::new(
+                    Box::new(TestStandIns::default()),
+                    Box::new(TestBackdrop(world.clone())),
+                    Box::new(TestInteraction),
+                ),
+                profile_store: crate::profile_store::SlotProfileStore::default(),
+            },
+        )
+    };
+
+    {
+        let mut before = make_host();
+        before.start();
+        world.borrow_mut().focused_window = Some(WindowId(1));
+        before.engine.set_focused_window(Some(WindowId(1)));
+        assert_eq!(
+            before.execute(EngineCommand::Maximize),
+            EngineCommandResult::Maximized {
+                outcome: spool_domain::MaximizeOutcome::Entered,
+            }
+        );
+    }
+
+    world.borrow_mut().focused_window = None;
+    let mut after = make_host();
+    after.start();
+    assert!(after.engine.maximize_target().is_none());
+    assert!(!after.engine.is_maximizing());
+    let display = after.target_display().unwrap().visible_frame;
+    let layouts = current_view(&after.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&after.engine).spine_tree();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            assert_eq!(
+                world.borrow().frames.get(&window),
+                Some(&frame),
+                "restart rebuilds window {window:?} from the chain"
+            );
+        }
+    }
+}
+
+#[test]
+fn refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    let parked = world.borrow().frames[&WindowId(2)];
+
+    world.borrow_mut().reject_writes_for = Some(WindowId(2));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert!(
+        world.borrow().frames.get(&WindowId(2)).is_none_or(
+            |frame| !spool_domain::frame_is_visible(
+                *frame,
+                &[host.target_display().unwrap().visible_frame]
+            )
+        ),
+        "the refused restore leaves the window outside the visible area"
+    );
+    assert!(
+        host.engine.parks_real_window(WindowId(2)),
+        "the refused restore retains the recorded offscreen park effect"
+    );
+    assert!(!host.engine.is_maximizing());
+
+    world.borrow_mut().reject_writes_for = None;
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    host.on_tick();
+
+    let display = host.target_display().unwrap().visible_frame;
+    let tree = current_view(&host.engine).spine_tree();
+    let node = tree
+        .find_leaf(WindowId(2))
+        .map(|(node_id, _)| node_id)
+        .unwrap();
+    let expected = tree.compute_layout(display)[&node];
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(2)),
+        Some(&expected),
+        "the next dirty reconcile retries the chain target instead of keeping the park"
+    );
+    assert!(
+        world.borrow().frames[&WindowId(2)].origin.y < parked.origin.y,
+        "the retry writes a visible chain frame, not the old offscreen frame"
+    );
+    assert!(!host.engine.parks_real_window(WindowId(2)));
+    assert_eq!(host.rescue(), RescueOutcome::new(2, 2, 0, 0));
+}
+
+#[test]
+fn display_change_ends_maximize_in_every_space_not_only_the_current_one() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    {
+        let mut world = world.borrow_mut();
+        world.space = SpaceId(8);
+        world.windows.push(live_window(WindowId(3)));
+        world.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+        world
+            .frames
+            .insert(WindowId(3), Rect::new(0.0, 25.0, 900.0, 700.0));
+    }
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_some(),
+        "the fixture parks Space 7 before switching away"
+    );
+
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_none(),
+        "a display topology change ends Maximize even when its Space is not current"
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "Space 7's parked neighbour is restored onto the new visible area: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+}
+
+#[test]
+fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    world.borrow_mut().fail_displays = true;
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_some(),
+        "an unreadable display inventory leaves Maximize state intact for retry"
+    );
+
+    world.borrow_mut().fail_displays = false;
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_none(),
+        "the pending topology exit runs once the display inventory is readable"
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "the retried topology exit restores the parked neighbour: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+}
+
+#[test]
+fn toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memory() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+    let display = host.target_display().unwrap().visible_frame;
+
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false,
+        }
+    );
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "tiling off must pull the Maximize neighbour back before Layout Memory is dropped: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+    assert!(!host.engine.is_maximizing());
+}
+
+#[test]
+fn toggling_tiling_off_exits_maximize_in_background_spaces_too() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    {
+        let mut world = world.borrow_mut();
+        world.space = SpaceId(8);
+        world.windows.push(live_window(WindowId(3)));
+        world.windows.push(live_window(WindowId(4)));
+        world.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+        world.spaces.insert(WindowId(4), vec![SpaceId(8)]);
+        world
+            .frames
+            .insert(WindowId(3), Rect::new(0.0, 25.0, 500.0, 750.0));
+        world
+            .frames
+            .insert(WindowId(4), Rect::new(500.0, 25.0, 500.0, 750.0));
+    }
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
+    host.on_tick();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    host.engine.set_focused_window(Some(WindowId(3)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(4)));
+    assert_eq!(
+        host.engine.maximizing_spaces(),
+        vec![SpaceId(7), SpaceId(8)]
+    );
+    let display = host.target_display().unwrap().visible_frame;
+
+    assert_eq!(
+        host.execute(EngineCommand::Toggle),
+        EngineCommandResult::Toggled {
+            tiling_enabled: false,
+        }
+    );
+
+    assert!(
+        host.engine.maximizing_spaces().is_empty(),
+        "tiling off ends Maximize in every Known Space before Layout Memory is cleared"
+    );
+    let view = host.engine.view(SpaceId(7)).unwrap();
+    let tree = view.spine_tree();
+    let node = tree
+        .find_leaf(WindowId(1))
+        .map(|(node_id, _)| node_id)
+        .unwrap();
+    let expected_target_frame = tree.compute_layout(display)[&node];
+    assert_eq!(
+        world.borrow().frames[&WindowId(1)],
+        expected_target_frame,
+        "the background Space's maximized target returns to its chain layout"
+    );
+    for parked in [WindowId(2), WindowId(4)] {
+        assert!(
+            spool_domain::frame_is_visible(world.borrow().frames[&parked], &[display]),
+            "{parked:?} must return to the visible area: {:?}",
+            world.borrow().frames[&parked]
+        );
+    }
+}
+
+#[test]
+fn stage_manager_pause_after_maximize_restores_parked_neighbours_on_resume() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+    let display = host.target_display().unwrap().visible_frame;
+
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(false));
+    host.on_tick();
+
+    assert!(host.effective_tiling_enabled());
+    assert!(!host.engine.is_maximizing());
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "Stage Manager resume rebuilds the parked neighbour from the chain: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+}
+
+#[test]
+fn stage_manager_pause_exits_maximize_in_background_spaces_too() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    {
+        let mut world = world.borrow_mut();
+        world.space = SpaceId(8);
+        world.windows.push(live_window(WindowId(3)));
+        world.windows.push(live_window(WindowId(4)));
+        world.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+        world.spaces.insert(WindowId(4), vec![SpaceId(8)]);
+        world
+            .frames
+            .insert(WindowId(3), Rect::new(0.0, 25.0, 500.0, 750.0));
+        world
+            .frames
+            .insert(WindowId(4), Rect::new(500.0, 25.0, 500.0, 750.0));
+    }
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
+    host.on_tick();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    host.engine.set_focused_window(Some(WindowId(3)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(4)));
+    assert_eq!(
+        host.engine.maximizing_spaces(),
+        vec![SpaceId(7), SpaceId(8)]
+    );
+
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+    assert!(
+        host.engine.maximizing_spaces().is_empty(),
+        "Stage Manager pause must exit every Space, not only the current one"
+    );
+
+    let display = host.target_display().unwrap().visible_frame;
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(false));
+    host.on_tick();
+    for parked in [WindowId(2), WindowId(4)] {
+        assert!(
+            spool_domain::frame_is_visible(world.borrow().frames[&parked], &[display]),
+            "{parked:?} must be restored before Stage Manager resumes: {:?}",
+            world.borrow().frames[&parked]
+        );
+    }
+}
+
+#[test]
+fn returning_to_maximized_space_still_restores_its_layout_and_parked_windows() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    {
+        let mut world = world.borrow_mut();
+        world.windows.push(live_window(WindowId(3)));
+        world.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+        world
+            .frames
+            .insert(WindowId(3), Rect::new(0.0, 25.0, 900.0, 700.0));
+    }
+    host.engine.ensure_space(SpaceId(8));
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_some(),
+        "an ordinary Space switch keeps Maximize's transient state"
+    );
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "the Space's parked neighbour is restored on explicit exit: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+}
+
+#[test]
+fn hiding_the_maximized_target_restores_parked_neighbours() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    {
+        let mut world = world.borrow_mut();
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap()
+            .is_hidden = true;
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap()
+            .window
+            .is_on_screen = false;
+    }
+    host.on_system_event(SystemEvent::ApplicationHidden);
+    host.on_tick();
+
+    assert!(host.engine.maximize_for_space(SpaceId(7)).is_none());
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "hiding the maximized app restores its parked neighbours: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+}
+
 fn layout_truth_snapshot(
     host: &EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
 ) -> (

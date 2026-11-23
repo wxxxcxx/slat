@@ -826,6 +826,22 @@ impl KnownSpaces {
         self.current_state_mut()?.stop_maximize()
     }
 
+    /// Ends Maximize in a named Known Space without switching the active
+    /// Space. Lifecycle exits can target a display or Space that is no longer
+    /// current when the event arrives.
+    pub fn stop_maximize_in_space(&mut self, space: SpaceId) -> Option<MaximizeExit> {
+        self.spaces.get_mut(&space)?.stop_maximize()
+    }
+
+    /// Every Known Space currently holding transient Maximize state. A
+    /// display topology change ends all of them before one new layout pass.
+    pub fn maximizing_spaces(&self) -> Vec<SpaceId> {
+        self.spaces
+            .iter()
+            .filter_map(|(space, state)| state.maximize.is_some().then_some(*space))
+            .collect()
+    }
+
     /// World-import seam retained for deterministic probes. It imports the
     /// leaf order into the Window Chain; no Container Tree is retained.
     pub fn set_tree_root(&mut self, root: Option<ContainerNode>) -> ActiveSpaceOutcome {
@@ -1598,6 +1614,33 @@ impl KnownSpaces {
     ) -> LayoutPassReport {
         let config = self.config.clone();
         let Some(state) = self.current_state_mut() else {
+            return LayoutPassReport::default();
+        };
+        let tree = state.spine_tree(&config);
+        crate::apply_layout(
+            &tree,
+            screen_bounds,
+            desktop,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+        )
+    }
+
+    /// Applies the chain layout of a named Known Space. A display topology
+    /// exit must restore a Space that may no longer be current.
+    pub fn apply_layout_in_space(
+        &mut self,
+        space: SpaceId,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        let config = self.config.clone();
+        let Some(state) = self.spaces.get_mut(&space) else {
             return LayoutPassReport::default();
         };
         let tree = state.spine_tree(&config);
@@ -2518,5 +2561,56 @@ mod tests {
         assert_eq!(exit.target_return_frame, target_return_frame);
         assert_eq!(exit.parked_return_frames, parked);
         assert!(!spaces.is_maximizing());
+    }
+
+    #[test]
+    fn maximize_can_be_stopped_in_a_named_space_without_switching_the_current_space() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        let parked =
+            std::collections::BTreeMap::from([(WindowId(2), Rect::new(40.0, 50.0, 400.0, 300.0))]);
+        spaces
+            .start_maximize(
+                WindowId(1),
+                Rect::new(10.0, 20.0, 300.0, 200.0),
+                parked.clone(),
+            )
+            .unwrap();
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        assert!(
+            spaces.maximize_for_space(SpaceId(1)).is_some(),
+            "Maximize in Space 1 survives an unrelated Space switch"
+        );
+        assert!(!spaces.is_maximizing(), "Space 2 is not maximizing");
+
+        let exit = spaces.stop_maximize_in_space(SpaceId(1)).unwrap();
+        assert_eq!(exit.target, WindowId(1));
+        assert_eq!(exit.parked_return_frames, parked);
+        assert!(spaces.maximize_for_space(SpaceId(1)).is_none());
+        assert_eq!(spaces.current_space(), Some(SpaceId(2)));
+    }
+
+    #[test]
+    fn maximize_spaces_reports_exactly_the_spaces_holding_transient_state() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        spaces
+            .start_maximize(
+                WindowId(1),
+                Rect::new(0.0, 0.0, 300.0, 200.0),
+                Default::default(),
+            )
+            .unwrap();
+        assert_eq!(spaces.maximizing_spaces(), vec![SpaceId(1)]);
+
+        spaces.ensure_space(SpaceId(2));
+        spaces.switch_space(SpaceId(2));
+        assert_eq!(
+            spaces.maximizing_spaces(),
+            vec![SpaceId(1)],
+            "a non-current Space keeps its transient state visible to lifecycle exits"
+        );
     }
 }
