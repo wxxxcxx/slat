@@ -1,0 +1,27 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "9157ee10f81c7e660cb274c7bb3c7fdbc56c1c99",
+  "outcome": "PASS",
+  "profiles": {},
+  "commands": [
+    {"command": "cargo test --workspace", "status": "PASS"},
+    {"command": "swift test --package-path .", "status": "PASS"},
+    {"command": "./scripts/check", "status": "PASS"},
+    {"command": "./scripts/test-fast", "status": "PASS"},
+    {"command": "./scripts/test-contract", "status": "PASS"},
+    {"command": "./scripts/test-e2e", "status": "PASS"},
+    {"command": "./scripts/build", "status": "PASS"}
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Owner-display resolution for multi-display Split Handles",
+      "status": "PASS",
+      "detail": "presentation_owner_display gives one display per Space (active first, else first current display); publishing, hit-testing, cursor, and current interaction share it. Deterministic EngineHost tests cover two-screen owner-frame geometry, empty/float-only screens, cross-screen Space-switch isolation, duplicate-Space single geometry, and owner handoff."
+    }
+  ],
+  "scope_note": "PASS covers only ticket 02's deterministic and contract scope with Requires: none. Multi-display real-machine behavior (RM-DISPLAY-005) is pending manual acceptance and is not claimed as PASS.",
+  "remaining_boundaries": [
+    "RM-DISPLAY-005 requires two physical displays, Accessibility, input monitoring, and visual observation; it stays pending manual acceptance."
+  ]
+}
