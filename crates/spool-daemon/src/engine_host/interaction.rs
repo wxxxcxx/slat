@@ -278,14 +278,30 @@ where
         floating_ids: &[spool_domain::WindowId],
         memory: &spool_domain::LayoutMemory,
     ) -> Option<Vec<spool_domain::SlotDragWindowRect>> {
-        let enumerated = match self.desktop.windows(
-            spool_domain::WindowFilterOptions::on_screen_any_window(),
-            Some(&display.id),
-        ) {
+        // A mouse-down is not a reconcile pass, so no snapshot generation is
+        // pinned for it. The window writes and Space events that precede a
+        // press routinely invalidate the background AX snapshot, and a read in
+        // that gap fails even though the next generation is already on its
+        // way. An explicit grab on Spool's own Slot Drag Handle must not be
+        // lost to that gap, so wait once for a valid generation and retry the
+        // same read. Only a still-unreadable inventory fails the gesture.
+        let filter = spool_domain::WindowFilterOptions::on_screen_any_window();
+        let enumerated = match self.desktop.windows(filter, Some(&display.id)) {
             Ok(windows) => windows,
-            Err(error) => {
-                self.report_error("slot drag window inventory unreadable", error.to_string());
-                return None;
+            Err(_) => {
+                self.desktop.ensure_window_snapshot();
+                let retried = self.desktop.windows(filter, Some(&display.id));
+                self.desktop.commit_window_snapshot();
+                match retried {
+                    Ok(windows) => windows,
+                    Err(error) => {
+                        self.report_error(
+                            "slot drag window inventory unreadable",
+                            error.to_string(),
+                        );
+                        return None;
+                    }
+                }
             }
         };
         let mut windows = enumerated

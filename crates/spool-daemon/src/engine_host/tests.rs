@@ -49,6 +49,10 @@ struct TestWorld {
     fail_displays: bool,
     fail_active_space: bool,
     fail_windows: bool,
+    /// Models a background AX snapshot that was invalidated by the window
+    /// writes preceding a press: the inventory is unreadable until a caller
+    /// waits for a fresh generation with `ensure_window_snapshot`.
+    fail_windows_until_snapshot_ensured: bool,
     clamp_frames_to: Option<Rect>,
     reject_writes_for: Option<WindowId>,
     reject_activation_for: Option<WindowId>,
@@ -103,6 +107,7 @@ impl Default for TestWorld {
             fail_displays: false,
             fail_active_space: false,
             fail_windows: false,
+            fail_windows_until_snapshot_ensured: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -144,7 +149,7 @@ impl WindowReading for TestDesktop {
         display: Option<&DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
         let mut world = self.0.borrow_mut();
-        if world.fail_windows {
+        if world.fail_windows || world.fail_windows_until_snapshot_ensured {
             return Err(ReadError::Unavailable(
                 "synthetic window enumeration".into(),
             ));
@@ -201,7 +206,10 @@ impl WindowReading for TestDesktop {
     }
 
     fn ensure_window_snapshot(&self) {
-        self.0.borrow_mut().snapshot_ensures += 1;
+        let mut world = self.0.borrow_mut();
+        world.snapshot_ensures += 1;
+        // A waited-for generation publishes, so the next read is readable.
+        world.fail_windows_until_snapshot_ensured = false;
     }
 
     fn commit_window_snapshot(&self) {
@@ -839,6 +847,7 @@ fn host_with_state_components_and_stage_manager(
         fail_displays: false,
         fail_active_space: false,
         fail_windows: false,
+        fail_windows_until_snapshot_ensured: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -1489,6 +1498,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             fail_displays: false,
             fail_active_space: false,
             fail_windows: false,
+            fail_windows_until_snapshot_ensured: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -1649,6 +1659,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             fail_displays: false,
             fail_active_space: false,
             fail_windows: false,
+            fail_windows_until_snapshot_ensured: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -2322,6 +2333,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fail_displays: false,
         fail_active_space: false,
         fail_windows: false,
+        fail_windows_until_snapshot_ensured: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -5916,6 +5928,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_displays: false,
         fail_active_space: false,
         fail_windows: false,
+        fail_windows_until_snapshot_ensured: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -6035,6 +6048,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         fail_displays: false,
         fail_active_space: false,
         fail_windows: false,
+        fail_windows_until_snapshot_ensured: false,
         clamp_frames_to: None,
         reject_writes_for: None,
         reject_activation_for: None,
@@ -6220,6 +6234,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fail_displays: false,
             fail_active_space: false,
             fail_windows: false,
+            fail_windows_until_snapshot_ensured: false,
             clamp_frames_to: None,
             reject_writes_for: None,
             reject_activation_for: None,
@@ -8129,6 +8144,114 @@ fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
                 .is_some_and(|reason| reason.contains("synthetic window enumeration"))
     }));
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+}
+
+/// The AX window snapshot is invalidated by the very window writes and Space
+/// events that precede a press, so a mouse-down can land while the background
+/// snapshot is between generations. A pointer gesture is not a reconcile pass:
+/// it must wait for one fresh generation instead of dropping an explicit grab
+/// on Spool's own Slot Drag Handle.
+#[test]
+fn a_slot_drag_handle_press_survives_an_invalidated_window_inventory() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    {
+        let mut world = world.borrow_mut();
+        world.fail_windows_until_snapshot_ensured = true;
+        world.snapshot_ensures = 0;
+        world.snapshot_commits = 0;
+    }
+    interaction.events.borrow_mut().clear();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+
+    assert!(
+        host.slot_drag.is_some(),
+        "a stale AX inventory must not swallow the Slot Drag Handle press"
+    );
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        1,
+        "the pointer path waits for exactly one fresh snapshot generation"
+    );
+    assert_eq!(
+        world.borrow().snapshot_commits,
+        1,
+        "the pointer path releases the pinned generation when it is done"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("slot-feedback:") && event.contains("Source:")),
+        "the drag starts with the source Slot presented"
+    );
+}
+
+/// space-activation/03's stand-in Space guard runs after the Slot Drag and
+/// Split Handle hit tests. A press on the handle must therefore own the
+/// gesture even when a stand-in that the guard would refuse sits under it.
+#[test]
+fn a_stand_in_space_refusal_does_not_swallow_a_slot_drag_handle_press() {
+    let standins = TestStandIns {
+        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 1000.0, 750.0))),
+    };
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    host.start();
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(drag_tree())
+            .focused_on_window(WindowId(2))
+            .without_layout_facts(),
+    );
+    // The stand-in's live membership is another Space, so a click at this point
+    // is refused by the pointer Space guard unless a Spool gesture claims it.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    assert!(
+        Rect::new(0.0, 25.0, 1000.0, 750.0).contains(handle_center),
+        "the stand-in is under the handle, so the press reaches the guard only if no gesture claims it"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+
+    assert!(
+        host.slot_drag.is_some(),
+        "the Slot Drag Handle owns the press before the stand-in Space guard"
+    );
+    assert!(
+        world.borrow().activated.is_empty(),
+        "the refused stand-in is never activated"
+    );
 }
 
 #[test]
