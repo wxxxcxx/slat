@@ -8,8 +8,8 @@ use objc2_app_kit::{
     NSWindowStyleMask,
 };
 use objc2_core_foundation::{
-    CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CGPoint, kCFRunLoopCommonModes,
-    kCFRunLoopDefaultMode,
+    CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopTimer, CFRunLoopTimerContext,
+    CGPoint, kCFRunLoopCommonModes, kCFRunLoopDefaultMode,
 };
 use objc2_core_graphics::{
     CGEvent, CGEventField, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventTapLocation,
@@ -34,6 +34,7 @@ use spool_platform::{
 };
 use std::cell::RefCell;
 use std::collections::BTreeSet;
+use std::ffi::c_void;
 use std::fmt;
 use std::fs;
 use std::io::{Read, Write};
@@ -290,10 +291,54 @@ fn main() {
     let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     application.finishLaunching();
     let case = options.case;
-    dispatch_after_to_main(Duration::from_millis(100), move || {
-        report_probe_result(case, run_probe(case));
-    });
+    // Run the probe from a run-loop timer rather than a main-queue block. While
+    // a main-queue block is on the stack, libdispatch defers nested main-queue
+    // blocks and `CFRunLoopRunInMode` returns immediately, so the probe's wait
+    // loops would never receive facts that observers deliver through
+    // `dispatch_async_to_main` (e.g. AX window notifications).
+    schedule_probe_on_run_loop(case);
     application.run();
+}
+
+fn schedule_probe_on_run_loop(case: Option<ProbeCase>) {
+    unsafe extern "C-unwind" {
+        fn CFAbsoluteTimeGetCurrent() -> f64;
+    }
+
+    unsafe extern "C-unwind" fn fire(_timer: *mut CFRunLoopTimer, info: *mut c_void) {
+        let case = unsafe { *Box::from_raw(info.cast::<Option<ProbeCase>>()) };
+        report_probe_result(case, run_probe(case));
+    }
+
+    let Some(run_loop) = CFRunLoop::current() else {
+        report_probe_result(
+            case,
+            Err(ProbeFailure::Failed(
+                "current CFRunLoop unavailable at probe start".into(),
+            )),
+        );
+    };
+    let fire_date = unsafe { CFAbsoluteTimeGetCurrent() } + 0.1;
+    let info = Box::into_raw(Box::new(case));
+    let mut context = CFRunLoopTimerContext {
+        version: 0,
+        info: info.cast(),
+        retain: None,
+        release: None,
+        copyDescription: None,
+    };
+    let Some(timer) = (unsafe {
+        CFRunLoopTimer::new(None, fire_date, 0.0, 0, 0, Some(fire), &mut context)
+    }) else {
+        unsafe { drop(Box::from_raw(info)) };
+        report_probe_result(
+            case,
+            Err(ProbeFailure::Failed("probe CFRunLoopTimer was not created".into())),
+        );
+    };
+    run_loop.add_timer(Some(&timer), unsafe { kCFRunLoopDefaultMode });
+    // The run loop retains the timer; the process exits from its callback.
+    std::mem::forget(timer);
 }
 
 fn report_probe_result(case: Option<ProbeCase>, result: Result<ProbeOutcome, ProbeFailure>) -> ! {
@@ -562,6 +607,7 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     let id_path = root.join("window-id");
     let ready_path = root.join("ready");
     let pid_path = root.join("helper-pid");
+    let observation_gate_path = root.join("observation-ready");
 
     let events = Rc::new(RefCell::new(Vec::<SystemEvent>::new()));
     let mut event_source = SystemEventSources::new();
@@ -591,25 +637,6 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     observer.set_on_change(Some(Box::new(move |change| {
         fact_sink.borrow_mut().push(change);
     })));
-    let initial_failures = observer.start();
-    let started_count = observer.observed_application_count();
-    observer.stop();
-    if started_count == 0 || observer.observed_application_count() != 0 {
-        return Err(ProbeFailure::Failed(format!(
-            "window observer lifecycle mismatch: started={started_count} after_stop={}",
-            observer.observed_application_count()
-        )));
-    }
-    if !initial_failures.is_empty() {
-        probe_log!(
-            "observer_start_failures={}",
-            initial_failures
-                .iter()
-                .map(|failure| format!("{}:{}", failure.pid.0, failure.reason))
-                .collect::<Vec<_>>()
-                .join("|")
-        );
-    }
 
     let app_bundle = root.join("SpoolSystemProbe.app");
     let macos_dir = app_bundle.join("Contents/MacOS");
@@ -640,7 +667,8 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         .arg("--window-helper")
         .arg(&id_path)
         .arg(&ready_path)
-        .arg(&pid_path);
+        .arg(&pid_path)
+        .arg(&observation_gate_path);
     if case == Some(ProbeCase::WindowSpace) {
         open.arg("--split-fixture");
     }
@@ -676,6 +704,10 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         helper_pid.0
     );
 
+    // Observe only the helper rather than every running application. Observing
+    // the whole application list queues a long AX batch on the observer worker
+    // and the helper's registration can then land after the fixture's first
+    // window actions, which loses `appeared`.
     let helper_failures = observer.observe_applications(&[helper_pid]);
     if let Some(failure) = helper_failures
         .iter()
@@ -691,11 +723,38 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             "window observer did not retain the helper application".into(),
         ));
     }
+    // Lifecycle check: stopping must return the observer to zero observations.
+    observer.stop();
+    if observer.observed_application_count() != 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "window observer lifecycle mismatch: after_stop={}",
+            observer.observed_application_count()
+        )));
+    }
+    let failures = observer.observe_applications(&[helper_pid]);
+    if let Some(failure) = failures.iter().find(|failure| failure.pid == helper_pid) {
+        return Err(ProbeFailure::Failed(format!(
+            "could not observe helper pid {}: {}",
+            helper_pid.0, failure.reason
+        )));
+    }
+    if observer.observed_application_count() == 0 {
+        return Err(ProbeFailure::Failed(
+            "window observer did not retain the helper application".into(),
+        ));
+    }
+    // The helper's window fact sequence is relative to this gate, not to helper
+    // launch: AX never replays `AXWindowCreated` for windows that already exist
+    // when the observer attaches, so the second window must be created after
+    // registration. The helper still waits 500ms after the gate, which is ample
+    // for the observer worker to apply the queued `Observe` command.
+    fs::write(&observation_gate_path, b"observe\n")
+        .map_err(|error| format!("write observation gate: {error}"))?;
 
     if CFRunLoop::current().is_none() {
         return Err(ProbeFailure::Failed("current CFRunLoop unavailable".into()));
     }
-    let deadline = Instant::now() + Duration::from_secs(5);
+    let deadline = Instant::now() + Duration::from_secs(6);
     while Instant::now() < deadline {
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.2, false);
         let seen = facts
@@ -1960,7 +2019,8 @@ fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
     let _pid_path = Path::new(args.get(4).expect("pid path"));
-    let split_fixture = args.get(5).map(String::as_str) == Some("--split-fixture");
+    let observation_gate_path = PathBuf::from(args.get(5).expect("observation gate path"));
+    let split_fixture = args.iter().any(|arg| arg == "--split-fixture");
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
@@ -2036,8 +2096,23 @@ fn run_window_helper(args: &[String]) {
         .expect("helper id path parent")
         .join("visibility-status");
     let _visibility_sources = install_helper_visibility_signals(window_address, visibility_status);
-    schedule_helper_window_facts(window_address);
+    await_observation_gate(window_address, observation_gate_path);
     application.run();
+}
+
+/// Holds the helper's window fact sequence until the probe confirms that its
+/// AX observer is attached. Without this the second window (and the move that
+/// precedes the other facts) can be created before registration, and AX does
+/// not replay `AXWindowCreated` for existing windows.
+fn await_observation_gate(window_address: usize, gate_path: PathBuf) {
+    dispatch_after_to_main(Duration::from_millis(25), move || {
+        if gate_path.exists() {
+            probe_log!("appkit_helper=observation-gate-open");
+            schedule_helper_window_facts(window_address);
+            return;
+        }
+        await_observation_gate(window_address, gate_path);
+    });
 }
 
 fn schedule_helper_window_facts(window_address: usize) {
@@ -2088,6 +2163,17 @@ fn schedule_helper_window_facts(window_address: usize) {
     dispatch_after_to_main(Duration::from_millis(3_100), move || {
         let marker = MainThreadMarker::new().expect("helper unhide runs on main thread");
         NSApplication::sharedApplication(marker).unhide(None);
+    });
+    // Second minimize cycle. `_AXUIElementGetWindow` can time out while AppKit
+    // is still animating a miniaturized window, which drops that notification;
+    // a repeat keeps the `minimized` fact deterministic without weakening it.
+    dispatch_after_to_main(Duration::from_millis(3_600), move || {
+        let window = unsafe { &*(window_address as *const NSWindow) };
+        window.miniaturize(None);
+    });
+    dispatch_after_to_main(Duration::from_millis(4_000), move || {
+        let window = unsafe { &*(window_address as *const NSWindow) };
+        window.deminiaturize(None);
     });
 }
 
