@@ -16,8 +16,8 @@
 - [ ] 徽标材质、比例与上限沿用 `StandInPresentationSpec` 的既有产品视觉值；不改 collection behavior、不改层级。
 - [ ] 确定性测试：320×180 容器上徽标为 48pt 居中（达到上限）；更小容器按 0.4 定比且仍居中；截图到达前后徽标都保持可见。
 - [ ] 若需断言徽标位置，扩展 `StandInWindowAttributes` 暴露徽标 frame，并补对应的平台层单测。
-- [ ] 修订 System probe 对 Icon-Only 状态的断言：改为断言三态模型下的徽标可见性（probe 是代码，真机再验）。
-- [ ] 真机项：`RM-CAPTURE-001` 中徽标可见与三态模型断言重新采集并通过（待人工验收，需 `screen-recording`、`skylight`、`accessibility` profile）。
+- [ ] System probe 只补徽标相关断言（徽标在截图上仍可见、居中定比、不超过 48pt）；三态模型与 `IconOnlyProxy` 的断言改写归票 01，本票不再重复声明。
+- [ ] 真机项（实现提交后执行）：按 `docs/agents/commit-workflow.md` 运行 `RM-CAPTURE-001`，在 `## Answer` 记录 run ID 与徽标相关的观察结果；缺少 `screen-recording`、`skylight`、`accessibility` profile 时记 `BLOCKED` / `environment-blocked`，不得写成 PASS。人工视觉观察归 `standin-space/03`。
 - [ ] `cargo test -p spool-platform`、`cargo test -p spool-domain` 与受影响下游通过；提交前 `./scripts/check` 通过。
 
 ## Answer
