@@ -74,10 +74,21 @@ pub(crate) fn app_is_active(pid: i32) -> bool {
         .is_some_and(|application| application.isActive())
 }
 
+/// Options shared by both activation entry points, production and probe alike.
+///
+/// Activation never requests `ActivateAllWindows`: that option raises every
+/// window of the target application, widening the side effect to windows in
+/// other Spaces and letting macOS move the user there. Only the target window
+/// should receive focus, and that is already achieved by the
+/// `AXRaise` → `AXMain` → `AXFocused` sequence in `SystemWindowWriter::activate`.
+/// See ADR-0026.
+fn activation_options() -> NSApplicationActivationOptions {
+    NSApplicationActivationOptions::empty()
+}
+
 pub(crate) fn activate_application_for_probe(pid: i32) -> bool {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
-        application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
-    })
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|application| application.activateWithOptions(activation_options()))
 }
 
 pub(crate) fn set_application_hidden(pid: i32, hidden: bool) -> Result<bool, String> {
@@ -95,9 +106,8 @@ pub(crate) fn set_application_hidden(pid: i32, hidden: bool) -> Result<bool, Str
 }
 
 pub(crate) fn activate_application(pid: i32) -> bool {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
-        application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
-    })
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|application| application.activateWithOptions(activation_options()))
 }
 
 /// Retained signal sources for the lifetime of the AppKit main loop.
@@ -152,3 +162,23 @@ fn engine_rect(rect: NSRect, primary_height: f64) -> Rect {
 
 #[allow(dead_code)]
 const _: Option<*mut c_void> = None;
+
+#[cfg(test)]
+mod tests {
+    use super::activation_options;
+    use objc2_app_kit::NSApplicationActivationOptions;
+
+    #[test]
+    fn activation_options_do_not_request_all_windows() {
+        let options = activation_options();
+        assert!(
+            !options.contains(NSApplicationActivationOptions::ActivateAllWindows),
+            "activation must only raise the target window (ADR-0026)"
+        );
+        assert_eq!(
+            options,
+            NSApplicationActivationOptions::empty(),
+            "activation carries no options"
+        );
+    }
+}
