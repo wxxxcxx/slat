@@ -398,6 +398,17 @@ impl LayoutMemory {
             .is_some_and(|effect| effect.parks_real_window())
     }
 
+    /// The remembered offscreen frame for a window parked by Maximize or an
+    /// oversized proxy. Returns `None` for a window whose real frame is visible.
+    pub fn parked_frame(&self, window_id: WindowId) -> Option<Rect> {
+        match self.last_applied.get(&window_id)? {
+            LayoutEffect::ParkedRealWindow { offscreen_rect } => Some(*offscreen_rect),
+            LayoutEffect::SnapshotProxy { offscreen_rect, .. }
+            | LayoutEffect::IconProxy { offscreen_rect, .. } => Some(*offscreen_rect),
+            LayoutEffect::PlaceRealWindow(_) => None,
+        }
+    }
+
     pub fn interaction_rect(&self, window_id: WindowId) -> Option<Rect> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::PlaceRealWindow(frame) => Some(*frame),

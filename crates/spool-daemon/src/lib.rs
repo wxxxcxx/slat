@@ -645,7 +645,12 @@ fn rpc_admission(
     {
         return RpcAdmission::Paused(reason);
     }
-    if !settling || matches!(method, RPCMethod::Status | RPCMethod::Reconcile) {
+    if !settling
+        || matches!(
+            method,
+            RPCMethod::Status | RPCMethod::Reconcile | RPCMethod::Dump
+        )
+    {
         return RpcAdmission::Handle;
     }
     if matches!(
@@ -966,6 +971,13 @@ fn dispatch_value(
             ),
         },
         RPCMethod::Tree => RPCResponse::success(request.id.clone(), engine.tree_payload()),
+        RPCMethod::Dump => match serde_json::to_value(engine.dump_snapshot()) {
+            Ok(snapshot) => RPCResponse::success(request.id.clone(), snapshot),
+            Err(error) => RPCResponse::failure(
+                request.id.clone(),
+                format!("Could not serialize dump snapshot: {error}"),
+            ),
+        },
         RPCMethod::SwitchSpace => {
             let Some(target) = parse_space_target(request.params.as_ref(), false) else {
                 return RPCResponse::failure(
@@ -1458,6 +1470,7 @@ mod tests {
             RPCMethod::Status,
             RPCMethod::Toggle,
             RPCMethod::Tree,
+            RPCMethod::Dump,
             RPCMethod::Quit,
         ] {
             assert_eq!(
@@ -1825,6 +1838,10 @@ mod tests {
     fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
         assert_eq!(
             rpc_admission(Some(RPCMethod::Status), true, None),
+            RpcAdmission::Handle
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::Dump), true, None),
             RpcAdmission::Handle
         );
         assert_eq!(

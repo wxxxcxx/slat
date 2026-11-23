@@ -184,6 +184,23 @@ impl WindowReading for TestDesktop {
         self.0.borrow().latest_window_facts.get(&window_id).copied()
     }
 
+    fn recent_window_snapshot(
+        &self,
+        window_id: WindowId,
+    ) -> Option<spool_domain::RecentWindowSnapshot> {
+        let world = self.0.borrow();
+        let live = world.windows.iter().find(|live| live.id() == window_id)?;
+        Some(spool_domain::RecentWindowSnapshot {
+            pid: live.window.pid,
+            app_name: live.window.app_name.clone(),
+            title: live.title.clone(),
+            frame: world.frames.get(&window_id).copied().or(live.frame),
+            is_on_screen: live.window.is_on_screen,
+            is_minimized: live.is_minimized,
+            is_hidden: live.is_hidden,
+        })
+    }
+
     fn recent_focused_window(&self) -> Option<LiveWindow> {
         let world = self.0.borrow();
         let window_id = world.latest_focused?;
@@ -1046,6 +1063,102 @@ fn current_split_handles(
     let view = current_view(&host.engine);
     let tree = view.spine_tree();
     spool_domain::split_handle_placements(&tree, display.visible_frame)
+}
+
+#[test]
+fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
+    let (mut host, world, _) = host_with_state();
+    let floating = live_window(WindowId(3));
+    world.borrow_mut().windows.push(floating);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    host.start();
+    host.engine.add_floating_window(WindowId(3));
+    host.engine.focus_floating_window(WindowId(3));
+    world.borrow_mut().writes = 0;
+    world.borrow_mut().live_read_ids.clear();
+    world.borrow_mut().reads = 0;
+    world.borrow_mut().limits_reads = 0;
+
+    let snapshot = host.dump_snapshot();
+
+    assert_eq!(snapshot.schema, spool_ipc::RPC_SCHEMA);
+    assert_eq!(snapshot.displays.len(), 1);
+    let windows = &snapshot.displays[0].spaces[0].windows;
+    assert_eq!(windows.len(), 3);
+    assert!(windows[0].slot.is_some());
+    assert!(windows[1].slot.is_some());
+    assert_eq!(windows[2].layer, spool_ipc::DumpLayer::Floating);
+    assert_eq!(windows[2].window_id, 3);
+    assert!(windows[2].focused);
+    assert!(windows[2].visible);
+    assert!(
+        windows[2].layout.is_none(),
+        "a new float has no remembered layout yet"
+    );
+    assert_eq!(world.borrow().live_read_ids, Vec::<WindowId>::new());
+    assert_eq!(world.borrow().reads, 0);
+    assert_eq!(world.borrow().limits_reads, 0);
+    assert_eq!(world.borrow().writes, 0);
+}
+
+#[test]
+fn dump_snapshot_marks_parked_windows_with_offscreen_coordinates() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let display = host.target_display().unwrap().visible_frame;
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    world.borrow_mut().live_read_ids.clear();
+    let snapshot = host.dump_snapshot();
+    let rows = &snapshot.displays[0].spaces[0].windows;
+    let parked = rows
+        .iter()
+        .find(|window| window.window_id == 2)
+        .expect("window 2 is parked behind the maximized target");
+    assert!(parked.parked, "{parked:?}");
+    assert!(
+        parked
+            .real
+            .is_some_and(|frame| frame.x >= display.origin.x + display.size.width - 1.0),
+        "the real frame reports its offscreen parking coordinates: {parked:?}"
+    );
+    assert!(parked.parked_frame.is_some(), "{parked:?}");
+    assert!(parked.layout.is_some(), "{parked:?}");
+    assert_eq!(world.borrow().live_read_ids, Vec::<WindowId>::new());
+}
+
+#[test]
+fn dump_snapshot_identifies_standin_proxies_and_their_real_window() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(1_500.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.start();
+
+    let snapshot = host.dump_snapshot();
+    let rows = &snapshot.displays[0].spaces[0].windows;
+    let proxied = rows
+        .iter()
+        .find(|window| window.window_id == 1)
+        .expect("window 1 has a stand-in proxy");
+    assert!(proxied.standin, "{proxied:?}");
+    assert_eq!(proxied.standin_real_window_id, Some(1));
+    assert!(proxied.parked, "{proxied:?}");
+    assert!(proxied.layout.is_some(), "{proxied:?}");
 }
 
 #[test]

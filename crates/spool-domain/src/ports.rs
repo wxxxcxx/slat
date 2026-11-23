@@ -1,8 +1,8 @@
 //! Capability ports for read-only desktop facts.
 
 use crate::{
-    DisplayId, DisplayInfo, LiveWindow, Point, Rect, SpaceId, SpaceSwitchOutcome, Window,
-    WindowFilterOptions, WindowId, WindowLimits,
+    DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, SpaceSwitchOutcome,
+    Window, WindowFilterOptions, WindowId, WindowLimits,
 };
 use std::collections::BTreeMap;
 
@@ -16,6 +16,20 @@ pub struct PermissionStatus {
 pub struct WindowFact {
     pub frame: Option<Rect>,
     pub is_full_screen: bool,
+}
+
+/// Last published facts about a window, retained independently of the full
+/// snapshot generation. Read-only diagnostics use this instead of a live AX
+/// read, so it can answer while a newer snapshot is still pending.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecentWindowSnapshot {
+    pub pid: ProcessId,
+    pub app_name: Option<String>,
+    pub title: Option<String>,
+    pub frame: Option<Rect>,
+    pub is_on_screen: bool,
+    pub is_minimized: bool,
+    pub is_hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -144,6 +158,12 @@ pub trait WindowReading {
     /// Latest background-maintained per-window fact. Unlike the full snapshot
     /// this remains readable when a newer snapshot is still pending.
     fn latest_window_fact(&self, _window_id: WindowId) -> Option<WindowFact> {
+        None
+    }
+
+    /// Last published identifying and geometry facts for one window. Unlike
+    /// [`Self::live_window`] this never performs a synchronous AX read.
+    fn recent_window_snapshot(&self, _window_id: WindowId) -> Option<RecentWindowSnapshot> {
         None
     }
 

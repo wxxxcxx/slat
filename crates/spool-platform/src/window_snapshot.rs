@@ -2,7 +2,7 @@
 
 use crate::accessibility::{self, AXWindowFacts};
 use crate::cg;
-use spool_domain::{ProcessId, ReadError, Window, WindowId};
+use spool_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -80,10 +80,11 @@ struct RefreshRequest {
     invalidation_epoch: u64,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(crate) struct RecentWindowFact {
     pub(crate) frame: Option<spool_domain::Rect>,
     pub(crate) is_full_screen: bool,
+    pub(crate) snapshot: RecentWindowSnapshot,
 }
 
 #[derive(Debug, Default)]
@@ -192,11 +193,26 @@ impl SnapshotCacheState {
             let Some(facts) = snapshot.facts_by_window.get(&window.id) else {
                 continue;
             };
+            let hidden = snapshot
+                .hidden_by_pid
+                .get(&window.pid)
+                .copied()
+                .unwrap_or(false);
+            let snapshot_fact = RecentWindowSnapshot {
+                pid: window.pid,
+                app_name: window.app_name.clone(),
+                title: facts.title.clone(),
+                frame: facts.frame,
+                is_on_screen: window.is_on_screen,
+                is_minimized: facts.is_minimized,
+                is_hidden: hidden,
+            };
             self.recent_window_facts.insert(
                 window.id,
                 RecentWindowFact {
                     frame: facts.frame,
                     is_full_screen: facts.is_full_screen,
+                    snapshot: snapshot_fact,
                 },
             );
         }
@@ -375,6 +391,13 @@ impl WindowSnapshotCache {
         state.recent_window_fact(window_id)
     }
 
+    pub(crate) fn recent_window_snapshot(
+        &self,
+        window_id: WindowId,
+    ) -> Option<RecentWindowSnapshot> {
+        self.recent_window_fact(window_id).map(|fact| fact.snapshot)
+    }
+
     pub(crate) fn recent_focused_window(&self) -> Option<RecentFocusedWindow> {
         let state = self
             .shared
@@ -515,7 +538,7 @@ fn capture_focused() -> Result<Option<FocusedWindowSnapshot>, ReadError> {
 #[cfg(test)]
 mod tests {
     use super::{RecentWindowFact, SnapshotCacheState, WindowSnapshot};
-    use spool_domain::{ProcessId, ReadError, Window, WindowId};
+    use spool_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
 
     fn snapshot() -> WindowSnapshot {
         WindowSnapshot {
@@ -598,6 +621,15 @@ mod tests {
             Some(RecentWindowFact {
                 frame: Some(spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0)),
                 is_full_screen: true,
+                snapshot: RecentWindowSnapshot {
+                    pid: ProcessId(1),
+                    app_name: None,
+                    title: None,
+                    frame: Some(spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0)),
+                    is_on_screen: true,
+                    is_minimized: false,
+                    is_hidden: false,
+                },
             }),
             "the last known per-window fact must remain readable after invalidation"
         );
@@ -633,6 +665,15 @@ mod tests {
             Some(RecentWindowFact {
                 frame: Some(spool_domain::Rect::new(50.0, 60.0, 70.0, 80.0)),
                 is_full_screen: false,
+                snapshot: RecentWindowSnapshot {
+                    pid: ProcessId(1),
+                    app_name: None,
+                    title: None,
+                    frame: Some(spool_domain::Rect::new(50.0, 60.0, 70.0, 80.0)),
+                    is_on_screen: true,
+                    is_minimized: false,
+                    is_hidden: false,
+                },
             }),
             "a newer published generation must replace the remembered fact"
         );

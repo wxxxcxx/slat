@@ -59,4 +59,5 @@ public enum RPCMethod: String, Codable, Sendable, CaseIterable {
 	case focusDisplay
 	case moveContainerToDisplay
 	case maximize
+	case dump
 }

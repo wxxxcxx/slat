@@ -166,6 +166,13 @@ impl WindowReading for SystemDesktop {
             })
     }
 
+    fn recent_window_snapshot(
+        &self,
+        window_id: WindowId,
+    ) -> Option<spool_domain::RecentWindowSnapshot> {
+        self.snapshots.recent_window_snapshot(window_id)
+    }
+
     fn recent_focused_window(&self) -> Option<LiveWindow> {
         self.snapshots.recent_focused_window().map(|focused| {
             super::accessibility::live_window(focused.window, Some(&focused.facts), focused.hidden)

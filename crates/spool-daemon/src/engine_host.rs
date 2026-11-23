@@ -22,11 +22,11 @@ use spool_domain::{
     FocusOwner, GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport,
     LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
     PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect,
-    SlotDragState, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget,
-    SplitHandleDrag, StageManagerObserving, SyncStep, SystemEventObserving, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
-    resolve_display_target, resolve_space_target, split_handle_placements,
+    SlotDragState, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, SyncStep, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, resolve_display_target, resolve_space_target, split_handle_placements,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -63,6 +63,14 @@ struct LayoutGeometryEcho {
     suppress_until: Instant,
     expects_moved: bool,
     expects_resized: bool,
+}
+
+struct DumpWindowPlacement<'a> {
+    slot: Option<usize>,
+    layer: spool_ipc::DumpLayer,
+    layout: Option<Rect>,
+    memory: &'a spool_domain::LayoutMemory,
+    focus_owner: &'a FocusOwner,
 }
 
 impl LayoutGeometryEcho {
@@ -1608,6 +1616,210 @@ where
         serde_json::json!({"spaces": spaces})
     }
 
+    /// Read-only debug snapshot assembled from cached layout state.
+    ///
+    /// This intentionally avoids `live_window`, `windows`, `size_limits`,
+    /// snapshot preparation/commit, and reconcile scheduling. A `dump` must
+    /// never turn a diagnostics command into an AX read or a layout write.
+    pub(crate) fn dump_snapshot(&self) -> spool_ipc::DumpSnapshot {
+        let displays = self.desktop.displays().unwrap_or_default();
+        let active_display = displays.iter().find(|display| display.is_active);
+        let owner_display_ids = display_space_owners(&displays);
+        let initialized_spaces = self.engine.initialized_spaces();
+        let mut spaces_by_display = BTreeMap::<String, Vec<SpaceId>>::new();
+
+        for display in &displays {
+            if let Some(spaces) = &display.spaces {
+                for space in spaces {
+                    if owner_display_ids
+                        .get(&space.id)
+                        .is_some_and(|owner| owner == &display.id.0)
+                    {
+                        let entry = spaces_by_display.entry(display.id.0.clone()).or_default();
+                        if !entry.contains(&space.id) {
+                            entry.push(space.id);
+                        }
+                    }
+                }
+            }
+        }
+        let fallback_display_id = active_display
+            .or_else(|| displays.first())
+            .map(|display| display.id.0.clone());
+        for space in &initialized_spaces {
+            if owner_display_ids.contains_key(space) {
+                continue;
+            }
+            if let Some(display_id) = fallback_display_id.as_ref() {
+                spaces_by_display
+                    .entry(display_id.clone())
+                    .or_default()
+                    .push(*space);
+            }
+        }
+        for spaces in spaces_by_display.values_mut() {
+            spaces.sort_unstable();
+            spaces.dedup();
+        }
+
+        let dump_displays = displays
+            .iter()
+            .map(|display| spool_ipc::DumpDisplay {
+                display_id: display.id.0.clone(),
+                name: display.name.clone(),
+                frame: dump_rect(display.frame),
+                active: display.is_active,
+                main: display.is_active,
+                spaces: spaces_by_display
+                    .get(&display.id.0)
+                    .map(|spaces| {
+                        spaces
+                            .iter()
+                            .map(|space| self.dump_space(*space, display))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+            .collect::<Vec<_>>();
+
+        spool_ipc::DumpSnapshot {
+            schema: spool_ipc::RPC_SCHEMA.into(),
+            displays: dump_displays,
+        }
+    }
+
+    fn dump_space(&self, space: SpaceId, display: &DisplayInfo) -> spool_ipc::DumpSpace {
+        let focus_owner = self.engine.focus_owner_for_space(space);
+        let view = self.engine.view(space);
+        let mut windows = Vec::new();
+
+        if let Some(view) = view {
+            let tree = view.spine_tree();
+            let layouts = tree.compute_layout(display.visible_frame);
+            let chain = view.window_chain();
+            for (slot, entry) in chain.entries().iter().enumerate() {
+                let node_id = tree
+                    .root()
+                    .and_then(|root| root.find_leaf(entry.window_id))
+                    .map(|(node_id, _)| node_id);
+                windows.push(self.dump_window(
+                    space,
+                    entry.window_id,
+                    DumpWindowPlacement {
+                        slot: Some(slot),
+                        layer: spool_ipc::DumpLayer::Tiling,
+                        layout: node_id.and_then(|node_id| layouts.get(&node_id).copied()),
+                        memory: view.layout_memory(),
+                        focus_owner: &focus_owner,
+                    },
+                ));
+            }
+            for window_id in view.floating_layer().order() {
+                windows.push(
+                    self.dump_window(
+                        space,
+                        *window_id,
+                        DumpWindowPlacement {
+                            slot: None,
+                            layer: spool_ipc::DumpLayer::Floating,
+                            layout: view.layout_memory().state_for_window(*window_id).map(
+                                |state| match state {
+                                    spool_domain::WindowTileState::Normal { frame }
+                                    | spool_domain::WindowTileState::Centered { frame, .. } => {
+                                        frame
+                                    }
+                                    spool_domain::WindowTileState::SnapshotProxy {
+                                        proxy_rect,
+                                        ..
+                                    }
+                                    | spool_domain::WindowTileState::IconOnlyProxy {
+                                        proxy_rect,
+                                        ..
+                                    } => proxy_rect,
+                                },
+                            ),
+                            memory: view.layout_memory(),
+                            focus_owner: &focus_owner,
+                        },
+                    ),
+                );
+            }
+        }
+
+        let mut dump_space = spool_ipc::DumpSpace {
+            id: space.0,
+            current: self.engine.current_space() == Some(space),
+            display_id: display.id.0.clone(),
+            windows,
+        };
+        dump_space.sort_windows();
+        dump_space
+    }
+
+    fn dump_window(
+        &self,
+        space: SpaceId,
+        window_id: WindowId,
+        placement: DumpWindowPlacement<'_>,
+    ) -> spool_ipc::DumpWindow {
+        let DumpWindowPlacement {
+            slot,
+            layer,
+            layout,
+            memory,
+            focus_owner,
+        } = placement;
+        let cached = self.desktop.recent_window_snapshot(window_id);
+        let parked_frame = memory.parked_frame(window_id);
+        let standin = memory.has_standin_proxy(window_id);
+        let focused = match focus_owner {
+            FocusOwner::Tiling(owner) | FocusOwner::Floating(owner) => *owner == window_id,
+            FocusOwner::None => false,
+        };
+        let visible = cached.as_ref().is_some_and(|snapshot| {
+            snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
+        });
+        let slot_profile = self
+            .engine
+            .slot_profile_for_space(space)
+            .map(|profile| profile.ratios().to_vec())
+            .unwrap_or_default();
+
+        spool_ipc::DumpWindow {
+            window_id: window_id.0,
+            space_id: space.0,
+            standin_real_window_id: standin.then_some(window_id.0),
+            slot,
+            layer,
+            app_name: cached
+                .as_ref()
+                .and_then(|snapshot| snapshot.app_name.clone()),
+            pid: cached.as_ref().map(|snapshot| snapshot.pid.0),
+            title: cached.as_ref().and_then(|snapshot| snapshot.title.clone()),
+            layout: layout.map(dump_rect),
+            real: if memory.parks_real_window(window_id) {
+                parked_frame.or_else(|| cached.as_ref().and_then(|snapshot| snapshot.frame))
+            } else {
+                cached
+                    .as_ref()
+                    .and_then(|snapshot| snapshot.frame)
+                    .or(parked_frame)
+            }
+            .map(dump_rect),
+            parked_frame: parked_frame.map(dump_rect),
+            parked: memory.parks_real_window(window_id),
+            standin,
+            visible: if memory.parks_real_window(window_id) && !standin {
+                false
+            } else {
+                visible
+            },
+            focused,
+            slot_ratios: slot_profile,
+            ignore_reason: None,
+        }
+    }
+
     #[cfg(debug_assertions)]
     pub(crate) fn seed_focus_tree_for_e2e(&mut self) {
         let Some(display) = self.target_display() else {
@@ -2893,4 +3105,27 @@ pub(super) fn restore_settle_delay() -> std::time::Duration {
 #[cfg(not(test))]
 pub(super) fn restore_settle_delay() -> std::time::Duration {
     spool_domain::RESTORE_SETTLE
+}
+
+fn display_space_owners(displays: &[DisplayInfo]) -> BTreeMap<SpaceId, String> {
+    let mut owners = BTreeMap::new();
+    for display in displays {
+        if let Some(spaces) = &display.spaces {
+            for space in spaces {
+                owners
+                    .entry(space.id)
+                    .or_insert_with(|| display.id.0.clone());
+            }
+        }
+    }
+    owners
+}
+
+fn dump_rect(rect: Rect) -> spool_ipc::DumpRect {
+    spool_ipc::DumpRect::new(
+        rect.origin.x,
+        rect.origin.y,
+        rect.size.width,
+        rect.size.height,
+    )
 }

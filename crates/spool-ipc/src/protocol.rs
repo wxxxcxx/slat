@@ -105,10 +105,11 @@ pub enum RPCMethod {
     FocusDisplay,
     MoveContainerToDisplay,
     Maximize,
+    Dump,
 }
 
 impl RPCMethod {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Status,
         Self::Reconcile,
         Self::Focus,
@@ -127,6 +128,7 @@ impl RPCMethod {
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
         Self::Maximize,
+        Self::Dump,
     ];
 
     pub const fn as_str(self) -> &'static str {
@@ -149,6 +151,7 @@ impl RPCMethod {
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
             Self::Maximize => "maximize",
+            Self::Dump => "dump",
         }
     }
 
@@ -211,5 +214,188 @@ mod tests {
         );
         assert_eq!(FloatingMove::new(f64::NAN, 0.0), None);
         assert_eq!(FloatingMove::new(0.0, f64::INFINITY), None);
+    }
+}
+
+/// Read-only debug snapshot returned by the `dump` RPC.
+///
+/// The daemon builds this from facts it already owns; the CLI never reads AX
+/// or triggers a reconcile to fill it in.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DumpSnapshot {
+    pub schema: String,
+    pub displays: Vec<DumpDisplay>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DumpDisplay {
+    pub display_id: String,
+    pub name: String,
+    pub frame: DumpRect,
+    pub active: bool,
+    pub main: bool,
+    pub spaces: Vec<DumpSpace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DumpSpace {
+    pub id: u64,
+    pub current: bool,
+    pub display_id: String,
+    pub windows: Vec<DumpWindow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DumpLayer {
+    Tiling,
+    Floating,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct DumpRect {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl DumpRect {
+    pub const fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DumpWindow {
+    pub window_id: u32,
+    pub space_id: u64,
+    pub standin_real_window_id: Option<u32>,
+    pub slot: Option<usize>,
+    pub layer: DumpLayer,
+    pub app_name: Option<String>,
+    pub pid: Option<i32>,
+    pub title: Option<String>,
+    pub layout: Option<DumpRect>,
+    pub real: Option<DumpRect>,
+    pub parked_frame: Option<DumpRect>,
+    pub parked: bool,
+    pub standin: bool,
+    pub visible: bool,
+    pub focused: bool,
+    pub slot_ratios: Vec<f64>,
+    pub ignore_reason: Option<String>,
+}
+
+impl DumpSpace {
+    /// Tiling rows follow Window Chain slot order; floating rows follow the
+    /// flat layer in stable WindowID order.
+    pub fn sort_windows(&mut self) {
+        self.windows.sort_by(|left, right| {
+            let layer = layer_rank(left.layer).cmp(&layer_rank(right.layer));
+            layer
+                .then_with(|| {
+                    left.slot
+                        .unwrap_or(usize::MAX)
+                        .cmp(&right.slot.unwrap_or(usize::MAX))
+                })
+                .then_with(|| left.window_id.cmp(&right.window_id))
+        });
+    }
+}
+
+fn layer_rank(layer: DumpLayer) -> u8 {
+    match layer {
+        DumpLayer::Tiling => 0,
+        DumpLayer::Floating => 1,
+    }
+}
+
+#[cfg(test)]
+mod dump_tests {
+    use super::{DumpDisplay, DumpLayer, DumpRect, DumpSnapshot, DumpSpace, DumpWindow};
+
+    fn window(window_id: u32, layer: DumpLayer, slot: Option<usize>) -> DumpWindow {
+        DumpWindow {
+            window_id,
+            space_id: 1,
+            standin_real_window_id: None,
+            slot,
+            layer,
+            app_name: None,
+            pid: None,
+            title: None,
+            layout: None,
+            real: None,
+            parked_frame: None,
+            parked: false,
+            standin: false,
+            visible: false,
+            focused: false,
+            slot_ratios: Vec::new(),
+            ignore_reason: None,
+        }
+    }
+
+    #[test]
+    fn dump_json_is_snake_case_and_missing_fields_are_null() {
+        let snapshot = DumpSnapshot {
+            schema: "spool-rpc-v1".into(),
+            displays: vec![DumpDisplay {
+                display_id: "main".into(),
+                name: "Main".into(),
+                frame: DumpRect::new(0.0, 0.0, 1920.0, 1080.0),
+                active: true,
+                main: true,
+                spaces: vec![DumpSpace {
+                    id: 1,
+                    current: true,
+                    display_id: "main".into(),
+                    windows: vec![window(3, DumpLayer::Tiling, Some(0))],
+                }],
+            }],
+        };
+        let value = serde_json::to_value(&snapshot).unwrap();
+        assert!(value.get("display_id").is_none());
+        let display = &value["displays"][0];
+        assert_eq!(display["display_id"], "main");
+        let space = &display["spaces"][0];
+        assert_eq!(space["display_id"], "main");
+        let window = &space["windows"][0];
+        assert_eq!(window["window_id"], 3);
+        assert_eq!(window["space_id"], 1);
+        assert!(window["app_name"].is_null());
+        assert!(window["title"].is_null());
+        assert!(window["layout"].is_null());
+        assert!(window["standin_real_window_id"].is_null());
+        assert!(window["parked_frame"].is_null());
+        assert!(window["ignore_reason"].is_null());
+    }
+
+    #[test]
+    fn dump_space_windows_sort_tiling_by_slot_then_floating_by_window_id() {
+        let mut space = DumpSpace {
+            id: 1,
+            current: true,
+            display_id: "main".into(),
+            windows: vec![
+                window(9, DumpLayer::Floating, None),
+                window(2, DumpLayer::Tiling, Some(1)),
+                window(5, DumpLayer::Floating, None),
+                window(8, DumpLayer::Tiling, Some(0)),
+            ],
+        };
+        space.sort_windows();
+        let ids: Vec<u32> = space
+            .windows
+            .iter()
+            .map(|window| window.window_id)
+            .collect();
+        assert_eq!(ids, vec![8, 2, 5, 9]);
     }
 }

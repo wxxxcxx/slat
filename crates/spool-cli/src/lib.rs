@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 mod config;
+mod dump;
 mod status;
 
 use spool_domain::{ContainerId, RescueOutcome, RescueSummary};
@@ -27,6 +28,7 @@ pub fn run(args: &[String]) -> i32 {
         "focus" => focus(&args[1..]),
         "swap" => swap(&args[1..]),
         "tree" => tree(&args[1..]),
+        "dump" => dump(&args[1..]),
         "space" => space(&args[1..]),
         "display" => display(&args[1..]),
         "floating" => floating(&args[1..]),
@@ -405,6 +407,54 @@ fn tree(args: &[String]) -> i32 {
                     }
                 );
             }
+        }
+    }
+    0
+}
+
+fn dump(args: &[String]) -> i32 {
+    if requests_help(args) {
+        println!("Usage: spool dump [--json]");
+        return 0;
+    }
+    if args.len() > 1 || args.first().is_some_and(|arg| arg != "--json") {
+        println!("Usage: spool dump [--json]");
+        return 1;
+    }
+    let response = match RpcClient::new(socket_path())
+        .call(request(RPCMethod::Dump), Duration::from_secs(3))
+    {
+        Ok(response) => response,
+        Err(_) => {
+            println!(
+                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+            );
+            return 1;
+        }
+    };
+    if !response.success {
+        println!(
+            "❌ Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        );
+        return 1;
+    }
+    let data = response.data.unwrap_or_default();
+    if args.first().is_some_and(|arg| arg == "--json") {
+        match serde_json::to_string_pretty(&data) {
+            Ok(json) => println!("{json}"),
+            Err(error) => {
+                println!("❌ Failed to render dump JSON: {error}");
+                return 1;
+            }
+        }
+        return 0;
+    }
+    match serde_json::from_value::<spool_ipc::DumpSnapshot>(data) {
+        Ok(snapshot) => print!("{}", dump::render_dump(&snapshot)),
+        Err(error) => {
+            println!("❌ Failed to decode dump snapshot: {error}");
+            return 1;
         }
     }
     0
@@ -1041,6 +1091,7 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   swap <dir>        Swap the focused tiling container with its nearest directional neighbour
   swap <id1> <id2>  Swap two tiling container subtrees by ContainerID
   tree [--json]     Show initialized Spaces, ContainerIDs, focus, and trees
+  dump [--json]     Print the cached display/Space/window layout state for debugging
   space switch <t>  Switch Focus Display Space: next | prev | <space-id>
   space move <t>    Move Focused Container to a Space; optional --follow
   display focus <t> Focus a Display: left | right | up | down | <display-id>
