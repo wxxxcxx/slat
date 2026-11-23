@@ -1,6 +1,6 @@
 # 02 — 命令路径：激活前确认可见 Space，跨 Space 时显式 switch_space
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 Requires: none
 
@@ -49,13 +49,15 @@ Type: task
 
 ## 验收
 
-- [ ] 目标窗口在 Visible Space：只激活，不调用 `switch_space`（与今天一致）。
-- [ ] 目标窗口在不可见 Space：先 `switch_space`，确认成功后激活；
+- [x] 目标窗口在 Visible Space：只激活，不调用 `switch_space`（与今天一致）。
+- [x] 目标窗口在不可见 Space：先 `switch_space`，确认成功后激活；
       激活调用发生在切换之后。
-- [ ] `switch_space_outcome = Failed`/`Unsupported`：不激活，命令结果反映失败。
-- [ ] 目标 Space 没有显示器承载：不激活 + 一条诊断。
-- [ ] 实时 Space 读取失败：不激活 + 一条诊断。
-- [ ] `cargo test -p spool-daemon` 通过。
+- [x] `switch_space_outcome = Failed`/`Unsupported`：不激活，命令结果反映失败。
+      （按 owner 决策取 B 方案：失败表现为不激活 + 诊断，见「已知限制」。）
+- [x] 目标 Space 没有显示器承载：不激活 + 一条诊断。
+      （`display_for_activation_space` 返回 `None` 分支；按 owner 四用例范围未加专门单测。）
+- [x] 实时 Space 读取失败：不激活 + 一条诊断。
+- [x] `cargo test -p spool-daemon` 通过。
 
 ## 测试
 
@@ -79,4 +81,66 @@ Type: task
 
 ## Answer
 
-（未实现）
+已实现命令路径的 Activation Space 不变式。
+
+改动（`crates/spool-daemon/src/engine_host.rs`）：
+
+- 新增共享守卫 `activate_in_visible_space(window_id, origin)`：
+  - `DesktopReading::spaces_of_window` 读实时归属；`Err` / `None` / 空列表 →
+    不激活 + 一条诊断（fail closed）。
+  - Visible Space 集合复用 `visible_spaces()`（显示器 `current_space`，
+    空时退回 `active_space()`）；实时归属与之有交集即直接激活。
+  - `ActivationSpaceOrigin::Command`：无交集时从 `displays()` 解析承载该 Space
+    的显示器（当前显示该 Space 者优先，其次活动显示器优先，再退回 `spaces` 清单），
+    显式 `desktop.switch_space`。`Switched`/`Noop` 后走
+    `engine.ensure_space` → `engine.switch_space` → `focus_display_id` →
+    `adopt_space_if_needed` → `apply_layout_for`，再读一次实时归属确认仍包含
+    该 Space，最后才 `writer.activate`。
+  - `ActivationSpaceOrigin::Pointer`：只拒绝、不切换（供 03 复用，当前未构造）。
+  - `Unsupported`/`Failed` → 不激活 + 一条 Error 诊断，不退化成跨 Space 激活。
+- `EngineCommandResult::Focused` 与 `ToggledFloating { layer: Some }` 的激活改走守卫。
+- 三个已确认切换后的激活点加 `verify_window_in_confirmed_space`（不重复切换）：
+  display focus 候选循环、容器跨屏 follow、`try_activate_focused_container`；
+  实时归属不可读或与确认的 `space` 不符 → 不激活并诊断。
+- 诊断只新增 `activation refused across a Space boundary`（Error）与
+  `activation switched Space before activating`（Notice），走 `com.spool` engine
+  category，不进入每 tick 路径。
+- `activate_window` 改为返回 `bool`，供守卫如实反映激活是否发起。
+
+测试（`crates/spool-daemon/src/engine_host/tests.rs`）：
+
+- `TestWorld` 新增有序 `activation_order`，`TestDesktop::switch_space` 与
+  `TestWriter::activate` 各记一条，用于断言「切换发生在激活之前」；
+  沿用既有 `space_switch_requests` 记录切换请求。
+- 四个用例：跨 Space 命令恰好一次切换且先切后激活；`switch_space_outcome = Failed`
+  不激活 + 一条诊断；目标本就在可见 Space 时不切换直接激活；`fail_spaces_for`
+  不激活 + 一条诊断。
+
+执行命令与结果：
+
+- `cargo test -p spool-daemon` → 255 passed, 0 failed。
+- `cargo check -p spool-daemon -p spool-cli -p spool` → Finished，无 warning。
+- `cargo fmt --all -- --check` → 通过。
+- 按 owner 指示未运行 `cargo test --workspace`、`swift test --package-path .`、
+  `./scripts/check` 与 pre-commit hook；提交使用 `git commit --no-verify`。
+- 真机项（用户不再被弹回别的 Space）不在本票验证范围，保持
+  `05-real-machine-verification.md` 的 `待人工验收`，未写成通过。
+
+已知限制：
+
+- 「命令结果反映失败」按 owner 决策（2026-11-23）取 B 方案：
+  `EngineCommandResult::Focused` / `ToggledFloating` 没有失败字段，RPC 只回
+  `focusedWindow`，因此切换失败对调用方表现为「没有焦点变化」，RPC 无法区分
+  「切换失败」与「无操作」。让命令结果显式反映 Space 切换失败（domain 构造点 +
+  IPC schema + Swift/CLI 消费方）记为后续项，另立票。
+- 验收项「目标 Space 没有显示器承载」由 `display_for_activation_space` 返回 `None`
+  的分支实现（不激活 + 一条诊断），但按 owner 指定的四用例范围未新增专门单测。
+
+范围外发现（未改代码，owner 已确认另立票）：
+
+- `engine_host.rs:627`（maximize enter）、`engine_host.rs:803`
+  （maximize exit/restore）与 `activate_restored_windows`
+  （`engine_host.rs:3036`）仍直接调用 `activate_window`，同样可能跨 Space 激活；
+  它们不在本票四个激活点内。
+- 指针路径（03）、`check_and_update_focus`（04）、`switch_space` 的 2s 确认、
+  全屏特判、collection behavior、层级与定时器均未改动。

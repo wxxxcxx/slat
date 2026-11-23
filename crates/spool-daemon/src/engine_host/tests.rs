@@ -70,6 +70,9 @@ struct TestWorld {
     window_move_memberships: Option<HashMap<WindowId, Vec<SpaceId>>>,
     window_move_requests: Vec<(Vec<WindowId>, SpaceId)>,
     space_switch_requests: Vec<(SpaceId, DisplayId)>,
+    /// Ordered desktop actions so a test can prove a Space switch happened
+    /// before the activation that followed it.
+    activation_order: Vec<String>,
     switch_space_outcome: SpaceSwitchOutcome,
     snapshot_pending: bool,
     snapshot_prepares: usize,
@@ -118,6 +121,7 @@ impl Default for TestWorld {
             window_move_memberships: None,
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
+            activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
             snapshot_prepares: 0,
@@ -287,6 +291,9 @@ impl SpaceSwitching for TestDesktop {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
         let mut world = self.0.borrow_mut();
         world.space_switch_requests.push((space, display.clone()));
+        world
+            .activation_order
+            .push(format!("switch_space:{}", space.0));
         let outcome = world.switch_space_outcome;
         if matches!(
             outcome,
@@ -445,6 +452,9 @@ impl WindowWriting for TestWriter {
             ));
         }
         world.activated.push(window_id);
+        world
+            .activation_order
+            .push(format!("activate:{}", window_id.0));
         Ok(())
     }
 
@@ -839,6 +849,7 @@ fn host_with_state_components_and_stage_manager(
         window_move_memberships: None,
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
+        activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
         snapshot_prepares: 0,
@@ -1486,6 +1497,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             window_move_memberships: None,
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
+            activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
             snapshot_prepares: 0,
@@ -1643,6 +1655,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             window_move_memberships: None,
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
+            activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
             snapshot_prepares: 0,
@@ -2313,6 +2326,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         window_move_memberships: None,
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
+        activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
         snapshot_prepares: 0,
@@ -5904,6 +5918,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         window_move_memberships: None,
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
+        activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
         snapshot_prepares: 0,
@@ -6020,6 +6035,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         window_move_memberships: None,
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
+        activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
         snapshot_prepares: 0,
@@ -6202,6 +6218,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             window_move_memberships: None,
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
+            activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
             snapshot_prepares: 0,
@@ -10166,6 +10183,10 @@ fn relative_space_switch_without_another_user_space_is_a_noop() {
 fn returning_to_a_space_restores_its_floating_focus() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(77), vec![SpaceId(7)]);
     host.start();
     host.engine.add_floating_window(WindowId(77));
     host.engine.focus_floating_window(WindowId(77));
@@ -11853,4 +11874,158 @@ fn rects_differing_exactly_at_the_tolerance_boundary_stay_untouched() {
         "the comparison runs on every reconcile even when it finds nothing"
     );
     assert!(standin_rect_events(&diagnostics).is_empty());
+}
+
+// ---------------------------------------------------------------------------
+// Activation Space invariant: command path (ticket space-activation/02)
+// ---------------------------------------------------------------------------
+
+#[test]
+fn focus_command_switches_to_the_target_space_before_activating() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    // The engine still holds Window 2 in Space 7's chain; the live desktop is
+    // the authority, and it reports Window 2 on Space 8.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(2), vec![SpaceId(8)]);
+    world.borrow_mut().activated.clear();
+    world.borrow_mut().activation_order.clear();
+    let diagnostics_before = diagnostics.0.borrow().len();
+
+    let result = host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+
+    assert!(matches!(
+        result,
+        EngineCommandResult::Focused {
+            focused_window: Some(WindowId(2)),
+            ..
+        }
+    ));
+    assert_eq!(
+        world.borrow().space_switch_requests,
+        vec![(SpaceId(8), DisplayId("main".into()))],
+        "a cross-Space focus command performs exactly one explicit switch"
+    );
+    let order = world.borrow().activation_order.clone();
+    let switch = order
+        .iter()
+        .position(|event| event == "switch_space:8")
+        .expect("the command switched to the target Space");
+    let activate = order
+        .iter()
+        .position(|event| event == "activate:2")
+        .expect("the command activated the target window");
+    assert!(
+        switch < activate,
+        "activation must follow the confirmed switch: {order:?}"
+    );
+    assert!(
+        diagnostics.0.borrow()[diagnostics_before..]
+            .iter()
+            .any(|event| event.message == "activation switched Space before activating"),
+        "the cross-Space activation is recorded"
+    );
+}
+
+#[test]
+fn focus_command_refuses_to_activate_when_the_space_switch_fails() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(2), vec![SpaceId(8)]);
+    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Failed;
+    world.borrow_mut().activated.clear();
+    let diagnostics_before = diagnostics.0.borrow().len();
+
+    let result = host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+
+    assert!(matches!(result, EngineCommandResult::Focused { .. }));
+    assert!(
+        world.borrow().activated.is_empty(),
+        "a failed Space switch must not fall back to activating across Spaces"
+    );
+    assert_eq!(
+        world.borrow().space_switch_requests,
+        vec![(SpaceId(8), DisplayId("main".into()))],
+        "the command did attempt the explicit switch"
+    );
+    assert_eq!(
+        diagnostics.0.borrow()[diagnostics_before..]
+            .iter()
+            .filter(|event| event.message == "activation refused across a Space boundary")
+            .count(),
+        1,
+        "the refusal is diagnosed once"
+    );
+}
+
+#[test]
+fn focus_command_in_the_visible_space_activates_without_switching() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().activated.clear();
+
+    let result = host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+
+    assert!(matches!(
+        result,
+        EngineCommandResult::Focused {
+            focused_window: Some(WindowId(2)),
+            ..
+        }
+    ));
+    assert_eq!(world.borrow().activated, vec![WindowId(2)]);
+    assert!(
+        world.borrow().space_switch_requests.is_empty(),
+        "a window already in the Visible Space needs no switch"
+    );
+}
+
+#[test]
+fn focus_command_refuses_activation_when_the_live_space_is_unreadable() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().fail_spaces_for = Some(WindowId(2));
+    world.borrow_mut().activated.clear();
+    let diagnostics_before = diagnostics.0.borrow().len();
+
+    let result = host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+
+    assert!(matches!(result, EngineCommandResult::Focused { .. }));
+    assert!(
+        world.borrow().activated.is_empty(),
+        "an unreadable live Space membership fails closed"
+    );
+    assert!(world.borrow().space_switch_requests.is_empty());
+    assert_eq!(
+        diagnostics.0.borrow()[diagnostics_before..]
+            .iter()
+            .filter(|event| event.message == "activation refused across a Space boundary")
+            .count(),
+        1,
+        "the unreadable membership is diagnosed once"
+    );
 }

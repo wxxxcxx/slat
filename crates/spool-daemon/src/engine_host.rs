@@ -37,6 +37,16 @@ use std::time::{Duration, Instant};
 
 const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 
+/// Who asked for a Window Activation. The command path may cross a Space
+/// boundary explicitly; the pointer path must never move the user's Space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActivationSpaceOrigin {
+    Command,
+    /// Reserved for the pointer path (ticket space-activation/03).
+    #[allow(dead_code)]
+    Pointer,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum WindowCoverage {
     Unknown,
@@ -444,7 +454,7 @@ where
                 self.apply_reflow_layout();
                 self.retain_managed_standins();
                 if let Some(window_id) = self.focused_window_id() {
-                    self.activate_window(window_id);
+                    self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Command);
                 }
                 if self.engine.focus_owner().is_floating() {
                     self.raise_floating_windows();
@@ -467,7 +477,7 @@ where
                     );
                 if apply_focus {
                     if let Some(window_id) = focused_window {
-                        self.activate_window(window_id);
+                        self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Command);
                     }
                     if owner.is_floating() {
                         self.raise_floating_windows();
@@ -1191,6 +1201,185 @@ where
         }
     }
 
+    /// The Activation Space invariant: a Window Activation is only allowed
+    /// while the window's live Space membership intersects the Visible Spaces.
+    ///
+    /// The command path explicitly switches to the window's Space first and
+    /// activates after that switch is confirmed. The pointer path refuses,
+    /// because a click operates on what is already visible.
+    fn activate_in_visible_space(
+        &mut self,
+        window_id: WindowId,
+        origin: ActivationSpaceOrigin,
+    ) -> bool {
+        let live_spaces = match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) if !spaces.is_empty() => spaces,
+            Ok(Some(_)) => {
+                self.report_activation_space_refusal(
+                    window_id,
+                    "live Space membership is an empty list".into(),
+                );
+                return false;
+            }
+            Ok(None) => {
+                self.report_activation_space_refusal(
+                    window_id,
+                    "live Space membership is unavailable".into(),
+                );
+                return false;
+            }
+            Err(error) => {
+                self.report_activation_space_refusal(window_id, error.to_string());
+                return false;
+            }
+        };
+        let visible = match self.visible_spaces() {
+            Ok(spaces) => spaces
+                .into_iter()
+                .map(|(space, _)| space)
+                .collect::<BTreeSet<_>>(),
+            Err(error) => {
+                self.report_error("Visible Space inventory unreadable", error);
+                return false;
+            }
+        };
+        if live_spaces.iter().any(|space| visible.contains(space)) {
+            return self.activate_window(window_id);
+        }
+        match origin {
+            ActivationSpaceOrigin::Pointer => {
+                self.report_activation_space_refusal(
+                    window_id,
+                    format!("window is outside every Visible Space {visible:?}"),
+                );
+                false
+            }
+            ActivationSpaceOrigin::Command => {
+                self.switch_to_window_space_and_activate(window_id, &live_spaces)
+            }
+        }
+    }
+
+    /// Command-path half of the invariant: resolve the display that carries one
+    /// of the window's Spaces, switch explicitly, then activate.
+    fn switch_to_window_space_and_activate(
+        &mut self,
+        window_id: WindowId,
+        live_spaces: &[SpaceId],
+    ) -> bool {
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                return false;
+            }
+        };
+        let Some((space, display)) = display_for_activation_space(&displays, live_spaces) else {
+            self.report_activation_space_refusal(
+                window_id,
+                format!("no display carries any of the window's Spaces {live_spaces:?}"),
+            );
+            return false;
+        };
+        let outcome = self.desktop.switch_space(space, &display.id);
+        match outcome {
+            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
+                self.engine.ensure_space(space);
+                self.engine.switch_space(space);
+                self.focus_display_id = Some(display.id.clone());
+                self.adopt_space_if_needed(space, &display);
+                self.apply_layout_for(&display);
+                self.report_activation_space_event(
+                    spool_domain::DiagnosticLevel::Notice,
+                    "activation switched Space before activating",
+                    window_id,
+                    format!("space #{} on display {}", space.0, display.id.0),
+                );
+                // Read membership again after the confirmed switch: the
+                // invariant applies to every activation, not just to the
+                // pre-switch decision.
+                if !self.verify_window_in_confirmed_space(
+                    window_id,
+                    space,
+                    "activation switched Space before activating",
+                ) {
+                    return false;
+                }
+                self.activate_window(window_id)
+            }
+            SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
+                self.report_activation_space_refusal(
+                    window_id,
+                    format!("Space switch to #{} returned {}", space.0, outcome.as_str()),
+                );
+                false
+            }
+        }
+    }
+
+    /// The caller already switched to `space`; never switch again. Only accept
+    /// a live membership that still contains the confirmed Space.
+    fn verify_window_in_confirmed_space(
+        &self,
+        window_id: WindowId,
+        space: SpaceId,
+        context: &str,
+    ) -> bool {
+        match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) if spaces.contains(&space) => true,
+            Ok(Some(spaces)) => {
+                self.report_window_error(
+                    context,
+                    window_id,
+                    format!(
+                        "window is no longer in confirmed Space #{}: live {spaces:?}",
+                        space.0
+                    ),
+                );
+                false
+            }
+            Ok(None) => {
+                self.report_window_error(
+                    context,
+                    window_id,
+                    "live Space membership is unavailable".into(),
+                );
+                false
+            }
+            Err(error) => {
+                self.report_window_error(context, window_id, error.to_string());
+                false
+            }
+        }
+    }
+
+    fn report_activation_space_refusal(&self, window_id: WindowId, reason: String) {
+        self.report_activation_space_event(
+            spool_domain::DiagnosticLevel::Error,
+            "activation refused across a Space boundary",
+            window_id,
+            reason,
+        );
+    }
+
+    fn report_activation_space_event(
+        &self,
+        level: spool_domain::DiagnosticLevel,
+        message: &str,
+        window_id: WindowId,
+        reason: String,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), window_id.0.to_string());
+        fields.insert("reason".into(), reason);
+        self.diagnostics.report(DiagnosticEvent::new(
+            level,
+            message,
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
     pub(crate) fn focus_display_target(&mut self, target: DisplayTarget) -> DisplayFocusOutcome {
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
@@ -1237,6 +1426,13 @@ where
         for window in &candidates {
             let candidate = window.id();
             if !attempted_windows.insert(candidate) {
+                continue;
+            }
+            if !self.verify_window_in_confirmed_space(
+                candidate,
+                target_space,
+                "display focus activation refused",
+            ) {
                 continue;
             }
             match self.writer.activate(candidate) {
@@ -1463,6 +1659,14 @@ where
                             self.engine.switch_space(target.space);
                             self.focus_display_id = Some(target.display.id.clone());
                             self.adopt_space_if_needed(target.space, &target.display);
+                            if !self.verify_window_in_confirmed_space(
+                                moving_window_id,
+                                target.space,
+                                "followed container activation refused",
+                            ) {
+                                self.restore_follow_source(source_space, &source_display);
+                                return ContainerMoveOutcome::MovedFollowFailed;
+                            }
                             if let Err(error) = self.writer.activate(moving_window_id) {
                                 self.report_window_error(
                                     "followed container activation refused",
@@ -2810,15 +3014,22 @@ where
         else {
             return Ok(false);
         };
+        if !self.verify_window_in_confirmed_space(window_id, space, failure_message) {
+            return Ok(false);
+        }
         self.writer.activate(window_id).map_err(|error| {
             self.report_window_error(failure_message, window_id, error.to_string());
         })?;
         Ok(true)
     }
 
-    fn activate_window(&self, window_id: WindowId) {
-        if let Err(error) = self.writer.activate(window_id) {
-            self.report_window_error("focus activation refused", window_id, error.to_string());
+    fn activate_window(&self, window_id: WindowId) -> bool {
+        match self.writer.activate(window_id) {
+            Ok(()) => true,
+            Err(error) => {
+                self.report_window_error("focus activation refused", window_id, error.to_string());
+                false
+            }
         }
     }
 
@@ -3057,6 +3268,38 @@ fn valid_frame(frame: Rect) -> bool {
         && frame.size.height.is_finite()
         && frame.size.width >= 0.0
         && frame.size.height >= 0.0
+}
+
+/// Resolves which display should carry a Space before an explicit switch.
+///
+/// A display that currently shows the Space wins over one that merely lists it
+/// in its inventory, and the active display wins among several candidates.
+fn display_for_activation_space(
+    displays: &[DisplayInfo],
+    spaces: &[SpaceId],
+) -> Option<(SpaceId, DisplayInfo)> {
+    for space in spaces {
+        if let Some(display) = spool_domain::presentation_owner_display(displays, *space) {
+            return Some((*space, display.clone()));
+        }
+    }
+    for space in spaces {
+        if let Some(display) = displays
+            .iter()
+            .find(|display| display.is_active && display_lists_space(display, *space))
+            .or_else(|| spool_domain::display_for_space(displays, *space))
+        {
+            return Some((*space, display.clone()));
+        }
+    }
+    None
+}
+
+fn display_lists_space(display: &DisplayInfo, space: SpaceId) -> bool {
+    display
+        .spaces
+        .as_ref()
+        .is_some_and(|candidates| candidates.iter().any(|candidate| candidate.id == space))
 }
 
 fn display_owning_frame(displays: &[DisplayInfo], frame: Rect) -> Option<DisplayInfo> {
