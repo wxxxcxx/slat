@@ -126,3 +126,13 @@ cargo clippy -p spool-domain -p spool-config -p spool-platform -p spool-daemon -
 ```
 
 真机项保持 `待人工验收`。
+
+## Comments
+
+- 2026-11-24 scope 调整（owner）：拖动源/目标的**轮廓**迁到 Floating overlay（T 层，
+  overlay 阶段 1），backdrop 对 `dragSource` / `dragTarget` / `dragTargetActive` 只保留
+  padding 带里的 `background`，不再画边框。配置保留三个状态的 `border` 字段供 overlay
+  消费，backdrop 的 `from_config` 不读取它们；默认 `background = "none"`，因此这三态在
+  backdrop 侧默认不产生面，轮廓要等 overlay 阶段。已在 spec §4、ADR-0029、README 与
+  GLOSSARY 写明归属；对应代码调整随 03 票提交（`BackdropPresentationSpec` 的三态
+  border/width 归零，测试在 host 配置里显式打开拖动底色）。

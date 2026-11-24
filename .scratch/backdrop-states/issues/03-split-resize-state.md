@@ -1,6 +1,6 @@
 # 03 — 调整比例状态
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 Requires: macos-27, accessibility, input-monitoring, visual-observation
 
@@ -77,3 +77,44 @@ cargo test -p spool-daemon
 - 不改比例计算、最小尺寸裁剪、Slot Profile 持久化与 handle 命中几何。
 - 不改把手药丸的材质、尺寸与光标。
 - 不给每个子容器单独画边框。
+
+## Answer
+
+已实现（w-implement）。
+
+- `SplitHandleDrag::current_placement(&placements)` 取代散落的身份元组比较，
+  `is_valid_for` 复用它；`present_backdrop` 直接用已绑定的 `tree` 与
+  `display.visible_frame` 求 `parent_rect`，不再额外读一次 display inventory。
+- 拖动开始时出现唯一一块 `BackdropSurfaceKey::SplitResize` 面，矩形 =
+  被拖动 Split 的父容器矩形，圆角 = `windowCornerRadius + containerPadding`；
+  其 `parent_rect` 内的窗口级面被抑制。开始、移动、松手、取消、Space/显示器失效
+  都会重算。
+- 优先级：`splitResize` 高于 `maximized`（pure function 里显式先判 split），
+  低于三种拖动状态。
+- 配置新增 `splitResize`，默认 `background = "accent"`（语义背景固定 12% alpha）+
+  `border = "accent"`；`default.lua` 同步。
+
+评审（w-code-review）发现并已修复：maximized 的提前返回会让它压过 splitResize
+（改为 split 优先）；`present_backdrop` 为取 `parent_rect` 又读了一次 displays
+（改用已绑定的 tree/display），并把这处匹配收敛到 `current_placement`；
+`SplitHandleDrag::active()` 暴露冻结几何易误用（改私有）；松手路径只经
+`apply_interactive_layout` 间接刷新，显示器/tiling 关闭时会残留 resize 面
+（`split_handle_drag.end()` 后直接 `present_backdrop()`）；README 的默认值与
+`default.lua` 不一致（已同步）。补充了「split 胜过 maximized」与「Space 失效取消
+并清除 resize 面」的确定性测试。
+
+评审期间 owner 追加 scope 调整：拖动三态的轮廓归 Floating overlay，backdrop 只保留背景色。
+本票一并落地（三态 border/width 归零、文档写明归属、测试 host 显式开启拖动底色），
+详见 02 票 Comments。
+
+验证：
+
+```shell
+cargo test -p spool-domain    # 200 passed
+cargo test -p spool-config    # 31 passed
+cargo test -p spool-platform  # 73 + 16 passed
+cargo test -p spool-daemon    # 276 passed
+cargo clippy -p spool-domain -p spool-config -p spool-platform -p spool-daemon --all-targets
+```
+
+真机项保持 `待人工验收`。

@@ -60,11 +60,23 @@ pub fn backdrop_surfaces(
     let layouts = tree.compute_container_layout(screen_bounds);
     let window_radius = tree.config.window_corner_radius + tree.config.container_padding;
 
+    let split_rect = candidates
+        .split_resize
+        .filter(|_| presentation.style(BackdropState::SplitResize).is_visible());
+
     // While maximizing, the target covers the whole visible frame and every
-    // other window is parked: a band anywhere else would describe geometry the
-    // screen no longer shows. If the state is configured away, nothing is
-    // drawn rather than falling back to an invisible band.
+    // other window is parked, so a band elsewhere describes geometry the
+    // screen no longer shows. The resize gesture outranks the mode; it cannot
+    // co-occur in practice because entering Maximize cancels pointer gestures.
     if let Some(window) = candidates.maximized {
+        if let Some(rect) = split_rect {
+            return vec![BackdropSurface {
+                key: BackdropSurfaceKey::SplitResize,
+                state: BackdropState::SplitResize,
+                rect,
+                corner_radius: window_radius,
+            }];
+        }
         if !presentation.style(BackdropState::Maximized).is_visible() {
             return Vec::new();
         }
@@ -75,10 +87,6 @@ pub fn backdrop_surfaces(
             corner_radius: tree.config.window_corner_radius,
         }];
     }
-
-    let split_rect = candidates
-        .split_resize
-        .filter(|_| presentation.style(BackdropState::SplitResize).is_visible());
 
     let mut states_by_window: BTreeMap<WindowId, Vec<BackdropState>> = BTreeMap::new();
     if let Some(window) = candidates.focus {
@@ -207,6 +215,28 @@ mod tests {
         Rect::new(0.0, 0.0, 1000.0, 800.0)
     }
 
+    fn drag_presentation() -> BackdropPresentationSpec {
+        let mut presentation = BackdropPresentationSpec::default();
+        for state in [
+            BackdropState::DragSource,
+            BackdropState::DragTarget,
+            BackdropState::DragTargetActive,
+        ] {
+            match state {
+                BackdropState::DragSource => {
+                    presentation.drag_source.background = BackdropColor::Rgba(1, 2, 3, 255);
+                }
+                BackdropState::DragTarget => {
+                    presentation.drag_target.background = BackdropColor::Rgba(4, 5, 6, 255);
+                }
+                _ => {
+                    presentation.drag_target_active.background = BackdropColor::Rgba(7, 8, 9, 255);
+                }
+            }
+        }
+        presentation
+    }
+
     fn focus(window: u32) -> BackdropCandidates {
         BackdropCandidates {
             focus: Some(WindowId(window)),
@@ -246,7 +276,7 @@ mod tests {
     #[test]
     fn one_window_carries_one_surface_and_the_strongest_state_wins() {
         let tree = tree();
-        let default = BackdropPresentationSpec::default();
+        let default = drag_presentation();
         let cases = [
             (
                 BackdropCandidates {
@@ -328,6 +358,26 @@ mod tests {
             &candidates,
         );
         assert_eq!(surfaces.len(), 2);
+    }
+
+    #[test]
+    fn split_resize_outranks_the_maximize_mode() {
+        let tree = tree();
+        let candidates = BackdropCandidates {
+            split_resize: Some(Rect::new(100.0, 100.0, 300.0, 300.0)),
+            maximized: Some(WindowId(1)),
+            ..BackdropCandidates::default()
+        };
+        let surfaces = backdrop_surfaces(
+            &tree,
+            screen(),
+            screen(),
+            &BackdropPresentationSpec::default(),
+            &candidates,
+        );
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].state, BackdropState::SplitResize);
+        assert_eq!(surfaces[0].rect, Rect::new(100.0, 100.0, 300.0, 300.0));
     }
 
     #[test]

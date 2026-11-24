@@ -119,7 +119,7 @@ fn read_backdrop(
         let key = key.to_str()?.to_owned();
         if !matches!(
             key.as_str(),
-            "enabled" | "focus" | "dragSource" | "dragTarget" | "dragTargetActive"
+            "enabled" | "focus" | "dragSource" | "dragTarget" | "dragTargetActive" | "splitResize"
         ) {
             return Err(prefixed(format!("backdrop has unknown field '{key}'")));
         }
@@ -144,6 +144,7 @@ fn read_backdrop(
             "dragTargetActive",
             built_in.drag_target_active,
         )?,
+        split_resize: read_backdrop_state(&table, "splitResize", built_in.split_resize)?,
     })
 }
 
@@ -609,6 +610,21 @@ mod tests {
         assert_eq!(
             configured.backdrop.drag_target,
             LayoutConfig::default().backdrop.drag_target
+        );
+        assert_eq!(
+            configured.backdrop.split_resize,
+            LayoutConfig::default().backdrop.split_resize
+        );
+        assert_eq!(
+            parse_source(
+                r#"backdrop = { splitResize = { background = "none" } }"#,
+                "config.lua"
+            )
+            .unwrap()
+            .backdrop
+            .split_resize
+            .background,
+            BackdropColor::None
         );
 
         let partial = parse_source(

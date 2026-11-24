@@ -971,6 +971,23 @@ fn host_with_state_components_and_stage_manager(
                 left: 0.0,
                 right: 0.0,
             },
+            // The Floating overlay owns drag outlines; drag backdrop surfaces
+            // exist only when a background tint is configured.
+            backdrop: spool_domain::BackdropConfig {
+                drag_source: spool_domain::BackdropStateConfig {
+                    background: spool_domain::BackdropColor::Rgba(1, 2, 3, 255),
+                    border: spool_domain::BackdropColor::None,
+                },
+                drag_target: spool_domain::BackdropStateConfig {
+                    background: spool_domain::BackdropColor::Rgba(4, 5, 6, 255),
+                    border: spool_domain::BackdropColor::None,
+                },
+                drag_target_active: spool_domain::BackdropStateConfig {
+                    background: spool_domain::BackdropColor::Rgba(7, 8, 9, 255),
+                    border: spool_domain::BackdropColor::None,
+                },
+                ..spool_domain::BackdropConfig::default()
+            },
             ..LayoutConfig::default()
         },
         stand_ins,
@@ -6877,6 +6894,101 @@ fn disabled_backdrop_config_presents_no_focus_surface() {
         world.borrow().backdrop.last(),
         Some(&None),
         "backdrop.enabled = false must stop presenting even a focused tiling window"
+    );
+}
+
+#[test]
+fn split_handle_drag_presents_one_resize_surface_until_release() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    host.apply_current_layout();
+    let visible = host.target_display().unwrap().visible_frame;
+    let tree = current_view(&host.engine).spine_tree();
+    let handle = spool_domain::split_handle_placements(&tree, visible)
+        .into_iter()
+        .next()
+        .expect("two tiled windows expose one split handle");
+    let start = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    let surfaces = world
+        .borrow()
+        .backdrop
+        .last()
+        .cloned()
+        .flatten()
+        .unwrap_or_default();
+    let resize = surfaces
+        .iter()
+        .find(|surface| surface.state == BackdropState::SplitResize)
+        .expect("starting a Split Handle drag presents the resize surface");
+    assert_eq!(resize.key, BackdropSurfaceKey::SplitResize);
+    assert_eq!(resize.rect, handle.parent_rect);
+    assert_eq!(
+        surfaces
+            .iter()
+            .filter(|surface| surface.state == BackdropState::SplitResize)
+            .count(),
+        1,
+        "the resized region owns exactly one surface"
+    );
+    assert!(
+        surfaces
+            .iter()
+            .all(|surface| surface.state != BackdropState::Focus),
+        "a band inside the resized region would stack a second colour"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 20.0, start.y),
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 20.0, start.y),
+    });
+
+    let surfaces = world
+        .borrow()
+        .backdrop
+        .last()
+        .cloned()
+        .flatten()
+        .unwrap_or_default();
+    assert!(
+        surfaces
+            .iter()
+            .all(|surface| surface.state != BackdropState::SplitResize),
+        "releasing the handle clears the resize surface"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+    let surfaces = world
+        .borrow()
+        .backdrop
+        .last()
+        .cloned()
+        .flatten()
+        .unwrap_or_default();
+    assert!(
+        surfaces
+            .iter()
+            .all(|surface| surface.state != BackdropState::SplitResize),
+        "an invisible Space cancels the gesture and clears its resize surface"
     );
 }
 

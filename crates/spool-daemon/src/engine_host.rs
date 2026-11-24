@@ -3123,6 +3123,15 @@ where
         });
         self.present_slot_drag_handle(current_space, slot_drag_handle);
 
+        let split_resize = self.engine.current_space().and_then(|space| {
+            if self.split_handle_drag.space_id() != Some(space) {
+                return None;
+            }
+            let placements = split_handle_placements(&tree, display.visible_frame);
+            self.split_handle_drag
+                .current_placement(&placements)
+                .map(|placement| placement.parent_rect)
+        });
         let (drag_source, drag_targets, drag_target_active) = match self
             .slot_drag
             .as_ref()
@@ -3140,6 +3149,7 @@ where
             drag_source,
             drag_targets,
             drag_target_active,
+            split_resize,
             ..BackdropCandidates::default()
         };
         let surfaces = backdrop_surfaces(

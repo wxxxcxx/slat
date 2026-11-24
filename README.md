@@ -192,9 +192,9 @@ keys = {
 | 状态 | 何时出现 | 默认边框 |
 | --- | --- | --- |
 | `focus` | 平铺焦点所在的窗口（常态） | `white`，1pt |
-| `dragSource` | 正在拖动的 Slot 源窗口 | `white`，3pt |
-| `dragTarget` | 拖动时其它候选目标槽位 | `accent`，2pt |
-| `dragTargetActive` | 指针当前悬停的目标槽位 | `white`，4pt |
+| `dragSource` | 正在拖动的 Slot 源窗口 | 由 Floating overlay 绘制，backdrop 只用 `background` |
+| `dragTarget` | 拖动时其它候选目标槽位 | 由 Floating overlay 绘制，backdrop 只用 `background` |
+| `dragTargetActive` | 指针当前悬停的目标槽位 | 由 Floating overlay 绘制，backdrop 只用 `background` |
 | `splitResize` | 按住并拖动 Split Handle 时，被调整的整块区域 | `accent`，1pt |
 | `maximized` | `⌥Enter` 放大的窗口（屏幕可用区边缘） | `accent`，1pt |
 
@@ -210,7 +210,9 @@ keys = {
 - `"#RRGGBB"` 或 `"#RRGGBBAA"`：sRGB，后者带 alpha。
 
 `background` 是叠在底板材质之上的底色，默认 `"none"` 表示只保留焦点底板原有的磨砂、
-不额外加色——因此**升级后默认外观不变，不需要改任何配置**。边框宽度与圆角不是配置项：
+不额外加色——因此**升级后默认外观不变，不需要改任何配置**。三个拖动状态的 `border`
+由 Floating overlay（窗口之上的 T 层）读取，backdrop 不画它们的轮廓；backdrop 只负责
+padding 带里的 `background`。边框宽度与圆角不是配置项：
 宽度沿用各状态的内置值，圆角统一为容器圆角（`windowCornerRadius + containerPadding`）。
 `background` 建议用低 alpha（≤ 0.25）；浅色桌面下白色边框对比不足时，可以把
 `focus.border` 改成 `"#000000"`。

@@ -206,6 +206,8 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 `dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`
 取最高者，因此一个窗口在任意时刻**至多一块底板面**。直接操纵压过模式与常态；
 `focus` 永远兜底。某个状态的两个颜色都被关掉时，优先级**下沉**到下一个适用状态。
+拖动三态（`dragSource` / `dragTarget` / `dragTargetActive`）的**轮廓**由 Floating overlay
+（窗口之上的 T 层）绘制，底板只画 padding 带里的背景色；`border` 字段留给 overlay。
 
 **Backdrop Surface（底板面）**：
 一块由引擎算出的 `(rect, state, corner_radius)`，平台侧映射成一个透明、不接收鼠标事件、

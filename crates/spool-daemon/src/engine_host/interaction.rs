@@ -178,6 +178,7 @@ where
         {
             self.split_handle_profile_changed = false;
             self.scheduler.set_gate(ReconcileGate::Dragging, false);
+            self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
             return;
         }
@@ -540,6 +541,7 @@ where
             let profile_changed = self.split_handle_profile_changed;
             self.split_handle_profile_changed = false;
             self.split_handle_drag.end();
+            self.present_backdrop();
             self.scheduler.set_gate(ReconcileGate::Dragging, true);
             self.refresh_pointer_cursor_at(point);
             self.apply_interactive_layout();
@@ -569,7 +571,9 @@ where
         self.interaction.set_cursor(cursor);
     }
 
-    fn current_split_handle_placements(&self) -> Vec<spool_domain::SplitHandlePlacement> {
+    pub(super) fn current_split_handle_placements(
+        &self,
+    ) -> Vec<spool_domain::SplitHandlePlacement> {
         let Some(display) = self.target_display() else {
             return Vec::new();
         };
@@ -624,6 +628,7 @@ where
         let profile_changed = self.split_handle_profile_changed;
         self.split_handle_profile_changed = false;
         self.split_handle_drag.end();
+        self.present_backdrop();
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
         self.interaction.set_cursor(PointerCursor::Arrow);
         if profile_changed {

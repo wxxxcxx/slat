@@ -255,19 +255,27 @@ impl SplitHandleDrag {
         self.active.is_some()
     }
 
+    /// The current placement of the gesture in `placements`. The frozen
+    /// placement is only an identity; geometry always comes from the caller's
+    /// fresh placements.
+    pub fn current_placement<'a>(
+        &self,
+        placements: &'a [SplitHandlePlacement],
+    ) -> Option<&'a SplitHandlePlacement> {
+        let active = self.active.as_ref()?;
+        placements.iter().find(|candidate| {
+            candidate.split_id == active.split_id
+                && candidate.left_child_index == active.left_child_index
+                && candidate.orientation == active.orientation
+        })
+    }
+
     pub const fn space_id(&self) -> Option<SpaceId> {
         self.space_id
     }
 
     pub fn is_valid_for(&self, space_id: SpaceId, placements: &[SplitHandlePlacement]) -> bool {
-        self.space_id == Some(space_id)
-            && self.active.as_ref().is_some_and(|active| {
-                placements.iter().any(|candidate| {
-                    candidate.split_id == active.split_id
-                        && candidate.left_child_index == active.left_child_index
-                        && candidate.orientation == active.orientation
-                })
-            })
+        self.space_id == Some(space_id) && self.current_placement(placements).is_some()
     }
 
     pub fn cursor(&self) -> Option<PointerCursor> {

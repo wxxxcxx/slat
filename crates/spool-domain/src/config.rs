@@ -83,6 +83,7 @@ pub struct BackdropConfig {
     pub drag_source: BackdropStateConfig,
     pub drag_target: BackdropStateConfig,
     pub drag_target_active: BackdropStateConfig,
+    pub split_resize: BackdropStateConfig,
 }
 
 impl Default for BackdropConfig {
@@ -104,6 +105,10 @@ impl Default for BackdropConfig {
             drag_target_active: BackdropStateConfig::new(
                 BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::White),
+            ),
+            split_resize: BackdropStateConfig::new(
+                BackdropColor::Semantic(PresentationColor::Accent),
+                BackdropColor::Semantic(PresentationColor::Accent),
             ),
         }
     }

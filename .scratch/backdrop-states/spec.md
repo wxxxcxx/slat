@@ -132,6 +132,8 @@ backdrop = {
   enabled = true,                                          -- 整个功能的总开关
 
   focus            = { background = "none", border = "white" },
+  -- 这三个状态的 border 由 Floating overlay 绘制，backdrop 不使用；
+  -- backdrop 只画 background（padding 带里的底色）。
   dragSource       = { background = "none", border = "white" },
   dragTarget       = { background = "none", border = "accent" },
   dragTargetActive = { background = "none", border = "white" },
@@ -171,9 +173,9 @@ backdrop = {
 | 状态 | 默认边框 | 默认背景 | 宽度（内部常量） | 现状来源 |
 | --- | --- | --- | --- | --- |
 | focus | `white` | `none` | 1pt | `presentation.rs:93-94` |
-| dragSource | `white` | `none` | 3pt | `presentation.rs:148-149` |
-| dragTarget | `accent` | `none` | 2pt | `presentation.rs:178-179` |
-| dragTargetActive | `white` | `none` | 4pt | `presentation.rs:181-182` |
+| dragSource | 由 overlay 绘制 | `none` | 归 overlay | 旧 3pt 白轮廓留给 overlay |
+| dragTarget | 由 overlay 绘制 | `none` | 归 overlay | 旧 2pt accent 轮廓留给 overlay |
+| dragTargetActive | 由 overlay 绘制 | `none` | 归 overlay | 旧 4pt 白轮廓留给 overlay |
 | splitResize | `accent` | `accent`（语义背景固定 12% alpha） | 1pt | 新状态，owner 已定 |
 | maximized | `accent` | `none` | 1pt | 新状态，owner 已定 |
 
@@ -269,8 +271,10 @@ owner 逐条答复，以下不再开放：
 
 1. **优先级**：按 `dragTargetActive > dragTarget > dragSource > splitResize >
    maximized > focus`。
-2. **既有 Slot Drag 蓝/白轮廓合并进 backdrop**。默认外观允许变化（轮廓外移到容器边缘、
-   圆角统一），但默认值必须写进 ADR；`present_slot_drag_feedback` 与
+2. **拖动轮廓与底板分层**（2026-11-24 调整）。拖动源/目标/悬停的**轮廓**由 Floating
+   overlay（T 层，窗口之上，overlay 阶段 1）绘制；backdrop 对这三个状态**只保留
+   padding 带里的背景色**，不画边框。配置里三者的 `border` 字段保留给 overlay 消费，
+   backdrop 不读取。默认外观允许变化；旧的 `present_slot_drag_feedback` 与
    `SlotDragFeedbackKind` 退役。
 3. **边框宽度**保留各状态现有值（1 / 3 / 2 / 4 / 1 / 1pt），圆角统一为容器圆角；
    两者都不进配置。冲突以本条为准。

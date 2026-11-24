@@ -25,6 +25,7 @@ backdrop = {
   dragSource = { background = "none", border = "white" },
   dragTarget = { background = "none", border = "accent" },
   dragTargetActive = { background = "none", border = "white" },
+  splitResize = { background = "accent", border = "accent" },
 }
 
 focusWrapping = "off"

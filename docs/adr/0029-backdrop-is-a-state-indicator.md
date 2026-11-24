@@ -31,10 +31,12 @@
 owner 逐条确认了 `.scratch/backdrop-states/spec.md` 的开放问题：
 
 - **优先级**按 `dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`。
-- **既有 Slot Drag 蓝/白轮廓合并进 backdrop**。默认外观允许变化：目标轮廓从窗口可用区边缘
-  外移到容器矩形边缘，圆角统一为 `windowCornerRadius + containerPadding`。
-- **边框宽度保留各状态的现有值**（focus 1 / dragSource 3 / dragTarget 2 /
-  dragTargetActive 4 / splitResize 1 / maximized 1pt），不做成统一单值，也不进配置。
+- **拖动轮廓与底板分层**（2026-11-24 调整）：拖动源/目标/悬停的轮廓由 Floating overlay
+  （T 层，窗口之上）绘制，backdrop 只保留 padding 带里的背景色，不画轮廓。配置里的
+  `border` 字段保留给 overlay 消费。旧的目标轮廓因此从窗口可用区边缘移到容器边缘的
+  变化由 overlay 阶段决定，不由本 ADR 的 backdrop 负责。
+- **边框宽度保留各状态的现有值**（focus 1 / splitResize 1 / maximized 1pt；拖动三态的
+  3/2/4pt 归 overlay），不做成统一单值，也不进配置。
 - **拖动目标拆成 `dragTarget`（候选）与 `dragTargetActive`（悬停）两个配置项**，
   否则「松手落在哪个槽位」失去提示。
 - **默认色**：`splitResize` = accent 半透明填充（语义色作背景时固定 12% alpha）+
@@ -81,6 +83,6 @@ owner 逐条确认了 `.scratch/backdrop-states/spec.md` 的开放问题：
   在 02 票里退役（若 owner 选择合并）。
 - 拖动反馈的轮廓从窗口可用区外移到容器矩形，圆角统一；焦点底板默认外观逐像素不变。
 - 三种拖动状态与 `splitResize` 都画在 `BelowNormal(1)`，只有 `maximized` 用 Floating。
-  拖动轮廓由「窗口之上」改为「窗口之下」：默认纯边框时看不出差别，但用户配置的底色
-  不会遮住任何窗口内容。
+  backdrop 的拖动状态只有可选的 padding 带底色，轮廓由 Floating overlay 绘制；两者
+  共用 `backdrop` 配置表，但只有 overlay 读取 `border`。
 - 新增真机视觉 case（建议 `RM-VISUAL-005`），必须随产生新证据的 runtime commit 登记。

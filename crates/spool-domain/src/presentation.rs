@@ -207,28 +207,30 @@ impl Default for BackdropPresentationSpec {
                 1.0,
                 band,
             ),
+            // Drag outlines belong to the Floating overlay stage. The
+            // backdrop only contributes an optional padding-band tint here.
             drag_source: state(
                 None,
                 BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::White),
-                3.0,
-                0.92,
+                BackdropColor::None,
+                0.0,
+                0.0,
                 band,
             ),
             drag_target: state(
                 None,
                 BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::Accent),
-                2.0,
-                0.58,
+                BackdropColor::None,
+                0.0,
+                0.0,
                 band,
             ),
             drag_target_active: state(
                 None,
                 BackdropColor::None,
-                BackdropColor::Semantic(PresentationColor::White),
-                4.0,
-                1.0,
+                BackdropColor::None,
+                0.0,
+                0.0,
                 band,
             ),
             split_resize: state(
@@ -271,13 +273,21 @@ impl BackdropPresentationSpec {
         }
         for (state, colors) in [
             (BackdropState::Focus, config.focus),
-            (BackdropState::DragSource, config.drag_source),
-            (BackdropState::DragTarget, config.drag_target),
-            (BackdropState::DragTargetActive, config.drag_target_active),
+            (BackdropState::SplitResize, config.split_resize),
         ] {
             let style = spec.style_mut(state);
             style.background = colors.background;
             style.border = colors.border;
+        }
+        // The three drag states keep only their background here. Their
+        // `border` entries stay in the config for the Floating overlay stage;
+        // the backdrop never draws those outlines.
+        for (state, colors) in [
+            (BackdropState::DragSource, config.drag_source),
+            (BackdropState::DragTarget, config.drag_target),
+            (BackdropState::DragTargetActive, config.drag_target_active),
+        ] {
+            spec.style_mut(state).background = colors.background;
         }
         spec
     }
@@ -455,12 +465,18 @@ mod tests {
             backdrop.style(BackdropState::Maximized).window_level,
             PresentationWindowLevel::Floating
         );
-        assert_eq!(backdrop.style(BackdropState::DragSource).border_width, 3.0);
-        assert_eq!(backdrop.style(BackdropState::DragTarget).border_width, 2.0);
-        assert_eq!(
-            backdrop.style(BackdropState::DragTargetActive).border_width,
-            4.0
-        );
+        for drag in [
+            BackdropState::DragSource,
+            BackdropState::DragTarget,
+            BackdropState::DragTargetActive,
+        ] {
+            assert_eq!(
+                backdrop.style(drag).border,
+                BackdropColor::None,
+                "the Floating overlay owns drag outlines"
+            );
+            assert_eq!(backdrop.style(drag).border_width, 0.0);
+        }
         assert_eq!(
             backdrop.style(BackdropState::SplitResize).background,
             BackdropColor::Semantic(PresentationColor::Accent)
