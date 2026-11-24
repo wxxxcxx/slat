@@ -1,0 +1,28 @@
+probe mode=ax pid=82256 windowNumber=187214
+screen=(0.0, 0.0, 1470.0, 956.0)
+AX frame=Optional((475.0, 172.0)) size=Optional((520.0, 372.0))
+AX AXCloseButton=<element enabled=true title= actionError=0 actions=["AXPress"]>
+AX AXMinimizeButton=<element enabled=true title= actionError=0 actions=["AXPress"]>
+AX AXZoomButton=<element enabled=true title= actionError=0 actions=["AXPress", "AXZoomWindow", "AXShowMenu"]>
+AX AXFullScreenButton=<element enabled=true title= actionError=0 actions=["AXPress", "AXZoomWindow", "AXShowMenu"]>
+AX minimized=Optional(false) fullScreen=Optional(false)
+VISUAL: capture window number 187214 now
+AX park error=0 readback=Optional((1469.0, -371.0))
+AX appActiveBeforeDeactivate=true
+AX appActiveAfterDeactivate=true
+AX --- minimize on parked window (app Active=true) ---
+AX press minimize error=0
+AX after minimize: minimized=Optional(true) frame=Optional((1469.0, -371.0))
+AX deminiaturize error=0
+AX --- fullscreen on parked window ---
+AX repark error=0 readback=Optional((1469.0, -371.0))
+AX pre-fullscreen frame=Optional((1469.0, -371.0))
+AX press fullscreen error=0
+AX after fullscreen: fullScreen=Optional(true) frame=Optional((0.0, 33.0)) size=Optional((1470.0, 923.0))
+AX press exit-fullscreen error=0
+AX after exit: fullScreen=Optional(false) frame=Optional((475.0, 172.0)) size=Optional((520.0, 372.0))
+AX --- close on parked window ---
+AX close repark error=0 readback=Optional((1469.0, -371.0))
+AX pre-close frame=Optional((1469.0, -371.0))
+AX press close error=0
+AX after close: window count=0
