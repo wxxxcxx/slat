@@ -2617,6 +2617,12 @@ where
             .iter()
             .map(|(space, _)| *space)
             .collect::<BTreeSet<_>>();
+        // Every Visible Space is about to be adopted in `BTreeMap` order, which
+        // leaves the model on the last Space visited. Keep the current Space
+        // from before the traversal so it cannot leave that residue behind
+        // when the active display's Space cannot be read back (ADR-0032
+        // constraint 1's boundary).
+        let space_at_pass_start = self.engine.current_space();
         self.cancel_pointer_interactions_not_visible(&visible_space_ids);
         let mut complete = true;
         for (space, display) in &visible {
@@ -2634,19 +2640,9 @@ where
         self.refresh_standin_control_capabilities();
         self.sync_standin_visibility(&visible);
         // Processing several visible Spaces temporarily changes the model's
-        // current tree. Restore the active display's Space before focus
-        // adoption, which may then intentionally move to the focused display.
-        if let Ok(displays) = self.desktop.displays()
-            && let Some(space) = displays
-                .iter()
-                .find(|display| display.is_active)
-                .or_else(|| displays.first())
-                .and_then(|display| display.current_space)
-            && self.engine.current_space() != Some(space)
-        {
-            self.engine.ensure_space(space);
-            self.engine.switch_space(space);
-        }
+        // current tree. Restore the current Space before focus adoption, which
+        // may then intentionally move to the focused display.
+        self.restore_current_space_after_traversal(space_at_pass_start, &visible_space_ids);
         // Membership changes are the case this check exists for: inserting a
         // discovered window moves the derived Focus Owner to the last window
         // in the batch, so the focus fact this pass reads must get the final
@@ -2666,6 +2662,36 @@ where
             } else {
                 ReconcileSyncOutcome::MembershipUnreadable
             },
+        }
+    }
+
+    /// Put the model back on a Space backed by a fact after visiting every
+    /// Visible Space. The live report of the active display wins; the current
+    /// Space from before the traversal is a remembered position, so it only
+    /// applies while it is still Visible; the dedicated reader is the last
+    /// fact and owns its own failure diagnostic. When no source answers, the
+    /// model stays where the traversal left it (ADR-0032 constraints 1 and 3).
+    fn restore_current_space_after_traversal(
+        &mut self,
+        space_at_pass_start: Option<spool_domain::SpaceId>,
+        visible_space_ids: &BTreeSet<spool_domain::SpaceId>,
+    ) {
+        let active_display_space = self.desktop.displays().ok().and_then(|displays| {
+            displays
+                .iter()
+                .find(|display| display.is_active)
+                .or_else(|| displays.first())
+                .and_then(|display| display.current_space)
+        });
+        let Some(space) = active_display_space
+            .or_else(|| space_at_pass_start.filter(|space| visible_space_ids.contains(space)))
+            .or_else(|| self.read_active_space())
+        else {
+            return;
+        };
+        if self.engine.current_space() != Some(space) {
+            self.engine.ensure_space(space);
+            self.engine.switch_space(space);
         }
     }
 

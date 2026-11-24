@@ -1,6 +1,6 @@
 # 07: 多屏对账结束后不得把 current Space 留在遍历残值上
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 Requires: none
 
@@ -22,12 +22,12 @@ Space 的命令仍指向用户正在看的 Space，而不是遍历顺序里最�
 
 ## 验收
 
-- [ ] 双 Visible Space，活动显示器不报告 current Space：趟结束后 `current_space` 是进入时的那个
+- [x] 双 Visible Space，活动显示器不报告 current Space：趟结束后 `current_space` 是进入时的那个
       （当它可见时），不是 BTreeMap 最后一个。
-- [ ] 活动显示器可读：仍切到它报告的 Space（现有行为）。
-- [ ] 进入时的 Space 已不可见：走 `read_active_space()`；再失败则保持不动并报一条诊断。
-- [ ] 单显示器路径不回归。
-- [ ] `cargo test -p spool-daemon` 通过。
+- [x] 活动显示器可读：仍切到它报告的 Space（现有行为）。
+- [x] 进入时的 Space 已不可见：走 `read_active_space()`；再失败则保持不动并报一条诊断。
+- [x] 单显示器路径不回归。
+- [x] `cargo test -p spool-daemon` 通过。
 
 ## 测试范围
 
@@ -40,3 +40,35 @@ Space 的命令仍指向用户正在看的 Space，而不是遍历顺序里最�
 
 - [ ] `RM-FOCUS-002`（Focus Display 跨屏命令）— 待人工验收
 - [ ] `RM-DISPLAY-001`（多屏恢复归属）— 待人工验收
+
+## Answer
+
+多屏对账的恢复步骤从"一次 `if let Ok(displays)`"改成显式回退链，遍历残值不再可能成为
+`current_space`：
+
+- `sync_visible_spaces_with_snapshot` 在遍历前记录 `space_at_pass_start =
+  engine.current_space()`。
+- 新 helper `restore_current_space_after_traversal` 按 活动显示器报告的 current Space →
+  `space_at_pass_start`（仅当它仍在本次 Visible Space 集合里）→ `read_active_space()` →
+  保持不动 的顺序恢复。
+- 恢复失败不再额外报第二条诊断：`read_active_space()` 已经带诊断（`active Space unreadable`），
+  重复上报会让一次失败产生两条 Error。失败时模型停在遍历结束的位置，交给下一次动作。
+- `visible_spaces()` 的失败仍按原路径早退，不新增重试标记；单显示器路径进入的逻辑不变。
+
+测试（`crates/spool-daemon/src/engine_host/tests.rs`）：
+
+- 新增 `multi_display_sync_restores_the_space_the_pass_started_on_when_the_active_display_reports_none`：
+  两个 Visible Space、活动显示器 `current_space = None`；把 `active_space()` 的返回值设为 8，
+  证明 7 只可能来自"进入时的 Space"回退（不是残值 8，也不是 reader）。同时断言
+  `backdrop_spaces` 最后一次呈现使用 7。
+- 新增 `multi_display_sync_prefers_the_active_display_space_over_the_starting_space`：进入时为 8、
+  活动显示器报告 7，结束后是 7（现有行为不回归）。
+- 新增 `multi_display_sync_falls_back_to_the_active_space_reader_when_the_starting_space_is_gone`：
+  进入时的 7 已不可见，`active_space()` 返回 10，结束后是 10（既非进入值也非残值）。
+- 新增 `multi_display_sync_diagnoses_a_restore_with_no_readable_space`：reader 失败时保持残值 8，
+  且 `active Space unreadable` 恰好出现一次（锁住"一条诊断"）。
+- 夹具新增 `displays_with_an_active_display_reporting_no_current_space` 与
+  `displays_where_only_one_space_is_visible_and_the_active_display_reports_none`，后者复用
+  `side_by_side_displays`。
+
+结果：`cargo test -p spool-daemon` 377 passed。
