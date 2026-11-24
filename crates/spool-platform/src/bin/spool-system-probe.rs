@@ -17,8 +17,8 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
-    Capture, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, EngineCommand,
-    EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
+    Capture, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
+    EngineCommand, EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
     FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding,
     KeyChord, LayoutConfig, LayoutPadding, PermissionReading, Point, PointerEvent,
     PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
@@ -237,7 +237,8 @@ use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
     assert_eq_rect, container_geometry_for, observed_frame, observed_window, probe_floating,
-    probe_focus, request_write_until_applied, settle_frame,
+    probe_focus, read_on_screen_windows, read_windows_settled, request_write_until_applied,
+    settle_frame,
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
@@ -1112,11 +1113,10 @@ fn probe_desktop_reads(
         .first()
         .ok_or_else(|| ProbeFailure::Failed("helper reported no windows".into()))?;
     wait_for_onscreen_helper(desktop, expected_id)?;
-    let mut filter = WindowFilterOptions::on_screen_any_window();
-    filter.excludes_own_process_windows = false;
-    let windows = desktop
-        .windows(filter, None)
-        .map_err(|error| ProbeFailure::Failed(format!("window enumeration: {error}")))?;
+    // The helper runs in its own process and is on screen, so the
+    // WindowServer inventory can answer this enumeration without the AX
+    // generation.
+    let windows = read_on_screen_windows(desktop, "window enumeration")?;
     probe_log!("window_enumeration_count={}", windows.len());
     let window = windows
         .iter()
@@ -1292,9 +1292,7 @@ fn wait_for_onscreen_helper(
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut last_count = 0;
     while Instant::now() < deadline {
-        let mut filter = WindowFilterOptions::on_screen_any_window();
-        filter.excludes_own_process_windows = false;
-        let windows = desktop.windows(filter, None).unwrap_or_default();
+        let windows = read_on_screen_windows(desktop, "helper enumeration").unwrap_or_default();
         last_count = windows.len();
         if windows
             .iter()

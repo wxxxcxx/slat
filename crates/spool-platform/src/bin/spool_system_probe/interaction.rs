@@ -436,9 +436,14 @@ fn probe_overlays_at(
     daemon_pid: ProcessId,
     point: Point,
 ) -> Result<Vec<WindowId>, ProbeFailure> {
-    let windows = desktop
-        .windows(WindowFilterOptions::all(), None)
-        .map_err(|error| ProbeFailure::Failed(format!("read daemon overlays: {error}")))?;
+    // Overlays include the 8pt Slot Drag handle, below the WindowServer
+    // inventory's 50pt floor, so this enumeration needs the snapshot.
+    let windows = read_windows_settled(
+        desktop,
+        WindowFilterOptions::all(),
+        None,
+        "read daemon overlays",
+    )?;
     Ok(daemon_overlays_at(&windows, daemon_pid, point))
 }
 
@@ -780,23 +785,26 @@ fn wait_for_slot_drag_handle(
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
         pump_main_loop(Duration::from_millis(100));
-        let handles = desktop
-            .windows(WindowFilterOptions::all(), None)
-            .map_err(|error| {
-                ProbeFailure::Failed(format!("read daemon Slot Drag Handle windows: {error}"))
-            })?
-            .into_iter()
-            .filter(|window| {
-                window.pid == daemon_pid
-                    && window.layer == WindowLayer::Floating
-                    && window.is_on_screen
-                    && window.cg_bounds.is_some_and(|bounds| {
-                        (bounds.size.width - width).abs() <= 0.5
-                            && (bounds.size.height - height).abs() <= 0.5
-                    })
-            })
-            .filter_map(|window| window.cg_bounds)
-            .collect::<Vec<_>>();
+        // The handle is 8pt wide, below the WindowServer inventory's 50pt
+        // floor, so this enumeration needs the snapshot.
+        let handles = read_windows_settled(
+            desktop,
+            WindowFilterOptions::all(),
+            None,
+            "read daemon Slot Drag Handle windows",
+        )?
+        .into_iter()
+        .filter(|window| {
+            window.pid == daemon_pid
+                && window.layer == WindowLayer::Floating
+                && window.is_on_screen
+                && window.cg_bounds.is_some_and(|bounds| {
+                    (bounds.size.width - width).abs() <= 0.5
+                        && (bounds.size.height - height).abs() <= 0.5
+                })
+        })
+        .filter_map(|window| window.cg_bounds)
+        .collect::<Vec<_>>();
         if let [handle] = handles.as_slice() {
             return Ok(*handle);
         }
@@ -943,21 +951,26 @@ fn probe_real_daemon_interactions(
 
     let daemon_pid = ProcessId(child.id() as i32);
     let read_handles = || -> Result<Vec<_>, ProbeFailure> {
-        Ok(desktop
-            .windows(WindowFilterOptions::all(), None)
-            .map_err(|error| ProbeFailure::Failed(format!("read daemon handle windows: {error}")))?
-            .into_iter()
-            .filter(|window| {
-                let is_handle_shape = window.cg_bounds.is_some_and(|bounds| {
-                    (bounds.size.width == 8.0 && bounds.size.height >= 32.0)
-                        || (bounds.size.height == 8.0 && bounds.size.width >= 32.0)
-                });
-                window.pid == daemon_pid
-                    && window.layer == WindowLayer::Floating
-                    && window.is_on_screen
-                    && is_handle_shape
-            })
-            .collect())
+        // Handles are 8pt wide, below the WindowServer inventory's 50pt floor,
+        // so this enumeration needs the snapshot.
+        Ok(read_windows_settled(
+            desktop,
+            WindowFilterOptions::all(),
+            None,
+            "read daemon handle windows",
+        )?
+        .into_iter()
+        .filter(|window| {
+            let is_handle_shape = window.cg_bounds.is_some_and(|bounds| {
+                (bounds.size.width == 8.0 && bounds.size.height >= 32.0)
+                    || (bounds.size.height == 8.0 && bounds.size.width >= 32.0)
+            });
+            window.pid == daemon_pid
+                && window.layer == WindowLayer::Floating
+                && window.is_on_screen
+                && is_handle_shape
+        })
+        .collect())
     };
 
     pump_main_loop(Duration::from_millis(750));

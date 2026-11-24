@@ -522,9 +522,9 @@ pub(super) fn probe_restore_skip_boundaries(
 
     let mut filter = WindowFilterOptions::anywhere_any_window();
     filter.excludes_own_process_windows = false;
-    let unreadable = desktop
-        .windows(filter, None)
-        .map_err(|error| ProbeFailure::Failed(format!("unreadable scan: {error}")))?
+    // This scan measures AX frame readability, so it needs the snapshot; a
+    // retired generation is retried rather than counted as an unreadable frame.
+    let unreadable = read_windows_settled(desktop, filter, None, "unreadable scan")?
         .into_iter()
         .filter_map(|window| desktop.live_window(window.id).ok().flatten())
         .filter(|window| window.frame.is_none())

@@ -460,10 +460,13 @@ fn run_ime_auxiliary_scenario(
     pump_main_loop(Duration::from_millis(180));
 
     let candidate_id = WindowId(candidate.windowNumber() as u32);
+    // The fixture window belongs to this probe process and the check is meant
+    // to include off-screen candidates, two facts the WindowServer bounds
+    // inventory cannot express (it excludes own-process and off-screen
+    // windows). The snapshot stays the source; a generation this probe's own
+    // observer retired is retried instead of failing the case.
     let all_filter = WindowFilterOptions::new(false, false, None, false);
-    let all_windows = desktop
-        .windows(all_filter, None)
-        .map_err(|error| ProbeFailure::Failed(format!("read IME fixture window: {error}")))?;
+    let all_windows = read_windows_settled(desktop, all_filter, None, "read IME fixture window")?;
     if !all_windows.iter().any(|window| window.id == candidate_id) {
         candidate.close();
         return Err(ProbeFailure::Failed(format!(
@@ -471,10 +474,15 @@ fn run_ime_auxiliary_scenario(
             candidate_id.0
         )));
     }
+    // `standard_windows_only` resolves through the AX subrole, so the snapshot
+    // is the only source for this filter.
     let standard_filter = WindowFilterOptions::new(true, true, None, false);
-    let managed = desktop
-        .windows(standard_filter, None)
-        .map_err(|error| ProbeFailure::Failed(format!("read managed IME candidates: {error}")))?;
+    let managed = read_windows_settled(
+        desktop,
+        standard_filter,
+        None,
+        "read managed IME candidates",
+    )?;
     if managed.iter().any(|window| window.id == candidate_id) {
         candidate.close();
         return Err(ProbeFailure::Failed(format!(
