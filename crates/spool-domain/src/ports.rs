@@ -230,6 +230,17 @@ pub trait WindowReading {
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError>;
 
+    /// The system's focused window read directly, without waiting for a full
+    /// snapshot generation.
+    ///
+    /// Focus adoption runs on the `ApplicationActivated` event, where a fresh
+    /// inventory capture can take over a second. An adapter that can name the
+    /// window with a cheap frontmost-application read overrides this; every
+    /// other adapter answers from its usual focus read.
+    fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
+        self.focused_window()
+    }
+
     fn window_ids_at(&self, point: Point) -> Result<Vec<WindowId>, ReadError>;
 }
 

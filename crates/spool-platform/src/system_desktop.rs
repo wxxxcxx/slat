@@ -374,6 +374,13 @@ impl WindowReading for SystemDesktop {
         )))
     }
 
+    /// The event-time focus fact bypasses the cached snapshot generation:
+    /// `ApplicationActivated` arrives before the full inventory that carries
+    /// `focused` is re-captured, so the two cheap AX reads are made directly.
+    fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
+        super::accessibility::focused_live_window()
+    }
+
     fn window_ids_at(&self, point: spool_domain::Point) -> Result<Vec<WindowId>, ReadError> {
         let snapshot = self.snapshots.current()?;
         Ok(snapshot

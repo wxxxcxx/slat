@@ -81,6 +81,11 @@ struct TestWorld {
     displays: Vec<DisplayInfo>,
     focused_window: Option<WindowId>,
     fail_focused_window: bool,
+    /// The live system focus, read without waiting for a snapshot generation.
+    /// When unset the fake answers with `focused_window`, so only a test that
+    /// models the snapshot lagging behind the click needs to set it.
+    focused_now: Option<WindowId>,
+    fail_focused_now: bool,
     latest_window_facts: HashMap<WindowId, spool_domain::WindowFact>,
     latest_focused: Option<WindowId>,
     window_move_outcome: WindowSpaceMoveOutcome,
@@ -144,6 +149,8 @@ impl Default for TestWorld {
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
+            focused_now: None,
+            fail_focused_now: false,
             latest_window_facts: HashMap::new(),
             latest_focused: None,
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -304,6 +311,30 @@ impl WindowReading for TestDesktop {
             ));
         }
         let Some(window_id) = world.focused_window else {
+            return Ok(None);
+        };
+        let mut live = world
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .cloned();
+        if let Some(live) = live.as_mut() {
+            live.frame = world.frames.get(&window_id).copied();
+        }
+        Ok(live)
+    }
+
+    /// The live read is a different source from the snapshot: a test sets
+    /// `focused_now` to model macOS already naming the clicked window while
+    /// the last snapshot generation still names the previous owner.
+    fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
+        let world = self.0.borrow();
+        if world.fail_focused_now {
+            return Err(ReadError::Unavailable(
+                "synthetic live focused-window refusal".into(),
+            ));
+        }
+        let Some(window_id) = world.focused_now.or(world.focused_window) else {
             return Ok(None);
         };
         let mut live = world
@@ -1140,6 +1171,8 @@ fn host_with_state_and_config(
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        focused_now: None,
+        fail_focused_now: false,
         latest_focused: None,
         latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -2000,6 +2033,8 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
+            focused_now: None,
+            fail_focused_now: false,
             latest_focused: None,
             latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -2515,6 +2550,8 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
+            focused_now: None,
+            fail_focused_now: false,
             latest_focused: None,
             latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -3214,6 +3251,8 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        focused_now: None,
+        fail_focused_now: false,
         latest_focused: None,
         latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -7049,6 +7088,8 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        focused_now: None,
+        fail_focused_now: false,
         latest_focused: None,
         latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -7175,6 +7216,8 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
+        focused_now: None,
+        fail_focused_now: false,
         latest_focused: None,
         latest_window_facts: HashMap::new(),
         window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -7367,6 +7410,8 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
+            focused_now: None,
+            fail_focused_now: false,
             latest_focused: None,
             latest_window_facts: HashMap::new(),
             window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
@@ -8119,6 +8164,116 @@ fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
             .map(|surface| surface.key),
         Some(BackdropSurfaceKey::Window(WindowId(2))),
         "the backdrop must follow the adopted focus before the snapshot gate opens"
+    );
+}
+
+/// The click that activates an application must move the Focus Owner and the
+/// backdrop in the same event turn, not on the next reconcile after a full AX
+/// inventory capture. The snapshot generation still names the previous owner
+/// here; only the live read names the clicked window.
+#[test]
+fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(2));
+    world.borrow_mut().backdrop.clear();
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(2)),
+        "the live focus fact must be adopted in the event handler itself"
+    );
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2))),
+        "the backdrop must follow the live fact before any reconcile runs"
+    );
+}
+
+/// Maximize reads the same live fact as the event path. A press inside the
+/// window where the snapshot still names the previous owner must park the
+/// window the user just clicked.
+#[test]
+fn maximize_uses_the_live_focus_fact_instead_of_the_last_snapshot() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(2));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(
+        host.engine.maximize_target(),
+        Some(WindowId(2)),
+        "Maximize must act on the window the system focuses now, not the cached owner"
+    );
+}
+
+/// A failed live read during a press must not turn the hotkey into a no-op:
+/// the last published generation is the next best evidence of system focus.
+#[test]
+fn maximize_falls_back_to_the_cached_focus_when_the_live_read_fails() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(2));
+    world.borrow_mut().fail_focused_now = true;
+
+    assert_eq!(
+        host.system_focused_managed_window(),
+        Some(WindowId(2)),
+        "the snapshot generation is the fallback when the live read fails"
+    );
+}
+
+/// An unreadable live read must not steal focus; the reconcile the event
+/// schedules still adopts the fresh fact.
+#[test]
+fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().fail_focused_now = true;
+    world.borrow_mut().focused_window = Some(WindowId(2));
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(1)),
+        "an unreadable live read is not evidence that focus moved"
+    );
+
+    world.borrow_mut().fail_focused_now = false;
+    host.on_tick();
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(2)),
+        "the reconcile that follows adopts the readable fact"
     );
 }
 

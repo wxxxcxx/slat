@@ -528,6 +528,34 @@ pub(crate) fn live_window(
     }
 }
 
+/// The system's focused window read directly, without a full snapshot
+/// generation.
+///
+/// `ApplicationActivated` names the new frontmost application immediately, but
+/// the window inventory that carries `focused` is captured on a background
+/// thread and can lag by over a second. This reads only the two cheap
+/// questions that name the window — AppKit's frontmost application and that
+/// application's `AXFocusedWindow` — and deliberately skips the remaining
+/// facts: every caller of the event-time fact needs only the window identity.
+pub(crate) fn focused_live_window() -> Result<Option<LiveWindow>, ReadError> {
+    let Some((window_id, pid, _element)) = focused_window()? else {
+        return Ok(None);
+    };
+    Ok(Some(live_window(
+        Window {
+            id: window_id,
+            pid,
+            app_name: None,
+            layer: spool_domain::WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: None,
+        },
+        None,
+        crate::appkit::app_is_hidden(pid.0),
+    )))
+}
+
 pub(crate) fn apply_attribute_limits(limits: &mut WindowLimits, facts: &AXWindowFacts) {
     *limits = limits.conservative_merge(WindowLimits {
         min_width: facts.min_width,

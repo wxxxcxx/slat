@@ -1347,23 +1347,30 @@ where
     /// engine's Focus Owner so an unmanaged front application keeps Alt+Enter.
     pub(crate) fn system_focused_managed_window(&self) -> Option<WindowId> {
         let space = self.engine.current_space()?;
-        match self.desktop.focused_window() {
-            Ok(Some(focused)) => {
-                let window_id = focused.id();
-                self.engine
-                    .contains_window_in_space(space, window_id)
-                    .then_some(window_id)
-            }
-            // An unreadable AX snapshot is not evidence that focus left Spool:
-            // Spool's own window writes are what invalidate it. A press that
-            // lands before the next generation publishes must still act on the
-            // window the engine knows, or the hotkey silently does nothing.
-            Err(_) => self
-                .engine
-                .focused_window_id()
-                .filter(|window_id| self.engine.contains_window_in_space(space, *window_id)),
-            Ok(None) => None,
-        }
+        // Read the system focus now, not from the snapshot generation the last
+        // reconcile consumed: a press that lands within a second of an
+        // application activation must act on the window the user just
+        // clicked, not the previous owner still cached in that generation.
+        let focused = match self.desktop.focused_window_now() {
+            Ok(focused) => focused,
+            // An unreadable live read is not evidence that focus left Spool.
+            // Fall back to the last published generation, and only then to the
+            // engine's owner, so the hotkey still acts rather than doing
+            // nothing.
+            Err(_) => match self.desktop.focused_window() {
+                Ok(focused) => focused,
+                Err(_) => {
+                    return self.engine.focused_window_id().filter(|window_id| {
+                        self.engine.contains_window_in_space(space, *window_id)
+                    });
+                }
+            },
+        };
+        let focused = focused?;
+        let window_id = focused.id();
+        self.engine
+            .contains_window_in_space(space, window_id)
+            .then_some(window_id)
     }
 
     /// Whether a matched global hotkey should be consumed. Only Maximize has a

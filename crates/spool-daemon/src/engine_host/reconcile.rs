@@ -60,6 +60,13 @@ where
                 self.cancel_all_pointer_interactions();
                 self.clear_standin_controls();
             }
+            // The system names the new frontmost application now, but the
+            // window inventory that carries `focused` is captured on a
+            // background thread and may lag by over a second. Sample the two
+            // cheap AX facts straight away so the backdrop and the Maximize
+            // target follow the click; the dirty mark below still schedules
+            // the full reconcile as the correction.
+            SystemEvent::ApplicationActivated => self.adopt_focus_from_live_system_fact(),
             // The layout gate is intentionally closed during a split-handle
             // drag, so do not wait for the next reconcile to discover that the
             // drag's own Space disappeared. Read only the current display/Space
@@ -168,10 +175,36 @@ where
         }
     }
 
+    /// Adopt the system focus at `ApplicationActivated` time.
+    ///
+    /// This is the same adoption policy as the reconcile path applied to a
+    /// directly-read fact. It is skipped while a gesture owns the screen or
+    /// while layout is off, because the deferred reconcile adopts focus when
+    /// those conditions clear.
+    fn adopt_focus_from_live_system_fact(&mut self) {
+        if !self.desktop_io_enabled || !self.engine.effective_tiling_enabled() {
+            return;
+        }
+        if !self.scheduler.gates_open() {
+            return;
+        }
+        match self.desktop.focused_window_now() {
+            Ok(Some(focused)) => self.adopt_focus_fact(focused),
+            Ok(None) => self.present_backdrop(),
+            // An unreadable live read keeps the previous Focus Owner; the
+            // reconcile the event still schedules retries the read.
+            Err(_) => {}
+        }
+    }
+
     fn adopt_focus_from_background_fact(&mut self) {
         let Some(focused) = self.desktop.recent_focused_window() else {
             return;
         };
+        self.adopt_focus_fact(focused);
+    }
+
+    fn adopt_focus_fact(&mut self, focused: spool_domain::LiveWindow) {
         if self.engine.is_maximizing()
             && self
                 .engine
