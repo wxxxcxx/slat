@@ -2060,6 +2060,144 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     );
 }
 
+/// A Space in Maximize covers its own container geometry: the tiled Split
+/// Handles, the Slot Drag Handle and the focus band would all draw container
+/// rectangles the maximized window no longer shows. The handles are Floating
+/// overlay layers, so leaving them in place paints them on top of the
+/// maximized window (ADR-0023, ADR-0029).
+#[test]
+fn maximize_clears_tiled_split_and_slot_controls_and_exit_restores_them() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    host.present_current_interaction();
+
+    assert!(
+        interaction.has_split_handles_for(SpaceId(7)),
+        "the tiled Space presents Split Handles before Maximize"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("slot-handle:7:")),
+        "the focused tiled Slot presents its Slot Drag Handle before Maximize"
+    );
+
+    interaction.calls.borrow_mut().clear();
+    interaction.events.borrow_mut().clear();
+
+    let display = host.target_display().unwrap().visible_frame;
+    world.borrow_mut().latest_window_facts.insert(
+        WindowId(1),
+        spool_domain::WindowFact {
+            frame: Some(display),
+            is_full_screen: true,
+        },
+    );
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    assert!(
+        !interaction.has_split_handles_for(SpaceId(7)),
+        "entering Maximize must retract the tiled Split Handles: {:?}",
+        interaction.events.borrow()
+    );
+    assert!(
+        interaction
+            .calls
+            .borrow()
+            .iter()
+            .filter(|(space, _)| *space == SpaceId(7))
+            .all(|(_, count)| *count == 0),
+        "no Split Handle placement is presented while maximizing: {:?}",
+        interaction.calls.borrow()
+    );
+    assert!(
+        !interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("slot-handle:7:")),
+        "no Slot Drag Handle is presented while maximizing: {:?}",
+        interaction.events.borrow()
+    );
+    let surfaces = last_backdrop_surfaces(&world);
+    assert!(
+        surfaces
+            .iter()
+            .all(|surface| surface.state == BackdropState::Maximized),
+        "only the maximized surface is presented while maximizing: {surfaces:?}"
+    );
+
+    // The next reconcile derives the same retracted presentation from the
+    // still-tiled spine tree; it must not bring the handles back.
+    interaction.calls.borrow_mut().clear();
+    interaction.events.borrow_mut().clear();
+    host.present_visible_space_handles(&[(SpaceId(7), host.target_display().unwrap())]);
+    host.present_current_interaction();
+    assert!(
+        !interaction.has_split_handles_for(SpaceId(7)),
+        "a reconcile pass must not re-present the tiled Split Handles: {:?}",
+        interaction.events.borrow()
+    );
+    assert!(
+        !interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("slot-handle:7:")),
+        "a reconcile pass must not re-present the Slot Drag Handle: {:?}",
+        interaction.events.borrow()
+    );
+
+    // Exit rebuilds the layout, so the handles come back exactly once from the
+    // current chain and profile.
+    interaction.calls.borrow_mut().clear();
+    interaction.events.borrow_mut().clear();
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert!(
+        interaction.has_split_handles_for(SpaceId(7)),
+        "exit restores the tiled Split Handles: {:?}",
+        interaction.events.borrow()
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| { event.starts_with("slot-handle:7:") || event == "slot-handle-hide:7" })
+            || interaction
+                .calls
+                .borrow()
+                .iter()
+                .any(|(space, _)| *space == SpaceId(7)),
+        "exit presents the restored tiled controls for the exited Space"
+    );
+    let surfaces = last_backdrop_surfaces(&world);
+    assert!(
+        surfaces
+            .iter()
+            .all(|surface| surface.state != BackdropState::Maximized),
+        "exit clears the maximized surface: {surfaces:?}"
+    );
+}
+
 #[test]
 fn maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or_recency() {
     let (mut host, world, _) = host_with_state();

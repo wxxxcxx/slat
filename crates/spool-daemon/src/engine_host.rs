@@ -798,6 +798,10 @@ where
         self.retain_managed_standins();
         self.activate_window(target);
         self.raise_floating_windows();
+        // The maximized window covers the Space's container geometry: retract
+        // the tiled Split Handles now instead of waiting for the next
+        // reconcile, which derives the same empty list from the parking pass.
+        self.present_split_handles_for_space(space, &display);
         self.present_backdrop();
         EngineCommandResult::Maximized {
             outcome: MaximizeOutcome::Entered,
@@ -1054,13 +1058,23 @@ where
     /// neighbours. The caller owns whether this Space is current: lifecycle
     /// exits may target a display that just disappeared.
     fn exit_maximize_in_space(&mut self, space: spool_domain::SpaceId) -> MaximizeExitAttempt {
-        let display = match self.desktop.displays() {
-            Ok(displays) => displays
-                .iter()
-                .find(|display| display.current_space == Some(space))
-                .or_else(|| displays.iter().find(|display| display.is_active))
-                .or_else(|| displays.first())
-                .cloned(),
+        let (display, space_visible) = match self.desktop.displays() {
+            Ok(displays) => {
+                // One read answers both: where to restore the windows, and
+                // whether this Space's resident overlay may be repopulated.
+                // A background Space's handles stay retracted until a pass
+                // that presents it does the work (ADR-0028).
+                let space_visible = displays
+                    .iter()
+                    .any(|display| display.current_space == Some(space));
+                let display = displays
+                    .iter()
+                    .find(|display| display.current_space == Some(space))
+                    .or_else(|| displays.iter().find(|display| display.is_active))
+                    .or_else(|| displays.first())
+                    .cloned();
+                (display, space_visible)
+            }
             Err(error) => return MaximizeExitAttempt::Deferred(error.to_string()),
         };
         let Some(display) = display else {
@@ -1109,6 +1123,12 @@ where
         }
         if self.engine.focus_owner().is_floating() {
             self.raise_floating_windows();
+        }
+        if space_visible {
+            // Exit rebuilt the tiled layout, so the Split Handles come back
+            // from the current Window Chain and Slot Profile rather than from
+            // the geometry Maximize covered.
+            self.present_split_handles_for_space(space, &display);
         }
         self.present_backdrop();
         MaximizeExitAttempt::Exited
@@ -3230,18 +3250,42 @@ where
         }
     }
 
-    fn present_visible_space_handles(&mut self, visible: &[(spool_domain::SpaceId, DisplayInfo)]) {
-        for (space, display) in visible {
-            let placements = self
-                .engine
-                .view(*space)
+    /// Whether the Space is in transient Maximize. A maximizing Space presents
+    /// no Tiled controls: its Split Handles, Slot Drag Handle and focus band
+    /// all describe container geometry the maximized window covers, and the
+    /// handles are Floating overlay layers that would draw on top of it
+    /// (ADR-0023, ADR-0029). The state is per Known Space, so other Spaces and
+    /// displays keep their own presentation.
+    fn space_is_maximizing(&self, space: spool_domain::SpaceId) -> bool {
+        self.engine.maximize_for_space(space).is_some()
+    }
+
+    /// Present one Space's Split Handles from its current spine tree. While the
+    /// Space maximizes the placement list is empty, which retracts the layers
+    /// without destroying the resident overlay (ADR-0028).
+    fn present_split_handles_for_space(
+        &mut self,
+        space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+    ) {
+        let placements = if self.space_is_maximizing(space) {
+            Vec::new()
+        } else {
+            self.engine
+                .view(space)
                 .map(|view| {
                     let tree = view.spine_tree();
                     split_handle_placements(&tree, display.visible_frame)
                 })
-                .unwrap_or_default();
-            self.interaction
-                .update_split_handles_for_space(*space, &placements);
+                .unwrap_or_default()
+        };
+        self.interaction
+            .update_split_handles_for_space(space, &placements);
+    }
+
+    fn present_visible_space_handles(&mut self, visible: &[(spool_domain::SpaceId, DisplayInfo)]) {
+        for (space, display) in visible {
+            self.present_split_handles_for_space(*space, display);
         }
         // Retire handles only for Spaces that no longer exist in the engine.
         // Visible Spaces keep their resident windows when they leave the
@@ -3313,16 +3357,7 @@ where
             })
         });
         if let (Some(space), Some(display)) = (space, display) {
-            let placements = self
-                .engine
-                .current_space_view()
-                .map(|view| {
-                    let tree = view.spine_tree();
-                    split_handle_placements(&tree, display.visible_frame)
-                })
-                .unwrap_or_default();
-            self.interaction
-                .update_split_handles_for_space(space, &placements);
+            self.present_split_handles_for_space(space, &display);
         }
         self.present_backdrop();
     }
@@ -3587,19 +3622,25 @@ where
         };
         let tree = view.spine_tree();
         let focus_owner = view.focus_owner();
-        let slot_drag_handle = current_space.and_then(|space| {
-            SlotDragState::handle_placement(
-                space,
-                &tree,
-                focus_owner,
-                display.visible_frame,
-                spool_domain::InteractionPresentationSpec::default(),
-            )
-        });
+        // Maximize keeps the target focused but parks every neighbour, so the
+        // Slot Drag Handle would still point at the target's old Slot inside a
+        // layout the screen no longer shows. Retract it for the maximizing
+        // Space; the next present after exit derives it from the restored tree.
+        let slot_drag_handle = current_space
+            .filter(|space| !self.space_is_maximizing(*space))
+            .and_then(|space| {
+                SlotDragState::handle_placement(
+                    space,
+                    &tree,
+                    focus_owner,
+                    display.visible_frame,
+                    spool_domain::InteractionPresentationSpec::default(),
+                )
+            });
         self.present_slot_drag_handle(current_space, slot_drag_handle);
 
         let split_resize = self.engine.current_space().and_then(|space| {
-            if self.split_handle_drag.space_id() != Some(space) {
+            if self.split_handle_drag.space_id() != Some(space) || self.space_is_maximizing(space) {
                 return None;
             }
             let placements = split_handle_placements(&tree, display.visible_frame);
