@@ -213,6 +213,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use system_stage_manager::SystemStageManagerObserver;",
         "pub use system_standin::{StandInBadgeAttributes, StandInWindowAttributes, SystemStandInPresenter};",
         "pub use system_window_writer::SystemWindowWriter;",
+        "pub fn verify_private_input_shape() -> Result<(), String> {",
     },
     "spool-daemon": {
         "pub struct LifecycleConfig {",
