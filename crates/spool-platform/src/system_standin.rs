@@ -3,7 +3,7 @@
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView, NSRunningApplication,
-    NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSView, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
     NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
@@ -73,6 +73,16 @@ struct StandInWindow {
     effect_view: Retained<NSVisualEffectView>,
     snapshot_view: Retained<NSImageView>,
     icon_view: Retained<NSImageView>,
+    /// Dedicated transparent overlays that own the z-order of the controls.
+    ///
+    /// A raw `CALayer` added to `snapshot_view.layer()` or `effect_view.layer()`
+    /// does not stay where it was put: AppKit inserts the view's own content
+    /// layers (the picture, the visual-effect backdrop) above it once they
+    /// exist, so the band and cluster were composited underneath an opaque
+    /// image. Hosting them in their own subviews makes AppKit order them by
+    /// subview order instead.
+    band_view: Retained<NSView>,
+    controls_view: Retained<NSView>,
     owner_pid: Option<ProcessId>,
     controls: Option<super::standin_controls::StandInControlLayers>,
 }
@@ -361,19 +371,29 @@ impl SystemStandInPresenter {
             let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
             snapshot_view.setImageScaling(SNAPSHOT_IMAGE_SCALING);
             let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
+            // Plain transparent views, ordered by subview order: the band sits
+            // above the picture and below the badge, the cluster above all.
+            let band_view = NSView::initWithFrame(NSView::alloc(self.marker), frame);
+            let controls_view = NSView::initWithFrame(NSView::alloc(self.marker), frame);
+            band_view.setAutoresizesSubviews(false);
+            controls_view.setAutoresizesSubviews(false);
             snapshot_view.setHidden(true);
             effect_view.addSubview(&snapshot_view);
+            effect_view.addSubview(&band_view);
             effect_view.addSubview(&icon_view);
+            effect_view.addSubview(&controls_view);
             window.setContentView(Some(&effect_view));
 
             snapshot_view.setWantsLayer(true);
+            band_view.setWantsLayer(true);
+            controls_view.setWantsLayer(true);
             let controls = if self.controls.enabled {
-                match (snapshot_view.layer(), effect_view.layer()) {
-                    (Some(snapshot_layer), Some(effect_layer)) => {
+                match (band_view.layer(), controls_view.layer()) {
+                    (Some(band_layer), Some(control_layer)) => {
                         Some(super::standin_controls::StandInControlLayers::new(
                             self.controls,
-                            &snapshot_layer,
-                            &effect_layer,
+                            &band_layer,
+                            &control_layer,
                         ))
                     }
                     _ => None,
@@ -408,6 +428,8 @@ impl SystemStandInPresenter {
                     effect_view,
                     snapshot_view,
                     icon_view,
+                    band_view,
+                    controls_view,
                     owner_pid,
                     controls,
                 },
@@ -439,6 +461,8 @@ impl StandInPresenter for SystemStandInPresenter {
         let (snapshot_frame, icon_frame) = resized_child_frames(bounds, presentation);
         window.snapshot_view.setFrame(snapshot_frame);
         window.icon_view.setFrame(icon_frame);
+        window.band_view.setFrame(bounds);
+        window.controls_view.setFrame(bounds);
 
         let visibility = child_visibility(&content);
         window.snapshot_view.setHidden(visibility.snapshot_hidden);

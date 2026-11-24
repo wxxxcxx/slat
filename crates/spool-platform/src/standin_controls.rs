@@ -44,13 +44,22 @@ pub(crate) struct StandInControlLayers {
 }
 
 impl StandInControlLayers {
-    /// Create the layers. `snapshot_layer` receives the band and veil so they
-    /// sit directly above the picture but below the badge; `effect_layer`
-    /// receives the control cluster, which must stay above everything else.
+    /// Create the layers.
+    ///
+    /// `band_layer` and `control_layer` must be the backing layers of dedicated
+    /// overlay views, not a view that also draws content. AppKit re-inserts a
+    /// view's own content layers (its image, its visual-effect backdrop) when
+    /// they become available, and those insertions land *above* any raw
+    /// sublayer added earlier. Adding the band to the snapshot image view's
+    /// layer put it under the opaque picture; adding the cluster straight to
+    /// the effect view's layer put it under the snapshot view. Both were
+    /// invisible on screen while looking correct as CALayer objects. Overlay
+    /// views own the z-order instead, so the band sits above the picture and
+    /// the cluster above everything.
     pub(crate) fn new(
         spec: StandInControlsPresentationSpec,
-        snapshot_layer: &CALayer,
-        effect_layer: &CALayer,
+        band_layer: &CALayer,
+        control_layer: &CALayer,
     ) -> Self {
         let (band, band_mask, veil) = if spec.enabled && spec.blur {
             let band = CALayer::new();
@@ -70,8 +79,8 @@ impl StandInControlLayers {
                 unsafe { band_mask.setContents(Some(image_contents(&contents))) };
             }
             unsafe { band.setMask(Some(&band_mask)) };
-            snapshot_layer.addSublayer(&band);
-            snapshot_layer.addSublayer(&veil);
+            band_layer.addSublayer(&band);
+            band_layer.addSublayer(&veil);
             (Some(band), Some(band_mask), Some(veil))
         } else {
             (None, None, None)
@@ -79,7 +88,7 @@ impl StandInControlLayers {
 
         let container = CALayer::new();
         container.setOpacity(0.0);
-        effect_layer.addSublayer(&container);
+        control_layer.addSublayer(&container);
 
         let controls = if spec.enabled {
             StandInControl::ALL.to_vec()
@@ -519,9 +528,9 @@ mod tests {
         // object and the daemon crashed in `objc_lookUpImpOrForward` the first
         // time a stand-in was presented.
         let spec = StandInControlsPresentationSpec::default();
-        let snapshot_layer = CALayer::new();
-        let effect_layer = CALayer::new();
-        let mut layers = StandInControlLayers::new(spec, &snapshot_layer, &effect_layer);
+        let band_layer = CALayer::new();
+        let control_layer = CALayer::new();
+        let mut layers = StandInControlLayers::new(spec, &band_layer, &control_layer);
 
         let veil = layers.veil.as_ref().expect("the blur band has a veil");
         assert!(unsafe { veil.contents() }.is_some());
@@ -549,6 +558,56 @@ mod tests {
         layers.set_visible(true);
         assert!(layers.controls_visible());
         assert!(layers.controls_opacity() > 0.0);
+    }
+
+    #[test]
+    fn control_layers_attach_only_to_their_dedicated_overlay_layers() {
+        // Regression: the band used to be added to the snapshot image view's
+        // layer and the cluster straight to the effect view's layer. AppKit
+        // re-inserts a view's own content layers (the picture, the
+        // visual-effect backdrop) above raw sublayers, so the band was
+        // composited underneath the opaque snapshot and the cluster underneath
+        // the snapshot view. Both looked correct as CALayer objects but never
+        // reached a pixel. The overlays own the z-order now, and the image
+        // layer must stay untouched.
+        let spec = StandInControlsPresentationSpec::default();
+        let band_layer = CALayer::new();
+        let control_layer = CALayer::new();
+        let image_layer = CALayer::new();
+        let mut layers = StandInControlLayers::new(spec, &band_layer, &control_layer);
+
+        let count = |layer: &CALayer| unsafe { layer.sublayers() }.map_or(0, |list| list.count());
+        assert_eq!(
+            count(&band_layer),
+            2,
+            "band and veil live on the band overlay"
+        );
+        assert_eq!(
+            count(&control_layer),
+            1,
+            "the cluster container lives on the control overlay"
+        );
+        assert_eq!(
+            count(&image_layer),
+            0,
+            "nothing attaches to the image layer"
+        );
+
+        layers.set_standin_size(Size::new(400.0, 300.0));
+        layers.present(&StandInControlsPresentation {
+            controls: vec![StandInControlState {
+                control: StandInControl::Close,
+                enabled: true,
+            }],
+            hovered: Some(StandInControl::Close),
+            pressed: None,
+        });
+        layers.set_visible(true);
+
+        let frames = layers.button_frames();
+        assert_eq!(frames.len(), 1, "the presented button is drawn");
+        assert!((frames[0].1.size.width - spec.button_diameter).abs() < f64::EPSILON);
+        assert!(layers.controls_opacity() > 0.9, "the cluster is faded in");
     }
 
     #[test]
