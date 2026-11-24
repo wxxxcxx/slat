@@ -1,7 +1,7 @@
 {
   "schema": "spool-feature-evidence-v1",
   "outcome": "FAIL",
-  "runtime_commit": "e9a01e187067c5718ead6d58e808aaa12d872ed1",
+  "runtime_commit": "f51fdb407caa0de883d1378ab1058cdf3cf61fcb",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
@@ -193,7 +193,7 @@
     ],
     "note": "Ticket 04 needs per-reconcile dirty reasons and live frames from a working AX observer; the shared AX notification precondition fails on this commit, so the TextEdit sheet scenario could not be executed. Deterministic tests are not a substitute."
   },
-  "previous_runtime_commit": "11bf0d61a54d147e864afc50f59b092708588496",
+  "previous_runtime_commit": "e9a01e187067c5718ead6d58e808aaa12d872ed1",
   "real_machine_attempts_2026_11_24": {
     "commit": "6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b",
     "dirty": false,
@@ -382,5 +382,59 @@
       }
     ],
     "note": "91879ee8 is verified for the command path: profileSet/insert now reach the model and the run passed setup into the Manual Reconcile drift check. The remaining RM-RECON-001 failure is the manual reconcile membership read timing out on the 750ms ensure bound with no retry, visible in reconcile-failure-dump.json. RM-PERF-003's IME read is still an unpatched desktop.windows snapshot read; 31640a3e only changed reconcile.rs. Ticket 04 remains FAIL and the TextEdit save-sheet scenario was not executed."
+  },
+  "real_machine_attempts_2026_11_24_round4": {
+    "commit": "f51fdb407caa0de883d1378ab1058cdf3cf61fcb",
+    "runtime_main_commit": "7dcd4b07f126e4f869bcb457ee76a7b78fe85144",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_space_at_start": 3794,
+      "active_space_after_restart": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid_before": 65002,
+      "command_before": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (clean, no unrestored warning); restarted afterwards with the original command",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 5,
+      "space_before": 3794,
+      "space_after_restart": 1
+    },
+    "runs": [
+      {
+        "run_id": "20261124T221733-21008",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "second Manual Reconcile did not report ran: {\"data\":{\"status\":\"retrying\"},\"id\":\"reconcile-second\",\"success\":true}",
+        "failure_dump": "evidence/reconcile-failure-dump.json",
+        "dump_fields": "window 187677 real 863,684 900x384 == layout 717.96,683.90 1190.04x384.10 clamped to max 900x700; 187678/187679 also at their clamped layout targets; first reconcile corrected the drift",
+        "notes": "7f856b6f works: the first Manual Reconcile re-read and corrected the drift. The second returns the new ManualReconcileOutcome::Retrying because the first pass's write echo invalidates the snapshot again; the probe/runbook still require 'ran'."
+      },
+      {
+        "run_id": "20261124T221951-22879",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read managed IME candidates: Accessibility permission is not granted",
+        "notes": "idle 59.50 Hz/reconciles:+0, real_drag 58.19 Hz/last 4.60 ms, overrun 20.33 Hz/last 50.81 ms; ime_fixture_inventory=visible window:187773 records:597"
+      },
+      {
+        "run_id": "20261124T222213-23899",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read managed IME candidates: Accessibility permission is not granted",
+        "notes": "second run reproduces the same signature; not a flake"
+      }
+    ],
+    "note": "7f856b6f is verified for the first Manual Reconcile (drift corrected; dump shows the clamped layout targets) but the probe rejects the new Retrying outcome of the second reconcile. 49a83057 and ae4223eb are verified (idle passes first try; IME fixture inventory is visible); the remaining PERF-003 failure is the standard_windows_only AccessibilityDenied check in system_desktop.rs. Ticket 04 remains FAIL."
   }
 }

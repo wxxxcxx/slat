@@ -116,6 +116,25 @@ Runtime main：`a98d85997edabe99d220c2c1984b0c4148393508`；实际 run 树 `e9a0
 - `RM-PERF-001` 仍无 fixture；`multi_display`、root 采样、故障注入仍未完成。
 - 清理：每个 case 后 `cleanup` PASS；`RM-PERF-002` 的 runner cleanup 额外发现并强制清理一个 orphan probe daemon，最终无残留。
 
+### 2026-11-24 真机重跑 #4（Manual Reconcile 重读 `7f856b6f`、IME 收口 `ae4223eb`、重试预算 `e629066b`、quiescence `49a83057` 后）
+
+Runtime main（rebase 时）：`7dcd4b07f126e4f869bcb457ee76a7b78fe85144`；实际 run 树 `f51fdb407caa0de883d1378ab1058cdf3cf61fcb`（clean）。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`），跑完按原命令重启（`Managed Windows: 5`、`Current: #1`）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-PERF-003`（第 1 次） | `20261124T221951-22879` | FAIL：`read managed IME candidates: Accessibility permission is not granted`；idle（`59.50 Hz`、`reconciles:+0`）、real_drag（`58.19 Hz`、`last 4.60 ms`）、overrun（`20.33 Hz`、`50.81 ms`）全 PASS |
+| `RM-PERF-003`（第 2 次） | `20261124T222213-23899` | FAIL：同一签名（非 flake） |
+| `RM-PERF-002` | `20261124T222426-24867` | **BLOCKED**：8 个外部 Spool daemon（另一个 worktree `overlay-quit-hang` 的 `/tmp/spool-quit-harness/run.sh 20`，父进程 24724，pids 24743/24745/24749/24751/24757/24761/24765/24767）占用全局热键；按纪律未杀 |
+
+关键结论：
+
+- `49a83057` 已验证：`wait_for_stable_reconciles` 现在要求至少一次完成的 reconcile，`RM-PERF-003` 第一次 run 的 idle 即 PASS。
+- `ae4223eb` 已验证：IME fixture 不再因 AX 快照失效而读不到，`ime_fixture_inventory=visible window:187773 records:597`。
+- 剩余失败是 `read managed IME candidates` 的 `AccessibilityDenied`：`SystemDesktop::windows` 的 `standard_windows_only` 分支只要快照里任一 PID 有 `AccessibilityDenied` 就整体失败（`system_desktop.rs:112-124`），`read_windows_settled` 又把 `AccessibilityDenied` 当不可重试（`focus_floating.rs:86-88`）。建议按单 PID/单窗口处理，或允许重试。
+- `RM-PERF-002` 本轮没有执行：外部 daemon 是另一个 worker 的 quit-hang 压测（8 个 daemon，父进程 `/tmp/spool-quit-harness/run.sh 20`），不是 owner 的 daemon，按纪律不杀。`851ac8fb` 的 `ignores_cycle:true` 契约已在同一代码上由 run `20261124T150549-89588` 验证（`split_handle_window_contract=pass`、`slot_drag_backdrop_contract=pass`），本轮代码未变。
+- `RM-PERF-001` 仍无 fixture；`multi_display`、root 采样、故障注入仍未完成。
+- 清理：每个 case 后 `cleanup` PASS，无 probe/helper 残留。
+
 ## Comments
 
 - 分诊（2026-11-21）：自动化部分与已记录的人工验收见 Answer。剩余 5 个验收框要求双屏、跨 Space 的窗口关闭/迁移组合、SoC 能耗采样与运行时故障注入；本机只有一块显示器，`powermetrics` 需要 root。因此本票保持 `ready-for-human`，不把暂缓项写成已验证。

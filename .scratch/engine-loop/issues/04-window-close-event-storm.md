@@ -138,3 +138,26 @@ daemon 日志同时出现 `engine loop reconcile reasons: LayoutFactsUnreadable`
 - `RM-PERF-003` 第 1 次的 idle 失败是探针时序：`wait_for_stable_reconciles`（`engine_loop.rs:836-859`）只要求 `completedReconciles` 稳定 1s，不要求它 ≥1；本机首次 reconcile 约在 daemon 启动后 3.3s，落在 idle 的 2s 窗口内 → `+1`。
 - 清理：每个 case 后 `cleanup` PASS；`RM-PERF-002` 那次 runner 的 cleanup 额外发现一个 orphan probe daemon 并强制清理，最终 `pgrep` 无 probe/helper 残留。
 - 安全副作用（非本票结论）：orphan 诊断把 probe daemon 的完整环境（含 token）打印进了 run 的 `stdout.log`；建议后续脱敏。
+
+### 2026-11-24 真机重跑 #4（Manual Reconcile 重读 `7f856b6f` + 探针 IME/重试预算后）
+
+Runtime main（rebase 时）：`7dcd4b07f126e4f869bcb457ee76a7b78fe85144`；实际 run 树 `f51fdb407caa0de883d1378ab1058cdf3cf61fcb`（main + docs，clean）。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`，quit 干净），跑完按原命令重启（`Managed Windows: 5`、`Current: #1`）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-RECON-001` | `20261124T221733-21008` | FAIL：`second Manual Reconcile did not report ran: {"data":{"status":"retrying"},"success":true}` |
+| `RM-PERF-003`（第 1 次） | `20261124T221951-22879` | FAIL：`read managed IME candidates: Accessibility permission is not granted`；idle/real_drag/overrun 全 PASS |
+| `RM-PERF-003`（第 2 次，确认非 flake） | `20261124T222213-23899` | FAIL：同一签名 |
+
+#### `7f856b6f` 已验证有效的部分
+
+- 第一次 Manual Reconcile 的 bounded re-read 生效：`reconcile-failure-dump.json` 显示窗口 `187677` 的 `real { 863,684 900x384 }` 已等于 `layout { 717.96,683.90 1190.04x384.10 }` 在 max-size 900x700 下的夹取结果；`187678`/`187679` 同样落在 layout 目标（分别被 max 高度/宽度夹取）。
+- 日志里 `LayoutFactsUnreadable` 重试和 `reconcile-first` 都发生了；第一次 reconcile 纠正了探针写入的 drift。
+
+#### 仍然 FAIL 的原因
+
+- 第二次 Manual Reconcile 返回 `retrying` 而不是 `ran`。这是 `7f856b6f` 的新语义：`MANUAL_RECONCILE_SYNC_ATTEMPTS=2` 次内部重读仍不可读时返回 `ManualReconcileOutcome::Retrying` 并标脏（`crates/spool-domain/src/reconcile.rs:99-104`、`engine_host/reconcile.rs:260-278`）。本机第一次 reconcile 的写入回声使第二次读取再次 `invalidated`（`867.426`/`868.852`/`869.625` 三次 `reconcile read failed`），所以返回 `retrying`。
+- **探针/runbook 的期望过期**：`RM-RECON-001` 的 `require_reconcile_ran` 只接受 `ran`，runbook Pass 也写“两次 Manual Reconcile 都返回 `ran`”。建议探针接受 `retrying` 并等待被 defer 的那次 retry 完成（或等待 quiescence 后再发第二次），runbook 同步说明 `retrying` 是“未完成、已排队重试”，不是几何失败。
+- `RM-PERF-003`：`49a83057` 修好了 idle 时序（本次第一次就 PASS），`ae4223eb` 修好了 IME fixture 的 WindowServer 可见性（`ime_fixture_inventory=visible window:187773 records:597`）；剩下的失败在 `read managed IME candidates`：`SystemDesktop::windows` 的 `standard_windows_only` 分支只要快照里**任一** PID 是 `AccessibilityDenied` 就整体返回 `AccessibilityDenied`（`system_desktop.rs:112-124`），而 `read_windows_settled` 把 `AccessibilityDenied` 当作不可重试（`focus_floating.rs:86-88`）。两次 run 都是同一签名，不是 flake。建议把单个 PID 的 denial 当作该窗口不可读、而不是全局权限失败，或让该读取可重试。
+- idle/real_drag/overrun 指标（run `20261124T222213-23899`）：idle `59.50 Hz`、`reconciles:+0`；real_drag `58.19 Hz`、`last 4.60 ms`、`reconciles:+0`；overrun 注入 `20.33 Hz`、`50.81 ms`、lifetime growth `126.25 ms`。
+- 清理：每个 case 后 `cleanup` PASS，无 probe/helper 残留。
