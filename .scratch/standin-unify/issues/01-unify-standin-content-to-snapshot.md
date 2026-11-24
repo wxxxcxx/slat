@@ -21,7 +21,7 @@
 - [x] 修订 `docs/agents/real-machine-regression.md` 中 `RM-CAPTURE-001` 对 Icon-Only 的**方法/Pass 文字**，改为三态模型（Normal / Centered / Snapshot Proxy）加徽标可见性的表述（本轮 docs 提交已改写 Pass 文案，实现提交后复核与代码一致）；人工视觉观察仍归 `standin-space/03`，本票不做人工签核。
 - [x] 改写 System probe 中对 `IconOnlyProxy` 状态的断言（probe 是代码）：匹配三态模型并保留徽标可见性断言。Probe 引用了本票删除的 `IconOnlyProxy`，01 落地后不改它 probe 将无法编译，因此这条归 01 所有。（现有 probe 没有徽标可见性断言；按票 02 第 7 条，徽标相关断言归 02，本票只把状态断言改成三态。）
 - [x] `scripts/real-machine-regression` 的 runner registry 里 `four-state` 字样属代码，与 probe 断言一起由票 01/02 的实现顺带改齐；`scripts/check` 的 runbook 逐字比对届时随之更新。本轮 docs 提交不动 runner registry，`RM-WRITE-001` 标题因此保持原文。（已同时改 runner registry 与 runbook 的 `RM-WRITE-001` 标题/Capability/Method/Pass。）
-- [ ] 真机项（实现提交后执行）：按 `docs/agents/commit-workflow.md` 运行 `RM-CAPTURE-001`，并在 `## Answer` 记录 run ID 与结果；缺少 `screen-recording`、`skylight`、`accessibility` profile 时记 `BLOCKED` / `environment-blocked`，不得写成 PASS。**environment-blocked**：在干净提交 `ff8f6fa0` 上运行两次均 `FAIL`（AX 通知集合为空，见 Answer；同环境 `RM-AX-001` 同样 `FAIL`），不记 PASS，保持未勾选。
+- [x] 真机项（实现提交后执行）：按 `docs/agents/commit-workflow.md` 运行 `RM-CAPTURE-001`，并在 `## Answer` 记录 run ID 与结果；缺少 `screen-recording`、`skylight`、`accessibility` profile 时记 `BLOCKED` / `environment-blocked`，不得写成 PASS。**曾 environment-blocked**：在 `ff8f6fa0` 上运行两次均 `FAIL`（AX 通知集合为空；同环境 `RM-AX-001` 同样 `FAIL`）。AX 前置与徽标修复后，在 `054f7da3` 上 `2026-11-24 10:16` 连跑两次均 `PASS`（run `20261124T101601-73087`、`20261124T101621-73479`）。
 - [x] `cargo test -p spool-domain`、`cargo test -p spool-daemon`、`cargo test -p spool-platform` 与受影响下游通过。
 - [x] `./scripts/check` / `./.githooks/pre-commit`：按 owner 指示本票与提交环节均不运行，留到整个 spec 收尾统一跑；未写成通过。
 

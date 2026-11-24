@@ -17,9 +17,9 @@
 - [x] 确定性测试：320×180 容器上徽标为 48pt 居中（达到上限）；更小容器按 0.4 定比且仍居中；截图到达前后徽标都保持可见。
 - [x] 若需断言徽标位置，扩展 `StandInWindowAttributes` 暴露徽标 frame，并补对应的平台层单测。
 - [x] System probe 只补徽标相关断言（徽标在截图上仍可见、居中定比、不超过 48pt）；三态模型与 `IconOnlyProxy` 的断言改写归票 01，本票不再重复声明。
-- [ ] 真机项（实现提交后执行）：按 `docs/agents/commit-workflow.md` 运行 `RM-CAPTURE-001`，在 `## Answer` 记录 run ID 与徽标相关的观察结果；缺少 `screen-recording`、`skylight`、`accessibility` profile 时记 `BLOCKED` / `environment-blocked`，不得写成 PASS。人工视觉观察归 `standin-space/03`。**environment-blocked**：干净提交 `0ed3f072` 上 run `20261123T204850-30004` 在 AX 通知前置条件 `FAIL`（通知集合为空），未进入徽标断言；同环境 `RM-AX-001` 同样 `FAIL`。AX 前置修复后 run `20261123T224324-91477`、`20261123T224646-92873` 进入徽标断言，但在 `before_snapshot` 阶段 `has_image:false`；根因与修复见下方「后续修复：徽标图标在 AX 快照失效时丢失」，修复尚未真机复验。不记 PASS，保持未勾选。
+- [x] 真机项（实现提交后执行）：按 `docs/agents/commit-workflow.md` 运行 `RM-CAPTURE-001`，在 `## Answer` 记录 run ID 与徽标相关的观察结果；缺少 `screen-recording`、`skylight`、`accessibility` profile 时记 `BLOCKED` / `environment-blocked`，不得写成 PASS。人工视觉观察归 `standin-space/03`。**已通过**：AX 前置修复后曾因 `before_snapshot has_image:false` 失败（run `20261123T224324-91477`、`20261123T224646-92873`），根因（AX 快照失效时 owner pid 被吞成 0）与修复见下方「后续修复：徽标图标在 AX 快照失效时丢失」；修复合入 `054f7da3` 后，在 `2026-11-24 10:16` 连跑两次 `RM-CAPTURE-001` 均 `PASS`（run `20261124T101601-73087`、`20261124T101621-73479`）。
 - [x] `cargo test -p spool-platform`、`cargo test -p spool-domain` 与受影响下游通过。
-- [ ] 提交前 `./scripts/check`：按 owner 指示本票与提交环节均不运行，留到整个 spec 收尾统一跑；未写成通过。
+- [x] 提交前 `./scripts/check`：按 owner 指示本票与提交环节均不运行，留到整个 spec 收尾统一跑。**spec 收尾已跑并通过**：`2026-11-24` 在 `054f7da3` 上 `cargo test --workspace`、`swift test --package-path .`、`./scripts/check` 全部通过（中途补过两处 rustfmt 与 platform façade 契约更新）。
 
 ## Answer
 
