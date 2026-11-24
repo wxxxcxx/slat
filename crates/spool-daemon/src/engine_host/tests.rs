@@ -45,6 +45,9 @@ struct TestWorld {
     interactive_writes: usize,
     fail_spaces_for: Option<WindowId>,
     fail_live_window_for: Option<WindowId>,
+    /// Models the AX snapshot invalidation Maximize's own writes cause: every
+    /// live read fails until a caller waits for a fresh generation.
+    fail_live_until_snapshot_ensured: bool,
     fail_live_after_write_for: Option<WindowId>,
     fail_displays: bool,
     fail_active_space: bool,
@@ -110,6 +113,7 @@ impl Default for TestWorld {
             interactive_writes: 0,
             fail_spaces_for: None,
             fail_live_window_for: None,
+            fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_active_space: false,
@@ -219,7 +223,7 @@ impl WindowReading for TestDesktop {
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let mut world = self.0.borrow_mut();
         world.live_read_ids.push(window_id);
-        if world.fail_live_window_for == Some(window_id) {
+        if world.fail_live_window_for == Some(window_id) || world.fail_live_until_snapshot_ensured {
             return Err(ReadError::Unavailable(
                 "synthetic live-window refusal".into(),
             ));
@@ -246,6 +250,7 @@ impl WindowReading for TestDesktop {
         world.snapshot_ensures += 1;
         // A waited-for generation publishes, so the next read is readable.
         world.fail_windows_until_snapshot_ensured = false;
+        world.fail_live_until_snapshot_ensured = false;
     }
 
     fn commit_window_snapshot(&self) {
@@ -1037,6 +1042,7 @@ fn host_with_state_and_config(
         interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
+        fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_active_space: false,
@@ -1851,6 +1857,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             interactive_writes: 0,
             fail_spaces_for: None,
             fail_live_window_for: None,
+            fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_active_space: false,
@@ -1990,6 +1997,138 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     );
 }
 
+/// A stand-in covers a proxied window. On Maximize entry the real window is
+/// revealed and written, but the cover is deliberately kept for one frame. That
+/// dismissal must not wait for another Maximize layout pass: a reconcile can be
+/// gated by an unreadable AX snapshot for seconds, leaving the stand-in on top
+/// of the maximized window.
+#[test]
+fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcile() {
+    let standins = RecordingEngineStandIns::default();
+    let events = standins.events.clone();
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins.clone()));
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(1_500.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.start();
+    assert!(
+        host.engine.parks_real_window(WindowId(1)),
+        "the focused window starts in stand-in state"
+    );
+    events.borrow_mut().clear();
+
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&display),
+        "the real window owns the visible frame"
+    );
+    assert!(
+        !events.borrow().iter().any(|event| event == "dismiss:1"),
+        "the cover stays for one frame: {:?}",
+        events.borrow()
+    );
+
+    // The AX snapshot is invalid for this tick, so no reconcile can run.
+    world.borrow_mut().snapshot_pending = true;
+    host.on_tick();
+    assert!(
+        events.borrow().iter().any(|event| event == "dismiss:1"),
+        "the engine loop dismisses the cover without a reconcile: {:?}",
+        events.borrow()
+    );
+    assert!(
+        !standins.presented.borrow().contains_key(&WindowId(1)),
+        "the stand-in is gone"
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&display),
+        "the real window stays maximized"
+    );
+}
+
+/// Maximize's own writes invalidate the AX snapshot. When the exit pass runs
+/// immediately after, every parked neighbour can read as unreadable and be
+/// skipped, leaving the screen empty until some later reconcile. The exit must
+/// wait for the refreshing generation and replay the pass in the same command.
+#[test]
+fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_invalidation() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(
+        host.engine.parks_real_window(WindowId(2)),
+        "the neighbour is parked"
+    );
+
+    let visible_frame = host.target_display().unwrap().visible_frame;
+    let (expected_one, expected_two) = {
+        let tree = current_view(&host.engine).spine_tree();
+        let layouts = tree.compute_layout(visible_frame);
+        (
+            layouts[&tree.find_leaf(WindowId(1)).unwrap().0],
+            layouts[&tree.find_leaf(WindowId(2)).unwrap().0],
+        )
+    };
+
+    // The Maximize writes invalidated the snapshot the exit pass would read.
+    let ensures_before = world.borrow().snapshot_ensures;
+    world.borrow_mut().fail_live_until_snapshot_ensured = true;
+    world.borrow().events.borrow_mut().clear();
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(2)),
+        Some(&expected_two),
+        "the parked neighbour comes back inside the exit command"
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&expected_one),
+        "the target returns to its slot"
+    );
+    assert!(
+        !host.engine.parks_real_window(WindowId(2)),
+        "no neighbour is left parked"
+    );
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        ensures_before + 1,
+        "the retry waits for one fresh AX generation"
+    );
+    assert!(
+        !host.layout_deferred(),
+        "the same-command retry landed the layout"
+    );
+}
+
 #[test]
 fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
     let (mut host, world, events) = {
@@ -2013,6 +2152,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             interactive_writes: 0,
             fail_spaces_for: None,
             fail_live_window_for: None,
+            fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_active_space: false,
@@ -2707,6 +2847,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
+        fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_active_space: false,
@@ -6537,6 +6678,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
+        fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_active_space: false,
@@ -6658,6 +6800,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         interactive_writes: 0,
         fail_spaces_for: None,
         fail_live_window_for: None,
+        fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_active_space: false,
@@ -6845,6 +6988,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             interactive_writes: 0,
             fail_spaces_for: None,
             fail_live_window_for: None,
+            fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_active_space: false,

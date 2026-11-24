@@ -265,7 +265,10 @@ where
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
-    pending_maximize_standin_dismiss: Option<WindowId>,
+    /// Covers the previous Maximize layout pass wanted kept for one frame. The
+    /// engine loop dismisses them before the next tick's reconcile gate, so an
+    /// unreadable AX snapshot cannot keep a stand-in over a maximized window.
+    pending_maximize_standin_dismiss: BTreeSet<WindowId>,
     maximize_exits: MaximizeExitTriggers,
     standin_space: StandInSpaceReconciler,
 }
@@ -356,7 +359,7 @@ where
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
-            pending_maximize_standin_dismiss: None,
+            pending_maximize_standin_dismiss: BTreeSet::new(),
             maximize_exits: MaximizeExitTriggers::default(),
             standin_space: StandInSpaceReconciler::default(),
         }
@@ -728,17 +731,46 @@ where
             self.standins.as_mut(),
         );
         self.arm_layout_echoes(&report);
-        if let Some(window_id) = report.standin_dismissals.first().copied() {
-            self.pending_maximize_standin_dismiss = Some(window_id);
-        }
+        // The target's cover is retained for one frame so its real window can
+        // accept the new geometry without exposing the desktop. The engine
+        // loop owns that dismissal (see `dismiss_pending_maximize_standin`);
+        // waiting for the next Maximize layout pass would keep the cover up for
+        // as long as the AX snapshot stays unreadable.
+        self.pending_maximize_standin_dismiss
+            .extend(report.standin_dismissals.iter().copied());
         self.defer_layout_if_unreadable(&report);
     }
 
+    /// Dismiss every Maximize cover the last layout pass deliberately kept for
+    /// one frame. Called from the engine loop before the reconcile gate, so a
+    /// stand-in never outlives the frame that revealed its real window just
+    /// because the AX snapshot is invalidated.
     fn dismiss_pending_maximize_standin(&mut self) {
-        if let Some(window_id) = self.pending_maximize_standin_dismiss.take() {
+        for window_id in std::mem::take(&mut self.pending_maximize_standin_dismiss) {
             self.standins.dismiss(window_id);
             self.standins.unregister_snapshot(window_id);
         }
+    }
+
+    /// One post-Maximize layout pass for `space`, with its accepted writes
+    /// armed as geometry echoes so the pass does not dirty the scheduler with
+    /// its own moves. Returns the report for the unreadable retry.
+    fn apply_exit_layout(
+        &mut self,
+        space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+    ) -> LayoutPassReport {
+        let writer = InteractiveWindowWriter(&self.writer);
+        let report = self.engine.apply_layout_in_space(
+            space,
+            display.visible_frame,
+            &self.desktop,
+            &writer,
+            &self.desktop_diagnostics,
+            self.standins.as_mut(),
+        );
+        self.arm_layout_echoes(&report);
+        report
     }
 
     fn exit_maximize(&mut self) -> EngineCommandResult {
@@ -815,17 +847,23 @@ where
             }
         }
 
-        self.pending_maximize_standin_dismiss = None;
+        // The target's cover is no longer wanted: the layout pass below
+        // re-evaluates every window in the Space, including whether it needs a
+        // stand-in again.
+        self.pending_maximize_standin_dismiss.clear();
 
-        let writer = InteractiveWindowWriter(&self.writer);
-        self.engine.apply_layout_in_space(
-            space,
-            display.visible_frame,
-            &self.desktop,
-            &writer,
-            &self.desktop_diagnostics,
-            self.standins.as_mut(),
-        );
+        let mut report = self.apply_exit_layout(space, &display);
+        if !report.unreadable_windows.is_empty() {
+            // Maximize's own writes invalidate the AX snapshot, so the pass
+            // that follows the exit can skip every parked neighbour and leave
+            // it offscreen. Wait for the generation already being refreshed and
+            // replay the pass in this command; the next reconcile is only the
+            // fallback when the snapshot still does not publish.
+            self.desktop.ensure_window_snapshot();
+            report = self.apply_exit_layout(space, &display);
+            self.desktop.commit_window_snapshot();
+        }
+        self.defer_layout_if_unreadable(&report);
         let writer = InteractiveWindowWriter(&self.writer);
 
         for (window_id, frame) in &exit.parked_return_frames {

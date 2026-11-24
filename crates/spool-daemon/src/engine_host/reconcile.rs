@@ -126,6 +126,11 @@ where
         self.layout_geometry_echoes
             .retain(|_, echo| now <= echo.suppress_until);
         self.poll_session_window_set_if_due();
+        // A Maximize layout pass keeps the target's stand-in for one frame.
+        // Dismiss it here, before the reconcile gate: waiting for another
+        // Maximize pass would leave the cover above the real window for as long
+        // as the AX snapshot stays invalidated.
+        self.dismiss_pending_maximize_standin();
         self.standins.drain_events();
         if !self.engine.effective_tiling_enabled() {
             return;
