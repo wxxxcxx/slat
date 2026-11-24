@@ -223,7 +223,10 @@ mod tests {
     use super::{
         DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id, spine_tree,
     };
-    use crate::{LayoutConfig, LayoutPadding, Rect, SpaceId, WindowId};
+    use crate::{
+        LayoutConfig, LayoutPadding, Rect, SpaceId, WindowId, WindowTileState,
+        evaluate_window_state,
+    };
 
     fn config() -> LayoutConfig {
         LayoutConfig {
@@ -329,6 +332,79 @@ mod tests {
                 Rect::new(604.0, 10.0, 386.0, 543.0),
                 Rect::new(604.0, 563.0, 386.0, 227.0),
             ],
+        );
+    }
+
+    /// `RM-INPUT-002` tiles three helper windows into the default chain. On a
+    /// 1080p display (1920x1017 visible frame after the menu bar and Dock) the
+    /// second Slot is about 609pt tall and the third about 372pt, while the
+    /// first Slot spans the full visible height at about 993pt.
+    ///
+    /// The default AppKit helper's third window models an application that
+    /// refuses to shrink below 550pt (the `RM-RESTORE-001` system-clamp
+    /// fixture), so it degrades to a `SnapshotProxy` in the third Slot and is
+    /// parked offscreen; the Slot Drag fixture lowers that minimum to 200pt so
+    /// every helper stays a real window. The helper's default 900x700 maximum
+    /// likewise cannot hold the first Slot, so that fixture also removes the
+    /// maximum: a focused `Centered` window would sit below the Slot's top edge
+    /// and the Slot Drag Handle would not be inside it.
+    #[test]
+    fn the_default_three_slot_chain_only_tiles_helpers_between_200_and_550_pt() {
+        let bounds = Rect::new(0.0, 0.0, 1920.0, 1017.0);
+        let layout_config = LayoutConfig::default();
+        let tree = spine_tree(
+            &chain(&[1, 2, 3]),
+            &SlotProfile::default(),
+            layout_config.clone(),
+        );
+        let layout = tree.compute_layout(bounds);
+        let first = layout[&spine_leaf_id(0)];
+        let second = layout[&spine_leaf_id(1)];
+        let third = layout[&spine_leaf_id(2)];
+        assert!((first.size.height - 993.0).abs() < 0.5, "{first:?}");
+        assert!((second.size.height - 609.1).abs() < 0.5, "{second:?}");
+        assert!((third.size.height - 371.9).abs() < 0.5, "{third:?}");
+
+        let helper = |min_height: f64| crate::WindowLimits {
+            min_width: Some(320.0),
+            min_height: Some(min_height),
+            max_width: Some(900.0),
+            max_height: Some(700.0),
+            min_width_known: true,
+            min_height_known: true,
+            max_width_known: true,
+            max_height_known: true,
+        };
+        assert_eq!(
+            evaluate_window_state(helper(200.0), third, bounds, &layout_config),
+            WindowTileState::Normal { frame: third }
+        );
+        assert!(matches!(
+            evaluate_window_state(helper(550.0), third, bounds, &layout_config),
+            WindowTileState::SnapshotProxy { .. }
+        ));
+        // The first Slot alone exceeds the helper's default maximum, so the
+        // fixture has to remove it rather than rely on the focused Slot.
+        assert!(matches!(
+            evaluate_window_state(helper(200.0), first, bounds, &layout_config),
+            WindowTileState::Centered { .. }
+        ));
+        let relaxed = crate::WindowLimits {
+            max_width: Some(10_000.0),
+            max_height: Some(10_000.0),
+            ..helper(200.0)
+        };
+        assert_eq!(
+            evaluate_window_state(relaxed, first, bounds, &layout_config),
+            WindowTileState::Normal { frame: first }
+        );
+        assert_eq!(
+            evaluate_window_state(relaxed, second, bounds, &layout_config),
+            WindowTileState::Normal { frame: second }
+        );
+        assert_eq!(
+            evaluate_window_state(relaxed, third, bounds, &layout_config),
+            WindowTileState::Normal { frame: third }
         );
     }
 

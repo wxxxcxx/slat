@@ -52,6 +52,20 @@ use std::time::{Duration, Instant};
 const WINDOW_MARKER: &str = "Spool System Probe";
 const MIN_SIZE: f64 = 320.0;
 const MAX_SIZE: f64 = 900.0;
+/// Default height bound of the first two AppKit helper windows.
+const MIN_HELPER_HEIGHT: f64 = 200.0;
+/// The third default helper window models a real application that refuses to
+/// shrink below 550pt. `RM-RESTORE-001` needs that minimum so its offscreen
+/// restore is system-clamped and must still count as visible.
+const TALL_HELPER_MIN_HEIGHT: f64 = 550.0;
+/// Default height bound that makes the first Slot of the three-Slot Window
+/// Chain `Centered`; `RM-WRITE-001` asserts it through the first helper.
+const HELPER_MAX_HEIGHT: f64 = 700.0;
+/// `--slot-drag-fixture` removes the maximum: the first Slot spans the full
+/// visible height (about 993pt on a 1080p display) and is wider than 900pt, so
+/// the default maximum would center that helper instead of tiling it, and the
+/// focused Slot would no longer contain its Slot Drag Handle.
+const SLOT_DRAG_MAX_SIZE: f64 = 10_000.0;
 const EVIDENCE_DIR_ENV: &str = "SPOOL_SYSTEM_PROBE_EVIDENCE_DIR";
 
 static JSON_OUTPUT: AtomicBool = AtomicBool::new(false);
@@ -674,6 +688,9 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         .arg(&observation_gate_path);
     if case == Some(ProbeCase::WindowSpace) {
         open.arg("--split-fixture");
+    }
+    if case == Some(ProbeCase::InputSlotDrag) {
+        open.arg("--slot-drag-fixture");
     }
     let open_status = open
         .status()
@@ -2079,16 +2096,38 @@ fn wait_for_log_substring(
     )))
 }
 
+/// Size limits the AppKit helper gives its Resizable windows: `(min_height,
+/// max_width, max_height)`. All of them share `MIN_SIZE` as the minimum width.
+///
+/// `index` is the 1-based helper window number. The default fixture's third
+/// window is the tall application-clamp model; the `--slot-drag-fixture`
+/// variant gives every window the same small minimum and no effective maximum
+/// so all three tile into the default three-Slot Window Chain.
+fn helper_window_limits(index: usize, slot_drag_fixture: bool) -> (f64, f64, f64) {
+    let minimum_height = if !slot_drag_fixture && index == 3 {
+        TALL_HELPER_MIN_HEIGHT
+    } else {
+        MIN_HELPER_HEIGHT
+    };
+    if slot_drag_fixture {
+        (minimum_height, SLOT_DRAG_MAX_SIZE, SLOT_DRAG_MAX_SIZE)
+    } else {
+        (minimum_height, MAX_SIZE, HELPER_MAX_HEIGHT)
+    }
+}
+
 fn run_window_helper(args: &[String]) {
     let id_path = Path::new(args.get(2).expect("window id path"));
     let ready_path = Path::new(args.get(3).expect("ready path"));
     let _pid_path = Path::new(args.get(4).expect("pid path"));
     let observation_gate_path = PathBuf::from(args.get(5).expect("observation gate path"));
     let split_fixture = args.iter().any(|arg| arg == "--split-fixture");
+    let slot_drag_fixture = args.iter().any(|arg| arg == "--slot-drag-fixture");
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
     let mut windows = Vec::new();
+    let mut window_limits = Vec::new();
     for index in 1..=3 {
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
@@ -2107,11 +2146,17 @@ fn run_window_helper(args: &[String]) {
             true,
         );
         window.setTitle(&NSString::from_str(&format!("{WINDOW_MARKER} {index}")));
-        let minimum_height = if index == 3 { 550.0 } else { 200.0 };
+        let (minimum_height, max_width, max_height) =
+            helper_window_limits(index, slot_drag_fixture);
+        let maximum = NSSize::new(max_width, max_height);
         window.setMinSize(NSSize::new(MIN_SIZE, minimum_height));
-        window.setMaxSize(NSSize::new(MAX_SIZE, 700.0));
+        window.setMaxSize(maximum);
         window.setContentMinSize(NSSize::new(MIN_SIZE, minimum_height));
-        window.setContentMaxSize(NSSize::new(MAX_SIZE, 700.0));
+        window.setContentMaxSize(maximum);
+        window_limits.push(format!(
+            "{}:{:.0}x{:.0}-{:.0}x{:.0}",
+            index, MIN_SIZE, minimum_height, max_width, max_height
+        ));
         unsafe { window.setReleasedWhenClosed(false) };
         window.orderFrontRegardless();
         windows.push(window);
@@ -2149,7 +2194,10 @@ fn run_window_helper(args: &[String]) {
         .join("\n");
     fs::write(id_path, format!("{text}\n")).expect("write helper window ids");
     fs::write(ready_path, b"ready\n").expect("write helper ready marker");
-    probe_log!("appkit_helper=ready window_ids:{window_ids:?}");
+    probe_log!(
+        "appkit_helper=ready window_ids:{window_ids:?} slot_drag_fixture:{slot_drag_fixture} limits:[{}]",
+        window_limits.join(" ")
+    );
 
     let window_address = Retained::into_raw(windows.remove(0)) as usize;
     for window in windows {
@@ -2369,6 +2417,34 @@ fn now_nanos() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tall_restore_helper_is_opt_in_and_slot_drag_relaxes_every_limit() {
+        // Default fixture: only the third window carries the 550pt app-clamp
+        // minimum `RM-RESTORE-001` needs, and the 900x700 maximum stays.
+        assert_eq!(helper_window_limits(1, false), (200.0, 900.0, 700.0));
+        assert_eq!(helper_window_limits(2, false), (200.0, 900.0, 700.0));
+        assert_eq!(helper_window_limits(3, false), (550.0, 900.0, 700.0));
+
+        // Slot Drag: all three helpers must be Normal in the default chain,
+        // whose first Slot is the full visible height and wider than 900pt.
+        for index in 1..=3 {
+            assert_eq!(
+                helper_window_limits(index, true),
+                (200.0, SLOT_DRAG_MAX_SIZE, SLOT_DRAG_MAX_SIZE)
+            );
+        }
+        const {
+            assert!(
+                SLOT_DRAG_MAX_SIZE >= 1179.0,
+                "the Slot Drag maximum must exceed the first Slot's width"
+            );
+            assert!(
+                SLOT_DRAG_MAX_SIZE >= 993.0,
+                "the Slot Drag maximum must exceed the first Slot's height"
+            );
+        }
+    }
 
     #[test]
     fn case_ids_are_unique_and_parse_back_to_the_same_case() {

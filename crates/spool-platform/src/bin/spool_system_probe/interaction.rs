@@ -8,7 +8,7 @@ use spool_domain::{
     BackdropColor, BackdropSurface, BackdropSurfaceKey, ContainerId, ContainerNode, ContainerTree,
     InteractionPresentationSpec, InteractionPresenting, LayoutConfig, ProcessId,
     SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement, SplitOrientation,
-    WindowId, WindowLayer,
+    WindowId, WindowLayer, WindowTileState, evaluate_window_state_with_frame,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -621,6 +621,37 @@ fn run_slot_drag_swap(
         .ok_or_else(|| ProbeFailure::Failed("Slot Drag fixture had no target Slot".into()))?;
     let target = chain_before[target_index];
 
+    let slots = observe_slot_states(desktop, &tree, &chain_before)?;
+    probe_log!(
+        "real_daemon_slot_drag_slots {}",
+        describe_slots(&slots, source, source_index)
+    );
+    let degraded = slots
+        .iter()
+        .filter(|slot| !slot.is_real())
+        .collect::<Vec<_>>();
+    if !degraded.is_empty() {
+        let names = degraded
+            .iter()
+            .map(|slot| {
+                format!(
+                    "Slot {} (window #{}, height {:.1}, state {})",
+                    slot.slot,
+                    slot.window.0,
+                    slot.slot_rect.size.height,
+                    slot.state_label()
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag fixture precondition failed: {names} cannot host its real window, so this is not the three-real-Slot chain RM-INPUT-002 describes; focus #{} sits in Slot {}; all Slots: {}",
+            source.0,
+            source_index,
+            describe_slots(&slots, source, source_index)
+        )));
+    }
+
     let handle_rect = slot_handle_rect_from_tree(desktop, &tree, source)?;
     let source_frame = live_frame(desktop, source, "source")?;
     if !source_frame.contains(center(handle_rect)) {
@@ -841,6 +872,10 @@ fn live_frame(
 const LIVE_FRAME_ATTEMPTS: usize = 20;
 const LIVE_FRAME_INTERVAL: Duration = Duration::from_millis(100);
 
+/// Constraint reads share the live frame's warming-snapshot budget.
+const SLOT_LIMIT_ATTEMPTS: usize = 20;
+const SLOT_LIMIT_INTERVAL: Duration = Duration::from_millis(100);
+
 /// One live frame read's outcome, split from the retry loop so the
 /// transient-versus-permanent policy is testable without a real desktop.
 #[derive(Debug, Clone, PartialEq)]
@@ -898,6 +933,139 @@ fn read_live_frame(
             window_id.0
         ))),
     }
+}
+
+/// One Slot of the fixture's Window Chain, as production layout selects it.
+#[derive(Debug)]
+struct SlotObservation {
+    slot: usize,
+    window: WindowId,
+    slot_rect: Rect,
+    live_frame: Option<Rect>,
+    state: Option<WindowTileState>,
+}
+
+impl SlotObservation {
+    fn state_label(&self) -> &'static str {
+        self.state
+            .as_ref()
+            .map_or("unreadable limits", |state| state.label())
+    }
+
+    fn is_real(&self) -> bool {
+        matches!(self.state, Some(WindowTileState::Normal { .. }))
+    }
+}
+
+/// Reports every Slot's frame and height, plus whether production layout would
+/// host a real window or a `SnapshotProxy` there. A degraded Slot parks its
+/// real window offscreen, so the Slot Drag Handle would land outside the window
+/// the pointer can reach; the probe checks that precondition before the drag
+/// instead of reporting it later as an unexplained missing hit test.
+fn observe_slot_states(
+    desktop: &SystemDesktop,
+    tree_response: &str,
+    chain: &[WindowId],
+) -> Result<Vec<SlotObservation>, ProbeFailure> {
+    let (_, tree) = container_tree_from_response(tree_response)?;
+    let screen = display_for_tree(desktop, &tree)?.visible_frame;
+    let layouts = tree.compute_layout(screen);
+    let config = LayoutConfig::default();
+    let mut slots = Vec::with_capacity(chain.len());
+    for (slot, window_id) in chain.iter().enumerate() {
+        let Some((node_id, _)) = tree.find_leaf(*window_id) else {
+            return Err(ProbeFailure::Failed(format!(
+                "Slot Drag tree had no leaf for Window Chain member #{}",
+                window_id.0
+            )));
+        };
+        let Some(slot_rect) = layouts.get(&node_id).copied() else {
+            return Err(ProbeFailure::Failed(format!(
+                "Slot Drag tree computed no Slot rect for #{}; tree={tree_response}",
+                window_id.0
+            )));
+        };
+        let live_frame = desktop
+            .live_window(*window_id)
+            .ok()
+            .flatten()
+            .and_then(|window| window.frame);
+        let state = read_slot_state(desktop, *window_id, live_frame, slot_rect, screen, &config);
+        slots.push(SlotObservation {
+            slot,
+            window: *window_id,
+            slot_rect,
+            live_frame,
+            state,
+        });
+    }
+    Ok(slots)
+}
+
+/// Production layout selection for one Slot, retried across the same warming
+/// AX generations as [`live_frame`]: the probe's own window observer
+/// invalidates the shared snapshot on every fact change, so a single constraint
+/// read can fail transiently. Twenty pumped turns of 100 ms are the existing
+/// probe budget; a constraint that never becomes readable stays `None` and
+/// fails the fixture precondition instead of being treated as unconstrained.
+fn read_slot_state(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    live_frame: Option<Rect>,
+    slot_rect: Rect,
+    screen: Rect,
+    config: &LayoutConfig,
+) -> Option<WindowTileState> {
+    let mut last_error = None;
+    for attempt in 0..SLOT_LIMIT_ATTEMPTS {
+        match desktop.size_limits(window_id) {
+            Ok(limits) => {
+                return Some(evaluate_window_state_with_frame(
+                    limits, live_frame, slot_rect, screen, config,
+                ));
+            }
+            Err(error) => last_error = Some(error),
+        }
+        if attempt + 1 < SLOT_LIMIT_ATTEMPTS {
+            pump_main_loop(SLOT_LIMIT_INTERVAL);
+        }
+    }
+    probe_log!(
+        "real_daemon_slot_drag_slot_limits_unreadable window:{} after:{SLOT_LIMIT_ATTEMPTS} pumped attempts reason:{}",
+        window_id.0,
+        last_error.map_or_else(|| "unknown".to_string(), |error| error.to_string())
+    );
+    None
+}
+
+fn describe_slots(slots: &[SlotObservation], focus: WindowId, focus_slot: usize) -> String {
+    let rows = slots
+        .iter()
+        .map(|slot| {
+            let live = slot.live_frame.map_or_else(
+                || "unreadable".to_string(),
+                |frame| {
+                    format!(
+                        "{:.1},{:.1} {:.1}x{:.1}",
+                        frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
+                    )
+                },
+            );
+            format!(
+                "slot:{} window:{} height:{:.1} rect:{:.1},{:.1} {:.1}x{:.1} live:{live} state:{}",
+                slot.slot,
+                slot.window.0,
+                slot.slot_rect.size.height,
+                slot.slot_rect.origin.x,
+                slot.slot_rect.origin.y,
+                slot.slot_rect.size.width,
+                slot.slot_rect.size.height,
+                slot.state_label()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" | ");
+    format!("focus:{} focus_slot:{focus_slot} {rows}", focus.0)
 }
 
 /// The Slot Drag Handle is now a layer inside the daemon's overlay, so it has
