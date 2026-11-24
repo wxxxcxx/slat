@@ -97,8 +97,13 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 配置文件是 `~/.config/spool/init.lua`。全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。
 
 ```lua
-padding = 12
-gap = 12
+-- Space / 屏幕边缘的内边距；四边可分别配置。
+spacePadding = { top = 6, bottom = 6, left = 6, right = 6 }
+
+-- 每个容器自己的内边距，四边统一。窗口可用区域 = 容器矩形 − containerPadding；
+-- 相邻窗口之间的视觉距离 = 2 × containerPadding。
+containerPadding = 6
+
 loopHz = 60                        -- target loop cadence, 1-120 integer; default 60
 windowCornerRadius = 10
 focusWrapping = "off"            -- off | on | force | workspace
@@ -165,6 +170,13 @@ keys = {
   { chord = "ctrl+alt+shift+cmd+q", action = "quit" },
 }
 ```
+
+**从 `padding` / `gap` 迁移。** 旧字段不再读取，也不做静默兼容：加载时会在 stderr 打出迁移警告，`padding` 与 `gap` 都会被忽略。迁移方式是：
+
+- 旧 `padding`（Space 边缘内边距）改名为 `spacePadding`；
+- 旧 `gap` 换算为 `containerPadding = gap / 2`。
+
+旧默认 `padding = { 12, 12, 12, 12 }`、`gap = 12` 与新默认 `spacePadding = 6`（四边）、`containerPadding = 6` 的窗口矩形、间距与屏幕边缘逐像素一致。若只把 `gap` 换成 `containerPadding = 6` 而保留 `spacePadding = 12`，窗口间距仍是 12，但窗口会在朝向屏幕边缘的一侧各缩进 6。
 
 配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config effective` 展示实际生效的快捷键与动作语义，`spool config reset` 是显式出路（会先备份现有文件）。
 

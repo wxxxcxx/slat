@@ -89,11 +89,20 @@ Spine Tree 中由 Window Chain 与 Slot Profile 临时生成的二叉节点，�
 **Ratio（比例权重）**：
 Spine Tree 内部使用的派生比例权重。用户可编辑的源事实是 **Slot Profile**；Spine Tree 的 ratio 由 `profile[k] / (1 - profile[k])` 计算，不独立保存。
 
-**Gap（间隙）**：
-相邻容器之间的布局间距，同时是聚焦气泡底板外扩量的来源。Gap 可以是 0；它不定义分割把手的尺寸或命中区域。
+**Container Padding（容器 padding）**：
+每个容器自己的四边内边距，四边取同一个数值。叶容器的 **Usable Rect** = 容器矩形向内收 Container Padding；相邻两个窗口之间的视觉距离恒为 `2 × Container Padding`。它可以为 0；它不定义分割把手的尺寸或命中区域。配置字段是 `containerPadding`。
 
-**Padding（边距）**：
-屏幕可用区（`visibleFrame`，已排除菜单栏与 Dock）向内再收缩的距离。
+**Space Padding（Space 边距）**：
+屏幕 / Space 可用区（`visibleFrame`，已排除菜单栏与 Dock）四边向内收缩的距离，四边可分别配置。它是 Space 内区的来源，不是窗口间距；窗口到屏幕边缘的距离是 `Space Padding + Container Padding`。配置字段是 `spacePadding`（旧名 `padding`）。
+
+**Container Rect（容器矩形）**：
+布局树算出的矩形。root 容器矩形就是 Space 内区；split 把自己的容器矩形按 `ratios` 密铺给子容器，相邻容器矩形直接相接，不扣间隙。Focus Backdrop 与分割把手使用容器矩形。
+
+**Usable Rect / Window Rect（可用区域 / 窗口矩形）**：
+叶容器的容器矩形向内收 Container Padding 后得到的矩形。真实窗口的 frame、替身代理矩形、截图目标、Slot Drag 与 Stand-in 的 `interaction_rect` 都使用它。
+
+**Gap（间隙，已弃用）**：
+旧模型里相邻窗口之间的完整距离，数值上等于 `2 × Container Padding`。新配置不再读取 `gap`；旧配置里的 `gap` 被忽略。**不得**再用 Gap 描述新几何或写进新配置；查旧文档时把它读作「2 × Container Padding」，换算为 `containerPadding = gap / 2`。
 
 **Maximize（放大）**：
 把当前 Focus Owner 指向的 Managed Window 铺满其当前显示器 `visibleFrame` 的瞬时布局模式；菜单栏与 Dock 保留。它不改 Window Chain、Slot Profile、Focus Owner 或 Floating Layer 顺序，其他 Managed Window 在该模式下被临时 park。
@@ -178,17 +187,14 @@ _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool �
 _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一谈）
 
 **Focus Backdrop（聚焦气泡底板）**：
-垫在聚焦容器下方、向外扩出 `backdropSpread` 的亮色磨砂窗口，用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。
-
-**Backdrop Spread（气泡外扩）**：
-底板比聚焦容器每边多出的宽度，默认 `gap / 2`。
+垫在聚焦容器下方的亮色磨砂窗口，填满该叶容器的 **Container Rect**，也就是窗口 **Usable Rect** 外扩 `Container Padding` 的那圈 padding 带；用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。旧文档里的 `backdropSpread` 就是这个 `Container Padding`，配置已不再读取。
 
 **Split Handle（分割把手）**：
-从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器交界处的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Gap 或两侧容器的几何；Gap 为 0 时覆盖在两侧窗口的交界处。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才显示；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。
+从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才显示；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。
 _避免_：Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
 
 **Split Handle Bounds（分割把手边界）**：
-分割把手药丸条的可见区域，同时也是它接收 hover、cursor 与拖动输入的唯一区域。它不是 Gap：Gap 较窄时，把手边界可以覆盖到两侧窗口上。
+分割把手药丸条的可见区域，同时也是它接收 hover、cursor 与拖动输入的唯一区域。它不是窗口间距：`Container Padding` 较小时，把手边界可以覆盖到两侧窗口上。
 
 **Focus Parent / Focus Child**：
 可编辑 Container Tree 时代的历史命令。Window Chain 是唯一平铺真值时，链没有可聚焦的父 split 或子 container；当前配置解析与焦点 RPC 都拒绝这两个名字。焦点气泡只围绕具体 Window Chain 槽位。
