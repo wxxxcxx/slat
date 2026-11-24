@@ -2,8 +2,8 @@
 
 use crate::snapshot_worker::{SnapshotWorkerEvent, ThreadedSnapshotWorker};
 use spool_domain::{
-    Capture, DiagnosticsReporting, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter,
-    WindowId, WindowReading, WindowWriting,
+    Capture, DiagnosticsReporting, Rect, SnapshotTarget, StandIn, StandInContent,
+    StandInControlsPresentation, StandInPresenter, WindowId, WindowReading, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -206,6 +206,22 @@ impl StandInPresenter for ManagedStandIns {
             let _ = self.writer.raise(stand_in);
         }
     }
+
+    fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+        self.presenter.set_controls_visible(stand_in, visible);
+    }
+
+    fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+        self.presenter.present_controls(stand_in, controls);
+    }
+
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+        self.presenter.stand_in_window_number(stand_in)
+    }
+
+    fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        self.presenter.stand_in_window_frame(stand_in)
+    }
 }
 
 impl EngineStandIns for ManagedStandIns {
@@ -391,8 +407,9 @@ mod tests {
     use super::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
     use crate::snapshot_worker::SnapshotWorkerEvent;
     use spool_domain::{
-        Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, WindowId,
-        WindowScreenshot, WindowWriteError, WindowWriting,
+        Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInControl, StandInControlState,
+        StandInControlsPresentation, StandInPresenter, WindowId, WindowScreenshot,
+        WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
     use std::rc::Rc;
@@ -401,6 +418,8 @@ mod tests {
     struct Presenter {
         events: Rc<RefCell<Vec<(WindowId, StandInContent)>>>,
         dismissed: Rc<RefCell<Vec<WindowId>>>,
+        controls_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
+        controls: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
     }
 
     impl StandInPresenter for Presenter {
@@ -414,6 +433,16 @@ mod tests {
 
         fn dismiss(&mut self, stand_in: StandIn) {
             self.dismissed.borrow_mut().push(stand_in);
+        }
+
+        fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+            self.controls_visibility
+                .borrow_mut()
+                .push((stand_in, visible));
+        }
+
+        fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+            self.controls.borrow_mut().push((stand_in, controls));
         }
     }
 
@@ -534,6 +563,53 @@ mod tests {
     }
 
     #[test]
+    fn control_visibility_and_presentation_reach_the_platform_presenter() {
+        let presenter = Presenter::default();
+        let visibility = presenter.controls_visibility.clone();
+        let controls = presenter.controls.clone();
+        let mut managed = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(Rc::new(RefCell::new(Runtime::default()))),
+            Box::new(RecordingWriter::default()),
+        );
+        let window_id = WindowId(71);
+        managed.present(
+            window_id,
+            Rect::new(0.0, 0.0, 400.0, 200.0),
+            StandInContent::Snapshot(None),
+        );
+
+        let presentation = StandInControlsPresentation {
+            controls: vec![
+                StandInControlState {
+                    control: StandInControl::Close,
+                    enabled: true,
+                },
+                StandInControlState {
+                    control: StandInControl::Minimize,
+                    enabled: true,
+                },
+            ],
+            hovered: Some(StandInControl::Close),
+            pressed: Some(StandInControl::Close),
+        };
+        managed.set_controls_visible(window_id, true);
+        managed.present_controls(window_id, presentation.clone());
+        managed.set_controls_visible(window_id, false);
+
+        assert_eq!(
+            visibility.borrow().as_slice(),
+            &[(window_id, true), (window_id, false)],
+            "the wrapper must forward the fade in and out, not swallow it in the trait default"
+        );
+        assert_eq!(
+            controls.borrow().as_slice(),
+            &[(window_id, presentation)],
+            "hover and pressed state must reach the platform presenter through the wrapper"
+        );
+    }
+
+    #[test]
     fn resize_requests_are_written_on_the_calling_engine_loop_thread() {
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let writer = RecordingWriter::default();
@@ -542,6 +618,7 @@ mod tests {
             Box::new(Presenter {
                 events: Rc::default(),
                 dismissed: Rc::default(),
+                ..Presenter::default()
             }),
             Box::new(runtime.clone()),
             Box::new(writer),
@@ -589,6 +666,7 @@ mod tests {
         let presenter = Presenter {
             events: presented.clone(),
             dismissed,
+            ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let mut managed = ManagedStandIns::new(
@@ -646,6 +724,7 @@ mod tests {
         let presenter = Presenter {
             events: presented.clone(),
             dismissed: dismissed.clone(),
+            ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let mut managed = ManagedStandIns::new(
@@ -699,6 +778,7 @@ mod tests {
         let presenter = Presenter {
             events: presented.clone(),
             dismissed: Rc::default(),
+            ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let mut managed = ManagedStandIns::new(
@@ -756,6 +836,7 @@ mod tests {
         let presenter = Presenter {
             events: presented.clone(),
             dismissed: dismissed.clone(),
+            ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let mut managed = ManagedStandIns::new(
@@ -818,6 +899,7 @@ mod tests {
         let presenter = Presenter {
             events: presented.clone(),
             dismissed: dismissed.clone(),
+            ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let mut managed = ManagedStandIns::new(

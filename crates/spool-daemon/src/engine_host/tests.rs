@@ -2,7 +2,8 @@ use super::{
     EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
     INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho,
 };
-use crate::standin_host::EngineStandIns;
+use crate::snapshot_worker::SnapshotWorkerEvent;
+use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
 use spool_domain::SystemEvent;
 use spool_domain::{
     BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
@@ -14613,27 +14614,31 @@ fn host_with_control_standin(
         DomainRect::new(0.0, 0.0, 400.0, 300.0),
         StandInContent::Snapshot(None),
     );
-    {
-        let mut world = world.borrow_mut();
-        world.displays = vec![DisplayInfo {
-            id: DisplayId("test-display".into()),
-            frame: DomainRect::new(0.0, 0.0, 1000.0, 800.0),
-            visible_frame: DomainRect::new(0.0, 0.0, 1000.0, 800.0),
-            menu_bar_height: 0.0,
-            spaces: Some(vec![SpaceInfo {
-                id: SpaceId(7),
-                kind: SpaceType::UserDesktop,
-            }]),
-            current_space: Some(SpaceId(7)),
-            name: "Test Display".into(),
-            is_active: true,
-        }];
-        world.layer_order = vec![standin_window_number(WindowId(1))];
-        world
-            .control_capabilities
-            .insert(WindowId(1), all_controls_enabled());
-    }
+    prepare_control_world(&world);
     (host, world, observer, diagnostics)
+}
+
+/// The display, z-order and capability facts a control hover needs. Shared by
+/// the recording stand-ins and by the production wrapper wired below.
+fn prepare_control_world(world: &Rc<RefCell<TestWorld>>) {
+    let mut world = world.borrow_mut();
+    world.displays = vec![DisplayInfo {
+        id: DisplayId("test-display".into()),
+        frame: DomainRect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: DomainRect::new(0.0, 0.0, 1000.0, 800.0),
+        menu_bar_height: 0.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(7)),
+        name: "Test Display".into(),
+        is_active: true,
+    }];
+    world.layer_order = vec![standin_window_number(WindowId(1))];
+    world
+        .control_capabilities
+        .insert(WindowId(1), all_controls_enabled());
 }
 
 fn control_host() -> (
@@ -14652,6 +14657,125 @@ fn control_diagnostic_count(diagnostics: &TestDiagnostics) -> usize {
         .iter()
         .filter(|event| event.message == "standin control action")
         .count()
+}
+
+/// The platform-side presenter recorder. It stands in for
+/// `SystemStandInPresenter`, so a call recorded here is the last hop before
+/// AppKit draws.
+#[derive(Clone, Default)]
+struct RecordingPlatformPresenter {
+    visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
+    presentations: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
+}
+
+impl StandInPresenter for RecordingPlatformPresenter {
+    fn present(&mut self, _stand_in: StandIn, _rect: DomainRect, _content: StandInContent) {}
+
+    fn dismiss(&mut self, _stand_in: StandIn) {}
+
+    fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+        self.visibility.borrow_mut().push((stand_in, visible));
+    }
+
+    fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+        self.presentations.borrow_mut().push((stand_in, controls));
+    }
+}
+
+struct NoopSnapshotRuntime;
+
+impl SnapshotRuntime for NoopSnapshotRuntime {
+    fn start(&mut self) {}
+    fn stop(&mut self) {}
+    fn register(&self, _window_id: WindowId, _generation: u64, _target: SnapshotTarget) {}
+    fn unregister(&self, _window_id: WindowId) {}
+    fn resize_completed(
+        &self,
+        _window_id: WindowId,
+        _generation: u64,
+        _result: Result<(), String>,
+    ) {
+    }
+    fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
+        Vec::new()
+    }
+}
+
+struct NoopWriter;
+
+impl WindowWriting for NoopWriter {
+    fn place(
+        &self,
+        _window_id: WindowId,
+        _frame: DomainRect,
+        _clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+}
+
+/// The engine only ever holds `Box<dyn EngineStandIns>`, and production puts
+/// `ManagedStandIns` there. A recording `EngineStandIns` bypasses that wrapper,
+/// so hover can look correct in tests while the platform never hears about it.
+/// This test drives the real wrapper and asserts the platform-side presenter
+/// records the fade and the hover/pressed presentation.
+#[test]
+fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper() {
+    let platform = RecordingPlatformPresenter::default();
+    let visibility = platform.visibility.clone();
+    let presentations = platform.presentations.clone();
+    let mut managed = ManagedStandIns::new(
+        Box::new(platform),
+        Box::new(NoopSnapshotRuntime),
+        Box::new(NoopWriter),
+    );
+    managed.present(
+        WindowId(1),
+        DomainRect::new(0.0, 0.0, 400.0, 300.0),
+        StandInContent::Snapshot(None),
+    );
+    let (mut host, world, _diagnostics) = host_with_state_and_config(
+        LayoutConfig::default(),
+        Box::new(managed),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    prepare_control_world(&world);
+
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert_eq!(
+        visibility.borrow().last().copied(),
+        Some((WindowId(1), true)),
+        "the wrapper must forward the fade-in, not fall into the trait default"
+    );
+    let presentation = presentations
+        .borrow()
+        .last()
+        .cloned()
+        .expect("hover presents the controls to the platform");
+    assert_eq!(presentation.0, WindowId(1));
+    assert_eq!(presentation.1.hovered, Some(StandInControl::Close));
+
+    host.update_standin_control_hover(Point::new(700.0, 700.0));
+    assert_eq!(
+        visibility.borrow().last().copied(),
+        Some((WindowId(1), false)),
+        "leaving the stand-in must reach the platform and hide the cluster"
+    );
 }
 
 #[test]
