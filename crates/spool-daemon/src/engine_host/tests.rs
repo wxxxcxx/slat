@@ -26,7 +26,7 @@ use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
     ScriptedScenario, ScriptedWindowWriter,
 };
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc;
@@ -53,6 +53,11 @@ struct TestWorld {
     fail_live_until_snapshot_ensured: bool,
     fail_live_after_write_for: Option<WindowId>,
     fail_displays: bool,
+    /// Number of upcoming live display reads that fail before the inventory
+    /// becomes readable again. Models one Space's exit losing the read while a
+    /// sibling Space still sees it. A `Cell` keeps the read path on a shared
+    /// borrow, so nested reads from one call stay legal.
+    fail_displays_for_reads: Cell<usize>,
     fail_active_space: bool,
     fail_windows: bool,
     /// Models a background AX snapshot that was invalidated by the window
@@ -141,6 +146,7 @@ impl Default for TestWorld {
             fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_displays_for_reads: Cell::new(0),
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
@@ -507,6 +513,13 @@ impl DisplayAndSpaceReading for TestDesktop {
         let world = self.0.borrow();
         if world.fail_displays {
             return Err(ReadError::Unavailable("synthetic display read".into()));
+        }
+        let remaining_failures = world.fail_displays_for_reads.get();
+        if remaining_failures > 0 {
+            world.fail_displays_for_reads.set(remaining_failures - 1);
+            return Err(ReadError::Unavailable(
+                "synthetic transient display read".into(),
+            ));
         }
         if !world.displays.is_empty() {
             return Ok(world.displays.clone());
@@ -1256,6 +1269,7 @@ fn host_with_state_and_config(
         fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_displays_for_reads: Cell::new(0),
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -2122,6 +2136,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_displays_for_reads: Cell::new(0),
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
@@ -2643,6 +2658,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_displays_for_reads: Cell::new(0),
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
@@ -3348,6 +3364,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_displays_for_reads: Cell::new(0),
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -3597,6 +3614,202 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
         spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
         "the retried topology exit restores the parked neighbour: {:?}",
         world.borrow().frames[&WindowId(2)]
+    );
+}
+
+#[test]
+fn display_change_without_a_maximize_does_not_cancel_one_entered_later() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+
+    // A topology change while nothing is maximizing leaves no lifecycle work
+    // behind: there is no Maximize of that moment for the exit to end.
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    assert!(host.engine.maximizing_spaces().is_empty());
+
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    // Maximize activates its target, and later window facts mark the
+    // reconcile dirty. Neither tick may apply the older topology change to
+    // the Maximize the user entered after it.
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(2)));
+    host.on_tick();
+
+    assert_eq!(
+        host.engine.maximize_target(),
+        Some(WindowId(1)),
+        "a display change that predates the Maximize must not end it"
+    );
+}
+
+#[test]
+fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    // The Space was maximizing at the change, so the first dirty tick owns an
+    // exit for it.
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_none(),
+        "the topology exit ends the Maximize that existed at trigger time"
+    );
+
+    // The user presses Maximize again after the change. This state was never
+    // part of the trigger snapshot, so later ticks must leave it alone.
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(2)));
+    host.on_tick();
+
+    assert_eq!(
+        host.engine
+            .maximize_for_space(SpaceId(7))
+            .map(|state| state.target),
+        Some(WindowId(1)),
+        "once the triggered exit ran, a later Maximize in the same Space stays"
+    );
+}
+
+#[test]
+fn display_change_exit_keeps_a_space_whose_display_read_failed() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(2)));
+
+    {
+        let mut world = world.borrow_mut();
+        world.space = SpaceId(8);
+        world.windows.push(live_window(WindowId(3)));
+        world.windows.push(live_window(WindowId(4)));
+        world.spaces.insert(WindowId(3), vec![SpaceId(8)]);
+        world.spaces.insert(WindowId(4), vec![SpaceId(8)]);
+        world
+            .frames
+            .insert(WindowId(3), Rect::new(0.0, 25.0, 500.0, 750.0));
+        world
+            .frames
+            .insert(WindowId(4), Rect::new(500.0, 25.0, 500.0, 750.0));
+    }
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
+    host.on_tick();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    host.engine.set_focused_window(Some(WindowId(3)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert!(host.engine.parks_real_window(WindowId(4)));
+    assert_eq!(
+        host.engine.maximizing_spaces(),
+        vec![SpaceId(7), SpaceId(8)]
+    );
+
+    // Both Spaces owe the topology exit, but the pass reads the display
+    // inventory once per Space and the first read fails. Space 7 must stay
+    // pending instead of being cleared by Space 8's success.
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    world.borrow().fail_displays_for_reads.set(1);
+    host.on_tick();
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_some(),
+        "a Space whose display facts were unreadable keeps its exit pending"
+    );
+    assert!(
+        host.engine.maximize_for_space(SpaceId(8)).is_none(),
+        "the Space whose display facts were readable still exits"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message.contains("maximize lifecycle exit")),
+        "the deferred exit is diagnosed: {:?}",
+        diagnostics.0.borrow()
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(4)], &[display]),
+        "the readable Space's parked neighbour returns: {:?}",
+        world.borrow().frames[&WindowId(4)]
+    );
+
+    // The next readable pass retries only the Space that still owes an exit.
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+    assert!(
+        host.engine.maximize_for_space(SpaceId(7)).is_none(),
+        "the retained Space exits once its display facts become readable"
+    );
+    assert!(
+        spool_domain::frame_is_visible(world.borrow().frames[&WindowId(2)], &[display]),
+        "the retried exit restores Space 7's parked neighbour: {:?}",
+        world.borrow().frames[&WindowId(2)]
+    );
+
+    // Both exits are done, so the intent is gone: a Maximize entered now is
+    // untouched by later dirty ticks.
+    world.borrow_mut().focused_window = Some(WindowId(3));
+    host.engine.set_focused_window(Some(WindowId(3)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
+    host.on_tick();
+    assert!(
+        host.engine.maximize_for_space(SpaceId(8)).is_some(),
+        "once every triggered exit ran, later Maximize state is never retired"
     );
 }
 
@@ -7189,6 +7402,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_displays_for_reads: Cell::new(0),
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -7321,6 +7535,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         fail_live_until_snapshot_ensured: false,
         fail_live_after_write_for: None,
         fail_displays: false,
+        fail_displays_for_reads: Cell::new(0),
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -7519,6 +7734,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fail_live_until_snapshot_ensured: false,
             fail_live_after_write_for: None,
             fail_displays: false,
+            fail_displays_for_reads: Cell::new(0),
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,

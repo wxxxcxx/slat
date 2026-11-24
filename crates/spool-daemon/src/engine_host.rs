@@ -295,9 +295,35 @@ where
     controls: StandInControlsState,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct MaximizeExitTriggers {
-    displays_changed: bool,
+    /// Spaces that held transient Maximize state when the display topology
+    /// changed and still owe that lifecycle exit. Snapshotting the set at the
+    /// trigger keeps the intent scoped to the state it was created for: a
+    /// Maximize the user enters afterwards is never a member (ADR-0032
+    /// constraint 2).
+    pending_spaces: BTreeSet<SpaceId>,
+    /// Spaces whose deferred exit has already been diagnosed, so retrying on
+    /// every dirty tick does not repeat the same event.
+    reported_failures: BTreeSet<SpaceId>,
+}
+
+/// What one lifecycle exit attempt achieved for a Space.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum MaximizeExitAttempt {
+    /// Maximize ended and its parked neighbours were restored.
+    Exited,
+    /// The Space no longer holds transient Maximize state; nothing to retry.
+    NothingToExit,
+    /// Live display facts were unreadable, so no exit plan could be built. The
+    /// Space still owes an exit (ADR-0032 constraint 3).
+    Deferred(String),
+}
+
+impl MaximizeExitAttempt {
+    fn exited(&self) -> bool {
+        matches!(self, Self::Exited)
+    }
 }
 
 /// One visible-Space sync. `visible` is `None` when the Space inventory itself
@@ -655,7 +681,7 @@ where
                 .engine
                 .maximize_for_space(space)
                 .and_then(|state| state.parked_return_frames.get(&target).copied());
-            if !self.exit_maximize_in_space(space) {
+            if !self.exit_maximize_in_space(space).exited() {
                 return EngineCommandResult::Maximized {
                     outcome: MaximizeOutcome::Unsupported,
                 };
@@ -962,7 +988,7 @@ where
                 outcome: MaximizeOutcome::Unsupported,
             };
         };
-        if self.exit_maximize_in_space(space) {
+        if self.exit_maximize_in_space(space).exited() {
             EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::Exited,
             }
@@ -977,31 +1003,44 @@ where
     /// transient Maximize state. Layout Memory is about to be dropped or
     /// paused as a whole, so leaving a background Space behind would strand
     /// its parked neighbours.
-    fn exit_maximize_in_all_spaces(&mut self) -> bool {
-        let spaces = self.engine.maximizing_spaces();
-        let mut exited = false;
-        for space in spaces {
-            exited |= self.exit_maximize_in_space(space);
-        }
-        exited
+    ///
+    /// The result names what this pass achieved per Space instead of a single
+    /// aggregate flag: one Space's success must never imply another Space's
+    /// pending exit is done (ADR-0032 constraint 3).
+    fn exit_maximize_in_all_spaces(&mut self) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
+        self.exit_maximize_in_spaces(self.engine.maximizing_spaces())
+    }
+
+    /// One lifecycle exit pass over exactly `spaces`. A `Deferred` Space still
+    /// owes its exit; every other entry is resolved.
+    fn exit_maximize_in_spaces(
+        &mut self,
+        spaces: impl IntoIterator<Item = SpaceId>,
+    ) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
+        spaces
+            .into_iter()
+            .map(|space| (space, self.exit_maximize_in_space(space)))
+            .collect()
     }
 
     /// Ends Maximize for one Known Space and restores its target and parked
     /// neighbours. The caller owns whether this Space is current: lifecycle
     /// exits may target a display that just disappeared.
-    fn exit_maximize_in_space(&mut self, space: spool_domain::SpaceId) -> bool {
-        let Some(display) = self.desktop.displays().ok().and_then(|displays| {
-            displays
+    fn exit_maximize_in_space(&mut self, space: spool_domain::SpaceId) -> MaximizeExitAttempt {
+        let display = match self.desktop.displays() {
+            Ok(displays) => displays
                 .iter()
                 .find(|display| display.current_space == Some(space))
                 .or_else(|| displays.iter().find(|display| display.is_active))
                 .or_else(|| displays.first())
-                .cloned()
-        }) else {
-            return false;
+                .cloned(),
+            Err(error) => return MaximizeExitAttempt::Deferred(error.to_string()),
+        };
+        let Some(display) = display else {
+            return MaximizeExitAttempt::Deferred("no display facts available".into());
         };
         let Some(exit) = self.engine.stop_maximize_in_space(space) else {
-            return false;
+            return MaximizeExitAttempt::NothingToExit;
         };
 
         // The target's cover is no longer wanted: the exit plan re-evaluates
@@ -1045,7 +1084,7 @@ where
             self.raise_floating_windows();
         }
         self.present_backdrop();
-        true
+        MaximizeExitAttempt::Exited
     }
 
     pub(crate) fn move_floating_by(&mut self, dx: f64, dy: f64) -> FloatingMoveOutcome {

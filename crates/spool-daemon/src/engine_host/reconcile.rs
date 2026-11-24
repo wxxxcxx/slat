@@ -1,8 +1,9 @@
-use super::EngineHost;
+use super::{EngineHost, MaximizeExitAttempt};
 use spool_domain::{
-    DiagnosticsReporting, ManualReconcileOutcome, PauseReason, SystemEvent, WindowFactChange,
-    WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ManualReconcileOutcome, PauseReason,
+    SystemEvent, WindowFactChange, WindowWriting,
 };
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A Manual Reconcile makes at most this many sync attempts (the first plus
 /// one re-read after an unreadable membership pass). Each attempt uses the
@@ -72,7 +73,13 @@ where
             // drag's own Space disappeared. Read only the current display/Space
             // facts and cancel the gesture when its owner is no longer visible.
             SystemEvent::DisplaysChanged => {
-                self.maximize_exits.displays_changed = true;
+                // Snapshot the Spaces that are maximizing now. The exit this
+                // topology change leaves behind only covers them; a Maximize
+                // the user presses later is not a member, so an older intent
+                // can never cancel a newer operation (ADR-0032 constraint 2).
+                self.maximize_exits.pending_spaces =
+                    self.engine.maximizing_spaces().into_iter().collect();
+                self.maximize_exits.reported_failures.clear();
                 self.cancel_slot_drag();
                 self.cancel_pointer_interactions_outside_visible_spaces();
                 self.clear_standin_controls();
@@ -328,13 +335,36 @@ where
         outcome
     }
 
+    /// Run the lifecycle exits a display topology change left pending, limited
+    /// to the Spaces that were maximizing at that moment. A Space leaves the
+    /// set only after its exit actually ran, so one Space's success cannot
+    /// discard another's retry.
     fn finish_maximize_lifecycle_exits(&mut self) {
-        if !self.maximize_exits.displays_changed {
+        if self.maximize_exits.pending_spaces.is_empty() {
             return;
         }
-        if !self.exit_maximize_in_all_spaces() {
-            return;
+        let spaces = std::mem::take(&mut self.maximize_exits.pending_spaces);
+        let mut pending = BTreeSet::new();
+        for (space, attempt) in self.exit_maximize_in_spaces(spaces) {
+            let MaximizeExitAttempt::Deferred(reason) = attempt else {
+                continue;
+            };
+            pending.insert(space);
+            if self.maximize_exits.reported_failures.insert(space) {
+                let mut fields = BTreeMap::new();
+                fields.insert("space".into(), space.0.to_string());
+                fields.insert("reason".into(), reason);
+                self.diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Error,
+                    "maximize lifecycle exit deferred",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            }
         }
-        self.maximize_exits.displays_changed = false;
+        self.maximize_exits
+            .reported_failures
+            .retain(|space| pending.contains(space));
+        self.maximize_exits.pending_spaces = pending;
     }
 }
