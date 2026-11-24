@@ -165,7 +165,7 @@ impl TestDesktop {
         display: Option<&DisplayId>,
         allow_when_ax_failed: bool,
     ) -> Result<Vec<Window>, ReadError> {
-        let mut world = self.0.borrow_mut();
+        let world = self.0.borrow_mut();
         if !allow_when_ax_failed
             && (world.fail_windows
                 || world.fail_windows_until_snapshot_ensured

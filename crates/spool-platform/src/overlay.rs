@@ -994,7 +994,7 @@ mod tests {
         let observed = without_implicit_animations(|| {
             let outer = objc2_quartz_core::CATransaction::disableActions();
             let nested =
-                without_implicit_animations(|| objc2_quartz_core::CATransaction::disableActions());
+                without_implicit_animations(objc2_quartz_core::CATransaction::disableActions);
             (outer, nested)
         });
         assert!(observed.0, "the body must run with actions disabled");
