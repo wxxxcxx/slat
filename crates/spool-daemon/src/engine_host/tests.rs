@@ -544,9 +544,12 @@ struct RecordingInteraction {
     /// key after an update is the seam-level proof that the window was reused
     /// instead of destroyed and recreated.
     slot_handle_windows: Rc<RefCell<BTreeMap<SpaceId, u64>>>,
-    split_handle_windows: Rc<RefCell<BTreeMap<(SpaceId, spool_domain::NodeId, usize), u64>>>,
+    split_handle_windows: SplitHandleWindows,
     next_handle_window: Rc<RefCell<u64>>,
 }
+
+type SplitHandleWindowKey = (SpaceId, spool_domain::NodeId, usize);
+type SplitHandleWindows = Rc<RefCell<BTreeMap<SplitHandleWindowKey, u64>>>;
 
 type RecordedPlacements = Rc<RefCell<Vec<(SpaceId, Vec<spool_domain::SplitHandlePlacement>)>>>;
 
