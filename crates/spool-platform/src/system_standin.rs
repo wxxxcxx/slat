@@ -10,13 +10,12 @@ use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
     DisplayAndSpaceReading, ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInControl, StandInControlsPresentation, StandInControlsPresentationSpec,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StandInWindowAttributes {
     pub window_id: WindowId,
     pub level: i64,
@@ -30,13 +29,6 @@ pub struct StandInWindowAttributes {
     pub stretches_snapshot: bool,
     pub snapshot_fills_bounds: bool,
     pub badge: StandInBadgeAttributes,
-    /// Whether the blur band exists (controls enabled and blur on).
-    pub band_enabled: bool,
-    pub controls_visible: bool,
-    pub controls_opacity: f64,
-    /// Button frames in stand-in-local top-left points, only for drawn
-    /// buttons.
-    pub button_frames: Vec<(StandInControl, Rect)>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -71,7 +63,6 @@ struct StandInWindow {
     snapshot_view: Retained<NSImageView>,
     icon_view: Retained<NSImageView>,
     owner_pid: Option<ProcessId>,
-    controls: Option<super::standin_controls::StandInControlLayers>,
 }
 
 fn snapshot_frame(bounds: NSRect) -> NSRect {
@@ -168,7 +159,6 @@ pub struct SystemStandInPresenter {
     marker: MainThreadMarker,
     desktop: super::SystemDesktop,
     presentation: StandInPresentationSpec,
-    controls: StandInControlsPresentationSpec,
     windows: BTreeMap<WindowId, StandInWindow>,
 }
 
@@ -176,7 +166,6 @@ impl SystemStandInPresenter {
     pub fn new(
         desktop: super::SystemDesktop,
         presentation: StandInPresentationSpec,
-        controls: StandInControlsPresentationSpec,
     ) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "SystemStandInPresenter must be constructed on the main thread".to_string()
@@ -185,7 +174,6 @@ impl SystemStandInPresenter {
             marker,
             desktop,
             presentation,
-            controls,
             windows: BTreeMap::new(),
         })
     }
@@ -215,24 +203,6 @@ impl SystemStandInPresenter {
                     && (frame.size.width - bounds.size.width).abs() < f64::EPSILON
                     && (frame.size.height - bounds.size.height).abs() < f64::EPSILON
             },
-            band_enabled: standin
-                .controls
-                .as_ref()
-                .is_some_and(super::standin_controls::StandInControlLayers::band_enabled),
-            controls_visible: standin
-                .controls
-                .as_ref()
-                .is_some_and(super::standin_controls::StandInControlLayers::controls_visible),
-            controls_opacity: standin
-                .controls
-                .as_ref()
-                .map(super::standin_controls::StandInControlLayers::controls_opacity)
-                .unwrap_or(0.0),
-            button_frames: standin
-                .controls
-                .as_ref()
-                .map(super::standin_controls::StandInControlLayers::button_frames)
-                .unwrap_or_default(),
             badge: StandInBadgeAttributes {
                 frame: Rect::new(
                     icon_frame.origin.x,
@@ -345,22 +315,6 @@ impl SystemStandInPresenter {
             effect_view.addSubview(&icon_view);
             window.setContentView(Some(&effect_view));
 
-            snapshot_view.setWantsLayer(true);
-            let controls = if self.controls.enabled {
-                match (snapshot_view.layer(), effect_view.layer()) {
-                    (Some(snapshot_layer), Some(effect_layer)) => {
-                        Some(super::standin_controls::StandInControlLayers::new(
-                            self.controls,
-                            &snapshot_layer,
-                            &effect_layer,
-                        ))
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            };
-
             let owner_pid = badge_owner_pid(
                 stand_in,
                 |stand_in| {
@@ -388,7 +342,6 @@ impl SystemStandInPresenter {
                     snapshot_view,
                     icon_view,
                     owner_pid,
-                    controls,
                 },
             );
         }
@@ -422,12 +375,6 @@ impl StandInPresenter for SystemStandInPresenter {
         let visibility = child_visibility(&content);
         window.snapshot_view.setHidden(visibility.snapshot_hidden);
         window.icon_view.setHidden(visibility.icon_hidden);
-        if let Some(controls) = window.controls.as_mut() {
-            controls.set_standin_size(spool_domain::Size::new(
-                bounds.size.width,
-                bounds.size.height,
-            ));
-        }
 
         match content {
             StandInContent::Snapshot(Some(screenshot)) => {
@@ -439,9 +386,6 @@ impl StandInPresenter for SystemStandInPresenter {
                 };
                 if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
                     window.snapshot_view.setImage(Some(&image));
-                }
-                if let Some(controls) = window.controls.as_mut() {
-                    controls.set_snapshot(&screenshot);
                 }
             }
             StandInContent::Snapshot(None) => {
@@ -456,26 +400,6 @@ impl StandInPresenter for SystemStandInPresenter {
     fn dismiss(&mut self, stand_in: StandIn) {
         if let Some(window) = self.windows.remove(&stand_in) {
             window.window.orderOut(None);
-        }
-    }
-
-    fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
-        if let Some(controls) = self
-            .windows
-            .get_mut(&stand_in)
-            .and_then(|window| window.controls.as_mut())
-        {
-            controls.set_visible(visible);
-        }
-    }
-
-    fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
-        if let Some(layers) = self
-            .windows
-            .get_mut(&stand_in)
-            .and_then(|window| window.controls.as_mut())
-        {
-            layers.present(&controls);
         }
     }
 

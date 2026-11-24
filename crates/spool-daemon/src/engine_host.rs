@@ -5,14 +5,12 @@ mod diagnostics;
 mod interaction;
 mod reconcile;
 mod shutdown;
-mod standin_controls;
 mod standin_space;
 mod startup;
 #[cfg(test)]
 mod tests;
 
 pub(crate) use diagnostics::FileDiagnostics;
-use standin_controls::StandInControlsState;
 use standin_space::StandInSpaceReconciler;
 
 use crate::debug_seam::e2e_empty_desktop;
@@ -292,7 +290,6 @@ where
     pending_maximize_standin_dismiss: BTreeSet<WindowId>,
     maximize_exits: MaximizeExitTriggers,
     standin_space: StandInSpaceReconciler,
-    controls: StandInControlsState,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -322,8 +319,6 @@ where
 {
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
-        let controls_presentation =
-            spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
         let EngineHostDependencies {
             desktop,
             writer,
@@ -388,7 +383,6 @@ where
             pending_maximize_standin_dismiss: BTreeSet::new(),
             maximize_exits: MaximizeExitTriggers::default(),
             standin_space: StandInSpaceReconciler::default(),
-            controls: StandInControlsState::new(controls_presentation),
         }
     }
 
@@ -753,7 +747,6 @@ where
     fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
         self.dismiss_pending_maximize_standin();
         let writer = InteractiveWindowWriter(&self.writer);
-        let writer = standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
         let report = self.engine.apply_maximize_layout(
             display.visible_frame,
             &self.desktop,
@@ -1011,8 +1004,6 @@ where
         let placements = self.maximize_exit_placements(space, &exit, &display);
         let report = {
             let writer = InteractiveWindowWriter(&self.writer);
-            let writer =
-                standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
             self.engine.apply_maximize_exit_placements(
                 space,
                 &placements,
@@ -2551,7 +2542,6 @@ where
             }
         }
         self.retain_managed_standins();
-        self.refresh_standin_control_capabilities();
         self.sync_standin_visibility(&visible);
         // Processing several visible Spaces temporarily changes the model's
         // current tree. Restore the active display's Space before focus
@@ -3035,7 +3025,6 @@ where
             return;
         }
         let writer = InteractiveWindowWriter(&self.writer);
-        let writer = standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
         let report = self.engine.apply_interactive_layout(
             display.visible_frame,
             &writer,
@@ -3079,12 +3068,10 @@ where
             self.apply_maximize_layout_for(display);
             return;
         }
-        let writer =
-            standin_controls::ControlGraceWriter::new(&self.writer, self.controls.pending());
         let report = self.engine.apply_layout(
             display.visible_frame,
             &self.desktop,
-            &writer,
+            &self.writer,
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );

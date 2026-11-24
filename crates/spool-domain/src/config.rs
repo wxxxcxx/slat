@@ -128,26 +128,6 @@ impl Default for BackdropConfig {
     }
 }
 
-/// User-facing switch for the stand-in controls and their blur band.
-///
-/// `enabled = false` restores the pre-controls stand-in exactly: no band, no
-/// buttons, no capability reads. `blur = false` keeps the buttons but leaves
-/// the snapshot's own traffic lights uncovered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct StandInControlsConfig {
-    pub enabled: bool,
-    pub blur: bool,
-}
-
-impl Default for StandInControlsConfig {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            blur: true,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutConfig {
     /// Inset from the display's visible frame to the Space's inner area.
@@ -163,7 +143,6 @@ pub struct LayoutConfig {
     pub window_corner_radius: f64,
     pub focus_wrapping: FocusWrapping,
     pub backdrop: BackdropConfig,
-    pub standin_controls: StandInControlsConfig,
     /// Preset focused shares visited by the cycle shortcut, ascending.
     pub ratio_presets: Vec<f64>,
     /// Focused-share delta applied by the grow/shrink shortcuts.
@@ -184,7 +163,6 @@ impl Default for LayoutConfig {
             window_corner_radius: 10.0,
             focus_wrapping: FocusWrapping::Off,
             backdrop: BackdropConfig::default(),
-            standin_controls: StandInControlsConfig::default(),
             ratio_presets: DEFAULT_RATIO_PRESETS.to_vec(),
             ratio_step: DEFAULT_RATIO_STEP,
             key_bindings: Vec::new(),

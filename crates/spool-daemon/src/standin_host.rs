@@ -57,22 +57,6 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn stand_in_at(&self, _point: spool_domain::Point) -> Option<WindowId> {
         None
     }
-    /// The presented rect of one stand-in, used for control layout and reveal.
-    fn stand_in_rect(&self, _window_id: WindowId) -> Option<Rect> {
-        None
-    }
-    /// The Spool-owned platform window number for one presented stand-in, for
-    /// the z-order guard before dispatching a control action.
-    fn standin_window_number(&self, _window_id: WindowId) -> Option<WindowId> {
-        None
-    }
-    /// Every presented stand-in, so capability probing can visit them.
-    fn presented_windows(&self) -> Vec<WindowId> {
-        Vec::new()
-    }
-    /// Suppress presenting this window's stand-in while a control action is in
-    /// its grace period: the real window was just revealed above it.
-    fn set_control_grace(&mut self, _windows: &BTreeSet<WindowId>) {}
     /// Every presented stand-in as `(engine window id, Spool-owned platform
     /// window number)`. Space reconciliation reads the platform window's actual
     /// Spaces from this number; stand-ins without a platform window are absent.
@@ -108,10 +92,6 @@ pub(crate) struct ManagedStandIns {
     visible_windows: BTreeSet<WindowId>,
     last_screenshots: BTreeMap<WindowId, spool_domain::WindowScreenshot>,
     next_generation: u64,
-    /// Windows whose stand-in must not order front while a control action's
-    /// grace period is open. Their rects and screenshots are still tracked so
-    /// the cover reappears unchanged if the action fails.
-    control_grace: BTreeSet<WindowId>,
 }
 
 impl ManagedStandIns {
@@ -130,7 +110,6 @@ impl ManagedStandIns {
             visible_windows: BTreeSet::new(),
             last_screenshots: BTreeMap::new(),
             next_generation: 0,
-            control_grace: BTreeSet::new(),
         }
     }
 
@@ -161,16 +140,13 @@ impl StandInPresenter for ManagedStandIns {
             }
             other => other,
         };
-        if !self.control_grace.contains(&stand_in) {
-            self.presenter.present(stand_in, rect, effective_content);
-        }
+        self.presenter.present(stand_in, rect, effective_content);
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
         self.unregister_snapshot(stand_in);
         self.last_screenshots.remove(&stand_in);
         self.visible_windows.remove(&stand_in);
-        self.control_grace.remove(&stand_in);
         if self.presented_rects.remove(&stand_in).is_some() {
             self.presenter.dismiss(stand_in);
         }
@@ -220,7 +196,6 @@ impl EngineStandIns for ManagedStandIns {
         self.active_worker_targets.clear();
         self.visible_windows.clear();
         self.last_screenshots.clear();
-        self.control_grace.clear();
     }
 
     fn drain_events(&mut self) {
@@ -236,15 +211,10 @@ impl EngineStandIns for ManagedStandIns {
                 continue;
             }
             if let SnapshotWorkerEvent::ResizeRequest { frame, .. } = event {
-                let result = if self.control_grace.contains(&window_id) {
-                    // A control action owns this window's frame until its
-                    // grace period ends; parking it would undo a reveal.
-                    Ok(())
-                } else {
-                    self.writer
-                        .park_interactive(window_id, frame)
-                        .map_err(|error| error.to_string())
-                };
+                let result = self
+                    .writer
+                    .park_interactive(window_id, frame)
+                    .map_err(|error| error.to_string());
                 self.snapshots
                     .resize_completed(window_id, *generation, result);
                 continue;
@@ -283,7 +253,6 @@ impl EngineStandIns for ManagedStandIns {
         self.active_worker_targets.clear();
         self.visible_windows.clear();
         self.last_screenshots.clear();
-        self.control_grace.clear();
     }
 
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {
@@ -340,22 +309,6 @@ impl EngineStandIns for ManagedStandIns {
         self.presented_rects
             .iter()
             .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
-    }
-
-    fn stand_in_rect(&self, window_id: WindowId) -> Option<Rect> {
-        self.presented_rects.get(&window_id).copied()
-    }
-
-    fn standin_window_number(&self, window_id: WindowId) -> Option<WindowId> {
-        self.presenter.stand_in_window_number(window_id)
-    }
-
-    fn presented_windows(&self) -> Vec<WindowId> {
-        self.presented_rects.keys().copied().collect()
-    }
-
-    fn set_control_grace(&mut self, windows: &BTreeSet<WindowId>) {
-        self.control_grace = windows.clone();
     }
 
     fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {

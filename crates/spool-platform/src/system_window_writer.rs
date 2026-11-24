@@ -141,13 +141,6 @@ impl WindowWriting for SystemWindowWriter {
         Self::invalidate_snapshot();
         result
     }
-
-    fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        let element = self.element(window_id)?;
-        let result = super::accessibility::press_window_button(&element, "AXCloseButton");
-        Self::invalidate_snapshot();
-        result
-    }
 }
 
 fn clamp_axis(value: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {

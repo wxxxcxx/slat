@@ -4,7 +4,7 @@ use mlua::{Table, Value};
 use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
     KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, Size, StandInControlsConfig,
+    RATIO_SHARE_MAX, RATIO_SHARE_MIN, Size,
 };
 use std::collections::HashMap;
 
@@ -29,7 +29,6 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         read_number(&globals, "windowCornerRadius")?.unwrap_or(built_in.window_corner_radius);
     let focus_wrapping = read_focus_wrapping(&globals)?.unwrap_or(built_in.focus_wrapping);
     let backdrop = read_backdrop(&globals, &built_in.backdrop)?;
-    let standin_controls = read_standin_controls(&globals, &built_in.standin_controls)?;
     let ratio_presets = read_ratio_presets(&globals)?.unwrap_or(built_in.ratio_presets);
     let ratio_step = read_ratio_step(&globals)?.unwrap_or(built_in.ratio_step);
     let key_bindings = read_key_bindings(&globals)?;
@@ -45,7 +44,6 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         window_corner_radius,
         focus_wrapping,
         backdrop,
-        standin_controls,
         ratio_presets,
         ratio_step,
         key_bindings,
@@ -159,43 +157,6 @@ fn read_backdrop(
         )?,
         split_resize: read_backdrop_state(&table, "splitResize", built_in.split_resize)?,
         maximized: read_backdrop_state(&table, "maximized", built_in.maximized)?,
-    })
-}
-
-fn read_standin_controls(
-    globals: &Table,
-    built_in: &StandInControlsConfig,
-) -> Result<StandInControlsConfig, ConfigError> {
-    let table = match global(globals, "standinControls")? {
-        Value::Nil => return Ok(*built_in),
-        Value::Table(table) => table,
-        value => return Err(type_mismatch("standinControls", "table", &value)),
-    };
-    for pair in table.clone().pairs::<Value, Value>() {
-        let (key, _) = pair?;
-        let Value::String(key) = key else {
-            return Err(prefixed("standinControls has a non-string field name"));
-        };
-        let key = key.to_str()?.to_owned();
-        if !matches!(key.as_str(), "enabled" | "blur") {
-            return Err(prefixed(format!(
-                "standinControls has unknown field '{key}'"
-            )));
-        }
-    }
-    let boolean = |field: &str, fallback: bool| -> Result<bool, ConfigError> {
-        match table.get::<Value>(field)? {
-            Value::Nil => Ok(fallback),
-            Value::Boolean(value) => Ok(value),
-            value => Err(prefixed(format!(
-                "standinControls.{field} is {}, expected a boolean",
-                value.type_name()
-            ))),
-        }
-    };
-    Ok(StandInControlsConfig {
-        enabled: boolean("enabled", built_in.enabled)?,
-        blur: boolean("blur", built_in.blur)?,
     })
 }
 
@@ -762,59 +723,6 @@ mod tests {
             .border,
             BackdropColor::None
         );
-    }
-
-    #[test]
-    fn standin_controls_default_on_and_accept_each_switch() {
-        let default = parse_source("", "config.lua").unwrap().standin_controls;
-        assert_eq!(
-            default,
-            spool_domain::StandInControlsConfig {
-                enabled: true,
-                blur: true,
-            }
-        );
-
-        let configured = parse_source(
-            "standinControls = { enabled = false, blur = false }",
-            "config.lua",
-        )
-        .unwrap()
-        .standin_controls;
-        assert_eq!(
-            configured,
-            spool_domain::StandInControlsConfig {
-                enabled: false,
-                blur: false,
-            }
-        );
-
-        let partial = parse_source("standinControls = { blur = false }", "config.lua")
-            .unwrap()
-            .standin_controls;
-        assert_eq!(
-            partial,
-            spool_domain::StandInControlsConfig {
-                enabled: true,
-                blur: false,
-            }
-        );
-    }
-
-    #[test]
-    fn invalid_standin_control_values_reject_the_whole_config() {
-        for source in [
-            "standinControls = true",
-            "standinControls = { enabled = \"yes\" }",
-            "standinControls = { blur = 1 }",
-            "standinControls = { unknown = true }",
-        ] {
-            let error = parse_source(source, "config.lua").unwrap_err();
-            assert!(
-                error.to_string().contains("standinControls"),
-                "{source}: {error}"
-            );
-        }
     }
 
     #[test]

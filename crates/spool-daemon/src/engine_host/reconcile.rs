@@ -17,7 +17,6 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
-        self.on_standin_control_window_fact(change);
         if matches!(
             change,
             WindowFactChange::Appeared(_)
@@ -54,11 +53,9 @@ where
             SystemEvent::ApplicationTerminated(pid) => {
                 self.observer.remove_application(pid);
                 self.cancel_all_pointer_interactions();
-                self.clear_standin_controls();
             }
             SystemEvent::ApplicationHidden => {
                 self.cancel_all_pointer_interactions();
-                self.clear_standin_controls();
             }
             // The layout gate is intentionally closed during a split-handle
             // drag, so do not wait for the next reconcile to discover that the
@@ -68,11 +65,9 @@ where
                 self.maximize_exits.displays_changed = true;
                 self.cancel_slot_drag();
                 self.cancel_pointer_interactions_outside_visible_spaces();
-                self.clear_standin_controls();
             }
             SystemEvent::SpaceChanged => {
                 self.cancel_pointer_interactions_outside_visible_spaces();
-                self.clear_standin_controls();
                 // macOS may have hidden the returned Space's overlay with its
                 // previous input shape. Sync its handles and decorations now
                 // instead of waiting for a reconcile that may be gated by an
@@ -111,7 +106,6 @@ where
                     .mark_dirty(spool_domain::DirtyReason::StageManagerChanged);
                 if enabled {
                     self.cancel_all_pointer_interactions();
-                    self.clear_standin_controls();
                     self.interaction.clear_interaction_presentation();
                     self.standins.dismiss_all();
                     self.clear_standin_space_rebuilds();
@@ -142,7 +136,6 @@ where
         // Maximize pass would leave the cover above the real window for as long
         // as the AX snapshot stays invalidated.
         self.dismiss_pending_maximize_standin();
-        self.expire_standin_control_actions();
         self.standins.drain_events();
         if !self.engine.effective_tiling_enabled() {
             return;

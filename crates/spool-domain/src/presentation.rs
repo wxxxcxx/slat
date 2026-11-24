@@ -3,8 +3,6 @@
 //! AppKit objects stay in `spool-platform`; visual choices such as material,
 //! color, level, and proportions live here as explicit engine-owned specs.
 
-use crate::standin_controls::StandInControl;
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresentationMaterial {
     HudWindow,
@@ -25,22 +23,6 @@ pub enum PresentationColor {
     White,
     Label,
     Accent,
-    /// An explicit sRGB colour with its own alpha.
-    Rgba(u8, u8, u8, u8),
-}
-
-impl PresentationColor {
-    /// Resolve to sRGB bytes. The semantic system colours use their standard
-    /// light-appearance values; the only consumer is the raster veil, which
-    /// needs pixels rather than an AppKit colour object.
-    pub const fn rgba8(self) -> (u8, u8, u8, u8) {
-        match self {
-            Self::White => (0xFF, 0xFF, 0xFF, 0xFF),
-            Self::Label => (0x00, 0x00, 0x00, 0xFF),
-            Self::Accent => (0x00, 0x7A, 0xFF, 0xFF),
-            Self::Rgba(red, green, blue, alpha) => (red, green, blue, alpha),
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,107 +72,7 @@ impl Default for StandInPresentationSpec {
     }
 }
 
-/// Product visual values for the stand-in controls drawn inside a Snapshot
-/// Proxy stand-in and for the blur band that covers the lights baked into the
-/// snapshot. Every geometry and colour token lives here; the Apple adapter maps
-/// these values to AppKit primitives without inventing its own constants.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct StandInControlsPresentationSpec {
-    pub enabled: bool,
-    pub blur: bool,
-    pub button_diameter: f64,
-    pub button_gap: f64,
-    pub leading_inset: f64,
-    pub top_inset: f64,
-    pub button_hit_padding: f64,
-    /// How far a glyph is inset from its button edge, as a fraction of the
-    /// button diameter.
-    pub glyph_inset_fraction: f64,
-    /// Darkening applied to a held button, as a multiplier on its colour.
-    pub button_pressed_darken_factor: f64,
-    pub band_width: f64,
-    pub band_height: f64,
-    pub band_corner_radius: f64,
-    pub band_veil_alpha: f64,
-    pub band_fade_exponent: f64,
-    pub band_blur_downscale: f64,
-    /// Smallest downscale used for the blurred copy; below this a stretched
-    /// copy stops reading as blur.
-    pub minimum_blur_downscale: f64,
-    /// Resolution of the generated veil/ramp bitmap, in pixels.
-    pub veil_bitmap_width: u32,
-    pub veil_bitmap_height: u32,
-    pub band_veil_color: PresentationColor,
-    pub minimum_standin_width: f64,
-    pub minimum_standin_height: f64,
-    pub hover_fade_in_seconds: f64,
-    pub hover_fade_out_seconds: f64,
-    pub menu_open_delay_seconds: f64,
-    pub menu_width: f64,
-    pub menu_item_height: f64,
-    pub menu_offset: f64,
-    pub close_color: PresentationColor,
-    pub minimize_color: PresentationColor,
-    pub fullscreen_color: PresentationColor,
-    pub disabled_color: PresentationColor,
-}
-
-impl Default for StandInControlsPresentationSpec {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            blur: true,
-            button_diameter: 14.0,
-            button_gap: 9.0,
-            leading_inset: 9.0,
-            top_inset: 9.0,
-            button_hit_padding: 4.0,
-            glyph_inset_fraction: 0.25,
-            button_pressed_darken_factor: 0.85,
-            band_width: 120.0,
-            band_height: 44.0,
-            band_corner_radius: 10.0,
-            band_veil_alpha: 0.80,
-            band_fade_exponent: 1.2,
-            band_blur_downscale: 14.0,
-            minimum_blur_downscale: 2.0,
-            veil_bitmap_width: 64,
-            veil_bitmap_height: 24,
-            band_veil_color: PresentationColor::Rgba(28, 28, 30, 255),
-            minimum_standin_width: 84.0,
-            minimum_standin_height: 36.0,
-            hover_fade_in_seconds: 0.12,
-            hover_fade_out_seconds: 0.18,
-            menu_open_delay_seconds: 0.32,
-            menu_width: 180.0,
-            menu_item_height: 24.0,
-            menu_offset: 4.0,
-            close_color: PresentationColor::Rgba(0xFF, 0x5F, 0x57, 0xFF),
-            minimize_color: PresentationColor::Rgba(0xFE, 0xBC, 0x2E, 0xFF),
-            fullscreen_color: PresentationColor::Rgba(0x28, 0xC8, 0x40, 0xFF),
-            disabled_color: PresentationColor::Rgba(140, 140, 143, 255),
-        }
-    }
-}
-
-impl StandInControlsPresentationSpec {
-    pub fn from_config(config: &crate::config::StandInControlsConfig) -> Self {
-        Self {
-            enabled: config.enabled,
-            blur: config.blur,
-            ..Self::default()
-        }
-    }
-
-    pub const fn color(&self, control: StandInControl) -> PresentationColor {
-        match control {
-            StandInControl::Close => self.close_color,
-            StandInControl::Minimize => self.minimize_color,
-            StandInControl::Fullscreen => self.fullscreen_color,
-        }
-    }
-}
-
+/// The status a backdrop surface expresses. A window carries at most one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackdropState {
     Focus,

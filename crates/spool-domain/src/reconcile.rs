@@ -39,9 +39,6 @@ pub enum DirtyReason {
     /// but the read is retried a bounded number of times before the engine
     /// waits for the next system event.
     FocusUnreadable,
-    /// A stand-in control action's grace period ended (by matching facts or by
-    /// timeout), so the next reconcile may lay the window out again.
-    ControlActionGrace,
 }
 
 impl DirtyReason {
@@ -68,7 +65,6 @@ impl DirtyReason {
             Self::LayoutFactsUnreadable => "layoutFactsUnreadable",
             Self::ReconcileFactsUnreadable => "reconcileFactsUnreadable",
             Self::FocusUnreadable => "focusUnreadable",
-            Self::ControlActionGrace => "controlActionGrace",
         }
     }
 }

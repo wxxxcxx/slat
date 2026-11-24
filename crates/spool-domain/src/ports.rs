@@ -213,19 +213,6 @@ pub trait WindowReading {
     /// was consumed by a reconcile.
     fn commit_window_snapshot(&self) {}
 
-    /// The traffic-light controls this window exposes through Accessibility.
-    ///
-    /// Read only at a reconcile boundary: a pointer path must never perform
-    /// this AX read. `Ok(None)` means the adapter cannot answer (for example a
-    /// fake), which draws the cluster disabled until the next reconcile
-    /// publishes real capabilities.
-    fn control_capabilities(
-        &self,
-        _window_id: WindowId,
-    ) -> Result<Option<crate::StandInControlCapabilities>, ReadError> {
-        Ok(None)
-    }
-
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError>;
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError>;
@@ -296,12 +283,6 @@ pub trait WindowWriting {
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
-    /// Close the real window through its title-bar close button.
-    fn close(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
-        Err(WindowWriteError::Platform(
-            "this writer cannot close windows".into(),
-        ))
-    }
 }
 
 #[cfg(test)]
