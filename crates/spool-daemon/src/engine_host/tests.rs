@@ -9426,6 +9426,103 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
 }
 
 #[test]
+fn a_screen_covering_source_keeps_its_drag_outline_surface() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let config = current_view(&host.engine).spine_tree().config;
+    let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
+        window_id: WindowId(1),
+        first_seen_seq: 0,
+    }]);
+    let tree = spool_domain::spine_tree(&chain, &spool_domain::SlotProfile::default(), config);
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(tree.root().unwrap().clone())
+            .focused_on_window(WindowId(1))
+            .without_layout_facts(),
+    );
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    let visible = host.target_display().expect("display").visible_frame;
+    world.borrow_mut().latest_window_facts.insert(
+        WindowId(1),
+        spool_domain::WindowFact {
+            frame: Some(visible),
+            is_full_screen: true,
+        },
+    );
+
+    let handle = slot_drag_handle(&host);
+    let center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: center,
+    });
+    let surfaces = last_backdrop_surfaces(&world);
+    assert!(
+        surfaces
+            .iter()
+            .any(|surface| surface.state == BackdropState::DragSource),
+        "a covering window must keep its Floating drag outline: {surfaces:?}"
+    );
+}
+
+#[test]
+fn cancelling_an_invisible_space_slot_drag_clears_that_overlay() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let config = current_view(&host.engine).spine_tree().config;
+    let chain = spool_domain::WindowChain::from_entries(vec![spool_domain::WindowChainEntry {
+        window_id: WindowId(1),
+        first_seen_seq: 0,
+    }]);
+    let tree = spool_domain::spine_tree(&chain, &spool_domain::SlotProfile::default(), config);
+    import_world(
+        &mut host.engine,
+        KnownSpaceWorld::current()
+            .tiled(tree.root().unwrap().clone())
+            .focused_on_window(WindowId(1))
+            .without_layout_facts(),
+    );
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    let handle = slot_drag_handle(&host);
+    let center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: center,
+    });
+    let canceled_space = host.engine.current_space().expect("current space");
+    let presentations_before = world.borrow().backdrop.len();
+
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+
+    let (cleared, presentations) = {
+        let world = world.borrow();
+        let cleared = world.backdrop[presentations_before..]
+            .iter()
+            .zip(&world.backdrop_spaces[presentations_before..])
+            .any(|(surfaces, space)| surfaces.is_none() && *space == Some(canceled_space));
+        (cleared, world.backdrop[presentations_before..].to_vec())
+    };
+    assert!(
+        cleared,
+        "canceling the invisible Space must clear its overlay before any repaint: {presentations:?}"
+    );
+}
+
+#[test]
 fn slot_drag_any_tracked_window_loss_cancels_before_release() {
     for (label, change) in [
         ("target vanished", WindowFactChange::Vanished(WindowId(3))),

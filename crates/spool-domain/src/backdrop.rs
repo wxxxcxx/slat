@@ -176,7 +176,7 @@ pub fn route_backdrop_surfaces(
         if presentation.band_style(surface.state).is_some() {
             routing.band.push(*surface);
         }
-        if presentation.overlay_style(surface.state).is_some() {
+        if presentation.overlay_paint(surface.state).is_some() {
             routing.overlay.push(*surface);
         }
     }
@@ -487,7 +487,7 @@ mod tests {
     }
 
     #[test]
-    fn a_background_only_drag_state_routes_to_the_band_alone() {
+    fn a_drag_state_splits_its_band_tint_and_overlay_outline() {
         let mut presentation = BackdropPresentationSpec::default();
         presentation.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
         let surfaces = [BackdropSurface {
@@ -498,7 +498,14 @@ mod tests {
         }];
         let routing = route_backdrop_surfaces(&presentation, &surfaces);
         assert_eq!(routing.band.len(), 1);
-        assert!(routing.overlay.is_empty());
+        assert_eq!(routing.overlay.len(), 1);
+
+        // Without a configured tint the band has nothing to paint, but the
+        // outline still belongs to the overlay.
+        presentation.drag_target.background = BackdropColor::None;
+        let routing = route_backdrop_surfaces(&presentation, &surfaces);
+        assert!(routing.band.is_empty());
+        assert_eq!(routing.overlay.len(), 1);
     }
 
     #[test]

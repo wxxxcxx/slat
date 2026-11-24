@@ -171,6 +171,13 @@ pub struct BackdropStyle {
     pub collection_behavior: PresentationCollectionBehavior,
 }
 
+/// The only paint the Floating overlay owns for a state: its outline.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropOverlayPaint {
+    pub border: BackdropPaint,
+    pub border_width: f64,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct BackdropPresentationSpec {
     pub focus: BackdropStateStyle,
@@ -207,30 +214,32 @@ impl Default for BackdropPresentationSpec {
                 1.0,
                 band,
             ),
-            // Drag outlines belong to the Floating overlay stage. The
-            // backdrop only contributes an optional padding-band tint here.
+            // Drag outlines belong to the Floating overlay; the band only
+            // contributes an optional padding-band tint. Widths and alphas are
+            // the values the retired per-target feedback windows used, now
+            // drawn on the container rectangle.
             drag_source: state(
                 None,
                 BackdropColor::None,
-                BackdropColor::None,
-                0.0,
-                0.0,
+                BackdropColor::Semantic(PresentationColor::White),
+                3.0,
+                0.92,
                 band,
             ),
             drag_target: state(
                 None,
                 BackdropColor::None,
-                BackdropColor::None,
-                0.0,
-                0.0,
+                BackdropColor::Semantic(PresentationColor::Accent),
+                2.0,
+                0.58,
                 band,
             ),
             drag_target_active: state(
                 None,
                 BackdropColor::None,
-                BackdropColor::None,
-                0.0,
-                0.0,
+                BackdropColor::Semantic(PresentationColor::White),
+                4.0,
+                1.0,
                 band,
             ),
             split_resize: state(
@@ -271,24 +280,20 @@ impl BackdropPresentationSpec {
             }
             return spec;
         }
+        // Every state carries both configured colours. `band_style` strips a
+        // drag state's border and `overlay_paint` exposes only the outline, so
+        // the two presenters never draw the same paint.
         for (state, colors) in [
             (BackdropState::Focus, config.focus),
             (BackdropState::SplitResize, config.split_resize),
             (BackdropState::Maximized, config.maximized),
-        ] {
-            let style = spec.style_mut(state);
-            style.background = colors.background;
-            style.border = colors.border;
-        }
-        // The three drag states keep only their background here. Their
-        // `border` entries stay in the config for the Floating overlay stage;
-        // the backdrop never draws those outlines.
-        for (state, colors) in [
             (BackdropState::DragSource, config.drag_source),
             (BackdropState::DragTarget, config.drag_target),
             (BackdropState::DragTargetActive, config.drag_target_active),
         ] {
-            spec.style_mut(state).background = colors.background;
+            let style = spec.style_mut(state);
+            style.background = colors.background;
+            style.border = colors.border;
         }
         spec
     }
@@ -359,15 +364,19 @@ impl BackdropPresentationSpec {
             .then_some(style)
     }
 
-    /// The border the Floating overlay paints for a state that belongs above
-    /// real windows (`maximized`, and the three drag states once the overlay
-    /// owns their outlines). The overlay is a pure drawing layer here; it never
-    /// contributes to the input shape.
-    pub fn overlay_style(&self, state: BackdropState) -> Option<BackdropStyle> {
+    /// The outline the Floating overlay paints for a state that belongs above
+    /// real windows (`maximized`, and the three drag states). The overlay is a
+    /// pure drawing layer; it never contributes to the input shape and never
+    /// paints the band's background.
+    pub fn overlay_paint(&self, state: BackdropState) -> Option<BackdropOverlayPaint> {
         let style = self.surface_style(state);
         let owned =
             matches!(style.window_level, PresentationWindowLevel::Floating) || state.is_drag();
-        (owned && style.border.is_some()).then_some(style)
+        let border = style.border?;
+        owned.then_some(BackdropOverlayPaint {
+            border,
+            border_width: style.border_width,
+        })
     }
 }
 
@@ -515,7 +524,7 @@ mod tests {
             .expect("focus is a band state");
         assert!(focus.material.is_some());
         assert!(focus.border.is_some());
-        assert!(backdrop.overlay_style(BackdropState::Focus).is_none());
+        assert!(backdrop.overlay_paint(BackdropState::Focus).is_none());
 
         // splitResize also stays on the band.
         let split = backdrop
@@ -527,22 +536,25 @@ mod tests {
         // The maximized state lives above the covering window.
         assert!(backdrop.band_style(BackdropState::Maximized).is_none());
         let maximized = backdrop
-            .overlay_style(BackdropState::Maximized)
+            .overlay_paint(BackdropState::Maximized)
             .expect("maximized belongs to the Floating overlay");
-        assert_eq!(maximized.window_level, PresentationWindowLevel::Floating);
-        assert!(maximized.border.is_some());
+        assert_eq!(maximized.border_width, 1.0);
 
-        // A drag state with no configured colours paints nowhere.
-        for drag in [
-            BackdropState::DragSource,
-            BackdropState::DragTarget,
-            BackdropState::DragTargetActive,
+        // Drag outlines belong to the overlay, never to the band.
+        for (drag, width) in [
+            (BackdropState::DragSource, 3.0),
+            (BackdropState::DragTarget, 2.0),
+            (BackdropState::DragTargetActive, 4.0),
         ] {
             assert!(backdrop.band_style(drag).is_none(), "{drag:?}");
-            assert!(backdrop.overlay_style(drag).is_none(), "{drag:?}");
+            let overlay = backdrop
+                .overlay_paint(drag)
+                .unwrap_or_else(|| panic!("{drag:?} belongs to the overlay"));
+            assert_eq!(overlay.border_width, width, "{drag:?}");
         }
 
-        // A background-only drag state remains a band tint and never a border.
+        // A configured drag background keeps the band tint while the overlay
+        // alone draws the border.
         let mut configured = backdrop;
         configured.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
         let band = configured
@@ -551,6 +563,35 @@ mod tests {
         assert!(band.background.is_some());
         assert!(band.border.is_none());
         assert_eq!(band.border_width, 0.0);
+        assert!(
+            configured
+                .overlay_paint(BackdropState::DragTarget)
+                .is_some()
+        );
+
+        // No configured colours at all: neither presenter paints the state.
+        let mut unpainted = backdrop;
+        for drag in [
+            BackdropState::DragSource,
+            BackdropState::DragTarget,
+            BackdropState::DragTargetActive,
+        ] {
+            let style = match drag {
+                BackdropState::DragSource => &mut unpainted.drag_source,
+                BackdropState::DragTarget => &mut unpainted.drag_target,
+                _ => &mut unpainted.drag_target_active,
+            };
+            style.border = BackdropColor::None;
+            style.border_width = 0.0;
+        }
+        for drag in [
+            BackdropState::DragSource,
+            BackdropState::DragTarget,
+            BackdropState::DragTargetActive,
+        ] {
+            assert!(unpainted.band_style(drag).is_none(), "{drag:?}");
+            assert!(unpainted.overlay_paint(drag).is_none(), "{drag:?}");
+        }
     }
 
     #[test]
@@ -578,17 +619,34 @@ mod tests {
             backdrop.style(BackdropState::Maximized).window_level,
             PresentationWindowLevel::Floating
         );
-        for drag in [
-            BackdropState::DragSource,
-            BackdropState::DragTarget,
-            BackdropState::DragTargetActive,
+        for (drag, color, width, alpha) in [
+            (
+                BackdropState::DragSource,
+                PresentationColor::White,
+                3.0,
+                0.92,
+            ),
+            (
+                BackdropState::DragTarget,
+                PresentationColor::Accent,
+                2.0,
+                0.58,
+            ),
+            (
+                BackdropState::DragTargetActive,
+                PresentationColor::White,
+                4.0,
+                1.0,
+            ),
         ] {
-            assert_eq!(
-                backdrop.style(drag).border,
-                BackdropColor::None,
-                "the Floating overlay owns drag outlines"
+            let style = backdrop.style(drag);
+            assert_eq!(style.border, BackdropColor::Semantic(color), "{drag:?}");
+            assert_eq!(style.border_width, width, "{drag:?}");
+            assert_eq!(style.border_alpha, alpha, "{drag:?}");
+            assert!(
+                backdrop.band_style(drag).is_none(),
+                "the Floating overlay owns drag outlines: {drag:?}"
             );
-            assert_eq!(backdrop.style(drag).border_width, 0.0);
         }
         assert_eq!(
             backdrop.style(BackdropState::SplitResize).background,

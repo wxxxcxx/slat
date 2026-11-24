@@ -3231,8 +3231,9 @@ where
     }
 
     /// A band surface is invisible when its own window covers the visible
-    /// frame or is in native full screen. `maximized` is exempt: it is drawn
-    /// above the covering window precisely because no band is visible.
+    /// frame or is in native full screen. `maximized` and the drag states are
+    /// exempt: their outline is drawn above the covering window by the
+    /// Floating overlay, so the surface must reach that presenter.
     fn visible_backdrop_surfaces(
         &self,
         surfaces: Vec<BackdropSurface>,
@@ -3241,7 +3242,7 @@ where
         surfaces
             .into_iter()
             .filter(|surface| {
-                if surface.state == BackdropState::Maximized {
+                if surface.state == BackdropState::Maximized || surface.state.is_drag() {
                     return true;
                 }
                 let Some(window_id) = surface_window(surface) else {

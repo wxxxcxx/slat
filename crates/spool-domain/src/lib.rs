@@ -99,11 +99,11 @@ pub use ports::{
     WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 pub use presentation::{
-    BACKDROP_BACKGROUND_ALPHA, BackdropColor, BackdropPaint, BackdropPresentationSpec,
-    BackdropState, BackdropStateStyle, BackdropStyle, InteractionPresentationSpec,
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
-    PresentationState, PresentationWindowLevel, SlotDragHandlePresentationSpec,
-    StandInPresentationSpec,
+    BACKDROP_BACKGROUND_ALPHA, BackdropColor, BackdropOverlayPaint, BackdropPaint,
+    BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
+    InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
+    PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
+    SlotDragHandlePresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,

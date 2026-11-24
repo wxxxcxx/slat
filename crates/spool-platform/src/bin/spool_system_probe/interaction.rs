@@ -1066,6 +1066,69 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         )));
     }
 
+    // Pure-drawing surfaces become layers but never grow the input shape, and
+    // a click on them still passes through.
+    let decoration = Rect::new(
+        display.frame.origin.x + 400.0,
+        display.frame.origin.y + 150.0,
+        200.0,
+        150.0,
+    );
+    let maximized = Rect::new(
+        display.visible_frame.origin.x,
+        display.visible_frame.origin.y,
+        display.visible_frame.size.width,
+        display.visible_frame.size.height,
+    );
+    interaction.present_overlay_surfaces(
+        Some(space),
+        &[
+            BackdropSurface {
+                key: BackdropSurfaceKey::Window(WindowId(2)),
+                state: spool_domain::BackdropState::DragTarget,
+                rect: decoration,
+                corner_radius: 16.0,
+            },
+            BackdropSurface {
+                key: BackdropSurfaceKey::Window(WindowId(1)),
+                state: spool_domain::BackdropState::Maximized,
+                rect: maximized,
+                corner_radius: 10.0,
+            },
+        ],
+    );
+    let attributes = interaction.overlay_attributes();
+    let [overlay] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "presenting decorations destroyed the resident overlay".into(),
+        ));
+    };
+    if overlay.decoration_layer_count != 2
+        || overlay.interactive_layer_count != 2
+        || overlay.input_shape_rects != [local(slot_handle), local(split_handle)]
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "pure drawing layers changed the input shape or counts: {overlay:?}"
+        )));
+    }
+    if hit(decoration) == window_number || hit(maximized) == window_number {
+        return Err(ProbeFailure::Failed(
+            "a pure drawing layer entered the overlay input shape".into(),
+        ));
+    }
+    interaction.present_overlay_surfaces(Some(space), &[]);
+    let attributes = interaction.overlay_attributes();
+    let [overlay] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "clearing decorations destroyed the resident overlay".into(),
+        ));
+    };
+    if overlay.decoration_layer_count != 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "cancelled decorations left layers behind: {overlay:?}"
+        )));
+    }
+
     // Removing the boundary must shrink the shape in the same pass.
     interaction.update_split_handles_for_space(space, &[]);
     let attributes = interaction.overlay_attributes();
@@ -1199,6 +1262,24 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     if !backdrop.drag_surface_attributes().is_empty() {
         return Err(ProbeFailure::Failed(
             "Slot Drag backdrop windows remained visible after cancellation".into(),
+        ));
+    }
+    // A border-only drag state belongs to the Floating overlay; the band must
+    // not open a second outline window for it.
+    let mut outline_only = spool_platform::SystemBackdrop::new(BackdropPresentationSpec::default())
+        .map_err(|error| ProbeFailure::Failed(format!("create band outline probe: {error}")))?;
+    outline_only.present(
+        Some(space),
+        &[BackdropSurface {
+            key: BackdropSurfaceKey::Window(WindowId(4)),
+            state: spool_domain::BackdropState::DragSource,
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            corner_radius: 16.0,
+        }],
+    );
+    if !outline_only.drag_surface_attributes().is_empty() {
+        return Err(ProbeFailure::Failed(
+            "the BelowNormal band painted a drag outline".into(),
         ));
     }
     probe_log!(

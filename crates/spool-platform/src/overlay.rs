@@ -387,7 +387,7 @@ impl OverlayWindow {
         };
         let mut active = Vec::with_capacity(surfaces.len());
         for surface in surfaces {
-            let Some(style) = presentation.overlay_style(surface.state) else {
+            let Some(paint) = presentation.overlay_paint(surface.state) else {
                 continue;
             };
             let layer = match self.decorations.get(&surface.key) {
@@ -403,18 +403,10 @@ impl OverlayWindow {
             };
             layer.setFrame(self.layer_frame(surface.rect));
             layer.setCornerRadius(surface.corner_radius);
-            match &style.border {
-                Some(paint) => {
-                    layer.setBorderWidth(style.border_width);
-                    layer.setBorderColor(Some(
-                        &super::presentation::backdrop_color(*paint).CGColor(),
-                    ));
-                }
-                None => {
-                    layer.setBorderWidth(0.0);
-                    layer.setBorderColor(None);
-                }
-            }
+            layer.setBorderWidth(paint.border_width);
+            layer.setBorderColor(Some(
+                &super::presentation::backdrop_color(paint.border).CGColor(),
+            ));
             layer.setHidden(false);
             active.push((
                 surface.key,

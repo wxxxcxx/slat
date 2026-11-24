@@ -617,8 +617,15 @@ where
     }
 
     pub(super) fn cancel_slot_drag(&mut self) {
+        let canceled_space = self.slot_drag.as_ref().map(SlotDragState::space_id);
         self.slot_drag = None;
         self.slot_drag_hover = None;
+        // A Space switch hides the canceled Space's overlay before the next
+        // presentation pass. Clear its surfaces now so a stale drag outline is
+        // never revealed when the user returns.
+        if let Some(space) = canceled_space {
+            self.backdrop.present(Some(space), &[]);
+        }
         self.present_backdrop();
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
         self.interaction.set_cursor(PointerCursor::Arrow);

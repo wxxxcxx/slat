@@ -218,7 +218,7 @@ impl SystemInteraction {
         };
         let hint = surfaces
             .iter()
-            .find(|surface| presentation.overlay_style(surface.state).is_some())
+            .find(|surface| presentation.overlay_paint(surface.state).is_some())
             .map(|surface| surface.rect);
         if let Some(overlay) = self.ensure_overlay(space, hint) {
             overlay.present_decorations(Some(surfaces), &presentation);
