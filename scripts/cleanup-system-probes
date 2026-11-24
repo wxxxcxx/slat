@@ -23,6 +23,77 @@ TEMP_PREFIXES = (
     "spool-ticket20-probe-",
     "spool-ticket21-probe-",
 )
+# `ps eww` appends a daemon's whole environment to its command line. The probe
+# daemon inherits the runner's environment, which can carry API tokens, pairing
+# codes and session credentials, and the runner writes this diagnostic into the
+# run's stdout log and manifest. The allowlist below is the only environment a
+# reader needs to recognise a probe daemon; every other value is replaced, and a
+# key that looks like a credential is dropped together with its value.
+VISIBLE_ENV_KEYS = frozenset(
+    {
+        "HOME",
+        "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LOGNAME",
+        "PATH",
+        "PWD",
+        "SHELL",
+        "SHLVL",
+        "TEMP",
+        "TERM",
+        "TMPDIR",
+        "USER",
+    }
+)
+SENSITIVE_ENV_KEY = re.compile(
+    r"(?:token|secret|passw|passwd|credential|auth|api[-_]?key|private|"
+    r"cookie|session|pairing|signature|proxy)",
+    re.IGNORECASE,
+)
+ENV_ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+ENV_TOKEN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
+
+
+def redacted_command(command: str) -> str:
+    """Return a `ps eww` command line with its environment redacted.
+
+    The argv prefix is kept verbatim so the diagnostic still names the
+    executable and its arguments. From the first `KEY=value` token on, the
+    environment follows `VISIBLE_ENV_KEYS`: allowlisted keys keep their value,
+    credential-shaped keys are omitted, and every other value is replaced.
+    A bare token in that region is the tail of a value that contained spaces;
+    it cannot be attributed to a key, so it is redacted too.
+    """
+    tokens = command.split(" ")
+    first_assignment = next(
+        (index for index, token in enumerate(tokens) if ENV_ASSIGNMENT.match(token)),
+        None,
+    )
+    if first_assignment is None:
+        return command
+    rendered = tokens[:first_assignment]
+    for token in tokens[first_assignment:]:
+        match = ENV_TOKEN.match(token)
+        if match is None:
+            rendered.append("<redacted>")
+            continue
+        key = match.group(1)
+        if SENSITIVE_ENV_KEY.search(key):
+            continue
+        if key in VISIBLE_ENV_KEYS:
+            rendered.append(token)
+        else:
+            rendered.append(f"{key}=<redacted>")
+    return " ".join(rendered)
+
+
+def daemon_leftover_message(pid: int, socket_path: str, command: str) -> str:
+    """One orphan-daemon diagnostic that is safe to persist in run evidence."""
+    return (
+        f"orphaned probe daemon: {pid} socket={socket_path} "
+        f"{redacted_command(command)}"
+    )
 
 
 def matching_processes() -> list[tuple[int, str]]:
@@ -123,7 +194,7 @@ def main() -> int:
             print(f"orphaned probe process: {pid} {command}", file=sys.stderr)
         for pid, _, socket_path, command in daemon_leftovers:
             print(
-                f"orphaned probe daemon: {pid} socket={socket_path} {command}",
+                daemon_leftover_message(pid, socket_path, command),
                 file=sys.stderr,
             )
         for path in dirs:

@@ -14,4 +14,5 @@ python3 ./scripts/test-real-machine-doc-contracts.py
 ./scripts/real-machine-regression check
 python3 ./scripts/test-desktop-test-lock.py
 python3 ./scripts/test-feature-preflight.py
+python3 ./scripts/test-cleanup-system-probes.py
 ./scripts/test-pre-commit.sh

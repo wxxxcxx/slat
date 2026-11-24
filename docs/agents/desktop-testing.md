@@ -15,6 +15,8 @@ The system probe serializes its built-in mouse sequence helpers with a shared lo
 
 When a primary probe case fails, the runner force-cleans probe-owned daemons and helpers before deciding the cleanup result. If that forced cleanup succeeds, the primary failure remains the only FAIL and the repair is recorded in `cleanupWarnings`; `RM-CLEANUP-001` fails only when residue remains after forced cleanup.
 
+`cleanup-system-probes` reads orphan daemons through `ps eww`, which appends the whole environment to the command line. Because the runner writes that diagnostic into `stdout.log` and `manifest.json`, the printed line redacts the environment by default: only the allowlisted keys (`HOME`, `PATH`, `TMPDIR`, …) keep their values, every other value becomes `<redacted>`, and a credential-shaped key (`*TOKEN*`, `*SECRET*`, `*AUTH*`, `*SESSION*`, `*PAIRING*`, `*PROXY*`, …) is omitted entirely. Never print the raw `ps eww` command into evidence; add a new key to the allowlist only when a reader needs its value.
+
 
 ## Latency measurement baseline
 
