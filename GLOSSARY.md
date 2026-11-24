@@ -194,11 +194,35 @@ _避免_：窗口动画配置、平台动画开关（后者只作用于 Spool �
 把系统键盘焦点交给一个**真实窗口**的动作。它**不隐含切换 Space**：目标窗口不在 Visible Space 时，方向导航把它当作「找不到窗口」，不激活也不切换；只有显式指定目标的命令（`space switch`、`space move --follow`）才切换 Space。指针路径同样不激活不可见 Space 的替身。激活只抬升目标窗口，不把同一 App 的其他窗口一起带到前台。见 ADR-0026。
 _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一谈）
 
+**Backdrop（状态底板）**：
+表达「Spool 现在认为哪个窗口处于什么状态」的一圈 padding 带与边框。只在状态成立时出现，
+不是每个窗口常驻的装饰。五个状态（焦点的常态、拖动源、拖动目标——含候选与悬停两种表现、
+调整比例、最大化）共用一套几何与一套颜色配置；视觉常量（材质、层级、边框宽度、圆角）
+仍由 `spool-domain::presentation` 拥有。见 ADR-0029。
+
+**Backdrop State（底板状态）**：
+`focus` / `dragSource` / `dragTarget` / `dragTargetActive` / `splitResize` / `maximized`。
+一个窗口同时满足多个状态时，按
+`dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`
+取最高者，因此一个窗口在任意时刻**至多一块底板面**。直接操纵压过模式与常态；
+`focus` 永远兜底。某个状态的两个颜色都被关掉时，优先级**下沉**到下一个适用状态。
+
+**Backdrop Surface（底板面）**：
+一块由引擎算出的 `(rect, state, corner_radius)`，平台侧映射成一个透明、不接收鼠标事件、
+不改变窗口层级的 AppKit 窗口。按稳定 key（`Window(WindowID)` 或单例 `SplitResize`）去重，
+所以布局趟次重建 Spine Tree 时不会重建窗口；Space 切换时显隐归 macOS，daemon 只在
+Known Space 集合收缩或停止时退休窗口。矩形一律取 **Container Rect**（`splitResize` 取
+被拖动 Split 的父容器矩形），唯一例外是 `maximized`——最大化窗口铺满 `visibleFrame`，
+band 会被它完全遮住，因此该状态画在窗口之上、矩形取窗口实际 frame。
+
 **Focus Backdrop（聚焦气泡底板）**：
-垫在聚焦容器下方的亮色磨砂窗口，填满该叶容器的 **Container Rect**，也就是窗口 **Usable Rect** 外扩 `Container Padding` 的那圈 padding 带；用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。旧文档里的 `backdropSpread` 就是这个 `Container Padding`，配置已不再读取。
+**Backdrop** 的 `focus` 状态：垫在聚焦容器下方的亮色磨砂窗口，填满该叶容器的
+**Container Rect**，也就是窗口 **Usable Rect** 外扩 `Container Padding` 的那圈 padding 带；
+用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。只在平铺焦点上出现，
+浮动焦点不画。旧文档里的 `backdropSpread` 就是这个 `Container Padding`，配置已不再读取。
 
 **Split Handle（分割把手）**：
-从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。窗口实例按 Space 常驻，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。
+从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。窗口实例按 Space 常驻，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。按住拖动期间，被调整的整块区域显示一圈 `splitResize` **Backdrop State**；它只表达状态，不参与比例计算。
 _避免_：Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
 
 **Split Handle Bounds（分割把手边界）**：
@@ -421,7 +445,7 @@ _避免_：窗口关闭事件（不存在这样的通用公开事件）、轮询
 port 与产品策略属引擎层；`spool-platform` 的 AppKit adapter 只执行显式 `StandInPresentationSpec`。毛玻璃材质、层级、collection behavior、图标比例与最大尺寸都不得在 adapter 内硬编码。
 
 **Presentation Spec（呈现规格）**：
-`spool-domain::presentation` 中的纯值规格：材质、blending、effect state、window level、collection behavior、颜色与几何比例。替身、焦点气泡、拖拽光圈和分割把手共享这一层；平台 adapter 只负责把枚举映射为 AppKit 类型。
+`spool-domain::presentation` 中的纯值规格：材质、blending、effect state、window level、collection behavior、颜色与几何比例。**Backdrop**（五种底板状态）、替身和分割把手共享这一层；平台 adapter 只负责把枚举映射为 AppKit 类型，不得重新硬编码视觉常量。
 
 **Diagnostics Reporting（诊断报告）**：
 `DiagnosticsReporting`。单一方法报告带级别的诊断事件，五档 fault/error/notice/info/debug。

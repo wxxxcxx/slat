@@ -106,6 +106,19 @@ containerPadding = 6
 
 loopHz = 60                        -- target loop cadence, 1-120 integer; default 60
 windowCornerRadius = 10
+
+-- 状态底板：只在焦点、拖动、调整比例、最大化时出现，不是每个窗口常驻的边框。
+-- 每个状态只配两个颜色；"none" 表示不画这一项，两个都写 "none" 等于关掉该状态。
+backdrop = {
+  enabled            = true,
+  focus              = { background = "none", border = "white" },
+  dragSource         = { background = "none", border = "white" },
+  dragTarget         = { background = "none", border = "accent" },
+  dragTargetActive   = { background = "none", border = "white" },
+  splitResize        = { background = "none", border = "accent" },
+  maximized          = { background = "none", border = "accent" },
+}
+
 focusWrapping = "off"            -- off | on | force | workspace
 offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right
 snapshotRefreshIntervalMs = 500
@@ -171,6 +184,37 @@ keys = {
 }
 ```
 
+### 状态底板（backdrop）
+
+底板画在容器的 padding 带里（矩形 = 该叶容器的 Container Rect，见 `containerPadding`），
+只在状态成立时出现：
+
+| 状态 | 何时出现 | 默认边框 |
+| --- | --- | --- |
+| `focus` | 平铺焦点所在的窗口（常态） | `white`，1pt |
+| `dragSource` | 正在拖动的 Slot 源窗口 | `white`，3pt |
+| `dragTarget` | 拖动时其它候选目标槽位 | `accent`，2pt |
+| `dragTargetActive` | 指针当前悬停的目标槽位 | `white`，4pt |
+| `splitResize` | 按住并拖动 Split Handle 时，被调整的整块区域 | `accent`，1pt |
+| `maximized` | `⌥Enter` 放大的窗口（屏幕可用区边缘） | `accent`，1pt |
+
+一个窗口同时满足多个状态时只画一块，优先级
+`dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`。
+`maximized` 是几何上的唯一例外：最大化窗口铺满屏幕可用区，会把 padding 带完全盖住，
+因此它画在窗口之上、贴着屏幕可用区边缘；其余状态都画在容器 padding 带里。
+
+颜色值只接受字符串：
+
+- `"none"`：不画这一项；
+- `"white"` / `"label"` / `"accent"`：语义色，`accent` 跟随系统强调色；
+- `"#RRGGBB"` 或 `"#RRGGBBAA"`：sRGB，后者带 alpha。
+
+`background` 是叠在底板材质之上的底色，默认 `"none"` 表示只保留焦点底板原有的磨砂、
+不额外加色——因此**升级后默认外观不变，不需要改任何配置**。边框宽度与圆角不是配置项：
+宽度沿用各状态的内置值，圆角统一为容器圆角（`windowCornerRadius + containerPadding`）。
+`background` 建议用低 alpha（≤ 0.25）；浅色桌面下白色边框对比不足时，可以把
+`focus.border` 改成 `"#000000"`。
+
 **从 `padding` / `gap` 迁移。** 旧字段不再读取，也不做静默兼容：加载时会在 stderr 打出迁移警告，`padding` 与 `gap` 都会被忽略。迁移方式是：
 
 - 旧 `padding`（Space 边缘内边距）改名为 `spacePadding`；
@@ -183,6 +227,7 @@ keys = {
 字段语义与每条规则的理由见：
 
 - 布局、三态、气泡底板、分割把手、拖拽交换：`.scratch/chain-layout/spec.md`
+- 底板状态、优先级、颜色配置与迁移：`.scratch/backdrop-states/spec.md`、`docs/adr/0029-backdrop-is-a-state-indicator.md`
 - Manual Reconcile、窗口层序与拖动手势：`.scratch/manual-reconcile/spec.md`
 - 方向聚焦、焦点栈、回环策略：`.scratch/focus-navigation/spec.md`
 - 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`
