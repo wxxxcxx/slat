@@ -2486,6 +2486,18 @@ where
         target
     }
 
+    /// Whether some display currently shows `space`. `None` means the display
+    /// inventory was unreadable (including an inventory where no display
+    /// reports a current Space), which must never be treated as hidden.
+    fn space_is_visible(&self, space: spool_domain::SpaceId) -> Option<bool> {
+        let displays = self.desktop.displays().ok()?;
+        let visible = displays
+            .iter()
+            .filter_map(|display| display.current_space)
+            .collect::<std::collections::BTreeSet<_>>();
+        (!visible.is_empty()).then(|| visible.contains(&space))
+    }
+
     fn read_active_space(&self) -> Option<spool_domain::SpaceId> {
         match self.desktop.active_space() {
             Ok(Some(space)) => Some(space),
@@ -3250,6 +3262,20 @@ where
         if !self.desktop_io_enabled {
             self.hide_slot_drag_handle(current_space);
             self.backdrop.present(None, &[]);
+            return;
+        }
+        if let Some(space) = current_space
+            && self.space_is_visible(space) == Some(false)
+        {
+            // A per-Space window binds to whichever Space is frontmost when it
+            // first orders in, and re-ordering never rebinds it (ADR-0024).
+            // `SpaceChanged` reaches this path before the next reconcile has
+            // adopted the new active Space, so presenting the old Space's
+            // surfaces here would bind its windows to the visible Space. Clear
+            // the stale Space instead and let the next pass present the real
+            // one.
+            self.hide_slot_drag_handle(current_space);
+            self.backdrop.present(current_space, &[]);
             return;
         }
         let Some(display) = self.target_display() else {

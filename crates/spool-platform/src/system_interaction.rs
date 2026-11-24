@@ -14,9 +14,12 @@ use spool_domain::{
     SplitHandlePlacement, WindowId,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 use super::input_shape;
-use super::overlay::OverlayWindow;
+use super::overlay::{
+    AffinityVerdict, OverlayWindow, SpaceAffinity, visible_space_set, window_spaces,
+};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractionWindowAttributes {
@@ -59,6 +62,9 @@ pub struct SystemInteraction {
     /// destroy these windows; macOS hides and shows each through its Space
     /// collection affinity.
     overlays: BTreeMap<SpaceId, OverlayWindow>,
+    /// Binding state per Space, kept across a rebuild so a surface that keeps
+    /// landing on the wrong Space cannot recreate its window forever.
+    affinity: BTreeMap<SpaceId, SpaceAffinity>,
     cursor: PointerCursor,
     presentation: InteractionPresentationSpec,
     backdrop_presentation: BackdropPresentationSpec,
@@ -103,6 +109,7 @@ impl SystemInteraction {
         Ok(Self {
             marker,
             overlays: BTreeMap::new(),
+            affinity: BTreeMap::new(),
             cursor: PointerCursor::Arrow,
             presentation,
             backdrop_presentation,
@@ -221,53 +228,123 @@ impl SystemInteraction {
         ));
     }
 
-    /// The Space's unique owner display. Overlay creation is a Visible Space
-    /// path: a Space no display currently shows has no owner, so it never gets
-    /// a window from a background reconcile. Resolving on every pass also moves
-    /// the overlay and recomputes its window-local shape when the display
-    /// topology or resolution changes.
-    fn overlay_display_frame(&self, space: SpaceId) -> Option<Rect> {
-        if let Some(frame) = super::system_desktop::SystemDesktop::new()
-            .displays()
-            .ok()
-            .and_then(|displays| {
-                spool_domain::presentation_owner_display(&displays, space)
-                    .map(|display| display.frame)
-            })
-        {
-            return Some(frame);
+    /// The Space's owner display frame and whether a display currently shows
+    /// the Space.
+    ///
+    /// Overlay creation is a Visible Space path: a Space no display currently
+    /// shows has no owner, so it never gets a window from a background
+    /// reconcile. Resolving on every pass also moves the overlay and
+    /// recomputes its window-local shape when the display topology or
+    /// resolution changes.
+    ///
+    /// `None` for visibility means the inventory was unreadable: the existing
+    /// frame is kept, but no new Space binding is created from doubt.
+    fn overlay_context(&self, space: SpaceId) -> Option<(Rect, Option<bool>)> {
+        let displays = super::system_desktop::SystemDesktop::new().displays().ok();
+        let visible = displays
+            .as_deref()
+            .and_then(visible_space_set)
+            .map(|spaces| spaces.contains(&space));
+        if let Some(frame) = displays.as_ref().and_then(|displays| {
+            spool_domain::presentation_owner_display(displays, space).map(|display| display.frame)
+        }) {
+            return Some((frame, visible));
         }
         // A transient inventory failure must not freeze an existing overlay
         // on its old shape: keep its frame and let the caller recompute.
         self.overlays
             .get(&space)
-            .map(|overlay| overlay.display_frame())
+            .map(|overlay| (overlay.display_frame(), visible))
     }
 
     fn ensure_overlay(&mut self, space: SpaceId) -> Option<&mut OverlayWindow> {
         if !self.input_shape_ready() {
             return None;
         }
-        let display_frame = self.overlay_display_frame(space)?;
-        if let Some(overlay) = self.overlays.get_mut(&space) {
-            if overlay.display_frame() != display_frame
-                && let Err(error) = overlay.set_display_frame(display_frame)
+        let (display_frame, visible) = self.overlay_context(space)?;
+        let now = Instant::now();
+        {
+            let affinity = self.affinity.entry(space).or_default();
+            affinity.observe(visible);
+            if affinity.is_abandoned()
+                && !affinity.abandon_retry_due(now)
+                && !self.overlays.contains_key(&space)
             {
-                self.fail_input_shape(error);
+                // Every binding attempt landed on another Space. Leave the
+                // overlay absent instead of creating windows that must not
+                // draw; the next visibility flip retries.
                 return None;
             }
-            return self.overlays.get_mut(&space);
         }
-        match OverlayWindow::new(self.marker, display_frame, self.presentation) {
-            Ok(overlay) => {
-                self.report_overlay_memory("interaction overlay resident", space, &overlay, true);
-                self.overlays.insert(space, overlay);
-                self.overlays.get_mut(&space)
+        if !self.overlays.contains_key(&space) {
+            match OverlayWindow::new(self.marker, display_frame, self.presentation) {
+                Ok(overlay) => {
+                    self.report_overlay_memory(
+                        "interaction overlay resident",
+                        space,
+                        &overlay,
+                        true,
+                    );
+                    self.overlays.insert(space, overlay);
+                }
+                Err(error) => {
+                    self.fail_input_shape(error);
+                    return None;
+                }
             }
-            Err(error) => {
-                self.fail_input_shape(error);
-                None
+        }
+        if let Some(overlay) = self.overlays.get_mut(&space)
+            && overlay.display_frame() != display_frame
+            && let Err(error) = overlay.set_display_frame(display_frame)
+        {
+            self.fail_input_shape(error);
+            return None;
+        }
+        self.apply_overlay_affinity(space, visible, now);
+        self.overlays.get_mut(&space)
+    }
+
+    /// Order the overlay in only while its own Space is visible, and verify
+    /// the binding once the WindowServer has had time to commit it. A window
+    /// reported on another Space is retired instead of reused, because
+    /// re-ordering never rebinds it (ADR-0024).
+    fn apply_overlay_affinity(&mut self, space: SpaceId, visible: Option<bool>, now: Instant) {
+        let Some(overlay) = self.overlays.get_mut(&space) else {
+            return;
+        };
+        let window_number = overlay.window_number();
+        let rebind = {
+            let affinity = self.affinity.entry(space).or_default();
+            if affinity.must_order_out(visible) {
+                overlay.order_out();
+                affinity.mark_ordered_out();
             }
+            if affinity.may_order_in(visible, now) {
+                overlay.order_in();
+                affinity.mark_ordered_in(now);
+            }
+            if !affinity.should_check(now) {
+                return;
+            }
+            let Some(spaces) = window_spaces(window_number) else {
+                return;
+            };
+            match affinity.resolve(spaces.contains(&space), now) {
+                AffinityVerdict::Bound => false,
+                AffinityVerdict::Misbound | AffinityVerdict::Abandoned => {
+                    affinity.mark_ordered_out();
+                    true
+                }
+            }
+        };
+        if rebind && let Some(retired) = self.overlays.remove(&space) {
+            retired.order_out();
+            self.report_overlay_memory(
+                "interaction overlay rebuilt after a Space mismatch",
+                space,
+                &retired,
+                false,
+            );
         }
     }
 
@@ -408,6 +485,7 @@ impl InteractionPresenting for SystemInteraction {
                 self.report_overlay_memory("interaction overlay retired", space, &overlay, false);
                 overlay.order_out();
             }
+            self.affinity.remove(&space);
         }
     }
 

@@ -73,6 +73,11 @@ where
                 // instead of waiting for a reconcile that may be gated by an
                 // unreadable snapshot.
                 self.refresh_visible_split_handles();
+                // The engine still names the Space the user left; the next
+                // reconcile adopts the new one. `present_backdrop` refuses to
+                // present a Space no display shows, so this call clears the
+                // leaving Space instead of ordering its windows in on top of
+                // the visible one (ADR-0024).
                 self.present_backdrop();
             }
             _ => {}
@@ -209,6 +214,23 @@ where
                 .is_some_and(|view| view.window_chain().contains(focused.id()))
         {
             return;
+        }
+        // A background focus fact may name a window in a Space the user is not
+        // looking at: macOS keeps a per-Space focus memory. Adopting it would
+        // point the current tree, the focus backdrop, and the handles at an
+        // invisible Space, and the next `present` would bind that Space's
+        // windows to the visible one. `check_and_update_focus` guards the same
+        // way; this path runs while the snapshot gate is closed and must not
+        // bypass it.
+        match self.space_is_visible(space) {
+            Some(true) => {}
+            Some(false) => {
+                self.report_invisible_ax_focus(space);
+                return;
+            }
+            // An unreadable display inventory is not evidence of visibility:
+            // never switch Spaces on doubt.
+            None => return,
         }
         if let Ok(displays) = self.desktop.displays()
             && let Some(display) = displays.iter().find(|display| {

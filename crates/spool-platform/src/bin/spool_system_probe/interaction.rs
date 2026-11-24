@@ -1269,7 +1269,17 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     }
     let mut backdrop = spool_platform::SystemBackdrop::new(presentation)
         .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
-    let space = SpaceId(1);
+    // A per-Space window only orders in while its own Space is visible, and
+    // that is what binds it to the Space; the probe must present for the Space
+    // a display actually shows, not a synthetic ID.
+    let space = SystemDesktop::new()
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("read Slot Drag probe displays: {error}")))?
+        .iter()
+        .find_map(|display| display.current_space)
+        .ok_or_else(|| {
+            ProbeFailure::Failed("Slot Drag probe found no display showing a Space".into())
+        })?;
     let surfaces = [
         BackdropSurface {
             key: BackdropSurfaceKey::Window(WindowId(1)),

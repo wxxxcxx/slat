@@ -3,6 +3,12 @@
 //! One borderless window per `(Space, surface key)`. Windows are reused across
 //! layout passes and Space switches; only a shrinking Known Space set retires
 //! them (ADR-0028).
+//!
+//! A window's Space is fixed by whichever Space is frontmost when it first
+//! orders in, and re-ordering never rebinds it (ADR-0024). Every order-in here
+//! therefore goes through [`SpaceAffinity`]: only while the window's own Space
+//! is visible, with a deferred read that destroys a window found on another
+//! Space instead of reusing it.
 
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
@@ -13,15 +19,23 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropState, BackdropStyle, BackdropSurface,
-    BackdropSurfaceKey, Rect, SpaceId, needs_placement,
+    BackdropSurfaceKey, Rect, SpaceId,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
+
+use super::overlay::{AffinityVerdict, SpaceAffinity, visible_spaces, window_spaces};
+
+type WindowKey = (SpaceId, BackdropSurfaceKey);
 
 /// Main-thread-owned AppKit windows, keyed by Space and stable surface key.
 pub struct SystemBackdrop {
     marker: MainThreadMarker,
     presentation: BackdropPresentationSpec,
-    windows: BTreeMap<(SpaceId, BackdropSurfaceKey), BackdropWindow>,
+    windows: BTreeMap<WindowKey, BackdropWindow>,
+    /// Binding state per window key, kept across a rebuild so a surface that
+    /// keeps landing on the wrong Space cannot recreate its window forever.
+    affinity: BTreeMap<WindowKey, SpaceAffinity>,
     active_space: Option<SpaceId>,
 }
 
@@ -67,6 +81,7 @@ impl SystemBackdrop {
             marker,
             presentation,
             windows: BTreeMap::new(),
+            affinity: BTreeMap::new(),
             active_space: None,
         })
     }
@@ -141,6 +156,38 @@ impl SystemBackdrop {
     }
 }
 
+impl SystemBackdrop {
+    /// Order a window in only while its own Space is visible; order it out as
+    /// soon as that Space is not.
+    fn apply_affinity(
+        &mut self,
+        key: WindowKey,
+        visible: Option<bool>,
+        now: Instant,
+    ) -> Option<AffinityVerdict> {
+        let window = self.windows.get_mut(&key)?;
+        let window_number = window.window_number();
+        let affinity = self.affinity.entry(key).or_default();
+        affinity.observe(visible);
+        if affinity.must_order_out(visible) {
+            window.hide();
+            affinity.mark_ordered_out();
+        }
+        if affinity.may_order_in(visible, now) {
+            window.order_in();
+            affinity.mark_ordered_in(now);
+            return None;
+        }
+        if !affinity.should_check(now) {
+            return None;
+        }
+        let Some(spaces) = window_spaces(window_number) else {
+            return None;
+        };
+        Some(affinity.resolve(spaces.contains(&key.0), now))
+    }
+}
+
 impl BackdropPresenting for SystemBackdrop {
     fn present(&mut self, space: Option<SpaceId>, surfaces: &[BackdropSurface]) {
         let Some(space) = space else {
@@ -149,24 +196,87 @@ impl BackdropPresenting for SystemBackdrop {
             for window in self.windows.values_mut() {
                 window.hide();
             }
+            for affinity in self.affinity.values_mut() {
+                affinity.mark_ordered_out();
+            }
             self.active_space = None;
             return;
         };
         self.active_space = Some(space);
+        let visible = visible_spaces();
+        let now = Instant::now();
         let presentation = self.presentation;
         let marker = self.marker;
+        let visible_for = |target: SpaceId| visible.as_ref().map(|spaces| spaces.contains(&target));
+        // Record the visible set for every known key, including surfaces whose
+        // window was destroyed after repeated misbindings: a hidden→visible
+        // flip is what starts their next binding round.
+        for (key, affinity) in self.affinity.iter_mut() {
+            affinity.observe(visible_for(key.0));
+        }
         let mut active = BTreeSet::new();
+        let mut rebind = Vec::new();
         for surface in surfaces {
             active.insert(surface.key);
+            let key = (space, surface.key);
+            {
+                let affinity = self.affinity.entry(key).or_default();
+                affinity.observe(visible_for(space));
+                if affinity.is_abandoned()
+                    && !affinity.abandon_retry_due(now)
+                    && !self.windows.contains_key(&key)
+                {
+                    // Every binding attempt landed on another Space. Keep the
+                    // surface hidden until this Space's visibility flips or
+                    // the retry interval elapses.
+                    continue;
+                }
+            }
             let window = self
                 .windows
-                .entry((space, surface.key))
+                .entry(key)
                 .or_insert_with(|| BackdropWindow::new(marker, presentation.focus.window_level));
-            window.present(*surface, presentation);
-        }
-        for ((window_space, key), window) in self.windows.iter_mut() {
-            if *window_space == space && !active.contains(key) {
+            if !window.prepare(surface, presentation) {
                 window.hide();
+                if let Some(affinity) = self.affinity.get_mut(&key) {
+                    affinity.mark_ordered_out();
+                }
+                continue;
+            }
+            if let Some(AffinityVerdict::Misbound | AffinityVerdict::Abandoned) =
+                self.apply_affinity(key, visible_for(space), now)
+            {
+                rebind.push(key);
+            }
+        }
+        for key in rebind {
+            if let Some(mut window) = self.windows.remove(&key) {
+                window.hide();
+            }
+            if let Some(affinity) = self.affinity.get_mut(&key) {
+                affinity.mark_ordered_out();
+            }
+        }
+        // A surface that no longer exists, and any window whose own Space is
+        // not visible, must never draw on the visible Space. macOS owns
+        // hide/show across Spaces (ADR-0028), but a window bound to the wrong
+        // Space is not hidden by that machinery, so enforce it here.
+        for (key, window) in self.windows.iter_mut() {
+            if key.0 == space && active.contains(&key.1) {
+                continue;
+            }
+            let space_visible = visible_for(key.0);
+            if key.0 == space || space_visible == Some(false) {
+                window.hide();
+                if let Some(affinity) = self.affinity.get_mut(key) {
+                    affinity.mark_ordered_out();
+                }
+            } else if let Some(affinity) = self.affinity.get_mut(key) {
+                affinity.observe(space_visible);
+                if affinity.must_order_out(space_visible) {
+                    window.hide();
+                    affinity.mark_ordered_out();
+                }
             }
         }
     }
@@ -179,6 +289,7 @@ impl BackdropPresenting for SystemBackdrop {
             window.hide();
             false
         });
+        self.affinity.retain(|(space, _), _| spaces.contains(space));
     }
 }
 
@@ -212,12 +323,18 @@ impl BackdropWindow {
         }
     }
 
-    fn present(&mut self, surface: BackdropSurface, presentation: BackdropPresentationSpec) {
+    /// Apply one surface's style and geometry. Returns false when this layer
+    /// has nothing to draw, in which case the caller must hide the window.
+    /// Ordering the window in or out stays with the caller's affinity state.
+    fn prepare(
+        &mut self,
+        surface: &BackdropSurface,
+        presentation: BackdropPresentationSpec,
+    ) -> bool {
         // Drag outlines belong to the Floating overlay; a band surface with no
         // configured material/background/border has nothing to draw here.
         let Some(style) = presentation.band_style(surface.state) else {
-            self.hide();
-            return;
+            return false;
         };
         self.state = surface.state;
         self.corner_radius = surface.corner_radius;
@@ -229,8 +346,8 @@ impl BackdropWindow {
         self.set_material(&style);
         self.apply_style(&style, surface.corner_radius);
 
-        if !needs_placement(self.placed_rect, self.window.isVisible(), surface.rect) {
-            return;
+        if self.placed_rect == Some(surface.rect) {
+            return true;
         }
         self.placed_rect = Some(surface.rect);
         let frame = super::appkit::engine_rect_to_appkit(surface.rect);
@@ -240,6 +357,16 @@ impl BackdropWindow {
         if let Some(tint) = &self.tint {
             tint.setFrame(bounds);
         }
+        true
+    }
+
+    fn window_number(&self) -> isize {
+        self.window.windowNumber()
+    }
+
+    /// The binding moment: only called while this window's own Space is
+    /// visible.
+    fn order_in(&self) {
         self.window.orderFrontRegardless();
     }
 
