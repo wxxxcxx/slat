@@ -4,7 +4,9 @@ use dispatch2::{
     dispatch_source_type_t,
 };
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen, NSWorkspace,
+};
 use objc2_core_foundation::CFUUID;
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{DisplayId, Point, Rect};
@@ -104,6 +106,17 @@ pub(crate) fn app_is_hidden(pid: i32) -> bool {
 pub(crate) fn app_is_active(pid: i32) -> bool {
     NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
         .is_some_and(|application| application.isActive())
+}
+
+/// The process identifier of the application the user is looking at.
+///
+/// AppKit maintains this without Accessibility: it keeps working when the
+/// system-wide AX query for the focused application does not (see
+/// `accessibility::focused_window`).
+pub(crate) fn frontmost_application_pid() -> Option<i32> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let application = workspace.frontmostApplication()?;
+    Some(application.processIdentifier())
 }
 
 /// Options shared by both activation entry points, production and probe alike.

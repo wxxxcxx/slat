@@ -34,6 +34,11 @@ pub enum DirtyReason {
     /// retries through the snapshot gate instead of treating the pass as
     /// complete.
     ReconcileFactsUnreadable,
+    /// The system's focused window could not be read. The previous Focus
+    /// Owner is kept (an unreadable fact is not evidence that focus moved),
+    /// but the read is retried a bounded number of times before the engine
+    /// waits for the next system event.
+    FocusUnreadable,
 }
 
 impl DirtyReason {
@@ -59,6 +64,7 @@ impl DirtyReason {
             Self::StandinRebuildPending => "standinRebuildPending",
             Self::LayoutFactsUnreadable => "layoutFactsUnreadable",
             Self::ReconcileFactsUnreadable => "reconcileFactsUnreadable",
+            Self::FocusUnreadable => "focusUnreadable",
         }
     }
 }

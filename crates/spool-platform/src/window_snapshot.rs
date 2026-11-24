@@ -575,23 +575,56 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
 }
 
 fn capture_focused() -> Result<Option<FocusedWindowSnapshot>, ReadError> {
-    accessibility::focused_window().and_then(|focused| {
-        focused
-            .map(|(window_id, pid, element)| {
-                accessibility::read_facts(&element).map(|facts| FocusedWindowSnapshot {
-                    window_id,
-                    pid,
-                    facts,
-                })
-            })
-            .transpose()
-    })
+    let Some((window_id, pid, element)) = accessibility::focused_window()? else {
+        return Ok(None);
+    };
+    Ok(Some(focused_snapshot(
+        window_id,
+        pid,
+        accessibility::read_facts(&element),
+    )))
+}
+
+/// Identifying the focused window and reading its facts are separate reads.
+///
+/// A failed fact read must not throw away the window the user is actually
+/// looking at: that would freeze focus adoption on the previous owner even
+/// though the system focus was read fine. Unknown facts degrade to empty; the
+/// backdrop already treats unknown coverage as "show" rather than "hide".
+fn focused_snapshot(
+    window_id: WindowId,
+    pid: ProcessId,
+    facts: Result<AXWindowFacts, ReadError>,
+) -> FocusedWindowSnapshot {
+    FocusedWindowSnapshot {
+        window_id,
+        pid,
+        facts: facts.unwrap_or_default(),
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{RecentWindowFact, SnapshotCacheState, WindowSnapshot};
+    use super::{RecentWindowFact, SnapshotCacheState, WindowSnapshot, focused_snapshot};
     use spool_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
+
+    /// The window identity and its AX facts are separate reads. A host whose
+    /// AX can name the focused window but not read one of its attributes must
+    /// still yield that window, or focus adoption freezes on the old owner.
+    #[test]
+    fn an_unreadable_focused_window_fact_keeps_the_window_identity() {
+        let focused = focused_snapshot(
+            WindowId(74),
+            ProcessId(1019),
+            Err(ReadError::Timeout("AX attribute AXTitle".into())),
+        );
+        assert_eq!(focused.window_id, WindowId(74));
+        assert_eq!(focused.pid, ProcessId(1019));
+        assert_eq!(
+            focused.facts.frame, None,
+            "unknown geometry must stay unknown, not be invented"
+        );
+    }
 
     fn snapshot() -> WindowSnapshot {
         WindowSnapshot {

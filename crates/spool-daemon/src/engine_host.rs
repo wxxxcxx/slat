@@ -43,6 +43,16 @@ const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 /// currently showing. Reported once per `(focused_space, current_space)` pair.
 const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Space ignored";
 
+/// How many extra reconciles an unreadable focus fact may schedule before the
+/// engine stops retrying and waits for the next system event. Each retry costs
+/// one fresh snapshot generation, so this is a small budget, not a timer.
+pub(crate) const FOCUS_READ_RETRY_LIMIT: u8 = 3;
+
+/// Diagnosed once per failure episode when the system focused window cannot be
+/// read. The previous Focus Owner is kept, so this is the only trace that focus
+/// adoption was skipped.
+const FOCUS_UNREADABLE_MESSAGE: &str = "focused window unreadable";
+
 /// Who asked for a Window Activation. Neither path may move the user's Space:
 /// directional commands treat an invisible target as "no window found", and a
 /// click operates only on what is already visible. Only commands that name an
@@ -233,6 +243,12 @@ where
     /// The last `(focused_space, current_space)` pair whose AX focus was
     /// ignored because the focused Space is not visible.
     last_reported_invisible_focus: Option<(SpaceId, Option<SpaceId>)>,
+    /// How many extra reconciles the current unreadable-focus episode has
+    /// scheduled. Reset by a readable fact; see `retry_unreadable_focus`.
+    focus_read_retries: u8,
+    /// The last unreadable-focus reason reported, so one failure episode emits
+    /// one diagnostic instead of one per retry.
+    last_reported_focus_failure: Option<String>,
     desktop: D,
     writer: W,
     diagnostics: G,
@@ -332,6 +348,8 @@ where
             focus_display_id: None,
             suppressed_system_focus: None,
             last_reported_invisible_focus: None,
+            focus_read_retries: 0,
+            last_reported_focus_failure: None,
             desktop,
             writer,
             diagnostics,
@@ -3197,9 +3215,23 @@ where
         if !self.desktop_io_enabled {
             return;
         }
-        let Ok(Some(focused)) = self.desktop.focused_window() else {
-            self.present_backdrop();
-            return;
+        let focused = match self.desktop.focused_window() {
+            Ok(Some(focused)) => {
+                self.focus_fact_read_succeeded();
+                focused
+            }
+            // No application owns system focus (for example the desktop is
+            // focused). That is a complete answer, not a failure to retry.
+            Ok(None) => {
+                self.focus_fact_read_succeeded();
+                self.present_backdrop();
+                return;
+            }
+            Err(error) => {
+                self.retry_unreadable_focus(error);
+                self.present_backdrop();
+                return;
+            }
         };
         if self.engine.is_maximizing()
             && self
@@ -3290,6 +3322,35 @@ where
         }
         self.engine.set_focused_window(Some(focused.id()));
         self.present_backdrop();
+    }
+
+    /// A readable focus fact ends the retry episode and re-arms its diagnostic.
+    fn focus_fact_read_succeeded(&mut self) {
+        self.focus_read_retries = 0;
+        self.last_reported_focus_failure = None;
+    }
+
+    /// The system focused window could not be read.
+    ///
+    /// Keep the previous Focus Owner: an unreadable fact is not evidence that
+    /// focus moved, and guessing would point the backdrop and Maximize at a
+    /// window the user did not choose. Do not freeze either: report the
+    /// failure once per episode (otherwise a stuck AX read is invisible in the
+    /// diagnostics) and schedule a bounded number of retries. Each retry waits
+    /// for a fresh snapshot generation through the engine loop's existing gate,
+    /// so this is not a timer and cannot spin on a dead read.
+    fn retry_unreadable_focus(&mut self, error: spool_domain::ReadError) {
+        let reason = error.to_string();
+        if self.last_reported_focus_failure.as_deref() != Some(reason.as_str()) {
+            self.last_reported_focus_failure = Some(reason.clone());
+            self.report_error(FOCUS_UNREADABLE_MESSAGE, reason);
+        }
+        if self.focus_read_retries >= FOCUS_READ_RETRY_LIMIT {
+            return;
+        }
+        self.focus_read_retries += 1;
+        self.scheduler
+            .mark_dirty(spool_domain::DirtyReason::FocusUnreadable);
     }
 
     fn try_activate_focused_container(

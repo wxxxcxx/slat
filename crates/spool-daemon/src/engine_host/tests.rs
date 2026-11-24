@@ -1,6 +1,6 @@
 use super::{
-    EngineHost, EngineHostDependencies, EngineUiPorts, INVISIBLE_AX_FOCUS_MESSAGE,
-    LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho,
+    EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
+    INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho,
 };
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
@@ -8216,6 +8216,96 @@ fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
     assert_eq!(
         host.suppressed_system_focus, None,
         "adopting a new focus fact must release the stale suppression"
+    );
+}
+
+/// An unreadable AX focus read must not freeze the Focus Owner silently.
+///
+/// The engine keeps the previous owner (an unreadable fact is not evidence
+/// that focus moved), reports the failure once so it is diagnosable, and
+/// schedules a bounded number of retries so a transient AX failure heals
+/// without waiting for an unrelated system event.
+#[test]
+fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().fail_focused_window = true;
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    for _ in 0..12 {
+        host.on_tick();
+    }
+
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(1)),
+        "an unreadable focus read must never guess a new Focus Owner"
+    );
+    assert_eq!(
+        host.scheduler
+            .dirty_reason_counts()
+            .get(&spool_domain::DirtyReason::FocusUnreadable)
+            .copied(),
+        Some(u64::from(FOCUS_READ_RETRY_LIMIT)),
+        "the engine retries an unreadable focus read a bounded number of times"
+    );
+    assert_eq!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == "focused window unreadable")
+            .count(),
+        1,
+        "a persistent focus failure is reported once, not once per retry"
+    );
+}
+
+/// The system focus can name a window whose representation is a parked
+/// stand-in. Moving to a normal visible window must move the Focus Owner, the
+/// backdrop, and the Maximize target together: all three read the same fact.
+#[test]
+fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    // Window 1 is too large for its slot, so the layout holds a stand-in for
+    // it; the system still reports it as the focused window.
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+    assert_eq!(
+        host.focused_window_id(),
+        Some(WindowId(1)),
+        "focus may legitimately rest on a window shown through a stand-in"
+    );
+
+    // The user clicks the normal, visible window.
+    world.borrow_mut().focused_window = Some(WindowId(2));
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_tick();
+
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.system_focused_managed_window(),
+        Some(WindowId(2)),
+        "Maximize must read the same focus fact as the backdrop"
+    );
+    let last = world.borrow().backdrop.last().cloned().flatten();
+    assert_eq!(
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2))),
+        "the backdrop follows the adopted focus"
     );
 }
 

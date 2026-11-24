@@ -199,11 +199,71 @@ pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadErr
     })
 }
 
+/// Where [`focused_window`] looks, in order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum FocusSource {
+    /// The AppKit frontmost application's own `AXFocusedWindow`.
+    FrontmostApplication(ProcessId),
+    /// The system-wide element's `AXFocusedApplication`, then its window.
+    SystemWideApplication,
+}
+
+/// The focus sources to try, most reliable first.
+///
+/// The system-wide query is the documented route, and it was the only route
+/// used before 2026-11-24. On that host it began answering
+/// `kAXErrorCannotComplete` (-25204) on every attempt while the
+/// per-application query of every one of the same processes still returned its
+/// real window. AppKit names the frontmost application without Accessibility,
+/// so it is the first source; the system-wide query stays as the fallback for
+/// a machine where AppKit cannot name the application (no frontmost
+/// application, or our own process is frontmost).
+pub(crate) fn focus_sources(
+    frontmost: Option<ProcessId>,
+    own_process: ProcessId,
+) -> Vec<FocusSource> {
+    let mut sources = Vec::with_capacity(2);
+    if let Some(pid) = frontmost.filter(|pid| pid.0 > 0 && *pid != own_process) {
+        sources.push(FocusSource::FrontmostApplication(pid));
+    }
+    sources.push(FocusSource::SystemWideApplication);
+    sources
+}
+
+/// The window the system considers focused.
+///
+/// Each source is read in order. The first source that answers wins; an
+/// unreadable source is skipped, and the first error is returned only when
+/// every source failed. A readable "this application has no focused window" is
+/// an answer, not a failure: the next source would name the same application.
 pub(crate) fn focused_window()
 -> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
     if !accessibility_granted() {
         return Err(ReadError::AccessibilityDenied);
     }
+    let own_process = ProcessId(std::process::id() as i32);
+    let frontmost = crate::appkit::frontmost_application_pid().map(ProcessId);
+    let mut first_error = None;
+    for source in focus_sources(frontmost, own_process) {
+        let result = match source {
+            FocusSource::FrontmostApplication(pid) => focused_window_of(&application_element(pid)),
+            FocusSource::SystemWideApplication => system_wide_focused_window(),
+        };
+        match result {
+            Ok(Some(focused)) => return Ok(Some(focused)),
+            Ok(None) => return Ok(None),
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    Err(first_error.unwrap_or_else(|| {
+        ReadError::Unavailable("no Accessibility focus source is available".into())
+    }))
+}
+
+fn system_wide_focused_window()
+-> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
     let system = unsafe { AXUIElement::new_system_wide() };
     unsafe {
         let _ = system.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
@@ -219,7 +279,13 @@ pub(crate) fn focused_window()
     unsafe {
         let _ = application.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
     }
-    let Some(window) = copy_attribute(&application, "AXFocusedWindow")? else {
+    focused_window_of(&application)
+}
+
+fn focused_window_of(
+    application: &AXUIElement,
+) -> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
+    let Some(window) = copy_attribute(application, "AXFocusedWindow")? else {
         return Ok(None);
     };
     let Ok(window) = window.downcast::<AXUIElement>() else {
@@ -459,9 +525,39 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
 
 #[cfg(test)]
 mod tests {
-    use super::{MESSAGING_TIMEOUT_SECONDS, ax_error};
+    use super::{FocusSource, MESSAGING_TIMEOUT_SECONDS, ax_error, focus_sources};
     use objc2_application_services::AXError;
-    use spool_domain::ReadError;
+    use spool_domain::{ProcessId, ReadError};
+
+    /// `-25204` (`kAXErrorCannotComplete`) from the system-wide element must
+    /// not be the only way to name the focused window: AppKit's frontmost
+    /// application is tried first, and the system-wide query stays as the
+    /// fallback.
+    #[test]
+    fn the_frontmost_application_is_read_before_the_system_wide_element() {
+        assert_eq!(
+            focus_sources(Some(ProcessId(1019)), ProcessId(999)),
+            vec![
+                FocusSource::FrontmostApplication(ProcessId(1019)),
+                FocusSource::SystemWideApplication,
+            ]
+        );
+        assert_eq!(
+            focus_sources(None, ProcessId(999)),
+            vec![FocusSource::SystemWideApplication],
+            "without an AppKit frontmost application only the documented query remains"
+        );
+        assert_eq!(
+            focus_sources(Some(ProcessId(999)), ProcessId(999)),
+            vec![FocusSource::SystemWideApplication],
+            "Spool's own auxiliary windows must never name the focused window"
+        );
+        assert_eq!(
+            focus_sources(Some(ProcessId(0)), ProcessId(999)),
+            vec![FocusSource::SystemWideApplication],
+            "a dead pid is not a usable source"
+        );
+    }
 
     #[test]
     fn messaging_timeout_is_fixed_at_500ms_and_cannot_complete_maps_to_timeout() {
