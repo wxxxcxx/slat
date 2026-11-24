@@ -13922,7 +13922,7 @@ fn a_misplaced_standin_is_dismissed_and_rebuilt_once_in_its_expected_space() {
     assert_eq!(
         standins.registered.borrow().last(),
         Some(&(WindowId(1), target)),
-        "the rebuild re-registers the captured snapshot target"
+        "the rebuild re-registers the target of the unchanged layout projection"
     );
     assert_eq!(
         world.borrow().writes,
@@ -14456,6 +14456,92 @@ fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
         rebuild_rect,
         Some(DomainRect::new(6.0, 31.0, 988.0, 738.0)),
         "the rebuild uses the current Space's cached rect"
+    );
+}
+
+#[test]
+fn a_rebuild_after_a_display_change_registers_the_target_of_its_own_layout_projection() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, _diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins.clone());
+    host.start();
+    assert_eq!(standins.events.borrow().as_slice(), &["present:1"]);
+    let stale_target = *standins
+        .targets
+        .borrow()
+        .get(&WindowId(1))
+        .expect("the initial layout registered a snapshot target");
+    let stale_rect = expected_standin_rect(&standins);
+
+    // The stand-in follows the new front Space while the window's own Space
+    // goes to the background, so the rebuild waits for Space 7 to return.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
+    world.borrow_mut().space = SpaceId(8);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        &["present:1", "dismiss:1"],
+        "the rebuild is pending while the target Space is hidden"
+    );
+    let registered_before_display_change = standins.registered.borrow().len();
+
+    // The display shrinks while the rebuild is pending, and the stand-in's own
+    // Space read is missing on the tick the rebuild runs: no live fact either
+    // verifies or dismisses the stand-in, so the pending entry survives the
+    // layout pass that lays the proxy out at its new size.
+    let mut resized = single_display_with_spaces(7, 8);
+    resized.frame = Rect::new(0.0, 0.0, 500.0, 800.0);
+    resized.visible_frame = Rect::new(0.0, 25.0, 500.0, 750.0);
+    resized.current_space = Some(SpaceId(7));
+    world.borrow_mut().displays = vec![resized];
+    world.borrow_mut().space = SpaceId(7);
+    world.borrow_mut().fail_spaces_for = Some(standin_window_number(WindowId(1)));
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    let presentations = standins.presentations.borrow();
+    let (rebuilt_window, rebuilt_rect, _) = presentations
+        .last()
+        .expect("the pending rebuild presents the stand-in again");
+    assert_eq!(*rebuilt_window, WindowId(1));
+    assert_ne!(
+        *rebuilt_rect, stale_rect,
+        "the display change moved the proxy rect"
+    );
+    let registered = standins.registered.borrow();
+    let registered_after = &registered[registered_before_display_change..];
+    assert_eq!(
+        registered_after.len(),
+        2,
+        "the layout pass and the rebuild each register one target"
+    );
+    let rebuilt_target = registered_after[1].1;
+    assert_ne!(
+        rebuilt_target, stale_target,
+        "the rebuild must not reuse the target captured when the stand-in was dismissed"
+    );
+    assert_ne!(
+        rebuilt_target.best_capture_size, stale_target.best_capture_size,
+        "the old best capture size must not survive a display change"
+    );
+    assert_eq!(
+        registered_after[0].1, rebuilt_target,
+        "the rebuild registers the same projection the layout pass just applied"
+    );
+    let rect_aspect = rebuilt_rect.size.width / rebuilt_rect.size.height;
+    assert!(
+        (rebuilt_target.target_aspect_ratio - rect_aspect).abs() < 1e-9,
+        "the target aspect ratio follows the presented rect: {rebuilt_target:?} vs {rebuilt_rect:?}"
+    );
+    let capture_aspect =
+        rebuilt_target.best_capture_size.width / rebuilt_target.best_capture_size.height;
+    assert!(
+        (capture_aspect - rect_aspect).abs() < 1e-9,
+        "the capture size keeps the presented rect's proportions: {rebuilt_target:?}"
     );
 }
 

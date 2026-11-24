@@ -29,7 +29,6 @@ struct PendingRebuild {
     /// The platform window number last observed for this stand-in.
     standin_window: WindowId,
     content: StandInContent,
-    snapshot_target: Option<SnapshotTarget>,
     /// Re-presented and awaiting the next Space read: consistent clears the
     /// entry, still misplaced counts as one failed rebuild.
     awaiting_verification: bool,
@@ -352,10 +351,10 @@ where
                         entry.rebuilds,
                     )
                 });
-        // Capture before dismiss: dismissing clears the screenshot cache and
-        // the snapshot registration this rebuild needs.
+        // Capture the screenshot before dismiss clears it. The snapshot
+        // registration is not kept: the rebuild recomputes it from Layout
+        // Memory, so a target captured here could only go stale.
         let content = self.standin_content_to_keep(window_id);
-        let snapshot_target = self.standins.standin_snapshot_target(window_id);
         self.standins.dismiss(window_id);
         // The destroyed platform window ended this rect observation round.
         self.standin_space.rect_deviations.remove(&window_id);
@@ -391,7 +390,6 @@ where
             actual_spaces,
             standin_window,
             content,
-            snapshot_target,
             awaiting_verification: false,
             presented: false,
             rebuilds,
@@ -444,8 +442,8 @@ where
                 self.standin_space.pending.insert(window_id, entry);
                 continue;
             }
-            match self.cached_rebuild_rect(window_id, entry.target_space) {
-                Some(rect) => {
+            match self.cached_rebuild_projection(window_id, entry.target_space) {
+                Some((rect, snapshot_target)) => {
                     if entry.presented {
                         self.standins.dismiss(window_id);
                         entry.presented = false;
@@ -453,7 +451,15 @@ where
                     self.standins
                         .present(window_id, rect, entry.content.clone());
                     entry.presented = true;
-                    if let Some(target) = entry.snapshot_target {
+                    // The rect and the target come from one Layout Memory
+                    // projection, so the worker captures a frame with the
+                    // stand-in's proportions. Reusing the target captured when
+                    // the stand-in was dismissed would keep the old capture
+                    // size and stretch the image over the new rect (ADR-0032
+                    // constraint 1). No target means the remembered state is
+                    // not a proxy any more: register nothing and let the next
+                    // layout pass apply its own projection.
+                    if let Some(target) = snapshot_target {
                         self.standins.register_snapshot(window_id, target);
                     }
                     rebuilt += 1;
@@ -500,6 +506,20 @@ where
         self.engine
             .layout_memory_for_space(space)
             .and_then(|memory| memory.interaction_rect(window_id))
+    }
+
+    /// The rect and snapshot target a rebuild re-presents, read once from the
+    /// same Layout Memory projection so the pair cannot come from two
+    /// different remembered states. A `None` target means the remembered
+    /// state is no longer a snapshot proxy.
+    fn cached_rebuild_projection(
+        &self,
+        window_id: WindowId,
+        space: SpaceId,
+    ) -> Option<(Rect, Option<SnapshotTarget>)> {
+        let memory = self.engine.layout_memory_for_space(space)?;
+        let rect = memory.interaction_rect(window_id)?;
+        Some((rect, memory.projected_snapshot_target(window_id)))
     }
 
     /// The content a frame rewrite or rebuild keeps: the last screenshot if

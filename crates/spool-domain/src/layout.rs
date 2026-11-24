@@ -319,6 +319,24 @@ impl LayoutEffect {
         }
     }
 
+    /// The snapshot registration this effect implies. `prepare_effect`
+    /// registers it during a layout pass, and a rebuild reads it back through
+    /// `LayoutMemory` from the remembered effect, so both paths share this
+    /// single mapping instead of copying the fields.
+    fn snapshot_target(self) -> Option<SnapshotTarget> {
+        match self {
+            Self::SnapshotProxy {
+                target_aspect_ratio,
+                best_capture_size,
+                ..
+            } => Some(SnapshotTarget {
+                target_aspect_ratio,
+                best_capture_size,
+            }),
+            Self::PlaceRealWindow(_) | Self::ParkedRealWindow { .. } => None,
+        }
+    }
+
     const fn parks_real_window(self) -> bool {
         !matches!(self, Self::PlaceRealWindow(_))
     }
@@ -390,6 +408,16 @@ impl LayoutMemory {
             self.last_applied.get(&window_id),
             Some(LayoutEffect::SnapshotProxy { .. })
         )
+    }
+
+    /// The snapshot target the window's remembered layout projection implies.
+    ///
+    /// This is the same projection `prepare_effect` registers during a layout
+    /// pass, so a stand-in rebuilt outside that pass must read its target here
+    /// instead of reusing whatever was registered when the stand-in was
+    /// dismissed. `None` means the remembered state is not a proxy any more.
+    pub fn projected_snapshot_target(&self, window_id: WindowId) -> Option<SnapshotTarget> {
+        self.last_applied.get(&window_id)?.snapshot_target()
     }
 
     /// The last projected window state, used by Maximize to restore a
@@ -552,22 +580,13 @@ pub fn apply_maximize_exit_placements(
 fn prepare_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn StandInPresenter) {
     match effect {
         LayoutEffect::PlaceRealWindow(_) => {}
-        LayoutEffect::SnapshotProxy {
-            proxy_rect,
-            target_aspect_ratio,
-            best_capture_size,
-            ..
-        } => {
+        LayoutEffect::SnapshotProxy { proxy_rect, .. } => {
             // Cover first, then park: the user must never see an empty
             // container or the real window jump across the display.
             standins.present(window_id, proxy_rect, StandInContent::Snapshot(None));
-            standins.register_snapshot(
-                window_id,
-                SnapshotTarget {
-                    target_aspect_ratio,
-                    best_capture_size,
-                },
-            );
+            if let Some(target) = effect.snapshot_target() {
+                standins.register_snapshot(window_id, target);
+            }
         }
         LayoutEffect::ParkedRealWindow { .. } => {
             standins.dismiss(window_id);
@@ -2382,6 +2401,35 @@ mod tests {
                 best_capture_size: crate::Size::new(500.0, 400.0),
             }
         );
+    }
+
+    #[test]
+    fn memory_projects_a_snapshot_target_only_while_the_window_is_a_proxy() {
+        let window_id = WindowId(1);
+        let mut memory = LayoutMemory::default();
+        memory.record_applied(
+            window_id,
+            super::LayoutEffect::SnapshotProxy {
+                proxy_rect: Rect::new(100.0, 100.0, 300.0, 200.0),
+                offscreen_rect: Rect::new(1919.0, 1079.0, 500.0, 400.0),
+                target_aspect_ratio: 1.5,
+                best_capture_size: crate::Size::new(600.0, 400.0),
+            },
+        );
+        assert_eq!(
+            memory.projected_snapshot_target(window_id),
+            Some(SnapshotTarget {
+                target_aspect_ratio: 1.5,
+                best_capture_size: crate::Size::new(600.0, 400.0),
+            })
+        );
+
+        memory.record_applied(
+            window_id,
+            super::LayoutEffect::PlaceRealWindow(Rect::new(100.0, 100.0, 300.0, 200.0)),
+        );
+        assert_eq!(memory.projected_snapshot_target(window_id), None);
+        assert_eq!(memory.projected_snapshot_target(WindowId(2)), None);
     }
 
     #[test]
