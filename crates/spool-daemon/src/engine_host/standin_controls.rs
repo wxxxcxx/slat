@@ -893,6 +893,19 @@ where
         }
     }
 
+    /// Pin the grace deadline of a pending action so a test can hold the grace
+    /// period across an engine loop without changing the production timeout.
+    #[cfg(test)]
+    pub(super) fn set_standin_control_grace_deadline(
+        &mut self,
+        window: WindowId,
+        deadline: Instant,
+    ) {
+        if let Some(pending) = self.controls.pending.get_mut(&window) {
+            pending.deadline = deadline;
+        }
+    }
+
     /// Expire grace periods that no fact confirmed. Called once per engine
     /// loop; this is not an extra timer, it rides the existing tick.
     pub(super) fn expire_standin_control_actions(&mut self) {

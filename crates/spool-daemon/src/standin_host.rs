@@ -1,6 +1,6 @@
 //! Main-thread owner of stand-in windows and background snapshot generations.
 
-use crate::snapshot_worker::{SnapshotWorkerEvent, ThreadedSnapshotWorker};
+use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent, ThreadedSnapshotWorker};
 use spool_domain::{
     Capture, DiagnosticsReporting, Rect, SnapshotTarget, StandIn, StandInContent,
     StandInControlsPresentation, StandInPresenter, WindowId, WindowReading, WindowWriting,
@@ -12,7 +12,7 @@ pub(crate) trait SnapshotRuntime {
     fn stop(&mut self);
     fn register(&self, window_id: WindowId, generation: u64, target: SnapshotTarget);
     fn unregister(&self, window_id: WindowId);
-    fn resize_completed(&self, window_id: WindowId, generation: u64, result: Result<(), String>);
+    fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion);
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent>;
 }
 
@@ -38,8 +38,8 @@ where
         ThreadedSnapshotWorker::unregister(self, window_id);
     }
 
-    fn resize_completed(&self, window_id: WindowId, generation: u64, result: Result<(), String>) {
-        ThreadedSnapshotWorker::resize_completed(self, window_id, generation, result);
+    fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion) {
+        ThreadedSnapshotWorker::resize_completed(self, window_id, generation, completion);
     }
 
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
@@ -260,17 +260,20 @@ impl EngineStandIns for ManagedStandIns {
                 continue;
             }
             if let SnapshotWorkerEvent::ResizeRequest { frame, .. } = event {
-                let result = if self.control_grace.contains(&window_id) {
+                let completion = if self.control_grace.contains(&window_id) {
                     // A control action owns this window's frame until its
-                    // grace period ends; parking it would undo a reveal.
-                    Ok(())
+                    // grace period ends; parking it would undo a reveal. The
+                    // request stays open: the worker keeps the old ratio and
+                    // asks again on the next refresh.
+                    ResizeCompletion::Deferred
                 } else {
-                    self.writer
-                        .park_interactive(window_id, frame)
-                        .map_err(|error| error.to_string())
+                    match self.writer.park_interactive(window_id, frame) {
+                        Ok(()) => ResizeCompletion::Completed,
+                        Err(error) => ResizeCompletion::Refused(error.to_string()),
+                    }
                 };
                 self.snapshots
-                    .resize_completed(window_id, *generation, result);
+                    .resize_completed(window_id, *generation, completion);
                 continue;
             }
             let Some(rect) = self.presented_rects.get(&window_id).copied() else {
@@ -413,13 +416,14 @@ impl EngineStandIns for ManagedStandIns {
 #[cfg(test)]
 mod tests {
     use super::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
-    use crate::snapshot_worker::SnapshotWorkerEvent;
+    use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
     use spool_domain::{
         Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInControl, StandInControlState,
         StandInControlsPresentation, StandInPresenter, WindowId, WindowScreenshot,
         WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
+    use std::collections::BTreeSet;
     use std::rc::Rc;
 
     #[derive(Default)]
@@ -462,7 +466,7 @@ mod tests {
         resize_results: RefCell<Vec<RecordedResizeResult>>,
     }
 
-    type RecordedResizeResult = (WindowId, u64, Result<(), String>);
+    type RecordedResizeResult = (WindowId, u64, ResizeCompletion);
 
     impl SnapshotRuntime for Rc<RefCell<Runtime>> {
         fn start(&mut self) {}
@@ -480,12 +484,12 @@ mod tests {
             &self,
             window_id: WindowId,
             generation: u64,
-            result: Result<(), String>,
+            completion: ResizeCompletion,
         ) {
             self.borrow_mut()
                 .resize_results
                 .borrow_mut()
-                .push((window_id, generation, result));
+                .push((window_id, generation, completion));
         }
         fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
             std::mem::take(&mut *self.borrow().events.borrow_mut())
@@ -663,7 +667,122 @@ mod tests {
         );
         assert_eq!(
             runtime.borrow().resize_results.borrow().as_slice(),
-            &[(window_id, generation, Ok(()))]
+            &[(window_id, generation, ResizeCompletion::Completed)]
+        );
+    }
+
+    #[test]
+    fn a_resize_request_during_a_control_actions_grace_is_deferred_and_retried_afterwards() {
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let writer = RecordingWriter::default();
+        let writes = writer.writes.clone();
+        let mut managed = ManagedStandIns::new(
+            Box::new(Presenter::default()),
+            Box::new(runtime.clone()),
+            Box::new(writer),
+        );
+        let window_id = WindowId(59);
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        managed.set_control_grace(&BTreeSet::from([window_id]));
+        let frame = Rect::new(1919.0, 1079.0, 800.0, 400.0);
+        let request = SnapshotWorkerEvent::ResizeRequest {
+            window_id,
+            generation,
+            frame,
+        };
+
+        runtime.borrow().events.borrow_mut().push(request.clone());
+        managed.drain_events();
+
+        assert!(
+            writes.borrow().is_empty(),
+            "a control action owns the frame: the grace period must not park the window"
+        );
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[(window_id, generation, ResizeCompletion::Deferred)],
+            "the skipped resize is reported as deferred, never as completed"
+        );
+
+        managed.set_control_grace(&BTreeSet::new());
+        runtime.borrow().events.borrow_mut().push(request);
+        managed.drain_events();
+
+        assert_eq!(
+            writes.borrow().as_slice(),
+            &[(std::thread::current().id(), window_id, frame)],
+            "once the grace ends the same generation's request is written"
+        );
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[
+                (window_id, generation, ResizeCompletion::Deferred),
+                (window_id, generation, ResizeCompletion::Completed),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_deferred_resize_never_wakes_a_dismissed_standin() {
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let writer = RecordingWriter::default();
+        let writes = writer.writes.clone();
+        let dismissed = Rc::new(RefCell::new(Vec::new()));
+        let mut managed = ManagedStandIns::new(
+            Box::new(Presenter {
+                dismissed: dismissed.clone(),
+                ..Presenter::default()
+            }),
+            Box::new(runtime.clone()),
+            Box::new(writer),
+        );
+        let window_id = WindowId(59);
+        managed.present(
+            window_id,
+            Rect::new(0.0, 0.0, 400.0, 200.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        managed.set_control_grace(&BTreeSet::from([window_id]));
+        let request = SnapshotWorkerEvent::ResizeRequest {
+            window_id,
+            generation,
+            frame: Rect::new(1919.0, 1079.0, 800.0, 400.0),
+        };
+        runtime.borrow().events.borrow_mut().push(request.clone());
+        managed.drain_events();
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[(window_id, generation, ResizeCompletion::Deferred)]
+        );
+
+        managed.dismiss(window_id);
+        runtime.borrow().events.borrow_mut().push(request);
+        managed.drain_events();
+
+        assert_eq!(dismissed.borrow().as_slice(), &[window_id]);
+        assert!(
+            writes.borrow().is_empty(),
+            "a dismissed stand-in's deferred resize must not write anything later"
+        );
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().len(),
+            1,
+            "the stale generation is discarded instead of completing after the dismiss"
         );
     }
 

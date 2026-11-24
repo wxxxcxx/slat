@@ -2,7 +2,7 @@ use super::{
     EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
     INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho,
 };
-use crate::snapshot_worker::SnapshotWorkerEvent;
+use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
 use spool_domain::SystemEvent;
 use spool_domain::{
@@ -30,7 +30,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone)]
 struct TestDesktop(Rc<RefCell<TestWorld>>);
@@ -15126,6 +15126,10 @@ impl StandInPresenter for RecordingPlatformPresenter {
 
     fn dismiss(&mut self, _stand_in: StandIn) {}
 
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+        Some(standin_window_number(stand_in))
+    }
+
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
         self.visibility.borrow_mut().push((stand_in, visible));
     }
@@ -15146,11 +15150,94 @@ impl SnapshotRuntime for NoopSnapshotRuntime {
         &self,
         _window_id: WindowId,
         _generation: u64,
-        _result: Result<(), String>,
+        _completion: ResizeCompletion,
     ) {
     }
     fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
         Vec::new()
+    }
+}
+
+/// Snapshot worker stand-in for the full control → grace → resize chain: tests
+/// queue the events the real worker would emit and read back how the engine
+/// loop answered them.
+#[derive(Default)]
+struct RecordingSnapshotRuntime {
+    events: RefCell<Vec<SnapshotWorkerEvent>>,
+    registrations: RefCell<Vec<(WindowId, u64)>>,
+    completions: RefCell<Vec<(WindowId, u64, ResizeCompletion)>>,
+}
+
+impl RecordingSnapshotRuntime {
+    fn last_generation(&self, window_id: WindowId) -> Option<u64> {
+        self.registrations
+            .borrow()
+            .iter()
+            .rev()
+            .find_map(|(window, generation)| (*window == window_id).then_some(*generation))
+    }
+
+    fn queue_resize_request(&self, window_id: WindowId, generation: u64, frame: DomainRect) {
+        self.events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::ResizeRequest {
+                window_id,
+                generation,
+                frame,
+            });
+    }
+}
+
+impl SnapshotRuntime for Rc<RefCell<RecordingSnapshotRuntime>> {
+    fn start(&mut self) {}
+    fn stop(&mut self) {}
+    fn register(&self, window_id: WindowId, generation: u64, _target: SnapshotTarget) {
+        self.borrow()
+            .registrations
+            .borrow_mut()
+            .push((window_id, generation));
+    }
+    fn unregister(&self, _window_id: WindowId) {}
+    fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion) {
+        self.borrow()
+            .completions
+            .borrow_mut()
+            .push((window_id, generation, completion));
+    }
+    fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
+        std::mem::take(&mut *self.borrow().events.borrow_mut())
+    }
+}
+
+/// The writer `ManagedStandIns` uses to park a real window before capture. The
+/// engine's own `TestWriter` sits behind a separate path, so anything recorded
+/// here is exactly the resize the snapshot worker asked for.
+#[derive(Clone, Default)]
+struct RecordingParkWriter {
+    parks: Rc<RefCell<Vec<(WindowId, DomainRect)>>>,
+}
+
+impl WindowWriting for RecordingParkWriter {
+    fn place(
+        &self,
+        window_id: WindowId,
+        frame: DomainRect,
+        _clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.parks.borrow_mut().push((window_id, frame));
+        Ok(())
+    }
+
+    fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
     }
 }
 
@@ -15228,6 +15315,107 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
         visibility.borrow().last().copied(),
         Some((WindowId(1), false)),
         "leaving the stand-in must reach the platform and hide the cluster"
+    );
+}
+
+/// The control button opens a grace period that owns its window's frame. A
+/// snapshot resize that lands inside it must come back as `Deferred` (not as a
+/// written ratio), and the same stand-in must get its resize written once the
+/// grace period is over.
+#[test]
+fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() {
+    let runtime = Rc::new(RefCell::new(RecordingSnapshotRuntime::default()));
+    let writer = RecordingParkWriter::default();
+    let parks = writer.parks.clone();
+    let mut managed = ManagedStandIns::new(
+        Box::new(RecordingPlatformPresenter::default()),
+        Box::new(runtime.clone()),
+        Box::new(writer),
+    );
+    managed.present(
+        WindowId(1),
+        DomainRect::new(0.0, 0.0, 400.0, 300.0),
+        StandInContent::Snapshot(None),
+    );
+    managed.register_snapshot(
+        WindowId(1),
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: spool_domain::Size::new(800.0, 400.0),
+        },
+    );
+    let (mut host, world, _diagnostics) = host_with_state_and_config(
+        LayoutConfig::default(),
+        Box::new(managed),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    prepare_control_world(&world);
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+    assert!(
+        host.controls_are_pending_for(WindowId(1)),
+        "the minimize action owns the window until a fact or the timeout ends it"
+    );
+
+    host.set_standin_control_grace_deadline(WindowId(1), Instant::now() + Duration::from_secs(60));
+    let frame = DomainRect::new(1919.0, 1079.0, 800.0, 400.0);
+    let generation = runtime
+        .borrow()
+        .last_generation(WindowId(1))
+        .expect("the stand-in has a registered snapshot target");
+    runtime
+        .borrow()
+        .queue_resize_request(WindowId(1), generation, frame);
+
+    // The two engine-loop boundary steps, without the unrelated reconcile: this
+    // fixture's window is not a layout Snapshot Proxy, so a full sync would
+    // dismiss the stand-in for reasons outside this ticket.
+    host.expire_standin_control_actions();
+    host.standins.drain_events();
+
+    assert_eq!(
+        runtime.borrow().completions.borrow().as_slice(),
+        &[(WindowId(1), generation, ResizeCompletion::Deferred)],
+        "a resize skipped by the grace period is never reported as written"
+    );
+    assert!(
+        parks.borrow().is_empty(),
+        "the grace period keeps the real window's frame untouched"
+    );
+
+    host.set_standin_control_grace_deadline(WindowId(1), Instant::now());
+    // Drain the same two boundary steps `on_tick` runs, without the unrelated
+    // reconcile: this fixture's window is not a layout Snapshot Proxy, so a
+    // full sync would dismiss the stand-in for reasons outside this ticket.
+    host.expire_standin_control_actions();
+    assert!(
+        !host.controls_are_pending_for(WindowId(1)),
+        "the grace expires when no fact confirmed the action"
+    );
+    host.standins.drain_events();
+
+    // The worker's next refresh asks again once the grace is over; the retry
+    // itself is covered in `snapshot_worker`, here the engine must write it.
+    let generation = runtime
+        .borrow()
+        .last_generation(WindowId(1))
+        .expect("the stand-in still has its snapshot target");
+    runtime
+        .borrow()
+        .queue_resize_request(WindowId(1), generation, frame);
+    host.standins.drain_events();
+
+    assert_eq!(
+        parks.borrow().as_slice(),
+        &[(WindowId(1), frame)],
+        "after the grace the same stand-in's resize reaches the platform writer"
+    );
+    assert_eq!(
+        runtime.borrow().completions.borrow().last(),
+        Some(&(WindowId(1), generation, ResizeCompletion::Completed))
     );
 }
 
