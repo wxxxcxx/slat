@@ -394,8 +394,11 @@ impl WindowReading for SystemDesktop {
     /// loop's pending-snapshot path reads that fact every tick; leaving it at
     /// the previous application would make the slow path undo this answer.
     fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
+        // Reserve the sequence before the AX read: the notification reader
+        // shares the retained fact, so the read that started later owns it.
+        let seq = self.snapshots.reserve_focus_read_seq();
         let focused = super::accessibility::focused_live_window()?;
-        self.snapshots.note_live_focused(focused.as_ref());
+        self.snapshots.note_live_focused(seq, focused.as_ref());
         Ok(focused)
     }
 

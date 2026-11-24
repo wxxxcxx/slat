@@ -145,6 +145,11 @@ struct SnapshotCacheState {
     snapshot: Option<Arc<WindowSnapshot>>,
     recent_window_facts: HashMap<WindowId, RecentWindowFact>,
     recent_focused: Option<RecentFocusedWindow>,
+    /// Sequence of the newest focus read whose result was adopted. Sequences
+    /// are handed out when a read *starts*, so a slower, older read cannot
+    /// overwrite a newer answer that already landed.
+    adopted_focus_read_seq: u64,
+    next_focus_read_seq: u64,
     latest_invalidation: u64,
     next_request: u64,
     in_flight: Option<RefreshRequest>,
@@ -214,14 +219,36 @@ impl SnapshotCacheState {
         self.recent_focused.clone()
     }
 
-    fn replace_recent_focused(&mut self, focused: Option<RecentFocusedWindow>) {
+    /// Reserve the ordering sequence for one focus read.
+    ///
+    /// Call this *before* the AX read. Only the moment a read starts orders it
+    /// against another reader; a sequence taken while writing the result back
+    /// would order the writes, not the facts they carry.
+    fn reserve_focus_read_seq(&mut self) -> u64 {
+        self.next_focus_read_seq += 1;
+        self.next_focus_read_seq
+    }
+
+    /// Adopt one focus read unless the retained fact already came from a read
+    /// that started later. A rejected result is dropped rather than queued:
+    /// the retained fact stays as the newer read left it, and the next read
+    /// reports the focus that is current by then.
+    fn replace_recent_focused(&mut self, focused: Option<RecentFocusedWindow>, seq: u64) {
+        if seq < self.adopted_focus_read_seq {
+            return;
+        }
+        self.adopted_focus_read_seq = seq;
         self.recent_focused = focused;
     }
 
-    fn replace_focused(&mut self, focused: Result<Option<FocusedWindowSnapshot>, ReadError>) {
+    fn replace_focused(
+        &mut self,
+        focused: Result<Option<FocusedWindowSnapshot>, ReadError>,
+        seq: u64,
+    ) {
         match focused {
-            Ok(Some(focused)) => {
-                self.recent_focused = Some(RecentFocusedWindow {
+            Ok(Some(focused)) => self.replace_recent_focused(
+                Some(RecentFocusedWindow {
                     window: Window {
                         id: focused.window_id,
                         pid: focused.pid,
@@ -233,9 +260,12 @@ impl SnapshotCacheState {
                     },
                     facts: focused.facts,
                     hidden: false,
-                });
-            }
-            Ok(None) => self.recent_focused = None,
+                }),
+                seq,
+            ),
+            Ok(None) => self.replace_recent_focused(None, seq),
+            // A failed read is a missing fact, not an empty one: keep the
+            // retained fact and let the next read report the focus.
             Err(_) => {}
         }
     }
@@ -346,6 +376,19 @@ impl WindowSnapshotCache {
         }
     }
 
+    /// Reserve the ordering sequence for one synchronous focus read.
+    ///
+    /// Take it before the AX read, then pass it to
+    /// [`Self::note_live_focused`].
+    pub(crate) fn reserve_focus_read_seq(&self) -> u64 {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.reserve_focus_read_seq()
+    }
+
     /// Record a synchronous focus read as the retained background focus fact.
     ///
     /// Focus adoption may read the system focus directly — for example on the
@@ -353,19 +396,23 @@ impl WindowSnapshotCache {
     /// still being captured. Without this write-through the retained fact
     /// keeps naming the previous application, and the engine loop's pending
     /// fast path re-adopts it on the next tick, undoing the live answer.
-    pub(crate) fn note_live_focused(&self, focused: Option<&LiveWindow>) {
+    pub(crate) fn note_live_focused(&self, seq: u64, focused: Option<&LiveWindow>) {
         let mut state = self
             .shared
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.replace_recent_focused(focused.map(|live| RecentFocusedWindow {
-            window: live.window.clone(),
-            // The event-time read deliberately skips the remaining AX facts;
-            // every consumer of the retained fact needs only the identity.
-            facts: AXWindowFacts::default(),
-            hidden: live.is_hidden,
-        }));
+        state.replace_recent_focused(
+            focused.map(|live| RecentFocusedWindow {
+                window: live.window.clone(),
+                // The event-time read deliberately skips the remaining AX
+                // facts; every consumer of the retained fact needs only the
+                // identity.
+                facts: AXWindowFacts::default(),
+                hidden: live.is_hidden,
+            }),
+            seq,
+        );
     }
 
     fn start_worker() -> Self {
@@ -452,13 +499,14 @@ impl WindowSnapshotCache {
     }
 
     fn refresh_focused(&self) {
+        let seq = self.reserve_focus_read_seq();
         let focused = capture_focused();
         let mut state = self
             .shared
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.replace_focused(focused);
+        state.replace_focused(focused, seq);
     }
 
     pub(crate) fn recent_window_fact(&self, window_id: WindowId) -> Option<RecentWindowFact> {
@@ -714,6 +762,96 @@ mod tests {
         snapshot
     }
 
+    fn retained_focused(window_id: WindowId) -> RecentFocusedWindow {
+        RecentFocusedWindow {
+            window: Window {
+                id: window_id,
+                pid: ProcessId(1),
+                app_name: None,
+                layer: spool_domain::WindowLayer::Normal,
+                is_on_screen: true,
+                snapshot: None,
+                cg_bounds: None,
+            },
+            facts: Default::default(),
+            hidden: false,
+        }
+    }
+
+    fn retained_focus_id(state: &SnapshotCacheState) -> Option<WindowId> {
+        state
+            .recent_focused_window()
+            .map(|focused| focused.window.id)
+    }
+
+    fn focused_window(window_id: WindowId) -> FocusedWindowSnapshot {
+        FocusedWindowSnapshot {
+            window_id,
+            pid: ProcessId(1),
+            facts: Default::default(),
+        }
+    }
+
+    /// The event-time reader (`ApplicationActivated`) and the notification
+    /// reader (`AXFocusedWindowChanged`) share one retained slot. The one that
+    /// *started* its AX read later owns the answer, even when the older read
+    /// finishes last: writing back a result must not resurrect what the user
+    /// already moved away from.
+    #[test]
+    fn an_older_focus_read_cannot_replace_a_newer_retained_fact() {
+        let mut state = SnapshotCacheState::default();
+        let older = state.reserve_focus_read_seq();
+        let newer = state.reserve_focus_read_seq();
+
+        // The newer read finishes first and is adopted.
+        state.replace_recent_focused(Some(retained_focused(WindowId(9))), newer);
+        // The older read finishes last; its answer is stale and must be
+        // discarded, not written back.
+        state.replace_recent_focused(Some(retained_focused(WindowId(7))), older);
+        assert_eq!(
+            retained_focus_id(&state),
+            Some(WindowId(9)),
+            "the late write from the older read must not undo the newer focus fact"
+        );
+    }
+
+    /// When the reads complete in the order they started, each newer read
+    /// still wins — the gate must not turn into "first write sticks".
+    #[test]
+    fn a_newer_focus_read_replaces_the_retained_fact() {
+        let mut state = SnapshotCacheState::default();
+        let older = state.reserve_focus_read_seq();
+        state.replace_recent_focused(Some(retained_focused(WindowId(7))), older);
+        let newer = state.reserve_focus_read_seq();
+        state.replace_recent_focused(Some(retained_focused(WindowId(9))), newer);
+        assert_eq!(retained_focus_id(&state), Some(WindowId(9)));
+    }
+
+    /// `Ok(None)` means "no application holds focus" and clears the retained
+    /// fact — but only when it comes from a read at least as new as the one
+    /// the retained fact came from.
+    #[test]
+    fn an_older_empty_focus_read_cannot_clear_a_newer_retained_fact() {
+        let mut state = SnapshotCacheState::default();
+        let older = state.reserve_focus_read_seq();
+        let newer = state.reserve_focus_read_seq();
+        state.replace_focused(Ok(Some(focused_window(WindowId(9)))), newer);
+        state.replace_focused(Ok(None), older);
+        assert_eq!(
+            retained_focus_id(&state),
+            Some(WindowId(9)),
+            "a stale empty read must not erase a newer focus fact"
+        );
+
+        let current = state.reserve_focus_read_seq();
+        state.replace_focused(Ok(None), current);
+        assert_eq!(
+            retained_focus_id(&state),
+            None,
+            "an empty read at least as new as the retained fact clears it"
+        );
+    }
+
     /// The engine loop re-reads the retained focus fact on every tick while a
     /// snapshot generation is pending. A synchronous read (the
     /// `ApplicationActivated` fast path) must be able to replace that fact, or
@@ -735,11 +873,8 @@ mod tests {
 
         // The next generation is not ready yet.
         assert!(state.prepare().is_none());
-        state.replace_recent_focused(Some(RecentFocusedWindow {
-            window: snapshot_with_focused(WindowId(9)).windows[0].clone(),
-            facts: Default::default(),
-            hidden: false,
-        }));
+        let seq = state.reserve_focus_read_seq();
+        state.replace_recent_focused(Some(retained_focused(WindowId(9))), seq);
         assert_eq!(
             state
                 .recent_focused_window()
@@ -862,14 +997,18 @@ mod tests {
     #[test]
     fn focused_fact_refresh_does_not_require_a_full_snapshot_generation() {
         let mut state = SnapshotCacheState::default();
-        state.replace_focused(Ok(Some(super::FocusedWindowSnapshot {
-            window_id: WindowId(8),
-            pid: ProcessId(2),
-            facts: crate::accessibility::AXWindowFacts {
-                frame: Some(spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0)),
-                ..Default::default()
-            },
-        })));
+        let seq = state.reserve_focus_read_seq();
+        state.replace_focused(
+            Ok(Some(super::FocusedWindowSnapshot {
+                window_id: WindowId(8),
+                pid: ProcessId(2),
+                facts: crate::accessibility::AXWindowFacts {
+                    frame: Some(spool_domain::Rect::new(10.0, 20.0, 30.0, 40.0)),
+                    ..Default::default()
+                },
+            })),
+            seq,
+        );
         let focused = state.recent_focused_window().expect("focused fact");
         assert_eq!(focused.window.id, WindowId(8));
         assert_eq!(
@@ -885,12 +1024,20 @@ mod tests {
     #[test]
     fn focused_fact_refresh_keeps_the_last_known_focus_when_capture_fails() {
         let mut state = SnapshotCacheState::default();
-        state.replace_focused(Ok(Some(super::FocusedWindowSnapshot {
-            window_id: WindowId(8),
-            pid: ProcessId(2),
-            facts: crate::accessibility::AXWindowFacts::default(),
-        })));
-        state.replace_focused(Err(ReadError::Unavailable("synthetic refusal".into())));
+        let seq = state.reserve_focus_read_seq();
+        state.replace_focused(
+            Ok(Some(super::FocusedWindowSnapshot {
+                window_id: WindowId(8),
+                pid: ProcessId(2),
+                facts: crate::accessibility::AXWindowFacts::default(),
+            })),
+            seq,
+        );
+        let failed = state.reserve_focus_read_seq();
+        state.replace_focused(
+            Err(ReadError::Unavailable("synthetic refusal".into())),
+            failed,
+        );
         assert_eq!(
             state
                 .recent_focused_window()
@@ -903,11 +1050,15 @@ mod tests {
     #[test]
     fn focused_fact_invalidation_keeps_the_last_known_focus() {
         let mut state = SnapshotCacheState::default();
-        state.replace_focused(Ok(Some(super::FocusedWindowSnapshot {
-            window_id: WindowId(8),
-            pid: ProcessId(2),
-            facts: crate::accessibility::AXWindowFacts::default(),
-        })));
+        let seq = state.reserve_focus_read_seq();
+        state.replace_focused(
+            Ok(Some(super::FocusedWindowSnapshot {
+                window_id: WindowId(8),
+                pid: ProcessId(2),
+                facts: crate::accessibility::AXWindowFacts::default(),
+            })),
+            seq,
+        );
         state.invalidate();
         assert_eq!(
             state
