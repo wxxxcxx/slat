@@ -1112,15 +1112,22 @@ fn presented_drag_state_of(world: &Rc<RefCell<TestWorld>>, state: BackdropState)
         .any(|surface| surface.state == state)
 }
 
-/// Whether the most recent presentation still carries a drag surface.
-fn last_backdrop_has_drag_state(world: &Rc<RefCell<TestWorld>>) -> bool {
+/// The surfaces of the most recent presentation.
+fn last_backdrop_surfaces(world: &Rc<RefCell<TestWorld>>) -> Vec<BackdropSurface> {
     world
         .borrow()
         .backdrop
         .last()
         .cloned()
         .flatten()
-        .is_some_and(|surfaces| surfaces.iter().any(|surface| surface.state.is_drag()))
+        .unwrap_or_default()
+}
+
+/// Whether the most recent presentation still carries a drag surface.
+fn last_backdrop_has_drag_state(world: &Rc<RefCell<TestWorld>>) -> bool {
+    last_backdrop_surfaces(world)
+        .iter()
+        .any(|surface| surface.state.is_drag())
 }
 
 fn scripted_window(id: u32) -> LiveWindow {
@@ -1565,6 +1572,13 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     let chain_before = layout_truth_snapshot(&host);
     let writes_before = world.borrow().writes;
     let interactive_before = world.borrow().interactive_writes;
+    world.borrow_mut().latest_window_facts.insert(
+        WindowId(1),
+        spool_domain::WindowFact {
+            frame: Some(display),
+            is_full_screen: true,
+        },
+    );
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -1588,6 +1602,24 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     );
     assert_eq!(host.engine.maximize_target(), Some(WindowId(1)));
     assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    let surfaces = last_backdrop_surfaces(&world);
+    let maximized_surface = surfaces
+        .iter()
+        .find(|surface| surface.state == BackdropState::Maximized)
+        .expect("maximize presents its state surface");
+    assert_eq!(
+        maximized_surface.key,
+        BackdropSurfaceKey::Window(WindowId(1))
+    );
+    assert_eq!(
+        maximized_surface.rect, display,
+        "the maximized surface follows the applied visible frame"
+    );
+    assert_eq!(
+        surfaces.len(),
+        1,
+        "parked windows must not keep a padding-band surface while maximizing"
+    );
 
     assert_eq!(
         host.execute(EngineCommand::Maximize),
@@ -1597,6 +1629,13 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     );
     assert_eq!(host.engine.maximize_target(), None);
     assert_eq!(layout_truth_snapshot(&host), chain_before);
+    let surfaces = last_backdrop_surfaces(&world);
+    assert!(
+        surfaces
+            .iter()
+            .all(|surface| surface.state != BackdropState::Maximized),
+        "leaving maximize clears its surface"
+    );
     let layouts = current_view(&host.engine)
         .spine_tree()
         .compute_layout(display);
@@ -2417,6 +2456,19 @@ fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     host.on_tick();
     assert_eq!(host.engine.maximize_target(), None);
     assert!(!host.engine.is_maximizing());
+    let surfaces = last_backdrop_surfaces(&world);
+    assert!(
+        surfaces
+            .iter()
+            .all(|surface| surface.state != BackdropState::Maximized),
+        "a display change clears the maximized surface"
+    );
+    assert!(
+        surfaces
+            .iter()
+            .any(|surface| surface.state == BackdropState::Focus),
+        "the focused window returns to its focus surface"
+    );
     let layouts = current_view(&host.engine)
         .spine_tree()
         .compute_layout(changed.visible_frame);
@@ -2464,6 +2516,12 @@ fn closing_the_maximized_target_restores_parked_neighbours_and_chain_focus() {
 
     assert_eq!(host.engine.maximize_target(), None);
     assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+    assert!(
+        last_backdrop_surfaces(&world)
+            .iter()
+            .all(|surface| surface.state != BackdropState::Maximized),
+        "closing the maximized target clears its surface"
+    );
     let expected = current_view(&host.engine)
         .spine_tree()
         .compute_layout(Rect::new(0.0, 25.0, 1_000.0, 750.0));
@@ -6920,13 +6978,7 @@ fn split_handle_drag_presents_one_resize_surface_until_release() {
         point: start,
     });
 
-    let surfaces = world
-        .borrow()
-        .backdrop
-        .last()
-        .cloned()
-        .flatten()
-        .unwrap_or_default();
+    let surfaces = last_backdrop_surfaces(&world);
     let resize = surfaces
         .iter()
         .find(|surface| surface.state == BackdropState::SplitResize)
@@ -6957,13 +7009,7 @@ fn split_handle_drag_presents_one_resize_surface_until_release() {
         point: Point::new(start.x + 20.0, start.y),
     });
 
-    let surfaces = world
-        .borrow()
-        .backdrop
-        .last()
-        .cloned()
-        .flatten()
-        .unwrap_or_default();
+    let surfaces = last_backdrop_surfaces(&world);
     assert!(
         surfaces
             .iter()
@@ -6977,13 +7023,7 @@ fn split_handle_drag_presents_one_resize_surface_until_release() {
         point: start,
     });
     host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
-    let surfaces = world
-        .borrow()
-        .backdrop
-        .last()
-        .cloned()
-        .flatten()
-        .unwrap_or_default();
+    let surfaces = last_backdrop_surfaces(&world);
     assert!(
         surfaces
             .iter()
@@ -9114,13 +9154,7 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
         origin: PointerOrigin::Local,
         point: handle_center,
     });
-    let surfaces = world
-        .borrow()
-        .backdrop
-        .last()
-        .cloned()
-        .flatten()
-        .unwrap_or_default();
+    let surfaces = last_backdrop_surfaces(&world);
     assert_eq!(surfaces.len(), 1);
     assert_eq!(surfaces[0].state, BackdropState::DragSource);
     host.on_pointer_event(PointerEvent::MouseUp {

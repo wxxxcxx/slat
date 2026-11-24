@@ -119,7 +119,13 @@ fn read_backdrop(
         let key = key.to_str()?.to_owned();
         if !matches!(
             key.as_str(),
-            "enabled" | "focus" | "dragSource" | "dragTarget" | "dragTargetActive" | "splitResize"
+            "enabled"
+                | "focus"
+                | "dragSource"
+                | "dragTarget"
+                | "dragTargetActive"
+                | "splitResize"
+                | "maximized"
         ) {
             return Err(prefixed(format!("backdrop has unknown field '{key}'")));
         }
@@ -145,6 +151,7 @@ fn read_backdrop(
             built_in.drag_target_active,
         )?,
         split_resize: read_backdrop_state(&table, "splitResize", built_in.split_resize)?,
+        maximized: read_backdrop_state(&table, "maximized", built_in.maximized)?,
     })
 }
 

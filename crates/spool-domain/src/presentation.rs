@@ -274,6 +274,7 @@ impl BackdropPresentationSpec {
         for (state, colors) in [
             (BackdropState::Focus, config.focus),
             (BackdropState::SplitResize, config.split_resize),
+            (BackdropState::Maximized, config.maximized),
         ] {
             let style = spec.style_mut(state);
             style.background = colors.background;

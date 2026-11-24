@@ -1,6 +1,6 @@
 # 04 — 最大化状态
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 Requires: macos-27, accessibility, visual-observation
 
@@ -81,3 +81,39 @@ cargo test -p spool-daemon
 - 不改 Maximize 的生命周期、park/rescue 规则、返回 frame 记录。
 - 不把最大化变成原生全屏，不改菜单栏/Dock 可见性。
 - 不为 park 的窗口画任何面。
+
+## Answer
+
+已实现（w-implement）。
+
+- `BackdropCandidates::maximized` 取 `engine.maximize_target()`；`backdrop_surfaces`
+  在 maximize 模式只输出一块 `BackdropSurfaceKey::Window(target)` 面，矩形 =
+  `display.visible_frame`（即 `apply_maximize_layout` 实际写入的 frame），圆角 =
+  `windowCornerRadius`，样式层级 Floating、纯边框、`ignoresMouseEvents`。
+- 覆盖豁免：`visible_backdrop_surfaces` 对 `Maximized` 面直接放行，即使窗口报告
+  `is_full_screen` 或铺满 `visible_frame`。
+- maximize 期间不输出任何 band 面；退出（再次 `⌥Enter`、目标关闭、显示器变化强制退出）
+  都会重算并回到焦点面。
+- 配置新增 `maximized`（默认 `background = "none"`、`border = "accent"`），
+  `default.lua` 同步。该边框最终由 overlay 阶段接管同一视觉，配置形状不变。
+
+评审（w-code-review）发现并已修复：`BackdropCandidates` 全字段已填后残留
+`..default()` 触发 `clippy::needless_update`（会让 `scripts/check` 失败）；最大化目标
+重复实现 `EngineState::maximize_target()`；最大化断言塞在生命周期测试里且缺退出路径
+（补了「显示器变化强制退出」与「目标关闭」两条撤销断言、`is_full_screen` 覆盖豁免断言，
+并把面快照抽成 `last_backdrop_surfaces`）。`Floating` 层级由
+`BackdropPresentationSpec` 单元测试覆盖；`ignoresMouseEvents` 是所有底板窗口的构造属性，
+由 system probe 的拖动面契约断言。新配置键的解析测试已加入 `parse.rs`。
+
+验证：
+
+```shell
+cargo test -p spool-domain    # 200 passed
+cargo test -p spool-config    # 31 passed
+cargo test -p spool-platform  # 73 + 16 passed
+cargo test -p spool-daemon    # 276 passed
+cargo check -p spool-platform --bins
+cargo clippy -p spool-domain -p spool-config -p spool-platform -p spool-daemon --all-targets
+```
+
+真机项保持 `待人工验收`。

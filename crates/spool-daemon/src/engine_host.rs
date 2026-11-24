@@ -3144,13 +3144,14 @@ where
             ),
             None => (None, Vec::new(), None),
         };
+        let maximized = self.engine.maximize_target();
         let candidates = BackdropCandidates {
             focus: focus_owner.tiling_window_id(),
+            maximized,
             drag_source,
             drag_targets,
             drag_target_active,
             split_resize,
-            ..BackdropCandidates::default()
         };
         let surfaces = backdrop_surfaces(
             &tree,
