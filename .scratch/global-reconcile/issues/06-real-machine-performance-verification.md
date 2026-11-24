@@ -56,6 +56,29 @@ Requires: macos-27, multi-display, accessibility, screen-recording, performance-
 
 因此本票在 2026-11-23 的可执行部分只有 `RM-ENV-001` 与 `RM-CLEANUP-001`，性能与多显示器验收整体记为 `BLOCKED`：AX 前置阻塞（所有 probe case）+ 单显示器（`multi-display`）+ 无 `RM-PERF-001` fixture。没有把旧 run 的 15 PASS 冒充当前 commit 的证据，也没有把 SIGKILL 轮次写成结果。
 
+### 2026-11-24 真机重跑（AX 前置修复后）
+
+Runtime commit（实际验证）：`6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b`（clean worktree），macOS `27.0.1` build `26A434`，arm64，单显示器；2 个 ordinary Space。`feature-preflight --deep --json`：`accessibility`、`screen_capture`、`active_multi_space`、`window_space_write` 均 **PASS**，只剩 `multi_display`、`display_move_targets` BLOCKED。
+
+为了排除 owner daemon 与探针争抢 helper 窗口，先用 `.quit` RPC 停掉 owner daemon（owner 授权），按 `RM-RECON-001 → RM-PERF-003 → RM-PERF-002` 重跑，跑完按原命令重新拉起；停之前/之后 owner daemon 均为 `Managed Windows: 4`、`Current Space: #1`。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-PERF-001` | `20261124T133446-35002` | `UNVERIFIED`：case 契约有文档，但 runner 仍无执行 fixture |
+| `RM-PERF-002`（owner daemon 运行中） | `20261124T133431-34918` | `BLOCKED`：外部 daemon 占用全局热键 |
+| `RM-PERF-002`（owner daemon 已停） | `20261124T133739-36236` | **FAIL**：`Split Handle window contract mismatch`。`slot_drag_feedback_window_contract=pass`；Split Handle 的 `nonactivating_panel:true`、`accepts_first_mouse:true`、`transient:true`、`can_join_all_spaces:false` 都符合，唯独 `ignores_cycle:false`（探针要求 true）→ 断言失败。 |
+| `RM-PERF-003`（owner daemon 运行中） | `20261124T133354-34665` | FAIL：`drag helper read: AX window snapshot was invalidated is unavailable` |
+| `RM-PERF-003`（owner daemon 已停） | `20261124T133625-35689` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark` |
+| `RM-PERF-003`（owner daemon 已停，flake check） | `20261124T133705-35991` | FAIL：`held drag read: AX window snapshot was invalidated is unavailable`；同次 idle PASS（`58.73 Hz`、`reconciles:+0`）、overrun 注入 PASS（`20.34 Hz`、`last 45.09 ms`、lifetime growth `190.27 ms`） |
+
+结论：本票性能部分仍为 **FAIL/UNVERIFIED**，不写 PASS。
+
+- `RM-PERF-002` 的失败点是 Split Handle 窗口的 `ignoresCycle` 属性与探针契约不一致（`ignores_cycle:false` vs 期望 `true`），不是延迟数字不达标——延迟阶段尚未开始。
+- `RM-PERF-003` 的失败集中在 AX snapshot 生命周期：真实拖动期间读到 `invalidated`；idle 一次 `+1 reconcile without Dirty Mark` 未在第 3 次复现。
+- `RM-PERF-001` 仍无 fixture，保持 `UNVERIFIED`。
+- `multi_display`、SoC 能耗（`powermetrics` 需 root）、真实故障注入仍未完成。
+- 清理：每个 case 后 `cleanup` PASS，并按 `pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 复核无残留。
+
 ## Comments
 
 - 分诊（2026-11-21）：自动化部分与已记录的人工验收见 Answer。剩余 5 个验收框要求双屏、跨 Space 的窗口关闭/迁移组合、SoC 能耗采样与运行时故障注入；本机只有一块显示器，`powermetrics` 需要 root。因此本票保持 `ready-for-human`，不把暂缓项写成已验证。

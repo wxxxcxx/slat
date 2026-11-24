@@ -72,3 +72,22 @@ Type: bug
 
 - 解除条件：AX 通知前置恢复（见另一个 worker 的 `RM-AX-001` 诊断）后，用三个受管窗口 + 临时 TextEdit modal sheet 重跑本票验收边界，并保留 `RM-RECON-001`/`RM-PERF-003` 的 manifest 与逐窗 diff 日志。
 - 环境边界：`multi-display`、`active_multi_space` 与本票无关。
+
+### 2026-11-24 真机重跑（AX 前置修复后，仍 FAIL）
+
+Runtime commit（实际验证）：`6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b`（clean worktree），macOS `27.0.1` build `26A434`，arm64，单显示器；Accessibility/Screen Recording granted，`feature-preflight --deep` 的 `window_space_write` 与 `active_multi_space` 已 **PASS**，只剩 `multi_display`/`display_move_targets` BLOCKED。`RM-AX-001` 的六类通知（`appeared/minimized/moved/resized/restored/vanished`）已能在 probe 中观察到。
+
+为了排除 owner daemon 与探针争抢 helper 窗口，先用 `.quit` RPC 停掉 owner daemon（授权范围内），再按 `RM-RECON-001 → RM-PERF-003` 重跑；跑完按原命令重新拉起。停之前/之后 owner daemon 均为 `Managed Windows: 4`、`Current Space: #1`（owner 说的 5 未复现）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-RECON-001`（owner daemon 运行中） | `20261124T133334-34513` | FAIL：`ManualReconcile target frame read: AX window snapshot is warming is unavailable` |
+| `RM-RECON-001`（owner daemon 已停） | `20261124T133604-35533` | FAIL：同一签名（第 2 次，按要求不再重试） |
+| `RM-PERF-003`（owner daemon 运行中） | `20261124T133354-34665` | FAIL：`drag helper read: AX window snapshot was invalidated is unavailable` |
+| `RM-PERF-003`（owner daemon 已停） | `20261124T133625-35689` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark` |
+| `RM-PERF-003`（owner daemon 已停，flake check） | `20261124T133705-35991` | FAIL：`held drag read: AX window snapshot was invalidated is unavailable` |
+
+结论：本票仍是 **FAIL**，不是 PASS。失败签名集中在 AX snapshot 生命周期——`Manual Reconcile` 目标矩形读取拿到 `warming`，真实拖动期间读取拿到 `invalidated`，探针把这两种中间态当作不可用而中止。第 2 次 `RM-PERF-003` 的 idle 阶段另有 1 次无 Dirty Mark 的 reconcile；第 3 次 idle 已 PASS（`58.73 Hz`、`completed:+120`、`reconciles:+0`、无 appeared/vanished），overrun 注入也 PASS（`20.34 Hz`、`last 45.09 ms`、lifetime growth `190.27 ms`），说明 idle 那条是一次性现象，真实拖动阶段的 snapshot invalidation 可重复。
+
+- 未被证明的部分：`RM-RECON-001` 的 drift→收敛断言、`RM-PERF-003` 的 real-drag 与 IME 阶段指标、本票的 TextEdit save sheet 场景都没有拿到完整结果；没有把 deterministic 测试或 11-19/11-22 的历史数字写成当前 commit 的证据。
+- 清理：每个 case 后 `./scripts/real-machine-regression cleanup` PASS，并按 `pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 复核，无残留 helper。
