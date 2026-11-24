@@ -517,6 +517,24 @@ port 与产品策略属引擎层；`spool-platform` 的 AppKit adapter 只执行
 **Capture（窗口抓取）**：
 `Capture`。取指定窗口一帧。缺屏幕录制权限时返回可区分的错误，而不是空值。
 
+### 事实与新鲜度（Facts and Freshness）
+
+**Live Fact（实时事实）**：
+在操作或事件发生的那一刻通过一次同步读取得到的系统事实，例如 `focused_window_now`、
+`spaces_of_window`、WindowServer bounds 与 `displays`。它没有缓存层；读取失败是事实缺失，不等于
+"没有变化"。_避免_：当前状态、实时值（两者都没说明它只在那一次读取时成立）
+
+**Retained Fact（保留事实）**：
+由后台 pass、快照发布或事件通知维护的最后已知事实，例如 `recent_focused_window`、
+`latest_window_fact`、`LayoutMemory`、`SpaceAffinity` 的绑定状态与待办的生命周期意图。它可以在
+更新一代事实发布前被读取。_避免_：缓存事实、旧状态（前者暗示可随时安全读取，后者暗示已经失效）
+
+**Freshness（新鲜度）**：
+判定两个事实中哪一个可以覆盖另一个的依据：**来源**（哪个 reader、哪一层）加**取得时刻**（快照代次、
+替身 generation、单调序列号或时间戳）。说不出这两样的事实之间不存在"谁更新"，任何覆盖都是猜测。
+来源优先级的已成立先例：窗口尺寸过滤时 CG bounds 优先于 AX frame。_避免_：新旧、时间顺序（两者都
+没有说明比较的是取得时刻还是写入时刻）
+
 ### 配置（Configuration）
 
 **init.lua（用户配置）**：
