@@ -5,9 +5,10 @@ use super::restore_probes::{
 use super::*;
 use objc2_app_kit::NSScreen;
 use spool_domain::{
-    BackdropColor, BackdropSurface, BackdropSurfaceKey, InteractionPresenting, ProcessId,
-    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, SplitOrientation, WindowId,
-    WindowLayer,
+    BackdropColor, BackdropSurface, BackdropSurfaceKey, ContainerId, ContainerNode, ContainerTree,
+    InteractionPresentationSpec, InteractionPresenting, LayoutConfig, ProcessId,
+    SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement, SplitOrientation,
+    WindowId, WindowLayer,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -313,7 +314,7 @@ fn run_native_input_pass_through(
     ];
     let target_center = center(target_frame);
     for (label, start) in starts {
-        let handle = wait_for_slot_drag_handle(desktop, daemon_pid)?;
+        let handle = slot_handle_rect_from_tree(desktop, &tree, source)?;
         if handle.contains(start) {
             return Err(ProbeFailure::Failed(format!(
                 "native {label} start {start:?} landed on the Slot Drag Handle {handle:?}; the probe would not prove native pass-through"
@@ -494,7 +495,8 @@ pub(super) fn probe_slot_drag_swap(
             "Slot Drag probe needs three helper windows, got {window_ids:?}"
         )));
     }
-    verify_split_handle_window_contract()?;
+    verify_interaction_overlay_contract()?;
+    verify_slot_drag_backdrop_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
         .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
@@ -566,7 +568,7 @@ fn run_slot_drag_swap(
         .ok_or_else(|| ProbeFailure::Failed("Slot Drag fixture had no target Slot".into()))?;
     let target = chain_before[target_index];
 
-    let handle_rect = wait_for_slot_drag_handle(desktop, daemon_pid)?;
+    let handle_rect = slot_handle_rect_from_tree(desktop, &tree, source)?;
     let source_frame = live_frame(desktop, source, "source")?;
     if !source_frame.contains(center(handle_rect)) {
         return Err(ProbeFailure::Failed(format!(
@@ -777,101 +779,171 @@ fn live_frame(
         })
 }
 
-fn wait_for_slot_drag_handle(
+/// The Slot Drag Handle is now a layer inside the daemon's overlay, so it has
+/// no window size to discover. Rebuild the same inputs the daemon used: the
+/// current space tree, the focused tiled WindowID and the owner display's
+/// visible frame.
+fn slot_handle_rect_from_tree(
     desktop: &SystemDesktop,
-    daemon_pid: ProcessId,
+    tree_response: &str,
+    focused: WindowId,
 ) -> Result<Rect, ProbeFailure> {
-    let presentation = spool_domain::InteractionPresentationSpec::default();
-    let width = presentation.slot_drag_handle.width;
-    let height = presentation.slot_drag_handle.height;
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while Instant::now() < deadline {
-        pump_main_loop(Duration::from_millis(100));
-        // The handle is 8pt wide, below the WindowServer inventory's 50pt
-        // floor, so this enumeration needs the snapshot.
-        let handles = read_windows_settled(
-            desktop,
-            WindowFilterOptions::all(),
-            None,
-            "read daemon Slot Drag Handle windows",
-        )?
-        .into_iter()
-        .filter(|window| {
-            window.pid == daemon_pid
-                && window.layer == WindowLayer::Floating
-                && window.is_on_screen
-                && window.cg_bounds.is_some_and(|bounds| {
-                    (bounds.size.width - width).abs() <= 0.5
-                        && (bounds.size.height - height).abs() <= 0.5
-                })
-        })
-        .filter_map(|window| window.cg_bounds)
-        .collect::<Vec<_>>();
-        if let [handle] = handles.as_slice() {
-            return Ok(*handle);
-        }
-        if handles.len() > 1 {
-            return Err(ProbeFailure::Failed(format!(
-                "expected one Slot Drag Handle, found {} at {:?}",
-                handles.len(),
-                handles
-            )));
-        }
-    }
-    Err(ProbeFailure::Failed(format!(
-        "real daemon never exposed a {width}x{height} Slot Drag Handle window"
-    )))
+    let (space, tree) = container_tree_from_response(tree_response)?;
+    let display = display_for_tree(desktop, &tree)?;
+    SlotDragState::handle_placement(
+        space,
+        &tree,
+        spool_domain::FocusOwner::Tiling(focused),
+        display.visible_frame,
+        InteractionPresentationSpec::default(),
+    )
+    .map(|handle| handle.handle_rect)
+    .ok_or_else(|| {
+        ProbeFailure::Failed(format!(
+            "Slot Drag tree produced no handle for focused #{}",
+            focused.0
+        ))
+    })
 }
 
-fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
-    verify_interaction_overlay_contract()?;
-    verify_slot_drag_backdrop_contract()?;
-    let presentation = spool_domain::InteractionPresentationSpec::default();
-    let mut interaction = spool_platform::SystemInteraction::new(presentation)
-        .map_err(|error| ProbeFailure::Failed(format!("create Split Handle probe: {error}")))?;
-    interaction.update_split_handles_for_space(
-        SpaceId(1),
-        &[SplitHandlePlacement {
-            split_id: spool_domain::NodeId(1),
-            left_child_index: 0,
-            orientation: SplitOrientation::Horizontal,
-            handle_rect: Rect::new(100.0, 100.0, 8.0, 48.0),
-            parent_rect: Rect::new(0.0, 0.0, 400.0, 400.0),
-            available_length: 400.0,
-        }],
-    );
-    let attributes = interaction.split_handle_attributes();
-    let [handle] = attributes.as_slice() else {
-        return Err(ProbeFailure::Failed(format!(
-            "Split Handle probe expected one window, got {}",
-            attributes.len()
-        )));
-    };
-    if !handle.nonactivating_panel
-        || !handle.accepts_first_mouse
-        || !handle.transient
-        || handle.can_join_all_spaces
-        || !handle.ignores_cycle
+fn split_handle_placements_from_tree(
+    desktop: &SystemDesktop,
+    tree_response: &str,
+) -> Result<Vec<SplitHandlePlacement>, ProbeFailure> {
+    let (_, tree) = container_tree_from_response(tree_response)?;
+    let display = display_for_tree(desktop, &tree)?;
+    Ok(spool_domain::split_handle_placements(
+        &tree,
+        display.visible_frame,
+    ))
+}
+
+fn container_tree_from_response(
+    tree_response: &str,
+) -> Result<(SpaceId, ContainerTree), ProbeFailure> {
+    let value: serde_json::Value = serde_json::from_str(tree_response)
+        .map_err(|error| ProbeFailure::Failed(format!("decode Slot Drag tree: {error}")))?;
+    let current = value
+        .get("data")
+        .and_then(|data| data.get("spaces"))
+        .and_then(serde_json::Value::as_array)
+        .and_then(|spaces| {
+            spaces.iter().find(|space| {
+                space.get("current").and_then(serde_json::Value::as_bool) == Some(true)
+            })
+        })
+        .ok_or_else(|| ProbeFailure::Failed("Slot Drag tree had no current Space".into()))?;
+    let space = current
+        .get("spaceId")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<u64>().ok())
+        .map(SpaceId)
+        .ok_or_else(|| ProbeFailure::Failed("Slot Drag tree had no SpaceId".into()))?;
+    let root = current
+        .get("tree")
+        .ok_or_else(|| ProbeFailure::Failed("Slot Drag current Space had no tree".into()))?;
+    let root = parse_container_node(root)?;
+    let mut tree = ContainerTree::new(LayoutConfig::default());
+    tree.set_root(Some(root));
+    Ok((space, tree))
+}
+
+/// The visible frame the daemon used for this tree: the display holding the
+/// first live chain window.
+fn display_for_tree(
+    desktop: &SystemDesktop,
+    tree: &ContainerTree,
+) -> Result<spool_domain::DisplayInfo, ProbeFailure> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("Slot Drag displays: {error}")))?;
+    let frame = tree.all_window_ids().into_iter().find_map(|window| {
+        desktop
+            .live_window(window)
+            .ok()
+            .flatten()
+            .and_then(|window| window.frame)
+    });
+    if let Some(frame) = frame
+        && let Some(display) = displays
+            .iter()
+            .find(|display| display.frame.contains_rect(frame))
     {
-        return Err(ProbeFailure::Failed(format!(
-            "Split Handle window contract mismatch: {handle:?}"
-        )));
+        return Ok(display.clone());
     }
-    interaction.retain_split_handle_spaces(&BTreeSet::new());
-    probe_log!(
-        "split_handle_window_contract=pass nonactivating:{} first_mouse:{} transient:{} ignores_cycle:{} can_join_all_spaces:{}",
-        handle.nonactivating_panel,
-        handle.accepts_first_mouse,
-        handle.transient,
-        handle.ignores_cycle,
-        handle.can_join_all_spaces
-    );
-    Ok(())
+    displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+        .cloned()
+        .ok_or_else(|| ProbeFailure::Failed("Slot Drag probe had no display".into()))
+}
+
+fn parse_container_node(value: &serde_json::Value) -> Result<ContainerNode, ProbeFailure> {
+    let id = value
+        .get("containerId")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|value| value.parse::<ContainerId>().ok())
+        .and_then(|id| match id {
+            ContainerId::Tiling(node) => Some(node),
+            ContainerId::Floating(_) => None,
+        })
+        .ok_or_else(|| {
+            ProbeFailure::Failed("Slot Drag tree node had no tiling ContainerID".into())
+        })?;
+    match value.get("kind").and_then(serde_json::Value::as_str) {
+        Some("leaf") => {
+            let window = value
+                .get("windowId")
+                .and_then(serde_json::Value::as_str)
+                .and_then(|value| value.parse::<u32>().ok())
+                .map(WindowId)
+                .ok_or_else(|| ProbeFailure::Failed("Slot Drag leaf had no WindowId".into()))?;
+            Ok(ContainerNode::leaf(id, window))
+        }
+        Some("split") => {
+            let orientation = match value.get("orientation").and_then(serde_json::Value::as_str) {
+                Some("horizontal") => SplitOrientation::Horizontal,
+                Some("vertical") => SplitOrientation::Vertical,
+                _ => {
+                    return Err(ProbeFailure::Failed(
+                        "Slot Drag split had no orientation".into(),
+                    ));
+                }
+            };
+            let ratios = value
+                .get("ratios")
+                .and_then(serde_json::Value::as_array)
+                .map(|ratios| {
+                    ratios
+                        .iter()
+                        .filter_map(serde_json::Value::as_f64)
+                        .collect()
+                })
+                .unwrap_or_default();
+            let children = value
+                .get("children")
+                .and_then(serde_json::Value::as_array)
+                .ok_or_else(|| ProbeFailure::Failed("Slot Drag split had no children".into()))?
+                .iter()
+                .map(parse_container_node)
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(ContainerNode::split(
+                id,
+                orientation,
+                children,
+                Some(ratios),
+            ))
+        }
+        _ => Err(ProbeFailure::Failed(
+            "Slot Drag tree node had no kind".into(),
+        )),
+    }
 }
 
 /// The per-Space Floating overlay contract: one resident full-screen panel,
-/// an input shape equal to the Slot Drag Handle rectangle, and a hit test that
-/// follows that shape while the overlay stays ordered front.
+/// a static input shape equal to the Slot Drag Handle plus every Split Handle
+/// rectangle, and a hit test that follows that shape.
 fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("overlay contract needs the main thread".into()))?;
@@ -892,11 +964,17 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
     let space = display
         .current_space
         .ok_or_else(|| ProbeFailure::Failed("overlay probe display had no current Space".into()))?;
-    let handle = Rect::new(
+    let slot_handle = Rect::new(
         display.frame.origin.x + 100.0,
         display.frame.origin.y + 100.0,
         presentation.slot_drag_handle.width,
         presentation.slot_drag_handle.height,
+    );
+    let split_handle = Rect::new(
+        display.frame.origin.x + 300.0,
+        display.frame.origin.y + 200.0,
+        8.0,
+        64.0,
     );
     interaction.update_slot_drag_handle_for_space(
         space,
@@ -905,8 +983,19 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             source_slot: 0,
             source_window: WindowId(1),
             slot_rect: display.visible_frame,
-            handle_rect: handle,
+            handle_rect: slot_handle,
         }),
+    );
+    interaction.update_split_handles_for_space(
+        space,
+        &[SplitHandlePlacement {
+            split_id: spool_domain::NodeId(1),
+            left_child_index: 0,
+            orientation: SplitOrientation::Horizontal,
+            handle_rect: split_handle,
+            parent_rect: display.visible_frame,
+            available_length: display.visible_frame.size.width,
+        }],
     );
     let attributes = interaction.overlay_attributes();
     let [overlay] = attributes.as_slice() else {
@@ -927,14 +1016,16 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             "interaction overlay window contract mismatch: {overlay:?}"
         )));
     }
-    let expected_shape = Rect::new(
-        handle.origin.x - display.frame.origin.x,
-        handle.origin.y - display.frame.origin.y,
-        handle.size.width,
-        handle.size.height,
-    );
-    if overlay.input_shape_rects != [expected_shape]
-        || overlay.interactive_layer_count != 1
+    let local = |rect: Rect| {
+        Rect::new(
+            rect.origin.x - display.frame.origin.x,
+            rect.origin.y - display.frame.origin.y,
+            rect.size.width,
+            rect.size.height,
+        )
+    };
+    if overlay.input_shape_rects != [local(slot_handle), local(split_handle)]
+        || overlay.interactive_layer_count != 2
         || overlay.decoration_layer_count != 0
     {
         return Err(ProbeFailure::Failed(format!(
@@ -960,15 +1051,38 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         .frame()
         .size
         .height;
-    let point = center(handle);
-    let appkit_point = NSPoint::new(point.x, primary_height - point.y);
-    let hit = || NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(appkit_point, 0, marker);
+    let hit = |rect: Rect| {
+        let point = center(rect);
+        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+            NSPoint::new(point.x, primary_height - point.y),
+            0,
+            marker,
+        )
+    };
     let window_number = overlay.window_number;
-    if hit() != window_number {
+    if hit(slot_handle) != window_number || hit(split_handle) != window_number {
         return Err(ProbeFailure::Failed(format!(
-            "overlay probe: handle center was not hit by overlay #{window_number} (got #{})",
-            hit()
+            "overlay probe: a handle center was not hit by overlay #{window_number}"
         )));
+    }
+
+    // Removing the boundary must shrink the shape in the same pass.
+    interaction.update_split_handles_for_space(space, &[]);
+    let attributes = interaction.overlay_attributes();
+    let [overlay] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "removing every Split Handle destroyed the resident overlay".into(),
+        ));
+    };
+    if overlay.input_shape_rects != [local(slot_handle)] || overlay.interactive_layer_count != 1 {
+        return Err(ProbeFailure::Failed(format!(
+            "removing the Split Handle left a stale shape: {overlay:?}"
+        )));
+    }
+    if hit(split_handle) == window_number {
+        return Err(ProbeFailure::Failed(
+            "a removed Split Handle still captured the hit test".into(),
+        ));
     }
 
     interaction.update_slot_drag_handle_for_space(space, None);
@@ -986,7 +1100,7 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             "cleared overlay must stay resident with an empty shape: {overlay:?}"
         )));
     }
-    if hit() == window_number {
+    if hit(slot_handle) == window_number {
         return Err(ProbeFailure::Failed(
             "an empty overlay input shape still captured the hit test".into(),
         ));
@@ -998,7 +1112,7 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         ));
     }
     probe_log!(
-        "interaction_overlay_contract=pass window:{window_number} space:{} shape_hit:true empty_shape_passthrough:true resident:true",
+        "interaction_overlay_contract=pass window:{window_number} space:{} shape_hit:true split_union:true empty_shape_passthrough:true resident:true",
         space.0
     );
     Ok(())
@@ -1101,7 +1215,8 @@ fn probe_real_daemon_interactions(
     root: &Path,
     profile_lifecycle: bool,
 ) -> Result<(), ProbeFailure> {
-    verify_split_handle_window_contract()?;
+    verify_interaction_overlay_contract()?;
+    verify_slot_drag_backdrop_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
         .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
@@ -1120,28 +1235,15 @@ fn probe_real_daemon_interactions(
     )?;
     pump_main_loop(Duration::from_millis(350));
 
-    let daemon_pid = ProcessId(child.id() as i32);
-    let read_handles = || -> Result<Vec<_>, ProbeFailure> {
-        // Handles are 8pt wide, below the WindowServer inventory's 50pt floor,
-        // so this enumeration needs the snapshot.
-        Ok(read_windows_settled(
-            desktop,
-            WindowFilterOptions::all(),
-            None,
-            "read daemon handle windows",
-        )?
-        .into_iter()
-        .filter(|window| {
-            let is_handle_shape = window.cg_bounds.is_some_and(|bounds| {
-                (bounds.size.width == 8.0 && bounds.size.height >= 32.0)
-                    || (bounds.size.height == 8.0 && bounds.size.width >= 32.0)
-            });
-            window.pid == daemon_pid
-                && window.layer == WindowLayer::Floating
-                && window.is_on_screen
-                && is_handle_shape
-        })
-        .collect())
+    // Handles are overlay layers now, so their rectangles come from the same
+    // tree geometry the daemon lays out, not from a window inventory.
+    let read_placements = || -> Result<Vec<SplitHandlePlacement>, ProbeFailure> {
+        let tree = send_probe_rpc(
+            &socket,
+            r#"{"id":"handle-placement","method":"tree"}"#,
+            Duration::from_secs(5),
+        )?;
+        split_handle_placements_from_tree(desktop, &tree)
     };
 
     pump_main_loop(Duration::from_millis(750));
@@ -1153,23 +1255,17 @@ fn probe_real_daemon_interactions(
         let mut selected = None;
         while Instant::now() < frame_deadline {
             pump_main_loop(Duration::from_millis(100));
-            selected = read_handles()?.into_iter().find_map(|window| {
-                let bounds = window.cg_bounds?;
-                let orientation_matches = if vertical_split {
-                    bounds.size.height == 8.0 && bounds.size.width >= 32.0
-                } else {
-                    bounds.size.width == 8.0 && bounds.size.height >= 32.0
-                };
-                orientation_matches.then_some((window.id, bounds))
+            selected = read_placements()?.into_iter().find(|placement| {
+                matches!(placement.orientation, SplitOrientation::Vertical) == vertical_split
             });
             if selected.is_some() {
                 break;
             }
         }
-        let Some((handle_id, frame)) = selected else {
+        let Some(placement) = selected else {
             continue;
         };
-        let start = center(frame);
+        let start = center(placement.handle_rect);
         let end = if vertical_split {
             Point::new(start.x, start.y + 80.0)
         } else {
@@ -1187,64 +1283,48 @@ fn probe_real_daemon_interactions(
             )));
         }
         probe_log!(
-            "real_daemon_handle_selection window:{} orientation:{} frame:{:?} start:{start:?}",
-            handle_id.0,
+            "real_daemon_handle_selection split:{}:{} orientation:{} frame:{:?} start:{start:?}",
+            placement.split_id.0,
+            placement.left_child_index,
             if vertical_split {
                 "vertical"
             } else {
                 "horizontal"
             },
-            frame
+            placement.handle_rect
         );
 
         post_mouse_sequence(start, end, end, CGEventFlags::empty())?;
 
-        let moved_frame_deadline = Instant::now() + Duration::from_secs(1);
-        let mut moved_frame = None;
-        while Instant::now() < moved_frame_deadline {
+        // Re-derive the same boundary from the post-drag tree; the handle
+        // moved with the ratio, and the second drag starts from its new rect.
+        let moved_deadline = Instant::now() + Duration::from_secs(1);
+        let mut moved_placement = None;
+        while Instant::now() < moved_deadline {
             pump_main_loop(Duration::from_millis(25));
-            moved_frame = read_handles()?
+            let tree = send_probe_rpc(
+                &socket,
+                r#"{"id":"handle-tree-moved","method":"tree"}"#,
+                Duration::from_secs(5),
+            )?;
+            moved_placement = split_handle_placements_from_tree(desktop, &tree)?
                 .into_iter()
-                .filter_map(|window| window.cg_bounds)
-                .filter(|bounds| {
-                    if vertical_split {
-                        bounds.size.height == 8.0 && bounds.size.width >= 32.0
-                    } else {
-                        bounds.size.width == 8.0 && bounds.size.height >= 32.0
-                    }
-                })
-                .map(center)
-                .filter(|candidate| {
-                    let distance = if vertical_split {
-                        (candidate.y - end.y).abs()
-                    } else {
-                        (candidate.x - end.x).abs()
-                    };
-                    distance <= 20.0
-                })
-                .min_by(|candidate, other| {
-                    let candidate_distance = if vertical_split {
-                        (candidate.y - end.y).abs()
-                    } else {
-                        (candidate.x - end.x).abs()
-                    };
-                    let other_distance = if vertical_split {
-                        (other.y - end.y).abs()
-                    } else {
-                        (other.x - end.x).abs()
-                    };
-                    candidate_distance.total_cmp(&other_distance)
+                .find(|candidate| {
+                    candidate.split_id == placement.split_id
+                        && candidate.left_child_index == placement.left_child_index
                 });
-            if moved_frame.is_some() {
+            if moved_placement.is_some() {
                 break;
             }
         }
-        let second_start = moved_frame.ok_or_else(|| {
-            ProbeFailure::Failed(format!(
-                "handle did not move to its first drag destination: orientation={} start={start:?} end={end:?}",
-                if vertical_split { "vertical" } else { "horizontal" }
-            ))
-        })?;
+        let second_start = moved_placement
+            .map(|placement| center(placement.handle_rect))
+            .ok_or_else(|| {
+                ProbeFailure::Failed(format!(
+                    "handle did not survive its first drag: orientation={} start={start:?} end={end:?}",
+                    if vertical_split { "vertical" } else { "horizontal" }
+                ))
+            })?;
         wait_for_daemon_responsive(&socket, Duration::from_secs(5))?;
         let second_end = if vertical_split {
             Point::new(second_start.x, second_start.y + 80.0)
@@ -1309,8 +1389,9 @@ fn probe_real_daemon_interactions(
             )));
         }
         probe_log!(
-            "real_daemon_split_handle_drag=pass window:{} orientation:{} consecutive:2 changed_ratio:{:?} latency:{second_latency:?} ratios:{before_ratios:?}->{after_ratios:?}",
-            handle_id.0,
+            "real_daemon_split_handle_drag=pass split:{}:{} orientation:{} consecutive:2 changed_ratio:{:?} latency:{second_latency:?} ratios:{before_ratios:?}->{after_ratios:?}",
+            placement.split_id.0,
+            placement.left_child_index,
             if vertical_split {
                 "vertical"
             } else {
@@ -1340,15 +1421,11 @@ fn probe_real_daemon_interactions(
             .find(|display| display.is_active)
             .or_else(|| desktop.displays().ok()?.into_iter().next())
             .ok_or_else(|| ProbeFailure::Failed("profile probe had no display".into()))?;
-        let (_, horizontal_handle_frame) = read_handles()?
+        let horizontal_handle = read_placements()?
             .into_iter()
-            .find_map(|window| {
-                let bounds = window.cg_bounds?;
-                (bounds.size.width == 8.0 && bounds.size.height >= 32.0)
-                    .then_some((window.id, bounds))
-            })
+            .find(|placement| matches!(placement.orientation, SplitOrientation::Horizontal))
             .ok_or_else(|| ProbeFailure::Failed("profile probe had no horizontal handle".into()))?;
-        let minimum_start = center(horizontal_handle_frame);
+        let minimum_start = center(horizontal_handle.handle_rect);
         let minimum_end = Point::new(display.visible_frame.origin.x, minimum_start.y);
         post_mouse_sequence(
             minimum_start,

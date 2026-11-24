@@ -105,8 +105,14 @@ pub(crate) fn appkit_layer_rect(local: Rect, window_height: f64) -> Rect {
 /// Apply `rects` (window-local, top-left) as the window's interactive shape.
 /// An empty list makes the whole window click-through.
 pub(crate) fn apply(window: &NSWindow, rects: &[Rect]) -> Result<(), String> {
+    apply_to_window(window.windowNumber(), rects)
+}
+
+/// Install the shape on an existing WindowServer window number. The overlay
+/// keeps its number in shared state so a mouse-up handler can shrink the shape
+/// without borrowing the presenter.
+pub(crate) fn apply_to_window(number: isize, rects: &[Rect]) -> Result<(), String> {
     let api = api()?;
-    let number = window.windowNumber();
     if number <= 0 {
         return Err("the window has no WindowServer number yet".into());
     }

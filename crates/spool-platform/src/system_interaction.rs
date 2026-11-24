@@ -1,123 +1,22 @@
-//! AppKit Slot Drag and split-handle overlays. All Apple objects stay here.
+//! Per-Space Floating interaction overlay adapter.
 //!
-//! Slot Drag Handles live on the per-Space Floating overlay (one resident
-//! window per Space). Split Handles still use their own windows until the next
-//! slice moves them onto the same overlay.
+//! Every interactive handle (one Slot Drag Handle and every Split Handle
+//! boundary) is a `CALayer` in the same resident full-screen panel. The private
+//! input shape is the static union of those handle rectangles; the rest of the
+//! screen passes clicks through. All Apple objects stay in this crate.
 
-use objc2::{
-    AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-    rc::{Allocated, Retained},
-};
-use objc2_app_kit::{
-    NSCursor, NSEvent, NSPanel, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
-    NSWindowStyleMask,
-};
-use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CALayer;
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSCursor, NSWindow, NSWindowStyleMask};
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
     DiagnosticsReporting, DisplayAndSpaceReading, InteractionPresentationSpec,
-    InteractionPresenting, NodeId, PointerCursor, Rect, SlotDragHandlePlacement, SpaceId,
+    InteractionPresenting, PointerCursor, Rect, SlotDragHandlePlacement, SpaceId,
     SplitHandlePlacement, WindowId,
 };
-use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::input_shape;
 use super::overlay::OverlayWindow;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum HandleCursor {
-    HorizontalResize,
-    VerticalResize,
-    OpenHand,
-}
-
-struct FirstMouseInteractionViewIvars {
-    cursor: Cell<HandleCursor>,
-}
-
-define_class!(
-    // SAFETY: NSView supports subclassing; this view stores only a Copy cursor kind.
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    #[ivars = FirstMouseInteractionViewIvars]
-    struct FirstMouseInteractionView;
-
-    impl FirstMouseInteractionView {
-        #[unsafe(method_id(initWithFrame:cursorKind:))]
-        fn init_with_frame_cursor_kind(
-            this: Allocated<Self>,
-            frame: NSRect,
-            cursor_kind: isize,
-        ) -> Retained<Self> {
-            let cursor = match cursor_kind {
-                0 => HandleCursor::HorizontalResize,
-                1 => HandleCursor::VerticalResize,
-                _ => HandleCursor::OpenHand,
-            };
-            let this = this.set_ivars(FirstMouseInteractionViewIvars {
-                cursor: Cell::new(cursor),
-            });
-            unsafe { msg_send![super(this), initWithFrame: frame] }
-        }
-
-        #[unsafe(method(acceptsFirstMouse:))]
-        fn accepts_first_mouse(&self, _event: Option<&NSEvent>) -> bool {
-            true
-        }
-
-        #[unsafe(method(acceptsFirstResponder))]
-        fn accepts_first_responder(&self) -> bool {
-            true
-        }
-
-        #[allow(deprecated)]
-        #[unsafe(method(resetCursorRects))]
-        fn reset_cursor_rects(&self) {
-            unsafe { msg_send![super(self), resetCursorRects] }
-            self.addCursorRect_cursor(self.bounds(), &self.cursor());
-        }
-
-        /// Cursor rects only apply to the key window, and Spool is a
-        /// background accessory application, so its overlays must answer the
-        /// tracking area's cursor update themselves. Without this the handle
-        /// is invisible until it is grabbed: nothing tells the pointer it is
-        /// over Spool's handle.
-        #[allow(deprecated)]
-        #[unsafe(method(cursorUpdate:))]
-        fn cursor_update(&self, _event: Option<&NSEvent>) {
-            self.cursor().set();
-        }
-
-        #[allow(deprecated)]
-        #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _event: Option<&NSEvent>) {
-            self.cursor().set();
-        }
-    }
-);
-
-impl FirstMouseInteractionView {
-    #[allow(deprecated)]
-    fn cursor(&self) -> Retained<NSCursor> {
-        match self.ivars().cursor.get() {
-            HandleCursor::HorizontalResize => NSCursor::resizeLeftRightCursor(),
-            HandleCursor::VerticalResize => NSCursor::resizeUpDownCursor(),
-            HandleCursor::OpenHand => NSCursor::openHandCursor(),
-        }
-    }
-
-    fn with_frame(frame: NSRect, cursor: HandleCursor) -> Retained<Self> {
-        let view: Allocated<Self> = unsafe { msg_send![Self::class(), alloc] };
-        let cursor_kind = match cursor {
-            HandleCursor::HorizontalResize => 0_isize,
-            HandleCursor::VerticalResize => 1_isize,
-            HandleCursor::OpenHand => 2_isize,
-        };
-        unsafe { msg_send![view, initWithFrame: frame, cursorKind: cursor_kind] }
-    }
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractionWindowAttributes {
@@ -151,25 +50,6 @@ impl InteractionWindowAttributes {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-struct HandleKey {
-    space_id: SpaceId,
-    split_id: NodeId,
-    left_child_index: usize,
-}
-
-struct SplitHandleWindow {
-    window: Retained<NSPanel>,
-    content: Retained<FirstMouseInteractionView>,
-    /// The thumb is a layer, not a subview: a decoration subview that covers
-    /// the content would otherwise be the hit view, so `acceptsFirstMouse:`
-    /// would be answered by a plain `NSView` (which returns NO) instead of by
-    /// the interaction view while Spool is inactive.
-    pill: Retained<CALayer>,
-    tracking: Option<Retained<NSTrackingArea>>,
-    placed_rect: Option<Rect>,
-}
-
 /// The private input shape capability, proven once for the process.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum InputShapeCapability {
@@ -177,10 +57,9 @@ enum InputShapeCapability {
     Unsupported(String),
 }
 
-/// Production overlays for Slot Drag and every split handle.
+/// Production overlays for the Slot Drag Handle and every split handle.
 pub struct SystemInteraction {
     marker: MainThreadMarker,
-    handles: BTreeMap<HandleKey, SplitHandleWindow>,
     /// One resident Floating overlay per Known Space. Space switches never
     /// destroy these windows; macOS hides and shows each through its Space
     /// collection affinity.
@@ -193,6 +72,7 @@ pub struct SystemInteraction {
     /// A shape installed after the self-check failed. The overlay is retired
     /// and never recreated: a stale region could eat clicks.
     shape_failure: Option<String>,
+    legacy_split_update_reported: bool,
 }
 
 impl SystemInteraction {
@@ -227,7 +107,6 @@ impl SystemInteraction {
         };
         Ok(Self {
             marker,
-            handles: BTreeMap::new(),
             overlays: BTreeMap::new(),
             cursor: PointerCursor::Arrow,
             presentation,
@@ -235,14 +114,8 @@ impl SystemInteraction {
             diagnostics,
             capability,
             shape_failure: None,
+            legacy_split_update_reported: false,
         })
-    }
-
-    pub fn split_handle_attributes(&self) -> Vec<InteractionWindowAttributes> {
-        self.handles
-            .values()
-            .map(|handle| window_attributes(&handle.window, handle.tracking.as_ref()))
-            .collect()
     }
 
     /// Per-Space overlay diagnostics: window, shape, and layer counts.
@@ -250,7 +123,7 @@ impl SystemInteraction {
         self.overlays
             .values()
             .map(|overlay| {
-                let mut attributes = window_attributes(overlay.window(), None);
+                let mut attributes = window_attributes(overlay.window());
                 attributes.input_shape_rects = overlay.shape_rects().to_vec();
                 attributes.interactive_layer_count = overlay.interactive_layer_count();
                 attributes.decoration_layer_count = overlay.decoration_layer_count();
@@ -407,108 +280,44 @@ impl InteractionPresenting for SystemInteraction {
         }
     }
 
+    /// The legacy Space-less entry cannot name a resident overlay, so it is a
+    /// no-op instead of guessing a Space. The daemon always calls the per-Space
+    /// method; report a one-time warning if some other caller still uses it.
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]) {
-        self.update_split_handles_for_space(SpaceId(0), placements);
+        if placements.is_empty() || self.legacy_split_update_reported {
+            return;
+        }
+        self.legacy_split_update_reported = true;
+        if let Some(diagnostics) = &self.diagnostics {
+            let mut fields = BTreeMap::new();
+            fields.insert("placements".into(), placements.len().to_string());
+            diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Notice,
+                "legacy update_split_handles ignored",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
     }
 
     fn update_split_handles_for_space(
         &mut self,
-        space_id: SpaceId,
+        space: SpaceId,
         placements: &[SplitHandlePlacement],
     ) {
-        let active: BTreeSet<_> = placements
-            .iter()
-            .map(|placement| HandleKey {
-                space_id,
-                split_id: placement.split_id,
-                left_child_index: placement.left_child_index,
-            })
-            .collect();
-        // Refresh only this Space's surfaces. Other Spaces keep their windows:
-        // macOS owns their visibility through Space collection affinity, so a
-        // Space switch never needs an orderOut/orderFront round trip.
-        let marker = self.marker;
-        let specification = self.presentation;
-        for placement in placements {
-            let key = HandleKey {
-                space_id,
-                split_id: placement.split_id,
-                left_child_index: placement.left_child_index,
-            };
-            let handle = self
-                .handles
-                .entry(key)
-                .or_insert_with(|| SplitHandleWindow::new(marker, placement, specification));
-            if handle.placed_rect == Some(placement.handle_rect) && handle.window.isVisible() {
-                continue;
-            }
-            handle.placed_rect = Some(placement.handle_rect);
-            let frame = super::appkit::engine_rect_to_appkit(placement.handle_rect);
-            handle.window.setFrame_display(frame, true);
-            handle
-                .content
-                .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
-            handle
-                .window
-                .invalidateCursorRectsForView(&handle.content.clone());
-            let bounds = handle.content.bounds();
-            handle.update_tracking_area(bounds);
-            let presentation = self.presentation;
-            let pill_frame = match placement.orientation {
-                spool_domain::SplitOrientation::Horizontal => NSRect::new(
-                    NSPoint::new(
-                        (bounds.size.width - presentation.handle_thumb_thickness) / 2.0,
-                        (bounds.size.height
-                            - bounds.size.height.min(presentation.handle_thumb_max_length)
-                                * presentation.handle_thumb_fraction)
-                            / 2.0,
-                    ),
-                    NSSize::new(
-                        presentation.handle_thumb_thickness,
-                        bounds.size.height.min(presentation.handle_thumb_max_length)
-                            * presentation.handle_thumb_fraction,
-                    ),
-                ),
-                spool_domain::SplitOrientation::Vertical => NSRect::new(
-                    NSPoint::new(
-                        (bounds.size.width
-                            - bounds.size.width.min(presentation.handle_thumb_max_length))
-                            / 2.0,
-                        (bounds.size.height - presentation.handle_thumb_thickness) / 2.0,
-                    ),
-                    NSSize::new(
-                        bounds.size.width.min(presentation.handle_thumb_max_length)
-                            * presentation.handle_thumb_fraction,
-                        presentation.handle_thumb_thickness,
-                    ),
-                ),
-            };
-            handle.pill.setFrame(pill_frame);
-            handle.window.orderFrontRegardless();
-        }
-        let unused: Vec<_> = self
-            .handles
-            .keys()
-            .filter(|key| key.space_id == space_id && !active.contains(key))
-            .copied()
-            .collect();
-        for key in unused {
-            if let Some(handle) = self.handles.remove(&key) {
-                handle.window.orderOut(None);
-            }
+        let hint = placements.first().map(|placement| placement.handle_rect);
+        let error = match self.ensure_overlay(space, hint) {
+            Some(overlay) => overlay.present_split_handles(placements).err(),
+            None => None,
+        };
+        if let Some(error) = error {
+            self.fail_input_shape(error);
         }
     }
 
     fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         // This is the only bulk destruction path for interaction windows.
         // Callers pass the Known Space set; an empty set retires everything.
-        self.handles.retain(|key, handle| {
-            if spaces.contains(&key.space_id) {
-                return true;
-            }
-            handle.window.orderOut(None);
-            false
-        });
         let retired: Vec<_> = self
             .overlays
             .keys()
@@ -557,91 +366,7 @@ fn capability(result: Result<(), String>) -> InputShapeCapability {
     }
 }
 
-impl SplitHandleWindow {
-    fn update_tracking_area(&mut self, rect: NSRect) {
-        if let Some(tracking) = self.tracking.take() {
-            self.content.removeTrackingArea(&tracking);
-        }
-        let tracking = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                rect,
-                tracking_options(),
-                Some(&self.content),
-                None,
-            )
-        };
-        self.content.addTrackingArea(&tracking);
-        self.tracking = Some(tracking);
-    }
-
-    fn new(
-        marker: MainThreadMarker,
-        placement: &SplitHandlePlacement,
-        presentation: InteractionPresentationSpec,
-    ) -> Self {
-        let window = super::overlay::interaction_panel(
-            marker,
-            super::presentation::window_level(presentation.handle_window_level),
-        );
-        window.setCollectionBehavior(super::presentation::behavior(
-            presentation.collection_behavior,
-        ));
-        window.setAcceptsMouseMovedEvents(true);
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-        let content = FirstMouseInteractionView::with_frame(
-            frame,
-            match placement.orientation {
-                spool_domain::SplitOrientation::Horizontal => HandleCursor::HorizontalResize,
-                spool_domain::SplitOrientation::Vertical => HandleCursor::VerticalResize,
-            },
-        );
-        content.setWantsLayer(true);
-        let pill = CALayer::new();
-        pill.setBackgroundColor(Some(
-            &super::presentation::color(spool_domain::PresentationColor::Label)
-                .colorWithAlphaComponent(presentation.handle_thumb_alpha)
-                .CGColor(),
-        ));
-        pill.setCornerRadius(presentation.handle_corner_radius);
-        pill.setMasksToBounds(true);
-        if let Some(layer) = content.layer() {
-            layer.addSublayer(&pill);
-        }
-        let tracking = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                frame,
-                tracking_options(),
-                Some(&content),
-                None,
-            )
-        };
-        content.addTrackingArea(&tracking);
-        window.setContentView(Some(&content));
-        let _ = placement;
-        Self {
-            window,
-            content,
-            pill,
-            tracking: Some(tracking),
-            placed_rect: None,
-        }
-    }
-}
-
-fn tracking_options() -> NSTrackingAreaOptions {
-    NSTrackingAreaOptions::MouseEnteredAndExited
-        | NSTrackingAreaOptions::MouseMoved
-        | NSTrackingAreaOptions::CursorUpdate
-        | NSTrackingAreaOptions::ActiveAlways
-        | NSTrackingAreaOptions::EnabledDuringMouseDrag
-}
-
-pub(crate) fn window_attributes(
-    window: &NSWindow,
-    tracking: Option<&Retained<NSTrackingArea>>,
-) -> InteractionWindowAttributes {
+pub(crate) fn window_attributes(window: &NSWindow) -> InteractionWindowAttributes {
     let content_bounds = window.contentView().map_or_else(
         || Rect::new(0.0, 0.0, 0.0, 0.0),
         |content| {
@@ -664,18 +389,7 @@ pub(crate) fn window_attributes(
         is_key_window: window.isKeyWindow(),
         is_main_window: window.isMainWindow(),
         content_bounds,
-        tracking_area_rects: tracking
-            .map(|tracking| {
-                let rect = tracking.rect();
-                Rect::new(
-                    rect.origin.x,
-                    rect.origin.y,
-                    rect.size.width,
-                    rect.size.height,
-                )
-            })
-            .into_iter()
-            .collect(),
+        tracking_area_rects: Vec::new(),
         windowserver_is_onscreen: (window_number > 0)
             .then(|| {
                 super::cg::window_by_id(WindowId(window_number as u32))

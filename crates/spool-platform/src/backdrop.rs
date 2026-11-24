@@ -136,7 +136,7 @@ impl SystemBackdrop {
             .filter(|((window_space, _), window)| {
                 *window_space == space && window.state.is_drag() && window.window.isVisible()
             })
-            .map(|(_, window)| super::system_interaction::window_attributes(&window.window, None))
+            .map(|(_, window)| super::system_interaction::window_attributes(&window.window))
             .collect()
     }
 }

@@ -16,9 +16,9 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey, InteractionPresentationSpec,
-    Rect, SlotDragHandlePlacement,
+    NodeId, Rect, SlotDragHandlePlacement, SplitHandlePlacement, SplitOrientation,
 };
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::rc::Rc;
@@ -27,11 +27,91 @@ use std::rc::Rc;
 const INTERACTIVE_Z: f64 = 1.0;
 const DECORATION_Z: f64 = 0.0;
 
+/// The input shape lives in shared state because the content view's mouse-up
+/// handler must shrink it back to the current layout without borrowing the
+/// presenter. A mouse down freezes it until the matching mouse up.
+struct ShapeState {
+    window_number: Cell<isize>,
+    display_frame: Cell<Rect>,
+    handles: RefCell<Vec<Rect>>,
+    applied: RefCell<Vec<Rect>>,
+    installed: Cell<bool>,
+    drag_active: Cell<bool>,
+}
+
+impl ShapeState {
+    fn new(display_frame: Rect) -> Self {
+        Self {
+            window_number: Cell::new(0),
+            display_frame: Cell::new(display_frame),
+            handles: RefCell::new(Vec::new()),
+            applied: RefCell::new(Vec::new()),
+            installed: Cell::new(false),
+            drag_active: Cell::new(false),
+        }
+    }
+
+    fn set_window_number(&self, number: isize) {
+        self.window_number.set(number);
+    }
+
+    fn set_display_frame(&self, display_frame: Rect) {
+        self.display_frame.set(display_frame);
+    }
+
+    fn set_handles(&self, handles: Vec<Rect>) -> Result<(), String> {
+        *self.handles.borrow_mut() = handles;
+        self.recompute()
+    }
+
+    fn begin_drag(&self) {
+        self.drag_active.set(true);
+    }
+
+    fn end_drag(&self) {
+        self.drag_active.set(false);
+        if self.recompute().is_err()
+            && super::input_shape::apply_to_window(self.window_number.get(), &[]).is_ok()
+        {
+            // Fail safe: a failed shrink must not keep the larger pre-drag
+            // union installed. The next presentation pass retries the real
+            // layout (the applied set is deliberately left stale).
+            self.applied.borrow_mut().clear();
+        }
+    }
+
+    fn release_freeze(&self) -> Result<(), String> {
+        if self.drag_active.replace(false) {
+            self.recompute()
+        } else {
+            Ok(())
+        }
+    }
+
+    fn recompute(&self) -> Result<(), String> {
+        if self.drag_active.get() {
+            return Ok(());
+        }
+        let local = super::input_shape::window_local_rects(
+            &self.handles.borrow(),
+            self.display_frame.get(),
+        );
+        if self.installed.get() && local == *self.applied.borrow() {
+            return Ok(());
+        }
+        match super::input_shape::apply_to_window(self.window_number.get(), &local) {
+            Ok(()) => {
+                *self.applied.borrow_mut() = local;
+                self.installed.set(true);
+                Ok(())
+            }
+            Err(error) => Err(error),
+        }
+    }
+}
+
 struct OverlayContentViewIvars {
-    /// Shared with [`OverlayWindow`]. A mouse down on a handle freezes the
-    /// static input shape until the matching mouse up, so a gesture that
-    /// leaves the handle cannot see its shape shrink mid-drag.
-    drag_active: Rc<Cell<bool>>,
+    shape: Rc<ShapeState>,
 }
 
 define_class!(
@@ -42,15 +122,15 @@ define_class!(
     struct OverlayContentView;
 
     impl OverlayContentView {
-        #[unsafe(method_id(initWithFrame:dragActive:))]
-        fn init_with_frame_drag_active(
+        #[unsafe(method_id(initWithFrame:shapeState:))]
+        fn init_with_frame_shape_state(
             this: Allocated<Self>,
             frame: NSRect,
-            drag_active: *const c_void,
+            shape_state: *const c_void,
         ) -> Retained<Self> {
             // SAFETY: `with_frame` hands over exactly one `Rc::into_raw`.
-            let drag_active = unsafe { Rc::from_raw(drag_active.cast::<Cell<bool>>()) };
-            let this = this.set_ivars(OverlayContentViewIvars { drag_active });
+            let shape = unsafe { Rc::from_raw(shape_state.cast::<ShapeState>()) };
+            let this = this.set_ivars(OverlayContentViewIvars { shape });
             unsafe { msg_send![super(this), initWithFrame: frame] }
         }
 
@@ -68,21 +148,24 @@ define_class!(
 
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: Option<&NSEvent>) {
-            self.ivars().drag_active.set(true);
+            self.ivars().shape.begin_drag();
         }
 
+        /// Recompute immediately: the daemon's matching mouse-up handling runs
+        /// before AppKit dispatches this event, so waiting for another
+        /// presentation pass could leave a pre-drag union installed.
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, _event: Option<&NSEvent>) {
-            self.ivars().drag_active.set(false);
+            self.ivars().shape.end_drag();
         }
     }
 );
 
 impl OverlayContentView {
-    fn with_frame(frame: NSRect, drag_active: Rc<Cell<bool>>) -> Retained<Self> {
-        let pointer = Rc::into_raw(drag_active).cast::<c_void>();
+    fn with_frame(frame: NSRect, shape: Rc<ShapeState>) -> Retained<Self> {
+        let pointer = Rc::into_raw(shape).cast::<c_void>();
         let view: Allocated<Self> = unsafe { msg_send![Self::class(), alloc] };
-        unsafe { msg_send![view, initWithFrame: frame, dragActive: pointer] }
+        unsafe { msg_send![view, initWithFrame: frame, shapeState: pointer] }
     }
 }
 
@@ -91,9 +174,20 @@ struct SlotLayer {
     placement: SlotDragHandlePlacement,
 }
 
+struct SplitLayer {
+    layer: Retained<CALayer>,
+    placement: SplitHandlePlacement,
+}
+
 struct DecorationLayer {
     layer: Retained<CALayer>,
     rect: Rect,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct SplitHandleKey {
+    split_id: NodeId,
+    left_child_index: usize,
 }
 
 /// One resident overlay panel and its layer registry.
@@ -103,15 +197,12 @@ pub(crate) struct OverlayWindow {
     root: Retained<CALayer>,
     display_frame: Rect,
     presentation: InteractionPresentationSpec,
-    drag_active: Rc<Cell<bool>>,
+    shape: Rc<ShapeState>,
     /// The pill layer is created once and only hidden between presentations.
     slot_layer: Option<Retained<CALayer>>,
     slot: Option<SlotLayer>,
+    splits: BTreeMap<SplitHandleKey, SplitLayer>,
     decorations: BTreeMap<BackdropSurfaceKey, DecorationLayer>,
-    /// Logical window-local shape currently installed. Empty means the private
-    /// region is the off-window sentinel.
-    applied_shape: Vec<Rect>,
-    shape_installed: bool,
 }
 
 impl OverlayWindow {
@@ -123,7 +214,7 @@ impl OverlayWindow {
         if display_frame.size.width <= 0.0 || display_frame.size.height <= 0.0 {
             return Err("the owner display has an empty frame".into());
         }
-        let drag_active = Rc::new(Cell::new(false));
+        let shape = Rc::new(ShapeState::new(display_frame));
         let window = interaction_panel(
             marker,
             super::presentation::window_level(presentation.handle_window_level),
@@ -137,7 +228,7 @@ impl OverlayWindow {
             NSPoint::new(0.0, 0.0),
             NSSize::new(display_frame.size.width, display_frame.size.height),
         );
-        let content = OverlayContentView::with_frame(bounds, Rc::clone(&drag_active));
+        let content = OverlayContentView::with_frame(bounds, Rc::clone(&shape));
         content.setWantsLayer(true);
         let root = content
             .layer()
@@ -151,13 +242,15 @@ impl OverlayWindow {
             root,
             display_frame,
             presentation,
-            drag_active,
+            shape,
             slot_layer: None,
             slot: None,
+            splits: BTreeMap::new(),
             decorations: BTreeMap::new(),
-            applied_shape: Vec::new(),
-            shape_installed: false,
         };
+        overlay
+            .shape
+            .set_window_number(overlay.window.windowNumber());
         // Install the empty shape before the first frame so the overlay can
         // never eat a click between orderFront and the first layout pass.
         overlay.recompute_shape()?;
@@ -174,6 +267,7 @@ impl OverlayWindow {
             return Ok(());
         }
         self.display_frame = display_frame;
+        self.shape.set_display_frame(display_frame);
         let bounds = NSRect::new(
             NSPoint::new(0.0, 0.0),
             NSSize::new(display_frame.size.width, display_frame.size.height),
@@ -185,7 +279,6 @@ impl OverlayWindow {
         self.layout_layers();
         // Window-local coordinates changed even if the logical handle set did
         // not: always reinstall the region.
-        self.shape_installed = false;
         self.recompute_shape()
     }
 
@@ -218,6 +311,62 @@ impl OverlayWindow {
                 }
                 self.slot = None;
             }
+        }
+        self.recompute_shape()
+    }
+
+    /// Replace this Space's Split Handle pills. Layout changes add, move and
+    /// remove layers; they never create or destroy a window. Every pill is
+    /// contained by its handle rectangle, which is what the input shape uses.
+    pub(crate) fn present_split_handles(
+        &mut self,
+        placements: &[SplitHandlePlacement],
+    ) -> Result<(), String> {
+        let active: BTreeMap<SplitHandleKey, &SplitHandlePlacement> = placements
+            .iter()
+            .map(|placement| {
+                (
+                    SplitHandleKey {
+                        split_id: placement.split_id,
+                        left_child_index: placement.left_child_index,
+                    },
+                    placement,
+                )
+            })
+            .collect();
+        let removed: Vec<_> = self
+            .splits
+            .keys()
+            .filter(|key| !active.contains_key(key))
+            .copied()
+            .collect();
+        for key in removed {
+            if let Some(split) = self.splits.remove(&key) {
+                split.layer.removeFromSuperlayer();
+            }
+        }
+        for (key, placement) in active {
+            let layer = match self.splits.get(&key) {
+                Some(split) => Retained::clone(&split.layer),
+                None => {
+                    let layer = pill_layer(
+                        spool_domain::PresentationColor::Label,
+                        self.presentation.handle_thumb_alpha,
+                        self.presentation.handle_corner_radius,
+                    );
+                    self.root.addSublayer(&layer);
+                    layer
+                }
+            };
+            layer.setFrame(self.layer_frame(split_handle_pill_rect(placement, self.presentation)));
+            layer.setHidden(false);
+            self.splits.insert(
+                key,
+                SplitLayer {
+                    layer,
+                    placement: placement.clone(),
+                },
+            );
         }
         self.recompute_shape()
     }
@@ -294,12 +443,12 @@ impl OverlayWindow {
         &self.window
     }
 
-    pub(crate) fn shape_rects(&self) -> &[Rect] {
-        &self.applied_shape
+    pub(crate) fn shape_rects(&self) -> std::cell::Ref<'_, Vec<Rect>> {
+        self.shape.applied.borrow()
     }
 
     pub(crate) fn interactive_layer_count(&self) -> usize {
-        usize::from(self.slot.is_some())
+        usize::from(self.slot.is_some()) + self.splits.len()
     }
 
     pub(crate) fn decoration_layer_count(&self) -> usize {
@@ -310,31 +459,26 @@ impl OverlayWindow {
     /// interactions (Space switch, pause, lost display) and sets the arrow
     /// cursor; the next presentation pass then recomputes the static union.
     pub(crate) fn release_drag_freeze(&mut self) -> Result<(), String> {
-        if self.drag_active.replace(false) {
-            self.recompute_shape()?;
-        }
-        Ok(())
+        self.shape.release_freeze()
     }
 
     fn recompute_shape(&mut self) -> Result<(), String> {
-        if self.drag_active.get() {
-            return Ok(());
-        }
-        let mut handles = Vec::with_capacity(1);
+        let mut handles = Vec::with_capacity(self.splits.len() + 1);
         if let Some(slot) = &self.slot {
             handles.push(slot.placement.handle_rect);
         }
-        let shape = super::input_shape::window_local_rects(&handles, self.display_frame);
-        if self.shape_installed && shape == self.applied_shape {
-            return Ok(());
+        for split in self.splits.values() {
+            handles.push(split.placement.handle_rect);
         }
-        super::input_shape::apply(&self.window, &shape)?;
-        self.applied_shape = shape;
-        self.shape_installed = true;
-        Ok(())
+        self.shape.set_handles(handles)
     }
 
     fn layout_layers(&mut self) {
+        for split in self.splits.values() {
+            split.layer.setFrame(
+                self.layer_frame(split_handle_pill_rect(&split.placement, self.presentation)),
+            );
+        }
         if let Some(slot) = &self.slot {
             slot.layer
                 .setFrame(self.layer_frame(slot.placement.handle_rect));
@@ -357,6 +501,38 @@ impl OverlayWindow {
 impl Drop for OverlayWindow {
     fn drop(&mut self) {
         self.window.orderOut(None);
+    }
+}
+
+/// The thumb geometry the per-handle windows used before the overlay. The
+/// vertical-boundary branch keeps its historical centering: it positions the
+/// pill using the capped length, not the scaled one.
+fn split_handle_pill_rect(
+    placement: &SplitHandlePlacement,
+    presentation: InteractionPresentationSpec,
+) -> Rect {
+    let handle = placement.handle_rect;
+    let thickness = presentation.handle_thumb_thickness;
+    match placement.orientation {
+        SplitOrientation::Horizontal => {
+            let length = handle.size.height.min(presentation.handle_thumb_max_length)
+                * presentation.handle_thumb_fraction;
+            Rect::new(
+                handle.origin.x + (handle.size.width - thickness) / 2.0,
+                handle.origin.y + (handle.size.height - length) / 2.0,
+                thickness,
+                length,
+            )
+        }
+        SplitOrientation::Vertical => {
+            let capped = handle.size.width.min(presentation.handle_thumb_max_length);
+            Rect::new(
+                handle.origin.x + (handle.size.width - capped) / 2.0,
+                handle.origin.y + (handle.size.height - thickness) / 2.0,
+                capped * presentation.handle_thumb_fraction,
+                thickness,
+            )
+        }
     }
 }
 
@@ -397,4 +573,63 @@ pub(crate) fn interaction_panel(
     panel.setIgnoresMouseEvents(false);
     panel.setLevel(level);
     panel
+}
+
+#[cfg(test)]
+mod tests {
+    use super::split_handle_pill_rect;
+    use spool_domain::{
+        InteractionPresentationSpec, NodeId, Rect, SplitHandlePlacement, SplitOrientation,
+    };
+
+    fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {
+        SplitHandlePlacement {
+            split_id: NodeId(3),
+            left_child_index: 0,
+            orientation,
+            handle_rect: handle,
+            parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            available_length: 1000.0,
+        }
+    }
+
+    #[test]
+    fn the_pill_keeps_the_previous_per_window_geometry() {
+        let presentation = InteractionPresentationSpec::default();
+        // Vertical boundary: the pill is centred on the handle thickness and
+        // its length is half of the 64pt cap.
+        assert_eq!(
+            split_handle_pill_rect(
+                &placement(
+                    SplitOrientation::Horizontal,
+                    Rect::new(496.0, 368.0, 8.0, 400.0)
+                ),
+                presentation
+            ),
+            Rect::new(496.0, 552.0, 8.0, 32.0)
+        );
+        // Horizontal boundary: the historical x uses the capped 64pt length,
+        // not the scaled 32pt thumb.
+        assert_eq!(
+            split_handle_pill_rect(
+                &placement(
+                    SplitOrientation::Vertical,
+                    Rect::new(468.0, 396.0, 400.0, 8.0)
+                ),
+                presentation
+            ),
+            Rect::new(636.0, 396.0, 32.0, 8.0)
+        );
+        // A short boundary is limited by its own length, not the cap.
+        assert_eq!(
+            split_handle_pill_rect(
+                &placement(
+                    SplitOrientation::Horizontal,
+                    Rect::new(100.0, 100.0, 8.0, 40.0)
+                ),
+                presentation
+            ),
+            Rect::new(100.0, 110.0, 8.0, 20.0)
+        );
+    }
 }
