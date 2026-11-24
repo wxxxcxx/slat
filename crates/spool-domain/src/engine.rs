@@ -6,8 +6,9 @@ use crate::{
     ChainEdge, ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree,
     DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner,
     KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory,
-    LayoutPassReport, LiveWindow, NodeId, Rect, Size, SlotProfileEditOutcome, SpaceId,
-    StandInPresenter, WindowClass, WindowId, WindowInsertError, WindowReading, WindowWriting,
+    LayoutPassReport, LayoutRatioAction, LiveWindow, NodeId, Rect, Size, SlotProfileEditOutcome,
+    SpaceId, StandInPresenter, WindowClass, WindowId, WindowInsertError, WindowReading,
+    WindowWriting,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -33,6 +34,8 @@ pub enum EngineCommand {
         slot: usize,
         ratio: f64,
     },
+    /// Adjusts the focused window's share of its innermost split.
+    AdjustLayoutRatio(LayoutRatioAction),
     ResetSlotProfile,
     UndoSlotProfileReset,
 }
@@ -256,6 +259,9 @@ impl EngineState {
                     outcome: self.spaces.set_current_slot_ratio(slot, ratio),
                 }
             }
+            EngineCommand::AdjustLayoutRatio(action) => EngineCommandResult::SlotProfileEdited {
+                outcome: self.spaces.adjust_focused_layout_ratio(action),
+            },
             EngineCommand::ResetSlotProfile => EngineCommandResult::SlotProfileEdited {
                 outcome: self.spaces.reset_current_slot_profile(),
             },

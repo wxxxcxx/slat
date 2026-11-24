@@ -3317,6 +3317,122 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
 }
 
 #[test]
+fn layout_ratio_shortcuts_edit_the_focused_split_and_apply_one_layout() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-ratio-shortcut-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let mut host = host_with_scripted_store(scenario, store.clone());
+    host.start();
+    assert_eq!(
+        host.execute(EngineCommand::Focus {
+            command: FocusCommand::First,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused {
+            command: FocusCommand::First,
+            owner: FocusOwner::Tiling(WindowId(1)),
+            focused_window: Some(WindowId(1)),
+            changed: true,
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.2,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+
+    let writes_before = writer.writes().borrow().len();
+    assert_eq!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Cycle
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    assert!(
+        writer.writes().borrow().len() > writes_before,
+        "a ratio shortcut must write the layout it changed"
+    );
+    let first = store.load().profiles[&SpaceId(1)].ratio(0);
+    assert!(
+        (first - spool_domain::DEFAULT_RATIO_PRESETS[1]).abs() < 1e-12,
+        "0.2 cycles to 1/3, got {first}"
+    );
+
+    assert_eq!(
+        host.execute(EngineCommand::Focus {
+            command: FocusCommand::Last,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused {
+            command: FocusCommand::Last,
+            owner: FocusOwner::Tiling(WindowId(3)),
+            focused_window: Some(WindowId(3)),
+            changed: true,
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Grow
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    let inverted = store.load().profiles[&SpaceId(1)].ratio(1);
+    assert!(
+        (inverted - (spool_domain::DEFAULT_SLOT_RATIO - 0.05)).abs() < 1e-12,
+        "growing the last window's share must store the complement, got {inverted}"
+    );
+
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
+fn a_ratio_shortcut_without_a_neighbour_is_a_diagnosed_no_op() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-ratio-noop-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let scenario = scripted_scenario(&[1]);
+    let writer = scenario.writer.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_store(scenario, store);
+    host.start();
+
+    let writes_before = writer.writes().borrow().len();
+    assert_eq!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Cycle
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::NoRatioNeighbour,
+        }
+    );
+    assert_eq!(writer.writes().borrow().len(), writes_before);
+    assert!(diagnostics.events().borrow().iter().any(|event| {
+        event.message == "layout ratio shortcut has no target"
+            && event.level == spool_domain::DiagnosticLevel::Notice
+            && event.fields.get("reason").map(String::as_str) == Some("noRatioNeighbour")
+            && event.fields.get("action").map(String::as_str) == Some("cycle")
+    }));
+
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+#[test]
 fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profile() {
     let path = std::env::temp_dir().join(format!(
         "spool-engine-profile-minimum-{}/profiles.json",

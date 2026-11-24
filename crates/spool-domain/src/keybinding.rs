@@ -1,7 +1,8 @@
 //! Pure hotkey values and parsing shared by configuration and the event adapter.
 
 use crate::{
-    DisplayId, DisplayTarget, FocusCommand, FocusDirection, SpaceId, SpaceStep, SpaceTarget,
+    DisplayId, DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction, SpaceId, SpaceStep,
+    SpaceTarget,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -170,10 +171,13 @@ pub enum HotkeyAction {
     FocusDisplay,
     MoveContainerToDisplay,
     Maximize,
+    LayoutRatioCycle,
+    LayoutRatioGrow,
+    LayoutRatioShrink,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 23] = [
+    pub const ALL: [Self; 26] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
@@ -197,6 +201,9 @@ impl HotkeyAction {
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
         Self::Maximize,
+        Self::LayoutRatioCycle,
+        Self::LayoutRatioGrow,
+        Self::LayoutRatioShrink,
     ];
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -224,6 +231,9 @@ impl HotkeyAction {
             "focusDisplay" => Some(Self::FocusDisplay),
             "moveContainerToDisplay" => Some(Self::MoveContainerToDisplay),
             "maximize" => Some(Self::Maximize),
+            "layoutRatioCycle" => Some(Self::LayoutRatioCycle),
+            "layoutRatioGrow" => Some(Self::LayoutRatioGrow),
+            "layoutRatioShrink" => Some(Self::LayoutRatioShrink),
             _ => None,
         }
     }
@@ -253,6 +263,9 @@ impl HotkeyAction {
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
             Self::Maximize => "maximize",
+            Self::LayoutRatioCycle => "layoutRatioCycle",
+            Self::LayoutRatioGrow => "layoutRatioGrow",
+            Self::LayoutRatioShrink => "layoutRatioShrink",
         }
     }
 }
@@ -272,6 +285,7 @@ pub enum HotkeyCommand {
     InsertFirst,
     InsertLast,
     Maximize,
+    LayoutRatio(LayoutRatioAction),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -525,6 +539,36 @@ impl HotkeyCommand {
                 )?;
                 Self::Maximize
             }
+            HotkeyAction::LayoutRatioCycle => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::LayoutRatio(LayoutRatioAction::Cycle)
+            }
+            HotkeyAction::LayoutRatioGrow => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::LayoutRatio(LayoutRatioAction::Grow)
+            }
+            HotkeyAction::LayoutRatioShrink => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::LayoutRatio(LayoutRatioAction::Shrink)
+            }
         };
         Ok(command)
     }
@@ -554,6 +598,9 @@ impl HotkeyCommand {
             Self::InsertFirst => HotkeyAction::InsertFirst,
             Self::InsertLast => HotkeyAction::InsertLast,
             Self::Maximize => HotkeyAction::Maximize,
+            Self::LayoutRatio(LayoutRatioAction::Cycle) => HotkeyAction::LayoutRatioCycle,
+            Self::LayoutRatio(LayoutRatioAction::Grow) => HotkeyAction::LayoutRatioGrow,
+            Self::LayoutRatio(LayoutRatioAction::Shrink) => HotkeyAction::LayoutRatioShrink,
         }
     }
 
@@ -584,6 +631,9 @@ impl HotkeyCommand {
             Self::InsertFirst => "insertFirst".into(),
             Self::InsertLast => "insertLast".into(),
             Self::Maximize => "maximize".into(),
+            Self::LayoutRatio(LayoutRatioAction::Cycle) => "layoutRatioCycle".into(),
+            Self::LayoutRatio(LayoutRatioAction::Grow) => "layoutRatioGrow".into(),
+            Self::LayoutRatio(LayoutRatioAction::Shrink) => "layoutRatioShrink".into(),
         }
     }
 }
@@ -828,6 +878,8 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
         "enter" => Some(("return", 36)),
         "[" => Some(("leftbracket", 33)),
         "]" => Some(("rightbracket", 30)),
+        "=" => Some(("equal", 24)),
+        "-" => Some(("minus", 27)),
         _ => None,
     })
 }
@@ -969,6 +1021,31 @@ mod tests {
             KeyChord::parse("cmd+command+h"),
             Err(KeyChordError::DuplicateModifier(token)) if token == "command"
         ));
+    }
+
+    #[test]
+    fn ratio_shortcuts_parse_without_target_fields_and_accept_symbol_aliases() {
+        for (name, action) in [
+            ("layoutRatioCycle", HotkeyAction::LayoutRatioCycle),
+            ("layoutRatioGrow", HotkeyAction::LayoutRatioGrow),
+            ("layoutRatioShrink", HotkeyAction::LayoutRatioShrink),
+        ] {
+            assert_eq!(HotkeyAction::parse(name), Some(action));
+            let command = HotkeyCommand::from_parts(action, None, None, None, None).unwrap();
+            assert_eq!(command.action(), action);
+            assert!(
+                HotkeyCommand::from_parts(action, Some("left"), None, None, None).is_err(),
+                "{name} rejects target fields"
+            );
+        }
+        assert_eq!(
+            KeyChord::parse("alt+=").unwrap(),
+            KeyChord::parse("alt+equal").unwrap()
+        );
+        assert_eq!(
+            KeyChord::parse("alt+-").unwrap(),
+            KeyChord::parse("alt+minus").unwrap()
+        );
     }
 
     #[test]

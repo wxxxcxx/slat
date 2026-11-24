@@ -39,8 +39,8 @@ pub use chain::{
     spine_slot_for_split_id, spine_split_id, spine_tree,
 };
 pub use config::{
-    BackdropConfig, BackdropStateConfig, FocusWrapping, LayoutConfig, LayoutPadding,
-    OffscreenCorner,
+    BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
+    LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
 };
 pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
 pub use engine::{
@@ -67,7 +67,7 @@ pub use keybinding::{
 };
 pub use known_spaces::{
     ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
-    KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces,
+    KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutRatioAction,
     LiveWindowReconcileOutcome, MaximizeExit, MaximizeLayer, MaximizeState, SlotProfileEditOutcome,
     SpaceCreationOutcome, WindowInsertError,
 };

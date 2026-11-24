@@ -125,6 +125,10 @@ focusWrapping = "off"            -- off | on | force | workspace
 offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right
 snapshotRefreshIntervalMs = 500
 
+-- 比例快捷键：循环预设是「焦点窗口自己的份额」，必须严格递增且在 0.1..0.9。
+ratioPresets = { 0.2, 1/3, 0.382, 0.5, 0.618, 2/3, 0.8 }
+ratioStep = 0.05                 -- 步进增减，0 < ratioStep < 1
+
 minContainerSize = { width = 80, height = 80 }
 
 -- Set keys = {} to have no global hotkeys at all.
@@ -142,6 +146,12 @@ keys = {
   -- Toggle the focused window between layers and move focus between layers.
   { chord = "alt+f", action = "toggleWindowLayer" },
   { chord = "alt+g", action = "focusOtherLayer" },
+  { chord = "alt+enter", action = "maximize" },
+
+  -- 调整焦点窗口与直接邻居之间那条分割线；比例表示焦点窗口自己的份额。
+  { chord = "alt+0", action = "layoutRatioCycle" },
+  { chord = "alt+equal", action = "layoutRatioGrow" },   -- ⌥=
+  { chord = "alt+minus", action = "layoutRatioShrink" }, -- ⌥-
 
   -- Move a focused floating window one step, or swap its tiling neighbour.
   { chord = "alt+shift+h", action = "swap", direction = "left" },
@@ -231,6 +241,8 @@ backdrop 不画它们的轮廓；backdrop 只负责 padding 带里的 `backgroun
 - 旧 `gap` 换算为 `containerPadding = gap / 2`。
 
 旧默认 `padding = { 12, 12, 12, 12 }`、`gap = 12` 对应新默认 `spacePadding = 6`（四边）、`containerPadding = 6`：窗口间距与屏幕边缘仍是 12，气泡底板和分割把手位置不变；50/50 的窗口矩形逐像素一致，不等分 split 的内部分界线会按 `gap × (2r − 1)` 轻微移动（默认第一槽约 2.8pt）。若只把 `gap` 换成 `containerPadding = 6` 而保留 `spacePadding = 12`，窗口间距仍是 12，但窗口会在朝向屏幕边缘的一侧各缩进 6。
+
+**比例快捷键。** `alt+0` / `alt+=` / `alt+-` 调整焦点平铺窗口与它**直接邻居**之间那条分割线：`layoutRatioCycle` 按 `ratioPresets` 升序循环（最后一个之后回到第一个），`layoutRatioGrow` / `layoutRatioShrink` 按 `ratioStep` 增减。配置值与动作都表示**焦点窗口自己的份额**；当焦点是链中最后一个窗口（位于 Split 的第二个子节点）时，写入的槽位比例自动取反。结果夹在 `0.1..=0.9`。焦点在浮动层、没有焦点、或平铺链只有一个窗口时不写任何窗口，daemon 记一条 Notice 诊断。它们和 `layout profile set` 改的是同一份持久化 Slot Profile，因此重启后仍保留。
 
 配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config effective` 展示实际生效的快捷键与动作语义，`spool config reset` 是显式出路（会先备份现有文件）。
 

@@ -1,6 +1,6 @@
 //! Typed config commands become the same RPC requests used by CLI and App callers.
 
-use spool_domain::{DisplayTarget, HotkeyCommand, KeyBinding, SpaceTarget};
+use spool_domain::{DisplayTarget, HotkeyCommand, KeyBinding, LayoutRatioAction, SpaceTarget};
 use spool_ipc::{RPCMethod, RPCRequest};
 use std::collections::HashMap;
 
@@ -62,10 +62,25 @@ pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) ->
             (RPCMethod::MoveContainerToDisplay, Some(params))
         }
         HotkeyCommand::Maximize => (RPCMethod::Maximize, None),
+        HotkeyCommand::LayoutRatio(action) => (
+            RPCMethod::Layout,
+            Some(HashMap::from([(
+                "operation".into(),
+                ratio_operation(action).into(),
+            )])),
+        ),
     };
     let mut request = RPCRequest::with_method(id, method);
     request.params = params;
     request
+}
+
+fn ratio_operation(action: LayoutRatioAction) -> &'static str {
+    match action {
+        LayoutRatioAction::Cycle => crate::RATIO_CYCLE_OPERATION,
+        LayoutRatioAction::Grow => crate::RATIO_GROW_OPERATION,
+        LayoutRatioAction::Shrink => crate::RATIO_SHRINK_OPERATION,
+    }
 }
 
 fn space_target_params(target: SpaceTarget) -> HashMap<String, String> {
@@ -182,6 +197,21 @@ mod tests {
                 focus_params("toggleLayer"),
             ),
             ("alt+enter", spool_ipc::RPCMethod::Maximize, None),
+            (
+                "alt+0",
+                spool_ipc::RPCMethod::Layout,
+                params(&[("operation", "ratioCycle")]),
+            ),
+            (
+                "alt+equal",
+                spool_ipc::RPCMethod::Layout,
+                params(&[("operation", "ratioGrow")]),
+            ),
+            (
+                "alt+minus",
+                spool_ipc::RPCMethod::Layout,
+                params(&[("operation", "ratioShrink")]),
+            ),
             (
                 "alt+shift+h",
                 spool_ipc::RPCMethod::Layout,
@@ -334,7 +364,7 @@ mod tests {
             ),
             ("ctrl+alt+shift+cmd+q", spool_ipc::RPCMethod::Quit, None),
         ];
-        assert_eq!(bindings.len(), 41);
+        assert_eq!(bindings.len(), 44);
         assert_eq!(bindings.len(), expected.len());
         for (binding, (chord, method, expected_params)) in bindings.into_iter().zip(expected) {
             assert_eq!(binding.chord, KeyChord::parse(chord).unwrap());
@@ -401,6 +431,18 @@ mod tests {
             (HotkeyCommand::Quit, spool_ipc::RPCMethod::Quit),
             (HotkeyCommand::InsertFirst, spool_ipc::RPCMethod::Layout),
             (HotkeyCommand::InsertLast, spool_ipc::RPCMethod::Layout),
+            (
+                HotkeyCommand::LayoutRatio(spool_domain::LayoutRatioAction::Cycle),
+                spool_ipc::RPCMethod::Layout,
+            ),
+            (
+                HotkeyCommand::LayoutRatio(spool_domain::LayoutRatioAction::Grow),
+                spool_ipc::RPCMethod::Layout,
+            ),
+            (
+                HotkeyCommand::LayoutRatio(spool_domain::LayoutRatioAction::Shrink),
+                spool_ipc::RPCMethod::Layout,
+            ),
         ] {
             let request = make_request(command);
             assert_eq!(request.typed_method(), Some(method));
@@ -421,6 +463,21 @@ mod tests {
             assert_eq!(
                 make_request(HotkeyCommand::Focus(command)).params,
                 params(&[("direction", command.as_str())])
+            );
+        }
+    }
+
+    #[test]
+    fn ratio_actions_route_to_their_layout_operations() {
+        for (action, operation) in [
+            (spool_domain::LayoutRatioAction::Cycle, "ratioCycle"),
+            (spool_domain::LayoutRatioAction::Grow, "ratioGrow"),
+            (spool_domain::LayoutRatioAction::Shrink, "ratioShrink"),
+        ] {
+            assert_request(
+                HotkeyCommand::LayoutRatio(action),
+                spool_ipc::RPCMethod::Layout,
+                params(&[("operation", operation)]),
             );
         }
     }

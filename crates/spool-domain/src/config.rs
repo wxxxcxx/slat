@@ -3,6 +3,15 @@
 use crate::KeyBinding;
 use crate::presentation::{BackdropColor, PresentationColor};
 
+/// Smallest focused share a ratio shortcut may produce.
+pub const RATIO_SHARE_MIN: f64 = 0.1;
+/// Largest focused share a ratio shortcut may produce.
+pub const RATIO_SHARE_MAX: f64 = 0.9;
+/// Default step for the grow/shrink ratio shortcuts.
+pub const DEFAULT_RATIO_STEP: f64 = 0.05;
+/// Default cycle presets, expressed as the focused window's own share.
+pub const DEFAULT_RATIO_PRESETS: [f64; 7] = [0.2, 1.0 / 3.0, 0.382, 0.5, 0.618, 2.0 / 3.0, 0.8];
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutPadding {
     pub top: f64,
@@ -134,6 +143,10 @@ pub struct LayoutConfig {
     pub window_corner_radius: f64,
     pub focus_wrapping: FocusWrapping,
     pub backdrop: BackdropConfig,
+    /// Preset focused shares visited by the cycle shortcut, ascending.
+    pub ratio_presets: Vec<f64>,
+    /// Focused-share delta applied by the grow/shrink shortcuts.
+    pub ratio_step: f64,
     pub key_bindings: Vec<KeyBinding>,
 }
 
@@ -150,6 +163,8 @@ impl Default for LayoutConfig {
             window_corner_radius: 10.0,
             focus_wrapping: FocusWrapping::Off,
             backdrop: BackdropConfig::default(),
+            ratio_presets: DEFAULT_RATIO_PRESETS.to_vec(),
+            ratio_step: DEFAULT_RATIO_STEP,
             key_bindings: Vec::new(),
         }
     }

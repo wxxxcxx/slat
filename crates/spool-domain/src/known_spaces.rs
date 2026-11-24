@@ -3,9 +3,10 @@
 use crate::{
     ContainerId, ContainerNode, ContainerSwapOutcome, ContainerSwapRejection, ContainerTree,
     DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, FocusWrapping,
-    LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, Rect, Size, SlotProfile,
-    SpaceId, StandInPresenter, WindowChain, WindowChainEntry, WindowClass, WindowFacts, WindowId,
-    WindowReading, WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_tree,
+    LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, RATIO_SHARE_MAX,
+    RATIO_SHARE_MIN, Rect, Size, SlotProfile, SpaceId, StandInPresenter, WindowChain,
+    WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowReading, WindowWriting,
+    spine_leaf_id, spine_slot_for_split_id, spine_tree,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -40,6 +41,10 @@ pub enum SlotProfileEditOutcome {
     InvalidSlot,
     InvalidRatio,
     NoResetSnapshot,
+    /// The focused window is not tiled, so there is no split to adjust.
+    NoFocusedTilingWindow,
+    /// The tiled focus has no adjacent split (the chain holds one window).
+    NoRatioNeighbour,
 }
 
 impl SlotProfileEditOutcome {
@@ -51,6 +56,29 @@ impl SlotProfileEditOutcome {
             Self::InvalidSlot => "invalidSlot",
             Self::InvalidRatio => "invalidRatio",
             Self::NoResetSnapshot => "noResetSnapshot",
+            Self::NoFocusedTilingWindow => "noFocusedTilingWindow",
+            Self::NoRatioNeighbour => "noRatioNeighbour",
+        }
+    }
+}
+
+/// One focused-window ratio shortcut.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LayoutRatioAction {
+    /// Move to the next configured preset share, wrapping at the end.
+    Cycle,
+    /// Grow the focused share by the configured step, clamped to the bounds.
+    Grow,
+    /// Shrink the focused share by the configured step, clamped to the bounds.
+    Shrink,
+}
+
+impl LayoutRatioAction {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Cycle => "cycle",
+            Self::Grow => "grow",
+            Self::Shrink => "shrink",
         }
     }
 }
@@ -668,6 +696,54 @@ impl KnownSpaces {
             return SlotProfileEditOutcome::InvalidSlot;
         }
         state.slot_profile.set_ratio(slot, ratio);
+        self.reset_snapshots.remove(&space);
+        SlotProfileEditOutcome::Applied
+    }
+
+    /// Applies one focused-window ratio shortcut.
+    ///
+    /// The target split is the innermost split that has the focused window as a
+    /// direct child. In the Spine Tree projection that is slot
+    /// `min(chain_index, len - 2)`: every window except the last is the first
+    /// child of its own slot, and the last window is the second child of the
+    /// previous slot. The stored slot ratio always belongs to the first child,
+    /// so a second-child focus reads and writes the complement.
+    pub fn adjust_focused_layout_ratio(
+        &mut self,
+        action: LayoutRatioAction,
+    ) -> SlotProfileEditOutcome {
+        let Some(space) = self.current_space else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return SlotProfileEditOutcome::NoActiveSpace;
+        };
+        let Some(window_id) = state.focus_owner.tiling_window_id() else {
+            return SlotProfileEditOutcome::NoFocusedTilingWindow;
+        };
+        let Some((slot, focus_is_second)) = focused_ratio_slot(&state.window_chain, window_id)
+        else {
+            return SlotProfileEditOutcome::NoRatioNeighbour;
+        };
+        let ratio = state.slot_profile.ratio(slot);
+        let share = focused_share(ratio, focus_is_second);
+        let target_share = match action {
+            LayoutRatioAction::Cycle => {
+                next_ratio_preset(share, self.config.ratio_presets.as_slice())
+            }
+            LayoutRatioAction::Grow => {
+                (share + self.config.ratio_step).clamp(RATIO_SHARE_MIN, RATIO_SHARE_MAX)
+            }
+            LayoutRatioAction::Shrink => {
+                (share - self.config.ratio_step).clamp(RATIO_SHARE_MIN, RATIO_SHARE_MAX)
+            }
+        };
+        let target_ratio = if focus_is_second {
+            1.0 - target_share
+        } else {
+            target_share
+        };
+        state.slot_profile.set_ratio(slot, target_ratio);
         self.reset_snapshots.remove(&space);
         SlotProfileEditOutcome::Applied
     }
@@ -1748,6 +1824,37 @@ impl KnownSpaces {
     }
 }
 
+/// Returns the Slot Profile slot whose split separates the focused window from
+/// its direct neighbour, and whether the focused window is that split's second
+/// child. `None` means the chain has no adjacent split.
+fn focused_ratio_slot(chain: &WindowChain, window_id: WindowId) -> Option<(usize, bool)> {
+    let index = chain.position(window_id)?;
+    let last = chain.len().checked_sub(1)?;
+    if index == last {
+        last.checked_sub(1).map(|slot| (slot, true))
+    } else {
+        Some((index, false))
+    }
+}
+
+/// A slot ratio always belongs to the first child; a second-child focus owns
+/// the complement.
+fn focused_share(ratio: f64, focus_is_second: bool) -> f64 {
+    if focus_is_second { 1.0 - ratio } else { ratio }
+}
+
+const RATIO_PRESET_EPSILON: f64 = 1e-9;
+
+/// The next preset strictly above the current share, wrapping to the first.
+fn next_ratio_preset(share: f64, presets: &[f64]) -> f64 {
+    presets
+        .iter()
+        .copied()
+        .find(|preset| *preset > share + RATIO_PRESET_EPSILON)
+        .or_else(|| presets.first().copied())
+        .unwrap_or(share)
+}
+
 fn profile_from_tree(root: &ContainerNode, window_count: usize) -> SlotProfile {
     let mut ratios = Vec::new();
     let mut node = root;
@@ -1792,12 +1899,13 @@ fn directional_chain_neighbour(
 #[cfg(test)]
 mod tests {
     use super::{
-        ChainEdge, KnownSpaceSwitchOutcome, KnownSpaces, SlotProfileEditOutcome, WindowInsertError,
+        ChainEdge, KnownSpaceSwitchOutcome, KnownSpaces, LayoutRatioAction, SlotProfileEditOutcome,
+        WindowInsertError,
     };
     use crate::{
         ContainerSwapOutcome, ContainerSwapRejection, FocusCommand, FocusDirection, FocusOwner,
-        FocusWrapping, LayoutConfig, LiveWindow, ProcessId, Rect, SpaceId, Window, WindowClass,
-        WindowId, WindowLayer,
+        FocusWrapping, LayoutConfig, LiveWindow, ProcessId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect,
+        SpaceId, Window, WindowClass, WindowId, WindowLayer,
     };
 
     fn state(space: SpaceId) -> KnownSpaces {
@@ -2300,6 +2408,234 @@ mod tests {
             spaces.set_current_slot_ratio(0, f64::NAN),
             SlotProfileEditOutcome::InvalidRatio,
             "ratio validation must win before an otherwise invalid slot changes state"
+        );
+    }
+
+    fn assert_ratio(actual: f64, expected: f64) {
+        assert!((actual - expected).abs() < 1e-12, "{actual} != {expected}");
+    }
+
+    fn replace_profile(spaces: &mut KnownSpaces, ratios: Vec<f64>) {
+        spaces.set_slot_profile(
+            SpaceId(1),
+            crate::SlotProfile::from_ratios(ratios).expect("valid fixture ratios"),
+        );
+    }
+
+    #[test]
+    fn ratio_cycle_uses_the_focused_windows_own_share_on_either_side() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        let _ = spaces.focus_command(crate::FocusCommand::First, None);
+        replace_profile(&mut spaces, vec![0.5, 0.4]);
+
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(0),
+            crate::DEFAULT_RATIO_PRESETS[4],
+        );
+
+        let _ = spaces.focus_command(crate::FocusCommand::Last, None);
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::Applied
+        );
+        // Slot 1 ratio 0.4 -> focused share 0.6 -> next preset 0.618.
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(1),
+            1.0 - crate::DEFAULT_RATIO_PRESETS[4],
+        );
+
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(1),
+            1.0 - crate::DEFAULT_RATIO_PRESETS[5],
+        );
+    }
+
+    #[test]
+    fn a_middle_window_targets_its_own_split_not_the_outer_one() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        let _ = spaces.focus_command(crate::FocusCommand::First, None);
+        let _ = spaces.focus_command(crate::FocusCommand::Next, None);
+        assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(2)));
+        replace_profile(&mut spaces, vec![0.5, 0.5]);
+
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::Applied
+        );
+        let profile = spaces.current_view().unwrap().slot_profile().clone();
+        assert_ratio(profile.ratio(0), 0.5);
+        assert_ratio(profile.ratio(1), crate::DEFAULT_RATIO_PRESETS[4]);
+    }
+
+    #[test]
+    fn ratio_cycle_skips_to_the_next_strictly_larger_preset_and_wraps() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        let _ = spaces.focus_command(crate::FocusCommand::First, None);
+
+        replace_profile(&mut spaces, vec![0.382]);
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(0), 0.5);
+
+        replace_profile(&mut spaces, vec![0.05]);
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(0),
+            crate::DEFAULT_RATIO_PRESETS[0],
+        );
+
+        replace_profile(&mut spaces, vec![0.9]);
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(0),
+            crate::DEFAULT_RATIO_PRESETS[0],
+        );
+    }
+
+    #[test]
+    fn ratio_grow_and_shrink_step_the_focused_share_and_clamp() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        let _ = spaces.focus_command(crate::FocusCommand::First, None);
+        replace_profile(&mut spaces, vec![0.5]);
+
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(0), 0.55);
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(0), 0.5);
+
+        replace_profile(&mut spaces, vec![0.88]);
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow);
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(0),
+            RATIO_SHARE_MAX,
+        );
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(0),
+            RATIO_SHARE_MAX,
+        );
+
+        replace_profile(&mut spaces, vec![0.12]);
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink);
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(0),
+            RATIO_SHARE_MIN,
+        );
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_ratio(
+            spaces.current_view().unwrap().slot_profile().ratio(0),
+            RATIO_SHARE_MIN,
+        );
+    }
+
+    #[test]
+    fn ratio_steps_invert_for_the_last_window_in_the_chain() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+        let _ = spaces.focus_command(crate::FocusCommand::Last, None);
+        replace_profile(&mut spaces, vec![0.5, 0.7]);
+
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow);
+        // Slot 1 ratio 0.7 -> focused share 0.3 -> 0.35 -> stored 0.65.
+        assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(1), 0.65);
+
+        spaces.adjust_focused_layout_ratio(LayoutRatioAction::Shrink);
+        // Shrinking the same share returns it to the original stored ratio.
+        assert_ratio(spaces.current_view().unwrap().slot_profile().ratio(1), 0.7);
+    }
+
+    #[test]
+    fn ratio_shortcuts_are_no_ops_without_a_tiled_neighbour() {
+        let mut empty = state(SpaceId(1));
+        assert_eq!(
+            empty.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::NoFocusedTilingWindow
+        );
+
+        let mut single = state(SpaceId(1));
+        single.reconcile_live_windows(&[live(1, true)], Rect::default());
+        let before = single.current_view().unwrap().slot_profile().clone();
+        assert_eq!(
+            single.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+            SlotProfileEditOutcome::NoRatioNeighbour
+        );
+        assert_eq!(single.current_view().unwrap().slot_profile(), &before);
+
+        let mut floating = state(SpaceId(1));
+        floating.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        let _ = floating.toggle_floating(Rect::default());
+        assert!(floating.focus_owner().is_floating());
+        let before = floating.current_view().unwrap().slot_profile().clone();
+        assert_eq!(
+            floating.adjust_focused_layout_ratio(LayoutRatioAction::Shrink),
+            SlotProfileEditOutcome::NoFocusedTilingWindow
+        );
+        assert_eq!(floating.current_view().unwrap().slot_profile(), &before);
+
+        let mut no_space = KnownSpaces::new(LayoutConfig::default());
+        assert_eq!(
+            no_space.adjust_focused_layout_ratio(LayoutRatioAction::Cycle),
+            SlotProfileEditOutcome::NoActiveSpace
+        );
+    }
+
+    #[test]
+    fn a_ratio_shortcut_invalidates_the_reset_undo_snapshot() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        assert_eq!(
+            spaces.reset_current_slot_profile(),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.adjust_focused_layout_ratio(LayoutRatioAction::Grow),
+            SlotProfileEditOutcome::Applied
+        );
+        assert_eq!(
+            spaces.undo_current_slot_profile_reset(),
+            SlotProfileEditOutcome::NoResetSnapshot
         );
     }
 

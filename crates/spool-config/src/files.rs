@@ -248,7 +248,7 @@ mod tests {
             "containerPadding = 99\n"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), bundled_default());
-        assert_eq!(check(&path).unwrap().key_bindings.len(), 41);
+        assert_eq!(check(&path).unwrap().key_bindings.len(), 44);
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -290,7 +290,7 @@ mod tests {
         let directory = temp_dir("startup");
         let path = directory.join("spool/init.lua");
         let config = load_startup(&path);
-        assert_eq!(config.key_bindings.len(), 41);
+        assert_eq!(config.key_bindings.len(), 44);
         assert_eq!(config.container_padding, 6.0);
         assert!(!path.exists());
         assert!(!path.parent().unwrap().exists());
@@ -318,7 +318,7 @@ mod tests {
         .unwrap();
         let config = load_startup(&path);
         assert_eq!(config.container_padding, 6.0);
-        assert_eq!(config.key_bindings.len(), 41);
+        assert_eq!(config.key_bindings.len(), 44);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "containerPadding = 40\nwindowCornerRadius = 'round'\n"

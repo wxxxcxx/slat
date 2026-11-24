@@ -45,6 +45,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "lifecycle-shell-v1";
 const DIRECTIONAL_HOTKEY_OPERATION: &str = "directionalHotkey";
+const RATIO_CYCLE_OPERATION: &str = "ratioCycle";
+const RATIO_GROW_OPERATION: &str = "ratioGrow";
+const RATIO_SHRINK_OPERATION: &str = "ratioShrink";
 const MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(3);
 const LONG_MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -871,6 +874,9 @@ fn dispatch_value(
                 LayoutRequest::ProfileSet { slot, ratio } => {
                     spool_domain::EngineCommand::SetSlotProfileRatio { slot, ratio }
                 }
+                LayoutRequest::Ratio(action) => {
+                    spool_domain::EngineCommand::AdjustLayoutRatio(action)
+                }
                 LayoutRequest::ProfileReset => spool_domain::EngineCommand::ResetSlotProfile,
                 LayoutRequest::ProfileUndoReset => {
                     spool_domain::EngineCommand::UndoSlotProfileReset
@@ -1116,6 +1122,7 @@ enum LayoutRequest {
         slot: usize,
         ratio: f64,
     },
+    Ratio(spool_domain::LayoutRatioAction),
     ProfileReset,
     ProfileUndoReset,
 }
@@ -1151,6 +1158,15 @@ fn parse_layout_request(
             spool_domain::SlotProfile::is_valid_ratio(ratio)
                 .then_some(LayoutRequest::ProfileSet { slot, ratio })
         }
+        (Some(RATIO_CYCLE_OPERATION), 1) => {
+            Some(LayoutRequest::Ratio(spool_domain::LayoutRatioAction::Cycle))
+        }
+        (Some(RATIO_GROW_OPERATION), 1) => {
+            Some(LayoutRequest::Ratio(spool_domain::LayoutRatioAction::Grow))
+        }
+        (Some(RATIO_SHRINK_OPERATION), 1) => Some(LayoutRequest::Ratio(
+            spool_domain::LayoutRatioAction::Shrink,
+        )),
         (Some("reset"), 1) => Some(LayoutRequest::ProfileReset),
         (Some("undoReset"), 1) => Some(LayoutRequest::ProfileUndoReset),
         _ => None,
@@ -1796,6 +1812,27 @@ mod tests {
             )]))),
             Some(super::LayoutRequest::ProfileReset)
         );
+        for (operation, action) in [
+            ("ratioCycle", spool_domain::LayoutRatioAction::Cycle),
+            ("ratioGrow", spool_domain::LayoutRatioAction::Grow),
+            ("ratioShrink", spool_domain::LayoutRatioAction::Shrink),
+        ] {
+            assert_eq!(
+                super::parse_layout_request(Some(&HashMap::from([(
+                    "operation".into(),
+                    operation.into(),
+                )]))),
+                Some(super::LayoutRequest::Ratio(action))
+            );
+            assert_eq!(
+                super::parse_layout_request(Some(&HashMap::from([
+                    ("operation".into(), operation.into()),
+                    ("ratio".into(), "0.5".into()),
+                ]))),
+                None,
+                "ratio operations accept no extra fields"
+            );
+        }
         assert_eq!(
             super::parse_layout_request(Some(&HashMap::from([(
                 "operation".into(),

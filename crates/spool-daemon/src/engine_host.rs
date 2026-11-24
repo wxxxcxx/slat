@@ -22,14 +22,15 @@ use spool_domain::{
     ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
     DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult,
     EngineState, FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner,
-    GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutWindowStatus,
-    MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading,
-    PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SlotDragState, SpaceId,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, SyncStep, SystemEventObserving, WindowFactChange, WindowFilterOptions,
-    WindowId, WindowLayer, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, backdrop_surfaces,
-    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
+    GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutRatioAction,
+    LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
+    PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect,
+    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
+    SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving, SyncStep,
+    SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, backdrop_surfaces, resolve_display_target,
+    resolve_space_target, split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -389,6 +390,7 @@ where
                     }
                 }
                 EngineCommand::SetSlotProfileRatio { .. }
+                | EngineCommand::AdjustLayoutRatio(_)
                 | EngineCommand::ResetSlotProfile
                 | EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
                     outcome: spool_domain::SlotProfileEditOutcome::Busy,
@@ -427,6 +429,10 @@ where
             })
         } else {
             None
+        };
+        let ratio_shortcut = match command {
+            EngineCommand::AdjustLayoutRatio(action) => Some(action),
+            _ => None,
         };
         let result = self.engine.execute(command);
         if self
@@ -518,7 +524,11 @@ where
                 self.apply_current_layout();
                 self.persist_slot_profiles();
             }
-            EngineCommandResult::SlotProfileEdited { outcome: _ } => {}
+            EngineCommandResult::SlotProfileEdited { outcome } => {
+                if let Some(action) = ratio_shortcut {
+                    self.report_layout_ratio_no_op(action, outcome);
+                }
+            }
             EngineCommandResult::Paused { .. } => {}
         }
         result
@@ -3331,6 +3341,24 @@ where
         self.diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Notice,
             INVISIBLE_AX_FOCUS_MESSAGE,
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// A ratio shortcut with no applicable split is a deliberate no-op, not a
+    /// failure; it must still be diagnosable when a hotkey appears dead.
+    fn report_layout_ratio_no_op(
+        &self,
+        action: LayoutRatioAction,
+        outcome: SlotProfileEditOutcome,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("action".into(), action.as_str().into());
+        fields.insert("reason".into(), outcome.as_str().into());
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "layout ratio shortcut has no target",
             fields,
             BTreeMap::new(),
         ));

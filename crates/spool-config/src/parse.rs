@@ -3,7 +3,8 @@ use crate::lua::LuaRuntime;
 use mlua::{Table, Value};
 use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
-    KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor, Size,
+    KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor,
+    RATIO_SHARE_MAX, RATIO_SHARE_MIN, Size,
 };
 use std::collections::HashMap;
 
@@ -28,6 +29,8 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         read_number(&globals, "windowCornerRadius")?.unwrap_or(built_in.window_corner_radius);
     let focus_wrapping = read_focus_wrapping(&globals)?.unwrap_or(built_in.focus_wrapping);
     let backdrop = read_backdrop(&globals, &built_in.backdrop)?;
+    let ratio_presets = read_ratio_presets(&globals)?.unwrap_or(built_in.ratio_presets);
+    let ratio_step = read_ratio_step(&globals)?.unwrap_or(built_in.ratio_step);
     let key_bindings = read_key_bindings(&globals)?;
 
     Ok(LayoutConfig {
@@ -41,6 +44,8 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         window_corner_radius,
         focus_wrapping,
         backdrop,
+        ratio_presets,
+        ratio_step,
         key_bindings,
     })
 }
@@ -311,6 +316,64 @@ fn read_positive_number(globals: &Table, name: &str) -> Result<Option<f64>, Conf
     Ok(Some(value))
 }
 
+fn read_ratio_step(globals: &Table) -> Result<Option<f64>, ConfigError> {
+    let Some(value) = read_number(globals, "ratioStep")? else {
+        return Ok(None);
+    };
+    if !value.is_finite() || value <= 0.0 || value >= 1.0 {
+        return Err(prefixed(format!(
+            "ratioStep is {value}, expected a finite number greater than 0 and less than 1"
+        )));
+    }
+    Ok(Some(value))
+}
+
+fn read_ratio_presets(globals: &Table) -> Result<Option<Vec<f64>>, ConfigError> {
+    let presets = match global(globals, "ratioPresets")? {
+        Value::Nil => return Ok(None),
+        Value::Table(table) => table,
+        value => return Err(type_mismatch("ratioPresets", "table", &value)),
+    };
+    let count = presets.raw_len();
+    if count == 0 {
+        if presets.clone().pairs::<Value, Value>().next().is_some() {
+            return Err(prefixed(
+                "ratioPresets is a table but not a list, expected an ascending list such as { 0.2, 0.5, 0.8 }",
+            ));
+        }
+        return Err(prefixed(
+            "ratioPresets is empty, expected a non-empty ascending list within 0.1 through 0.9",
+        ));
+    }
+    let mut values = Vec::with_capacity(count);
+    for index in 1..=count {
+        let value = match presets.raw_get::<Value>(index)? {
+            Value::Number(number) => number,
+            Value::Integer(number) => number as f64,
+            other => {
+                return Err(prefixed(format!(
+                    "ratioPresets[{index}] is {}, expected a number",
+                    other.type_name()
+                )));
+            }
+        };
+        if !value.is_finite() || !(RATIO_SHARE_MIN..=RATIO_SHARE_MAX).contains(&value) {
+            return Err(prefixed(format!(
+                "ratioPresets[{index}] is {value}, expected a finite number from {RATIO_SHARE_MIN} through {RATIO_SHARE_MAX}"
+            )));
+        }
+        if let Some(previous) = values.last()
+            && *previous >= value
+        {
+            return Err(prefixed(format!(
+                "ratioPresets[{index}] is {value}, expected strictly greater than the previous value {previous}"
+            )));
+        }
+        values.push(value);
+    }
+    Ok(Some(values))
+}
+
 fn read_loop_hz(globals: &Table) -> Result<Option<u32>, ConfigError> {
     let Some(value) = read_whole_number(globals, "loopHz")? else {
         return Ok(None);
@@ -547,7 +610,9 @@ mod tests {
         assert_eq!(config.snapshot_refresh_interval_ms, 500);
         assert_eq!(config.offscreen_corner, defaults.offscreen_corner);
         assert_eq!(config.backdrop, defaults.backdrop);
-        assert_eq!(config.key_bindings.len(), 41);
+        assert_eq!(config.ratio_presets, defaults.ratio_presets);
+        assert_eq!(config.ratio_step, 0.05);
+        assert_eq!(config.key_bindings.len(), 44);
         let chords = config
             .key_bindings
             .iter()
@@ -560,7 +625,7 @@ mod tests {
                 .map(|binding| binding.chord)
                 .collect::<std::collections::HashSet<_>>()
                 .len(),
-            41
+            44
         );
         for required in [
             "alt+home",
@@ -571,6 +636,9 @@ mod tests {
             "alt+rightbracket",
             "alt+shift+leftbracket",
             "alt+shift+rightbracket",
+            "alt+0",
+            "alt+equal",
+            "alt+minus",
             "ctrl+alt+shift+cmd+q",
         ] {
             assert!(chords.iter().any(|chord| chord == required), "{required}");
@@ -723,6 +791,68 @@ mod tests {
                 error.to_string().contains("floatingMoveStep"),
                 "{source}: {error}"
             );
+        }
+    }
+
+    #[test]
+    fn ratio_presets_default_to_the_symmetric_list_and_require_ascending_bounded_values() {
+        let defaults = LayoutConfig::default();
+        assert_eq!(
+            parse_source("", "config.lua").unwrap().ratio_presets,
+            defaults.ratio_presets
+        );
+        assert_eq!(
+            parse_source("ratioPresets = { 0.25, 0.5, 0.75 }", "config.lua")
+                .unwrap()
+                .ratio_presets,
+            vec![0.25, 0.5, 0.75]
+        );
+        assert_eq!(
+            parse_source("ratioPresets = { 1/3 }", "config.lua")
+                .unwrap()
+                .ratio_presets,
+            vec![1.0 / 3.0]
+        );
+        for source in [
+            "ratioPresets = {}",
+            "ratioPresets = { 0.5, 0.4 }",
+            "ratioPresets = { 0.2, 0.2 }",
+            "ratioPresets = { 0.09, 0.5 }",
+            "ratioPresets = { 0.5, 0.91 }",
+            "ratioPresets = { 0.2, 1 / 0 }",
+            "ratioPresets = { 0.2, 0 / 0 }",
+            "ratioPresets = { 0.2, '0.5' }",
+            "ratioPresets = 0.5",
+            "ratioPresets = { low = 0.2 }",
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err();
+            assert!(
+                error.to_string().contains("ratioPresets"),
+                "{source}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn ratio_step_defaults_to_five_percent_and_stays_between_zero_and_one() {
+        assert_eq!(parse_source("", "config.lua").unwrap().ratio_step, 0.05);
+        assert_eq!(
+            parse_source("ratioStep = 0.1", "config.lua")
+                .unwrap()
+                .ratio_step,
+            0.1
+        );
+        for source in [
+            "ratioStep = 0",
+            "ratioStep = -0.05",
+            "ratioStep = 1",
+            "ratioStep = 1.5",
+            "ratioStep = 1 / 0",
+            "ratioStep = 0 / 0",
+            "ratioStep = '0.05'",
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err();
+            assert!(error.to_string().contains("ratioStep"), "{source}: {error}");
         }
     }
 

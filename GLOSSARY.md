@@ -48,6 +48,18 @@ _避免_：窗口比例、容器 ratio、布局持久化（都没有说明比例
 由 Window Chain 与 Slot Profile 在每个布局趟次临时重建的二叉 Split 结构；只用于计算几何，不是可编辑或持久化状态。
 _避免_：Container Tree 状态、布局真值（前者容易被误认为仍可手工编辑）
 
+**Focused Share（焦点份额）**：
+焦点平铺窗口在**最内层包含它的 Split** 中自己占的空间份额。它是比例快捷键的输入与输出单位，不是独立持久事实：Spine Tree 的第一个子节点直接使用 `Slot Profile[slot]`，第二个子节点（链尾窗口）使用 `1 - Slot Profile[slot]`。
+_避免_：窗口比例、槽位比例（后者始终指第一个子节点的份额）
+
+**Ratio Preset（比例预设）**：
+`ratioPresets` 配置的一组升序焦点份额，供 `layoutRatioCycle` 访问；严格递增且每项在 `0.1..=0.9`，否则整份配置回退到内置默认。
+_避免_：布局预设、Space 预设（它们与焦点份额无关）
+
+**Ratio Step（比例步进）**：
+`ratioStep` 配置的焦点份额增减量，供 `layoutRatioGrow` / `layoutRatioShrink` 使用；默认 `0.05`，结果夹在 `0.1..=0.9`。
+_避免_：窗口移动步长（那是 Floating Move 的像素步长）
+
 **First Seen Sequence（首次发现序号）**：
 daemon 在一次会话中首次观察到某窗口时分配的单调整数；同一轮多个新窗口按它排序，序号相同时保留桌面快照顺序。
 _避免_：窗口 ID、MRU 排名（两者不能表达发现顺序）

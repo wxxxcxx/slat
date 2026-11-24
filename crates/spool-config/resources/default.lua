@@ -34,6 +34,13 @@ backdrop = {
 
 focusWrapping = "off"
 
+-- Preset focused-window shares visited by the ratio cycle shortcut. Values must
+-- be strictly ascending and stay within 0.1 through 0.9.
+ratioPresets = { 0.2, 1/3, 0.382, 0.5, 0.618, 2/3, 0.8 }
+
+-- Focused-share delta applied by the ratio grow/shrink shortcuts.
+ratioStep = 0.05
+
 -- Keybindings. Change the chords, or delete an entry to drop that binding.
 -- Set keys = {} to have no global hotkeys at all.
 keys = {
@@ -51,6 +58,11 @@ keys = {
   { chord = "alt+f", action = "toggleWindowLayer" },
   { chord = "alt+g", action = "focusOtherLayer" },
   { chord = "alt+enter", action = "maximize" },
+
+  -- Adjust the focused window's share of its innermost split boundary.
+  { chord = "alt+0", action = "layoutRatioCycle" },
+  { chord = "alt+equal", action = "layoutRatioGrow" },
+  { chord = "alt+minus", action = "layoutRatioShrink" },
 
   -- Move a focused floating window one step, or swap its tiling neighbour.
   { chord = "alt+shift+h", action = "swap", direction = "left" },
