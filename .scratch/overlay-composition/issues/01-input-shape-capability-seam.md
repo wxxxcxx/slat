@@ -13,7 +13,7 @@ Requires: none
 - [ ] 纯函数把可交互把手矩形构造成形状输入：空列表得到空形状；保留每个矩形的精确边界，不做膨胀；重叠/大量矩形去重后仍等于并集；另有独立的 AppKit 左下原点转换供 layer 使用。
 - [ ] 能力失败与自检结果通过 `com.spool` 的 `desktop` 诊断类别记录，包含缺失符号与自检结论；成功结果也只在首次探测时记录一次。
 - [ ] 私有符号与 `unsafe` 只出现在 `spool-platform`；新模块保持 `pub(crate)`，若引入 `pub` item 则在同一提交更新 `scripts/check-workspace` 的 allowlist / façade；`./scripts/check` 通过。
-- [ ] 不改变任何现有 overlay 行为：不创建全屏窗口，不迁移 presenter，不修改 daemon 调用点，不实现私有 API 缺失时的产品降级（Q4 未决）。
+- [ ] 不改变任何现有 overlay 行为：不创建全屏窗口，不迁移 presenter，不修改 daemon 调用点。能力缺失按 D4 fail closed：只返回 `Unsupported` 并记录诊断，不实现第二套 presenter。
 
 **测试范围：** `cargo test -p spool-platform`（纯函数、符号探测、形状自检）；`./scripts/check`。真实穿透仍由 06 的 `RM-INPUT-003` 负责，本票只提供可执行的 probe 入口。
 

@@ -1,7 +1,7 @@
 # 全屏 Overlay 阶段 1 规格（每 Space 一个 Floating 交互层）
 
-> **Status:** `accepted`（owner 已拍板方向；§9 的开放问题需在对应票开工前确认）
-> **来源:** `.scratch/overlay-composition/research.md`（2026-11-24，macOS 27 一次性原型 + 仓库代码索引）与 owner 决定（2026-11-24）
+> **Status:** `accepted`（owner 已拍板方向；§9 的第二轮决定已关闭全部开放问题）
+> **来源:** `.scratch/overlay-composition/research.md`（2026-11-24，macOS 27 一次性原型 + 仓库代码索引）与 owner 决定（2026-11-24，两轮）
 > **范围:** 阶段 1（上层 T 层）。阶段 2（下层 B 层 / 焦点底板合并）不在本规格内。
 
 ## 1. 问题陈述
@@ -27,7 +27,9 @@
 - 03 增加 `splitResize` 底板面（B 层，不在阶段 1 迁移范围）；
 - 04 增加 `maximized` 面，ADR-0029 已把它定为 `Floating`、纯边框。
 
-因此阶段 1 必须消费合并后的 `BackdropPresenting` 面，不得重新引入 `SlotDragFeedbackWindow`，也不得为同一状态同时保留两套窗口。若 backdrop-states 最终把拖动状态留在 `BelowNormal`，见开放问题 Q1/Q2。
+因此阶段 1 必须消费合并后的 `BackdropPresenting` 面，不得重新引入 `SlotDragFeedbackWindow`，也不得为同一状态同时保留两套窗口。
+
+**与 backdrop-states 的绘制分工（owner 决定，需同步给 backdrop worker）：** 阶段 1 落地后，`dragSource` / `dragTarget` / `dragTargetActive` 状态在 B 层只保留 padding 带里的**背景色**；它们的**边框轮廓由 T 层 overlay 绘制**，B 层不再画边框。这样同一状态只出现一条轮廓，不会在容器矩形和窗口边缘各画一圈。`focus` 与 `splitResize` 仍完全由 B 层负责。
 
 ## 4. 目标形态
 
@@ -72,7 +74,7 @@
 2. **永远等于可交互把手的并集**：只包含 Split Handle 与 Slot Drag Handle 的命中矩形。拖动轮廓、最大化边框、焦点底板、stand-in 永不进入 shape。
 3. **空形状 = 整窗穿透**：没有把手时设置空 region；窗口覆盖区域内的点击落到下面的 app。
 4. **不允许过期形状**：每次改变 placement / handle 的呈现 pass 必须同时更新 shape；任何时刻 shape 的每个矩形都必须来自同一趟布局的可交互 handle 矩形。绝不能停留在上一次布局的更大矩形。
-5. **拖动期间**：窗口已经持有手势；shape 保持在拖动开始时的并集，不因指针离开把手而缩小或清空，确保 drag/up 不丢。拖动结束后按新布局立即重算（具体策略见 Q5）。
+5. **拖动期间**：窗口已经持有手势；shape 保持在拖动开始时的并集，不因指针离开把手而缩小或清空，确保 drag/up 不丢。拖动结束后按新布局立即重算（见 §9 D5）。
 6. **Space 切换**：切换由 macOS 隐藏/显示，daemon 不 `orderOut`。该 Space 每次重新可见后的第一趟必须重算 shape；`RM-INPUT-003` 必须在真机确认 Space 来回后「把手仍可点、非把手仍穿透」。
 7. **显示变化**：owner display 变化或分辨率/scale 变化后，先移动/resize 窗口，再用新布局重算 shape；不能沿用旧坐标。
 8. **指针监视器**：全局 pointer monitor 保持 observe-only，不消费、不改写、不重放事件；cursor 仍可由全局 pointer 与把手命中共同驱动。
@@ -93,19 +95,18 @@
 | 布局变化（split/close/resize） | 只增删/移动 CALayer，不创建/销毁窗口 |
 | Slot Drag 开始/移动/结束 | 只更新 CALayer，零窗口 churn |
 | 切换 Space | macOS 隐藏/显示；daemon 不 `orderOut`、不销毁；切回直接复用 |
-| 无把手 / tiling off / Stage Manager 暂停 | 清空 layer + 空 shape；窗口是否 `orderOut` 见 Q3 |
+| 无把手 / tiling off / Stage Manager 暂停 | 清空 layer + 空 shape；窗口保持 resident，不 `orderOut`（见 §9 D3） |
 | Space 不再 Known / daemon 停止 | 按 Known Space 集合退休并销毁 |
 | 显示器拓扑变化 | `setFrame` 到新 owner display + 重算 shape |
 
-## 9. 开放问题（开工前需 owner 确认）
+## 9. owner 第二轮决定（2026-11-24，全部开放问题已关闭）
 
-- **Q1 拖动源/目标轮廓的层归属。** 本任务要求它们在 T 层（`Floating`）；ADR-0029 把三种拖动状态画在 `BelowNormal(1)` 的 B 层。研究 §4.2 认为两者可以并存（几何/颜色/状态模型合并，层留在 T）。需要确认：阶段 1 是否把它们移到 T 层；若保留 B 层，04 票范围缩小为最大化边框。
-- **Q2 Floating 面如何进入 T 层。** backdrop-states 的 `BackdropPresenting` 一次提交一组面，层级由 presentation spec 按状态决定。可选：(a) 组合根同时持有 B 呈现器与 T 呈现器，按解析出的 level 分派，domain/daemon 不变；(b) 给 `BackdropSurface` 增加 level 字段，由 daemon 分组；(c) 不迁移 Floating 面，只迁移把手，最大化边框继续用独立窗口。研究推荐 (a)。
-- **Q3 无把手/暂停时 resident 还是 orderOut。** 研究推荐 resident（清空 layer + 空 shape，避免重建空白期），代价是空 shape 的全屏窗口仍占一个 surface。需要确认。
-- **Q4 私有 API 不可用时的产品行为。** `fail closed`（没有 overlay）还是退回每窗口把手（保留第二套 presenter，启动时一次性选择）。研究推荐 fail closed + 诊断；AGENTS 反对长期运行时双实现。需要确认。
-- **Q5 拖动期间 shape 策略。** 推荐保持拖动开始时的并集（窗口已持有手势）；另一种是置空以强调穿透。置空是否会丢失 drag/up 需要真机验证，默认不采用。
-- **Q6 常驻全屏 surface 的内存预算。** 1470×956@2x 约 21 MiB/层/Space，6K 约 78 MiB/层/Space；K 个已访问 Space 的 T 层约为 K 倍。需要确认是否接受；若不接受，T 层只能为可见 Space 保留并在离开时 `orderOut`，会部分退回 ADR-0028 想消除的重建空白期。
-- **Q7 形状是否随指针位置动态开关。** 任务措辞是「指针在 handle 上时启用命中矩形并集，其余区域空形状」。本研究与默认实现把它理解为**静态并集**：shape 始终等于当前 Space 的可交互把手并集，指针位置不改变 shape；形状外自然穿透。若改成按指针位置动态切换整窗接收状态，会回到研究 §3.5 的竞态问题。需要确认是否接受静态并集。
+- **D1（原 Q1）拖动源/目标轮廓迁到 T 层。** `dragSource` / `dragTarget` / `dragTargetActive` 的边框轮廓由 T 层 overlay 绘制（`Floating`）；B 层只保留 padding 带里的背景色，不画边框。必须避免同一状态出现两条轮廓。该分工需同步给 backdrop worker。
+- **D2（原 Q2）Floating 面路由采用组合根分派。** 组合根同时持有 B 呈现器与 T 呈现器；`BackdropPresenting` 的每个面按 `spool-domain::presentation` 解析出的 level 分派到 B 或 T。domain 与 daemon 的调用点不变，不做运行时 A/B fallback。
+- **D3（原 Q3/Q6）全部常驻，并接受常驻内存。** 每个 Space 的 T overlay 常驻；切 Space、无把手、暂停或 tiling off 都不 `orderOut`，只清空 layer 并把 shape 置空。内存估算按层/按 Space 记录：1470×956@2x 约 21 MiB/层/Space，6K 约 78 MiB/层/Space；K 个已访问 Space 的 T 层约为 K 倍。实际占用必须暴露到诊断/日志，便于观测。
+- **D4（原 Q4）私有 API 不可用时 fail closed。** 不加第二套 presenter；能力缺失时没有 T overlay，daemon 不崩，诊断记录 `Unsupported` 与原因。
+- **D5（原 Q5）拖动期间保持 shape。** 拖动开始后 shape 保持当时的把手并集，不因指针离开把手而缩小或清空；拖动结束后立即按新布局重算。
+- **D6（原 Q7）静态并集。** shape 始终等于当前 Space 的可交互把手并集，指针位置不改变 shape；形状外自然穿透。不做按指针位置动态切换整窗接收状态。
 
 ## 10. 票与依赖图
 
@@ -114,8 +115,6 @@ EXT = backdrop-states 02–04 合入集成分支
 
 EXT ── 01 ── 02 ─┬─ 03 ─┐
                  └─ 04 ─┴─ 05 ── 06
-                     ↑
-                另需 Q1/Q2
 ```
 
 | # | 一句话 |
@@ -127,7 +126,7 @@ EXT ── 01 ── 02 ─┬─ 03 ─┐
 | 05 | 锁定 overlay 的常驻生命周期、Space 切换/暂停/显示变化后的形状重算，以及诊断与 probe 契约。 |
 | 06 | 在真机登记并执行 `RM-INPUT-003` / `RM-VISUAL-006`，验证 Space 切换、Mission Control、Stage Manager、原生全屏、多显示器与显存。 |
 
-01 与 backdrop-states 没有文件重叠，可以在其合入前并行开发；但按 owner 的排序要求，阶段 1 的实现提交不得早于 EXT 合入。02–05 依赖 EXT；04 还依赖 Q1/Q2 的答复。
+01 与 backdrop-states 没有文件重叠，可以在其合入前并行开发；但按 owner 的排序要求，阶段 1 的实现提交不得早于 EXT 合入。02–05 依赖 EXT；04 的 Q1/Q2 已由 §9 D1/D2 关闭，不再阻塞。
 
 ## 11. 测试与证据策略
 

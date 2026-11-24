@@ -8,9 +8,9 @@ Requires: none
 
 - [ ] 一个 Space 的 Split Handle 全部是 overlay 内的 `CALayer`，不再有每 handle 的 `NSPanel`；布局变化只增删/移动 layer。
 - [ ] pill 的几何与今天一致：厚度、最大长度、长度比例、圆角与 alpha；横向/纵向边界的 pill 方向正确；位置由同一份 `SplitHandlePlacement` 算出。
-- [ ] input shape 恰好等于 `union(Slot Drag Handle 矩形, 该 Space 全部 Split Handle 矩形)`；没有可交互把手时为空；永不包含拖动轮廓、最大化边框或焦点底板。
+- [ ] input shape 恰好等于 `union(Slot Drag Handle 矩形, 该 Space 全部 Split Handle 矩形)`，且是**静态并集**（不随指针位置动态开关）；没有可交互把手时为空；永不包含拖动轮廓、最大化边框或焦点底板（D6）。
 - [ ] 更新 Split Handle placements 或 Slot Drag Handle 都会重算同一 Space 的 shape；其他 Space 的 shape 不变；新增/删除边界在同一趟内扩缩 shape，不留下过期矩形。
-- [ ] 命中路由：在把手矩形内 mouse down 仍开始同一个 `SplitHandleDrag`（沿用现有全局 pointer 路径）；拖动可离开把手并跨越屏幕，mouse up 正常结束；矩形外点击穿透，不产生拖动。
+- [ ] 命中路由：在把手矩形内 mouse down 仍开始同一个 `SplitHandleDrag`（沿用现有全局 pointer 路径）；拖动可离开把手并跨越屏幕，mouse up 正常结束；拖动期间 shape 保持开始时的并集，不因指针离开把手而缩小或清空（D5）；矩形外点击穿透，不产生拖动。
 - [ ] cursor 在把手上显示对应的横向/纵向 resize，离开后恢复 arrow；first-mouse 语义保持，点击不抢走下面 app 的键盘焦点；Space 切换或拖动取消后 cursor 不粘住。
 - [ ] 删除边界只移除对应 layer；Space 退休时整窗销毁；空 Space 或仅浮窗 Space 没有 handle，shape 为空。
 - [ ] 诊断与 system probe 更新为「每 Space 一个 overlay + layer 数 + shape 矩形」；原来按窗口验证 Split Handle 契约的 probe 改写成对 overlay 的验证；若测试被删除、合并或改名，同一提交更新 `.scratch/rust-core-rewrite/test-ledger.toml`。
