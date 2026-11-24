@@ -187,12 +187,16 @@ cargo test -p spool --test config_cli
 
 真机项在各 ticket 中标记 `待人工验收`。
 
-## 实现选择（已决）
+## 已定决策
 
-- `backdropSpread` 删除。底板按定义填满 `Container Padding` 带；旧全局按未知字段忽略，
-  并打迁移警告。
-- `minContainerSize` 继续约束容器矩形，本轮不改 clamp 公式。后果是叶窗口可以比它小
-  `2 × containerPadding`；若将来要按窗口约束，再单独修订。
+- **接受不等分 split 的分界线偏移。** owner 接受约 `2.8pt`（默认第一槽 `r ≈ 0.618`、
+  `gap = 12`）的公共边移动，维持「容器矩形密铺 + 每个窗口固定内收」的现模型，不改几何。
+  偏移量为 `gap × (2r − 1)`，`r = 0.5` 时为 0；详见「换算」一节。
+- **`minContainerSize` 继续约束容器矩形。** 叶子窗口可以比该值小正好
+  `2 × containerPadding`（默认 12pt）；字段名与「容器最小尺寸」的语义一致，不改为
+  约束窗口可用区域。
+- **`backdropSpread` 删除。** 底板按定义填满 `Container Padding` 带；旧全局按未知字段
+  忽略，并打迁移警告。
 
 ## 验收
 

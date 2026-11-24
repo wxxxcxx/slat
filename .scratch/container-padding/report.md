@@ -107,9 +107,15 @@ owner 的 `~/.config/spool/init.lua` 改成上面的 `spacePadding = 6` / `conta
 全部 deterministic 验收已通过；各票真机项保持 `待人工验收`。测试账本无需改动：没有
 删除、合并或改名既有 suite 覆盖。
 
-## 5. 需要 owner 拍板
+## 5. 已定决策（owner）
 
-1. `minContainerSize` 现在仍约束**容器矩形**，因此叶窗口可以比它小
-   `2 × containerPadding`（默认 12pt）。是否改为约束窗口可用区域？
-2. 不等分 split 分界线约 2.8pt 的移动是否接受？若不接受，需要放弃「容器矩形密铺」，
-   回到「先扣间距再切分」的旧模型。
+1. **接受不等分 split 约 2.8pt 的分界线偏移。** 维持「容器矩形密铺 + 每窗口固定内收」
+   的现模型，不改几何。偏移量为 `gap × (2r − 1)`，默认第一槽 `r ≈ 0.618`、`gap = 12`
+   时约 `+2.8pt`；`r = 0.5` 时为 0。
+2. **`minContainerSize` 继续约束容器矩形。** 叶子窗口可以比最小尺寸小，正好小
+   `2 × containerPadding`（默认 12pt）；这与字段名「容器最小尺寸」一致，不改为约束
+   窗口可用区域。
+
+两条决策均已写入 `.scratch/container-padding/spec.md` 的「已定决策」一节。实现层面没有
+遗留 TODO：改动文件内没有 `TODO` / `FIXME` / `unimplemented!` / `todo!`，旧字段
+`gap` / `padding` / `backdropSpread` 只保留在迁移警告与测试样例中。
