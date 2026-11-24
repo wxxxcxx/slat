@@ -1,3 +1,4 @@
+use super::focus_floating_probes::frame_matches;
 use super::restore_probes::{
     probe_socket_path, send_probe_rpc, spawn_probe_daemon_with_windows, wait_for_child_exit,
     wait_for_live_socket, wait_for_log_stage,
@@ -9,6 +10,11 @@ const RECONCILE_START_TIMEOUT: Duration = Duration::from_secs(6);
 const SPACE_PRECONDITION_TIMEOUT: Duration = Duration::from_secs(3);
 const SPACE_PRECONDITION_INTERVAL: Duration = Duration::from_millis(100);
 const FAILURE_DUMP_ARTIFACT: &str = "reconcile-failure-dump.json";
+/// A Manual Reconcile may answer `retrying` and hand its pass to the next
+/// engine loop. A quiet fixture converges in one retry, so a two second poll
+/// budget names a real non-convergence instead of a slow frame read.
+const RECONCILE_CONVERGENCE_POLLS: usize = 40;
+const RECONCILE_CONVERGENCE_INTERVAL: Duration = Duration::from_millis(50);
 
 pub(super) fn probe_manual_reconcile(
     desktop: &SystemDesktop,
@@ -347,16 +353,38 @@ fn run_manual_reconcile(
     SystemWindowWriter::new()
         .place(window_ids[0], displaced, false)
         .map_err(|error| ProbeFailure::Failed(format!("set up reconcile drift: {error}")))?;
-
-    let first = query_rpc(socket, "reconcile-first", "reconcile")?;
-    require_reconcile_ran(&first, "first")?;
-    if !settle_frame(desktop, window_ids[0], target, "ManualReconcile")? {
-        let observed = observed_frame(desktop, window_ids[0], "ManualReconcile")?;
+    // A Manual Reconcile only proves convergence when there was drift for it
+    // to correct. The write is a request, so wait for the live frame to leave
+    // the target before sending the request.
+    wait_for_drift(desktop, window_ids[0], target)?;
+    // A reconcile that already ran would make the correction unattributable:
+    // the request must be the first reconcile after the drift.
+    let drift_status = query_rpc(socket, "reconcile-status-drift", "status")?;
+    if completed_reconciles(&drift_status)? != before_reconciles {
         return Err(ProbeFailure::Failed(format!(
-            "Manual Reconcile left window #{} at {observed:?} instead of {target:?}",
-            window_ids[0].0
+            "helper drift was reconciled automatically before the Manual Reconcile: before={before_status} drift={drift_status}"
         )));
     }
+
+    let first_reply =
+        ManualReconcileReply::parse(&query_rpc(socket, "reconcile-first", "reconcile")?, "first")?;
+    let after_first = wait_for_reconcile_convergence(
+        desktop,
+        socket,
+        window_ids[0],
+        target,
+        before_reconciles,
+        "ManualReconcile first",
+    )?;
+    probe_log!(
+        "manual_reconcile_first={} reconciles:+{} frame:{:.0}x{:.0} at {:.0},{:.0}",
+        first_reply.as_str(),
+        after_first.completed_reconciles - before_reconciles,
+        after_first.frame.size.width,
+        after_first.frame.size.height,
+        after_first.frame.origin.x,
+        after_first.frame.origin.y
+    );
 
     let after_tree = query_rpc(socket, "reconcile-tree-after", "tree")?;
     if before_tree["data"]["spaces"] != after_tree["data"]["spaces"] {
@@ -364,40 +392,193 @@ fn run_manual_reconcile(
             "Manual Reconcile changed Window Chain or Slot Profile: before={before_tree} after={after_tree}"
         )));
     }
-    let after_status = query_rpc(socket, "reconcile-status-after", "status")?;
-    if completed_reconciles(&after_status)? != before_reconciles + 1 {
-        return Err(ProbeFailure::Failed(format!(
-            "helper drift was reconciled automatically or the Manual Reconcile did not run exactly once: before={before_status} after={after_status}"
-        )));
-    }
 
-    let second = query_rpc(socket, "reconcile-second", "reconcile")?;
-    require_reconcile_ran(&second, "second")?;
+    let second_reply = ManualReconcileReply::parse(
+        &query_rpc(socket, "reconcile-second", "reconcile")?,
+        "second",
+    )?;
+    let converged = wait_for_reconcile_convergence(
+        desktop,
+        socket,
+        window_ids[0],
+        target,
+        after_first.completed_reconciles,
+        "ManualReconcile second",
+    )?;
     let converged_tree = query_rpc(socket, "reconcile-tree-converged", "tree")?;
     if before_tree["data"]["spaces"] != converged_tree["data"]["spaces"] {
         return Err(ProbeFailure::Failed(format!(
             "converged Manual Reconcile changed Window Chain or Slot Profile: before={before_tree} after={converged_tree}"
         )));
     }
-    let converged_status = query_rpc(socket, "reconcile-status-converged", "status")?;
-    if completed_reconciles(&converged_status)? != before_reconciles + 2 {
+    if before_status["data"]["focusedWindowID"] != converged.status["data"]["focusedWindowID"] {
         return Err(ProbeFailure::Failed(format!(
-            "second Manual Reconcile did not run exactly once: before={before_status} after={converged_status}"
+            "Manual Reconcile changed focus: before={before_status} after={}",
+            converged.status
         )));
     }
-    if before_status["data"]["focusedWindowID"] != converged_status["data"]["focusedWindowID"] {
-        return Err(ProbeFailure::Failed(format!(
-            "Manual Reconcile changed focus: before={before_status} after={converged_status}"
-        )));
-    }
+    // Every request is finished by one completed reconcile: `ran` counts
+    // itself, while `retrying` is finished by the next engine loop. Extra
+    // passes are recorded instead of hidden: the judgment is the target frame,
+    // not the count.
+    let retrying = [first_reply, second_reply]
+        .into_iter()
+        .filter(|reply| reply.is_retrying())
+        .count();
     probe_log!(
-        "manual_reconcile=ran first:ran second:ran profile:preserved chain:preserved focus:preserved target:{:.0}x{:.0} at {:.0},{:.0}",
+        "manual_reconcile=converged first:{} second:{} retrying:{} retries:{} reconciles:+{} profile:preserved chain:preserved focus:preserved target:{:.0}x{:.0} at {:.0},{:.0}",
+        first_reply.as_str(),
+        second_reply.as_str(),
+        retrying,
+        converged.completed_reconciles - before_reconciles - 2,
+        converged.completed_reconciles - before_reconciles,
         target.size.width,
         target.size.height,
         target.origin.x,
         target.origin.y
     );
     Ok(())
+}
+
+/// The two finished statuses a Manual Reconcile may report.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ManualReconcileReply {
+    /// The pass finished its membership reads inside the request.
+    Ran,
+    /// The pass could not read membership facts and left a retry mark. The
+    /// next engine loop finishes it, so the request is not complete yet.
+    Retrying,
+}
+
+impl ManualReconcileReply {
+    fn parse(response: &serde_json::Value, label: &str) -> Result<Self, ProbeFailure> {
+        match response["data"]["status"].as_str() {
+            Some("ran") => Ok(Self::Ran),
+            Some("retrying") => Ok(Self::Retrying),
+            other => Err(ProbeFailure::Failed(format!(
+                "{label} Manual Reconcile returned {other:?} instead of ran or retrying: {response}"
+            ))),
+        }
+    }
+
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::Ran => "ran",
+            Self::Retrying => "retrying",
+        }
+    }
+
+    const fn is_retrying(self) -> bool {
+        matches!(self, Self::Retrying)
+    }
+}
+
+/// One live sample of the facts that decide whether a request has finished.
+#[derive(Debug)]
+struct ReconcileObservation {
+    status: serde_json::Value,
+    completed_reconciles: u64,
+    frame: Rect,
+}
+
+impl ReconcileObservation {
+    /// A request is finished only when a later reconcile actually completed
+    /// *and* the live frame reached the target. The count alone is not enough:
+    /// a `retrying` reply leaves the drift in place, and the engine loop
+    /// increments the count before its pass can fail again. The frame alone is
+    /// not enough either: the second request has no drift to fix.
+    fn converged(&self, completed_before: u64, target: Rect) -> bool {
+        self.completed_reconciles > completed_before && frame_matches(self.frame, target)
+    }
+}
+
+/// Poll the completed-reconcile count and the live frame until both say the
+/// request finished, or the poll budget runs out.
+fn poll_until_reconcile_converged(
+    label: &str,
+    completed_before: u64,
+    target: Rect,
+    polls: usize,
+    interval: Duration,
+    mut observe: impl FnMut() -> Result<ReconcileObservation, ProbeFailure>,
+) -> Result<ReconcileObservation, ProbeFailure> {
+    let polls = polls.max(1);
+    let mut last = None;
+    for poll in 0..polls {
+        let observation = observe()?;
+        if observation.converged(completed_before, target) {
+            return Ok(observation);
+        }
+        last = Some(observation);
+        if poll + 1 < polls {
+            thread::sleep(interval);
+        }
+    }
+    let last = last.expect("the poll budget is clamped to at least one");
+    Err(ProbeFailure::Failed(format!(
+        "{label} did not converge within {} polls (~{}ms): completedReconciles {completed_before} -> {}, frame {:.0}x{:.0} at {:.0},{:.0}, target {:.0}x{:.0} at {:.0},{:.0}, status {}",
+        polls,
+        (polls as u64) * interval.as_millis() as u64,
+        last.completed_reconciles,
+        last.frame.size.width,
+        last.frame.size.height,
+        last.frame.origin.x,
+        last.frame.origin.y,
+        target.size.width,
+        target.size.height,
+        target.origin.x,
+        target.origin.y,
+        last.status
+    )))
+}
+
+fn wait_for_reconcile_convergence(
+    desktop: &SystemDesktop,
+    socket: &Path,
+    window_id: WindowId,
+    target: Rect,
+    completed_before: u64,
+    label: &str,
+) -> Result<ReconcileObservation, ProbeFailure> {
+    poll_until_reconcile_converged(
+        label,
+        completed_before,
+        target,
+        RECONCILE_CONVERGENCE_POLLS,
+        RECONCILE_CONVERGENCE_INTERVAL,
+        || {
+            let status = query_rpc(socket, "reconcile-status-convergence", "status")?;
+            Ok(ReconcileObservation {
+                completed_reconciles: completed_reconciles(&status)?,
+                frame: observed_frame(desktop, window_id, label)?,
+                status,
+            })
+        },
+    )
+}
+
+/// Wait for the drift write to reach the live frame. Without this, a write
+/// that never applied would make "the frame matches the target" trivially true
+/// before the Manual Reconcile even runs.
+fn wait_for_drift(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    target: Rect,
+) -> Result<(), ProbeFailure> {
+    let mut last = None;
+    for poll in 0..RECONCILE_CONVERGENCE_POLLS {
+        let frame = observed_frame(desktop, window_id, "ManualReconcile drift")?;
+        if !frame_matches(frame, target) {
+            return Ok(());
+        }
+        last = Some(frame);
+        if poll + 1 < RECONCILE_CONVERGENCE_POLLS {
+            thread::sleep(RECONCILE_CONVERGENCE_INTERVAL);
+        }
+    }
+    Err(ProbeFailure::Failed(format!(
+        "ManualReconcile drift write never left the target frame {target:?}: last observed {last:?}"
+    )))
 }
 
 fn wait_for_initial_reconcile(socket: &Path) -> Result<(), ProbeFailure> {
@@ -544,16 +725,6 @@ fn completed_reconciles(status: &serde_json::Value) -> Result<u64, ProbeFailure>
         })
 }
 
-fn require_reconcile_ran(response: &serde_json::Value, label: &str) -> Result<(), ProbeFailure> {
-    if response["data"]["status"].as_str() == Some("ran") {
-        Ok(())
-    } else {
-        Err(ProbeFailure::Failed(format!(
-            "{label} Manual Reconcile did not report ran: {response}"
-        )))
-    }
-}
-
 fn json_contains_window_id(value: &serde_json::Value, window_id: &str) -> bool {
     match value {
         serde_json::Value::Object(object) => object.iter().any(|(key, value)| {
@@ -615,8 +786,167 @@ fn collect_tree_window_order(
 
 #[cfg(test)]
 mod tests {
-    use super::{FAILURE_DUMP_ARTIFACT, shared_helper_space, write_failure_dump};
-    use spool_domain::{SpaceId, WindowId};
+    use super::{
+        FAILURE_DUMP_ARTIFACT, ManualReconcileReply, ProbeFailure, ReconcileObservation,
+        poll_until_reconcile_converged, shared_helper_space, write_failure_dump,
+    };
+    use spool_domain::{Rect, SpaceId, WindowId};
+    use std::time::Duration;
+
+    const TARGET: Rect = Rect::new(100.0, 200.0, 800.0, 500.0);
+    const DISPLACED: Rect = Rect::new(160.0, 230.0, 720.0, 440.0);
+
+    fn observation(completed_reconciles: u64, frame: Rect) -> ReconcileObservation {
+        ReconcileObservation {
+            status: serde_json::json!({
+                "data": {
+                    "engineLoop": {"completedReconciles": completed_reconciles},
+                    "focusedWindowID": 7,
+                }
+            }),
+            completed_reconciles,
+            frame,
+        }
+    }
+
+    /// Drive the real convergence poll over a scripted sample sequence. The
+    /// production path feeds live `status` + frame samples into the same
+    /// predicate; the budget must not outlast the script.
+    fn converge(
+        completed_before: u64,
+        samples: Vec<ReconcileObservation>,
+    ) -> Result<ReconcileObservation, ProbeFailure> {
+        let mut samples = samples.into_iter();
+        poll_until_reconcile_converged(
+            "second",
+            completed_before,
+            TARGET,
+            3,
+            Duration::ZERO,
+            || {
+                samples
+                    .next()
+                    .ok_or_else(|| ProbeFailure::Failed("test ran out of samples".into()))
+            },
+        )
+    }
+
+    #[test]
+    fn a_retrying_request_passes_once_the_engine_loop_lands_the_target() {
+        let before = 7;
+        let result = converge(
+            before,
+            vec![
+                // The request answered `retrying`: no reconcile completed yet.
+                observation(before, DISPLACED),
+                // The next engine loop completed; the app has not applied it yet.
+                observation(before + 1, DISPLACED),
+                // The live frame reached the target.
+                observation(before + 1, TARGET),
+            ],
+        )
+        .expect("a retrying request converges through the engine loop");
+
+        assert_eq!(result.completed_reconciles, before + 1);
+        assert_eq!(result.frame, TARGET);
+    }
+
+    #[test]
+    fn a_retrying_request_with_no_drift_waits_for_the_engine_loop_retry() {
+        let before = 7;
+        let result = converge(
+            before,
+            vec![
+                // The frame is already at the target, but no later reconcile has
+                // completed the request.
+                observation(before, TARGET),
+                observation(before, TARGET),
+                observation(before + 1, TARGET),
+            ],
+        )
+        .expect("the deferred retry must still be observed");
+
+        assert_eq!(result.completed_reconciles, before + 1);
+        assert_eq!(result.frame, TARGET);
+    }
+
+    #[test]
+    fn a_request_that_keeps_retrying_never_passes() {
+        let before = 7;
+        let result = converge(
+            before,
+            vec![
+                observation(before, DISPLACED),
+                observation(before, DISPLACED),
+                observation(before, DISPLACED),
+            ],
+        );
+
+        match result {
+            Err(ProbeFailure::Failed(message)) => {
+                assert!(message.contains("did not converge"), "{message}");
+                assert!(message.contains("completedReconciles 7 -> 7"), "{message}");
+            }
+            Err(ProbeFailure::Permission(message)) => {
+                panic!("unexpected permission failure: {message}")
+            }
+            Ok(observation) => panic!("a request that never converges passed: {observation:?}"),
+        }
+    }
+
+    #[test]
+    fn a_completed_reconcile_without_the_target_frame_does_not_pass() {
+        let before = 7;
+        let result = converge(
+            before,
+            vec![
+                observation(before + 1, DISPLACED),
+                observation(before + 1, DISPLACED),
+                observation(before + 1, DISPLACED),
+            ],
+        );
+
+        match result {
+            Err(ProbeFailure::Failed(message)) => {
+                assert!(message.contains("did not converge"), "{message}");
+            }
+            Err(ProbeFailure::Permission(message)) => {
+                panic!("unexpected permission failure: {message}")
+            }
+            Ok(observation) => panic!("a completed pass left the drift in place: {observation:?}"),
+        }
+    }
+
+    #[test]
+    fn manual_reconcile_accepts_ran_and_retrying() {
+        let ran = serde_json::json!({"data": {"status": "ran"}, "success": true});
+        let retrying = serde_json::json!({"data": {"status": "retrying"}, "success": true});
+
+        assert_eq!(
+            ManualReconcileReply::parse(&ran, "first").unwrap(),
+            ManualReconcileReply::Ran
+        );
+        assert_eq!(
+            ManualReconcileReply::parse(&retrying, "first").unwrap(),
+            ManualReconcileReply::Retrying
+        );
+    }
+
+    #[test]
+    fn manual_reconcile_rejects_outcomes_that_are_not_finished() {
+        for status in ["queued", "disabled", "paused"] {
+            let response = serde_json::json!({"data": {"status": status}, "success": true});
+            match ManualReconcileReply::parse(&response, "second") {
+                Err(ProbeFailure::Failed(message)) => {
+                    assert!(message.contains("instead of ran or retrying"), "{message}");
+                }
+                Err(ProbeFailure::Permission(message)) => {
+                    panic!("unexpected permission failure: {message}")
+                }
+                Ok(reply) => panic!("{status} must not be accepted, got {}", reply.as_str()),
+            }
+        }
+    }
 
     #[test]
     fn helpers_in_one_space_share_it() {

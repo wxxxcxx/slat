@@ -29,8 +29,8 @@ Requires: none
 ## 期望行为
 
 - Manual Reconcile 是显式用户请求：成员事实不可读时，在同一请求内重新走 `ensure_window_snapshot → sync → commit_window_snapshot`，最多再试一次（总预算留在 CLI 3s RPC 超时内）。
-- 重读成功：仍返回 `ran`；`completedReconciles` 只增加 1（重读属于同一请求，不能让 RM-RECON-001 的 exactly-one 断言失败）；不留下多余的自动重试标记。
-- 重读仍失败：不增加 `completedReconciles`，以 `DirtyReason::ReconcileFactsUnreadable` 置脏，返回新的 `ManualReconcileOutcome::Retrying` → RPC `status=retrying`，由下一趟 engine loop 经 `prepare_window_snapshot` 闸门重试。
+- 重读成功：仍返回 `ran`；`completedReconciles` 只增加 1（重读属于同一请求）；不留下多余的自动重试标记。
+- 重读仍失败：不增加 `completedReconciles`，以 `DirtyReason::ReconcileFactsUnreadable` 置脏，返回新的 `ManualReconcileOutcome::Retrying` → RPC `status=retrying`，由下一趟 engine loop 经 `prepare_window_snapshot` 闸门重试。`retrying` 是合法结果：RM-RECON-001 的探针接受 `retrying`，并等待随后 engine loop 收敛到目标 frame，不再把它判成失败。
 - `spool reconcile` 把 `retrying` 当作有效结果（退出码 0）并明确显示「事实不可读，下一趟 engine loop 重试」。
 
 ## 不做什么
@@ -48,7 +48,7 @@ Requires: none
 - [x] `crates/spool-cli/src/lib.rs`：`retrying` 作为有效结果以退出码 0 显示。
 - [x] 回归测试：永久不可读 → `retrying` + 重试标记 + 下趟 tick 写入；第一次不可读、第二次可读 → `ran`、`completedReconciles +1`、写入目标 frame、无残留标记。
 - [x] `cargo test -p spool-domain`、`cargo test -p spool-daemon --lib` 通过；`cargo check --workspace` 通过。
-- [ ] 待人工验收：重跑 `./scripts/real-machine-regression run --case RM-RECON-001 --json`，确认两次 `reconcile` 都返回 `ran`、`completedReconciles` 各只 +1、目标 frame 收敛；本票不声称真机通过。
+- [ ] 待人工验收：重跑 `./scripts/real-machine-regression run --case RM-RECON-001 --json`，确认每次 `reconcile` 返回 `ran` 或 `retrying`；`retrying` 后 ≤2s 内由 engine loop 收敛到目标 frame，且 `tree`/focus/profile 保持；本票不声称真机通过。
 
 ## Answer
 
@@ -68,3 +68,4 @@ Requires: none
 ## Comments
 
 - 2026-11-24：由 RM-RECON-001 run `20261124T150259-88073` 的失败落票；与 [01](01-command-layout-retries-unreadable-facts.md) 同属「不可读事实不得静默跳过」这一类，但读取入口不同（成员读取 vs settled layout）。
+- 2026-11-24（探针口径）：第四轮真机 run 显示第一次 Manual Reconcile 已重读并纠正 drift，第二次返回 `retrying`。探针此前只接受 `ran`，把合法的延迟收敛判成失败。探针现接受 `ran`/`retrying`，`retrying` 时有界等待后续 engine loop reconcile 并以 live frame 与目标 frame 一致为准；见 `docs/agents/real-machine-regression.md` RM-RECON-001。改动只在 `crates/spool-platform/src/bin/spool_system_probe/reconcile.rs`，未改产品语义；RM-RECON-001 仍需重跑。

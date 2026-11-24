@@ -284,8 +284,9 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、skylight
 - Capability：Manual Reconcile geometry convergence
 
-- Method：用多个 helper window 启动临时 production daemon，先通过 `layout profileSet` 设置非默认 Slot Profile，再用 `layout insert` 建立非快照默认顺序的 Window Chain；等链/profile 收敛后通过 `tree` 与 `status` 记录顺序、profile 树比例和 Focus Owner。把其中一个 helper 移到错误 frame，发送真实 `reconcile` RPC，等待 frame 回到原目标，再发送第二次 `reconcile` 并复查 `tree`/`status` 与 reconcile 计数。
-- Pass：两次 Manual Reconcile 都返回 `ran`，且从 drift 前到第二次完成只增加两次 reconcile；helper 从错误 frame 收敛到 Window Chain 目标 frame；前后 `tree.spaces` 与 `focusedWindowID` 一致，链顺序保持 `insert` 后的非默认顺序，tree 根 ratio 保持 `profileSet` 的非默认值，证明 Manual Reconcile 没有重建链、把 profile 重置为默认或清除 Focus。零写入重复对账与 instant from/to 由 deterministic EngineHost/domain 覆盖。
+- Method：用多个 helper window 启动临时 production daemon，先通过 `layout profileSet` 设置非默认 Slot Profile，再用 `layout insert` 建立非快照默认顺序的 Window Chain；等链/profile 收敛后通过 `tree` 与 `status` 记录顺序、profile 树比例和 Focus Owner。把其中一个 helper 移到错误 frame，确认 live frame 已离开目标后发送真实 `reconcile` RPC；每次请求接受 `ran` 或 `retrying`，`retrying` 时在约 2s 的轮询预算内等待后续 engine loop reconcile 落地，并以 live frame 与目标 frame 一致作为收敛判定。随后发送第二次 `reconcile`，再复查 `tree`/`status`、reconcile 计数与 `retrying` 次数。
+- Pass：两次 `reconcile` 都返回 `ran` 或 `retrying`；任一请求返回 `retrying` 时，其后约 2s 的轮询预算内观察到至少一趟后续 engine loop reconcile 完成，且 helper 的 live frame 收敛到 Window Chain 目标 frame（探针记录 `retrying` 次数与额外重试趟数）。drift 写入后、第一个请求之前 `completedReconciles` 不变，证明修正不是被自动对账抢先完成。前后 `tree.spaces` 与 `focusedWindowID` 一致，链顺序保持 `insert` 后的非默认顺序，tree 根 ratio 保持 `profileSet` 的非默认值，证明 Manual Reconcile 没有重建链、把 profile 重置为默认或清除 Focus。只要 live frame 没有到达目标 frame（无论 `completedReconciles` 增加多少），判定就是 FAIL，不得写成 PASS。
+- Evidence boundary：缺少 accessibility/skylight 权限、没有可用的 ordinary Space、helper 无法归入同一个 Space 且无法修复、外部 Spool daemon 已占用全局热键或桌面、或前置 fixture 无法建立（设置非默认 profile/链顺序失败、drift 写入未落地）时为 `BLOCKED`，不得写成 `PASS`；`retrying` 本身既不是 FAIL 也不是 BLOCKED。零写入重复对账与 instant from/to 仍由 deterministic EngineHost/domain 覆盖。
 
 ### RM-RESTORE-001 — Quit, signal restore, and restore boundaries
 

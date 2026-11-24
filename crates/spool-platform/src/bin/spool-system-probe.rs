@@ -239,7 +239,6 @@ use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
     assert_eq_rect, container_geometry_for, observed_frame, observed_window, probe_floating,
     probe_focus, read_on_screen_windows, read_windows_settled, request_write_until_applied,
-    settle_frame,
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
