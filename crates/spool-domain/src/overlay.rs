@@ -58,7 +58,7 @@ pub struct SplitHandlePlacement {
     pub split_id: NodeId,
     pub left_child_index: usize,
     pub orientation: SplitOrientation,
-    pub gap_rect: Rect,
+    pub handle_rect: Rect,
     pub parent_rect: Rect,
     pub available_length: f64,
 }
@@ -78,13 +78,12 @@ pub fn split_handle_placements(
     let Some(root) = tree.root() else {
         return Vec::new();
     };
-    let layouts = tree.compute_layout(screen_bounds);
+    let layouts = tree.compute_container_layout(screen_bounds);
     let mut placements = Vec::new();
     let presentation = InteractionPresentationSpec::default();
     collect(
         root,
         &layouts,
-        tree.config.gap,
         presentation.handle_thumb_thickness,
         presentation.handle_thumb_max_length,
         presentation.handle_thumb_fraction,
@@ -96,7 +95,6 @@ pub fn split_handle_placements(
 fn collect(
     node: &ContainerNode,
     layouts: &std::collections::HashMap<NodeId, Rect>,
-    gap: f64,
     thickness: f64,
     max_length: f64,
     length_fraction: f64,
@@ -130,7 +128,9 @@ fn collect(
                         .max(0.0)
                         .mul_add(length_fraction, 0.0)
                         .min(max_length);
-                    let center_x = left.origin.x + left.size.width + gap.max(0.0) / 2.0;
+                    // Container rects tile the parent, so the shared edge is the
+                    // midpoint of the two windows' `2 * containerPadding` gap.
+                    let center_x = (left.origin.x + left.size.width + right.origin.x) / 2.0;
                     let center_y = (boundary_start + boundary_end) / 2.0;
                     Rect::new(
                         center_x - thickness / 2.0,
@@ -148,7 +148,7 @@ fn collect(
                         .mul_add(length_fraction, 0.0)
                         .min(max_length);
                     let center_x = (boundary_start + boundary_end) / 2.0;
-                    let center_y = left.origin.y + left.size.height + gap.max(0.0) / 2.0;
+                    let center_y = (left.origin.y + left.size.height + right.origin.y) / 2.0;
                     Rect::new(
                         center_x - length / 2.0,
                         center_y - thickness / 2.0,
@@ -161,13 +161,11 @@ fn collect(
                 split_id: *id,
                 left_child_index,
                 orientation: *orientation,
-                gap_rect: handle_rect,
+                handle_rect,
                 parent_rect,
                 available_length: match orientation {
-                    SplitOrientation::Horizontal => {
-                        (parent_rect.size.width - gap.max(0.0)).max(0.0)
-                    }
-                    SplitOrientation::Vertical => (parent_rect.size.height - gap.max(0.0)).max(0.0),
+                    SplitOrientation::Horizontal => parent_rect.size.width.max(0.0),
+                    SplitOrientation::Vertical => parent_rect.size.height.max(0.0),
                 },
             });
         }
@@ -176,7 +174,6 @@ fn collect(
         collect(
             child,
             layouts,
-            gap,
             thickness,
             max_length,
             length_fraction,
@@ -191,7 +188,7 @@ pub fn split_handle_at(
 ) -> Option<&SplitHandlePlacement> {
     placements
         .iter()
-        .find(|placement| placement.gap_rect.contains(point))
+        .find(|placement| placement.handle_rect.contains(point))
 }
 
 #[derive(Debug, Default)]
@@ -296,13 +293,12 @@ mod tests {
             Some(vec![0.5, 0.5]),
         );
         let mut tree = ContainerTree::new(LayoutConfig {
-            padding: LayoutPadding {
+            space_padding: LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 10.0,
             min_container_size: crate::Size::new(100.0, 100.0),
             ..LayoutConfig::default()
         });
@@ -318,7 +314,7 @@ mod tests {
         assert_eq!(handles.len(), 1);
         assert_eq!(handles[0].split_id, NodeId(3));
         assert_eq!(handles[0].left_child_index, 0);
-        assert_eq!(handles[0].gap_rect, Rect::new(496.0, 368.0, 8.0, 64.0));
+        assert_eq!(handles[0].handle_rect, Rect::new(496.0, 368.0, 8.0, 64.0));
         assert_eq!(
             split_handle_at(Point::new(500.0, 400.0), &handles).map(|handle| handle.split_id),
             Some(NodeId(3))
@@ -339,7 +335,7 @@ mod tests {
         let change = drag
             .drag(Point::new(1050.0, 400.0))
             .expect("a horizontal drag produces one ratio delta");
-        assert!((change.delta - 100.0 / 1890.0).abs() < 1e-9, "{change:?}");
+        assert!((change.delta - 100.0 / 1900.0).abs() < 1e-9, "{change:?}");
     }
 
     #[test]
@@ -361,7 +357,7 @@ mod tests {
         let change = drag
             .drag(Point::new(950.0, 500.0))
             .expect("a vertical drag produces one ratio delta");
-        assert!((change.delta - (100.0 / 790.0)).abs() < 1e-9, "{change:?}");
+        assert!((change.delta - (100.0 / 800.0)).abs() < 1e-9, "{change:?}");
         tree.adjust_ratio(
             change.split_id,
             change.left_child_index,
@@ -405,7 +401,7 @@ mod tests {
             .expect("a horizontal drag produces one ratio delta");
         assert_eq!(change.split_id, NodeId(3));
         assert_eq!(change.left_child_index, 0);
-        assert!((change.delta - 100.0 / 990.0).abs() < 1e-9);
+        assert!((change.delta - 100.0 / 1000.0).abs() < 1e-9);
         assert_eq!(change.parent_rect, screen);
         assert!(drag.end());
     }

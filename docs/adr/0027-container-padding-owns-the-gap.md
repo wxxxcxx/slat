@@ -18,8 +18,10 @@
 - `gap` 弃用，`containerPadding = gap / 2`。既有 `padding` 改名为 `spacePadding`，
   语义不变。
 
-旧默认 `spacePadding = 12 / gap = 12` 等价于新默认 `spacePadding = 6 /
-containerPadding = 6`：窗口矩形、间距、屏幕边缘、底板和把手位置逐像素一致。
+旧默认 `spacePadding = 12 / gap = 12` 映射到新默认 `spacePadding = 6 /
+containerPadding = 6`：窗口间距、屏幕边缘、底板和把手位置一致；50/50 split 的窗口矩形
+逐像素一致，不等分 split 的公共边按 `gap × (2r − 1)` 移动（默认第一槽约 `+2.8pt`），
+因为旧模型从父矩形先扣 gap 再乘比例，新模型先切容器再固定内收。
 
 ## 考虑过的方案
 
@@ -48,7 +50,8 @@ containerPadding = 6`：窗口矩形、间距、屏幕边缘、底板和把手�
   像素响应与旧实现一致，但 ratio 数值的定义更直接。
 - `minContainerSize` 继续约束容器矩形，因此叶窗口可以比它小
   `2 × containerPadding`；这是本 ADR 接受的语义偏移，若需要按窗口约束再在后续修订。
-- 默认视觉不变（`spacePadding = 6`、`containerPadding = 6`）；只把 `gap` 换成
+- 默认间距与屏幕边缘不变（`spacePadding = 6`、`containerPadding = 6`）；不等分 split
+  的内部分界线会按比例轻微移动，这是容器密铺模型的固有结果。只把 `gap` 换成
   `containerPadding = 6` 而保持 `spacePadding = 12` 的用户，窗口会在屏幕边缘一侧
   各缩进 6。
 - 与 ADR-0002 一致：窗口 min/max 约束仍只参与四态判定，不参与容器几何。

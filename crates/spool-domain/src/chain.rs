@@ -227,13 +227,13 @@ mod tests {
 
     fn config() -> LayoutConfig {
         LayoutConfig {
-            padding: LayoutPadding {
-                top: 10.0,
-                right: 10.0,
-                bottom: 10.0,
-                left: 10.0,
+            space_padding: LayoutPadding {
+                top: 5.0,
+                right: 5.0,
+                bottom: 5.0,
+                left: 5.0,
             },
-            gap: 10.0,
+            container_padding: 5.0,
             ..LayoutConfig::default()
         }
     }
@@ -265,10 +265,22 @@ mod tests {
     fn assert_frames(actual: Vec<Rect>, expected: Vec<Rect>) {
         assert_eq!(actual.len(), expected.len());
         for (actual, expected) in actual.into_iter().zip(expected) {
-            assert!((actual.origin.x - expected.origin.x).abs() < 1e-9);
-            assert!((actual.origin.y - expected.origin.y).abs() < 1e-9);
-            assert!((actual.size.width - expected.size.width).abs() < 1e-9);
-            assert!((actual.size.height - expected.size.height).abs() < 1e-9);
+            assert!(
+                (actual.origin.x - expected.origin.x).abs() < 1e-9,
+                "{actual:?} != {expected:?}"
+            );
+            assert!(
+                (actual.origin.y - expected.origin.y).abs() < 1e-9,
+                "{actual:?} != {expected:?}"
+            );
+            assert!(
+                (actual.size.width - expected.size.width).abs() < 1e-9,
+                "{actual:?} != {expected:?}"
+            );
+            assert!(
+                (actual.size.height - expected.size.height).abs() < 1e-9,
+                "{actual:?} != {expected:?}"
+            );
         }
     }
 
@@ -285,8 +297,8 @@ mod tests {
         assert_eq!(
             layouts(&chain(&[1, 2]), &SlotProfile::default()),
             vec![
-                Rect::new(10.0, 10.0, 599.492_969_087_398, 780.0),
-                Rect::new(619.492_969_087_398, 10.0, 370.507_030_912_602, 780.0),
+                Rect::new(10.0, 10.0, 601.853_648_862_396, 780.0),
+                Rect::new(621.853_648_862_396, 10.0, 368.146_351_137_604_1, 780.0),
             ]
         );
         assert!((SlotProfile::default().ratio(0) - DEFAULT_SLOT_RATIO).abs() < f64::EPSILON);
@@ -313,9 +325,9 @@ mod tests {
         assert_frames(
             layouts(&chain(&[1, 2, 3]), &profile),
             vec![
-                Rect::new(10.0, 10.0, 582.0, 780.0),
-                Rect::new(602.0, 10.0, 388.0, 539.0),
-                Rect::new(602.0, 559.0, 388.0, 231.0),
+                Rect::new(10.0, 10.0, 584.0, 780.0),
+                Rect::new(604.0, 10.0, 386.0, 543.0),
+                Rect::new(604.0, 563.0, 386.0, 227.0),
             ],
         );
     }
@@ -347,10 +359,10 @@ mod tests {
             frames,
             vec![
                 Rect::new(10.0, 10.0, 485.0, 780.0),
-                Rect::new(505.0, 10.0, 485.0, 462.0),
-                Rect::new(505.0, 482.0, 332.5, 308.0),
-                Rect::new(847.5, 482.0, 142.5, 238.4),
-                Rect::new(847.5, 730.4, 142.5, 59.6),
+                Rect::new(505.0, 10.0, 485.0, 464.0),
+                Rect::new(505.0, 484.0, 336.5, 306.0),
+                Rect::new(851.5, 484.0, 138.5, 242.8),
+                Rect::new(851.5, 736.8, 138.5, 53.2),
             ],
         );
     }

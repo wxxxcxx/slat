@@ -912,13 +912,12 @@ fn host_with_state_components_and_stage_manager(
     let diagnostics = TestDiagnostics::default();
     let host = EngineHost::new(
         LayoutConfig {
-            padding: spool_domain::LayoutPadding {
+            space_padding: spool_domain::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 0.0,
             ..LayoutConfig::default()
         },
         EngineHostDependencies {
@@ -1009,13 +1008,12 @@ fn host_with_scripted_store(
     let diagnostics = scenario.diagnostics.clone();
     EngineHost::new(
         LayoutConfig {
-            padding: spool_domain::LayoutPadding {
+            space_padding: spool_domain::LayoutPadding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,
                 left: 0.0,
             },
-            gap: 0.0,
             ..LayoutConfig::default()
         },
         EngineHostDependencies {
@@ -1565,13 +1563,12 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
         let events = standins.events.clone();
         let host = EngineHost::new(
             LayoutConfig {
-                padding: spool_domain::LayoutPadding {
+                space_padding: spool_domain::LayoutPadding {
                     top: 0.0,
                     bottom: 0.0,
                     left: 0.0,
                     right: 0.0,
                 },
-                gap: 0.0,
                 ..LayoutConfig::default()
             },
             EngineHostDependencies {
@@ -1727,13 +1724,12 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
         let events = standins.events.clone();
         let host = EngineHost::new(
             LayoutConfig {
-                padding: spool_domain::LayoutPadding {
+                space_padding: spool_domain::LayoutPadding {
                     top: 0.0,
                     bottom: 0.0,
                     left: 0.0,
                     right: 0.0,
                 },
-                gap: 0.0,
                 ..LayoutConfig::default()
             },
             EngineHostDependencies {
@@ -3035,8 +3031,8 @@ fn scripted_split_handle_release_persists_the_slot_profile() {
         .next()
         .expect("two windows expose one split handle");
     let start = Point::new(
-        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -3095,7 +3091,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
     let scenario = scripted_scenario(&[1, 2, 3]);
     scenario.desktop.state().borrow_mut().limits.insert(
         WindowId(1),
-        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(365.0, 100.0)), None),
+        spool_domain::WindowLimits::from_sizes(Some(spool_domain::Size::new(350.0, 100.0)), None),
     );
     let writer = scenario.writer.clone();
     let mut host = host_with_scripted_store(scenario, store.clone());
@@ -3119,7 +3115,7 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
         })
         .and_then(|write| write.frame)
         .expect("minimum-constrained layout places the real window");
-    assert!((constrained_frame.size.width - 365.0).abs() < 1e-9);
+    assert!((constrained_frame.size.width - 350.0).abs() < 1e-9);
     assert_eq!(
         store.load().profiles[&SpaceId(1)].ratios(),
         &[0.25, spool_domain::DEFAULT_SLOT_RATIO]
@@ -3132,8 +3128,8 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
         .next()
         .expect("three windows expose a split handle");
     let start = Point::new(
-        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -3183,8 +3179,8 @@ fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
         .next()
         .expect("two windows expose a split handle");
     let start = Point::new(
-        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -3221,8 +3217,8 @@ fn canceled_handle_gesture_persists_the_ratio_it_already_changed() {
         .next()
         .expect("two windows expose a split handle");
     let start = Point::new(
-        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -4032,8 +4028,8 @@ fn latest_placements(
 
 fn handle_center(placement: &spool_domain::SplitHandlePlacement) -> Point {
     Point::new(
-        placement.gap_rect.origin.x + placement.gap_rect.size.width / 2.0,
-        placement.gap_rect.origin.y + placement.gap_rect.size.height / 2.0,
+        placement.handle_rect.origin.x + placement.handle_rect.size.width / 2.0,
+        placement.handle_rect.origin.y + placement.handle_rect.size.height / 2.0,
     )
 }
 
@@ -4171,8 +4167,8 @@ fn a_space_reported_by_two_displays_publishes_only_the_active_owner_geometry() {
         modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
         point: Point::new(
-            handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-            handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+            handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+            handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
         ),
     });
     assert_eq!(
@@ -4369,7 +4365,7 @@ fn two_screens_publish_owner_frame_geometry_and_one_switch_leaves_the_other_alon
         "right handle geometry follows the right owner display: {right:?}"
     );
     assert_ne!(
-        left[0].gap_rect, right[0].gap_rect,
+        left[0].handle_rect, right[0].handle_rect,
         "the two screens must not share one geometry"
     );
     placements.borrow_mut().clear();
@@ -4571,8 +4567,8 @@ fn split_handle_drag_aborts_when_its_space_leaves_the_visible_set() {
         .next()
         .expect("Space 7 exposes a split handle");
     let start = Point::new(
-        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -4651,8 +4647,8 @@ fn changing_one_visible_display_space_does_not_cancel_a_drag_on_another_display(
         .next()
         .expect("Space 1 exposes a split handle");
     let start = Point::new(
-        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -4686,8 +4682,8 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
         .next()
         .expect("two windows expose a split handle");
     let start = Point::new(
-        handle.gap_rect.origin.x + handle.gap_rect.size.width / 2.0,
-        handle.gap_rect.origin.y + handle.gap_rect.size.height / 2.0,
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -5575,10 +5571,10 @@ fn scripted_desktop_closing_middle_window_reshapes_successor_with_the_slot_profi
         })
         .and_then(|write| write.frame);
     let successor_frame = successor_frame.expect("the successor receives a new frame");
-    assert!((successor_frame.origin.x - 432.0).abs() < 1e-9);
-    assert!((successor_frame.origin.y - 25.0).abs() < 1e-9);
-    assert!((successor_frame.size.width - 1008.0).abs() < 1e-9);
-    assert!((successor_frame.size.height - 850.0).abs() < 1e-9);
+    assert!((successor_frame.origin.x - 438.0).abs() < 1e-9);
+    assert!((successor_frame.origin.y - 31.0).abs() < 1e-9);
+    assert!((successor_frame.size.width - 996.0).abs() < 1e-9);
+    assert!((successor_frame.size.height - 838.0).abs() < 1e-9);
 }
 
 #[test]
@@ -5998,13 +5994,12 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
     let events = standins.events.clone();
     let mut host = EngineHost::new(
         LayoutConfig {
-            padding: spool_domain::LayoutPadding {
+            space_padding: spool_domain::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 0.0,
             ..LayoutConfig::default()
         },
         EngineHostDependencies {
@@ -6120,13 +6115,12 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     let visible_history = standins.visible_windows.clone();
     let mut host = EngineHost::new(
         LayoutConfig {
-            padding: spool_domain::LayoutPadding {
+            space_padding: spool_domain::LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 0.0,
             ..LayoutConfig::default()
         },
         EngineHostDependencies {
@@ -6375,7 +6369,7 @@ fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
     assert_eq!(outcome, RescueOutcome::new(2, 2, 1, 1));
     assert_eq!(
         world.borrow().frames[&WindowId(1)],
-        Rect::new(999.0, 774.0, 2000.0, 1500.0)
+        Rect::new(999.0, 774.0, 2000.0, 1493.927_125_506_073)
     );
     assert!(world.borrow().frames[&WindowId(9)].origin.x < 1000.0);
     assert!(!diagnostics.0.borrow().iter().any(|event| {
@@ -7852,7 +7846,8 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
     let (mut host, world, _) = host_with_state();
     host.start();
     install_drag_tree(&mut host);
-    host.engine.update_layout_config(|config| config.gap = 10.0);
+    host.engine
+        .update_layout_config(|config| config.container_padding = 5.0);
     let _ = host.scheduler.take_for_tick();
 
     let regular_writes_before = world.borrow().writes;
@@ -11486,13 +11481,12 @@ fn host_with_standin_space_probe(
         TestDiagnostics::with_category(spool_domain::DiagnosticCategory::StandinSpace);
     let host = EngineHost::new(
         LayoutConfig {
-            padding: spool_domain::LayoutPadding {
+            space_padding: spool_domain::LayoutPadding {
                 top: 0.0,
                 right: 0.0,
                 bottom: 0.0,
                 left: 0.0,
             },
-            gap: 0.0,
             ..LayoutConfig::default()
         },
         EngineHostDependencies {
@@ -12139,7 +12133,7 @@ fn a_window_that_moved_while_pending_rebuilds_in_its_current_space() {
     let rebuild_rect = standins.presentations.borrow().last().map(|entry| entry.1);
     assert_eq!(
         rebuild_rect,
-        Some(DomainRect::new(0.0, 25.0, 1_000.0, 750.0)),
+        Some(DomainRect::new(6.0, 31.0, 988.0, 738.0)),
         "the rebuild uses the current Space's cached rect"
     );
 }

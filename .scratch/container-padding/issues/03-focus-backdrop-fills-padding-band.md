@@ -1,6 +1,6 @@
 # 03 — Presentation：气泡底板填满 padding 带
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02
 Requires: none
 
@@ -47,3 +47,11 @@ cargo test -p spool-platform
 
 1. 聚焦气泡底板与窗口之间的四边留白均匀，等于 `containerPadding`。 `待人工验收`
 2. 多窗口与嵌套 split 下，底板不越过相邻窗口的可用区域。 `待人工验收`
+
+## Answer
+
+已实现。`FocusBackdropPlacement` 现在同时给出 `window_rect`（可用区域）与
+`bubble_rect`（叶容器矩形）；圆角 = `windowCornerRadius + containerPadding`。
+`backdrop_spread` 已从配置和 presentation 路径删除。平台侧仍只消费 `bubble_rect`，
+无需 AppKit 改动。`cargo test -p spool-domain` 与 `cargo test -p spool-platform` 通过。
+真机项保持 `待人工验收`。

@@ -13,10 +13,10 @@ pub struct LayoutPadding {
 impl Default for LayoutPadding {
     fn default() -> Self {
         Self {
-            top: 12.0,
-            bottom: 12.0,
-            left: 12.0,
-            right: 12.0,
+            top: 6.0,
+            bottom: 6.0,
+            left: 6.0,
+            right: 6.0,
         }
     }
 }
@@ -63,11 +63,13 @@ impl FocusWrapping {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutConfig {
-    pub padding: LayoutPadding,
-    pub gap: f64,
+    /// Inset from the display's visible frame to the Space's inner area.
+    pub space_padding: LayoutPadding,
+    /// Uniform inset from each container rect to its usable (window) rect.
+    /// Adjacent windows are therefore `2 * container_padding` apart.
+    pub container_padding: f64,
     pub loop_hz: u32,
     pub floating_move_step: f64,
-    pub backdrop_spread: f64,
     pub offscreen_corner: OffscreenCorner,
     pub snapshot_refresh_interval_ms: i64,
     pub min_container_size: crate::Size,
@@ -79,11 +81,10 @@ pub struct LayoutConfig {
 impl Default for LayoutConfig {
     fn default() -> Self {
         Self {
-            padding: LayoutPadding::default(),
-            gap: 12.0,
+            space_padding: LayoutPadding::default(),
+            container_padding: 6.0,
             loop_hz: 60,
             floating_move_step: 24.0,
-            backdrop_spread: 6.0,
             offscreen_corner: OffscreenCorner::BottomRight,
             snapshot_refresh_interval_ms: 500,
             min_container_size: crate::Size::new(80.0, 80.0),

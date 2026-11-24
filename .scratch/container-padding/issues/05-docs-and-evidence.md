@@ -1,6 +1,6 @@
 # 05 — 文档、术语与测试账本同步
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03, 04
 Requires: none
 
@@ -47,3 +47,11 @@ swift test --package-path . --filter SpoolAppCoreTests
 
 1. README 的迁移步骤能在一份旧 `padding` + `gap` 配置上得到预期新配置。 `待人工验收`
 2. 术语表与 ADR 不再把 Gap 描述为现行几何输入。 `待人工验收`
+
+## Answer
+
+已落。README 配置示例与迁移说明、GLOSSARY 的 `Container Padding` / `Space Padding` /
+`Container Rect` / `Usable Rect` / 弃用 `Gap`、ADR-0027 与 `.scratch/container-padding/spec.md`
+均已同步；`docs/adr/0002` 仍成立，历史 `.scratch/layout-core/spec.md` 由 ADR-0027 指向。
+`.scratch/rust-core-rewrite/test-ledger.toml` 无需改动：本轮只新增/改写 Rust 单元测试，
+没有删除、合并或改名既有 suite 覆盖。真机项保持 `待人工验收`。

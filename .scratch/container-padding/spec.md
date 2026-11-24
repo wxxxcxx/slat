@@ -1,6 +1,6 @@
 # Spool 容器 padding 规格（容器矩形、可用区域、气泡底板）
 
-> **Status:** `resolved`（实现进行中，验收项见各 ticket）
+> **Status:** `resolved`（确定性实现与测试已落地；真机项见各 ticket 的 `待人工验收`）
 
 ## 问题陈述
 
@@ -100,12 +100,13 @@ visibleFrame
 - 相邻窗口距离 = `2 × containerPadding` → `containerPadding = gap_old / 2`。
 - 屏幕边缘到窗口 = `spacePadding_new + containerPadding`。
 
-### 完全等价（推荐）
+### 距离与边缘等价（推荐）
 
 令 `spacePadding_new = spacePadding_old − gap_old / 2`。
 旧 `padding = 12`、`gap = 12` → **`spacePadding = 6`、`containerPadding = 6`**。
 
-以 1470 宽、两窗口横向为例：
+这保证三件事逐像素相同：**窗口间距 = 12**、**屏幕边缘 = 12**、**气泡底板与把手中心**。
+以 1470 宽、两窗口横向、50/50 为例：
 
 | | 旧模型 | 新模型（6 / 6） |
 | --- | --- | --- |
@@ -116,7 +117,16 @@ visibleFrame
 | 底板（左窗） | `[6, 735]` | `[6, 735]` |
 | 把手中心 | 735 | 735 |
 
-逐像素一致，包括单窗口、嵌套 split、多窗口。
+**非 50/50 的 split 不能逐像素等价。** 旧模型先把 `(n−1) × gap` 从父矩形扣掉再乘比例；
+新模型先按比例切容器矩形，再对每个窗口收固定的 `2 × containerPadding`。两者的比例基数
+不同，公共边会移动：
+
+- 两子 split、左子占比 `r`：公共边移动 `gap × (2r − 1)`。
+- 默认 Slot Profile 的第一槽 `r ≈ 0.618`、`gap = 12`：公共边约向大的一侧移动 `+2.8pt`。
+- `r = 0.5`：移动为 0，完全一致。
+
+窗口间距与屏幕边缘不受影响；只有不等分 split 的内部分界线会移动最多 `gap`。
+若必须保持旧分界线，只能放弃「容器矩形密铺」或给每对兄弟单独补偿，两者都违背本模型。
 
 ### 只改 gap、不改 Space Padding
 
@@ -130,7 +140,7 @@ visibleFrame
 
 | 方案 | `spacePadding` | `containerPadding` | 窗口间距 | 屏幕边缘 | 视觉 |
 | --- | --- | --- | --- | --- | --- |
-| A（推荐，完全等价） | 6 | 6 | 12 | 12 | 与当前完全一致 |
+| A（推荐） | 6 | 6 | 12 | 12 | 间距、边缘、底板、把手一致；不等分 split 的公共边最多移 `gap` |
 | B（保留旧 Space Padding 值） | 12 | 6 | 12 | 18 | 窗口四周整体向内缩 6 |
 | C（保留旧 Space Padding、强行边缘 12） | 12 | 0 | 0 | 12 | 窗口贴合，失去间距，不推荐 |
 
@@ -177,18 +187,18 @@ cargo test -p spool --test config_cli
 
 真机项在各 ticket 中标记 `待人工验收`。
 
-## 开放问题
+## 实现选择（已决）
 
-- `backdropSpread` 是否永久删除，还是保留为 `containerPadding` 的可选覆盖？
-  本规格按 owner「底板画在 padding 带里」的语义删除；旧字段按未知字段忽略。
-- `minContainerSize` 是继续约束容器矩形（默认选择，实现改动最小），还是改为约束窗口
-  可用区域（需要给每个叶子加 `2 × containerPadding`）？本规格暂定前者，并在
-  `.scratch/container-padding/issues/02` 中记录。
+- `backdropSpread` 删除。底板按定义填满 `Container Padding` 带；旧全局按未知字段忽略，
+  并打迁移警告。
+- `minContainerSize` 继续约束容器矩形，本轮不改 clamp 公式。后果是叶窗口可以比它小
+  `2 × containerPadding`；若将来要按窗口约束，再单独修订。
 
 ## 验收
 
 1. 旧 `padding = 12`、`gap = 12` 迁移为 `spacePadding = 6`、`containerPadding = 6`
-   后，窗口矩形、窗口间距、屏幕边缘、气泡底板、分割把手位置与迁移前逐像素一致。
+   后，窗口间距、屏幕边缘、气泡底板、分割把手位置与迁移前一致；50/50 split 的窗口矩形
+   逐像素一致，不等分 split 的公共边按 `gap × (2r − 1)` 移动。
 2. 旧配置里的 `gap` 和 `padding` 都被忽略，并各打一条迁移警告；没有静默兼容。
 3. `containerPadding = 0` 时窗口相接，分割把手仍以接缝为中心可操作。
 4. 布局、替身、截屏、Slot Drag、分割把手与 Focus Backdrop 都使用正确的矩形类别。

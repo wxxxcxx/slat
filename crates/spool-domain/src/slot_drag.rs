@@ -252,7 +252,6 @@ mod tests {
             Some(vec![1.0, 1.0, 1.0]),
         );
         let mut tree = ContainerTree::new(LayoutConfig {
-            gap: 0.0,
             ..LayoutConfig::default()
         });
         tree.set_root(Some(root));

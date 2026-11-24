@@ -94,7 +94,7 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 
 ## 配置
 
-配置文件是 `~/.config/spool/init.lua`。全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。
+配置文件是 `~/.config/spool/init.lua`，它是**可选的**：文件不存在时 daemon 直接使用内置默认运行，并且**永远不会自动创建该文件**；想自定义就自己创建它。全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。只有显式执行 `spool config reset` 才会写出默认配置文件。
 
 ```lua
 -- Space / 屏幕边缘的内边距；四边可分别配置。
@@ -176,7 +176,7 @@ keys = {
 - 旧 `padding`（Space 边缘内边距）改名为 `spacePadding`；
 - 旧 `gap` 换算为 `containerPadding = gap / 2`。
 
-旧默认 `padding = { 12, 12, 12, 12 }`、`gap = 12` 与新默认 `spacePadding = 6`（四边）、`containerPadding = 6` 的窗口矩形、间距与屏幕边缘逐像素一致。若只把 `gap` 换成 `containerPadding = 6` 而保留 `spacePadding = 12`，窗口间距仍是 12，但窗口会在朝向屏幕边缘的一侧各缩进 6。
+旧默认 `padding = { 12, 12, 12, 12 }`、`gap = 12` 对应新默认 `spacePadding = 6`（四边）、`containerPadding = 6`：窗口间距与屏幕边缘仍是 12，气泡底板和分割把手位置不变；50/50 的窗口矩形逐像素一致，不等分 split 的内部分界线会按 `gap × (2r − 1)` 轻微移动（默认第一槽约 2.8pt）。若只把 `gap` 换成 `containerPadding = 6` 而保留 `spacePadding = 12`，窗口间距仍是 12，但窗口会在朝向屏幕边缘的一侧各缩进 6。
 
 配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config effective` 展示实际生效的快捷键与动作语义，`spool config reset` 是显式出路（会先备份现有文件）。
 

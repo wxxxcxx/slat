@@ -96,7 +96,7 @@ where
                 placements
                     .iter()
                     .map(|placement| {
-                        let rect = placement.gap_rect;
+                        let rect = placement.handle_rect;
                         format!(
                             "{:.1},{:.1},{:.1},{:.1}",
                             rect.origin.x, rect.origin.y, rect.size.width, rect.size.height

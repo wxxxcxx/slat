@@ -1,6 +1,6 @@
 # 04 — Interaction：把手、Slot Drag、Stand-in 使用正确矩形
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 02
 Requires: none
 
@@ -58,3 +58,11 @@ cargo test -p spool-platform
 1. 默认配置下药丸条位置与迁移前一致，hover 光标正常。 `待人工验收`
 2. 拖动分割把手时窗口像素响应与旧实现一致，无空洞或错位。 `待人工验收`
 3. Slot Drag 的落点在两窗口之间的 padding 带上不误判为某个槽位。 `待人工验收`
+
+## Answer
+
+已实现。分割把手改用 `compute_container_layout`：中心 = 相邻容器矩形公共边，
+`parent_rect` = 父容器矩形，`available_length` = 父容器主轴长度；`gap_rect` 重命名为
+`handle_rect`。Slot Drag / Stand-in 继续使用写入 frame（现为可用区域），语义不变。
+`cargo test -p spool-domain` 192 passed，`cargo test -p spool-daemon` 269 passed，
+`cargo test -p spool-platform` 73 + 16 passed。真机项保持 `待人工验收`。

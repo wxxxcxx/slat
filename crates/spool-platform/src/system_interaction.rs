@@ -171,7 +171,7 @@ struct SlotDragFeedbackWindow {
     kind: SlotDragFeedbackKind,
 }
 
-/// Production overlays for Slot Drag and every split-handle gap.
+/// Production overlays for Slot Drag and every split handle.
 pub struct SystemInteraction {
     marker: MainThreadMarker,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
@@ -309,8 +309,8 @@ impl InteractionPresenting for SystemInteraction {
             let handle = self.handles.entry(key).or_insert_with(|| {
                 SplitHandleWindow::new(self.marker, placement, self.presentation)
             });
-            handle.placed_rect = Some(placement.gap_rect);
-            let frame = engine_rect_to_appkit(placement.gap_rect);
+            handle.placed_rect = Some(placement.handle_rect);
+            let frame = engine_rect_to_appkit(placement.handle_rect);
             handle.window.setFrame_display(frame, true);
             handle
                 .content

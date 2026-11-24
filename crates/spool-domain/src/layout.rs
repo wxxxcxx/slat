@@ -1480,13 +1480,13 @@ mod tests {
     fn fixture_for(window_ids: &[WindowId], limits: WindowLimits) -> Fixture {
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
         let config = LayoutConfig {
-            padding: LayoutPadding {
-                top: 12.0,
-                bottom: 12.0,
-                left: 12.0,
-                right: 12.0,
+            space_padding: LayoutPadding {
+                top: 6.0,
+                bottom: 6.0,
+                left: 6.0,
+                right: 6.0,
             },
-            gap: 12.0,
+            container_padding: 6.0,
             ..LayoutConfig::default()
         };
         let mut tree = ContainerTree::new(config);
@@ -2478,13 +2478,12 @@ mod tests {
         );
         fixture.screen = Rect::new(0.0, 0.0, 180.0, 140.0);
         fixture.tree = ContainerTree::new(LayoutConfig {
-            padding: LayoutPadding {
+            space_padding: LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 0.0,
             ..LayoutConfig::default()
         });
         fixture.tree.insert_dwindle(&[id], fixture.screen);
@@ -2627,13 +2626,12 @@ mod tests {
         let ids = [WindowId(5_400_001), WindowId(5_400_002)];
         let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
         fixture.tree = ContainerTree::new(LayoutConfig {
-            padding: LayoutPadding {
+            space_padding: LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 0.0,
             offscreen_corner: crate::OffscreenCorner::BottomRight,
             ..LayoutConfig::default()
         });

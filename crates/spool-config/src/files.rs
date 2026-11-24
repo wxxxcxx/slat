@@ -50,11 +50,12 @@ pub fn reset(path: &Path) -> Result<ResetReport, ConfigFileError> {
 
 pub fn load_startup(path: &Path) -> LayoutConfig {
     warn_if_legacy_json_exists(path);
-    if !path.exists()
-        && let Err(error) = write_bundled_default(path)
-    {
+    // A missing config is a normal state: run on the bundled defaults and never
+    // create the file. Only `spool config reset` writes it, because that is the
+    // user explicitly asking for it.
+    if !path.exists() {
         eprintln!(
-            "spool: config error at {}: cannot write the default configuration: {error}; using bundled defaults.",
+            "spool: no config file at {}; using built-in defaults (the file is not created automatically).",
             path.display()
         );
         return parse_bundled_or_default(Some(bundled_default()));
@@ -116,10 +117,6 @@ fn reset_with_default(
         path: path.to_path_buf(),
         backup_path,
     })
-}
-
-fn write_bundled_default(path: &Path) -> io::Result<()> {
-    atomic_write(path, bundled_default().as_bytes())
 }
 
 fn warn_if_legacy_json_exists(path: &Path) {
@@ -211,18 +208,24 @@ mod tests {
         assert_eq!(missing, format!("no config file at {}", path.display()));
         assert!(!path.exists());
 
-        fs::write(&path, "gap = 21\n").unwrap();
-        assert_eq!(check(&path).unwrap().gap, 21.0);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "gap = 21\n");
+        fs::write(&path, "containerPadding = 21\n").unwrap();
+        assert_eq!(check(&path).unwrap().container_padding, 21.0);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "containerPadding = 21\n"
+        );
 
-        fs::write(&path, "gap = 'wide'\n").unwrap();
+        fs::write(&path, "containerPadding = 'wide'\n").unwrap();
         assert!(
             check(&path)
                 .unwrap_err()
                 .to_string()
-                .contains("global 'gap'")
+                .contains("containerPadding")
         );
-        assert_eq!(fs::read_to_string(&path).unwrap(), "gap = 'wide'\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "containerPadding = 'wide'\n"
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -231,7 +234,7 @@ mod tests {
         let directory = temp_dir("reset");
         let path = directory.join("spool/init.lua");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(&path, "gap = 99\n").unwrap();
+        fs::write(&path, "containerPadding = 99\n").unwrap();
         fs::write(format!("{}.bak", path.display()), "stale\n").unwrap();
 
         let report = reset(&path).unwrap();
@@ -242,7 +245,7 @@ mod tests {
         );
         assert_eq!(
             fs::read_to_string(format!("{}.bak", path.display())).unwrap(),
-            "gap = 99\n"
+            "containerPadding = 99\n"
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), bundled_default());
         assert_eq!(check(&path).unwrap().key_bindings.len(), 41);
@@ -264,31 +267,43 @@ mod tests {
     fn missing_default_or_failed_backup_touches_nothing() {
         let directory = temp_dir("reset-failure");
         let path = directory.join("init.lua");
-        fs::write(&path, "gap = 42\n").unwrap();
+        fs::write(&path, "containerPadding = 42\n").unwrap();
         assert!(reset_with_default(&path, None, None).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "gap = 42\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "containerPadding = 42\n"
+        );
 
         let blocker = directory.join("blocked");
         fs::write(&blocker, "not a directory").unwrap();
         let bad_backup = blocker.join("init.lua.bak");
         assert!(reset_with_default(&path, Some(&bad_backup), Some(bundled_default())).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "gap = 42\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "containerPadding = 42\n"
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
-    fn startup_creates_missing_default_and_loads_existing_without_rewriting_it() {
+    fn startup_uses_bundled_defaults_without_creating_a_missing_file() {
         let directory = temp_dir("startup");
         let path = directory.join("spool/init.lua");
         let config = load_startup(&path);
         assert_eq!(config.key_bindings.len(), 41);
-        assert_eq!(fs::read_to_string(&path).unwrap(), bundled_default());
+        assert_eq!(config.container_padding, 6.0);
+        assert!(!path.exists());
+        assert!(!path.parent().unwrap().exists());
 
-        fs::write(&path, "gap = 30\n").unwrap();
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, "containerPadding = 30\n").unwrap();
         let config = load_startup(&path);
-        assert_eq!(config.gap, 30.0);
+        assert_eq!(config.container_padding, 30.0);
         assert_eq!(config.key_bindings.len(), 0);
-        assert_eq!(fs::read_to_string(&path).unwrap(), "gap = 30\n");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "containerPadding = 30\n"
+        );
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -296,13 +311,17 @@ mod tests {
     fn startup_invalid_file_uses_the_whole_bundled_default() {
         let directory = temp_dir("fallback");
         let path = directory.join("init.lua");
-        fs::write(&path, "gap = 40\nwindowCornerRadius = 'round'\n").unwrap();
+        fs::write(
+            &path,
+            "containerPadding = 40\nwindowCornerRadius = 'round'\n",
+        )
+        .unwrap();
         let config = load_startup(&path);
-        assert_eq!(config.gap, 12.0);
+        assert_eq!(config.container_padding, 6.0);
         assert_eq!(config.key_bindings.len(), 41);
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "gap = 40\nwindowCornerRadius = 'round'\n"
+            "containerPadding = 40\nwindowCornerRadius = 'round'\n"
         );
         fs::remove_dir_all(directory).unwrap();
     }

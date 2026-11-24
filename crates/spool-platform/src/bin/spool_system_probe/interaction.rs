@@ -824,9 +824,9 @@ fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
             split_id: spool_domain::NodeId(1),
             left_child_index: 0,
             orientation: SplitOrientation::Horizontal,
-            gap_rect: Rect::new(100.0, 100.0, 8.0, 48.0),
+            handle_rect: Rect::new(100.0, 100.0, 8.0, 48.0),
             parent_rect: Rect::new(0.0, 0.0, 400.0, 400.0),
-            available_length: 392.0,
+            available_length: 400.0,
         }],
     );
     let attributes = interaction.split_handle_attributes();

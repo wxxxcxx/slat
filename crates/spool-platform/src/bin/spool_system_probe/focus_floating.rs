@@ -16,13 +16,13 @@ pub(super) fn probe_engine(config: LayoutConfig) -> EngineState {
 /// The container rect a single window would occupy in `screen_bounds`.
 pub(super) fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -> Rect {
     let config = LayoutConfig {
-        padding: LayoutPadding {
+        space_padding: LayoutPadding {
             top: 0.0,
             bottom: 0.0,
             left: 0.0,
             right: 0.0,
         },
-        gap: 0.0,
+        container_padding: 0.0,
         ..LayoutConfig::default()
     };
     let mut engine = probe_engine(config);

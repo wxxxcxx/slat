@@ -88,7 +88,13 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             "log": config.log_path,
             "config": config_path,
             "profiles": profile_path,
-            "configGap": layout_config.gap,
+            "configSpacePadding": {
+                "top": layout_config.space_padding.top,
+                "bottom": layout_config.space_padding.bottom,
+                "left": layout_config.space_padding.left,
+                "right": layout_config.space_padding.right,
+            },
+            "configContainerPadding": layout_config.container_padding,
             "keyBindings": layout_config.key_bindings.len(),
         }),
     );

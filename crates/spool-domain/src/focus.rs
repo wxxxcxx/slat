@@ -128,7 +128,10 @@ impl FocusCommand {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FocusBackdropPlacement {
     pub node_id: NodeId,
-    pub container_rect: Rect,
+    /// The focused window's usable rect.
+    pub window_rect: Rect,
+    /// The focused leaf's container rect: the window rect plus
+    /// `container_padding` on every side.
     pub bubble_rect: Rect,
     pub corner_radius: f64,
 }
@@ -145,18 +148,13 @@ impl FocusBackdropPlacement {
         }
         let window_id = owner.tiling_window_id()?;
         let (node_id, _) = tree.find_leaf(window_id)?;
-        let container_rect = *tree.compute_layout(screen_bounds).get(&node_id)?;
-        let spread = tree.config.backdrop_spread;
+        let window_rect = *tree.compute_layout(screen_bounds).get(&node_id)?;
+        let bubble_rect = *tree.compute_container_layout(screen_bounds).get(&node_id)?;
         Some(Self {
             node_id,
-            container_rect,
-            bubble_rect: Rect::new(
-                container_rect.origin.x - spread,
-                container_rect.origin.y - spread,
-                container_rect.size.width + spread * 2.0,
-                container_rect.size.height + spread * 2.0,
-            ),
-            corner_radius: tree.config.window_corner_radius + spread,
+            window_rect,
+            bubble_rect,
+            corner_radius: tree.config.window_corner_radius + tree.config.container_padding,
         })
     }
 }
@@ -208,14 +206,12 @@ mod tests {
             None,
         );
         let mut tree = ContainerTree::new(LayoutConfig {
-            padding: LayoutPadding {
+            space_padding: LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 0.0,
-            backdrop_spread: 6.0,
             ..LayoutConfig::default()
         });
         tree.set_root(Some(root));
@@ -279,7 +275,7 @@ mod tests {
             Some(leaf_b)
         );
         let padding_tree = ContainerTree::new(LayoutConfig {
-            padding: LayoutPadding {
+            space_padding: LayoutPadding {
                 top: 12.0,
                 bottom: 12.0,
                 left: 12.0,
@@ -308,12 +304,12 @@ mod tests {
                 .expect("a focused tiling leaf has a bubble");
         assert_eq!(leaf_placement.node_id, leaf_a);
         assert_eq!(
-            leaf_placement.container_rect,
-            Rect::new(0.0, 0.0, 500.0, 800.0)
+            leaf_placement.window_rect,
+            Rect::new(6.0, 6.0, 488.0, 788.0)
         );
         assert_eq!(
             leaf_placement.bubble_rect,
-            Rect::new(-6.0, -6.0, 512.0, 812.0)
+            Rect::new(0.0, 0.0, 500.0, 800.0)
         );
         assert_eq!(leaf_placement.corner_radius, 16.0);
 

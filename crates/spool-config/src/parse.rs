@@ -12,12 +12,13 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
     runtime.evaluate(source, chunk_name)?;
     let globals = runtime.globals();
     let built_in = LayoutConfig::default();
-    let padding = read_padding(&globals, built_in.padding)?;
-    let gap = read_number(&globals, "gap")?.unwrap_or(built_in.gap);
+    let space_padding = read_padding(&globals, built_in.space_padding)?;
+    let container_padding = read_non_negative_number(&globals, "containerPadding")?
+        .unwrap_or(built_in.container_padding);
+    warn_legacy_layout_globals(&globals);
     let loop_hz = read_loop_hz(&globals)?.unwrap_or(built_in.loop_hz);
     let floating_move_step =
         read_positive_number(&globals, "floatingMoveStep")?.unwrap_or(built_in.floating_move_step);
-    let backdrop_spread = read_number(&globals, "backdropSpread")?.unwrap_or_else(|| gap / 2.0);
     let offscreen_corner = read_offscreen_corner(&globals)?.unwrap_or(built_in.offscreen_corner);
     let snapshot_refresh_interval_ms = read_whole_number(&globals, "snapshotRefreshIntervalMs")?
         .unwrap_or(built_in.snapshot_refresh_interval_ms);
@@ -29,11 +30,10 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
     let key_bindings = read_key_bindings(&globals)?;
 
     Ok(LayoutConfig {
-        padding,
-        gap,
+        space_padding,
+        container_padding,
         loop_hz,
         floating_move_step,
-        backdrop_spread,
         offscreen_corner,
         snapshot_refresh_interval_ms,
         min_container_size,
@@ -74,7 +74,7 @@ pub(crate) fn parse_bundled_or_default(bundled_source: Option<&str>) -> LayoutCo
 }
 
 fn read_padding(globals: &Table, built_in: LayoutPadding) -> Result<LayoutPadding, ConfigError> {
-    match global(globals, "padding")? {
+    match global(globals, "spacePadding")? {
         Value::Nil => Ok(built_in),
         Value::Table(table) => Ok(LayoutPadding {
             top: read_table_number(&table, "top")?.unwrap_or(built_in.top),
@@ -82,7 +82,7 @@ fn read_padding(globals: &Table, built_in: LayoutPadding) -> Result<LayoutPaddin
             left: read_table_number(&table, "left")?.unwrap_or(built_in.left),
             right: read_table_number(&table, "right")?.unwrap_or(built_in.right),
         }),
-        value => Err(type_mismatch("padding", "table", &value)),
+        value => Err(type_mismatch("spacePadding", "table", &value)),
     }
 }
 
@@ -109,6 +109,39 @@ fn read_number(globals: &Table, name: &str) -> Result<Option<f64>, ConfigError> 
             "global '{name}' is {}, expected a number",
             value.type_name()
         ))),
+    }
+}
+
+fn read_non_negative_number(globals: &Table, name: &str) -> Result<Option<f64>, ConfigError> {
+    let Some(value) = read_number(globals, name)? else {
+        return Ok(None);
+    };
+    if !value.is_finite() || value < 0.0 {
+        return Err(prefixed(format!(
+            "{name} is {value}, expected a finite number greater than or equal to zero"
+        )));
+    }
+    Ok(Some(value))
+}
+
+/// Layout spacing used to be `padding` + `gap` + `backdropSpread`. Those
+/// globals are ignored now; warn instead of silently changing the layout.
+fn warn_legacy_layout_globals(globals: &Table) {
+    if let Ok(Value::Number(gap)) = globals.get::<Value>("gap") {
+        eprintln!(
+            "spool: config: 'gap' is no longer read; set containerPadding = {} to keep the old window spacing.",
+            gap / 2.0
+        );
+    }
+    if !matches!(globals.get::<Value>("padding"), Ok(Value::Nil)) {
+        eprintln!(
+            "spool: config: 'padding' was renamed to 'spacePadding'; move the table to spacePadding."
+        );
+    }
+    if !matches!(globals.get::<Value>("backdropSpread"), Ok(Value::Nil)) {
+        eprintln!(
+            "spool: config: 'backdropSpread' is no longer read; the focus backdrop now fills containerPadding."
+        );
     }
 }
 
@@ -354,18 +387,17 @@ mod tests {
         let config = parse_source(crate::bundled_default(), "config.lua").unwrap();
         let defaults = LayoutConfig::default();
         assert_eq!(
-            config.padding,
+            config.space_padding,
             LayoutPadding {
-                top: 12.0,
-                bottom: 12.0,
-                left: 12.0,
-                right: 12.0
+                top: 6.0,
+                bottom: 6.0,
+                left: 6.0,
+                right: 6.0
             }
         );
-        assert_eq!(config.gap, 12.0);
+        assert_eq!(config.container_padding, 6.0);
         assert_eq!(config.loop_hz, 60);
         assert_eq!(config.floating_move_step, 24.0);
-        assert_eq!(config.backdrop_spread, 6.0);
         assert_eq!(config.focus_wrapping, FocusWrapping::Off);
         assert_eq!(config.min_container_size, defaults.min_container_size);
         assert_eq!(config.window_corner_radius, 10.0);
@@ -457,24 +489,59 @@ mod tests {
     }
 
     #[test]
-    fn partial_values_keep_built_in_defaults_and_derive_spread_from_gap() {
-        let config = parse_source("padding = { top = 4 }\ngap = 20", "config.lua").unwrap();
+    fn partial_values_keep_built_in_defaults() {
+        let config = parse_source(
+            "spacePadding = { top = 4 }\ncontainerPadding = 10",
+            "config.lua",
+        )
+        .unwrap();
         assert_eq!(
-            config.padding,
+            config.space_padding,
             LayoutPadding {
                 top: 4.0,
-                bottom: 12.0,
-                left: 12.0,
-                right: 12.0
+                bottom: 6.0,
+                left: 6.0,
+                right: 6.0
             }
         );
-        assert_eq!(config.gap, 20.0);
-        assert_eq!(config.backdrop_spread, 10.0);
+        assert_eq!(config.container_padding, 10.0);
         assert_eq!(config.focus_wrapping, FocusWrapping::Off);
         assert!(config.key_bindings.is_empty());
+    }
 
-        let explicit = parse_source("gap = 20\nbackdropSpread = 3", "config.lua").unwrap();
-        assert_eq!(explicit.backdrop_spread, 3.0);
+    #[test]
+    fn container_padding_accepts_zero_and_rejects_invalid_numbers() {
+        assert_eq!(
+            parse_source("containerPadding = 0", "config.lua")
+                .unwrap()
+                .container_padding,
+            0.0
+        );
+        for source in [
+            "containerPadding = -1",
+            "containerPadding = 1 / 0",
+            "containerPadding = 0 / 0",
+            "containerPadding = '6'",
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err();
+            assert!(
+                error.to_string().contains("containerPadding"),
+                "{source}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn legacy_padding_gap_and_backdrop_spread_are_ignored() {
+        let config = parse_source(
+            "padding = { top = 20, bottom = 20, left = 20, right = 20 }\n\
+             gap = 40\nbackdropSpread = 9",
+            "config.lua",
+        )
+        .unwrap();
+        assert_eq!(config.space_padding, LayoutPadding::default());
+        assert_eq!(config.container_padding, 6.0);
+        assert!(config.key_bindings.is_empty());
     }
 
     #[test]
@@ -485,8 +552,8 @@ mod tests {
             "futureField = 1\nother = { nested = true }",
         ] {
             let config = parse_source(source, "config.lua").unwrap();
-            assert_eq!(config.gap, 12.0);
-            assert_eq!(config.padding, LayoutPadding::default());
+            assert_eq!(config.container_padding, 6.0);
+            assert_eq!(config.space_padding, LayoutPadding::default());
             assert!(config.key_bindings.is_empty());
         }
     }
@@ -648,8 +715,8 @@ mod tests {
     #[test]
     fn any_invalid_field_or_binding_rejects_the_whole_chunk() {
         for source in [
-            "gap = 'wide'",
-            "padding = 12",
+            "spacePadding = 12",
+            "containerPadding = -1",
             "offscreenCorner = 'nowhere'",
             "focusWrapping = 'sometimes'",
             "floatingMoveStep = 0",
@@ -671,31 +738,33 @@ mod tests {
     #[test]
     fn a_leftover_icon_only_threshold_is_ignored_without_reverting_the_config() {
         let config = parse_source(
-            "gap = 37\nsnapshotRefreshIntervalMs = 250\n\
+            "containerPadding = 8\nsnapshotRefreshIntervalMs = 250\n\
              iconOnlyThreshold = { width = 200 }",
             "config.lua",
         )
         .expect("an unknown top-level global must not reject the chunk");
 
-        assert_eq!(config.gap, 37.0);
+        assert_eq!(config.container_padding, 8.0);
         assert_eq!(config.snapshot_refresh_interval_ms, 250);
-        assert_ne!(config.gap, LayoutConfig::default().gap);
+        assert_ne!(
+            config.container_padding,
+            LayoutConfig::default().container_padding
+        );
     }
 
     #[test]
     fn load_from_source_falls_back_to_the_bundled_chunk_then_built_in_defaults() {
-        let bundled = "gap = 37\nfloatingMoveStep = 31\nkeys = { { chord = 'cmd+alt+r', action = 'reconcile' } }";
+        let bundled = "containerPadding = 37\nfloatingMoveStep = 31\nkeys = { { chord = 'cmd+alt+r', action = 'reconcile' } }";
         let config = load_from_source(
-            "gap = 40\nfloatingMoveStep = 0\nwindowCornerRadius = 'round'",
+            "containerPadding = -1\nfloatingMoveStep = 0\nwindowCornerRadius = 'round'",
             Some(bundled),
         );
-        assert_eq!(config.gap, 37.0);
+        assert_eq!(config.container_padding, 37.0);
         assert_eq!(config.floating_move_step, 31.0);
-        assert_eq!(config.backdrop_spread, 18.5);
         assert_eq!(config.key_bindings[0].command, HotkeyCommand::Reconcile);
 
         let final_fallback = load_from_source("gap = )", None);
-        assert_eq!(final_fallback.gap, 12.0);
+        assert_eq!(final_fallback.container_padding, 6.0);
         assert_eq!(final_fallback.key_bindings.len(), 0);
     }
 }

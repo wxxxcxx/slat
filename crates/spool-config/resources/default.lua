@@ -1,8 +1,14 @@
 -- Spool configuration.
+-- This file is optional: when it is missing Spool runs on the built-in
+-- defaults and never creates it automatically.
 -- Every field is optional; anything you omit keeps the built-in default.
 
-padding = { top = 12, bottom = 12, left = 12, right = 12 }
-gap = 12
+-- Inset from the display's visible frame to the Space's inner area.
+spacePadding = { top = 6, bottom = 6, left = 6, right = 6 }
+
+-- Uniform inset from each container rect to its usable (window) rect.
+-- Adjacent windows are 2 * containerPadding apart.
+containerPadding = 6
 loopHz = 60
 floatingMoveStep = 24
 offscreenCorner = "bottomRight"

@@ -103,7 +103,7 @@ fn check_accepts_valid_files_and_rejects_invalid_files_without_rewriting_them() 
 
     fs::write(
         &path,
-        r#"gap = 21
+        r#"containerPadding = 21
 keys = {
   { chord = "alt+shift+h", action = "swap", direction = "left" },
 }
@@ -125,7 +125,7 @@ keys = {
     );
     assert!(effective.stderr.is_empty());
 
-    let invalid_source = "gap = 'wide'\n";
+    let invalid_source = "containerPadding = 'wide'\n";
     fs::write(&path, invalid_source).unwrap();
     let invalid = run(&home, &["config", "check"]);
     assert_eq!(invalid.status.code(), Some(1));
@@ -134,7 +134,7 @@ keys = {
     assert_eq!(
         stderr,
         format!(
-            "spool: config error at {}: config.lua: global 'gap' is string, expected a number\n",
+            "spool: config error at {}: config.lua: global 'containerPadding' is string, expected a number\n",
             path.display()
         )
     );

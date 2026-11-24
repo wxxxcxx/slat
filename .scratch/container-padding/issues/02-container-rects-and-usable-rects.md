@@ -1,6 +1,6 @@
 # 02 — 布局几何：容器矩形密铺，窗口可用区域内收
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 Requires: none
 
@@ -56,3 +56,13 @@ cargo test -p spool-daemon
 
 1. 旧配置迁移为 `spacePadding = 6 / containerPadding = 6` 后，窗口 frame 与迁移前逐像素一致。 `待人工验收`
 2. 两个窗口之间的可见缝、屏幕四边留白与旧布局一致。 `待人工验收`
+
+## Answer
+
+已实现。`compute_container_layout` 让子容器矩形按 ratios 密铺，不再扣 gap；
+`compute_layout` 对叶节点返回容器矩形内收 `container_padding` 的可用区域，对 split
+节点保留容器矩形。窗口写入、替身代理与截图继续读叶矩形，因此无需改接口。
+新增测试覆盖：相邻窗口距离 = `2 × containerPadding`、嵌套 split 同距、
+`containerPadding = 0` 相接、过大时钳到 0、容器矩形无重叠密铺。
+`cargo test -p spool-domain` 192 passed，`cargo test -p spool-daemon` 269 passed。
+真机项保持 `待人工验收`。

@@ -1,6 +1,6 @@
 # 01 — 配置：spacePadding + containerPadding，gap 弃用
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 Requires: none
 
@@ -60,3 +60,13 @@ cargo test -p spool --test config_cli
 1. `spool config check` 在旧配置上打印迁移警告但仍返回新默认值。
    `待人工验收`
 2. 用新配置启动 daemon，启动日志包含 `configContainerPadding = 6`。 `待人工验收`
+
+## Answer
+
+已实现。`LayoutConfig` 现在是 `space_padding: LayoutPadding`（默认四边 6）与
+`container_padding: f64`（默认 6），`gap` / `backdrop_spread` 已删除。parser 读
+`spacePadding` 表与 `containerPadding` 数值；旧 `padding` / `gap` / `backdropSpread`
+被忽略并在 stderr 各打一条迁移警告。`default.lua` 与启动日志已同步。
+`cargo test -p spool-domain` 192 passed，`cargo test -p spool-config` 29 passed，
+`cargo test -p spool-daemon` 269 passed，`cargo test -p spool --test config_cli` 3 passed。
+真机项保持 `待人工验收`。
