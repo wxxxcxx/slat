@@ -6,6 +6,9 @@ use super::*;
 
 const RECONCILE_RPC_TIMEOUT: Duration = Duration::from_secs(12);
 const RECONCILE_START_TIMEOUT: Duration = Duration::from_secs(6);
+const SPACE_PRECONDITION_TIMEOUT: Duration = Duration::from_secs(3);
+const SPACE_PRECONDITION_INTERVAL: Duration = Duration::from_millis(100);
+const FAILURE_DUMP_ARTIFACT: &str = "reconcile-failure-dump.json";
 
 pub(super) fn probe_manual_reconcile(
     desktop: &SystemDesktop,
@@ -18,10 +21,17 @@ pub(super) fn probe_manual_reconcile(
     let daemon_root = root.join("daemon-reconcile");
     fs::create_dir_all(&daemon_root)
         .map_err(|error| format!("create reconcile daemon dir: {error}"))?;
+    // The temporary daemon only chains the Space that is current when it
+    // boots, so a fixture split across Spaces must be repaired or refused
+    // before the daemon starts, not diagnosed after a six second wait.
+    normalize_reconcile_space(desktop, window_ids)?;
     let socket = probe_socket_path("reconcile");
     let mut child = spawn_probe_daemon_with_windows(&daemon, window_ids, &daemon_root, &socket)?;
 
     let probe_result = run_manual_reconcile(desktop, window_ids, &daemon_root, &socket);
+    if probe_result.is_err() {
+        capture_failure_dump(&socket, &daemon_root);
+    }
     let quit_result = send_probe_rpc(
         &socket,
         r#"{"id":"reconcile-quit","method":"quit"}"#,
@@ -43,6 +53,211 @@ pub(super) fn probe_manual_reconcile(
     probe_result.and(quit_result)
 }
 
+/// The single Space every helper belongs to, or the split that prevents one.
+///
+/// A helper with no readable Space, or helpers spread over more than one
+/// Space, cannot be chained by a daemon that only knows its current Space, so
+/// the caller must repair or refuse the fixture instead of waiting for
+/// adoption.
+fn shared_helper_space(
+    membership: &[(WindowId, Vec<spool_domain::SpaceId>)],
+) -> Result<spool_domain::SpaceId, String> {
+    let mut spaces = Vec::new();
+    for (window_id, window_spaces) in membership {
+        if window_spaces.is_empty() {
+            return Err(format!("helper #{} reported no Space", window_id.0));
+        }
+        for space in window_spaces {
+            if !spaces.contains(space) {
+                spaces.push(*space);
+            }
+        }
+    }
+    match spaces.as_slice() {
+        [space] => Ok(*space),
+        [] => Err("no helper reported a Space".into()),
+        _ => Err(format!(
+            "helpers are split across Spaces: {}",
+            membership
+                .iter()
+                .map(|(window_id, window_spaces)| {
+                    format!("#{} -> {:?}", window_id.0, window_spaces)
+                })
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+fn helper_space_membership(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+) -> Result<Vec<(WindowId, Vec<spool_domain::SpaceId>)>, ProbeFailure> {
+    window_ids
+        .iter()
+        .map(|window_id| {
+            desktop
+                .spaces_of_window(*window_id)
+                .map(|spaces| (*window_id, spaces.unwrap_or_default()))
+                .map_err(|error| {
+                    ProbeFailure::Failed(format!(
+                        "reconcile helper #{} Space read: {error}",
+                        window_id.0
+                    ))
+                })
+        })
+        .collect()
+}
+
+fn wait_for_helper_membership(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+    accept: impl Fn(&[(WindowId, Vec<spool_domain::SpaceId>)]) -> bool,
+) -> Result<Vec<(WindowId, Vec<spool_domain::SpaceId>)>, ProbeFailure> {
+    let deadline = Instant::now() + SPACE_PRECONDITION_TIMEOUT;
+    loop {
+        let membership = helper_space_membership(desktop, window_ids)?;
+        if accept(&membership) {
+            return Ok(membership);
+        }
+        if Instant::now() >= deadline {
+            return Err(ProbeFailure::Failed(format!(
+                "reconcile helper Space precondition did not settle: {membership:?}"
+            )));
+        }
+        pump_main_loop(SPACE_PRECONDITION_INTERVAL);
+    }
+}
+
+/// Make every reconcile helper live in the Space the daemon will adopt.
+///
+/// The helpers are created by a separate AppKit process whose
+/// orderFront/activate can move the desktop to another Space mid-creation, and
+/// a helper created before that switch stays behind. Normalize instead of
+/// reporting "never adopted" six seconds later: activate the Space the helpers
+/// share, or move a split fixture back onto the active Space.
+fn normalize_reconcile_space(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+) -> Result<(), ProbeFailure> {
+    let display = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("reconcile display read: {error}")))?
+        .into_iter()
+        .find(|display| display.is_active)
+        .ok_or_else(|| ProbeFailure::Failed("reconcile probe had no active display".into()))?;
+    let membership = wait_for_helper_membership(desktop, window_ids, |membership| {
+        membership
+            .iter()
+            .all(|(_, window_spaces)| !window_spaces.is_empty())
+    })?;
+    match shared_helper_space(&membership) {
+        Ok(target) => {
+            let current = desktop
+                .current_space(&display.id)
+                .map_err(|error| ProbeFailure::Failed(format!("reconcile current Space: {error}")))?
+                .ok_or_else(|| {
+                    ProbeFailure::Failed("reconcile display reported no current Space".into())
+                })?;
+            if current == target {
+                probe_log!(
+                    "reconcile_space=current space:{} helpers:{}",
+                    target.0,
+                    window_ids.len()
+                );
+                return Ok(());
+            }
+            probe_log!(
+                "reconcile_space=switching from:{} to:{}",
+                current.0,
+                target.0
+            );
+            match desktop.switch_space(target, &display.id) {
+                SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
+                outcome => {
+                    return Err(ProbeFailure::Failed(format!(
+                        "reconcile helper Space switch to #{} was {}",
+                        target.0,
+                        outcome.as_str()
+                    )));
+                }
+            }
+            let deadline = Instant::now() + SPACE_PRECONDITION_TIMEOUT;
+            loop {
+                let current = desktop.current_space(&display.id).ok().flatten();
+                let active = desktop.active_space().ok().flatten();
+                if current == Some(target) && active == Some(target) {
+                    break;
+                }
+                if Instant::now() >= deadline {
+                    return Err(ProbeFailure::Failed(format!(
+                        "reconcile helper Space switch to #{} did not settle: current={current:?} active={active:?}",
+                        target.0
+                    )));
+                }
+                pump_main_loop(SPACE_PRECONDITION_INTERVAL);
+            }
+            Ok(())
+        }
+        Err(split) => {
+            let active = desktop
+                .active_space()
+                .map_err(|error| ProbeFailure::Failed(format!("reconcile active Space: {error}")))?
+                .ok_or_else(|| {
+                    ProbeFailure::Failed("reconcile probe had no active Space".into())
+                })?;
+            probe_log!(
+                "reconcile_space=repairing split:{} target:{}",
+                split,
+                active.0
+            );
+            match desktop.move_windows_to_space(window_ids, active) {
+                spool_domain::WindowSpaceMoveOutcome::Dispatched
+                | spool_domain::WindowSpaceMoveOutcome::Indeterminate => {}
+                outcome => {
+                    return Err(ProbeFailure::Failed(format!(
+                        "reconcile helper Space split could not be repaired ({outcome:?}): {split}"
+                    )));
+                }
+            }
+            wait_for_helper_membership(
+                desktop,
+                window_ids,
+                |membership| matches!(shared_helper_space(membership), Ok(space) if space == active),
+            )?;
+            probe_log!("reconcile_space=repaired space:{}", active.0);
+            Ok(())
+        }
+    }
+}
+
+/// Persist a failure-time `dump` so the next reader can tell a daemon that
+/// never chained the window from a layout command that never wrote a frame.
+fn capture_failure_dump(socket: &Path, daemon_root: &Path) {
+    let directory = std::env::var_os(EVIDENCE_DIR_ENV)
+        .map(PathBuf::from)
+        .unwrap_or_else(|| daemon_root.to_path_buf());
+    let response = send_probe_rpc(
+        socket,
+        r#"{"id":"reconcile-failure-dump","method":"dump"}"#,
+        RECONCILE_RPC_TIMEOUT,
+    );
+    match response.and_then(|response| {
+        write_failure_dump(&directory, &response)
+            .map_err(|error| ProbeFailure::Failed(format!("write failure dump: {error}")))
+    }) {
+        Ok(path) => probe_log!("reconcile_failure_dump={}", path.display()),
+        Err(error) => probe_log!("reconcile_failure_dump=unavailable error:{error:?}"),
+    }
+}
+
+fn write_failure_dump(directory: &Path, contents: &str) -> std::io::Result<PathBuf> {
+    fs::create_dir_all(directory)?;
+    let path = directory.join(FAILURE_DUMP_ARTIFACT);
+    fs::write(&path, contents)?;
+    Ok(path)
+}
+
 fn run_manual_reconcile(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
@@ -56,7 +271,7 @@ fn run_manual_reconcile(
         RECONCILE_START_TIMEOUT,
     )?;
     wait_for_initial_reconcile(socket)?;
-    let initial_tree = wait_for_chain(socket, window_ids)?;
+    let initial_tree = wait_for_chain(desktop, socket, window_ids)?;
     let initial_frame =
         wait_for_stable_frame(desktop, window_ids[0], None, RECONCILE_START_TIMEOUT)?;
     let profile_set = query_layout(
@@ -96,7 +311,7 @@ fn run_manual_reconcile(
         RECONCILE_START_TIMEOUT,
     )?;
     wait_for_reconcile_quiescence(socket, Duration::from_millis(500))?;
-    let before_tree = wait_for_chain(socket, window_ids)?;
+    let before_tree = wait_for_chain(desktop, socket, window_ids)?;
     if current_tree_window_order(&before_tree)? == initial_order {
         return Err(ProbeFailure::Failed(format!(
             "reconcile probe Window Chain order did not change: {before_tree}"
@@ -227,6 +442,7 @@ fn wait_for_reconcile_quiescence(socket: &Path, stable_for: Duration) -> Result<
 }
 
 fn wait_for_chain(
+    desktop: &SystemDesktop,
     socket: &Path,
     window_ids: &[WindowId],
 ) -> Result<serde_json::Value, ProbeFailure> {
@@ -240,8 +456,13 @@ fn wait_for_chain(
             return Ok(tree);
         }
         if Instant::now() >= deadline {
+            // A helper left in another Space looks identical to a daemon that
+            // never adopted it; name the Space facts so the next reader can
+            // tell the precondition apart from an adoption defect.
+            let membership = helper_space_membership(desktop, window_ids).unwrap_or_default();
+            let active = desktop.active_space().ok().flatten();
             return Err(ProbeFailure::Failed(format!(
-                "daemon never adopted reconcile helper windows: {tree}"
+                "daemon never adopted reconcile helper windows: {tree}; active space: {active:?}; helper spaces: {membership:?}"
             )));
         }
         thread::sleep(Duration::from_millis(50));
@@ -390,4 +611,61 @@ fn collect_tree_window_order(
         collect_tree_window_order(child, order)?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FAILURE_DUMP_ARTIFACT, shared_helper_space, write_failure_dump};
+    use spool_domain::{SpaceId, WindowId};
+
+    #[test]
+    fn helpers_in_one_space_share_it() {
+        let membership = [
+            (WindowId(1), vec![SpaceId(7)]),
+            (WindowId(2), vec![SpaceId(7)]),
+        ];
+
+        assert_eq!(shared_helper_space(&membership), Ok(SpaceId(7)));
+    }
+
+    #[test]
+    fn a_split_fixture_names_every_helper_and_space() {
+        let membership = [
+            (WindowId(184897), vec![SpaceId(3794)]),
+            (WindowId(184898), vec![SpaceId(1)]),
+        ];
+
+        let error = shared_helper_space(&membership).unwrap_err();
+        assert!(error.contains("#184897 -> [SpaceId(3794)]"), "{error}");
+        assert!(error.contains("#184898 -> [SpaceId(1)]"), "{error}");
+    }
+
+    #[test]
+    fn an_unreadable_helper_space_is_not_assumed() {
+        let membership = [(WindowId(1), Vec::new())];
+
+        let error = shared_helper_space(&membership).unwrap_err();
+        assert!(error.contains("helper #1 reported no Space"), "{error}");
+    }
+
+    #[test]
+    fn the_failure_dump_lands_in_the_evidence_directory() {
+        let directory = std::env::temp_dir().join(format!(
+            "spool-reconcile-dump-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_nanos())
+                .unwrap_or_default()
+        ));
+
+        let path = write_failure_dump(&directory, r#"{"success":true}"#).unwrap();
+
+        assert_eq!(path, directory.join(FAILURE_DUMP_ARTIFACT));
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            r#"{"success":true}"#
+        );
+        std::fs::remove_dir_all(&directory).unwrap();
+    }
 }
