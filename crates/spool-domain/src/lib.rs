@@ -109,7 +109,7 @@ pub use presentation::{
     SlotDragHandlePresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
-    DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,
+    DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,
 };
 pub use restore::{
     RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE, RescueOutcome, RescueSummary,

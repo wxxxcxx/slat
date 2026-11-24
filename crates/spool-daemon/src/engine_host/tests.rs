@@ -6068,6 +6068,151 @@ fn startup_builds_the_window_chain_in_snapshot_order_and_focuses_the_last_discov
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 }
 
+/// A background application opening a window must not become the Focus Owner
+/// just because it was inserted last. The same pass reads the system focus
+/// after the layout, so the window the user is actually using keeps focus.
+#[test]
+fn membership_change_keeps_the_system_focus_owner_over_the_new_window() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    // Drain whatever the startup reconcile left behind so the assertion below
+    // can only see a mark this pass produced.
+    let _ = host.scheduler.take_for_tick();
+
+    world.borrow_mut().windows.push(live_window(WindowId(3)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+
+    host.sync_visible_spaces(true);
+
+    assert_eq!(
+        host.engine.focus_owner(),
+        FocusOwner::Tiling(WindowId(1)),
+        "a newly appeared window must not steal focus from the system focus fact"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the adopted focus must be persistent state, not a correction left for another pass"
+    );
+}
+
+/// The mirror case: when the system already focuses one of the new windows,
+/// the pass must adopt that fact instead of the last-inserted derivation.
+#[test]
+fn membership_change_adopts_system_focus_that_already_moved_to_a_new_window() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+
+    {
+        let mut world = world.borrow_mut();
+        world.windows.push(live_window(WindowId(3)));
+        world.windows.push(live_window(WindowId(4)));
+        world.spaces.insert(WindowId(3), vec![SpaceId(7)]);
+        world.spaces.insert(WindowId(4), vec![SpaceId(7)]);
+        // Insertion order would focus the last discovery (4); the system
+        // focus fact already names the first of the two new windows.
+        world.focused_window = Some(WindowId(3));
+    }
+
+    host.sync_visible_spaces(true);
+
+    assert_eq!(
+        host.engine.focus_owner(),
+        FocusOwner::Tiling(WindowId(3)),
+        "the system focus fact wins over the last-inserted derivation"
+    );
+}
+
+/// An unreadable focus fact during a membership change keeps the derived owner
+/// and reuses the existing bounded retry and one-diagnostic contract.
+#[test]
+fn membership_change_with_unreadable_focus_keeps_the_owner_and_schedules_one_retry() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    let unreadable_reports = || {
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == "focused window unreadable")
+            .count()
+    };
+    let reported_before = unreadable_reports();
+
+    world.borrow_mut().windows.push(live_window(WindowId(3)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    world.borrow_mut().fail_focused_window = true;
+
+    host.sync_visible_spaces(true);
+
+    assert_eq!(
+        host.engine.focus_owner(),
+        FocusOwner::Tiling(WindowId(3)),
+        "an unreadable fact is not evidence that focus moved, so the owner is retained"
+    );
+    assert_eq!(
+        unreadable_reports(),
+        reported_before + 1,
+        "one failure episode reports one diagnostic"
+    );
+    assert_eq!(
+        host.focus_read_retries, 1,
+        "the unreadable fact schedules exactly one bounded retry"
+    );
+    assert_eq!(
+        host.scheduler
+            .dirty_reason_counts()
+            .get(&spool_domain::DirtyReason::FocusUnreadable)
+            .copied(),
+        Some(1),
+        "the retry is scheduled through the existing unreadable-focus reason"
+    );
+}
+
+/// A vanished window's derived replacement must not beat the system focus fact
+/// either: closing a window is a membership change like an appearance.
+#[test]
+fn membership_change_after_a_window_vanishes_adopts_the_system_focus() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.push(live_window(WindowId(3)));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    assert_eq!(host.engine.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+
+    {
+        let mut world = world.borrow_mut();
+        world.windows.retain(|live| live.id() != WindowId(1));
+        world.spaces.remove(&WindowId(1));
+        // The chain replacement would pick window 2; the system focus landed
+        // on window 3.
+        world.focused_window = Some(WindowId(3));
+    }
+
+    host.sync_visible_spaces(true);
+
+    assert_eq!(
+        host.engine.focus_owner(),
+        FocusOwner::Tiling(WindowId(3)),
+        "a vanished window's derived replacement must not beat the system focus fact"
+    );
+}
+
 #[test]
 fn toggle_and_window_chain_share_the_engine_command_entry() {
     let mut host = host();

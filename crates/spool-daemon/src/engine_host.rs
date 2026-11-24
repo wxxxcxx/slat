@@ -28,11 +28,11 @@ use spool_domain::{
     LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
     PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect,
     SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
-    SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving, SyncStep,
-    SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, backdrop_surfaces,
-    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
+    SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving, SystemEventObserving,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
+    WindowWriteError, WindowWriting, backdrop_surfaces, resolve_display_target,
+    resolve_space_target, split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -2581,17 +2581,13 @@ where
             .map(|(space, _)| *space)
             .collect::<BTreeSet<_>>();
         self.cancel_pointer_interactions_not_visible(&visible_space_ids);
-        let mut membership_changed = false;
         let mut complete = true;
         for (space, display) in &visible {
             complete &= self.adopt_space_if_needed(*space, display);
-            match self.reconcile_membership(*space, display) {
-                Ok(changed) => membership_changed |= changed,
-                Err(error) => {
-                    self.report_error("reconcile read failed", error);
-                    complete = false;
-                    continue;
-                }
+            if let Err(error) = self.reconcile_membership(*space, display) {
+                self.report_error("reconcile read failed", error);
+                complete = false;
+                continue;
             }
             if apply_layout {
                 self.apply_layout_for(display);
@@ -2614,11 +2610,12 @@ where
             self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
-        for step in SyncStep::steps(membership_changed) {
-            if step == SyncStep::FocusCheck {
-                self.check_and_update_focus(&visible_space_ids);
-            }
-        }
+        // Membership changes are the case this check exists for: inserting a
+        // discovered window moves the derived Focus Owner to the last window
+        // in the batch, so the focus fact this pass reads must get the final
+        // say. A layout step never replaces that fact with a newer one, so
+        // this is unconditional rather than gated on membership changes.
+        self.check_and_update_focus(&visible_space_ids);
         // Multi-display reconciliation temporarily visits every visible
         // Space. Publish the complete Visible Space set after that traversal
         // and focus adoption are complete, so stale handles disappear even on
@@ -2758,7 +2755,7 @@ where
         &mut self,
         current_space: spool_domain::SpaceId,
         display: &DisplayInfo,
-    ) -> Result<bool, String> {
+    ) -> Result<(), String> {
         let current_windows = self.current_managed_live_windows(display)?;
         let current_ids = current_windows
             .iter()
@@ -2793,12 +2790,11 @@ where
             .unwrap_or_default()
             .into_iter()
             .collect::<BTreeSet<_>>();
-        let mut changed = false;
 
         // A window that is now current cannot linger in another Known Space,
         // in that Space's Window Chain or in its Floating Layer. Forget the
         // whole batch after snapshotting each Space's original slots.
-        changed |= self.forget_windows_from_other_spaces_and_dismiss(
+        self.forget_windows_from_other_spaces_and_dismiss(
             &current_windows
                 .iter()
                 .map(spool_domain::LiveWindow::id)
@@ -2809,7 +2805,6 @@ where
             .engine
             .reconcile_live_windows(&current_windows, display.visible_frame);
         self.activate_restored_windows(reconciled);
-        changed |= current_ids.difference(&managed_before).next().is_some();
 
         let missing = managed_before
             .difference(&current_ids)
@@ -2884,7 +2879,6 @@ where
         if !removals.is_empty() {
             self.engine
                 .remove_windows_from_space(current_space, &removals);
-            changed = true;
         }
         for (window_id, target_space, was_floating) in moves {
             self.standins.dismiss(window_id);
@@ -2965,7 +2959,6 @@ where
             }
             if !removals.is_empty() {
                 self.engine.remove_windows_from_space(space, &removals);
-                changed |= space == current_space;
             }
             for (window_id, target_space) in floating_moves {
                 self.engine
@@ -3017,19 +3010,15 @@ where
                         })
                         .map(|candidate| candidate.visible_frame)
                         .unwrap_or(display.visible_frame);
-                    if self
-                        .engine
-                        .insert_into_initialized_space(target_space, window.id, bounds)
-                    {
-                        changed |= target_space == current_space;
-                    }
+                    self.engine
+                        .insert_into_initialized_space(target_space, window.id, bounds);
                 }
             }
         }
 
         let managed_ids = self.engine.managed_window_ids();
         self.observe_managed_applications(&managed_ids);
-        Ok(changed)
+        Ok(())
     }
 
     fn observe_managed_applications(&mut self, window_ids: &[WindowId]) {

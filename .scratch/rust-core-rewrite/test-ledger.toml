@@ -503,7 +503,7 @@ legacy_declaration_count = 7
 contracts = ["syncticktests-1"]
 owner = "18 + 20 + 25"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/reconcile.rs SyncStep ordering plus layout-on-every-tick tests", "crates/spool-daemon/src/engine_host.rs unchanged-membership layout pass tests", "ticket 18 retains focus re-check behavior while ticket 20 retains the layout step", "scripts/test-e2e.py asserts Rust reconcile ran/queued/disabled surfaces over real UDS" ]
+replacement = [ "crates/spool-domain/src/reconcile.rs dirty-mark coalescing tests", "crates/spool-daemon/src/engine_host.rs unchanged-membership layout pass tests", "crates/spool-daemon/src/engine_host/tests.rs::membership_change_keeps_the_system_focus_owner_over_the_new_window replaces crates/spool-domain/src/reconcile.rs::sync_tick_always_lays_out_and_only_checks_focus_without_membership_change and asserts the focus check runs after a membership-change layout pass; the unchanged-membership branch stays covered by crates/spool-daemon/src/engine_host/tests.rs::system_focus_can_adopt_a_window_on_another_visible_display", "scripts/test-e2e.py asserts Rust reconcile ran/queued/disabled surfaces over real UDS" ]
 evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-e2e" ]
 coverage_retained = true
 

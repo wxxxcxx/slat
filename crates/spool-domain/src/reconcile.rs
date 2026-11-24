@@ -203,25 +203,9 @@ impl ReconcileScheduler {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SyncStep {
-    Layout,
-    FocusCheck,
-}
-
-impl SyncStep {
-    pub fn steps(membership_changed: bool) -> Vec<Self> {
-        if membership_changed {
-            vec![Self::Layout]
-        } else {
-            vec![Self::Layout, Self::FocusCheck]
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep};
+    use super::{DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler};
 
     #[test]
     fn events_only_mark_dirty_until_flush() {
@@ -317,15 +301,6 @@ mod tests {
                 .take_for_tick()
                 .expect("the second tick sees the mid-flush fact")
                 .contains(DirtyReason::WindowMoved)
-        );
-    }
-
-    #[test]
-    fn sync_tick_always_lays_out_and_only_checks_focus_without_membership_change() {
-        assert_eq!(SyncStep::steps(true), vec![SyncStep::Layout]);
-        assert_eq!(
-            SyncStep::steps(false),
-            vec![SyncStep::Layout, SyncStep::FocusCheck]
         );
     }
 
