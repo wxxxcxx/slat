@@ -108,14 +108,16 @@ loopHz = 60                        -- target loop cadence, 1-120 integer; defaul
 windowCornerRadius = 10
 
 -- 状态底板：只在焦点、拖动、调整比例、最大化时出现，不是每个窗口常驻的边框。
--- 每个状态只配两个颜色；"none" 表示不画这一项，两个都写 "none" 等于关掉该状态。
+-- 每个状态只配两个颜色；"none" 表示不画这一项。backdrop 侧两个都是 "none"
+-- 时该状态视为未配置，优先级下沉到下一个适用状态。
+-- 拖动三态的 border 保留给后续 Floating overlay 阶段绘制，backdrop 不使用。
 backdrop = {
   enabled            = true,
   focus              = { background = "none", border = "white" },
   dragSource         = { background = "none", border = "white" },
   dragTarget         = { background = "none", border = "accent" },
   dragTargetActive   = { background = "none", border = "white" },
-  splitResize        = { background = "none", border = "accent" },
+  splitResize        = { background = "accent", border = "accent" },
   maximized          = { background = "none", border = "accent" },
 }
 
@@ -189,14 +191,14 @@ keys = {
 底板画在容器的 padding 带里（矩形 = 该叶容器的 Container Rect，见 `containerPadding`），
 只在状态成立时出现：
 
-| 状态 | 何时出现 | 默认边框 |
-| --- | --- | --- |
-| `focus` | 平铺焦点所在的窗口（常态） | `white`，1pt |
-| `dragSource` | 正在拖动的 Slot 源窗口 | 由 Floating overlay 绘制，backdrop 只用 `background` |
-| `dragTarget` | 拖动时其它候选目标槽位 | 由 Floating overlay 绘制，backdrop 只用 `background` |
-| `dragTargetActive` | 指针当前悬停的目标槽位 | 由 Floating overlay 绘制，backdrop 只用 `background` |
-| `splitResize` | 按住并拖动 Split Handle 时，被调整的整块区域 | `accent`，1pt |
-| `maximized` | `⌥Enter` 放大的窗口（屏幕可用区边缘） | `accent`，1pt |
+| 状态 | 何时出现 | 默认 `background` | 默认 `border` | backdrop 是否画边框 |
+| --- | --- | --- | --- | --- |
+| `focus` | 平铺焦点所在的窗口（常态） | `none`（保留磨砂） | `white`，1pt | 是 |
+| `dragSource` | 正在拖动的 Slot 源窗口 | `none` | `white`（给 overlay） | 否 |
+| `dragTarget` | 拖动时其它候选目标槽位 | `none` | `accent`（给 overlay） | 否 |
+| `dragTargetActive` | 指针当前悬停的目标槽位 | `none` | `white`（给 overlay） | 否 |
+| `splitResize` | 按住并拖动 Split Handle 时，被调整的整块区域 | `accent`（12% alpha） | `accent`，1pt | 是 |
+| `maximized` | `⌥Enter` 放大的窗口（屏幕可用区边缘） | `none` | `accent`，1pt | 是 |
 
 一个窗口同时满足多个状态时只画一块，优先级
 `dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`。
@@ -209,13 +211,19 @@ keys = {
 - `"white"` / `"label"` / `"accent"`：语义色，`accent` 跟随系统强调色；
 - `"#RRGGBB"` 或 `"#RRGGBBAA"`：sRGB，后者带 alpha。
 
-`background` 是叠在底板材质之上的底色，默认 `"none"` 表示只保留焦点底板原有的磨砂、
-不额外加色——因此**升级后默认外观不变，不需要改任何配置**。三个拖动状态的 `border`
-由 Floating overlay（窗口之上的 T 层）读取，backdrop 不画它们的轮廓；backdrop 只负责
-padding 带里的 `background`。边框宽度与圆角不是配置项：
-宽度沿用各状态的内置值，圆角统一为容器圆角（`windowCornerRadius + containerPadding`）。
-`background` 建议用低 alpha（≤ 0.25）；浅色桌面下白色边框对比不足时，可以把
-`focus.border` 改成 `"#000000"`。
+`background` 是叠在底板材质之上的底色。除 `splitResize` 默认带 12% accent 底色外，
+其余状态默认 `"none"`；焦点底板因此只保留原有的磨砂，不额外加色。语义色用在
+`background` 上时固定 12% alpha；十六进制按字符串里的 alpha（缺省不透明）。
+三个拖动状态的 `border` 保留给后续 Floating overlay（窗口之上的 T 层）阶段读取，
+backdrop 不画它们的轮廓；backdrop 只负责 padding 带里的 `background`。
+边框宽度与圆角不是配置项：宽度沿用各状态的内置值，圆角统一为容器圆角
+（`windowCornerRadius + containerPadding`）。`background` 建议用低 alpha（≤ 0.25）；
+浅色桌面下白色边框对比不足时，可以把 `focus.border` 改成 `"#000000"`。
+
+**升级影响。** 焦点底板逐像素不变，不需要改任何配置。旧的 Slot Drag 轮廓窗口已随
+`SlotDragFeedback` 退役；这是 Floating overlay 落地前的**过渡状态**：拖动源/目标/悬停
+**暂时完全没有轮廓**（只保留你为它们配置的 `background` 底色）。`dragSource` / `dragTarget` /
+`dragTargetActive` 的 `border` 值现在就可以写进配置，但只有 overlay 阶段会读取它。
 
 **从 `padding` / `gap` 迁移。** 旧字段不再读取，也不做静默兼容：加载时会在 stderr 打出迁移警告，`padding` 与 `gap` 都会被忽略。迁移方式是：
 

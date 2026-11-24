@@ -1,12 +1,12 @@
 # 05 — 文档、默认值与迁移收尾
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 02, 03, 04
 Requires: macos-27, visual-observation
 
 Type: task
 
-**解除条件**：02–04 落地，且 owner 对 spec 开放问题的答案已写回 ADR-0029。
+**解除条件**：02–04 已落地，owner 的答案已写回 ADR-0029（2026-11-24）。
 
 ## 目标
 
@@ -75,3 +75,42 @@ swift test --package-path .
 - 不改 runtime 行为；本票只收口文档、默认文件与登记。
 - 不在纯文档提交里改 `docs/agents/real-machine-regression.md` 的 case 区段。
 - 不把真机项标成通过。
+
+## Answer
+
+文档与默认值已收口（w-implement）。
+
+- README「状态底板」一节：六个状态的默认 `background` / `border` 表格、颜色语法、
+  12% 语义 alpha、优先级、最大化几何例外、`border` 归属（拖动三态保留给后续
+  Floating overlay 阶段，backdrop 不画）、以及如实的升级影响（旧 Slot Drag 轮廓已退役，
+  overlay 接管前拖动三态暂时没有轮廓）。Lua 示例已与 `default.lua` 逐项一致
+  （含 `splitResize.background = "accent"`）。
+- `GLOSSARY.md`：新增 Backdrop / Backdrop State / Backdrop Surface，改写 Focus Backdrop、
+  Split Handle、Presentation Spec、Resident Handle Window 与 Slot Drag 词条。
+- `default.lua`：`backdrop` 段补齐六态与注释；与 `BackdropConfig::default()` 逐项相等。
+- `cargo test -p spool --test config_cli` 覆盖 `config show/check` 对 bundled default 的使用。
+- 测试账本：01 票已为删除的焦点放置测试记录替代 evidence；02–04 只改断言、未删除测试。
+
+评审（w-code-review，规范轴 + 规格轴）发现并已修复：README 把 `splitResize` 的默认
+background 写成 `"none"`（与代码/`default.lua` 矛盾，用户照抄会丢底色）；拖动轮廓归属
+用现在时，与「overlay 尚未接管」自相矛盾；迁移句暗示轮廓仍在别处绘制，实际旧轮廓已随
+`SlotDragFeedback` 退役、overlay 前完全没有；默认值表格缺 `background` 列与拖动三态的
+默认 border。均已按代码与 ADR-0029 修正。spec §4 的示例默认值同步修正。
+
+**未完成（留给真机）：** `RM-VISUAL-005` 按证据契约只能在**产生新证据的 runtime commit**
+里登记进 `docs/agents/real-machine-regression.md`；本次未运行真机 probe，也未改该文件。
+下列真机观察项保持 `待人工验收`，因此本票不置 `resolved`。
+
+真机观察步骤（给 owner）：
+
+1. 默认配置启动 daemon，用一个平铺窗口确认焦点底板仍是白 1pt、无额外底色。
+2. `backdrop.focus.border = "#FF3B30"` 重启，确认只有焦点边框变红、位置不变。
+3. 按住 Slot Drag Handle 拖动：确认源/目标**没有** Spool 轮廓（overlay 阶段前预期如此）；
+   给 `dragTarget.background = "accent"` 后重启，确认候选目标的 padding 带出现半透明底色，
+   悬停目标切换时底色跟着换、不闪新窗口。
+4. 按住 Split Handle 拖动：确认被调整的整块区域出现 accent 半透明底 + accent 边框，
+   松手立即消失，比例结果不变。
+5. `⌥Enter` 放大：确认屏幕可用区边缘出现 accent 边框、菜单栏/Dock 不被遮住；再次
+   `⌥Enter` 或关闭窗口后边框消失并回到焦点底板。
+6. 切换 Space 再切回，确认底板立即出现、无残留；`backdrop.enabled = false` 重启后
+   所有底板消失。

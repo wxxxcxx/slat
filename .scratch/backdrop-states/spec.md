@@ -137,7 +137,7 @@ backdrop = {
   dragSource       = { background = "none", border = "white" },
   dragTarget       = { background = "none", border = "accent" },
   dragTargetActive = { background = "none", border = "white" },
-  splitResize      = { background = "none", border = "accent" },
+  splitResize      = { background = "accent", border = "accent" },
   maximized        = { background = "none", border = "accent" },
 }
 ```

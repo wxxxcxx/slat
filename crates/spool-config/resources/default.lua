@@ -19,6 +19,9 @@ windowCornerRadius = 10
 -- Status backdrop: appears only for focus, dragging, split resizing and
 -- maximize; it is not a permanent border around every window. Each colour is
 -- "none", "white", "label", "accent", "#RRGGBB" or "#RRGGBBAA".
+-- A semantic background colour is drawn at 12% alpha; hex keeps its own alpha.
+-- The drag states only use `background` here: their `border` entries are
+-- reserved for the later Floating overlay stage that draws the drag outlines.
 backdrop = {
   enabled = true,
   focus = { background = "none", border = "white" },
