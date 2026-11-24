@@ -869,6 +869,16 @@ fn query_status(
     Ok(snapshot)
 }
 
+/// Whether a completed-reconcile count can be accepted as quiescent.
+///
+/// A daemon that just entered its loop reports zero. Accepting that zero let
+/// the caller start measuring the idle scenario before the startup reconcile
+/// landed, so the reconcile surfaced as a Dirty Mark inside idle. Require at
+/// least one completed pass in addition to an unchanged count.
+fn reconciles_settled(completed: u64, unchanged_for: Duration, stable_for: Duration) -> bool {
+    completed > 0 && unchanged_for >= stable_for
+}
+
 fn wait_for_stable_reconciles(socket: &Path, stable_for: Duration) -> Result<u64, ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(6);
     let started = Instant::now();
@@ -883,10 +893,16 @@ fn wait_for_stable_reconciles(socket: &Path, stable_for: Duration) -> Result<u64
         if current != last {
             last = current;
             unchanged_since = Instant::now();
-        } else if unchanged_since.elapsed() >= stable_for {
+        } else if reconciles_settled(last, unchanged_since.elapsed(), stable_for) {
             probe_log!("engine_loop_reconcile_quiescent=pass completed_reconciles:{last}");
             return Ok(current);
         }
+    }
+    if last == 0 {
+        return Err(ProbeFailure::Failed(
+            "daemon completed no reconcile within the settle budget; status completedReconciles stayed at 0"
+                .into(),
+        ));
     }
     Err(ProbeFailure::Failed(format!(
         "daemon reconciles did not remain quiescent for {stable_for:?}; status completedReconciles kept changing"
@@ -1153,8 +1169,12 @@ fn capture_window(window_id: WindowId, path: &Path) -> Result<(), ProbeFailure> 
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_ps_cpu_time, validate_no_window_transition_churn, window_transition_deltas};
+    use super::{
+        parse_ps_cpu_time, reconciles_settled, validate_no_window_transition_churn,
+        window_transition_deltas,
+    };
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     #[test]
     fn cpu_time_parser_handles_macos_ps_formats() {
@@ -1165,6 +1185,21 @@ mod tests {
         assert_eq!(parse_ps_cpu_time("2380:30.10"), Some(142830.1));
         assert_eq!(parse_ps_cpu_time("not-time"), None);
         assert_eq!(parse_ps_cpu_time("1:99.00"), None);
+    }
+
+    #[test]
+    fn quiescence_requires_a_completed_reconcile_before_the_count_can_settle() {
+        let stable_for = Duration::from_secs(1);
+
+        assert!(
+            !reconciles_settled(0, Duration::from_secs(10), stable_for),
+            "a daemon that has not reconciled yet must not be accepted as quiescent"
+        );
+        assert!(
+            !reconciles_settled(1, Duration::from_millis(500), stable_for),
+            "a completed reconcile still has to remain unchanged for the full window"
+        );
+        assert!(reconciles_settled(1, stable_for, stable_for));
     }
 
     #[test]
