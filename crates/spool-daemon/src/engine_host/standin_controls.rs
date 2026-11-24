@@ -3,7 +3,7 @@
 //! The engine owns every decision here: which controls exist, when the cluster
 //! is visible, which button a press landed on, and whether the action may be
 //! dispatched. The platform only draws and animates. No pointer path reads AX:
-//! capabilities are probed at the reconcile boundary and cached per window.
+//! capabilities are probed at engine-loop boundaries and cached per window.
 
 use super::{ActivationSpaceOrigin, EngineHost};
 use spool_domain::{
@@ -50,7 +50,10 @@ pub(super) struct PendingControlAction {
 
 /// How many Accessibility capability reads one reconcile boundary may take.
 /// Reads never run on the pointer path, so a re-presented stand-in depends on
-/// this budget to become drawable again.
+/// this budget to become drawable again. The stand-in under the pointer is not
+/// queued behind the budget: it takes its read at the engine-loop boundary
+/// before the snapshot-gated reconcile (see
+/// [`EngineHost::refresh_hovered_standin_control_capabilities`]).
 const MAX_CAPABILITY_READS_PER_RECONCILE: usize = 2;
 
 /// The one open Control Menu. Its screen rect is the same rect the engine
@@ -972,79 +975,120 @@ where
                 continue;
             }
             reads += 1;
-            match self.desktop.control_capabilities(window) {
-                Ok(Some(capabilities)) => {
-                    self.controls.capabilities.insert(window, capabilities);
-                    self.controls.stale_capabilities.remove(&window);
-                    // The full-screen fact is the confirmation a dispatched
-                    // fullscreen action waits for. This is the only place the
-                    // engine reads it, and it is a reconcile-boundary read.
-                    if capabilities.is_full_screen
-                        && self.controls.pending.get(&window).is_some_and(|pending| {
-                            pending.action == StandInControlAction::Fullscreen
-                        })
-                    {
-                        self.clear_control_grace(window);
-                    }
-                    self.present_standin_controls(window);
-                    if self.controls.menu_is_open_for(window) {
-                        // A control that vanished from the window must vanish
-                        // from an open menu too; a merely disabled one keeps
-                        // its greyed row.
-                        if capabilities
-                            .availability(StandInControl::Fullscreen)
-                            .available
-                        {
-                            self.present_standin_control_menu(window);
-                        } else {
-                            self.close_standin_control_menu();
-                        }
-                    }
-                }
-                Ok(None) => {
-                    // The window is no longer readable, so what was read for
-                    // it is not evidence about anything on screen. Forget it
-                    // rather than drawing a stale cluster; a later successful
-                    // read (or the window's disappearance) decides the rest.
-                    self.controls.capabilities.remove(&window);
-                    self.controls.stale_capabilities.remove(&window);
-                }
-                Err(error @ ReadError::AccessibilityDenied) => {
-                    // Without Accessibility no control can be honoured, so the
-                    // cluster is hidden (not drawn dead) and the refusal is
-                    // diagnosed once in the desktop category.
-                    self.controls.accessibility_denied = true;
-                    self.hide_standin_controls();
-                    if !self.controls.reported_accessibility_denied {
-                        self.controls.reported_accessibility_denied = true;
-                        let mut fields = BTreeMap::new();
-                        fields.insert("reason".into(), error.to_string());
-                        self.desktop_diagnostics.report(DiagnosticEvent::new(
-                            spool_domain::DiagnosticLevel::Error,
-                            "stand-in control capabilities unavailable",
-                            fields,
-                            BTreeMap::new(),
-                        ));
-                    }
-                }
-                Err(error) => {
-                    if self.controls.reported_read_failures.insert(window) {
-                        let mut fields = BTreeMap::new();
-                        fields.insert("window".into(), window.0.to_string());
-                        fields.insert("reason".into(), error.to_string());
-                        self.desktop_diagnostics.report(DiagnosticEvent::new(
-                            spool_domain::DiagnosticLevel::Info,
-                            "stand-in control capabilities unreadable",
-                            fields,
-                            BTreeMap::new(),
-                        ));
-                    }
-                }
-            }
+            self.read_standin_control_capabilities(window);
         }
         if deferred_unread && !self.controls.accessibility_denied {
             self.scheduler
                 .mark_dirty(DirtyReason::StandinCapabilityPending);
+        }
+    }
+
+    /// Take the one capability read a hover reveal is waiting on, at the
+    /// engine-loop boundary.
+    ///
+    /// The reconcile pass that normally takes this read is gated on a fresh AX
+    /// window snapshot generation and spends its budget on at most two
+    /// stand-ins per pass. A hover reveals nothing until its window's
+    /// capabilities are known, so routing the first read only through a
+    /// snapshot-gated reconcile makes the cluster wait for a full capture of
+    /// every application -- the delay that shows up as a cluster fading in a
+    /// second late. The read is a direct per-window Accessibility query that
+    /// needs no snapshot generation, so the hovered window takes it here, one
+    /// window per loop boundary, and the reveal lands in the same iteration.
+    /// Still not on the pointer path: the pointer only records the hover.
+    pub(super) fn refresh_hovered_standin_control_capabilities(&mut self) {
+        if !self.controls.enabled() || self.controls.accessibility_denied {
+            return;
+        }
+        let Some(window) = self.controls.hovered else {
+            return;
+        };
+        if self.controls.knows_capabilities(window) {
+            return;
+        }
+        // A stand-in that left the screen between the pointer event and this
+        // boundary has nothing to draw, and its capabilities would be dropped
+        // by the next refresh anyway.
+        if !self.standins.presented_windows().contains(&window) {
+            return;
+        }
+        self.read_standin_control_capabilities(window);
+    }
+
+    /// Read one window's control capabilities and apply the result: store them
+    /// and re-present the cluster and menu, or forget what was read when the
+    /// window is no longer readable.
+    fn read_standin_control_capabilities(&mut self, window: WindowId) {
+        match self.desktop.control_capabilities(window) {
+            Ok(Some(capabilities)) => {
+                self.controls.capabilities.insert(window, capabilities);
+                self.controls.stale_capabilities.remove(&window);
+                // The full-screen fact is the confirmation a dispatched
+                // fullscreen action waits for. This is the only place the
+                // engine reads it, and it is a reconcile-boundary read.
+                if capabilities.is_full_screen
+                    && self
+                        .controls
+                        .pending
+                        .get(&window)
+                        .is_some_and(|pending| pending.action == StandInControlAction::Fullscreen)
+                {
+                    self.clear_control_grace(window);
+                }
+                self.present_standin_controls(window);
+                if self.controls.menu_is_open_for(window) {
+                    // A control that vanished from the window must vanish
+                    // from an open menu too; a merely disabled one keeps
+                    // its greyed row.
+                    if capabilities
+                        .availability(StandInControl::Fullscreen)
+                        .available
+                    {
+                        self.present_standin_control_menu(window);
+                    } else {
+                        self.close_standin_control_menu();
+                    }
+                }
+            }
+            Ok(None) => {
+                // The window is no longer readable, so what was read for
+                // it is not evidence about anything on screen. Forget it
+                // rather than drawing a stale cluster; a later successful
+                // read (or the window's disappearance) decides the rest.
+                self.controls.capabilities.remove(&window);
+                self.controls.stale_capabilities.remove(&window);
+            }
+            Err(error @ ReadError::AccessibilityDenied) => {
+                // Without Accessibility no control can be honoured, so the
+                // cluster is hidden (not drawn dead) and the refusal is
+                // diagnosed once in the desktop category.
+                self.controls.accessibility_denied = true;
+                self.hide_standin_controls();
+                if !self.controls.reported_accessibility_denied {
+                    self.controls.reported_accessibility_denied = true;
+                    let mut fields = BTreeMap::new();
+                    fields.insert("reason".into(), error.to_string());
+                    self.desktop_diagnostics.report(DiagnosticEvent::new(
+                        spool_domain::DiagnosticLevel::Error,
+                        "stand-in control capabilities unavailable",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
+            }
+            Err(error) => {
+                if self.controls.reported_read_failures.insert(window) {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), window.0.to_string());
+                    fields.insert("reason".into(), error.to_string());
+                    self.desktop_diagnostics.report(DiagnosticEvent::new(
+                        spool_domain::DiagnosticLevel::Info,
+                        "stand-in control capabilities unreadable",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
+            }
         }
     }
 

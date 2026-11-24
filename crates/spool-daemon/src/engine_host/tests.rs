@@ -16091,6 +16091,38 @@ fn a_cluster_with_no_capability_read_yet_is_never_drawn_dead() {
 }
 
 #[test]
+fn hover_reveals_the_cluster_without_waiting_for_a_window_snapshot_generation() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+
+    // The hovered stand-in has no capability read yet. The reconcile pass that
+    // would take it is gated on a fresh AX snapshot generation, which is still
+    // being captured; hovering must not wait for that capture to reveal the
+    // cluster the user is already pointing at.
+    world.borrow_mut().snapshot_pending = true;
+
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false)),
+        "nothing is revealed before the window's capabilities are known"
+    );
+
+    host.on_tick();
+
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true)),
+        "the hovered window takes its capability read at the engine-loop boundary, \
+         so the reveal no longer waits for a snapshot-gated reconcile"
+    );
+    assert_eq!(
+        world.borrow().control_capability_reads,
+        1,
+        "only the hovered stand-in is read on the pointer-driven boundary"
+    );
+}
+
+#[test]
 fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
     let standins = RecordingEngineStandIns::default();
     let mut world = proxied_window_world(SpaceId(7));

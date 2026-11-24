@@ -165,6 +165,11 @@ where
         if !self.engine.effective_tiling_enabled() {
             return;
         }
+        // A hover reveal waits only on its window's capability read, never on
+        // the AX snapshot generation the reconcile pass is gated on. Take that
+        // read here, before the gate, so pointing at a stand-in reveals its
+        // cluster in this engine-loop iteration.
+        self.refresh_hovered_standin_control_capabilities();
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.finish_maximize_lifecycle_exits();
             if !self.desktop.prepare_window_snapshot() {
