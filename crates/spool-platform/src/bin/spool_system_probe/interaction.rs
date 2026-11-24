@@ -444,10 +444,82 @@ pub(super) fn daemon_overlays_at(
         .collect()
 }
 
+/// What a WindowServer hit test plus its bounds inventory say about one point.
+///
+/// The identity question is deliberately separated from the two reads that
+/// answer it, so the decision has a deterministic seam: AppKit names the
+/// window that receives the mouse-down, CoreGraphics names its owner and
+/// layer.
+#[derive(Debug, Clone, PartialEq)]
+enum OverlayHitVerdict {
+    /// A window other than a daemon non-normal window receives the mouse-down.
+    Clear { hit: WindowId },
+    /// A daemon-owned non-normal window (the resident overlay or a stand-in)
+    /// receives the mouse-down: the pass-through was intercepted.
+    DaemonOverlay { window: Window },
+    /// The WindowServer named no window at the point.
+    NoHitTarget,
+    /// The hit window number is absent from the inventory that was read.
+    Unidentified { hit: isize },
+}
+
+/// Classify a WindowServer hit-test answer against the bounds inventory.
+///
+/// The resident overlay covers the whole display, so finding it in the
+/// inventory proves nothing; only winning the hit test does. A hit the
+/// inventory cannot identify is `Unidentified`, never `Clear`: the probe must
+/// not pass because it failed to read its evidence.
+fn classify_overlay_hit(
+    hit: isize,
+    windows: &[Window],
+    daemon_pid: ProcessId,
+) -> OverlayHitVerdict {
+    if hit <= 0 {
+        return OverlayHitVerdict::NoHitTarget;
+    }
+    let Some(window) = windows.iter().find(|window| window.id.0 as isize == hit) else {
+        return OverlayHitVerdict::Unidentified { hit };
+    };
+    if window.pid == daemon_pid && window.layer != WindowLayer::Normal {
+        OverlayHitVerdict::DaemonOverlay {
+            window: window.clone(),
+        }
+    } else {
+        OverlayHitVerdict::Clear { hit: window.id }
+    }
+}
+
+/// Name why the overlay assertion never settled. An unreadable inventory is a
+/// harness failure, not evidence of an overlay, and neither a missing hit
+/// target nor an unidentifiable one is a pass.
+fn unsettled_overlay_hit(outcome: &Result<OverlayHitVerdict, String>) -> String {
+    match outcome {
+        Err(error) => format!("the WindowServer window inventory was unreadable: {error}"),
+        Ok(OverlayHitVerdict::NoHitTarget) => {
+            "the WindowServer hit test named no window".to_string()
+        }
+        Ok(OverlayHitVerdict::Unidentified { hit }) => format!(
+            "the WindowServer hit test named window #{hit}, which the window inventory did not contain"
+        ),
+        Ok(OverlayHitVerdict::Clear { hit }) => format!("window #{} won the hit test", hit.0),
+        Ok(OverlayHitVerdict::DaemonOverlay { window }) => {
+            format!("daemon window #{} won the hit test", window.id.0)
+        }
+    }
+}
+
 /// The WindowServer's own sports of hit test, the public proxy for "which
 /// window receives this mouse-down". The resident overlay covers the whole
 /// display, so its mere presence at `point` proves nothing; what must be true
 /// is that it is not the hit target outside its handles.
+///
+/// The owner and layer of the hit window come from the CoreGraphics bounds
+/// inventory, not the AX snapshot. Only id, pid and layer are needed, and the
+/// preceding drag/swap changes exactly the windows the shared AX snapshot
+/// describes while this probe's own observer retires its generation, so a
+/// snapshot read here fails on evidence that CoreGraphics already has. A read
+/// that cannot answer within the budget fails with its own message instead of
+/// passing.
 fn assert_no_probe_overlay(
     desktop: &SystemDesktop,
     daemon_pid: ProcessId,
@@ -461,30 +533,31 @@ fn assert_no_probe_overlay(
         .size
         .height;
     let appkit_point = NSPoint::new(point.x, primary_height - point.y);
-    for _ in 0..8 {
-        pump_main_loop(Duration::from_millis(25));
+    let mut last_outcome: Result<OverlayHitVerdict, String> = Ok(OverlayHitVerdict::NoHitTarget);
+    for _ in 0..OVERLAY_HIT_ATTEMPTS {
+        pump_main_loop(OVERLAY_HIT_INTERVAL);
         let hit =
             NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(appkit_point, 0, marker);
-        if hit <= 0 {
-            continue;
-        }
-        let windows = read_windows_settled(
-            desktop,
-            WindowFilterOptions::all(),
-            None,
-            "read daemon overlays",
-        )?;
-        if windows.iter().any(|window| {
-            window.id.0 as isize == hit
-                && window.pid == daemon_pid
-                && window.layer != WindowLayer::Normal
-        }) {
-            return Err(ProbeFailure::Failed(format!(
-                "native pass-through let a daemon overlay win the hit test at {point:?}"
-            )));
+        last_outcome = desktop
+            .window_bounds_inventory()
+            .map(|windows| classify_overlay_hit(hit, &windows, daemon_pid))
+            .map_err(|error| error.to_string());
+        match &last_outcome {
+            Ok(OverlayHitVerdict::Clear { .. }) => return Ok(()),
+            Ok(OverlayHitVerdict::DaemonOverlay { window }) => {
+                return Err(ProbeFailure::Failed(format!(
+                    "a daemon window #{} (layer {:?}) won the hit test at {point:?}; a daemon overlay must not receive the mouse-down outside its handles",
+                    window.id.0, window.layer
+                )));
+            }
+            Ok(OverlayHitVerdict::NoHitTarget | OverlayHitVerdict::Unidentified { .. })
+            | Err(_) => {}
         }
     }
-    Ok(())
+    Err(ProbeFailure::Failed(format!(
+        "overlay assertion did not settle at {point:?} after {OVERLAY_HIT_ATTEMPTS} pumped attempts: {}",
+        unsettled_overlay_hit(&last_outcome)
+    )))
 }
 
 pub(super) fn probe_split_handle_profile_lifecycle(
@@ -2543,10 +2616,11 @@ pub(super) fn post_mouse_drag_hold_async(
 #[cfg(test)]
 mod tests {
     use super::{
-        ExpectedHit, FrameReadOutcome, LIVE_FRAME_ATTEMPTS, classify_frame_read, hit_is_settled,
-        overlay_read_settled, read_live_frame, retry_settled, slot_drag_fixture,
+        ExpectedHit, FrameReadOutcome, LIVE_FRAME_ATTEMPTS, OverlayHitVerdict, classify_frame_read,
+        classify_overlay_hit, hit_is_settled, overlay_read_settled, read_live_frame, retry_settled,
+        slot_drag_fixture, unsettled_overlay_hit,
     };
-    use spool_domain::{ReadError, Rect, WindowId};
+    use spool_domain::{ProcessId, ReadError, Rect, Window, WindowId, WindowLayer};
 
     #[test]
     fn overlay_hit_expectation_is_direction_sensitive() {
@@ -2785,5 +2859,103 @@ mod tests {
             message.contains(&format!("after {LIVE_FRAME_ATTEMPTS} pumped attempts")),
             "{message}"
         );
+    }
+
+    const DAEMON: ProcessId = ProcessId(4242);
+
+    fn window(id: u32, pid: i32, layer: WindowLayer) -> Window {
+        Window {
+            id: WindowId(id),
+            pid: ProcessId(pid),
+            app_name: None,
+            layer,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: None,
+        }
+    }
+
+    #[test]
+    fn a_daemon_non_normal_window_winning_the_hit_test_is_an_overlay() {
+        let windows = [window(4, DAEMON.0, WindowLayer::Floating)];
+        assert_eq!(
+            classify_overlay_hit(4, &windows, DAEMON),
+            OverlayHitVerdict::DaemonOverlay {
+                window: windows[0].clone()
+            }
+        );
+    }
+
+    #[test]
+    fn a_helper_window_winning_the_hit_test_clears_the_assertion() {
+        // The resident overlay is in the inventory, but it is not the window
+        // the WindowServer says receives the mouse-down.
+        let windows = [
+            window(4, DAEMON.0, WindowLayer::Floating),
+            window(7, 999, WindowLayer::Normal),
+        ];
+        assert_eq!(
+            classify_overlay_hit(7, &windows, DAEMON),
+            OverlayHitVerdict::Clear { hit: WindowId(7) }
+        );
+    }
+
+    #[test]
+    fn a_daemon_normal_window_is_application_content_not_an_overlay() {
+        let windows = [window(4, DAEMON.0, WindowLayer::Normal)];
+        assert_eq!(
+            classify_overlay_hit(4, &windows, DAEMON),
+            OverlayHitVerdict::Clear { hit: WindowId(4) }
+        );
+    }
+
+    #[test]
+    fn another_processes_floating_window_is_not_spools_overlay() {
+        let windows = [window(9, 999, WindowLayer::Floating)];
+        assert_eq!(
+            classify_overlay_hit(9, &windows, DAEMON),
+            OverlayHitVerdict::Clear { hit: WindowId(9) }
+        );
+    }
+
+    #[test]
+    fn a_hit_test_window_missing_from_the_inventory_is_not_silently_clear() {
+        let windows = [window(4, DAEMON.0, WindowLayer::Floating)];
+        assert_eq!(
+            classify_overlay_hit(99, &windows, DAEMON),
+            OverlayHitVerdict::Unidentified { hit: 99 }
+        );
+    }
+
+    #[test]
+    fn a_hit_test_with_no_window_is_not_silently_clear() {
+        let windows = [window(4, DAEMON.0, WindowLayer::Floating)];
+        assert_eq!(
+            classify_overlay_hit(0, &windows, DAEMON),
+            OverlayHitVerdict::NoHitTarget
+        );
+    }
+
+    #[test]
+    fn an_unreadable_inventory_reports_a_read_failure_not_an_overlay() {
+        let message = unsettled_overlay_hit(&Err("CoreGraphics window list is unavailable".into()));
+        assert!(message.contains("inventory was unreadable"), "{message}");
+        assert!(
+            message.contains("CoreGraphics window list is unavailable"),
+            "{message}"
+        );
+        assert!(!message.contains("daemon window"), "{message}");
+    }
+
+    #[test]
+    fn an_unidentified_hit_names_the_window_number() {
+        let message = unsettled_overlay_hit(&Ok(OverlayHitVerdict::Unidentified { hit: 99 }));
+        assert!(message.contains("#99"), "{message}");
+    }
+
+    #[test]
+    fn a_missing_hit_target_is_reported_as_no_evidence() {
+        let message = unsettled_overlay_hit(&Ok(OverlayHitVerdict::NoHitTarget));
+        assert!(message.contains("named no window"), "{message}");
     }
 }
