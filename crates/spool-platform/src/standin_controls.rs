@@ -136,6 +136,30 @@ impl StandInControlLayers {
         self.band.is_some()
     }
 
+    /// The blurred band layer is hidden until a captured frame supplies its
+    /// contents. The veil layer is created with the band and stays visible, so
+    /// a stand-in without a snapshot still shows the band's shape.
+    pub(crate) fn band_hidden(&self) -> bool {
+        self.band.as_ref().is_some_and(|layer| layer.isHidden())
+    }
+
+    pub(crate) fn band_has_contents(&self) -> bool {
+        self.band
+            .as_ref()
+            .is_some_and(|layer| unsafe { layer.contents() }.is_some())
+    }
+
+    /// The band's frame in stand-in-local top-left points.
+    pub(crate) fn band_frame(&self) -> Option<Rect> {
+        self.band
+            .as_ref()
+            .map(|layer| unflipped_frame(layer.frame(), self.standin_size.height))
+    }
+
+    pub(crate) fn band_layer(&self) -> Option<&CALayer> {
+        self.band.as_deref()
+    }
+
     pub(crate) fn controls_visible(&self) -> bool {
         self.controls_visible
     }
@@ -471,7 +495,6 @@ pub(crate) fn flipped_frame(rect: Rect, container_height: f64) -> CGRect {
 }
 
 /// Convert an AppKit layer frame back into stand-in-local coordinates.
-#[cfg(test)]
 pub(crate) fn unflipped_frame(frame: CGRect, container_height: f64) -> Rect {
     Rect::new(
         frame.origin.x,

@@ -41,7 +41,9 @@ pub use system_event_sources::{SystemEventSources, SystemPointerInput};
 pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};
 pub use system_observation::SystemWindowObserver;
 pub use system_stage_manager::SystemStageManagerObserver;
-pub use system_standin::{StandInBadgeAttributes, StandInWindowAttributes, SystemStandInPresenter};
+pub use system_standin::{
+    StandInBadgeAttributes, StandInBandAttributes, StandInWindowAttributes, SystemStandInPresenter,
+};
 pub use system_window_writer::SystemWindowWriter;
 
 /// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.

@@ -31,8 +31,7 @@ pub struct StandInWindowAttributes {
     pub stretches_snapshot: bool,
     pub snapshot_fills_bounds: bool,
     pub badge: StandInBadgeAttributes,
-    /// Whether the blur band exists (controls enabled and blur on).
-    pub band_enabled: bool,
+    pub band: StandInBandAttributes,
     pub controls_visible: bool,
     pub controls_opacity: f64,
     /// Button frames in stand-in-local top-left points, only for drawn
@@ -40,6 +39,28 @@ pub struct StandInWindowAttributes {
     pub button_frames: Vec<(StandInControl, Rect)>,
     /// Whether this stand-in's Control Menu is on screen.
     pub menu_open: bool,
+}
+
+/// Facts about the blur band, read from the live layer tree.
+///
+/// The band must sit in a dedicated overlay view above the snapshot picture:
+/// a raw sublayer of the snapshot image view is re-covered by AppKit's own
+/// picture layer and never reaches a pixel (ef1f60e9). `above_snapshot`
+/// records that arrangement so a first-present regression is observable from
+/// the presenter's public facts instead of only from a screenshot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInBandAttributes {
+    /// The band layers exist (controls enabled and blur on).
+    pub enabled: bool,
+    /// The blurred layer is hidden while no captured frame supplies contents.
+    pub hidden: bool,
+    /// The blurred layer holds a decoded snapshot crop.
+    pub has_contents: bool,
+    /// Band rect in stand-in-local top-left points.
+    pub frame: Rect,
+    /// The blurred layer is hosted by the band overlay view, and that view is
+    /// ordered above the snapshot picture.
+    pub above_snapshot: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -111,29 +132,59 @@ fn resized_child_frames(bounds: NSRect, presentation: StandInPresentationSpec) -
     (snapshot_frame(bounds), icon_frame(bounds, presentation))
 }
 
+fn subview_index(effect_view: &Retained<NSVisualEffectView>, view: &NSView) -> Option<usize> {
+    let pointer = std::ptr::from_ref(view).cast::<c_void>();
+    effect_view
+        .subviews()
+        .to_vec()
+        .iter()
+        .position(|candidate| Retained::as_ptr(candidate).cast::<c_void>() == pointer)
+}
+
 fn icon_is_above_snapshot(
     effect_view: &Retained<NSVisualEffectView>,
     snapshot_view: &Retained<NSImageView>,
     icon_view: &Retained<NSImageView>,
 ) -> bool {
-    let subviews = effect_view.subviews().to_vec();
-    let snapshot_pointer = Retained::as_ptr(snapshot_view).cast::<c_void>();
-    let icon_pointer = Retained::as_ptr(icon_view).cast::<c_void>();
-    let mut snapshot_index = None;
-    let mut icon_index = None;
-    for (index, view) in subviews.iter().enumerate() {
-        let pointer = Retained::as_ptr(view).cast::<c_void>();
-        if pointer == snapshot_pointer {
-            snapshot_index = Some(index);
-        }
-        if pointer == icon_pointer {
-            icon_index = Some(index);
-        }
-    }
     matches!(
-        (snapshot_index, icon_index),
+        (
+            subview_index(effect_view, snapshot_view),
+            subview_index(effect_view, icon_view)
+        ),
         (Some(snapshot), Some(icon)) if icon > snapshot
     )
+}
+
+fn layer_is_direct_sublayer(host: &CALayer, layer: &CALayer) -> bool {
+    let pointer = std::ptr::from_ref(layer).cast::<c_void>();
+    unsafe { host.sublayers() }.is_some_and(|sublayers| {
+        sublayers
+            .to_vec()
+            .iter()
+            .any(|candidate| Retained::as_ptr(candidate).cast::<c_void>() == pointer)
+    })
+}
+
+/// The band must be a sublayer of the dedicated band overlay, and that overlay
+/// must be ordered above the snapshot picture. Hosting the band on the snapshot
+/// view's own layer puts it underneath AppKit's picture layer (ef1f60e9).
+fn band_is_above_snapshot(
+    effect_view: &Retained<NSVisualEffectView>,
+    snapshot_view: &Retained<NSImageView>,
+    band_view: &Retained<NSView>,
+    band_layer: Option<&CALayer>,
+) -> bool {
+    let (Some(band_layer), Some(band_host)) = (band_layer, band_view.layer()) else {
+        return false;
+    };
+    layer_is_direct_sublayer(&band_host, band_layer)
+        && matches!(
+            (
+                subview_index(effect_view, snapshot_view),
+                subview_index(effect_view, band_view)
+            ),
+            (Some(snapshot), Some(band)) if band > snapshot
+        )
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -234,10 +285,29 @@ impl SystemStandInPresenter {
                     && (frame.size.width - bounds.size.width).abs() < f64::EPSILON
                     && (frame.size.height - bounds.size.height).abs() < f64::EPSILON
             },
-            band_enabled: standin
-                .controls
-                .as_ref()
-                .is_some_and(super::standin_controls::StandInControlLayers::band_enabled),
+            band: standin.controls.as_ref().map_or(
+                StandInBandAttributes {
+                    enabled: false,
+                    hidden: true,
+                    has_contents: false,
+                    frame: Rect::new(0.0, 0.0, 0.0, 0.0),
+                    above_snapshot: false,
+                },
+                |controls| StandInBandAttributes {
+                    enabled: controls.band_enabled(),
+                    hidden: controls.band_hidden(),
+                    has_contents: controls.band_has_contents(),
+                    frame: controls
+                        .band_frame()
+                        .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)),
+                    above_snapshot: band_is_above_snapshot(
+                        &standin.effect_view,
+                        &standin.snapshot_view,
+                        &standin.band_view,
+                        controls.band_layer(),
+                    ),
+                },
+            ),
             controls_visible: standin
                 .controls
                 .as_ref()
