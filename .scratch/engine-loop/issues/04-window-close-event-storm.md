@@ -91,3 +91,21 @@ Runtime commit（实际验证）：`6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b`（
 
 - 未被证明的部分：`RM-RECON-001` 的 drift→收敛断言、`RM-PERF-003` 的 real-drag 与 IME 阶段指标、本票的 TextEdit save sheet 场景都没有拿到完整结果；没有把 deterministic 测试或 11-19/11-22 的历史数字写成当前 commit 的证据。
 - 清理：每个 case 后 `./scripts/real-machine-regression cleanup` PASS，并按 `pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 复核，无残留 helper。
+
+### 2026-11-24 真机重跑 #2（probe 修复 `11bf0d61` 后）
+
+Runtime commit（实际验证）：`11bf0d61a54d147e864afc50f59b092708588496`（clean worktree），macOS `27.0.1` / `26A434`，arm64，单显示器，2 个 ordinary Space。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`），跑完按原命令重启（`Managed Windows: 4`、`Current: #1`；Space 变化由探针激活 helper 导致，切换后的 4 个窗口都是 owner 的真实窗口 182650/156772/74/98）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-RECON-001`（第 1 次，起点 Space #3794） | `20261124T141222-55304` | FAIL：`daemon never adopted reconcile helper windows`。helper 窗口被分散到 Space 3794 / Space 1，temp daemon 只看到 3 个；run 结束后系统 active Space 变成 #1 |
+| `RM-RECON-001`（第 2 次，Space #1，最后一次） | `20261124T141355-56206` | FAIL：`reconcile helper frame did not settle before timeout: Rect { 12,145 889x700 }`。`profileSet`/`insert` 期间 daemon 日志出现 `window facts unreadable: AX window snapshot was invalidated`（窗口 184934/935/936），目标布局没有把窗口移出初始 frame；quit 时 restore 报 184936 停在 `(1469,924)` |
+| `RM-PERF-003`（第 1 次） | `20261124T141450-56641` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark` |
+| `RM-PERF-003`（第 2 次，flake check） | `20261124T141522-56977` | FAIL：`read IME fixture window: AX window snapshot was invalidated is unavailable`；但 idle PASS（`59.57 Hz`、`completed:+122`、`reconciles:+0`、无 appeared/vanished）、**real_drag PASS**（`59.63 Hz`、`last 1.41 ms`、`reconciles:+0`、窗口 `12,145→14,162`）、overrun 注入 PASS（`20.17 Hz`、`last 43.74 ms`、lifetime growth `179.41 ms`） |
+
+结论：本票仍 **FAIL**。`11bf0d61` 的 WindowServer-bounds-first 修复确实消掉了以前真实拖动阶段的 AX invalidation（`engine_loop_real_drag=pass` 首次出现），但：
+- `RM-RECON-001` 现在暴露的是**几何不收敛**：`profileSet`/`insert` 之后目标 frame 没有生效，窗口停在初始 frame；同一时刻 daemon 记录 `window facts unreadable: AX window snapshot was invalidated`。需要区分是探针“等待与初始 frame 不同”的判据过严，还是 daemon 在快照失效时没有应用目标布局。
+- `RM-PERF-003` 的 IME 阶段还有一处未改走 bounds 的读取：`engine_loop.rs:464-466` 的 `desktop.windows(all_filter, None)` 仍走 `snapshots.current()`，因此报 `read IME fixture window: ... invalidated`。
+- idle 的 `+1 reconcile without a Dirty Mark` 本次两次 run 中出现一次（11-24 上一轮也出现过一次），仍是间歇签名，不是稳定复现。
+- 本票的 TextEdit save sheet 场景仍未执行；没有把 deterministic 测试或历史 run 写成当前 commit 的 PASS。
+- 清理：每个 case 后 `cleanup` PASS，`pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 无残留。

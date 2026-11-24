@@ -79,6 +79,23 @@ Runtime commit（实际验证）：`6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b`（
 - `multi_display`、SoC 能耗（`powermetrics` 需 root）、真实故障注入仍未完成。
 - 清理：每个 case 后 `cleanup` PASS，并按 `pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 复核无残留。
 
+### 2026-11-24 真机重跑 #2（probe 修复 `11bf0d61` 后）
+
+Runtime commit（实际验证）：`11bf0d61a54d147e864afc50f59b092708588496`（clean worktree），macOS `27.0.1` / `26A434`，单显示器，2 个 ordinary Space。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`），跑完按原命令重启（`Managed Windows: 4`、`Current: #1`；4 个都是 owner 的真实窗口）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-PERF-003`（第 1 次） | `20261124T141450-56641` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark` |
+| `RM-PERF-003`（第 2 次，flake check） | `20261124T141522-56977` | FAIL：`read IME fixture window: AX window snapshot was invalidated is unavailable`；但 idle PASS（`59.57 Hz`、`completed:+122`、`reconciles:+0`、无 appeared/vanished）、**real_drag PASS**（`59.63 Hz`、`last 1.41 ms`、`reconciles:+0`、窗口 `12,145→14,162`）、overrun 注入 PASS（`20.17 Hz`、`last 43.74 ms`、lifetime growth `179.41 ms`） |
+
+结论：`11bf0d61` 的 WindowServer-bounds-first 修复让 `real_drag` 首次 PASS，说明“真实拖动阶段 AX snapshot invalidated”已解决；但本票性能部分仍 **FAIL**，不写 PASS：
+
+- `RM-PERF-003` 的 IME 阶段仍有一处未改走 bounds 的 AX 读取：`engine_loop.rs:464-466` 的 `desktop.windows(all_filter, None)`。
+- idle 的 `+1 reconcile without a Dirty Mark` 两次 run 出现一次（上一轮也出现过一次），是间歇签名。
+- `RM-PERF-002`（Split Handle `ignoresCycle`）与 `RM-PERF-001`（无 fixture）本轮未重跑，状态不变。
+- `RM-RECON-001` 本轮两次 FAIL（`daemon never adopted helper windows`、`reconcile helper frame did not settle`），细节见 `.scratch/engine-loop/issues/04-window-close-event-storm.md`。
+- `multi_display`、root 性能采样、真实故障注入仍未完成；清理 PASS，无 helper 残留。
+
 ## Comments
 
 - 分诊（2026-11-21）：自动化部分与已记录的人工验收见 Answer。剩余 5 个验收框要求双屏、跨 Space 的窗口关闭/迁移组合、SoC 能耗采样与运行时故障注入；本机只有一块显示器，`powermetrics` 需要 root。因此本票保持 `ready-for-human`，不把暂缓项写成已验证。

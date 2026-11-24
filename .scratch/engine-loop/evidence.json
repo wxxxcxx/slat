@@ -1,7 +1,7 @@
 {
   "schema": "spool-feature-evidence-v1",
   "outcome": "FAIL",
-  "runtime_commit": "6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b",
+  "runtime_commit": "11bf0d61a54d147e864afc50f59b092708588496",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
@@ -193,7 +193,7 @@
     ],
     "note": "Ticket 04 needs per-reconcile dirty reasons and live frames from a working AX observer; the shared AX notification precondition fails on this commit, so the TextEdit sheet scenario could not be executed. Deterministic tests are not a substitute."
   },
-  "previous_runtime_commit": "2180695caa41b4f1454b1a8490d9e9a3d85a6fe9",
+  "previous_runtime_commit": "6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b",
   "real_machine_attempts_2026_11_24": {
     "commit": "6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b",
     "dirty": false,
@@ -267,5 +267,65 @@
       }
     ],
     "note": "The AX notification precondition is fixed: all six window notification kinds are observed. RM-RECON-001 fails deterministically (two attempts) while reading the ManualReconcile target frame because the AX snapshot is warming. RM-PERF-003 fails during the real-drag reads because the AX snapshot is invalidated; its idle and overrun-injection phases pass in the third run. The TextEdit save-sheet scenario was not reached, so ticket 04 remains FAIL, not PASS."
+  },
+  "real_machine_attempts_2026_11_24_11bf0d61": {
+    "commit": "11bf0d61a54d147e864afc50f59b092708588496",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_ordinary_spaces": 2,
+      "active_space_at_start": 3794,
+      "active_space_before_restart_after_runs": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid": 36506,
+      "command": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (no SIGTERM); restarted afterwards with the original command as pid 57468",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 4,
+      "space_before": 3794,
+      "space_after_restart": 1,
+      "quit_result": "clean: Spool daemon terminated (no unrestored warning)",
+      "note": "The active Space changed from #3794 to #1 because the probe activated its helper app; the four windows adopted after restart are the owner's real windows 182650/156772/74/98."
+    },
+    "runs": [
+      {
+        "run_id": "20261124T141222-55304",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "daemon never adopted reconcile helper windows",
+        "notes": "the desktop started on Space #3794 and the helper windows were split across Spaces 3794 and 1; the run left the active Space on #1"
+      },
+      {
+        "run_id": "20261124T141355-56206",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "reconcile helper frame did not settle before timeout: Rect { origin: Point { x: 12.0, y: 145.0 }, size: Size { width: 889.0, height: 700.0 } }",
+        "notes": "second and final attempt; profileSet/insert logged 'window facts unreadable: AX window snapshot was invalidated' for 184934/935/936 and the target frame never applied"
+      },
+      {
+        "run_id": "20261124T141450-56641",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "idle Engine Loop completed 1 reconciles without a Dirty Mark"
+      },
+      {
+        "run_id": "20261124T141522-56977",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read IME fixture window: AX window snapshot was invalidated is unavailable",
+        "notes": "idle PASS (59.57 Hz, completed:+122, reconciles:+0, no appeared/vanished); real_drag PASS (59.63 Hz, last 1.41 ms, reconciles:+0, window 12,145 -> 14,162); overrun injection PASS (20.17 Hz, last 43.74 ms, lifetime growth 179.41 ms)"
+      }
+    ],
+    "note": "The 11bf0d61 WindowServer-bounds-first fix removed the real-drag AX invalidation failure: engine_loop_real_drag passed for the first time. RM-RECON-001 now exposes a geometry non-convergence (the target frame never applied while the daemon logged invalidated AX facts), and RM-PERF-003 still fails on an unpatched AX read in the IME phase (engine_loop.rs:464-466 desktop.windows). Ticket 04 remains FAIL, not PASS; the TextEdit save-sheet scenario was not executed."
   }
 }
