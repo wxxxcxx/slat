@@ -95,6 +95,8 @@ struct TestWorld {
     snapshot_prepares: usize,
     snapshot_ensures: usize,
     snapshot_commits: usize,
+    /// WindowServer bounds readbacks, served without an AX snapshot.
+    bounds_reads: usize,
     events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -150,6 +152,7 @@ impl Default for TestWorld {
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            bounds_reads: 0,
             events: Rc::new(RefCell::new(Vec::new())),
         }
     }
@@ -173,7 +176,6 @@ impl TestDesktop {
                 "synthetic window enumeration".into(),
             ));
         }
-        world.reads += 1;
         let current_space = display
             .and_then(|display_id| {
                 world
@@ -206,18 +208,28 @@ impl WindowReading for TestDesktop {
         filter: WindowFilterOptions,
         display: Option<&DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
+        self.0.borrow_mut().reads += 1;
         self.enumerate_windows(filter, display, false)
     }
 
     /// Models the WindowServer-only bounds inventory: it stays readable while
-    /// the AX snapshot generation is invalidated.
+    /// the AX snapshot generation is invalidated. Bounds reflect the last write
+    /// so an exit can verify what it placed the same way CoreGraphics would.
     fn window_rects(&self, display: Option<&DisplayId>) -> Result<Vec<Window>, ReadError> {
+        self.0.borrow_mut().bounds_reads += 1;
         let readable = self.0.borrow().cg_inventory_readable;
-        self.enumerate_windows(
+        let frames = self.0.borrow().frames.clone();
+        let mut windows = self.enumerate_windows(
             WindowFilterOptions::on_screen_any_window(),
             display,
             readable,
-        )
+        )?;
+        for window in &mut windows {
+            if let Some(frame) = frames.get(&window.id).copied() {
+                window.cg_bounds = Some(frame);
+            }
+        }
+        Ok(windows)
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
@@ -1079,6 +1091,7 @@ fn host_with_state_and_config(
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        bounds_reads: 0,
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
@@ -1524,6 +1537,47 @@ fn dump_snapshot_marks_parked_windows_with_offscreen_coordinates() {
     assert_eq!(world.borrow().live_read_ids, Vec::<WindowId>::new());
 }
 
+/// Maximize's enter write invalidates the AX snapshot, so a dump taken right
+/// after `entered` would otherwise report the old frame. The dump reads the
+/// real frame from WindowServer bounds, which reflect the write immediately.
+#[test]
+fn dump_reports_the_maximized_frame_from_windowserver_bounds_before_ax_refreshes() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    let display = host.target_display().unwrap().visible_frame;
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    world.borrow_mut().fail_live_until_snapshot_ensured = true;
+    let ensures_before = world.borrow().snapshot_ensures;
+    let snapshot = host.dump_snapshot();
+    let target = snapshot.displays[0].spaces[0]
+        .windows
+        .iter()
+        .find(|window| window.window_id == 1)
+        .expect("the maximized target is dumped");
+    let real = target.real.expect("the dump reports the real frame");
+    assert!(
+        (real.x - display.origin.x).abs() <= 1.0
+            && (real.y - display.origin.y).abs() <= 1.0
+            && (real.width - display.size.width).abs() <= 2.0
+            && (real.height - display.size.height).abs() <= 2.0,
+        "the dump reports the frame the enter write landed, not the stale AX one: {real:?}"
+    );
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        ensures_before,
+        "the dump reads WindowServer bounds instead of waiting for an AX generation"
+    );
+}
+
 #[test]
 fn dump_snapshot_identifies_standin_proxies_and_their_real_window() {
     let (mut host, world, _) = host_with_state();
@@ -1894,6 +1948,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            bounds_reads: 0,
             events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));
@@ -2061,10 +2116,11 @@ fn maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcil
     );
 }
 
-/// Maximize's own writes invalidate the AX snapshot. When the exit pass runs
-/// immediately after, every parked neighbour can read as unreadable and be
-/// skipped, leaving the screen empty until some later reconcile. The exit must
-/// wait for the refreshing generation and replay the pass in the same command.
+/// Maximize's own writes invalidate the AX snapshot. The exit cannot wait for
+/// the next generation (a full capture outlasts the command), so it resolves
+/// every frame from the Window Chain and the constraints Layout Memory already
+/// knows, writes them, and proves the visible ones with WindowServer bounds.
+/// The parked neighbour must come back inside the same command.
 #[test]
 fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_invalidation() {
     let (mut host, world, _) = host_with_state();
@@ -2094,8 +2150,10 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
         )
     };
 
-    // The Maximize writes invalidated the snapshot the exit pass would read.
+    // The Maximize writes invalidated the snapshot the exit used to wait for.
     let ensures_before = world.borrow().snapshot_ensures;
+    let bounds_before = world.borrow().bounds_reads;
+    let activated_before = world.borrow().activated.len();
     world.borrow_mut().fail_live_until_snapshot_ensured = true;
     world.borrow().events.borrow_mut().clear();
     assert_eq!(
@@ -2120,12 +2178,225 @@ fn maximize_exit_restores_parked_neighbours_in_the_same_command_after_snapshot_i
     );
     assert_eq!(
         world.borrow().snapshot_ensures,
-        ensures_before + 1,
-        "the retry waits for one fresh AX generation"
+        ensures_before,
+        "the exit must not wait for a new AX generation"
+    );
+    assert!(
+        world.borrow().bounds_reads > bounds_before,
+        "the exit proves its writes with WindowServer bounds instead of AX"
     );
     assert!(
         !host.layout_deferred(),
-        "the same-command retry landed the layout"
+        "a WindowServer-verified exit is not a deferred layout"
+    );
+    assert_eq!(
+        world.borrow().activated.last().copied(),
+        Some(WindowId(1)),
+        "exit hands focus back to the window that was maximized"
+    );
+    assert!(
+        world.borrow().activated.len() > activated_before,
+        "the exit activates the restored target explicitly"
+    );
+}
+
+/// The exit plan must not place a window it already knows cannot fit its slot.
+/// A known minimum larger than the container resolves straight to the parked
+/// proxy presentation: one offscreen write behind a cover, never a visible
+/// write to the slot followed by a second move.
+#[test]
+fn maximize_exit_parks_a_constrained_target_without_writing_the_slot_first() {
+    let stand_ins = RecordingEngineStandIns::default();
+    let (mut host, world, _) =
+        host_with_state_components(Box::new(stand_ins.clone()), Box::new(TestInteraction));
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(1_500.0),
+            min_height: Some(1_200.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    let display = host.target_display().unwrap().visible_frame;
+    let slot = {
+        let tree = current_view(&host.engine).spine_tree();
+        tree.compute_layout(display)[&tree.find_leaf(WindowId(1)).unwrap().0]
+    };
+    let writes_before = world
+        .borrow()
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| event.as_str() == "write:1")
+        .count();
+    stand_ins.presentations.borrow_mut().clear();
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+
+    let parked = world.borrow().frames[&WindowId(1)];
+    assert!(
+        !spool_domain::frame_is_visible(parked, &[display]),
+        "the constrained target is parked offscreen: {parked:?}"
+    );
+    assert!(
+        !spool_domain::rectangles_within_tolerance(slot, parked),
+        "the target never lands in the slot it cannot fit"
+    );
+    let writes = world
+        .borrow()
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| event.as_str() == "write:1")
+        .count()
+        - writes_before;
+    assert_eq!(
+        writes, 1,
+        "the exit parks the target once instead of placing it and moving it again"
+    );
+    let presented = stand_ins.presentations.borrow();
+    assert!(
+        presented
+            .iter()
+            .any(|(window_id, rect, _)| *window_id == WindowId(1)
+                && spool_domain::rectangles_within_tolerance(slot, *rect)),
+        "the cover takes the slot the real window cannot occupy"
+    );
+    assert!(
+        host.engine.parks_real_window(WindowId(1)),
+        "the parked presentation is recorded in Layout Memory"
+    );
+}
+
+/// When the WindowServer readback cannot confirm a visible placement, the exit
+/// keeps the honest fallback: mark the scheduler dirty and report the deferral
+/// so the next reconcile retries. It is not the normal path.
+#[test]
+fn maximize_exit_marks_the_layout_deferred_when_windowserver_bounds_are_unreadable() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    world.borrow_mut().fail_windows = true;
+    world.borrow_mut().fail_windows_until_snapshot_ensured = true;
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+
+    assert!(
+        host.layout_deferred(),
+        "an unverified exit must report the deferral instead of claiming it landed"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::LayoutFactsUnreadable)),
+        "the next reconcile retries the unverified write"
+    );
+}
+
+/// A WindowServer frame that does not match yet is not a failed exit: the
+/// write was accepted and the application applies geometry asynchronously. The
+/// exit schedules a retry but must not report a deferred layout.
+#[test]
+fn maximize_exit_retries_a_mismatched_windowserver_frame_without_reporting_deferred() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    // The application ignores the requested geometry and reports a different
+    // frame to the window server.
+    world.borrow_mut().clamp_frames_to = Some(Rect::new(0.0, 25.0, 200.0, 200.0));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+
+    assert!(
+        !host.layout_deferred(),
+        "an accepted write whose frame trails must not be reported as deferred"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::LayoutFactsUnreadable)),
+        "the next reconcile retries the frame that did not land"
+    );
+}
+
+/// A Maximize press right after an exit must not depend on a fresh AX focus
+/// snapshot: the exit's own writes invalidate it. The engine's Focus Owner
+/// still names a managed window, so the chord is consumed and the press enters.
+#[test]
+fn maximize_press_after_exit_uses_the_engine_focus_when_ax_focus_is_unreadable() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+
+    // The exit invalidated the AX snapshot the focus read comes from.
+    world.borrow_mut().fail_focused_window = true;
+    assert!(
+        host.hotkey_should_consume(spool_domain::HotkeyAction::Maximize),
+        "a stale AX focus read must not hand the chord to the app"
+    );
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        },
+        "the engine Focus Owner still names the managed target"
     );
 }
 
@@ -2189,6 +2460,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            bounds_reads: 0,
             events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));
@@ -2884,6 +3156,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        bounds_reads: 0,
         events: Rc::new(RefCell::new(Vec::new())),
     }));
 
@@ -6715,6 +6988,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        bounds_reads: 0,
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
@@ -6837,6 +7111,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        bounds_reads: 0,
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
@@ -7025,6 +7300,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            bounds_reads: 0,
             events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));
@@ -8900,6 +9176,7 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     let regular_writes_before = world.borrow().writes;
     let interactive_writes_before = world.borrow().interactive_writes;
     let reads_before = world.borrow().reads;
+    let bounds_reads_before = world.borrow().bounds_reads;
     let live_reads_before = world.borrow().live_read_ids.len();
     let limits_reads_before = world.borrow().limits_reads;
 
@@ -8909,10 +9186,15 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         point: handle_center,
     });
     let reads_after_snapshot = world.borrow().reads;
+    let bounds_reads_after_snapshot = world.borrow().bounds_reads;
     assert_eq!(
-        reads_after_snapshot,
-        reads_before + 1,
-        "MouseDown snapshots the current display's window facts once"
+        bounds_reads_after_snapshot,
+        bounds_reads_before + 1,
+        "MouseDown snapshots the current display's WindowServer bounds once"
+    );
+    assert_eq!(
+        reads_after_snapshot, reads_before,
+        "MouseDown does not need a fresh AX inventory"
     );
     let surfaces = world
         .borrow()
@@ -8973,6 +9255,11 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         "one interactive layout writes only the two swapped windows"
     );
     assert_eq!(world.borrow().reads, reads_after_snapshot);
+    assert_eq!(
+        world.borrow().bounds_reads,
+        bounds_reads_after_snapshot,
+        "the drag commit reads no more WindowServer bounds"
+    );
     assert_eq!(world.borrow().live_read_ids.len(), live_reads_before);
     assert_eq!(world.borrow().limits_reads, limits_reads_before);
 

@@ -583,6 +583,22 @@ impl EngineState {
         )
     }
 
+    /// Apply a resolved Maximize exit plan without reading live window facts.
+    /// Callers build the placements from the Window Chain and Layout Memory so
+    /// the exit lands in the same command even though Maximize's own writes
+    /// invalidated the Accessibility snapshot.
+    pub fn apply_maximize_exit_placements(
+        &mut self,
+        space: SpaceId,
+        placements: &[crate::MaximizeExitPlacement],
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces
+            .apply_maximize_exit_placements(space, placements, writer, diagnostics, standins)
+    }
+
     pub fn apply_interactive_layout(
         &mut self,
         screen_bounds: Rect,

@@ -29,8 +29,8 @@ use spool_domain::{
     SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving, SyncStep,
     SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
     WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, backdrop_surfaces, resolve_display_target,
-    resolve_space_target, split_handle_placements, surface_window,
+    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, backdrop_surfaces,
+    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -80,6 +80,9 @@ struct DumpWindowPlacement<'a> {
     slot: Option<usize>,
     layer: spool_ipc::DumpLayer,
     layout: Option<Rect>,
+    /// WindowServer bounds for the real window, read in the same dump call so
+    /// the frame does not trail Spool's own writes behind the AX snapshot.
+    real_bounds: Option<Rect>,
     memory: &'a spool_domain::LayoutMemory,
     focus_owner: &'a FocusOwner,
 }
@@ -638,20 +641,6 @@ where
                 outcome: MaximizeOutcome::Unsupported,
             };
         };
-        let live = match self.desktop.live_window(target) {
-            Ok(Some(live)) => live,
-            Ok(None) => {
-                return EngineCommandResult::Maximized {
-                    outcome: MaximizeOutcome::NoFocusedWindow,
-                };
-            }
-            Err(error) => {
-                self.report_window_error("maximize target unreadable", target, error.to_string());
-                return EngineCommandResult::Maximized {
-                    outcome: MaximizeOutcome::Unsupported,
-                };
-            }
-        };
         let Some(space) = self
             .engine
             .window_space(target)
@@ -663,13 +652,30 @@ where
         };
         let memory = self.engine.layout_memory_for_space(space);
         let target_was_proxy = memory.is_some_and(|memory| memory.has_standin_proxy(target));
+        // The previous command's writes invalidate the AX snapshot, so a press
+        // that lands before the next generation publishes may not read the
+        // target. Layout Memory still holds the presentation that command
+        // landed; use it instead of dropping the press.
+        let live = match self.desktop.live_window(target) {
+            Ok(Some(live)) => Some(live),
+            Ok(None) => {
+                return EngineCommandResult::Maximized {
+                    outcome: MaximizeOutcome::NoFocusedWindow,
+                };
+            }
+            Err(error) => {
+                self.report_window_error("maximize target unreadable", target, error.to_string());
+                None
+            }
+        };
+        let remembered_frame = memory.and_then(|memory| memory.interaction_rect(target));
         let target_return_frame = resumed_return_frame.or_else(|| {
             if target_was_proxy {
-                memory
-                    .and_then(|memory| memory.interaction_rect(target))
-                    .or(live.frame)
+                remembered_frame.or_else(|| live.as_ref().and_then(|live| live.frame))
             } else {
-                live.frame
+                live.as_ref()
+                    .and_then(|live| live.frame)
+                    .or(remembered_frame)
             }
         });
         let Some(target_return_frame) = target_return_frame else {
@@ -752,25 +758,176 @@ where
         }
     }
 
-    /// One post-Maximize layout pass for `space`, with its accepted writes
-    /// armed as geometry echoes so the pass does not dirty the scheduler with
-    /// its own moves. Returns the report for the unreadable retry.
-    fn apply_exit_layout(
-        &mut self,
+    /// Resolve a Maximize exit into one presentation per window from engine
+    /// truth alone: the Window Chain geometry plus the constraints Layout
+    /// Memory already recorded. No live Accessibility fact is read, so the
+    /// exit cannot block on the generation its own writes just invalidated.
+    ///
+    /// A frame the window's known min/max constraints cannot satisfy is
+    /// resolved to its `SnapshotProxy` presentation up front. That parks the
+    /// real window behind a cover before it is ever written to the target
+    /// frame, instead of placing it and moving it offscreen on the next pass.
+    fn maximize_exit_placements(
+        &self,
         space: spool_domain::SpaceId,
+        exit: &spool_domain::MaximizeExit,
         display: &DisplayInfo,
-    ) -> LayoutPassReport {
-        let writer = InteractiveWindowWriter(&self.writer);
-        let report = self.engine.apply_layout_in_space(
-            space,
-            display.visible_frame,
-            &self.desktop,
-            &writer,
-            &self.desktop_diagnostics,
-            self.standins.as_mut(),
-        );
-        self.arm_layout_echoes(&report);
-        report
+    ) -> Vec<spool_domain::MaximizeExitPlacement> {
+        let memory = self.engine.layout_memory_for_space(space);
+        let tree = self.engine.view(space).map(|view| view.spine_tree());
+        let layouts = tree
+            .as_ref()
+            .map(|tree| tree.compute_layout(display.visible_frame));
+        let config = tree
+            .as_ref()
+            .map(|tree| tree.config.clone())
+            .unwrap_or_default();
+
+        // Evaluate a tiled window against its slot with the constraints known
+        // before Maximize began. Unknown constraints stay unconstrained: exit
+        // must not invent a proxy from a frame it has not read.
+        let tiled_state = |window_id: WindowId| -> Option<spool_domain::WindowTileState> {
+            let tree = tree.as_ref()?;
+            let layouts = layouts.as_ref()?;
+            let (node_id, _) = tree.find_leaf(window_id)?;
+            let container = layouts.get(&node_id).copied()?;
+            let limits = memory
+                .and_then(|memory| memory.known_limits(window_id))
+                .unwrap_or_else(spool_domain::WindowLimits::unconstrained);
+            Some(spool_domain::evaluate_window_state_with_frame(
+                limits,
+                None,
+                container,
+                display.visible_frame,
+                &config,
+            ))
+        };
+        let resolve_tiled =
+            |window_id: WindowId, recorded: Option<WindowTileState>, fallback: Rect| {
+                // Known constraints decide the presentation outright. Only an
+                // unknown constraint set falls back to the recorded proxy: it
+                // must not expose a window that was parked because it did not
+                // fit, when the exit cannot prove that it now does.
+                let constraints_known = memory
+                    .and_then(|memory| memory.known_limits(window_id))
+                    .is_some_and(|limits| {
+                        limits.min_width_known
+                            && limits.min_height_known
+                            && limits.max_width_known
+                            && limits.max_height_known
+                    });
+                let recorded_proxy =
+                    recorded.filter(|state| matches!(state, WindowTileState::SnapshotProxy { .. }));
+                match tiled_state(window_id) {
+                    Some(state) if constraints_known => state,
+                    Some(state) => recorded_proxy.unwrap_or(state),
+                    None => recorded_proxy.unwrap_or(WindowTileState::Normal { frame: fallback }),
+                }
+            };
+
+        let target_state = match exit.layer {
+            MaximizeLayer::Tiling => resolve_tiled(
+                exit.target,
+                exit.target_return_state.clone(),
+                exit.target_return_frame,
+            ),
+            MaximizeLayer::Floating => {
+                exit.target_return_state
+                    .clone()
+                    .unwrap_or(WindowTileState::Normal {
+                        frame: exit.target_return_frame,
+                    })
+            }
+        };
+
+        let mut placements = vec![spool_domain::MaximizeExitPlacement {
+            window_id: exit.target,
+            state: target_state,
+        }];
+        for (window_id, frame) in &exit.parked_return_frames {
+            if *window_id == exit.target {
+                continue;
+            }
+            // A sheet/dialog/panel that was never parked keeps the frame the
+            // user put it in. But a window that really carries an offscreen
+            // park effect must come back even if its AX subrole has changed
+            // since, otherwise exit would leave it hidden offscreen.
+            if self.window_reads_as_passed_through(*window_id)
+                && !self.engine.parks_real_window(*window_id)
+            {
+                continue;
+            }
+            let recorded = exit.parked_return_states.get(window_id).cloned();
+            let state = if self.engine.is_floating_container(*window_id) {
+                recorded.unwrap_or(WindowTileState::Normal { frame: *frame })
+            } else {
+                resolve_tiled(*window_id, recorded, *frame)
+            };
+            placements.push(spool_domain::MaximizeExitPlacement {
+                window_id: *window_id,
+                state,
+            });
+        }
+        placements
+    }
+
+    fn window_reads_as_passed_through(&self, window_id: WindowId) -> bool {
+        self.desktop
+            .live_window(window_id)
+            .ok()
+            .flatten()
+            .is_some_and(|live| {
+                spool_domain::maximize_window_disposition(&live)
+                    == spool_domain::MaximizeWindowDisposition::LeaveVisible
+            })
+    }
+
+    /// Confirm the visible placements with a WindowServer bounds readback.
+    ///
+    /// This is the exit's cheap proof that its own writes reached the window
+    /// server. The AX snapshot cannot serve here: the writes just invalidated
+    /// it, and a full capture outlasts any latency the exit may spend.
+    ///
+    /// A mismatch only marks the scheduler dirty: the write was accepted and
+    /// the application may still be applying the geometry, so it is not a
+    /// deferred layout. An unreadable inventory is unverifiable, which is the
+    /// one case the RPC reports as deferred.
+    fn verify_maximize_exit_layout(
+        &mut self,
+        placements: &[spool_domain::MaximizeExitPlacement],
+        display: &DisplayInfo,
+    ) {
+        let expected = placements
+            .iter()
+            .filter(|placement| placement.is_visible_placement())
+            .map(|placement| (placement.window_id, placement.frame()))
+            .filter(|(_, frame)| spool_domain::frame_is_visible(*frame, &[display.visible_frame]))
+            .collect::<Vec<_>>();
+        if expected.is_empty() {
+            return;
+        }
+        let Ok(windows) = self.desktop.window_rects(None) else {
+            self.layout_deferred = true;
+            self.retry_exit_layout();
+            return;
+        };
+        for (window_id, frame) in expected {
+            let actual = windows
+                .iter()
+                .find(|window| window.id == window_id)
+                .and_then(|window| window.cg_bounds);
+            if !actual
+                .is_some_and(|actual| spool_domain::rectangles_within_tolerance(frame, actual))
+            {
+                self.retry_exit_layout();
+                return;
+            }
+        }
+    }
+
+    fn retry_exit_layout(&mut self) {
+        self.scheduler
+            .mark_dirty(spool_domain::DirtyReason::LayoutFactsUnreadable);
     }
 
     fn exit_maximize(&mut self) -> EngineCommandResult {
@@ -820,110 +977,40 @@ where
         let Some(exit) = self.engine.stop_maximize_in_space(space) else {
             return false;
         };
-        let target = exit.target;
-        let target_was_proxy = exit.target_was_proxy;
-        let target_return_state = if target_was_proxy {
-            exit.target_return_state.clone()
-        } else {
-            None
-        };
-        let target_return_frame = exit.target_return_frame;
-        let layer = exit.layer;
 
-        {
-            let writer = InteractiveWindowWriter(&self.writer);
-            if layer == MaximizeLayer::Tiling {
-                if let Some(view) = self.engine.view(space) {
-                    let tree = view.spine_tree();
-                    let layouts = tree.compute_layout(display.visible_frame);
-                    if let Some(node_id) = tree.find_leaf(target).map(|(node_id, _)| node_id)
-                        && let Some(frame) = layouts.get(&node_id).copied()
-                    {
-                        let _ = writer.place_interactive(target, frame);
-                    }
-                }
-            } else {
-                let _ = writer.place_interactive(target, target_return_frame);
-            }
-        }
-
-        // The target's cover is no longer wanted: the layout pass below
-        // re-evaluates every window in the Space, including whether it needs a
-        // stand-in again.
+        // The target's cover is no longer wanted: the exit plan re-evaluates
+        // every window it restores, including whether it needs a stand-in
+        // again.
         self.pending_maximize_standin_dismiss.clear();
 
-        let mut report = self.apply_exit_layout(space, &display);
-        if !report.unreadable_windows.is_empty() {
-            // Maximize's own writes invalidate the AX snapshot, so the pass
-            // that follows the exit can skip every parked neighbour and leave
-            // it offscreen. Wait for the generation already being refreshed and
-            // replay the pass in this command; the next reconcile is only the
-            // fallback when the snapshot still does not publish.
-            self.desktop.ensure_window_snapshot();
-            report = self.apply_exit_layout(space, &display);
-            self.desktop.commit_window_snapshot();
-        }
-        self.defer_layout_if_unreadable(&report);
-        let writer = InteractiveWindowWriter(&self.writer);
+        let placements = self.maximize_exit_placements(space, &exit, &display);
+        let report = {
+            let writer = InteractiveWindowWriter(&self.writer);
+            self.engine.apply_maximize_exit_placements(
+                space,
+                &placements,
+                &writer,
+                &self.desktop_diagnostics,
+                self.standins.as_mut(),
+            )
+        };
+        self.arm_layout_echoes(&report);
+        // No wait for a new AX generation: the plan already resolved every
+        // frame, and WindowServer bounds prove the visible ones landed.
+        self.verify_maximize_exit_layout(&placements, &display);
 
-        for (window_id, frame) in &exit.parked_return_frames {
-            if window_id == &target {
-                continue;
-            }
-            // A sheet/dialog/panel that was never parked keeps the frame the
-            // user put it in. But a window that really carries an offscreen
-            // park effect must come back even if its AX subrole has changed
-            // since, otherwise exit would leave it hidden offscreen.
-            let passed_through = self
-                .desktop
-                .live_window(*window_id)
-                .ok()
-                .flatten()
-                .is_some_and(|live| {
-                    spool_domain::maximize_window_disposition(&live)
-                        == spool_domain::MaximizeWindowDisposition::LeaveVisible
-                });
-            if passed_through && !self.engine.parks_real_window(*window_id) {
-                continue;
-            }
-            if self.engine.is_floating_container(*window_id) {
-                if let Some(state) = exit.parked_return_states.get(window_id).cloned() {
-                    let mut memory = spool_domain::LayoutMemory::default();
-                    let mut report = LayoutPassReport::default();
-                    let _ = spool_domain::apply_window_state(
-                        *window_id,
-                        state,
-                        &writer,
-                        &self.desktop_diagnostics,
-                        self.standins.as_mut(),
-                        &mut memory,
-                        &mut report,
-                    );
-                } else {
-                    let _ = writer.place_interactive(*window_id, *frame);
-                }
-            }
-        }
-        if layer == MaximizeLayer::Floating {
-            if let Some(state) = target_return_state.clone() {
-                let mut memory = spool_domain::LayoutMemory::default();
-                let mut report = LayoutPassReport::default();
-                let _ = spool_domain::apply_window_state(
-                    target,
-                    state,
-                    &writer,
-                    &self.desktop_diagnostics,
-                    self.standins.as_mut(),
-                    &mut memory,
-                    &mut report,
-                );
-            } else {
-                let _ = writer.place_interactive(target, target_return_frame);
-            }
-        }
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
-        if let Some(window_id) = self.focused_window_id() {
+        // Give focus back to the window the user was maximizing. The AX focus
+        // read depends on the snapshot the exit's own writes just invalidated,
+        // so name the target directly instead of leaving the next Maximize
+        // press to discover an empty Focus Owner.
+        let focus_target = self
+            .engine
+            .contains_window_in_space(space, exit.target)
+            .then_some(exit.target)
+            .or_else(|| self.focused_window_id());
+        if let Some(window_id) = focus_target {
             self.activate_window(window_id);
         }
         if self.engine.focus_owner().is_floating() {
@@ -1232,12 +1319,24 @@ where
     /// Window Chain or Floating Layer. Maximize uses this instead of the
     /// engine's Focus Owner so an unmanaged front application keeps Alt+Enter.
     pub(crate) fn system_focused_managed_window(&self) -> Option<WindowId> {
-        let focused = self.desktop.focused_window().ok().flatten()?;
-        let window_id = focused.id();
         let space = self.engine.current_space()?;
-        self.engine
-            .contains_window_in_space(space, window_id)
-            .then_some(window_id)
+        match self.desktop.focused_window() {
+            Ok(Some(focused)) => {
+                let window_id = focused.id();
+                self.engine
+                    .contains_window_in_space(space, window_id)
+                    .then_some(window_id)
+            }
+            // An unreadable AX snapshot is not evidence that focus left Spool:
+            // Spool's own window writes are what invalidate it. A press that
+            // lands before the next generation publishes must still act on the
+            // window the engine knows, or the hotkey silently does nothing.
+            Err(_) => self
+                .engine
+                .focused_window_id()
+                .filter(|window_id| self.engine.contains_window_in_space(space, *window_id)),
+            Ok(None) => None,
+        }
     }
 
     /// Whether a matched global hotkey should be consumed. Only Maximize has a
@@ -1948,6 +2047,19 @@ where
             spaces.dedup();
         }
 
+        // The AX facts trail Spool's own window writes until the next snapshot
+        // generation publishes. A dump is a diagnostic, so prefer the immediate
+        // WindowServer bounds for the real frame and keep AX facts for titles.
+        let window_bounds = self
+            .desktop
+            .window_rects(None)
+            .map(|windows| {
+                windows
+                    .into_iter()
+                    .filter_map(|window| Some((window.id, window.cg_bounds?)))
+                    .collect::<HashMap<WindowId, Rect>>()
+            })
+            .unwrap_or_default();
         let dump_displays = displays
             .iter()
             .map(|display| spool_ipc::DumpDisplay {
@@ -1961,7 +2073,7 @@ where
                     .map(|spaces| {
                         spaces
                             .iter()
-                            .map(|space| self.dump_space(*space, display))
+                            .map(|space| self.dump_space(*space, display, &window_bounds))
                             .collect()
                     })
                     .unwrap_or_default(),
@@ -1974,7 +2086,12 @@ where
         }
     }
 
-    fn dump_space(&self, space: SpaceId, display: &DisplayInfo) -> spool_ipc::DumpSpace {
+    fn dump_space(
+        &self,
+        space: SpaceId,
+        display: &DisplayInfo,
+        window_bounds: &HashMap<WindowId, Rect>,
+    ) -> spool_ipc::DumpSpace {
         let focus_owner = self.engine.focus_owner_for_space(space);
         let view = self.engine.view(space);
         let mut windows = Vec::new();
@@ -1995,6 +2112,7 @@ where
                         slot: Some(slot),
                         layer: spool_ipc::DumpLayer::Tiling,
                         layout: node_id.and_then(|node_id| layouts.get(&node_id).copied()),
+                        real_bounds: window_bounds.get(&entry.window_id).copied(),
                         memory: view.layout_memory(),
                         focus_owner: &focus_owner,
                     },
@@ -2020,6 +2138,7 @@ where
                                     } => proxy_rect,
                                 },
                             ),
+                            real_bounds: window_bounds.get(window_id).copied(),
                             memory: view.layout_memory(),
                             focus_owner: &focus_owner,
                         },
@@ -2048,6 +2167,7 @@ where
             slot,
             layer,
             layout,
+            real_bounds,
             memory,
             focus_owner,
         } = placement;
@@ -2082,9 +2202,8 @@ where
             real: if memory.parks_real_window(window_id) {
                 parked_frame.or_else(|| cached.as_ref().and_then(|snapshot| snapshot.frame))
             } else {
-                cached
-                    .as_ref()
-                    .and_then(|snapshot| snapshot.frame)
+                real_bounds
+                    .or_else(|| cached.as_ref().and_then(|snapshot| snapshot.frame))
                     .or(parked_frame)
             }
             .map(dump_rect),

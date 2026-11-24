@@ -1731,6 +1731,29 @@ impl KnownSpaces {
         )
     }
 
+    /// Applies a Maximize exit plan to a named Known Space. The plan is already
+    /// resolved from the Window Chain and recorded constraints, so this reads no
+    /// live window facts and never waits for an Accessibility generation.
+    pub fn apply_maximize_exit_placements(
+        &mut self,
+        space: SpaceId,
+        placements: &[crate::MaximizeExitPlacement],
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return LayoutPassReport::default();
+        };
+        crate::apply_maximize_exit_placements(
+            placements,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+        )
+    }
+
     pub fn apply_interactive_layout(
         &mut self,
         screen_bounds: Rect,
