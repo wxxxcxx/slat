@@ -501,6 +501,36 @@ pub(super) fn probe_split_handle_profile_lifecycle(
     probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, true)
 }
 
+/// The three resizable helper windows the Slot Drag fixture tiles.
+///
+/// The AppKit helper also creates a non-resizable "Fixed Floating Window" for
+/// the floating-layer cases. That window has no `Resizable` style mask, so the
+/// daemon classifies it `Floating` and it can never join the three-Slot Window
+/// Chain the runbook's RM-INPUT-002 method describes. Passing it to the fixture
+/// leaves a window that is always floating and can own focus, so the case can
+/// never settle into one stable chain of three leaves.
+const SLOT_DRAG_WINDOW_COUNT: usize = 3;
+
+/// The helper window ids an RM-INPUT-002 fixture may manage, plus the ones the
+/// runbook's three-Slot fixture deliberately leaves out.
+#[derive(Debug)]
+struct SlotDragFixture<'a> {
+    tiled: &'a [WindowId],
+    excluded: &'a [WindowId],
+}
+
+fn slot_drag_fixture(window_ids: &[WindowId]) -> Result<SlotDragFixture<'_>, ProbeFailure> {
+    if window_ids.len() < SLOT_DRAG_WINDOW_COUNT {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag probe needs three tiled helper windows, got {window_ids:?}"
+        )));
+    }
+    Ok(SlotDragFixture {
+        tiled: &window_ids[..SLOT_DRAG_WINDOW_COUNT],
+        excluded: &window_ids[SLOT_DRAG_WINDOW_COUNT..],
+    })
+}
+
 /// `RM-INPUT-002`: prove the real production daemon swaps exactly the source
 /// and target Slot contents from the Slot Drag Handle, keeps focus on the
 /// source WindowID and the Slot Profile unchanged, and performs exactly one
@@ -510,10 +540,13 @@ pub(super) fn probe_slot_drag_swap(
     window_ids: &[WindowId],
     root: &Path,
 ) -> Result<(), ProbeFailure> {
-    if window_ids.len() < 3 {
-        return Err(ProbeFailure::Failed(format!(
-            "Slot Drag probe needs three helper windows, got {window_ids:?}"
-        )));
+    let fixture = slot_drag_fixture(window_ids)?;
+    let window_ids = fixture.tiled;
+    if !fixture.excluded.is_empty() {
+        probe_log!(
+            "real_daemon_slot_drag_fixture tiled:{window_ids:?} excluded:{:?} reason:the trailing helper window is the Fixed Floating Window (no Resizable style mask), so the daemon classifies it Floating and it never joins the three-Slot Window Chain",
+            fixture.excluded
+        );
     }
     verify_interaction_overlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
@@ -787,16 +820,84 @@ fn live_frame(
     window_id: WindowId,
     label: &str,
 ) -> Result<Rect, ProbeFailure> {
-    desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("Slot Drag {label} frame read: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| {
-            ProbeFailure::Failed(format!(
-                "Slot Drag {label} #{} frame was unavailable",
-                window_id.0
-            ))
-        })
+    read_live_frame(
+        window_id,
+        label,
+        || {
+            desktop
+                .live_window(window_id)
+                .map(|window| window.and_then(|window| window.frame))
+        },
+        || pump_main_loop(LIVE_FRAME_INTERVAL),
+    )
+}
+
+/// A live frame read can land on an AX snapshot generation that is still
+/// warming or was just invalidated: the probe's own window observer
+/// invalidates the shared snapshot on every fact change, and a full capture
+/// can outlast a single daemon ensure wait. Twenty pumped turns of 100 ms bound
+/// the retry without a fixed sleep and without weakening the assertion: a
+/// frame that never becomes readable still fails the case.
+const LIVE_FRAME_ATTEMPTS: usize = 20;
+const LIVE_FRAME_INTERVAL: Duration = Duration::from_millis(100);
+
+/// One live frame read's outcome, split from the retry loop so the
+/// transient-versus-permanent policy is testable without a real desktop.
+#[derive(Debug, Clone, PartialEq)]
+enum FrameReadOutcome {
+    Frame(Rect),
+    Transient(String),
+    Permanent(String),
+}
+
+fn classify_frame_read(read: Result<Option<Rect>, ReadError>) -> FrameReadOutcome {
+    match read {
+        Ok(Some(frame)) => FrameReadOutcome::Frame(frame),
+        // A window missing from the published generation, or one whose AX
+        // facts carried no frame, is a generation that has not caught up with
+        // the Window Chain yet; the daemon tree already named the window, so
+        // this is not proof it vanished.
+        Ok(None) => FrameReadOutcome::Transient("no AX frame for the window".into()),
+        Err(ReadError::Unavailable(reason)) => FrameReadOutcome::Transient(reason),
+        Err(error) => FrameReadOutcome::Permanent(error.to_string()),
+    }
+}
+
+/// Read one live frame with a bounded retry over transient AX generations.
+///
+/// Only `Unavailable` (`warming` / `invalidated`) and a generation that has not
+/// recorded the frame yet are retried; a denied or platform read fails at once.
+/// The wait pumps the main loop so the snapshot worker can publish, and an
+/// exhausted budget reports the last state the read observed.
+fn read_live_frame(
+    window_id: WindowId,
+    label: &str,
+    mut read: impl FnMut() -> Result<Option<Rect>, ReadError>,
+    wait: impl FnMut(),
+) -> Result<Rect, ProbeFailure> {
+    let mut last_status = String::from("no read completed");
+    let settled = retry_settled(
+        LIVE_FRAME_ATTEMPTS,
+        || match classify_frame_read(read()) {
+            FrameReadOutcome::Frame(frame) => Some(Ok(frame)),
+            FrameReadOutcome::Transient(status) => {
+                last_status = status;
+                None
+            }
+            FrameReadOutcome::Permanent(error) => Some(Err(error)),
+        },
+        wait,
+    );
+    match settled {
+        Some(Ok(frame)) => Ok(frame),
+        Some(Err(error)) => Err(ProbeFailure::Failed(format!(
+            "Slot Drag {label} frame read: {error}"
+        ))),
+        None => Err(ProbeFailure::Failed(format!(
+            "Slot Drag {label} #{} frame stayed unreadable after {LIVE_FRAME_ATTEMPTS} pumped attempts; last read: {last_status}",
+            window_id.0
+        ))),
+    }
 }
 
 /// The Slot Drag Handle is now a layer inside the daemon's overlay, so it has
@@ -2273,7 +2374,11 @@ pub(super) fn post_mouse_drag_hold_async(
 
 #[cfg(test)]
 mod tests {
-    use super::{ExpectedHit, hit_is_settled, overlay_read_settled, retry_settled};
+    use super::{
+        ExpectedHit, FrameReadOutcome, LIVE_FRAME_ATTEMPTS, classify_frame_read, hit_is_settled,
+        overlay_read_settled, read_live_frame, retry_settled, slot_drag_fixture,
+    };
+    use spool_domain::{ReadError, Rect, WindowId};
 
     #[test]
     fn overlay_hit_expectation_is_direction_sensitive() {
@@ -2351,5 +2456,166 @@ mod tests {
         assert_eq!(settled, None);
         assert_eq!(polls, 4);
         assert_eq!(waits, 3, "no pump after the final attempt");
+    }
+
+    #[test]
+    fn the_slot_drag_fixture_manages_only_the_first_three_helper_windows() {
+        let window_ids = [WindowId(11), WindowId(12), WindowId(13), WindowId(14)];
+        let fixture = slot_drag_fixture(&window_ids).unwrap();
+        assert_eq!(fixture.tiled, &window_ids[..3]);
+        assert_eq!(
+            fixture.excluded,
+            &[WindowId(14)],
+            "the helper's Fixed Floating Window must be named, not silently dropped"
+        );
+    }
+
+    #[test]
+    fn a_helper_with_only_three_windows_excludes_nothing() {
+        let window_ids = [WindowId(11), WindowId(12), WindowId(13)];
+        let fixture = slot_drag_fixture(&window_ids).unwrap();
+        assert_eq!(fixture.tiled, &window_ids[..]);
+        assert!(fixture.excluded.is_empty());
+    }
+
+    #[test]
+    fn a_slot_drag_fixture_rejects_a_helper_with_fewer_than_three_windows() {
+        let error = slot_drag_fixture(&[WindowId(11), WindowId(12)]).unwrap_err();
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("needs three tiled helper windows"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_warming_or_invalidated_ax_generation_is_transient() {
+        for reason in [
+            "AX window snapshot is warming",
+            "AX window snapshot was invalidated",
+        ] {
+            assert_eq!(
+                classify_frame_read(Err(ReadError::Unavailable(reason.into()))),
+                FrameReadOutcome::Transient(reason.into())
+            );
+        }
+    }
+
+    #[test]
+    fn a_denied_accessibility_read_is_permanent() {
+        assert_eq!(
+            classify_frame_read(Err(ReadError::AccessibilityDenied)),
+            FrameReadOutcome::Permanent("Accessibility permission is not granted".into())
+        );
+    }
+
+    #[test]
+    fn a_present_frame_is_settled_on_the_first_read() {
+        let frame = Rect::new(100.0, 50.0, 640.0, 480.0);
+        assert_eq!(
+            classify_frame_read(Ok(Some(frame))),
+            FrameReadOutcome::Frame(frame)
+        );
+    }
+
+    #[test]
+    fn a_live_frame_is_retried_across_warming_generations() {
+        let frame = Rect::new(10.0, 20.0, 640.0, 480.0);
+        let reads = std::cell::Cell::new(0);
+        let waits = std::cell::Cell::new(0);
+        let settled = read_live_frame(
+            WindowId(7),
+            "source",
+            || {
+                let attempt = reads.get();
+                reads.set(attempt + 1);
+                if attempt < 2 {
+                    Err(ReadError::Unavailable(
+                        "AX window snapshot is warming".into(),
+                    ))
+                } else {
+                    Ok(Some(frame))
+                }
+            },
+            || waits.set(waits.get() + 1),
+        )
+        .unwrap();
+        assert_eq!(settled, frame);
+        assert_eq!(reads.get(), 3);
+        assert_eq!(waits.get(), 2, "one pump between each pair of attempts");
+    }
+
+    #[test]
+    fn a_window_without_a_published_frame_is_retried() {
+        let frame = Rect::new(1.0, 2.0, 3.0, 4.0);
+        let mut reads = 0;
+        let settled = read_live_frame(
+            WindowId(7),
+            "target",
+            || {
+                reads += 1;
+                if reads == 1 {
+                    Ok(None)
+                } else {
+                    Ok(Some(frame))
+                }
+            },
+            || {},
+        )
+        .unwrap();
+        assert_eq!(settled, frame);
+        assert_eq!(reads, 2);
+    }
+
+    #[test]
+    fn a_permanent_live_frame_read_fails_without_waiting() {
+        let mut reads = 0;
+        let mut waits = 0;
+        let error = read_live_frame(
+            WindowId(7),
+            "source",
+            || {
+                reads += 1;
+                Err(ReadError::AccessibilityDenied)
+            },
+            || waits += 1,
+        )
+        .unwrap_err();
+        assert_eq!(reads, 1, "a permanent read must not spend the retry budget");
+        assert_eq!(waits, 0);
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("Accessibility permission is not granted"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn an_exhausted_live_frame_budget_names_the_last_read() {
+        let mut reads = 0;
+        let mut waits = 0;
+        let error = read_live_frame(
+            WindowId(7),
+            "source",
+            || {
+                reads += 1;
+                Err(ReadError::Unavailable(
+                    "AX window snapshot was invalidated".into(),
+                ))
+            },
+            || waits += 1,
+        )
+        .unwrap_err();
+        assert_eq!(reads, LIVE_FRAME_ATTEMPTS);
+        assert_eq!(waits, LIVE_FRAME_ATTEMPTS - 1);
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("AX window snapshot was invalidated"),
+            "{message}"
+        );
+        assert!(
+            message.contains(&format!("after {LIVE_FRAME_ATTEMPTS} pumped attempts")),
+            "{message}"
+        );
     }
 }
