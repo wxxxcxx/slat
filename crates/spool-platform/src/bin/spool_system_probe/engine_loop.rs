@@ -15,6 +15,8 @@ const ENGINE_LOOP_CASE_ID: &str = "RM-PERF-003";
 const ENGINE_LOOP_ARTIFACT: &str = "engine-loop-diagnostics.json";
 const ENGINE_LOOP_PROFILE_SECONDS: &str = "1";
 const ENGINE_LOOP_STALL_MILLISECONDS: u64 = 40;
+const IME_FIXTURE_INVENTORY_ATTEMPTS: usize = 3;
+const IME_FIXTURE_INVENTORY_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -427,6 +429,46 @@ fn run_real_drag_scenario(
     Ok(report)
 }
 
+/// Whether WindowServer registered the IME fixture window.
+///
+/// The fixture belongs to this probe process and the check deliberately covers
+/// off-screen candidates, so the engine's own-process-excluded on-screen
+/// inventory cannot answer it. The unfiltered WindowServer bounds inventory
+/// can, and unlike the AX snapshot it does not pin a generation this probe's
+/// own observer keeps retiring while the daemon writes. Only an inventory that
+/// cannot answer at all falls back to the snapshot enumeration, which keeps its
+/// settled retry budget.
+fn ime_fixture_visible(
+    desktop: &SystemDesktop,
+    candidate_id: WindowId,
+) -> Result<bool, ProbeFailure> {
+    let mut inventory_error = None;
+    for attempt in 0..IME_FIXTURE_INVENTORY_ATTEMPTS {
+        match desktop.window_bounds_inventory() {
+            Ok(windows) => {
+                if windows.iter().any(|window| window.id == candidate_id) {
+                    probe_log!(
+                        "ime_fixture_inventory=visible window:{} records:{}",
+                        candidate_id.0,
+                        windows.len()
+                    );
+                    return Ok(true);
+                }
+            }
+            Err(error) => inventory_error = Some(error.to_string()),
+        }
+        if attempt + 1 < IME_FIXTURE_INVENTORY_ATTEMPTS {
+            pump_main_loop(IME_FIXTURE_INVENTORY_INTERVAL);
+        }
+    }
+    if let Some(error) = inventory_error {
+        probe_log!("ime_fixture_inventory=fallback error:{error}");
+    }
+    let all_filter = WindowFilterOptions::new(false, false, None, false);
+    read_windows_settled(desktop, all_filter, None, "read IME fixture window")
+        .map(|windows| windows.iter().any(|window| window.id == candidate_id))
+}
+
 fn run_ime_auxiliary_scenario(
     desktop: &SystemDesktop,
     socket: &Path,
@@ -460,14 +502,7 @@ fn run_ime_auxiliary_scenario(
     pump_main_loop(Duration::from_millis(180));
 
     let candidate_id = WindowId(candidate.windowNumber() as u32);
-    // The fixture window belongs to this probe process and the check is meant
-    // to include off-screen candidates, two facts the WindowServer bounds
-    // inventory cannot express (it excludes own-process and off-screen
-    // windows). The snapshot stays the source; a generation this probe's own
-    // observer retired is retried instead of failing the case.
-    let all_filter = WindowFilterOptions::new(false, false, None, false);
-    let all_windows = read_windows_settled(desktop, all_filter, None, "read IME fixture window")?;
-    if !all_windows.iter().any(|window| window.id == candidate_id) {
+    if !ime_fixture_visible(desktop, candidate_id)? {
         candidate.close();
         return Err(ProbeFailure::Failed(format!(
             "IME-shaped auxiliary window #{} was not visible to WindowServer",

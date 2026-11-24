@@ -51,6 +51,18 @@ impl SystemDesktop {
             ))
         }
     }
+
+    /// Every WindowServer bounds record, including this process's own and
+    /// off-screen windows.
+    ///
+    /// [`WindowReading::window_rects`] is the engine's inventory: on-screen
+    /// only and own-process excluded. A probe fixture is the opposite case --
+    /// the probe owns the window and the case deliberately covers off-screen
+    /// candidates -- and its assertion must not depend on the shared AX
+    /// snapshot generation this probe's own observer keeps retiring.
+    pub fn window_bounds_inventory(&self) -> Result<Vec<Window>, ReadError> {
+        super::cg::enumerate_all()
+    }
 }
 
 impl SystemDesktop {
