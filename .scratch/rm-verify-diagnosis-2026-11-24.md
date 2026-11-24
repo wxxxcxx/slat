@@ -149,3 +149,82 @@
 - 没有修改任何 `crates/`、`scripts/`、`docs/` 或 `Sources/`。
 - 没有运行 `real-machine-regression run` / `spool-system-probe`。
 - 只读取了既有 run 的 `.build/real-machine-regression/<run>/` 原始日志，以及三次只读 `spool status`、一次 `spool dump --json`。
+
+---
+
+## 技能流程补充（`Skill(w-diagnosing-bugs)`）
+
+按补充要求，定性结论改用 `w-diagnosing-bugs` 的流程复核。调用的步骤：**阶段 1（反馈回路）→ 阶段 2（复现/最小化）→ 阶段 3（排序假设）→ 阶段 4（最小实验/插桩）**；阶段 5–6（修复与收尾）因本任务不改代码而不适用，已在末尾给出建议的回归 seam 与反证方式。没有新增 `[DEBUG-…]` 插桩。
+
+### 阶段 1：反馈回路
+
+| Case | 回路 | 当前信号 | 紧/确定/快 |
+| --- | --- | --- | --- |
+| RM-PERF-002 | 一次性测试支架：`cd /tmp/spool-diag-perf002 && CARGO_TARGET_DIR=/tmp/spool-diag-perf002/target cargo run --quiet`（path 依赖 repo 的 `spool-domain`） | `exit=1`，`ignores_cycle=false` | 秒级、确定性、agent 可跑 |
+| RM-RECON-001 | `./scripts/real-machine-regression run --case RM-RECON-001 --json`（真实 case） | FAIL `warming` | 已有 2 次 run，签名一致；**本轮未重跑**（只读约束 + owner daemon 在跑），改用既有 run 产物 + 只读最小实验 |
+| RM-PERF-003 | `run --case RM-PERF-003 --json` | FAIL `invalidated`（真实拖动） | 已有 3 次 run，2 种签名；本轮未重跑 |
+| RM-PERF-001 | `run --case RM-PERF-001 --json` | `UNVERIFIED` | 已有 run `20261124T133446-35002` |
+
+RM-RECON-001 / RM-PERF-003 的“改探针读取后应变绿”这一条回路本轮**没有执行**，因为那需要改 probe 代码；这正好是留给 owner 决定后的阶段 5 验证。
+
+### 阶段 2：复现与最小化
+
+- **RM-PERF-002**：最小复现就是单个字段。支架直接读 `InteractionPresentationSpec::default().collection_behavior`：
+  - 原树：`split_handle ignores_cycle=false transient=true can_join_all_spaces=false` → `DIAG: FAIL`，`exit=1`。
+  - 差分副本 `/tmp/spool-domain-fixed`（只把 `presentation.rs` 第二个 `ignores_cycle: false` 改成 `true`，不改 repo）：`ignores_cycle=true` → `DIAG: PASS`，`exit=0`。
+  - 这证明信号与这一个字段因果绑定，不是“碰巧邻近的另一个失效”。
+- **RM-RECON-001**：最小化到“冷 `SystemDesktop` + 一次 `current()` 读”。只读实验 `spool status` 正是 `ensure_ready()`（750ms）+ `windows()` 这条路径，5 次采样全部 warming：
+
+  | sample | elapsed | warming |
+  | --- | --- | --- |
+  | 1 | 0.828s | true |
+  | 2 | 0.817s | true |
+  | 3 | 0.806s | true |
+  | 4 | 0.811s | true |
+  | 5 | 0.817s | true |
+
+  探针的 `observed_frame` 则是**一次都不等**；失败 run 的读取发生在 root 后 **7.159s**（token `1795498568.018` → `tree` 应答 `1795498575.177`），说明不是“750ms 窗口内读太早”，而是快照一直没发布。
+- **RM-PERF-003**：最小化到“拖动中一次 `live_window`”。失败 run 的 daemon 日志在拖动窗口 `1795498639.885–1795498642.1` 内记录了 37 条 `probe pointer event`，**0 条产品侧 interaction 错误**；失败信息是探针自己的 `held drag read` 包装。
+- **RM-PERF-001**：最小化到 runner 直接返回 `UNVERIFIED`（registry `runner="unverified"`），没有更小的可实现场景。
+
+### 阶段 3：排序假设（可证伪；已测的标注结果）
+
+**RM-PERF-002**
+1. 产品与 spec 分叉（预测：把 `presentation.rs:220` 改 true，支架变绿、探针契约通过）。**已测：差分副本变绿 → 支持。**
+2. 探针期望过期（预测：存在文档要求 false，或探针读的是另一个窗口）。反证：space-handles spec/issue 三处要求“忽略窗口循环”，全仓没有要求 false 的文档；**排除**。
+3. 探针读错窗口（Slot Drag Handle 而非 Split Handle）（预测：`split_handle_attributes` 用的是 `slot_drag_handle` spec）。反证：`system_interaction.rs:202` 返回的是 `handles`，`:453` 用 `presentation.collection_behavior`；**排除**。
+4. macOS 27 的 AppKit 不认 `IgnoresCycle`（预测：读取的属性位永远是 false）。反证：同一批窗口里 source/target 读到 true，且探针读的是 `collectionBehavior().contains(IgnoresCycle)` 的纯位测试；**排除**。
+
+**RM-RECON-001**
+1. 探针读取 `Unavailable` 无等待/无重试（预测：改等待/重试或改 CG 读取后 case 变绿）。机制与时间线支持；**未测**（需改 probe）。
+2. 探针自己的 AX observer 持续 invalidate，第一代快照永远发布不出去（预测：测量期间停 observer 可让快照发布）。代码支持；**未隔离测**。
+3. 产品的 750ms 有界等待让 `ManualReconcile` 失败（预测：同 run 的 daemon reconcile 会失败或跳过）。**反证成立 → 排除**：同 run daemon 在 `1795498574.923` 完成了一次真实 `engine loop reconcile`，探针也读到 `completedReconciles > 0`；代码路径是 `prepare()` 未就绪就 `requeue_for_tick`（`engine_host/reconcile.rs:124-133`）。
+4. 快照捕获整体坏掉（预测：idle daemon 永远不 reconcile）。反证同上；**排除**。
+5. 报错被误标（预测：消息应是 capture error 而不是 warming）。反证：`valid_snapshot()` 把 `snapshot == None` 映射为 warming；**排除**。
+
+**RM-PERF-003**
+1. 探针在持续 invalidate 期间读 AX 快照、无重试（预测：改 CG/重试后变绿）。机制 + 产品日志支持；**未测**。
+2. 产品的拖动路径也依赖 AX 快照（预测：daemon 日志出现 interaction 错误或 pointer 失败）。**反证成立 → 排除**：拖动期间 37 条 pointer event、0 条 interaction 错误；`908769ec` 已把 Slot Drag 遮挡改走 `window_rects`（`engine_host/interaction.rs:375-390`）。
+3. 快照整体坏掉（预测：idle/overrun 阶段也应失败）。反证：同一 run idle 与 40ms 注入阶段都 PASS；**排除**。
+
+**RM-PERF-001**
+1. 只是缺 fixture（预测：补 case 后能产出数据）。支持：registry `unverified`、`ProbeCase::ALL` 无该 case。
+2. p50/p95 可从现有 status 读出（预测：`engineLoop` 有分位字段）。**反证：RPC 实测键只有** `actualHz/completedLoops/completedReconciles/dirtyReasonCounts/lastFrameMilliseconds/maxFrameMilliseconds/maxFrameMillisecondsScope/overrunLoops/targetHz`；**排除**。
+3. wakeups 不需要 root（预测：`powermetrics` 普通用户可跑）。**反证：`powermetrics must be invoked as the superuser`；排除。**
+
+### 阶段 4：最小实验清单（一次一个变量）
+
+| 实验 | 命令 | 结果 |
+| --- | --- | --- |
+| 规格值断言（原树） | `/tmp/spool-diag-perf002` `cargo run` | `ignores_cycle=false`，exit 1 |
+| 差分（只改一个字段的副本） | 同上，指向 `/tmp/spool-domain-fixed` | `ignores_cycle=true`，exit 0 |
+| 冷 AX 读取延迟/结果 | `spool status` ×5 | 0.806–0.828s，5/5 warming |
+| 状态契约分位字段 | `spool rpc status` | 无 p50/p95 键 |
+| root 依赖 | `powermetrics -n 1 -i 100 --samplers tasks` | `must be invoked as the superuser` |
+| 拖动期间产品侧错误 | 解析失败 run 的 `engine-loop-normal-daemon.log` | 37 pointer events，0 interaction errors |
+
+### 阶段 5–6：未执行（不改代码）与建议的回归 seam
+
+- **正确的 seam**：RM-PERF-002 的回归测试应直接断言 `InteractionPresentationSpec::default().collection_behavior.ignores_cycle`（现有 `presentation.rs` 测试只断言了 `slot_drag_target`，所以漏了这个分叉）。
+- RM-RECON-001 / RM-PERF-003 的正确 seam 在 **probe**（`observed_frame` / `wait_for_frame` / `held drag read`），不在产品；在这些位置补“`Unavailable` 有界重试 + 读前 `ensure_window_snapshot()`”（或改 CG bounds）后重跑原 case，是最终验证。
+- **反证/否证方式**：若按上述修好探针读取后 case 仍报 warming/invalidated，则本诊断的“探针 bug”定性错误，应转向快照 starvation/捕获的产品侧修复；若把 `presentation.rs:220` 改 true 后 `RM-PERF-002` 仍失败，则“产品缺陷”定性错误。
