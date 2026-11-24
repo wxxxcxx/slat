@@ -181,9 +181,7 @@ impl SystemBackdrop {
         if !affinity.should_check(now) {
             return None;
         }
-        let Some(spaces) = window_spaces(window_number) else {
-            return None;
-        };
+        let spaces = window_spaces(window_number)?;
         Some(affinity.resolve(spaces.contains(&key.0), now))
     }
 }
