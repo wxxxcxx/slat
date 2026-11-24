@@ -2338,7 +2338,7 @@ where
             FocusOwner::Tiling(owner) | FocusOwner::Floating(owner) => *owner == window_id,
             FocusOwner::None => false,
         };
-        let onscreen = !(memory.parks_real_window(window_id) && !standin)
+        let onscreen = (standin || !memory.parks_real_window(window_id))
             && cached.as_ref().is_some_and(|snapshot| {
                 snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
             });
