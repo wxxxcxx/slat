@@ -39,6 +39,11 @@ struct TestWorld {
     windows: Vec<LiveWindow>,
     limits: HashMap<WindowId, WindowLimits>,
     frames: HashMap<WindowId, Rect>,
+    /// Frames of the last pinned snapshot generation. While a generation is
+    /// pinned, live reads answer from these frames instead of `frames`, the
+    /// same way the shared AX snapshot answers every read between
+    /// `ensure_window_snapshot` and `commit_window_snapshot`.
+    pinned_frames: Option<HashMap<WindowId, Rect>>,
     spaces: HashMap<WindowId, Vec<SpaceId>>,
     space: SpaceId,
     reads: usize,
@@ -189,6 +194,7 @@ impl Default for TestWorld {
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            pinned_frames: None,
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
@@ -287,13 +293,14 @@ impl WindowReading for TestDesktop {
                 "synthetic live-window refusal".into(),
             ));
         }
+        let frames = world.pinned_frames.as_ref().unwrap_or(&world.frames);
         Ok(world
             .windows
             .iter()
             .find(|live| live.id() == window_id)
             .cloned()
             .map(|mut live| {
-                live.frame = world.frames.get(&window_id).copied();
+                live.frame = frames.get(&window_id).copied();
                 live
             }))
     }
@@ -310,10 +317,17 @@ impl WindowReading for TestDesktop {
         // A waited-for generation publishes, so the next read is readable.
         world.fail_windows_until_snapshot_ensured = false;
         world.fail_live_until_snapshot_ensured = false;
+        // The adapter pins the generation it waited for: every read until
+        // `commit_window_snapshot` answers from the frames captured here.
+        if world.pinned_frames.is_none() {
+            world.pinned_frames = Some(world.frames.clone());
+        }
     }
 
     fn commit_window_snapshot(&self) {
-        self.0.borrow_mut().snapshot_commits += 1;
+        let mut world = self.0.borrow_mut();
+        world.snapshot_commits += 1;
+        world.pinned_frames = None;
     }
 
     fn control_capabilities(
@@ -1317,6 +1331,7 @@ fn host_with_state_and_config(
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        pinned_frames: None,
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
@@ -2372,6 +2387,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            pinned_frames: None,
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
@@ -2895,6 +2911,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            pinned_frames: None,
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
@@ -3602,6 +3619,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        pinned_frames: None,
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
@@ -7926,6 +7944,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        pinned_frames: None,
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
@@ -8060,6 +8079,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         snapshot_prepares: 0,
         snapshot_ensures: 0,
         snapshot_commits: 0,
+        pinned_frames: None,
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
@@ -8260,6 +8280,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             snapshot_prepares: 0,
             snapshot_ensures: 0,
             snapshot_commits: 0,
+            pinned_frames: None,
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
@@ -8430,6 +8451,50 @@ fn graceful_restore_counts_each_refused_window_exactly_once() {
         world.borrow().frames[&WindowId(1)],
         &[Rect::new(0.0, 25.0, 1000.0, 750.0)]
     ));
+}
+
+#[test]
+fn graceful_restore_observes_the_writes_it_made_through_a_pinned_snapshot() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    {
+        let mut world = world.borrow_mut();
+        for (window_id, frame) in [
+            (WindowId(1), Rect::new(2_000.0, 100.0, 500.0, 400.0)),
+            (WindowId(2), Rect::new(2_100.0, 100.0, 500.0, 400.0)),
+        ] {
+            world.frames.insert(window_id, frame);
+            world
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == window_id)
+                .unwrap()
+                .window
+                .cg_bounds = Some(frame);
+        }
+    }
+    // Model the shutdown path pinning a generation before it restores: the
+    // writes still land, but a readback through the pinned generation reports
+    // the parked frames and every restored window is counted as unrestored.
+    let pinned = world.borrow().frames.clone();
+    world.borrow_mut().pinned_frames = Some(pinned);
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(host.graceful_restore(), 0);
+
+    let display = host.target_display().unwrap().visible_frame;
+    for window_id in [WindowId(1), WindowId(2)] {
+        let frame = world.borrow().frames[&window_id];
+        assert!(
+            frame_is_visible(frame, &[display]),
+            "{window_id:?} is back on screen even though a generation was pinned first: {frame:?}"
+        );
+    }
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "a restored window must not be reported as unrestored"
+    );
 }
 
 #[test]

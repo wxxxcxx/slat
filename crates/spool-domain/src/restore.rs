@@ -1,8 +1,9 @@
 //! Rescue and graceful-restore policy shared by the daemon and system probe.
 
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, ReadError,
-    Rect, Size, WindowFilterOptions, WindowId, WindowReading, WindowWriteError, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow,
+    ReadError, Rect, Size, WindowFilterOptions, WindowId, WindowReading, WindowWriteError,
+    WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::thread;
@@ -165,6 +166,7 @@ impl<'a> RestoreService<'a> {
     /// state.
     pub fn orphan_rescue(&self, parked: impl Fn(WindowId) -> bool) -> RescueOutcome {
         let (screens, target) = self.screen_areas();
+        self.wait_for_snapshot();
         let windows = match self
             .desktop
             .windows(WindowFilterOptions::standard_visible(), None)
@@ -182,7 +184,7 @@ impl<'a> RestoreService<'a> {
         let mut moved = 0;
 
         for metadata in &windows {
-            let live = match self.desktop.live_window(metadata.id) {
+            let live = match self.fresh_live_window(metadata.id) {
                 Ok(Some(live)) => live,
                 Ok(None) => {
                     report_window_error(
@@ -248,6 +250,7 @@ impl<'a> RestoreService<'a> {
         let (screens, target) = self.screen_areas();
         let restore_rect = centered(RESTORE_SIZE, target);
         let managed = managed.iter().copied().collect::<BTreeSet<_>>();
+        self.wait_for_snapshot();
         let metadata = match self
             .desktop
             .windows(WindowFilterOptions::anywhere_any_window(), None)
@@ -277,7 +280,7 @@ impl<'a> RestoreService<'a> {
 
         let mut unrestored = 0;
         for window_id in candidates {
-            let live = self.desktop.live_window(window_id).ok().flatten();
+            let live = self.fresh_live_window(window_id).ok().flatten();
             if !live.as_ref().is_some_and(is_worth_restoring)
                 && live.is_none()
                 && !parked.contains(&window_id)
@@ -361,8 +364,7 @@ impl<'a> RestoreService<'a> {
             );
         } else {
             let actual = self
-                .desktop
-                .live_window(window_id)
+                .fresh_live_window(window_id)
                 .ok()
                 .flatten()
                 .and_then(|window| window.frame)
@@ -380,12 +382,39 @@ impl<'a> RestoreService<'a> {
     }
 
     fn window_landed(&self, window_id: WindowId, screens: &[Rect]) -> bool {
-        self.desktop
-            .live_window(window_id)
+        self.fresh_live_window(window_id)
             .ok()
             .flatten()
             .and_then(|window| window.frame)
             .is_some_and(|frame| frame_is_visible(frame, screens))
+    }
+
+    /// Waits for an un-invalidated generation for one inventory read and then
+    /// releases it.
+    ///
+    /// Rescue and restore both write windows, and every write invalidates the
+    /// shared snapshot. Holding a generation across those writes would make
+    /// the inventory read see a world from before them.
+    fn wait_for_snapshot(&self) {
+        self.desktop.ensure_window_snapshot();
+        self.desktop.commit_window_snapshot();
+    }
+
+    /// One live read that has to observe the frames rescue or restore wrote.
+    ///
+    /// The window writes preceding this read invalidate the shared snapshot,
+    /// and [`WindowReading::ensure_window_snapshot`] answers the reads that
+    /// follow from a pinned generation. A pin taken before the writes freezes
+    /// every frame at its pre-write value: on the real shutdown path the
+    /// windows did come back on screen, while this readback kept reporting the
+    /// parked frame, so every restored window was counted and logged as
+    /// unrestored. Waiting for a generation captured after the write and
+    /// releasing the pin immediately keeps the readback truthful.
+    fn fresh_live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+        self.desktop.ensure_window_snapshot();
+        let live = self.desktop.live_window(window_id);
+        self.desktop.commit_window_snapshot();
+        live
     }
 }
 

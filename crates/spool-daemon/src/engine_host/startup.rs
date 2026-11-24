@@ -46,17 +46,17 @@ where
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return RescueOutcome::new(0, 0, 0, 0);
         }
-        self.desktop.ensure_window_snapshot();
-        let outcome = RestoreService::new(
+        // The restore service waits for a fresh snapshot per read and never
+        // pins one across its writes: a pinned generation would answer the
+        // readback with the frames from before the windows were moved.
+        RestoreService::new(
             &self.desktop,
             &self.desktop,
             &self.writer,
             &self.desktop_diagnostics,
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .orphan_rescue(|window_id| self.engine.parks_real_window(window_id));
-        self.desktop.commit_window_snapshot();
-        outcome
+        .orphan_rescue(|window_id| self.engine.parks_real_window(window_id))
     }
 
     pub(crate) fn graceful_restore(&mut self) -> usize {
@@ -65,16 +65,14 @@ where
         }
         let managed = self.engine.managed_window_ids();
         let parked = self.engine.parked_window_ids();
-        self.desktop.ensure_window_snapshot();
-        let restored = RestoreService::new(
+        // See `rescue`: restore owns the snapshot reads around its own writes.
+        RestoreService::new(
             &self.desktop,
             &self.desktop,
             &self.writer,
             &self.desktop_diagnostics,
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
-        .graceful_restore(&managed, &parked);
-        self.desktop.commit_window_snapshot();
-        restored
+        .graceful_restore(&managed, &parked)
     }
 }
