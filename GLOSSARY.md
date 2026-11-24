@@ -125,6 +125,14 @@ _避免_：refresh、reconcile（两者可能保留现有 Window Chain）
 一趟布局对某个窗口要做的写入，约简成"那些写入读到的值"的集合（摆真实窗口的矩形、替身的矩形与离屏矩形、截图目标比例与最佳截图尺寸）。两个相等的 effect 产生同样的写入，所以记录相等、且实时 frame 仍在位时可以整趟跳过。
 _避免_：窗口状态、tile state（那是三态选择，effect 是它的写入投影）
 
+**Unreadable Window Facts（不可读窗口事实）**：
+`WindowReading::live_window` 返回 `Err` 的那一类事实缺失：快照还在 warming、被新写入作废，或某个应用的 AX 读取失败。它与「读到了、窗口确实不在」（`Ok(None)`）不同：前者从未被评估，布局趟次只把它记进 `LayoutPassReport.unreadable_windows` 并跳过写入，调用方必须排一次重试；后者交给成员对账处理，重试没有意义。
+_避免_：把两者都当成同一个 `WindowUnavailable` 静默跳过（命令会报成功，而几何永不落地）
+
+**Layout Facts Retry（布局事实重试）**：
+布局趟次遇到不可读窗口后，Layout Scheduler 以 `LayoutFactsUnreadable` 置脏，下一次 reconcile 走同一套 snapshot 管线重读事实并写入目标几何。它不是新定时器：重试频率由 `prepare_window_snapshot` 的就绪闸门限制，不可读窗口不会让 Engine Loop 每帧全量对账。命令 RPC 在该次写入被推迟时附带 `layout: "deferred"`，模型结果（inserted / applied / swapped）仍如实保留。
+_避免_：在命令路径同步等待快照（`ensure_window_snapshot`）、对 `Ok(None)` 无限重试、把推迟说成布局已落地
+
 **Unconfirmed Retry（未确认重试）**：
 当 `lastApplied == effect`，但实时 frame 与 effect 不符或读不到时，布局记录一条 `error`，并在当前 pass 继续重写该 effect。不存在按连续失败次数停手的状态；每个后续 settled layout pass 都会重新核对并重试。effect 变化、记录清理或窗口离开管理集合后，旧重试自然失效。
 报 `error` 而不是 `fault`：系统永久夹住了一次写入，它给的是否定答复，我们的记录没错——措辞按"读不到"与"读到了却不符"分开，见 ADR-0006「修订三」。
@@ -296,7 +304,7 @@ _避免_：source callback、AX callback（它们只能提交事实，不能直�
 
 **Reconcile（对账）**：
 把"我们认为在管的窗口集合"与"macOS 说存在的窗口集合"对齐一次的过程。它保留现有 Window Chain、Slot Profile、焦点与 Layout Memory，在布局趟次从链和 profile 临时重建 Spine Tree，只修正成员、焦点与几何。
-什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Engine Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 Loop 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口。
+什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Engine Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 Loop 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口；**Layout Facts Retry** 是另一个置脏来源。
 
 **Manual Reconcile（手动对账）**：
 用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。
@@ -308,12 +316,12 @@ _避免_：source callback、AX callback（它们只能提交事实，不能直�
 正常退出前把所有离屏停放的窗口移回可视区域。
 
 **Layout Scheduler（布局调度器）**：
-决定"这个 Engine Loop 该不该跑一趟对账"的唯一地方。持有脏标记、DirtyReason 计数与闸门；AX 快速路径、Session Window Set Observer、系统事件与 Manual Reconcile 都只向它提供输入。它不拥有时钟，也不安排下一次 Loop；Engine Loop 在 Loop Boundary 调用它，并在 Gate 开放时取走当前标记。
+决定"这个 Engine Loop 该不该跑一趟对账"的唯一地方。持有脏标记、DirtyReason 计数与闸门；AX 快速路径、Session Window Set Observer、系统事件、Manual Reconcile 与 **Layout Facts Retry** 都只向它提供输入。它不拥有时钟，也不安排下一次 Loop；Engine Loop 在 Loop Boundary 调用它，并在 Gate 开放时取走当前标记。
 它只回答"现在该不该跑"，跑什么由对账步骤表决定。
 _避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模型；当前 cadence 由 Engine Loop 的 `loopHz` 决定）
 
 **Dirty Mark（脏标记）**：
-"世界变了、需要再跑一趟对账"这一个布尔事实。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
+"需要再跑一趟对账"这一个布尔事实。多数来源表达"世界变了"；**Layout Facts Retry** 是例外，它表达的是"有一笔被推迟的布局写入还没落地"。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
 幂等：同一条事件重复到达与到达一次等价。
 **Layout Geometry Echo** 例外：Spool 自己的 settled 或 interactive 布局写入造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile。
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）

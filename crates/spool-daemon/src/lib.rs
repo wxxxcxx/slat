@@ -812,28 +812,38 @@ fn dispatch_value(
                 }),
             )
         }
-        RPCMethod::Toggle => match engine.execute(spool_domain::EngineCommand::Toggle) {
-            spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
-                RPCResponse::success(request.id.clone(), json!({"tiling": tiling_enabled}))
-            }
-            _ => RPCResponse::failure(
-                request.id.clone(),
-                "Toggle command returned a non-toggle result",
-            ),
-        },
-        RPCMethod::Maximize => match engine.execute(spool_domain::EngineCommand::Maximize) {
-            spool_domain::EngineCommandResult::Maximized { outcome } => {
-                RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
-            }
-            spool_domain::EngineCommandResult::Paused { reason } => RPCResponse::failure(
-                request.id.clone(),
-                format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
-            ),
-            _ => RPCResponse::failure(
-                request.id.clone(),
-                "Maximize command returned an unexpected result",
-            ),
-        },
+        RPCMethod::Toggle => {
+            let result = engine.execute(spool_domain::EngineCommand::Toggle);
+            let deferred = engine.layout_deferred();
+            let response = match result {
+                spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
+                    RPCResponse::success(request.id.clone(), json!({"tiling": tiling_enabled}))
+                }
+                _ => RPCResponse::failure(
+                    request.id.clone(),
+                    "Toggle command returned a non-toggle result",
+                ),
+            };
+            note_layout_deferral(response, deferred)
+        }
+        RPCMethod::Maximize => {
+            let result = engine.execute(spool_domain::EngineCommand::Maximize);
+            let deferred = engine.layout_deferred();
+            let response = match result {
+                spool_domain::EngineCommandResult::Maximized { outcome } => {
+                    RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+                }
+                spool_domain::EngineCommandResult::Paused { reason } => RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
+                ),
+                _ => RPCResponse::failure(
+                    request.id.clone(),
+                    "Maximize command returned an unexpected result",
+                ),
+            };
+            note_layout_deferral(response, deferred)
+        }
         RPCMethod::Layout => {
             let Some(layout) = parse_layout_request(request.params.as_ref()) else {
                 return RPCResponse::failure(
@@ -844,9 +854,11 @@ fn dispatch_value(
             let command = match layout {
                 LayoutRequest::Swap(direction) => spool_domain::EngineCommand::Swap(direction),
                 LayoutRequest::DirectionalHotkey(direction) => {
-                    return directional_hotkey_response(
-                        request.id.clone(),
-                        engine.execute_directional_hotkey(direction),
+                    let outcome = engine.execute_directional_hotkey(direction);
+                    let deferred = engine.layout_deferred();
+                    return note_layout_deferral(
+                        directional_hotkey_response(request.id.clone(), outcome),
+                        deferred,
                     );
                 }
                 LayoutRequest::InsertWindow { window_id, slot } => {
@@ -863,7 +875,9 @@ fn dispatch_value(
                     spool_domain::EngineCommand::UndoSlotProfileReset
                 }
             };
-            match engine.execute(command) {
+            let result = engine.execute(command);
+            let deferred = engine.layout_deferred();
+            let response = match result {
                 spool_domain::EngineCommandResult::Swapped { outcome } => {
                     RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
                 }
@@ -874,7 +888,8 @@ fn dispatch_value(
                     RPCResponse::success(request.id.clone(), profile_outcome_payload(outcome))
                 }
                 _ => RPCResponse::failure(request.id.clone(), "Layout returned an invalid result"),
-            }
+            };
+            note_layout_deferral(response, deferred)
         }
         RPCMethod::Focus => {
             let raw_direction = request
@@ -928,7 +943,9 @@ fn dispatch_value(
                     }
                 }
             };
-            match engine.execute(command) {
+            let result = engine.execute(command);
+            let deferred = engine.layout_deferred();
+            let response = match result {
                 spool_domain::EngineCommandResult::Swapped { outcome } => {
                     RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
                 }
@@ -936,7 +953,8 @@ fn dispatch_value(
                     request.id.clone(),
                     "Swap command returned a non-swap result",
                 ),
-            }
+            };
+            note_layout_deferral(response, deferred)
         }
         RPCMethod::MoveWindow => {
             let raw_direction = request
@@ -988,18 +1006,25 @@ fn dispatch_value(
                 .unwrap_or_else(|| "noFloatingFocus".into());
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
         }
-        RPCMethod::ToggleFloating => match engine
-            .execute(spool_domain::EngineCommand::ToggleFloating)
-        {
-            spool_domain::EngineCommandResult::ToggledFloating { layer } => RPCResponse::success(
-                request.id.clone(),
-                json!({"layer": layer.map(spool_domain::WindowClass::as_str).unwrap_or("none")}),
-            ),
-            _ => RPCResponse::failure(
-                request.id.clone(),
-                "Toggle floating returned a non-layer result",
-            ),
-        },
+        RPCMethod::ToggleFloating => {
+            let result = engine.execute(spool_domain::EngineCommand::ToggleFloating);
+            let deferred = engine.layout_deferred();
+            let response = match result {
+                spool_domain::EngineCommandResult::ToggledFloating { layer } => {
+                    RPCResponse::success(
+                        request.id.clone(),
+                        json!({
+                            "layer": layer.map(spool_domain::WindowClass::as_str).unwrap_or("none")
+                        }),
+                    )
+                }
+                _ => RPCResponse::failure(
+                    request.id.clone(),
+                    "Toggle floating returned a non-layer result",
+                ),
+            };
+            note_layout_deferral(response, deferred)
+        }
         RPCMethod::Tree => RPCResponse::success(request.id.clone(), engine.tree_payload()),
         RPCMethod::Dump => match serde_json::to_value(engine.dump_snapshot()) {
             Ok(snapshot) => RPCResponse::success(request.id.clone(), snapshot),
@@ -1143,6 +1168,18 @@ fn insert_outcome_payload(outcome: Result<usize, spool_domain::WindowInsertError
         Ok(slot) => json!({"status": "inserted", "slot": slot}),
         Err(error) => json!({"outcome": error.as_str()}),
     }
+}
+
+/// A layout command's model result is not the same claim as "the geometry is
+/// on screen". When the command's immediate layout skipped a window whose live
+/// facts were unreadable, the daemon keeps the scheduler dirty and retries on
+/// the next reconcile; the response must say `layout: deferred` instead of
+/// implying the write landed.
+fn note_layout_deferral(mut response: RPCResponse, deferred: bool) -> RPCResponse {
+    if deferred && let Some(data) = response.data.as_mut() {
+        data["layout"] = json!("deferred");
+    }
+    response
 }
 
 fn parse_swap_request(
@@ -1408,13 +1445,35 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        DaemonStatusSnapshot, RpcAdmission, parse_display_target, parse_floating_move,
-        parse_follow, parse_space_target, rpc_admission, rpc_response_timeout, status_payload,
+        DaemonStatusSnapshot, RpcAdmission, note_layout_deferral, parse_display_target,
+        parse_floating_move, parse_follow, parse_space_target, rpc_admission, rpc_response_timeout,
+        status_payload,
     };
     use serde_json::json;
-    use spool_ipc::{EngineLoopStatus, RPCMethod};
+    use spool_ipc::{EngineLoopStatus, RPCMethod, RPCResponse};
     use std::collections::HashMap;
     use std::time::Duration;
+
+    #[test]
+    fn layout_deferral_keeps_the_model_result_and_says_geometry_did_not_land() {
+        let inserted = RPCResponse::success("1", json!({"status": "inserted", "slot": 0}));
+
+        let deferred = note_layout_deferral(inserted.clone(), true);
+        assert_eq!(
+            deferred.data,
+            Some(json!({"status": "inserted", "slot": 0, "layout": "deferred"}))
+        );
+
+        let landed = note_layout_deferral(inserted, false);
+        assert_eq!(
+            landed.data,
+            Some(json!({"status": "inserted", "slot": 0})),
+            "a landed layout must not grow a new field"
+        );
+
+        let failed = note_layout_deferral(RPCResponse::failure("2", "no window"), true);
+        assert!(failed.data.is_none(), "a failure has no layout to defer");
+    }
 
     #[test]
     fn status_payload_exposes_engine_loop_metrics() {

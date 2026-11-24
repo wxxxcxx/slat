@@ -255,6 +255,10 @@ where
     split_handle_profile_changed: bool,
     slot_drag: Option<SlotDragState>,
     desktop_io_enabled: bool,
+    /// Whether the command being executed deferred at least one window write
+    /// because its live facts were unreadable. Reset per command; the RPC layer
+    /// reports it instead of claiming the layout landed.
+    layout_deferred: bool,
     floating_geometry_settling: bool,
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
@@ -334,6 +338,7 @@ where
             split_handle_profile_changed: false,
             slot_drag: None,
             desktop_io_enabled: true,
+            layout_deferred: false,
             floating_geometry_settling: false,
             session_window_set: None,
             last_session_poll: None,
@@ -348,6 +353,7 @@ where
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
+        self.layout_deferred = false;
         if matches!(command, EngineCommand::Maximize) {
             return self.execute_maximize();
         }
@@ -529,6 +535,10 @@ where
         &mut self,
         direction: FocusDirection,
     ) -> DirectionalHotkeyOutcome {
+        // Floating and no-focus branches never run a layout command, so this
+        // entry point must clear the deferral itself instead of inheriting the
+        // previous command's flag through `layout_deferred()`.
+        self.layout_deferred = false;
         match self.engine.focus_owner() {
             FocusOwner::Floating(_) => {
                 let step = self.engine.floating_move_step();
@@ -659,6 +669,7 @@ where
         if let Some(window_id) = report.standin_dismissals.first().copied() {
             self.pending_maximize_standin_dismiss = Some(window_id);
         }
+        self.defer_layout_if_unreadable(&report);
     }
 
     fn dismiss_pending_maximize_standin(&mut self) {
@@ -2769,6 +2780,28 @@ where
         );
         self.arm_layout_echoes(&report);
         self.present_current_interaction();
+        self.defer_layout_if_unreadable(&report);
+    }
+
+    /// A settled pass that could not read a window's facts skipped its write.
+    /// That is a deferred write, not a pass without work: keep the scheduler
+    /// dirty so the next reconcile retries, and remember the deferral so the
+    /// command path does not report a landed layout. The retry rate is bounded
+    /// by `prepare_window_snapshot` in `on_tick`, not by this mark: an
+    /// unreadable window cannot make the Loop reconcile every frame.
+    fn defer_layout_if_unreadable(&mut self, report: &LayoutPassReport) {
+        if report.unreadable_windows.is_empty() {
+            return;
+        }
+        self.layout_deferred = true;
+        self.scheduler
+            .mark_dirty(spool_domain::DirtyReason::LayoutFactsUnreadable);
+    }
+
+    /// Whether the last command deferred a window write because its facts were
+    /// unreadable. The next reconcile retries; the RPC result says so.
+    pub(crate) fn layout_deferred(&self) -> bool {
+        self.layout_deferred
     }
 
     fn arm_layout_echoes(&mut self, report: &LayoutPassReport) {

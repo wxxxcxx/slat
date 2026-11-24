@@ -567,6 +567,13 @@ pub struct LayoutPassReport {
     /// them. The caller dismisses these covers on the next layout pass, after
     /// the real window has had one frame to accept the new geometry.
     pub standin_dismissals: Vec<WindowId>,
+    /// Windows whose live facts could not be read in this pass. Unlike a
+    /// window that was read and found absent, these were never evaluated: the
+    /// pass skipped their write. The caller must schedule a retry; the retry
+    /// goes through the same snapshot pipeline, whose readiness gate decides
+    /// when the facts can be read again. Presence here is not a user-visible
+    /// failure; it is a deferred write.
+    pub unreadable_windows: Vec<WindowId>,
 }
 
 /// A settled layout pass with an injectable transition policy. Construct this
@@ -661,6 +668,7 @@ impl<'a> LayoutPass<'a> {
                         transition: transition_policy.transition(None, fallback.target_frame()),
                         status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
                     });
+                    report.unreadable_windows.push(window_id);
                     report.skipped += 1;
                     continue;
                 }
@@ -842,6 +850,7 @@ pub fn apply_maximize_layout(
                     None,
                     &mut report,
                 );
+                report.unreadable_windows.push(*window_id);
                 continue;
             }
         };
@@ -1296,6 +1305,7 @@ mod tests {
         clamped_width: Option<f64>,
         unreadable_frame: bool,
         unreadable_limits: bool,
+        unreadable_window_for: Option<WindowId>,
     }
 
     struct FakeDesktop(Rc<RefCell<DesktopState>>);
@@ -1321,6 +1331,11 @@ mod tests {
                 .events
                 .push(format!("read:frame:{}", window_id.0));
             let world = self.0.borrow();
+            if world.unreadable_window_for == Some(window_id) {
+                return Err(ReadError::Unavailable(
+                    "synthetic live-window refusal".into(),
+                ));
+            }
             Ok(world.windows.get(&window_id).cloned().map(|mut live| {
                 if world.unreadable_frame {
                     live.frame = None;
@@ -1706,6 +1721,36 @@ mod tests {
             LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable)
         );
         assert!(!report.written_windows.contains(&vanished));
+        assert!(
+            report.unreadable_windows.is_empty(),
+            "a readable absent window is not a facts-read failure"
+        );
+    }
+
+    #[test]
+    fn layout_report_separates_unreadable_facts_from_absent_windows() {
+        let readable = WindowId(5_200_020);
+        let unreadable = WindowId(5_200_021);
+        let mut fixture = fixture_for(&[readable, unreadable], WindowLimits::unconstrained());
+        fixture.state.borrow_mut().unreadable_window_for = Some(unreadable);
+        let mut memory = LayoutMemory::default();
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.unreadable_windows, vec![unreadable]);
+        assert!(
+            !report.written_windows.contains(&unreadable),
+            "the pass must not write a window whose facts it could not read"
+        );
+        let unreadable_report = report
+            .window_results
+            .iter()
+            .find(|result| result.window_id == unreadable)
+            .expect("the skipped window remains in the diff projection");
+        assert_eq!(
+            unreadable_report.status,
+            LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable)
+        );
     }
 
     #[test]

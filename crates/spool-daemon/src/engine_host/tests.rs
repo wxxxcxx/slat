@@ -7271,6 +7271,21 @@ fn directional_hotkey_moves_a_floating_window_by_the_configured_step_in_all_four
 }
 
 #[test]
+fn a_floating_directional_hotkey_does_not_inherit_a_previous_layout_deferral() {
+    let (mut host, _world, _, _) = host_with_dialog();
+    host.layout_deferred = true;
+
+    assert_eq!(
+        host.execute_directional_hotkey(FocusDirection::Right),
+        super::DirectionalHotkeyOutcome::FloatingMove(FloatingMoveOutcome::Applied)
+    );
+    assert!(
+        !host.layout_deferred(),
+        "a command that runs no layout must not report the previous deferral"
+    );
+}
+
+#[test]
 fn repeated_keydowns_submit_one_independent_configured_floating_step_each() {
     let (mut host, world, _, id) = host_with_dialog();
     host.engine
@@ -7888,6 +7903,70 @@ fn settled_layout_writes_suppress_their_own_geometry_echo() {
             .take_for_tick()
             .expect("unrelated geometry facts still schedule a reconcile")
             .contains(spool_domain::DirtyReason::WindowMoved)
+    );
+}
+
+/// A command path that changes the Window Chain still applies its geometry in
+/// the same Loop. When a window's facts are unreadable that pass must not
+/// silently drop the write and report success: it defers the layout and marks
+/// the scheduler dirty so the next reconcile writes the target once the facts
+/// are readable.
+#[test]
+fn command_layout_retries_when_window_facts_are_unreadable() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().writes = 0;
+    world.borrow().events.borrow_mut().clear();
+    world.borrow_mut().fail_live_window_for = Some(WindowId(1));
+
+    assert!(matches!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.4,
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    ));
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "write:1"),
+        "an unreadable window must not be written"
+    );
+    assert!(
+        host.layout_deferred(),
+        "the command result must say the layout was deferred, not landed"
+    );
+
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("a skipped command layout must schedule the retry");
+    assert!(mark.contains(spool_domain::DirtyReason::LayoutFactsUnreadable));
+    host.scheduler.requeue_for_tick(mark);
+
+    let visible_frame = host.target_display().unwrap().visible_frame;
+    let expected = {
+        let tree = current_view(&host.engine).spine_tree();
+        let layouts = tree.compute_layout(visible_frame);
+        let node_id = tree.find_leaf(WindowId(1)).unwrap().0;
+        layouts[&node_id]
+    };
+
+    world.borrow_mut().fail_live_window_for = None;
+    let reconciles_before = host.completed_reconciles;
+    host.on_tick();
+    assert_eq!(host.completed_reconciles, reconciles_before + 1);
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)).copied(),
+        Some(expected),
+        "the retry writes the deferred target geometry once the facts are readable"
     );
 }
 
