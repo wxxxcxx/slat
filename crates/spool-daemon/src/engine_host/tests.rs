@@ -5,10 +5,10 @@ use super::{
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
-    ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
-    DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand,
-    EngineCommandResult, EngineState, FloatingMoveOutcome, FocusBackdropPlacement,
-    FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
+    BackdropPresenting, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
+    ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
+    DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand, EngineCommandResult, EngineState,
+    FloatingMoveOutcome, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
     InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
     PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
     ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SlotDragState,
@@ -65,7 +65,7 @@ struct TestWorld {
     ignore_space_filter_for_display_enumeration: bool,
     activated: Vec<WindowId>,
     raised: Vec<WindowId>,
-    backdrop: Vec<Option<FocusBackdropPlacement>>,
+    backdrop: Vec<Option<Vec<BackdropSurface>>>,
     /// Space each backdrop presentation was tagged with, aligned with `backdrop`.
     backdrop_spaces: Vec<Option<SpaceId>>,
     pointer: Point,
@@ -511,18 +511,24 @@ impl WindowWriting for TestWriter {
 #[derive(Clone)]
 struct TestBackdrop(Rc<RefCell<TestWorld>>);
 
-impl FocusBackdropPresenting for TestBackdrop {
-    fn present(&mut self, space: Option<SpaceId>, placement: Option<FocusBackdropPlacement>) {
+impl BackdropPresenting for TestBackdrop {
+    fn present(&mut self, space: Option<SpaceId>, surfaces: &[BackdropSurface]) {
         let mut world = self.0.borrow_mut();
-        world.backdrop.push(placement);
+        world
+            .backdrop
+            .push((!surfaces.is_empty()).then(|| surfaces.to_vec()));
         world.backdrop_spaces.push(space);
     }
+
+    fn retain_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
 }
 
 struct NullBackdrop;
 
-impl FocusBackdropPresenting for NullBackdrop {
-    fn present(&mut self, _space: Option<SpaceId>, _placement: Option<FocusBackdropPlacement>) {}
+impl BackdropPresenting for NullBackdrop {
+    fn present(&mut self, _space: Option<SpaceId>, _surfaces: &[BackdropSurface]) {}
+
+    fn retain_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
 }
 
 #[derive(Default)]
@@ -967,6 +973,32 @@ fn host_with_state_components_and_stage_manager(
     Rc<RefCell<TestWorld>>,
     TestDiagnostics,
 ) {
+    host_with_state_and_config(
+        LayoutConfig {
+            space_padding: spool_domain::LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            ..LayoutConfig::default()
+        },
+        stand_ins,
+        interaction,
+        stage_manager,
+    )
+}
+
+fn host_with_state_and_config(
+    config: LayoutConfig,
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+    stage_manager: Box<dyn StageManagerObserving>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
     let world = TestWorld {
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
         limits: HashMap::from([
@@ -1026,15 +1058,7 @@ fn host_with_state_components_and_stage_manager(
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();
     let host = EngineHost::new(
-        LayoutConfig {
-            space_padding: spool_domain::LayoutPadding {
-                top: 0.0,
-                bottom: 0.0,
-                left: 0.0,
-                right: 0.0,
-            },
-            ..LayoutConfig::default()
-        },
+        config,
         EngineHostDependencies {
             desktop: TestDesktop(state.clone()),
             writer: TestWriter(state.clone()),
@@ -6792,18 +6816,73 @@ fn focus_command_activates_the_winner_and_presents_the_same_owner() {
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref().map(|placement| placement.node_id),
-        Some(
-            current_view(&host.engine)
-                .spine_tree()
-                .find_leaf(WindowId(2))
-                .unwrap()
-                .0
-        )
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2)))
     );
 
     host.execute(EngineCommand::Toggle);
     assert_eq!(world.borrow().backdrop.last(), Some(&None));
+}
+
+#[test]
+fn disabled_backdrop_config_presents_no_focus_surface() {
+    let zero_padding = spool_domain::LayoutPadding {
+        top: 0.0,
+        bottom: 0.0,
+        left: 0.0,
+        right: 0.0,
+    };
+    let (mut host, world, _) = host_with_state_and_config(
+        LayoutConfig {
+            space_padding: zero_padding,
+            backdrop: spool_domain::BackdropConfig {
+                enabled: false,
+                ..spool_domain::BackdropConfig::default()
+            },
+            ..LayoutConfig::default()
+        },
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    host.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+
+    assert_eq!(
+        world.borrow().backdrop.last(),
+        Some(&None),
+        "backdrop.enabled = false must stop presenting even a focused tiling window"
+    );
+}
+
+#[test]
+fn unreadable_displays_hide_every_space_backdrop_without_writing() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().fail_displays = true;
+    let writes_before = world.borrow().writes;
+
+    host.present_backdrop();
+
+    let world = world.borrow();
+    assert_eq!(
+        world.backdrop.last(),
+        Some(&None),
+        "an unreadable display inventory must hide every retained backdrop window"
+    );
+    assert_eq!(world.backdrop_spaces.last(), Some(&None));
+    assert_eq!(
+        world.writes, writes_before,
+        "presenting a backdrop must never write a real window"
+    );
 }
 
 #[test]
@@ -6833,14 +6912,10 @@ fn focus_command_presents_tree_geometry_before_known_full_screen_coverage() {
     ));
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref().map(|placement| placement.node_id),
-        Some(
-            current_view(&host.engine)
-                .spine_tree()
-                .find_leaf(WindowId(2))
-                .unwrap()
-                .0
-        ),
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2))),
         "focus adoption must publish the new Focus Owner's tree geometry before coverage is known"
     );
 }
@@ -6867,14 +6942,10 @@ fn focus_command_presents_tree_geometry_while_snapshot_is_pending_and_live_read_
     ));
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref().map(|placement| placement.node_id),
-        Some(
-            current_view(&host.engine)
-                .spine_tree()
-                .find_leaf(WindowId(2))
-                .unwrap()
-                .0
-        ),
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2))),
         "an invalidated snapshot and refused live read must not block tree placement"
     );
 }
@@ -6892,14 +6963,10 @@ fn focus_command_keeps_tree_geometry_when_coverage_fact_is_unknown() {
     });
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref().map(|placement| placement.node_id),
-        Some(
-            current_view(&host.engine)
-                .spine_tree()
-                .find_leaf(WindowId(2))
-                .unwrap()
-                .0
-        ),
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2))),
         "an unknown coverage fact must not hide the new Focus Owner's bubble"
     );
 }
@@ -6988,14 +7055,10 @@ fn focus_command_uses_the_latest_remembered_coverage_fact() {
     });
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref().map(|placement| placement.node_id),
-        Some(
-            current_view(&host.engine)
-                .spine_tree()
-                .find_leaf(WindowId(2))
-                .unwrap()
-                .0
-        ),
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2))),
         "a newer non-covering fact must replace the earlier full-screen fact"
     );
 }
@@ -7019,14 +7082,10 @@ fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
     );
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref().map(|placement| placement.node_id),
-        Some(
-            current_view(&host.engine)
-                .spine_tree()
-                .find_leaf(WindowId(2))
-                .unwrap()
-                .0
-        ),
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(2))),
         "the backdrop must follow the adopted focus before the snapshot gate opens"
     );
 }
@@ -7135,14 +7194,10 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
     );
     let last = world.borrow().backdrop.last().cloned().flatten();
     assert_eq!(
-        last.as_ref().map(|placement| placement.node_id),
-        Some(
-            current_view(&host.engine)
-                .spine_tree()
-                .find_leaf(WindowId(1))
-                .unwrap()
-                .0
-        )
+        last.as_ref()
+            .and_then(|surfaces| surfaces.first())
+            .map(|surface| surface.key),
+        Some(BackdropSurfaceKey::Window(WindowId(1)))
     );
 }
 

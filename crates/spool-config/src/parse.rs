@@ -2,8 +2,8 @@ use crate::ConfigError;
 use crate::lua::LuaRuntime;
 use mlua::{Table, Value};
 use spool_domain::{
-    FocusWrapping, HotkeyAction, HotkeyCommand, KeyBinding, KeyChord, LayoutConfig, LayoutPadding,
-    OffscreenCorner, Size,
+    BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
+    KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor, Size,
 };
 use std::collections::HashMap;
 
@@ -27,6 +27,7 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
     let window_corner_radius =
         read_number(&globals, "windowCornerRadius")?.unwrap_or(built_in.window_corner_radius);
     let focus_wrapping = read_focus_wrapping(&globals)?.unwrap_or(built_in.focus_wrapping);
+    let backdrop = read_backdrop(&globals, &built_in.backdrop)?;
     let key_bindings = read_key_bindings(&globals)?;
 
     Ok(LayoutConfig {
@@ -39,6 +40,7 @@ pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, Conf
         min_container_size,
         window_corner_radius,
         focus_wrapping,
+        backdrop,
         key_bindings,
     })
 }
@@ -97,6 +99,126 @@ fn read_size(globals: &Table, name: &str) -> Result<Option<Size>, ConfigError> {
             Ok(Some(Size::new(width, height)))
         }
         value => Err(type_mismatch(name, "table", &value)),
+    }
+}
+
+fn read_backdrop(
+    globals: &Table,
+    built_in: &BackdropConfig,
+) -> Result<BackdropConfig, ConfigError> {
+    let table = match global(globals, "backdrop")? {
+        Value::Nil => return Ok(built_in.clone()),
+        Value::Table(table) => table,
+        value => return Err(type_mismatch("backdrop", "table", &value)),
+    };
+    for pair in table.clone().pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        let Value::String(key) = key else {
+            return Err(prefixed("backdrop has a non-string field name"));
+        };
+        let key = key.to_str()?.to_owned();
+        if !matches!(key.as_str(), "enabled" | "focus") {
+            return Err(prefixed(format!("backdrop has unknown field '{key}'")));
+        }
+    }
+    let enabled = match table.get::<Value>("enabled")? {
+        Value::Nil => built_in.enabled,
+        Value::Boolean(value) => value,
+        value => {
+            return Err(prefixed(format!(
+                "backdrop.enabled is {}, expected a boolean",
+                value.type_name()
+            )));
+        }
+    };
+    let focus = read_backdrop_state(&table, "focus", built_in.focus)?;
+    Ok(BackdropConfig { enabled, focus })
+}
+
+fn read_backdrop_state(
+    table: &Table,
+    name: &str,
+    built_in: BackdropStateConfig,
+) -> Result<BackdropStateConfig, ConfigError> {
+    let state = match table.get::<Value>(name)? {
+        Value::Nil => return Ok(built_in),
+        Value::Table(state) => state,
+        value => {
+            return Err(prefixed(format!(
+                "backdrop.{name} is {}, expected a table",
+                value.type_name()
+            )));
+        }
+    };
+    for pair in state.clone().pairs::<Value, Value>() {
+        let (key, _) = pair?;
+        let Value::String(key) = key else {
+            return Err(prefixed(format!(
+                "backdrop.{name} has a non-string field name"
+            )));
+        };
+        let key = key.to_str()?.to_owned();
+        if !matches!(key.as_str(), "background" | "border") {
+            return Err(prefixed(format!(
+                "backdrop.{name} has unknown field '{key}'"
+            )));
+        }
+    }
+    Ok(BackdropStateConfig {
+        background: read_backdrop_color(&state, name, "background")?.unwrap_or(built_in.background),
+        border: read_backdrop_color(&state, name, "border")?.unwrap_or(built_in.border),
+    })
+}
+
+fn read_backdrop_color(
+    state: &Table,
+    state_name: &str,
+    field: &str,
+) -> Result<Option<BackdropColor>, ConfigError> {
+    match state.get::<Value>(field)? {
+        Value::Nil => Ok(None),
+        Value::String(value) => {
+            let text = value.to_str()?.to_owned();
+            parse_backdrop_color(&text).map(Some).ok_or_else(|| {
+                prefixed(format!(
+                    "backdrop.{state_name}.{field} is \"{text}\", expected \"none\", \"white\", \"label\", \"accent\", #RRGGBB or #RRGGBBAA"
+                ))
+            })
+        }
+        value => Err(prefixed(format!(
+            "backdrop.{state_name}.{field} is {}, expected a string",
+            value.type_name()
+        ))),
+    }
+}
+
+fn parse_backdrop_color(text: &str) -> Option<BackdropColor> {
+    match text {
+        "none" => return Some(BackdropColor::None),
+        "white" => return Some(BackdropColor::Semantic(PresentationColor::White)),
+        "label" => return Some(BackdropColor::Semantic(PresentationColor::Label)),
+        "accent" => return Some(BackdropColor::Semantic(PresentationColor::Accent)),
+        _ => {}
+    }
+    let hex = text.strip_prefix('#')?;
+    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+        return None;
+    }
+    let channel = |start: usize| u8::from_str_radix(&hex[start..start + 2], 16).ok();
+    match hex.len() {
+        6 => Some(BackdropColor::Rgba(
+            channel(0)?,
+            channel(2)?,
+            channel(4)?,
+            255,
+        )),
+        8 => Some(BackdropColor::Rgba(
+            channel(0)?,
+            channel(2)?,
+            channel(4)?,
+            channel(6)?,
+        )),
+        _ => None,
     }
 }
 
@@ -378,8 +500,9 @@ impl From<mlua::Error> for ConfigError {
 mod tests {
     use super::{load_from_source, parse_bindings, parse_source};
     use spool_domain::{
-        DisplayId, DisplayTarget, FocusDirection, FocusWrapping, HotkeyCommand, KeyModifiers,
-        LayoutConfig, LayoutPadding, SpaceId, SpaceStep, SpaceTarget,
+        BackdropColor, DisplayId, DisplayTarget, FocusDirection, FocusWrapping, HotkeyCommand,
+        KeyModifiers, LayoutConfig, LayoutPadding, PresentationColor, SpaceId, SpaceStep,
+        SpaceTarget,
     };
 
     #[test]
@@ -403,6 +526,7 @@ mod tests {
         assert_eq!(config.window_corner_radius, 10.0);
         assert_eq!(config.snapshot_refresh_interval_ms, 500);
         assert_eq!(config.offscreen_corner, defaults.offscreen_corner);
+        assert_eq!(config.backdrop, defaults.backdrop);
         assert_eq!(config.key_bindings.len(), 41);
         let chords = config
             .key_bindings
@@ -435,6 +559,73 @@ mod tests {
             assert!(!chords.iter().any(|chord| chord == removed));
         }
         assert_eq!(config.key_bindings[0].command, HotkeyCommand::Reconcile);
+    }
+
+    #[test]
+    fn backdrop_defaults_reproduce_the_focus_bubble_and_accept_color_strings() {
+        let defaults = parse_source("", "config.lua").unwrap();
+        assert_eq!(defaults.backdrop, LayoutConfig::default().backdrop);
+        assert!(defaults.backdrop.enabled);
+        assert_eq!(defaults.backdrop.focus.background, BackdropColor::None);
+        assert_eq!(
+            defaults.backdrop.focus.border,
+            BackdropColor::Semantic(PresentationColor::White)
+        );
+
+        let configured = parse_source(
+            r##"backdrop = { enabled = false, focus = { background = "#11223344", border = "accent" } }"##,
+            "config.lua",
+        )
+        .unwrap();
+        assert!(!configured.backdrop.enabled);
+        assert_eq!(
+            configured.backdrop.focus.background,
+            BackdropColor::Rgba(0x11, 0x22, 0x33, 0x44)
+        );
+        assert_eq!(
+            configured.backdrop.focus.border,
+            BackdropColor::Semantic(PresentationColor::Accent)
+        );
+
+        let partial = parse_source(
+            r##"backdrop = { focus = { border = "#FF3B30" } }"##,
+            "config.lua",
+        )
+        .unwrap();
+        assert_eq!(
+            partial.backdrop.focus.border,
+            BackdropColor::Rgba(255, 59, 48, 255)
+        );
+        assert_eq!(partial.backdrop.focus.background, BackdropColor::None);
+        assert_eq!(
+            parse_source(
+                r##"backdrop = { focus = { border = "none" } }"##,
+                "config.lua"
+            )
+            .unwrap()
+            .backdrop
+            .focus
+            .border,
+            BackdropColor::None
+        );
+    }
+
+    #[test]
+    fn invalid_backdrop_values_reject_the_whole_config() {
+        for source in [
+            "backdrop = true",
+            "backdrop = { focus = true }",
+            "backdrop = { focus = { border = 1 } }",
+            "backdrop = { focus = { border = \"red\" } }",
+            "backdrop = { focus = { border = \"#12345\" } }",
+            "backdrop = { focus = { border = \"#GGGGGG\" } }",
+            "backdrop = { focus = { glow = \"white\" } }",
+            "backdrop = { unknown = 1 }",
+            "backdrop = { enabled = \"yes\" }",
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err();
+            assert!(error.to_string().contains("backdrop"), "{source}: {error}");
+        }
     }
 
     #[test]

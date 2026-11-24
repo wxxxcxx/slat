@@ -72,31 +72,239 @@ impl Default for StandInPresentationSpec {
     }
 }
 
+/// The status a backdrop surface expresses. A window carries at most one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackdropState {
+    Focus,
+    DragSource,
+    DragTarget,
+    DragTargetActive,
+    SplitResize,
+    Maximized,
+}
+
+impl BackdropState {
+    pub const ALL: [Self; 6] = [
+        Self::Focus,
+        Self::DragSource,
+        Self::DragTarget,
+        Self::DragTargetActive,
+        Self::SplitResize,
+        Self::Maximized,
+    ];
+}
+
+/// One user-configurable backdrop colour.
+///
+/// Semantic names keep the AppKit system colour and resolve alpha from the
+/// style (`background` tints stay translucent, borders stay opaque); hex values
+/// carry their own alpha so an explicit `#RRGGBBAA` is never reinterpreted.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackdropColor {
+    None,
+    Semantic(PresentationColor),
+    Rgba(u8, u8, u8, u8),
+}
+
+impl BackdropColor {
+    pub const fn is_none(self) -> bool {
+        matches!(self, Self::None)
+    }
+
+    pub const fn alpha(self, semantic_alpha: f64) -> f64 {
+        match self {
+            Self::None => 0.0,
+            Self::Semantic(_) => semantic_alpha,
+            Self::Rgba(_, _, _, alpha) => alpha as f64 / 255.0,
+        }
+    }
+}
+
+/// Background tints use this alpha when the configured colour is a semantic
+/// name. The band sits over arbitrary wallpaper, so the border carries the
+/// signal and the tint only supports it.
+pub const BACKDROP_BACKGROUND_ALPHA: f64 = 0.12;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FocusBackdropPresentationSpec {
-    pub material: PresentationMaterial,
-    pub blending: PresentationBlending,
-    pub state: PresentationState,
-    pub window_level: PresentationWindowLevel,
-    pub border_color: PresentationColor,
+pub struct BackdropStateStyle {
+    pub material: Option<PresentationMaterial>,
+    pub background: BackdropColor,
+    pub background_alpha: f64,
+    pub border: BackdropColor,
+    pub border_alpha: f64,
     pub border_width: f64,
+    pub window_level: PresentationWindowLevel,
+}
+
+impl BackdropStateStyle {
+    /// A state whose configured colours are both `none` is treated as absent:
+    /// the priority order falls through to the next applicable state.
+    pub const fn is_visible(self) -> bool {
+        !self.background.is_none() || !self.border.is_none()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropPaint {
+    pub color: BackdropColor,
+    pub alpha: f64,
+}
+
+/// Fully resolved style for one surface: `None` paints are not drawn.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropStyle {
+    pub material: Option<PresentationMaterial>,
+    pub blending: PresentationBlending,
+    pub effect_state: PresentationState,
+    pub background: Option<BackdropPaint>,
+    pub border: Option<BackdropPaint>,
+    pub border_width: f64,
+    pub window_level: PresentationWindowLevel,
     pub collection_behavior: PresentationCollectionBehavior,
 }
 
-impl Default for FocusBackdropPresentationSpec {
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropPresentationSpec {
+    pub focus: BackdropStateStyle,
+    pub drag_source: BackdropStateStyle,
+    pub drag_target: BackdropStateStyle,
+    pub drag_target_active: BackdropStateStyle,
+    pub split_resize: BackdropStateStyle,
+    pub maximized: BackdropStateStyle,
+    pub blending: PresentationBlending,
+    pub effect_state: PresentationState,
+    pub collection_behavior: PresentationCollectionBehavior,
+}
+
+impl Default for BackdropPresentationSpec {
     fn default() -> Self {
+        let band = PresentationWindowLevel::BelowNormal(1);
+        let state = |material, background, border, border_width, border_alpha, window_level| {
+            BackdropStateStyle {
+                material,
+                background,
+                background_alpha: BACKDROP_BACKGROUND_ALPHA,
+                border,
+                border_alpha,
+                border_width,
+                window_level,
+            }
+        };
         Self {
-            material: PresentationMaterial::HudWindow,
+            focus: state(
+                Some(PresentationMaterial::HudWindow),
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+                1.0,
+                1.0,
+                band,
+            ),
+            drag_source: state(
+                None,
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+                3.0,
+                0.92,
+                band,
+            ),
+            drag_target: state(
+                None,
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::Accent),
+                2.0,
+                0.58,
+                band,
+            ),
+            drag_target_active: state(
+                None,
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+                4.0,
+                1.0,
+                band,
+            ),
+            split_resize: state(
+                None,
+                BackdropColor::Semantic(PresentationColor::Accent),
+                BackdropColor::Semantic(PresentationColor::Accent),
+                1.0,
+                1.0,
+                band,
+            ),
+            maximized: state(
+                None,
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::Accent),
+                1.0,
+                1.0,
+                PresentationWindowLevel::Floating,
+            ),
             blending: PresentationBlending::BehindWindow,
-            state: PresentationState::Active,
-            window_level: PresentationWindowLevel::BelowNormal(1),
-            border_color: PresentationColor::White,
-            border_width: 1.0,
+            effect_state: PresentationState::Active,
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
                 ignores_cycle: true,
                 can_join_all_spaces: false,
             },
+        }
+    }
+}
+
+impl BackdropPresentationSpec {
+    pub fn from_config(config: &crate::config::BackdropConfig) -> Self {
+        let mut spec = Self::default();
+        if !config.enabled {
+            for state in BackdropState::ALL {
+                let style = spec.style_mut(state);
+                style.background = BackdropColor::None;
+                style.border = BackdropColor::None;
+            }
+            return spec;
+        }
+        spec.focus.background = config.focus.background;
+        spec.focus.border = config.focus.border;
+        spec
+    }
+
+    pub const fn style(&self, state: BackdropState) -> BackdropStateStyle {
+        match state {
+            BackdropState::Focus => self.focus,
+            BackdropState::DragSource => self.drag_source,
+            BackdropState::DragTarget => self.drag_target,
+            BackdropState::DragTargetActive => self.drag_target_active,
+            BackdropState::SplitResize => self.split_resize,
+            BackdropState::Maximized => self.maximized,
+        }
+    }
+
+    fn style_mut(&mut self, state: BackdropState) -> &mut BackdropStateStyle {
+        match state {
+            BackdropState::Focus => &mut self.focus,
+            BackdropState::DragSource => &mut self.drag_source,
+            BackdropState::DragTarget => &mut self.drag_target,
+            BackdropState::DragTargetActive => &mut self.drag_target_active,
+            BackdropState::SplitResize => &mut self.split_resize,
+            BackdropState::Maximized => &mut self.maximized,
+        }
+    }
+
+    pub fn surface_style(&self, state: BackdropState) -> BackdropStyle {
+        let style = self.style(state);
+        BackdropStyle {
+            material: style.material,
+            blending: self.blending,
+            effect_state: self.effect_state,
+            background: (!style.background.is_none()).then(|| BackdropPaint {
+                color: style.background,
+                alpha: style.background.alpha(style.background_alpha),
+            }),
+            border: (!style.border.is_none()).then(|| BackdropPaint {
+                color: style.border,
+                alpha: style.border.alpha(style.border_alpha),
+            }),
+            border_width: style.border_width,
+            window_level: style.window_level,
+            collection_behavior: self.collection_behavior,
         }
     }
 }
@@ -230,9 +438,44 @@ impl Default for InteractionPresentationSpec {
 #[cfg(test)]
 mod tests {
     use super::{
-        FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationColor,
-        PresentationWindowLevel, StandInPresentationSpec,
+        BackdropColor, BackdropPresentationSpec, BackdropState, InteractionPresentationSpec,
+        PresentationColor, PresentationWindowLevel, StandInPresentationSpec,
     };
+
+    #[test]
+    fn configured_backdrop_colors_replace_only_the_configured_state() {
+        let config = crate::config::BackdropConfig {
+            enabled: true,
+            focus: crate::config::BackdropStateConfig {
+                background: BackdropColor::Rgba(0x11, 0x22, 0x33, 0x44),
+                border: BackdropColor::Semantic(PresentationColor::Accent),
+            },
+        };
+        let presentation = BackdropPresentationSpec::from_config(&config);
+        let focus = presentation.style(BackdropState::Focus);
+        assert_eq!(
+            focus.background,
+            BackdropColor::Rgba(0x11, 0x22, 0x33, 0x44)
+        );
+        assert_eq!(
+            focus.border,
+            BackdropColor::Semantic(PresentationColor::Accent)
+        );
+        assert_eq!(
+            presentation.style(BackdropState::DragTarget).border,
+            BackdropPresentationSpec::default()
+                .style(BackdropState::DragTarget)
+                .border
+        );
+
+        let disabled = BackdropPresentationSpec::from_config(&crate::config::BackdropConfig {
+            enabled: false,
+            ..crate::config::BackdropConfig::default()
+        });
+        for state in BackdropState::ALL {
+            assert!(!disabled.style(state).is_visible(), "{state:?}");
+        }
+    }
 
     #[test]
     fn product_presentation_choices_are_explicit_engine_values() {
@@ -244,14 +487,31 @@ mod tests {
         assert_eq!(standin.icon_side_fraction, 0.4);
         assert_eq!(standin.icon_max_side, 48.0);
 
-        let backdrop = FocusBackdropPresentationSpec::default();
+        let backdrop = BackdropPresentationSpec::default();
+        let focus = backdrop.style(BackdropState::Focus);
+        assert_eq!(focus.window_level, PresentationWindowLevel::BelowNormal(1));
         assert_eq!(
-            backdrop.window_level,
-            PresentationWindowLevel::BelowNormal(1)
+            focus.border,
+            BackdropColor::Semantic(PresentationColor::White)
         );
-        assert_eq!(backdrop.border_color, PresentationColor::White);
+        assert_eq!(focus.border_width, 1.0);
+        assert!(focus.material.is_some());
         assert!(backdrop.collection_behavior.transient);
         assert!(!backdrop.collection_behavior.can_join_all_spaces);
+        assert_eq!(
+            backdrop.style(BackdropState::Maximized).window_level,
+            PresentationWindowLevel::Floating
+        );
+        assert_eq!(backdrop.style(BackdropState::DragSource).border_width, 3.0);
+        assert_eq!(backdrop.style(BackdropState::DragTarget).border_width, 2.0);
+        assert_eq!(
+            backdrop.style(BackdropState::DragTargetActive).border_width,
+            4.0
+        );
+        assert_eq!(
+            backdrop.style(BackdropState::SplitResize).background,
+            BackdropColor::Semantic(PresentationColor::Accent)
+        );
 
         let interaction = InteractionPresentationSpec::default();
         assert_eq!(

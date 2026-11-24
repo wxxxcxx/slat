@@ -43,7 +43,7 @@ where
                 BTreeMap::new(),
             ));
         }
-        self.backdrop.present(None, None);
+        self.backdrop.present(None, &[]);
         self.standins.dismiss_all();
         self.clear_standin_space_rebuilds();
         self.restore_outcome = Some(unrestored);

@@ -5,8 +5,8 @@ use objc2_app_kit::{
     NSVisualEffectMaterial, NSVisualEffectState, NSWindowCollectionBehavior, NSWindowLevel,
 };
 use spool_domain::{
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
-    PresentationState, PresentationWindowLevel,
+    BackdropColor, BackdropPaint, PresentationBlending, PresentationCollectionBehavior,
+    PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
 };
 
 pub(crate) const fn material(value: PresentationMaterial) -> NSVisualEffectMaterial {
@@ -32,6 +32,22 @@ pub(crate) fn color(value: PresentationColor) -> objc2::rc::Retained<NSColor> {
         PresentationColor::White => NSColor::whiteColor(),
         PresentationColor::Label => NSColor::labelColor(),
         PresentationColor::Accent => NSColor::controlAccentColor(),
+    }
+}
+
+/// Resolve one configured backdrop paint. Semantic colours keep the AppKit
+/// dynamic colour (so `accent` follows the system) and take the style's alpha;
+/// hex values are resolved in sRGB with their own alpha.
+pub(crate) fn backdrop_color(paint: BackdropPaint) -> objc2::rc::Retained<NSColor> {
+    match paint.color {
+        BackdropColor::None => NSColor::clearColor(),
+        BackdropColor::Semantic(value) => color(value).colorWithAlphaComponent(paint.alpha),
+        BackdropColor::Rgba(red, green, blue, _) => NSColor::colorWithSRGBRed_green_blue_alpha(
+            f64::from(red) / 255.0,
+            f64::from(green) / 255.0,
+            f64::from(blue) / 255.0,
+            paint.alpha,
+        ),
     }
 }
 

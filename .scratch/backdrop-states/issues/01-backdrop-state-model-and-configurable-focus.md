@@ -1,6 +1,6 @@
 # 01 — 底板状态模型与可配置的焦点底板
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: none
 Requires: macos-27, accessibility, visual-observation
 
@@ -114,3 +114,45 @@ cargo test -p spool-daemon
 - 不改 collection behavior 与窗口层级（focus 仍是 `BelowNormal(1)`）。
 - 不写真实窗口、不读 live frame、不产生 Dirty Mark。
 - 暂不接入其它四个状态，也不改 Slot Drag 反馈窗口。
+
+## Answer
+
+已实现（w-implement；seam 为 `crates/spool-domain/src/backdrop.rs::backdrop_surfaces`
+与 `spool-config` 的 `backdrop` 解析）。
+
+- 新增 `spool-domain::backdrop`：`BackdropState` / `BackdropSurfaceKey` /
+  `BackdropSurface` / `BackdropCandidates` / `BackdropPresenting`，优先级纯函数一次写全
+  （`dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`），
+  后续票只填候选，不再改判定。`FocusBackdropPlacement` / `FocusBackdropPresenting` 删除。
+- `BackdropPresentationSpec` 取代 `FocusBackdropPresentationSpec`：六状态样式、
+  语义色 / 十六进制色、材质与层级显式入 spec；focus 默认仍是 HudWindow +
+  `BelowNormal(1)` + 白色 1pt + 无底色。
+- `LayoutConfig` 增加 `BackdropConfig { enabled, focus }`；解析接受
+  `"none"` / `"white"` / `"label"` / `"accent"` / `#RRGGBB` / `#RRGGBBAA`，
+  未知子键与非字符串值拒绝整份配置。`default.lua` 增加 `backdrop` 段。
+- `spool-platform` 的 `focus_backdrop.rs` 换成 `backdrop.rs::SystemBackdrop`：
+  `BTreeMap<(SpaceId, key), window>`、稳定 key 复用、按 Space 隐藏、
+  `retain_spaces` 按 Known Space 集合退休（已接在 `retain_split_handle_spaces` 旁）。
+- daemon 的 `present_focus_backdrop` 全部改为 `present_backdrop`；无显示器 / 无当前树 /
+  暂停时 `present(None, &[])`，覆盖规则按面判定且不作用于 `maximized`。
+
+评审（w-code-review，规范轴 + 规格轴）发现并已修复：`cargo fmt` 未跑（已格式化）；
+平台层重新硬编码 HudWindow/BehindWindow/Active（改为 spec 字段）；
+`retain_spaces` 没有生产调用点（已接线）；无显示器/无当前树时错误地只隐藏当前 Space
+（恢复为全局隐藏，与 spec §5 一致）；删除的焦点放置测试未记入
+`.scratch/rust-core-rewrite/test-ledger.toml`（已补替代 evidence）。规格轴另指出
+拖动状态层级与「复现今天」冲突：按设计保留 `BelowNormal(1)`，并在 ADR-0029 与 spec §5
+写明这一有意变化。
+
+验证：
+
+```shell
+cargo test -p spool-domain    # 198 passed
+cargo test -p spool-config    # 31 passed
+cargo test -p spool-platform  # 73 + 16 passed
+cargo test -p spool-daemon    # 275 passed
+cargo check -p spool-platform --bins
+cargo clippy -p spool-domain -p spool-config -p spool-platform -p spool-daemon --all-targets
+```
+
+真机项保持 `待人工验收`；未运行 `test-system` / real-machine probe。

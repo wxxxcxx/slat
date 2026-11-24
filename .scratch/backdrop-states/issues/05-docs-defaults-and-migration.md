@@ -1,6 +1,6 @@
 # 05 — 文档、默认值与迁移收尾
 
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 02, 03, 04
 Requires: macos-27, visual-observation
 

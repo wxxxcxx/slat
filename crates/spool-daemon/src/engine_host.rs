@@ -17,18 +17,19 @@ use crate::debug_seam::e2e_empty_desktop;
 use crate::profile_store::SlotProfileStore;
 use crate::standin_host::EngineStandIns;
 use spool_domain::{
-    ContainerId, ContainerMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
-    DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId,
-    DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry,
-    FloatingMoveOutcome, FocusBackdropPlacement, FocusBackdropPresenting, FocusDirection,
-    FocusOwner, GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport,
-    LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
-    PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect,
-    SlotDragState, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceTarget, SplitHandleDrag, StageManagerObserving, SyncStep, SystemEventObserving,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
-    WindowWriting, resolve_display_target, resolve_space_target, split_handle_placements,
+    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState,
+    BackdropSurface, ContainerId, ContainerMoveOutcome, ContainerSwapOutcome,
+    ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
+    DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult,
+    EngineState, FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner,
+    GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutWindowStatus,
+    MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving, PointerReading,
+    PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, SlotDragState, SpaceId,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    StageManagerObserving, SyncStep, SystemEventObserving, WindowFactChange, WindowFilterOptions,
+    WindowId, WindowLayer, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting, backdrop_surfaces,
+    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -49,13 +50,6 @@ const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Space ignored
 enum ActivationSpaceOrigin {
     Command,
     Pointer,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum WindowCoverage {
-    Unknown,
-    NotCovered,
-    Covered,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -189,7 +183,7 @@ impl<T> EngineDesktop for T where
 
 pub(crate) struct EngineUiPorts {
     standins: Box<dyn EngineStandIns>,
-    backdrop: Box<dyn FocusBackdropPresenting>,
+    backdrop: Box<dyn BackdropPresenting>,
     interaction: Box<dyn InteractionPresenting>,
 }
 
@@ -212,7 +206,7 @@ pub(crate) struct EngineHostDependencies<D, W, G> {
 impl EngineUiPorts {
     pub(crate) fn new(
         standins: Box<dyn EngineStandIns>,
-        backdrop: Box<dyn FocusBackdropPresenting>,
+        backdrop: Box<dyn BackdropPresenting>,
         interaction: Box<dyn InteractionPresenting>,
     ) -> Self {
         Self {
@@ -248,7 +242,8 @@ where
     scheduler: ReconcileScheduler,
     completed_reconciles: u64,
     managed_processes: Vec<ProcessId>,
-    backdrop: Box<dyn FocusBackdropPresenting>,
+    backdrop: Box<dyn BackdropPresenting>,
+    backdrop_presentation: BackdropPresentationSpec,
     interaction: Box<dyn InteractionPresenting>,
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
@@ -289,6 +284,7 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
+        let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let EngineHostDependencies {
             desktop,
             writer,
@@ -332,6 +328,7 @@ where
             completed_reconciles: 0,
             managed_processes: Vec::new(),
             backdrop: ui.backdrop,
+            backdrop_presentation,
             interaction: ui.interaction,
             profile_store: profile_store.clone(),
             split_handle_drag: SplitHandleDrag::default(),
@@ -453,7 +450,7 @@ where
                 }
                 self.standins.dismiss_all();
                 self.clear_standin_space_rebuilds();
-                self.backdrop.present(None, None);
+                self.backdrop.present(None, &[]);
                 self.cancel_all_pointer_interactions();
                 // Tiling-off is a global mode change, not a Space switch:
                 // retire every resident handle instead of leaving it visible
@@ -478,10 +475,10 @@ where
                 if self.engine.focus_owner().is_floating() {
                     self.raise_floating_windows();
                 }
-                self.present_focus_backdrop();
+                self.present_backdrop();
             }
             EngineCommandResult::ToggledFloating { layer: None } => {
-                self.present_focus_backdrop();
+                self.present_backdrop();
             }
             EngineCommandResult::Focused {
                 command,
@@ -501,7 +498,7 @@ where
                     if owner.is_floating() {
                         self.raise_floating_windows();
                     }
-                    self.present_focus_backdrop();
+                    self.present_backdrop();
                 }
             }
             EngineCommandResult::Swapped { outcome } => {
@@ -649,7 +646,7 @@ where
         self.retain_managed_standins();
         self.activate_window(target);
         self.raise_floating_windows();
-        self.present_focus_backdrop();
+        self.present_backdrop();
         EngineCommandResult::Maximized {
             outcome: MaximizeOutcome::Entered,
         }
@@ -829,7 +826,7 @@ where
         if self.engine.focus_owner().is_floating() {
             self.raise_floating_windows();
         }
-        self.present_focus_backdrop();
+        self.present_backdrop();
         true
     }
 
@@ -2011,7 +2008,7 @@ where
             &[WindowId(1), WindowId(2), WindowId(3)],
             display.visible_frame,
         );
-        self.present_focus_backdrop();
+        self.present_backdrop();
         let placements = self
             .engine
             .current_space_view()
@@ -2040,7 +2037,7 @@ where
         self.engine.add_floating_window(WindowId(101));
         self.engine.add_floating_window(WindowId(102));
         self.engine.focus_floating_window(WindowId(102));
-        self.present_focus_backdrop();
+        self.present_backdrop();
     }
 
     #[cfg(debug_assertions)]
@@ -2840,6 +2837,7 @@ where
             .into_iter()
             .collect::<BTreeSet<_>>();
         self.interaction.retain_split_handle_spaces(&known_spaces);
+        self.backdrop.retain_spaces(&known_spaces);
     }
 
     pub(super) fn cancel_pointer_interactions_outside_visible_spaces(&mut self) {
@@ -2910,7 +2908,7 @@ where
             self.interaction
                 .update_split_handles_for_space(space, &placements);
         }
-        self.present_focus_backdrop();
+        self.present_backdrop();
     }
 
     fn check_and_update_focus(&mut self, visible_space_ids: &BTreeSet<spool_domain::SpaceId>) {
@@ -2918,7 +2916,7 @@ where
             return;
         }
         let Ok(Some(focused)) = self.desktop.focused_window() else {
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         };
         if self.engine.is_maximizing()
@@ -2930,7 +2928,7 @@ where
             // A sheet, dialog, or newly appeared auxiliary window may briefly
             // own system focus while Maximize is active. The target remains the
             // Focus Owner, and its parked neighbours stay parked.
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus {
@@ -2949,7 +2947,7 @@ where
                     self.engine.ensure_space(space);
                     self.engine.switch_space(space);
                 }
-                self.present_focus_backdrop();
+                self.present_backdrop();
                 return;
             }
         }
@@ -2961,17 +2959,17 @@ where
         if floating_focused {
             self.engine.focus_floating_window(focused.id());
             self.raise_floating_windows();
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         if self.engine.focus_owner() == FocusOwner::Tiling(focused.id()) {
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         // KnownSpaces answers which Known Space owns the focused window, so no
         // per-Space Tree scan has to guess it.
         let Some(space) = self.engine.window_space(focused.id()) else {
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         };
         if !self
@@ -2983,7 +2981,7 @@ where
                 .view(space)
                 .is_some_and(|view| view.window_chain().contains(focused.id()))
         {
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         // AX focus may briefly land on a window in a Space no display shows.
@@ -2992,7 +2990,7 @@ where
         // focus state on the visible Space.
         if !visible_space_ids.contains(&space) {
             self.report_invisible_ax_focus(space);
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         if let Ok(displays) = self.desktop.displays()
@@ -3009,7 +3007,7 @@ where
             self.engine.switch_space(space);
         }
         self.engine.set_focused_window(Some(focused.id()));
-        self.present_focus_backdrop();
+        self.present_backdrop();
     }
 
     fn try_activate_focused_container(
@@ -3067,10 +3065,6 @@ where
         }
     }
 
-    fn present_focus_backdrop(&mut self) {
-        self.present_focus_backdrop_impl();
-    }
-
     /// Hides the current Space's Slot Drag Handle without destroying it. Other
     /// Spaces keep their own resident handles.
     fn hide_slot_drag_handle(&mut self, space: Option<spool_domain::SpaceId>) {
@@ -3095,21 +3089,21 @@ where
         }
     }
 
-    fn present_focus_backdrop_impl(&mut self) {
+    fn present_backdrop(&mut self) {
         let current_space = self.engine.current_space();
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             self.hide_slot_drag_handle(current_space);
-            self.backdrop.present(None, None);
+            self.backdrop.present(None, &[]);
             return;
         }
         let Some(display) = self.target_display() else {
             self.hide_slot_drag_handle(current_space);
-            self.backdrop.present(None, None);
+            self.backdrop.present(None, &[]);
             return;
         };
         let Some(view) = self.engine.current_space_view() else {
             self.hide_slot_drag_handle(current_space);
-            self.backdrop.present(None, None);
+            self.backdrop.present(None, &[]);
             return;
         };
         let tree = view.spine_tree();
@@ -3124,44 +3118,49 @@ where
             )
         });
         self.present_slot_drag_handle(current_space, slot_drag_handle);
-        let Some(placement) =
-            FocusBackdropPlacement::for_tree(&tree, focus_owner, true, display.visible_frame)
-        else {
-            self.backdrop.present(None, None);
-            return;
+
+        let candidates = BackdropCandidates {
+            focus: focus_owner.tiling_window_id(),
+            ..BackdropCandidates::default()
         };
-        if let Some(node) = tree.find_node(placement.node_id)
-            && let Some(window_id) = node
-                .window_id()
-                .or_else(|| node.all_leaves().first().map(|(_, window_id)| *window_id))
-        {
-            let covers_screen = |frame: Rect| {
-                node.is_leaf()
-                    && frame.size.width >= display.visible_frame.size.width - 10.0
-                    && frame.size.height >= display.visible_frame.size.height - 10.0
-            };
-            let coverage = self
-                .desktop
-                .latest_window_fact(window_id)
-                .map(|fact| {
-                    if fact.is_full_screen || fact.frame.is_some_and(covers_screen) {
-                        WindowCoverage::Covered
-                    } else {
-                        WindowCoverage::NotCovered
-                    }
-                })
-                .unwrap_or(WindowCoverage::Unknown);
-            match coverage {
-                WindowCoverage::Unknown | WindowCoverage::NotCovered => {
-                    self.backdrop
-                        .present(self.engine.current_space(), Some(placement));
+        let surfaces = backdrop_surfaces(
+            &tree,
+            display.visible_frame,
+            display.visible_frame,
+            &self.backdrop_presentation,
+            &candidates,
+        );
+        let surfaces = self.visible_backdrop_surfaces(surfaces, &display);
+        self.backdrop.present(current_space, &surfaces);
+    }
+
+    /// A band surface is invisible when its own window covers the visible
+    /// frame or is in native full screen. `maximized` is exempt: it is drawn
+    /// above the covering window precisely because no band is visible.
+    fn visible_backdrop_surfaces(
+        &self,
+        surfaces: Vec<BackdropSurface>,
+        display: &DisplayInfo,
+    ) -> Vec<BackdropSurface> {
+        surfaces
+            .into_iter()
+            .filter(|surface| {
+                if surface.state == BackdropState::Maximized {
+                    return true;
                 }
-                WindowCoverage::Covered => self.backdrop.present(None, None),
-            }
-        } else {
-            self.backdrop
-                .present(self.engine.current_space(), Some(placement));
-        }
+                let Some(window_id) = surface_window(surface) else {
+                    return true;
+                };
+                let covers_screen = |frame: Rect| {
+                    frame.size.width >= display.visible_frame.size.width - 10.0
+                        && frame.size.height >= display.visible_frame.size.height - 10.0
+                };
+                match self.desktop.latest_window_fact(window_id) {
+                    Some(fact) => !(fact.is_full_screen || fact.frame.is_some_and(covers_screen)),
+                    None => true,
+                }
+            })
+            .collect()
     }
 
     pub(crate) fn poll_session_window_set(&mut self) {

@@ -1,6 +1,6 @@
 # 04 — 最大化状态
 
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 01
 Requires: macos-27, accessibility, visual-observation
 

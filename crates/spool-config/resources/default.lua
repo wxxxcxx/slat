@@ -15,6 +15,15 @@ offscreenCorner = "bottomRight"
 snapshotRefreshIntervalMs = 500
 minContainerSize = { width = 80, height = 80 }
 windowCornerRadius = 10
+
+-- Status backdrop: appears only for focus, dragging, split resizing and
+-- maximize; it is not a permanent border around every window. Each colour is
+-- "none", "white", "label", "accent", "#RRGGBB" or "#RRGGBBAA".
+backdrop = {
+  enabled = true,
+  focus = { background = "none", border = "white" },
+}
+
 focusWrapping = "off"
 
 -- Keybindings. Change the chords, or delete an entry to drop that binding.

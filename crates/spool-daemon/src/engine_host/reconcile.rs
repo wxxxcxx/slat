@@ -93,7 +93,7 @@ where
                         .retain_split_handle_spaces(&std::collections::BTreeSet::new());
                     self.standins.dismiss_all();
                     self.clear_standin_space_rebuilds();
-                    self.backdrop.present(None, None);
+                    self.backdrop.present(None, &[]);
                 }
             }
             spool_domain::StageManagerObservation::Failed(reason) => {
@@ -150,7 +150,7 @@ where
                 .maximize_target()
                 .is_some_and(|target| target != focused.id())
         {
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus
@@ -162,7 +162,7 @@ where
         {
             // The activation was refused and the pointer has not moved, so the
             // stale system focus must not win back the Focus Owner.
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         self.suppressed_system_focus = None;
@@ -173,11 +173,11 @@ where
         if floating_focused {
             self.engine.focus_floating_window(focused.id());
             self.raise_floating_windows();
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         if self.engine.focus_owner() == spool_domain::FocusOwner::Tiling(focused.id()) {
-            self.present_focus_backdrop();
+            self.present_backdrop();
             return;
         }
         let Some(space) = self.engine.window_space(focused.id()) else {
@@ -208,7 +208,7 @@ where
             self.engine.switch_space(space);
         }
         self.engine.set_focused_window(Some(focused.id()));
-        self.present_focus_backdrop();
+        self.present_backdrop();
     }
 
     pub(crate) fn request_reconcile(&mut self) -> ManualReconcileOutcome {

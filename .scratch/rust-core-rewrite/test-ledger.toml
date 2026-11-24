@@ -359,8 +359,8 @@ legacy_declaration_count = 5
 contracts = ["overlayplacementtests-1"]
 owner = "18 + 21"
 disposition = "X"
-replacement = [ "renamed crates/spool-domain/src/overlay.rs::handles_are_placed_in_each_sibling_gap -> crates/spool-domain/src/overlay.rs::handles_use_one_visible_pill_per_sibling_boundary", "crates/spool-domain/src/focus.rs focus-backdrop placement/redraw tests", "crates/spool-platform/src/system_interaction.rs Slot Drag handle/feedback and split-handle AppKit windows", "crates/spool-platform/src/bin/spool-system-probe.rs real Slot feedback, cursor, split-handle, and native pass-through probes" ]
-evidence = [ "cargo test -p spool-domain focus::tests", "cargo test -p spool-domain overlay::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
+replacement = [ "renamed crates/spool-domain/src/overlay.rs::handles_are_placed_in_each_sibling_gap -> crates/spool-domain/src/overlay.rs::handles_use_one_visible_pill_per_sibling_boundary", "crates/spool-domain/src/backdrop.rs backdrop state/geometry tests replace the deleted crates/spool-domain/src/focus.rs::backdrop_placement_tracks_the_focused_split_or_leaf_and_hides_without_tiling_owner; the redraw guard keeps its own crates/spool-domain/src/focus.rs::backdrop_redraw_is_skipped_only_when_visible_and_already_placed", "crates/spool-platform/src/system_interaction.rs Slot Drag handle/feedback and split-handle AppKit windows", "crates/spool-platform/src/bin/spool-system-probe.rs real Slot feedback, cursor, split-handle, and native pass-through probes" ]
+evidence = [ "cargo test -p spool-domain focus::tests", "cargo test -p spool-domain backdrop::tests", "cargo test -p spool-domain overlay::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
 coverage_retained = true
 
 

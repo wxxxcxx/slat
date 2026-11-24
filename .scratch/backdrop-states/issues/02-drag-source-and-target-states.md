@@ -1,6 +1,6 @@
 # 02 — 拖动源与拖动目标接管既有拖拽反馈
 
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 01
 Requires: macos-27, accessibility, input-monitoring, visual-observation
 

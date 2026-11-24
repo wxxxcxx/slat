@@ -28,8 +28,8 @@ use spool_ipc::{
     EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer,
 };
 use spool_platform::{
-    GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemInteraction, SystemPointerInput, SystemStageManagerObserver,
+    GlobalHotkeyManager, InstanceLock, SystemBackdrop, SystemCapture, SystemDesktop,
+    SystemEventSources, SystemInteraction, SystemPointerInput, SystemStageManagerObserver,
     SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources,
     run_appkit_accessory,
 };
@@ -177,17 +177,18 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         stage_manager.set_on_change(Some(Box::new(move |observation| {
             let _ = stage_manager_tx.send(MainThreadInput::StageManager(observation));
         })));
-        let focus_backdrop =
-            SystemFocusBackdrop::new(spool_domain::FocusBackdropPresentationSpec::default())
-                .map_err(|error| {
-                    log_event(
-                        &run_config.log_path,
-                        &run_config.version,
-                        "focus_backdrop_failed",
-                        json!({"error": error}),
-                    );
-                    format!("create focus backdrop: {error}")
-                })?;
+        let backdrop = SystemBackdrop::new(spool_domain::BackdropPresentationSpec::from_config(
+            &engine_config.backdrop,
+        ))
+        .map_err(|error| {
+            log_event(
+                &run_config.log_path,
+                &run_config.version,
+                "backdrop_failed",
+                json!({"error": error}),
+            );
+            format!("create backdrop: {error}")
+        })?;
         let interaction = SystemInteraction::new(
             spool_domain::InteractionPresentationSpec::default(),
         )
@@ -245,7 +246,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 stage_manager: Box::new(stage_manager),
                 ui: EngineUiPorts::new(
                     Box::new(standins),
-                    Box::new(focus_backdrop),
+                    Box::new(backdrop),
                     Box::new(interaction),
                 ),
                 profile_store: SlotProfileStore::at(profile_path),

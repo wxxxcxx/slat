@@ -125,40 +125,8 @@ impl FocusCommand {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct FocusBackdropPlacement {
-    pub node_id: NodeId,
-    /// The focused window's usable rect.
-    pub window_rect: Rect,
-    /// The focused leaf's container rect: the window rect plus
-    /// `container_padding` on every side.
-    pub bubble_rect: Rect,
-    pub corner_radius: f64,
-}
-
-impl FocusBackdropPlacement {
-    pub fn for_tree(
-        tree: &ContainerTree,
-        owner: FocusOwner,
-        enabled: bool,
-        screen_bounds: Rect,
-    ) -> Option<Self> {
-        if !enabled {
-            return None;
-        }
-        let window_id = owner.tiling_window_id()?;
-        let (node_id, _) = tree.find_leaf(window_id)?;
-        let window_rect = *tree.compute_layout(screen_bounds).get(&node_id)?;
-        let bubble_rect = *tree.compute_container_layout(screen_bounds).get(&node_id)?;
-        Some(Self {
-            node_id,
-            window_rect,
-            bubble_rect,
-            corner_radius: tree.config.window_corner_radius + tree.config.container_padding,
-        })
-    }
-}
-
+/// Redraw a surface only when it moved, or when the platform window is not
+/// visible yet.
 pub fn needs_placement(current: Option<Rect>, is_visible: bool, next: Rect) -> bool {
     !is_visible || current != Some(next)
 }
@@ -181,16 +149,9 @@ pub fn container_under_point(
     })
 }
 
-pub trait FocusBackdropPresenting {
-    /// Hides every bubble when `space` and `placement` are both `None`.
-    fn present(&mut self, space: Option<crate::SpaceId>, placement: Option<FocusBackdropPlacement>);
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{
-        FocusBackdropPlacement, FocusCommand, FocusOwner, container_under_point, needs_placement,
-    };
+    use super::{FocusCommand, FocusOwner, container_under_point, needs_placement};
     use crate::{
         ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect,
         SplitOrientation, WindowId,
@@ -293,43 +254,6 @@ mod tests {
             None
         );
         assert_eq!(tree.descend_focused(tree.find_node(root).unwrap()), leaf_a);
-    }
-
-    #[test]
-    fn backdrop_placement_tracks_the_focused_split_or_leaf_and_hides_without_tiling_owner() {
-        let (tree, leaf_a, _, _root) = tree();
-        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let leaf_placement =
-            FocusBackdropPlacement::for_tree(&tree, FocusOwner::Tiling(WindowId(1)), true, screen)
-                .expect("a focused tiling leaf has a bubble");
-        assert_eq!(leaf_placement.node_id, leaf_a);
-        assert_eq!(
-            leaf_placement.window_rect,
-            Rect::new(6.0, 6.0, 488.0, 788.0)
-        );
-        assert_eq!(
-            leaf_placement.bubble_rect,
-            Rect::new(0.0, 0.0, 500.0, 800.0)
-        );
-        assert_eq!(leaf_placement.corner_radius, 16.0);
-
-        assert_eq!(
-            FocusBackdropPlacement::for_tree(
-                &tree,
-                FocusOwner::Floating(WindowId(99)),
-                true,
-                screen,
-            ),
-            None
-        );
-        assert_eq!(
-            FocusBackdropPlacement::for_tree(&tree, FocusOwner::None, true, screen),
-            None
-        );
-        assert_eq!(
-            FocusBackdropPlacement::for_tree(&tree, FocusOwner::Tiling(WindowId(1)), false, screen),
-            None
-        );
     }
 
     #[test]

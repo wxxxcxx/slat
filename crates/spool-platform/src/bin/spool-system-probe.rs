@@ -17,19 +17,20 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSRect, NSSize, NSString};
 use spool_domain::{
-    Capture, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
-    EngineCommand, EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
-    FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding,
-    KeyChord, LayoutConfig, LayoutPadding, PermissionReading, Point, PointerEvent,
-    PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
-    RestoreService, SpaceSwitchOutcome, SpaceSwitching, StandInContent, StandInPresentationSpec,
-    StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowSpaceMoving,
-    WindowTileState, WindowWriting, evaluate_window_state, frame_is_visible, is_offscreen,
+    BackdropCandidates, BackdropPresentationSpec, BackdropPresenting, BackdropState,
+    BackdropSurface, Capture, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
+    DisplayId, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry, FocusDirection,
+    FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding, KeyChord, LayoutConfig, LayoutPadding,
+    PermissionReading, Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading,
+    ProcessId, ReadError, Rect, RestoreService, SpaceSwitchOutcome, SpaceSwitching, StandInContent,
+    StandInPresentationSpec, StandInPresenter, SystemEvent, SystemEventObserving, Window,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
+    WindowSpaceMoving, WindowTileState, WindowWriting, evaluate_window_state, frame_is_visible,
+    is_offscreen,
 };
 use spool_platform::{
-    GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemPointerInput, SystemStandInPresenter, SystemWindowObserver,
+    GlobalHotkeyManager, ModifierSnapshot, SystemBackdrop, SystemCapture, SystemDesktop,
+    SystemEventSources, SystemPointerInput, SystemStandInPresenter, SystemWindowObserver,
     SystemWindowWriter, dispatch_after_to_main,
 };
 use std::cell::RefCell;

@@ -1,6 +1,7 @@
 //! User-configurable layout values shared by the daemon, CLI, and config loader.
 
 use crate::KeyBinding;
+use crate::presentation::{BackdropColor, PresentationColor};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutPadding {
@@ -61,6 +62,38 @@ impl FocusWrapping {
     }
 }
 
+/// One backdrop state's user-facing colours. Both default to the built-in
+/// presentation values, so omitting the table changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropStateConfig {
+    pub background: BackdropColor,
+    pub border: BackdropColor,
+}
+
+impl BackdropStateConfig {
+    const fn new(background: BackdropColor, border: BackdropColor) -> Self {
+        Self { background, border }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackdropConfig {
+    pub enabled: bool,
+    pub focus: BackdropStateConfig,
+}
+
+impl Default for BackdropConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            focus: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+            ),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutConfig {
     /// Inset from the display's visible frame to the Space's inner area.
@@ -75,6 +108,7 @@ pub struct LayoutConfig {
     pub min_container_size: crate::Size,
     pub window_corner_radius: f64,
     pub focus_wrapping: FocusWrapping,
+    pub backdrop: BackdropConfig,
     pub key_bindings: Vec<KeyBinding>,
 }
 
@@ -90,6 +124,7 @@ impl Default for LayoutConfig {
             min_container_size: crate::Size::new(80.0, 80.0),
             window_corner_radius: 10.0,
             focus_wrapping: FocusWrapping::Off,
+            backdrop: BackdropConfig::default(),
             key_bindings: Vec::new(),
         }
     }

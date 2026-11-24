@@ -1,8 +1,9 @@
 # Backdrop 是状态指示器：一个窗口至多一块底板
 
-> Status: Proposed. 2026-11-24（待 owner 确认 `.scratch/backdrop-states/spec.md` 的开放问题）
+> Status: Accepted. 2026-11-24.
 
-「backdrop」原本只有一个语义：聚焦气泡底板（`crates/spool-domain/src/focus.rs:129-160`）。
+「backdrop」原本只有一个语义：聚焦气泡底板（决策前位于 `spool-domain/src/focus.rs` 与
+`spool-platform/src/focus_backdrop.rs`，本变更把两者迁到 `backdrop.rs`）。
 拖动反馈走的是另一套窗口与另一套矩形（`SlotDragFeedback`，用窗口可用区域，
 `crates/spool-domain/src/slot_drag.rs:156-178`），拖动 Split Handle 与 Maximize 则完全没有
 常驻提示。同一种「Spool 认为现在重要的是什么」被拆成了三套表达。
@@ -24,6 +25,22 @@
   焦点底板：白色 1pt、无额外底色、HudWindow 材质、`BelowNormal(1)`。
 - 状态被整体关掉时（两个颜色都是 `none`）优先级**下沉**到下一个适用状态，
   而不是让整圈 padding 带空掉。
+
+## 已拍板的取值（2026-11-24）
+
+owner 逐条确认了 `.scratch/backdrop-states/spec.md` 的开放问题：
+
+- **优先级**按 `dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`。
+- **既有 Slot Drag 蓝/白轮廓合并进 backdrop**。默认外观允许变化：目标轮廓从窗口可用区边缘
+  外移到容器矩形边缘，圆角统一为 `windowCornerRadius + containerPadding`。
+- **边框宽度保留各状态的现有值**（focus 1 / dragSource 3 / dragTarget 2 /
+  dragTargetActive 4 / splitResize 1 / maximized 1pt），不做成统一单值，也不进配置。
+- **拖动目标拆成 `dragTarget`（候选）与 `dragTargetActive`（悬停）两个配置项**，
+  否则「松手落在哪个槽位」失去提示。
+- **默认色**：`splitResize` = accent 半透明填充（语义色作背景时固定 12% alpha）+
+  accent 边框；`maximized` = accent 边框、无填充。两者靠填充区分，不引入新色相。
+- **最大化画在窗口之上**（Floating、纯边框、`windowCornerRadius`）已确认。
+- **浮动焦点不画底板**，保持现状。
 
 ## 为什么最大化是唯一例外
 
@@ -63,4 +80,7 @@
 - `SlotDragFeedback` / `SlotDragFeedbackKind` 与 `InteractionPresenting::present_slot_drag_feedback`
   在 02 票里退役（若 owner 选择合并）。
 - 拖动反馈的轮廓从窗口可用区外移到容器矩形，圆角统一；焦点底板默认外观逐像素不变。
+- 三种拖动状态与 `splitResize` 都画在 `BelowNormal(1)`，只有 `maximized` 用 Floating。
+  拖动轮廓由「窗口之上」改为「窗口之下」：默认纯边框时看不出差别，但用户配置的底色
+  不会遮住任何窗口内容。
 - 新增真机视觉 case（建议 `RM-VISUAL-005`），必须随产生新证据的 runtime commit 登记。

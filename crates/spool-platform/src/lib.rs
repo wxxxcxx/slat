@@ -2,8 +2,8 @@
 
 mod accessibility;
 mod appkit;
+mod backdrop;
 mod cg;
-mod focus_backdrop;
 mod hotkeys;
 mod presentation;
 mod skylight;
@@ -29,7 +29,7 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 pub use appkit::{ExitSignalSources, install_exit_signal_sources};
-pub use focus_backdrop::SystemFocusBackdrop;
+pub use backdrop::SystemBackdrop;
 pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;

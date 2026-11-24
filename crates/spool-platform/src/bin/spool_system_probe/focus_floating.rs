@@ -312,9 +312,8 @@ pub(super) fn probe_focus(
     let mut engine = probe_engine(LayoutConfig::default());
     engine.retile(&[window_a, window_b, window_c], focus_bounds);
     let writer = SystemWindowWriter::new();
-    let mut backdrop =
-        SystemFocusBackdrop::new(spool_domain::FocusBackdropPresentationSpec::default())
-            .map_err(|error| ProbeFailure::Failed(format!("create focus backdrop: {error}")))?;
+    let mut backdrop = SystemBackdrop::new(BackdropPresentationSpec::default())
+        .map_err(|error| ProbeFailure::Failed(format!("create focus backdrop: {error}")))?;
 
     focus_command(
         &mut engine,
@@ -363,7 +362,7 @@ pub(super) fn probe_focus(
     )?;
     verify_focus_target(desktop, &writer, window_a, window_ids, "prev")?;
 
-    backdrop.present(None, None);
+    backdrop.present(None, &[]);
     if backdrop.is_visible() {
         return Err(ProbeFailure::Failed(
             "focus backdrop stayed visible after present(None)".into(),
@@ -371,16 +370,20 @@ pub(super) fn probe_focus(
     }
     probe_log!("focus_bubble=hidden");
 
-    let floating = engine.current_space_view().and_then(|view| {
-        let tree = view.spine_tree();
-        FocusBackdropPlacement::for_tree(&tree, FocusOwner::Floating(window_b), true, screen)
-    });
-    if floating.is_some() {
+    let floating = focus_surfaces(
+        engine
+            .current_space_view()
+            .map(|view| view.spine_tree())
+            .as_ref(),
+        &FocusOwner::Floating(window_b),
+        screen,
+    );
+    if !floating.is_empty() {
         return Err(ProbeFailure::Failed(
             "floating focus owner produced a tiling bubble placement".into(),
         ));
     }
-    backdrop.present(engine.current_space(), floating);
+    backdrop.present(engine.current_space(), &floating);
     if backdrop.is_visible() {
         return Err(ProbeFailure::Failed(
             "ownership switch to floating left the tiling bubble visible".into(),
@@ -388,6 +391,27 @@ pub(super) fn probe_focus(
     }
     probe_log!("focus_owner=floating bubble:hidden");
     Ok(())
+}
+
+fn focus_surfaces(
+    tree: Option<&spool_domain::ContainerTree>,
+    owner: &FocusOwner,
+    screen: Rect,
+) -> Vec<BackdropSurface> {
+    let Some(tree) = tree else {
+        return Vec::new();
+    };
+    let candidates = BackdropCandidates {
+        focus: owner.tiling_window_id(),
+        ..BackdropCandidates::default()
+    };
+    spool_domain::backdrop_surfaces(
+        tree,
+        screen,
+        screen,
+        &BackdropPresentationSpec::default(),
+        &candidates,
+    )
 }
 
 /// Runs one Focus command through the engine entry and checks the window it
@@ -718,7 +742,7 @@ fn verify_focus_target(
 }
 
 fn present_and_verify_bubble(
-    backdrop: &mut SystemFocusBackdrop,
+    backdrop: &mut SystemBackdrop,
     engine: &EngineState,
     screen: Rect,
     label: &str,
@@ -729,9 +753,12 @@ fn present_and_verify_bubble(
         ))
     })?;
     let tree = view.spine_tree();
-    let placement = FocusBackdropPlacement::for_tree(&tree, view.focus_owner(), true, screen)
+    let surfaces = focus_surfaces(Some(&tree), &view.focus_owner(), screen);
+    let surface = surfaces
+        .iter()
+        .find(|surface| surface.state == BackdropState::Focus)
         .ok_or_else(|| ProbeFailure::Failed(format!("{label} produced no bubble placement")))?;
-    backdrop.present(engine.current_space(), Some(placement));
+    backdrop.present(engine.current_space(), &surfaces);
     if !backdrop.is_visible() {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble was not visible after placement"
@@ -756,11 +783,11 @@ fn present_and_verify_bubble(
             backdrop.collection_behavior()
         )));
     }
-    if (backdrop.corner_radius() - placement.corner_radius).abs() > 0.1 {
+    if (backdrop.corner_radius() - surface.corner_radius).abs() > 0.1 {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble corner radius was {}, expected {}",
             backdrop.corner_radius(),
-            placement.corner_radius
+            surface.corner_radius
         )));
     }
     if (backdrop.border_width() - 1.0).abs() > 0.01 {
@@ -770,14 +797,14 @@ fn present_and_verify_bubble(
         )));
     }
     let actual = backdrop.frame();
-    if (actual.origin.x - placement.bubble_rect.origin.x).abs() > 1.0
-        || (actual.origin.y - placement.bubble_rect.origin.y).abs() > 1.0
-        || (actual.size.width - placement.bubble_rect.size.width).abs() > 1.0
-        || (actual.size.height - placement.bubble_rect.size.height).abs() > 1.0
+    if (actual.origin.x - surface.rect.origin.x).abs() > 1.0
+        || (actual.origin.y - surface.rect.origin.y).abs() > 1.0
+        || (actual.size.width - surface.rect.size.width).abs() > 1.0
+        || (actual.size.height - surface.rect.size.height).abs() > 1.0
     {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble frame mismatch: expected {:?}, got {actual:?}",
-            placement.bubble_rect
+            surface.rect
         )));
     }
     probe_log!(

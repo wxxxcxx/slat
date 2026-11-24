@@ -2,6 +2,7 @@
 
 #![forbid(unsafe_code)]
 
+mod backdrop;
 mod capture;
 mod chain;
 mod config;
@@ -28,12 +29,19 @@ mod standin;
 mod tree;
 mod window;
 
+pub use backdrop::{
+    BackdropCandidates, BackdropPresenting, BackdropSurface, BackdropSurfaceKey, backdrop_surfaces,
+    surface_window,
+};
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
 pub use chain::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
     spine_slot_for_split_id, spine_split_id, spine_tree,
 };
-pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
+pub use config::{
+    BackdropConfig, BackdropStateConfig, FocusWrapping, LayoutConfig, LayoutPadding,
+    OffscreenCorner,
+};
 pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
@@ -47,10 +55,7 @@ pub use floating_geometry::{
     FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,
     SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,
 };
-pub use focus::{
-    FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner,
-    container_under_point, needs_placement,
-};
+pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};
 pub use geometry::{Point, Rect, Size};
 pub use ids::{
     ContainerId, ContainerIdParseError, DisplayId, NodeId, ProcessId, SpaceId, SpaceType, WindowId,
@@ -94,10 +99,11 @@ pub use ports::{
     WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 pub use presentation::{
-    FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationBlending,
-    PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
-    PresentationWindowLevel, SlotDragHandlePresentationSpec, SlotDragSourcePresentationSpec,
-    SlotDragTargetPresentationSpec, StandInPresentationSpec,
+    BACKDROP_BACKGROUND_ALPHA, BackdropColor, BackdropPaint, BackdropPresentationSpec,
+    BackdropState, BackdropStateStyle, BackdropStyle, InteractionPresentationSpec,
+    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
+    PresentationState, PresentationWindowLevel, SlotDragHandlePresentationSpec,
+    SlotDragSourcePresentationSpec, SlotDragTargetPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,

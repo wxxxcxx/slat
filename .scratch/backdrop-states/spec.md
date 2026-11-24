@@ -1,6 +1,6 @@
 # Spool Backdrop 状态规格（焦点 / 拖动源 / 拖动目标 / 调整比例 / 最大化）
 
-> **Status:** `proposed`（本目录只含文档；实现未开始。开放问题见「待 owner 拍板」）
+> **Status:** `accepted`（决策已由 owner 拍板；实现按 01→05 逐票落地。真机项保持 `待人工验收`）
 
 ## 问题陈述
 
@@ -174,8 +174,8 @@ backdrop = {
 | dragSource | `white` | `none` | 3pt | `presentation.rs:148-149` |
 | dragTarget | `accent` | `none` | 2pt | `presentation.rs:178-179` |
 | dragTargetActive | `white` | `none` | 4pt | `presentation.rs:181-182` |
-| splitResize | `accent` | `none` | 1pt | 新状态，建议值 |
-| maximized | `accent` | `none` | 1pt | 新状态，建议值 |
+| splitResize | `accent` | `accent`（语义背景固定 12% alpha） | 1pt | 新状态，owner 已定 |
+| maximized | `accent` | `none` | 1pt | 新状态，owner 已定 |
 
 焦点状态的 alpha 是 1.0、材质是 `HudWindow`、层级是 `BelowNormal(1)`、圆角是
 `windowCornerRadius + containerPadding`——全部沿用
@@ -212,6 +212,9 @@ pub trait BackdropPresenting {
   才退休。
 - 每个面按状态取 `BackdropStyle { material, background, border, width, level, behavior }`；
   focus 保留 HudWindow 材质，其余状态默认无材质（纯轮廓），复现今天的行为。
+  层级：所有 band 面（包括三种拖动状态）都用 `BelowNormal(1)`，只有 `maximized` 用
+  Floating。拖动轮廓因此从「窗口之上」移到「窗口之下」；默认只有边框时没有可见差异，
+  但用户配置的底色永远不会遮住窗口内容。
 - daemon 侧把 `present_focus_backdrop()` 改名为 `present_backdrop()`，所有既有调用点
   （`engine_host.rs:475,478,498,642,821,2003,2032,2880,2888,2900,2919,2931,2935,2941,2953,2962,2979`、
   `interaction.rs:194,478`、`reconcile.rs:153,165,176,180,211`）语义不变。
@@ -260,27 +263,23 @@ pub trait BackdropPresenting {
   因此维持「浮动焦点无底板」。
 - 不做主题系统、颜色文件引用、渐变或多色边框。
 
-## 待 owner 拍板
+## 已拍板（2026-11-24）
 
-以下问题**未在本文件里自行决定**，实现票在得到答案前保持 `needs-info`。
+owner 逐条答复，以下不再开放：
 
-1. **优先级**是否就按 `dragTargetActive > dragTarget > dragSource > splitResize >
-   maximized > focus`？
-2. **既有 Slot Drag 蓝框是否合并进 backdrop？** 推荐合并（一套矩形、一套颜色来源），
-   代价是：目标轮廓从**窗口可用区边缘**外移到**容器矩形边缘**（外扩 `containerPadding`），
-   圆角从 8 变成 `windowCornerRadius + containerPadding`；同时 `present_slot_drag_feedback`
-   与 `SlotDragFeedbackKind` 退役。若保留并存的旧轮廓，就会出现两套矩形两套颜色。
-3. **边框宽度**：已定决策说「沿用既有全局设置」，但拖动反馈今天自带 3/2/4pt 与 8pt 圆角，
-   并不存在一个统一的「全局宽度」。推荐：宽度保留各状态现有常量（上表），圆角统一为容器圆角，
-   两者都**不进配置**；这样焦点逐像素不变、拖动反馈只改矩形与圆角。若 owner 要单一全局
-   1pt，则拖动轮廓会明显变细，需要明确接受。
-4. **拖动目标是否拆成 `dragTarget` + `dragTargetActive` 两项？** 推荐拆：否则失去
-   「松手落在哪个槽位」的提示（今天的 2pt Accent vs 4pt White 就是干这个的），
-   而这与「每状态两个颜色字段」的粒度不冲突。
-5. **`splitResize` / `maximized` 的默认颜色**是否用 `accent`？
-6. **最大化画在窗口之上**（Floating、纯边框）这个例外是否接受？BelowNormal 会被最大化
-   窗口完全遮住，没有第二种画法。
-7. **浮动焦点是否也要底板**？推荐继续不画（见 §8）。
+1. **优先级**：按 `dragTargetActive > dragTarget > dragSource > splitResize >
+   maximized > focus`。
+2. **既有 Slot Drag 蓝/白轮廓合并进 backdrop**。默认外观允许变化（轮廓外移到容器边缘、
+   圆角统一），但默认值必须写进 ADR；`present_slot_drag_feedback` 与
+   `SlotDragFeedbackKind` 退役。
+3. **边框宽度**保留各状态现有值（1 / 3 / 2 / 4 / 1 / 1pt），圆角统一为容器圆角；
+   两者都不进配置。冲突以本条为准。
+4. **拖动目标拆成 `dragTarget` + `dragTargetActive` 两项**。
+5. **默认色**：`splitResize` = accent 半透明填充 + accent 边框；
+   `maximized` = accent 边框、不加填充。两者都可配置覆盖。
+6. **最大化画在窗口之上**（Floating、纯边框、`windowCornerRadius`）已确认，
+   是唯一不按容器矩形画的例外。
+7. **浮动焦点继续不画底板**。
 
 ## 拆票
 
@@ -293,7 +292,7 @@ pub trait BackdropPresenting {
 | 05 | [文档、默认值与迁移收尾](issues/05-docs-defaults-and-migration.md) | README/GLOSSARY/default.lua 与真机 case 登记 | 02, 03, 04 |
 
 每票都是纵向切片（配置 → domain → daemon → platform → 测试），不做「只改 domain」「只改
-platform」的横向票。02–05 在 owner 回答上面的开放问题前保持 `needs-info`。
+platform」的横向票。owner 已拍板，五票按依赖顺序实现。
 
 ## 验收与证据边界
 

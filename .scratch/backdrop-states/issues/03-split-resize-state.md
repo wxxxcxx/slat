@@ -1,6 +1,6 @@
 # 03 — 调整比例状态
 
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 01
 Requires: macos-27, accessibility, input-monitoring, visual-observation
 

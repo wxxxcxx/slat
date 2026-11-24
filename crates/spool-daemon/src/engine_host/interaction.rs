@@ -191,7 +191,7 @@ where
             }
             self.focus_window_in_current_space(window_id);
             self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Pointer);
-            self.present_focus_backdrop();
+            self.present_backdrop();
         }
     }
 
@@ -475,7 +475,7 @@ where
                     self.interaction
                         .update_split_handles_for_space(space, &placements);
                 }
-                self.present_focus_backdrop();
+                self.present_backdrop();
             }
         }
         self.refresh_pointer_cursor_at(point);
