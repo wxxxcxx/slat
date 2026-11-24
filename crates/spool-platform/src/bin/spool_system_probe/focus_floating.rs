@@ -46,6 +46,16 @@ const WRITE_SETTLE_INTERVAL: Duration = Duration::from_millis(50);
 /// for a capture of its own.
 const READ_ATTEMPTS: usize = 3;
 const READ_INTERVAL: Duration = Duration::from_millis(100);
+/// Retry budget for an enumeration only the AX snapshot can answer.
+///
+/// A full AX capture on this host outlasts both the 750ms snapshot wait and
+/// the frame budget above, so a snapshot-only enumeration that lands on a
+/// retired generation needs longer than `READ_ATTEMPTS × READ_INTERVAL` to
+/// reach the next publishable one. Wait up to one capture instead of
+/// reporting the generation the read happened to land on.
+const ENUMERATION_ATTEMPTS: usize = 3;
+const ENUMERATION_INTERVAL: Duration = Duration::from_millis(400);
+const ENUMERATION_BUDGET: Duration = Duration::from_millis(1_500);
 
 /// One attempt at a window's owning process and frame.
 ///
@@ -134,7 +144,13 @@ pub(super) fn read_windows_settled(
     display: Option<&DisplayId>,
     label: &str,
 ) -> Result<Vec<Window>, ProbeFailure> {
-    retry_window_read(label, || desktop.windows(filter, display))
+    retry_window_read_with_budget(
+        label,
+        ENUMERATION_ATTEMPTS,
+        ENUMERATION_INTERVAL,
+        ENUMERATION_BUDGET,
+        || desktop.windows(filter, display),
+    )
 }
 
 /// The on-screen WindowServer inventory, with the AX snapshot as fallback.
@@ -162,15 +178,36 @@ fn retry_window_read(
     label: &str,
     mut read: impl FnMut() -> Result<Vec<Window>, ReadError>,
 ) -> Result<Vec<Window>, ProbeFailure> {
+    retry_window_read_with_budget(
+        label,
+        READ_ATTEMPTS,
+        READ_INTERVAL,
+        READ_INTERVAL * (READ_ATTEMPTS as u32 - 1),
+        &mut read,
+    )
+}
+
+fn retry_window_read_with_budget(
+    label: &str,
+    attempts: usize,
+    interval: Duration,
+    budget: Duration,
+    mut read: impl FnMut() -> Result<Vec<Window>, ReadError>,
+) -> Result<Vec<Window>, ProbeFailure> {
+    let started = Instant::now();
     let mut last_error = None;
-    for attempt in 0..READ_ATTEMPTS {
+    for attempt in 0..attempts {
         match read() {
             Ok(windows) => return Ok(windows),
             Err(error) if read_is_retryable(&error) => last_error = Some(error.to_string()),
             Err(error) => return Err(ProbeFailure::Failed(format!("{label}: {error}"))),
         }
-        if attempt + 1 < READ_ATTEMPTS {
-            thread::sleep(READ_INTERVAL);
+        if attempt + 1 < attempts {
+            let remaining = budget.saturating_sub(started.elapsed());
+            if remaining.is_zero() {
+                break;
+            }
+            thread::sleep(interval.min(remaining));
         }
     }
     Err(ProbeFailure::Failed(format!(
@@ -824,8 +861,8 @@ fn present_and_verify_bubble(
 #[cfg(test)]
 mod tests {
     use super::{
-        frame_from_window_server, observed_window, read_is_retryable, read_on_screen_windows,
-        read_windows_settled,
+        ENUMERATION_ATTEMPTS, frame_from_window_server, observed_window, read_is_retryable,
+        read_on_screen_windows, read_windows_settled,
     };
     use spool_domain::{
         DisplayId, LiveWindow, Point, ProcessId, ReadError, Rect, Window, WindowFilterOptions,
@@ -1046,6 +1083,19 @@ mod tests {
             read_windows_settled(&desktop, WindowFilterOptions::all(), None, "enumerate").is_err()
         );
         assert_eq!(desktop.snapshot_attempts.get(), 1);
+    }
+
+    #[test]
+    fn a_snapshot_only_enumeration_uses_the_enumeration_retry_budget() {
+        let mut desktop = FakeDesktop::new(Vec::new(), None);
+        desktop.snapshot_error = Some(ReadError::Unavailable(
+            "AX window snapshot is warming".into(),
+        ));
+
+        let error = read_windows_settled(&desktop, WindowFilterOptions::all(), None, "enumerate")
+            .unwrap_err();
+        assert!(format!("{error:?}").contains("warming"), "{error:?}");
+        assert_eq!(desktop.snapshot_attempts.get(), ENUMERATION_ATTEMPTS);
     }
 
     #[test]
