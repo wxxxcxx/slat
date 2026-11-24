@@ -14,7 +14,8 @@ use spool_domain::{
     ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SlotDragState,
     SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
     SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
-    StandIn, StandInContent, StandInPresenter, Window, WindowClass, WindowFactChange,
+    StandIn, StandInContent, StandInControl, StandInControlCapabilities, StandInControlState,
+    StandInControlsPresentation, StandInPresenter, Window, WindowClass, WindowFactChange,
     WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
     WindowObserving, WindowReading, WindowScreenshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
     WindowWriteError, WindowWriting, frame_is_visible, is_offscreen,
@@ -97,6 +98,10 @@ struct TestWorld {
     snapshot_commits: usize,
     /// WindowServer bounds readbacks, served without an AX snapshot.
     bounds_reads: usize,
+    /// Injected Accessibility control capabilities per real window.
+    control_capabilities: HashMap<WindowId, StandInControlCapabilities>,
+    control_capability_reads: usize,
+    closed: Vec<WindowId>,
     events: Rc<RefCell<Vec<String>>>,
 }
 
@@ -153,6 +158,9 @@ impl Default for TestWorld {
             snapshot_ensures: 0,
             snapshot_commits: 0,
             bounds_reads: 0,
+            control_capabilities: HashMap::new(),
+            control_capability_reads: 0,
+            closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         }
     }
@@ -165,7 +173,7 @@ impl TestDesktop {
         display: Option<&DisplayId>,
         allow_when_ax_failed: bool,
     ) -> Result<Vec<Window>, ReadError> {
-        let world = self.0.borrow_mut();
+        let world = self.0.borrow();
         if !allow_when_ax_failed
             && (world.fail_windows
                 || world.fail_windows_until_snapshot_ensured
@@ -267,6 +275,15 @@ impl WindowReading for TestDesktop {
 
     fn commit_window_snapshot(&self) {
         self.0.borrow_mut().snapshot_commits += 1;
+    }
+
+    fn control_capabilities(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<StandInControlCapabilities>, ReadError> {
+        let mut world = self.0.borrow_mut();
+        world.control_capability_reads += 1;
+        Ok(world.control_capabilities.get(&window_id).copied())
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
@@ -529,6 +546,16 @@ impl WindowWriting for TestWriter {
     }
 
     fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.closed.push(window_id);
+        world
+            .events
+            .borrow_mut()
+            .push(format!("close:{}", window_id.0));
         Ok(())
     }
 }
@@ -832,6 +859,10 @@ struct RecordingEngineStandIns {
     frames: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
     dismiss_all_calls: Rc<RefCell<usize>>,
     visible_windows: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
+    rects: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
+    control_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
+    control_presentations: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
+    control_grace: Rc<RefCell<BTreeSet<WindowId>>>,
 }
 
 /// Stand-in platform window numbers are derived from the engine window so a
@@ -846,6 +877,7 @@ impl StandInPresenter for RecordingEngineStandIns {
             .borrow_mut()
             .push((stand_in, rect, content.clone()));
         self.content.borrow_mut().insert(stand_in, content);
+        self.rects.borrow_mut().insert(stand_in, rect);
         let mut presented = self.presented.borrow_mut();
         if presented
             .insert(stand_in, standin_window_number(stand_in))
@@ -879,6 +911,18 @@ impl StandInPresenter for RecordingEngineStandIns {
         self.targets.borrow_mut().insert(stand_in, target);
         self.registered.borrow_mut().push((stand_in, target));
     }
+
+    fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+        self.control_visibility
+            .borrow_mut()
+            .push((stand_in, visible));
+    }
+
+    fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+        self.control_presentations
+            .borrow_mut()
+            .push((stand_in, controls));
+    }
 }
 
 impl EngineStandIns for RecordingEngineStandIns {
@@ -906,6 +950,24 @@ impl EngineStandIns for RecordingEngineStandIns {
     }
     fn set_visible_windows(&mut self, visible: &BTreeSet<WindowId>) {
         self.visible_windows.borrow_mut().push(visible.clone());
+    }
+    fn stand_in_at(&self, point: Point) -> Option<WindowId> {
+        self.rects
+            .borrow()
+            .iter()
+            .find_map(|(window_id, rect)| rect.contains(point).then_some(*window_id))
+    }
+    fn stand_in_rect(&self, window_id: WindowId) -> Option<DomainRect> {
+        self.rects.borrow().get(&window_id).copied()
+    }
+    fn standin_window_number(&self, window_id: WindowId) -> Option<WindowId> {
+        self.presented.borrow().get(&window_id).copied()
+    }
+    fn presented_windows(&self) -> Vec<WindowId> {
+        self.presented.borrow().keys().copied().collect()
+    }
+    fn set_control_grace(&mut self, windows: &BTreeSet<WindowId>) {
+        *self.control_grace.borrow_mut() = windows.clone();
     }
     fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
         self.presented
@@ -1092,6 +1154,9 @@ fn host_with_state_and_config(
         snapshot_ensures: 0,
         snapshot_commits: 0,
         bounds_reads: 0,
+        control_capabilities: HashMap::new(),
+        control_capability_reads: 0,
+        closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
@@ -1949,6 +2014,9 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             snapshot_ensures: 0,
             snapshot_commits: 0,
             bounds_reads: 0,
+            control_capabilities: HashMap::new(),
+            control_capability_reads: 0,
+            closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));
@@ -2461,6 +2529,9 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             snapshot_ensures: 0,
             snapshot_commits: 0,
             bounds_reads: 0,
+            control_capabilities: HashMap::new(),
+            control_capability_reads: 0,
+            closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));
@@ -3157,6 +3228,9 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         snapshot_ensures: 0,
         snapshot_commits: 0,
         bounds_reads: 0,
+        control_capabilities: HashMap::new(),
+        control_capability_reads: 0,
+        closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     }));
 
@@ -6989,6 +7063,9 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         snapshot_ensures: 0,
         snapshot_commits: 0,
         bounds_reads: 0,
+        control_capabilities: HashMap::new(),
+        control_capability_reads: 0,
+        closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
@@ -7112,6 +7189,9 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         snapshot_ensures: 0,
         snapshot_commits: 0,
         bounds_reads: 0,
+        control_capabilities: HashMap::new(),
+        control_capability_reads: 0,
+        closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
     let state = Rc::new(RefCell::new(world));
@@ -7301,6 +7381,9 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             snapshot_ensures: 0,
             snapshot_commits: 0,
             bounds_reads: 0,
+            control_capabilities: HashMap::new(),
+            control_capability_reads: 0,
+            closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
         let state = Rc::new(RefCell::new(world));
@@ -14261,5 +14344,437 @@ fn repeated_ax_focus_in_the_same_invisible_space_is_diagnosed_once() {
         count(&diagnostics),
         1,
         "the same (focused_space, current_space) pair is diagnosed only once"
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Stand-in controls (ticket 01)
+// ---------------------------------------------------------------------------
+
+fn all_controls_enabled() -> StandInControlCapabilities {
+    StandInControlCapabilities {
+        close: spool_domain::ControlAvailability::available(),
+        minimize: spool_domain::ControlAvailability::available(),
+        fullscreen: spool_domain::ControlAvailability::available(),
+        is_full_screen: false,
+    }
+}
+
+/// A host with one presented stand-in at `(0, 0, 400, 300)`, a single display,
+/// and injected capabilities. The pointer starts outside everything.
+fn host_with_control_standin(
+    config: LayoutConfig,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingEngineStandIns,
+    TestDiagnostics,
+) {
+    let standins = RecordingEngineStandIns::default();
+    let mut observer = standins.clone();
+    let (host, world, diagnostics) = host_with_state_and_config(
+        config,
+        Box::new(standins),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    observer.present(
+        WindowId(1),
+        DomainRect::new(0.0, 0.0, 400.0, 300.0),
+        StandInContent::Snapshot(None),
+    );
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![DisplayInfo {
+            id: DisplayId("test-display".into()),
+            frame: DomainRect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: DomainRect::new(0.0, 0.0, 1000.0, 800.0),
+            menu_bar_height: 0.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(7)),
+            name: "Test Display".into(),
+            is_active: true,
+        }];
+        world.layer_order = vec![standin_window_number(WindowId(1))];
+        world
+            .control_capabilities
+            .insert(WindowId(1), all_controls_enabled());
+    }
+    (host, world, observer, diagnostics)
+}
+
+fn control_host() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingEngineStandIns,
+    TestDiagnostics,
+) {
+    host_with_control_standin(LayoutConfig::default())
+}
+
+fn control_diagnostic_count(diagnostics: &TestDiagnostics) -> usize {
+    diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "standin control action")
+        .count()
+}
+
+#[test]
+fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true))
+    );
+    let presentation = standins
+        .control_presentations
+        .borrow()
+        .last()
+        .cloned()
+        .expect("hover presents the controls");
+    assert_eq!(presentation.0, WindowId(1));
+    assert_eq!(
+        presentation.1.controls,
+        vec![
+            StandInControlState {
+                control: StandInControl::Close,
+                enabled: true,
+            },
+            StandInControlState {
+                control: StandInControl::Minimize,
+                enabled: false,
+            },
+            StandInControlState {
+                control: StandInControl::Fullscreen,
+                enabled: false,
+            },
+        ],
+        "ticket 01 wires close only; the other two are drawn disabled"
+    );
+    assert_eq!(presentation.1.hovered, Some(StandInControl::Close));
+
+    host.update_standin_control_hover(Point::new(700.0, 700.0));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false))
+    );
+}
+
+#[test]
+fn hovering_outside_the_pointer_space_keeps_the_cluster_hidden() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    host.refresh_standin_control_capabilities();
+
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(
+        standins.control_visibility.borrow().is_empty()
+            || standins
+                .control_visibility
+                .borrow()
+                .iter()
+                .all(|(_, visible)| !visible),
+        "a stand-in in another Space must not reveal controls"
+    );
+}
+
+#[test]
+fn a_hidden_standin_click_never_starts_a_control_press() {
+    let (mut host, _world, _standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+
+    // No hover yet: the cluster is not visible, so this is an ordinary click.
+    assert!(!host.begin_standin_control_press(Point::new(10.0, 10.0)));
+}
+
+#[test]
+fn clicking_the_red_light_dispatches_close_once_after_revealing_the_window() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(world.borrow().closed, vec![WindowId(1)]);
+    assert_eq!(
+        world.borrow().interactive_writes,
+        1,
+        "reveal-first places the real window"
+    );
+    assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false)),
+        "the cluster hides as soon as the action is dispatched"
+    );
+}
+
+#[test]
+fn dragging_off_the_button_cancels_the_press() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.update_standin_control_drag(Point::new(300.0, 200.0)));
+    assert!(
+        !host.finish_standin_control_press(Point::new(300.0, 200.0)),
+        "the drag already consumed the press, so MouseUp has nothing to dispatch"
+    );
+
+    assert!(
+        world.borrow().closed.is_empty(),
+        "a drag out of the button cancels the action"
+    );
+    assert_eq!(world.borrow().interactive_writes, 0);
+}
+
+#[test]
+fn the_z_order_guard_refuses_a_click_covered_by_another_window() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    world.borrow_mut().layer_order = vec![WindowId(999)];
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert!(
+        world.borrow().closed.is_empty(),
+        "the stand-in is not topmost, so the click belongs to the window above it"
+    );
+    assert_eq!(world.borrow().interactive_writes, 0);
+}
+
+#[test]
+fn a_disabled_or_missing_close_button_never_dispatches() {
+    for availability in [
+        spool_domain::ControlAvailability::disabled(),
+        spool_domain::ControlAvailability::missing(),
+    ] {
+        let (mut host, world, _standins, _diagnostics) = control_host();
+        world.borrow_mut().control_capabilities.insert(
+            WindowId(1),
+            StandInControlCapabilities {
+                close: availability,
+                ..all_controls_enabled()
+            },
+        );
+        host.refresh_standin_control_capabilities();
+        host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+        assert!(!host.begin_standin_control_press(Point::new(10.0, 10.0)));
+        assert!(world.borrow().closed.is_empty(), "{availability:?}");
+    }
+}
+
+#[test]
+fn capability_probing_is_bounded_and_never_runs_on_the_pointer_path() {
+    let (mut host, world, mut standins, _diagnostics) = control_host();
+    for window in [WindowId(2), WindowId(3)] {
+        standins.present(
+            window,
+            DomainRect::new(500.0, 0.0, 400.0, 300.0),
+            StandInContent::Snapshot(None),
+        );
+        world
+            .borrow_mut()
+            .control_capabilities
+            .insert(window, all_controls_enabled());
+    }
+
+    host.refresh_standin_control_capabilities();
+    assert!(
+        world.borrow().control_capability_reads <= 2,
+        "at most two capabilities per reconcile, got {}",
+        world.borrow().control_capability_reads
+    );
+
+    let reads_before = world.borrow().control_capability_reads;
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    let _ = host.begin_standin_control_press(Point::new(10.0, 10.0));
+    let _ = host.update_standin_control_drag(Point::new(11.0, 10.0));
+    let _ = host.finish_standin_control_press(Point::new(11.0, 10.0));
+    assert_eq!(
+        world.borrow().control_capability_reads,
+        reads_before,
+        "pointer paths must never read Accessibility"
+    );
+}
+
+#[test]
+fn the_vanished_fact_clears_the_grace_period() {
+    let (mut host, _world, _standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+
+    assert!(
+        !host.controls_are_pending_for(WindowId(1)),
+        "the confirming fact ends the grace period without waiting for the timeout"
+    );
+}
+
+#[test]
+fn an_unconfirmed_action_clears_on_timeout_and_is_diagnosed() {
+    let (mut host, _world, _standins, diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+
+    host.expire_standin_control_actions();
+
+    assert!(!host.controls_are_pending_for(WindowId(1)));
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "standin control action"
+                && event.fields.get("action").map(String::as_str) == Some("grace-expired")),
+        "the timeout is diagnosed instead of silently dropping the action"
+    );
+    assert!(control_diagnostic_count(&diagnostics) >= 2);
+}
+
+#[test]
+fn a_click_on_a_hidden_cluster_focuses_the_real_window() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::default(),
+        origin: PointerOrigin::Local,
+        point: Point::new(10.0, 10.0),
+    });
+
+    assert!(
+        world.borrow().closed.is_empty(),
+        "a click with no prior hover is not a control press"
+    );
+    assert_eq!(
+        world.borrow().activated,
+        vec![WindowId(1)],
+        "it falls through to the existing stand-in focus path"
+    );
+}
+
+#[test]
+fn the_reveal_starts_centred_on_the_standin_when_the_capture_size_is_known() {
+    let (mut host, world, mut standins, _diagnostics) = control_host();
+    standins.register_snapshot(
+        WindowId(1),
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: spool_domain::Size::new(800.0, 400.0),
+        },
+    );
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)).copied(),
+        Some(DomainRect::new(-200.0, -50.0, 800.0, 400.0)),
+        "the 800x400 capture is centred on the 400x300 stand-in"
+    );
+}
+
+#[test]
+fn a_closed_window_dismisses_its_standin() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(800.0),
+            min_height: Some(600.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.sync_windows();
+    assert!(standins.presented.borrow().contains_key(&WindowId(1)));
+
+    world
+        .borrow_mut()
+        .windows
+        .retain(|window| window.id() != WindowId(1));
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.sync_windows();
+
+    assert!(
+        !standins.presented.borrow().contains_key(&WindowId(1)),
+        "membership reconcile dismisses the cover after the close landed"
+    );
+}
+
+#[test]
+fn disabling_the_feature_restores_the_plain_standin() {
+    let config = LayoutConfig {
+        standin_controls: spool_domain::StandInControlsConfig {
+            enabled: false,
+            blur: true,
+        },
+        ..LayoutConfig::default()
+    };
+    let (mut host, world, standins, _diagnostics) = host_with_control_standin(config);
+
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert_eq!(
+        world.borrow().control_capability_reads,
+        0,
+        "disabled controls do not probe Accessibility"
+    );
+    assert!(standins.control_visibility.borrow().is_empty());
+    assert!(standins.control_presentations.borrow().is_empty());
+}
+
+#[test]
+fn losing_the_pointer_space_hides_a_visible_cluster() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true))
+    );
+
+    // A Space switch clears hover immediately; the next pointer move over the
+    // now-invisible Space keeps it hidden.
+    host.on_system_event(SystemEvent::SpaceChanged);
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false))
+    );
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false))
     );
 }

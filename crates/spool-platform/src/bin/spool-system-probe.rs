@@ -1771,8 +1771,12 @@ fn probe_capture_and_standin(
     );
 
     let presentation = StandInPresentationSpec::default();
-    let mut presenter = SystemStandInPresenter::new(SystemDesktop::new(), presentation)
-        .map_err(ProbeFailure::Failed)?;
+    let mut presenter = SystemStandInPresenter::new(
+        SystemDesktop::new(),
+        presentation,
+        spool_domain::StandInControlsPresentationSpec::default(),
+    )
+    .map_err(ProbeFailure::Failed)?;
     let standin_rect = Rect::new(
         visible_frame.origin.x + 40.0,
         visible_frame.origin.y + 40.0,

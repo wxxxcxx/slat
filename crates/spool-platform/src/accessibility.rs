@@ -2,7 +2,8 @@ use objc2_application_services::{AXError, AXIsProcessTrusted, AXUIElement, AXVal
 use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
 use objc2_foundation::{NSPoint, NSSize};
 use spool_domain::{
-    LiveWindow, ProcessId, ReadError, Rect, Window, WindowId, WindowLimits, WindowWriteError,
+    ControlAvailability, LiveWindow, ProcessId, ReadError, Rect, StandInControlCapabilities,
+    Window, WindowId, WindowLimits, WindowWriteError,
 };
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
@@ -230,6 +231,119 @@ pub(crate) fn focus_sources(
     sources
 }
 
+/// Read the traffic-light capabilities of one window without pressing
+/// anything.
+///
+/// A missing or non-element button attribute hides that control. A button that
+/// exists must expose `AXPress` and `AXEnabled != false`; the minimize and
+/// fullscreen controls additionally accept their settable window attribute as
+/// a best-effort fallback, because some applications expose only that.
+/// `AXZoomButton` is deliberately ignored: pressing it may zoom rather than
+/// enter native full screen.
+pub(crate) fn control_capabilities(
+    pid: ProcessId,
+    window_id: WindowId,
+) -> Result<Option<StandInControlCapabilities>, ReadError> {
+    let Some(window) = locate_window(pid, window_id)? else {
+        return Ok(None);
+    };
+    Ok(Some(resolve_control_capabilities(
+        button_availability(&window, "AXCloseButton")?,
+        button_availability(&window, "AXMinimizeButton")?,
+        button_availability(&window, "AXFullScreenButton")?,
+        is_attribute_settable(&window, "AXMinimized")?,
+        is_attribute_settable(&window, "AXFullScreen")?,
+        boolean_attribute(&window, "AXFullScreen")?.unwrap_or(false),
+    )))
+}
+
+/// Pure capability policy: a button element wins; otherwise the settable
+/// window attribute is the best-effort fallback for minimize/fullscreen.
+/// `AXZoomButton` is deliberately absent, because pressing it may zoom rather
+/// than enter native full screen.
+fn resolve_control_capabilities(
+    close: ControlAvailability,
+    minimize_button: ControlAvailability,
+    fullscreen_button: ControlAvailability,
+    minimized_settable: bool,
+    fullscreen_settable: bool,
+    is_full_screen: bool,
+) -> StandInControlCapabilities {
+    let minimize = if minimize_button.available {
+        minimize_button
+    } else if minimized_settable {
+        ControlAvailability::available()
+    } else {
+        minimize_button
+    };
+    let fullscreen = if fullscreen_button.available {
+        fullscreen_button
+    } else if fullscreen_settable {
+        ControlAvailability::available()
+    } else {
+        fullscreen_button
+    };
+    StandInControlCapabilities {
+        close,
+        minimize,
+        fullscreen,
+        is_full_screen,
+    }
+}
+
+fn button_availability(
+    window: &AXUIElement,
+    attribute: &str,
+) -> Result<ControlAvailability, ReadError> {
+    let Some(value) = copy_attribute(window, attribute)? else {
+        return Ok(ControlAvailability::missing());
+    };
+    let Ok(button) = value.downcast::<AXUIElement>() else {
+        return Ok(ControlAvailability::missing());
+    };
+    unsafe {
+        let _ = button.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+    }
+    if !button_supports_press(&button)? {
+        return Ok(ControlAvailability::missing());
+    }
+    let enabled = boolean_attribute(&button, "AXEnabled")?.unwrap_or(true);
+    Ok(ControlAvailability {
+        available: true,
+        enabled,
+    })
+}
+
+fn button_supports_press(button: &AXUIElement) -> Result<bool, ReadError> {
+    let mut raw: *const CFArray = ptr::null();
+    let error = unsafe { button.copy_action_names(NonNull::from(&mut raw)) };
+    match error {
+        AXError::Success => {
+            let Some(pointer) = NonNull::new(raw as *mut CFArray) else {
+                return Ok(false);
+            };
+            let names = unsafe { CFRetained::from_raw(pointer) };
+            let names = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(names) };
+            for index in 0..names.len() {
+                let Some(name) = names.get(index) else {
+                    continue;
+                };
+                if name
+                    .downcast::<CFString>()
+                    .is_ok_and(|name| name.to_string() == "AXPress")
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }
+        AXError::NoValue | AXError::AttributeUnsupported | AXError::ActionUnsupported => Ok(false),
+        AXError::APIDisabled => Err(ReadError::AccessibilityDenied),
+        AXError::CannotComplete => Err(ReadError::Timeout("AX button actions".into())),
+        other => Err(ax_error(other, "AX button actions")),
+    }
+}
+
 /// The window the system considers focused.
 ///
 /// Each source is read in order. The first source that answers wins; an
@@ -336,6 +450,27 @@ pub(crate) fn set_boolean(
 ) -> Result<(), WindowWriteError> {
     let value: CFRetained<CFType> = CFBoolean::new(value).into();
     set_attribute(element, name, value)
+}
+
+/// Press one of the standard title-bar buttons exposed as a window attribute.
+pub(crate) fn press_window_button(
+    window: &AXUIElement,
+    attribute: &str,
+) -> Result<(), WindowWriteError> {
+    let Some(value) = copy_attribute(window, attribute)
+        .map_err(|error| WindowWriteError::Platform(error.to_string()))?
+    else {
+        return Err(WindowWriteError::Platform(format!(
+            "window does not expose {attribute}"
+        )));
+    };
+    let button = value.downcast::<AXUIElement>().map_err(|_| {
+        WindowWriteError::Platform(format!("{attribute} was not an accessibility element"))
+    })?;
+    unsafe {
+        let _ = button.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+    }
+    perform_action(&button, "AXPress")
 }
 
 pub(crate) fn perform_action(element: &AXUIElement, action: &str) -> Result<(), WindowWriteError> {
@@ -525,7 +660,10 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
 
 #[cfg(test)]
 mod tests {
-    use super::{FocusSource, MESSAGING_TIMEOUT_SECONDS, ax_error, focus_sources};
+    use super::{
+        ControlAvailability, FocusSource, MESSAGING_TIMEOUT_SECONDS, StandInControlCapabilities,
+        ax_error, focus_sources, resolve_control_capabilities,
+    };
     use objc2_application_services::AXError;
     use spool_domain::{ProcessId, ReadError};
 
@@ -556,6 +694,48 @@ mod tests {
             focus_sources(Some(ProcessId(0)), ProcessId(999)),
             vec![FocusSource::SystemWideApplication],
             "a dead pid is not a usable source"
+        );
+    }
+
+    #[test]
+    fn capabilities_prefer_buttons_and_fall_back_to_settable_window_attributes() {
+        let available = ControlAvailability::available();
+        let disabled = ControlAvailability::disabled();
+        let missing = ControlAvailability::missing();
+
+        // Buttons win even when the window attribute is settable.
+        assert_eq!(
+            resolve_control_capabilities(available, disabled, disabled, true, true, false),
+            StandInControlCapabilities {
+                close: available,
+                minimize: disabled,
+                fullscreen: disabled,
+                is_full_screen: false,
+            }
+        );
+
+        // No button element: a settable AXMinimized / AXFullScreen still makes
+        // the action available.
+        assert_eq!(
+            resolve_control_capabilities(available, missing, missing, true, true, true),
+            StandInControlCapabilities {
+                close: available,
+                minimize: available,
+                fullscreen: available,
+                is_full_screen: true,
+            }
+        );
+
+        // Nothing settable and no element: the control is missing (hidden),
+        // not disabled.
+        assert_eq!(
+            resolve_control_capabilities(available, missing, missing, false, false, false),
+            StandInControlCapabilities {
+                close: available,
+                minimize: missing,
+                fullscreen: missing,
+                is_full_screen: false,
+            }
         );
     }
 
