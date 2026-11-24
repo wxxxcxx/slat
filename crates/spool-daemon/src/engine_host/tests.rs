@@ -1576,6 +1576,106 @@ fn maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise(
 }
 
 #[test]
+fn maximize_press_follows_focus_to_another_window_and_replaces_the_old_target() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let display = host.target_display().unwrap().visible_frame;
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+    assert_eq!(host.engine.maximize_target(), Some(WindowId(1)));
+    assert_eq!(world.borrow().frames.get(&WindowId(1)), Some(&display));
+
+    // The user activates a different managed window without leaving Maximize.
+    // The press must act on that window, not on the recorded target.
+    world.borrow_mut().focused_window = Some(WindowId(2));
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        },
+        "one press maximizes the newly focused window instead of exiting the old one"
+    );
+    assert_eq!(host.engine.maximize_target(), Some(WindowId(2)));
+    assert_eq!(world.borrow().frames.get(&WindowId(2)), Some(&display));
+    let previous_frame = world.borrow().frames[&WindowId(1)];
+    assert!(
+        !spool_domain::frame_is_visible(previous_frame, &[display]),
+        "the previous target is parked behind the new one: {previous_frame:?}"
+    );
+
+    // Pressing again on the new target is the plain toggle-off, and the
+    // previous target comes back to its chain frame.
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert_eq!(host.engine.maximize_target(), None);
+    let tree = current_view(&host.engine).spine_tree();
+    let layouts = tree.compute_layout(display);
+    for window_id in [WindowId(1), WindowId(2)] {
+        let node_id = tree
+            .find_leaf(window_id)
+            .map(|(node_id, _)| node_id)
+            .expect("the toggled windows stay in the chain");
+        assert_eq!(
+            world.borrow().frames.get(&window_id),
+            layouts.get(&node_id),
+            "{window_id:?} returns to its chain frame"
+        );
+    }
+}
+
+#[test]
+fn maximize_press_with_an_auxiliary_window_focused_still_exits() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    let sheet_id = WindowId(31);
+    let sheet_frame = Rect::new(260.0, 300.0, 420.0, 220.0);
+    let mut sheet = live_window(sheet_id);
+    sheet.frame = Some(sheet_frame);
+    sheet.subrole = Some(["AX", "Sheet"].concat());
+    world.borrow_mut().windows.push(sheet);
+    world.borrow_mut().spaces.insert(sheet_id, vec![SpaceId(7)]);
+    world.borrow_mut().frames.insert(sheet_id, sheet_frame);
+    host.on_window_fact(WindowFactChange::Appeared(sheet_id));
+    host.on_tick();
+    world.borrow_mut().focused_window = Some(sheet_id);
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        },
+        "an auxiliary sheet that briefly owns focus must not replace the Maximize target"
+    );
+    assert_eq!(host.engine.maximize_target(), None);
+    assert_eq!(
+        world.borrow().frames[&sheet_id],
+        sheet_frame,
+        "the sheet keeps the frame the user put it in"
+    );
+}
+
+#[test]
 fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     let (mut host, world, _) = host_with_state();
     host.start();

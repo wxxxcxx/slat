@@ -580,14 +580,56 @@ where
                 outcome: MaximizeOutcome::Unsupported,
             };
         }
-        if self.engine.is_maximizing() {
-            return self.exit_maximize();
-        }
+        // The press acts on the window the user is focused on. Maximize is a
+        // per-Space transient fact, so deciding from `is_maximizing()` alone
+        // would exit the recorded target after focus moved to another window,
+        // and the user would need a second press to maximize the new one.
         let Some(target) = self.system_focused_managed_window() else {
+            // No managed focus: an active Maximize is still an explicit cancel.
+            if self.engine.is_maximizing() {
+                return self.exit_maximize();
+            }
             return EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::NoFocusedWindow,
             };
         };
+        let mut resumed_return_frame = None;
+        if self.engine.is_maximizing() {
+            if self.engine.maximize_target() == Some(target) {
+                return self.exit_maximize();
+            }
+            // A sheet, dialog, or panel that briefly owns system focus is not
+            // a new Maximize target; the press stays a cancel. This also keeps
+            // an unreadable AX snapshot from silently replacing the visible
+            // Maximize with a target we cannot park or restore.
+            let can_take_over = match self.desktop.live_window(target) {
+                Ok(Some(live)) => {
+                    spool_domain::maximize_window_disposition(&live)
+                        == spool_domain::MaximizeWindowDisposition::Park
+                }
+                Ok(None) | Err(_) => false,
+            };
+            if !can_take_over {
+                return self.exit_maximize();
+            }
+            let Some(space) = self.engine.current_space() else {
+                return EngineCommandResult::Maximized {
+                    outcome: MaximizeOutcome::Unsupported,
+                };
+            };
+            // The old Maximize parked this window, so its live frame is
+            // offscreen. The park record is the frame it must return to once
+            // the new Maximize ends.
+            resumed_return_frame = self
+                .engine
+                .maximize_for_space(space)
+                .and_then(|state| state.parked_return_frames.get(&target).copied());
+            if !self.exit_maximize_in_space(space) {
+                return EngineCommandResult::Maximized {
+                    outcome: MaximizeOutcome::Unsupported,
+                };
+            }
+        }
         let Some(display) = self.target_display() else {
             return EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::Unsupported,
@@ -618,13 +660,15 @@ where
         };
         let memory = self.engine.layout_memory_for_space(space);
         let target_was_proxy = memory.is_some_and(|memory| memory.has_standin_proxy(target));
-        let target_return_frame = if target_was_proxy {
-            memory
-                .and_then(|memory| memory.interaction_rect(target))
-                .or(live.frame)
-        } else {
-            live.frame
-        };
+        let target_return_frame = resumed_return_frame.or_else(|| {
+            if target_was_proxy {
+                memory
+                    .and_then(|memory| memory.interaction_rect(target))
+                    .or(live.frame)
+            } else {
+                live.frame
+            }
+        });
         let Some(target_return_frame) = target_return_frame else {
             self.report_window_error(
                 "maximize target frame unreadable",
