@@ -16241,6 +16241,9 @@ fn the_z_order_guard_refuses_a_click_covered_by_another_window() {
     let (mut host, world, _standins, _diagnostics) = control_host();
     {
         let mut world = world.borrow_mut();
+        // The covering window lives in the pointer's Visible Space, so it really
+        // is in front of the stand-in on the Space the user is looking at.
+        world.spaces.insert(WindowId(999), vec![SpaceId(7)]);
         world.hit_test_order = vec![
             hit_test_window(
                 WindowId(999),
@@ -16415,6 +16418,7 @@ fn a_higher_layer_window_masks_the_stand_in_whatever_the_enumeration_order() {
     let (mut host, world, _standins, _diagnostics) = control_host();
     {
         let mut world = world.borrow_mut();
+        world.spaces.insert(WindowId(999), vec![SpaceId(7)]);
         let stand_in = world.hit_test_order[0].clone();
         world.hit_test_order = vec![
             stand_in,
@@ -16477,6 +16481,9 @@ fn the_z_order_guard_refuses_a_click_covered_by_another_stand_in() {
     );
     {
         let mut world = world.borrow_mut();
+        world
+            .spaces
+            .insert(standin_window_number(WindowId(2)), vec![SpaceId(7)]);
         world.hit_test_order = vec![
             hit_test_window(
                 standin_window_number(WindowId(2)),
@@ -16566,6 +16573,92 @@ fn an_unreadable_window_order_fails_open_and_is_diagnosed_once() {
         count(&diagnostics),
         1,
         "the same window is diagnosed once, not on every press"
+    );
+}
+
+/// The WindowServer on-screen list is not Space-scoped: it also contains
+/// windows that belong to other Spaces at their own stacking positions. A
+/// window that covers the pointer from another Space cannot own this press, so
+/// it must never mask the stand-in.
+#[test]
+fn a_window_in_another_space_never_masks_the_stand_in() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        // In front of the stand-in and covering the pointer, but pinned to a
+        // Space the user is not looking at.
+        world.spaces.insert(WindowId(999), vec![SpaceId(8)]);
+        world.hit_test_order = vec![
+            hit_test_window(
+                WindowId(999),
+                WindowLayer::Normal,
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                false,
+            ),
+            world.hit_test_order[0].clone(),
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "a window on a different Space owns no part of this press"
+    );
+}
+
+/// An unreadable Space membership is not evidence that a candidate covers the
+/// pointer on the visible Space. Fail open, like an unreadable window order,
+/// and diagnose once per candidate window instead of on every press.
+#[test]
+fn an_unreadable_candidate_space_fails_open_and_is_diagnosed_once() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        world.fail_spaces_for = Some(WindowId(999));
+        world.hit_test_order = vec![
+            hit_test_window(
+                WindowId(999),
+                WindowLayer::Normal,
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                false,
+            ),
+            world.hit_test_order[0].clone(),
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "an unreadable candidate Space must not refuse a control the user pressed"
+    );
+
+    let count = |diagnostics: &TestDiagnostics| {
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == "stand-in control z-order Space unreadable")
+            .count()
+    };
+    assert_eq!(count(&diagnostics), 1, "the fail-open is diagnosed");
+
+    host.expire_standin_control_actions();
+    host.update_standin_control_hover(Point::new(10.0, 11.0));
+    assert!(host.begin_standin_control_press(Point::new(10.0, 11.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 11.0)));
+    assert_eq!(
+        count(&diagnostics),
+        1,
+        "the same candidate is diagnosed once, not on every press"
     );
 }
 

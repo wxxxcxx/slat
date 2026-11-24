@@ -7,8 +7,8 @@
 
 use super::{ActivationSpaceOrigin, EngineHost};
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, DirtyReason, Point, ReadError, Rect, StandInControl,
-    StandInControlAction, StandInControlCapabilities, StandInControlMenuAction,
+    DiagnosticEvent, DiagnosticsReporting, DirtyReason, Point, ReadError, Rect, SpaceId,
+    StandInControl, StandInControlAction, StandInControlCapabilities, StandInControlMenuAction,
     StandInControlMenuItem, StandInControlMenuLayout, StandInControlMenuPresentation,
     StandInControlMenuPresentationItem, StandInControlState, StandInControlsPresentation,
     StandInControlsPresentationSpec, Window, WindowFactChange, WindowId, WindowWriteError,
@@ -93,6 +93,11 @@ pub(super) struct StandInControlsState {
     /// Windows whose z-order inventory read failed, so the fail-open decision
     /// is diagnosed once per window rather than on every press.
     reported_z_order_failures: BTreeSet<WindowId>,
+    /// Windows whose Space membership made the z-order guard fail open -- a
+    /// candidate occluder's membership, or the pointer's Visible Space itself.
+    /// Keyed by platform window number so each decision is diagnosed once
+    /// rather than on every press.
+    reported_z_order_space_failures: BTreeSet<WindowId>,
     reported_accessibility_denied: bool,
     /// Accessibility is refused, so no capability can be read and no control
     /// may be drawn.
@@ -115,6 +120,7 @@ impl StandInControlsState {
             pressed_menu_item: None,
             reported_read_failures: BTreeSet::new(),
             reported_z_order_failures: BTreeSet::new(),
+            reported_z_order_space_failures: BTreeSet::new(),
             reported_accessibility_denied: false,
             accessibility_denied: false,
         }
@@ -481,6 +487,7 @@ where
         }
         self.controls.reported_read_failures.clear();
         self.controls.reported_z_order_failures.clear();
+        self.controls.reported_z_order_space_failures.clear();
         self.controls.accessibility_denied = false;
     }
 
@@ -750,11 +757,12 @@ where
     ///
     /// A stand-in is masked only by a window that can own the press from a
     /// higher layer (or from the same layer, in front of it): another
-    /// application's window, or another presented stand-in. A window that does
-    /// not cover the pointer is never a blocker, however early it appears in
-    /// the list. See [`window_can_own_a_press`] for why Spool's click-through
-    /// overlays never count and [`window_is_above_target`] for the ordering
-    /// rule.
+    /// application's window, or another presented stand-in, **on the same
+    /// Visible Space**. The on-screen list is not Space-scoped, so a window
+    /// that does not cover the pointer, or that lives on another Space, is
+    /// never a blocker however early it appears in the list. See
+    /// [`window_can_own_a_press`] for why Spool's click-through overlays never
+    /// count and [`window_is_above_target`] for the ordering rule.
     fn standin_control_z_order_ok(&mut self, window: WindowId, point: Point) -> bool {
         let Some(platform_window) = self.standins.standin_window_number(window) else {
             return false;
@@ -802,12 +810,95 @@ where
             .into_iter()
             .map(|(_, platform_window)| platform_window)
             .collect::<BTreeSet<_>>();
+        // The on-screen list is not Space-scoped: it also holds windows that
+        // belong to other Spaces at their own stacking positions. A window can
+        // take this press only when it is on the same Visible Space the user is
+        // looking at, so a window they cannot see never refuses a control they
+        // pressed on the stand-in.
+        let Some(visible_space) = self.z_order_visible_space(point) else {
+            // "Could not read" is not "covered", exactly like the order read
+            // above: fail open and diagnose once per window.
+            self.report_z_order_space_unreadable(
+                platform_window,
+                "the pointer's Visible Space is unreadable",
+            );
+            return true;
+        };
+        // The Space resolved: a later failure of the same window's read is a
+        // new fact worth diagnosing.
+        self.controls
+            .reported_z_order_space_failures
+            .remove(&platform_window);
+        // A candidate that left the list cannot be asked about again; forget
+        // its diagnosis so the set stays bounded by the live inventory.
+        self.controls
+            .reported_z_order_space_failures
+            .retain(|candidate| windows.iter().any(|entry| entry.id == *candidate));
         let masked = windows.iter().enumerate().any(|(index, candidate)| {
             candidate.id != platform_window
                 && window_can_own_a_press(candidate, point, target, &stand_ins)
                 && window_is_above_target(candidate, index, target, target_index)
+                && self.window_masks_in_visible_space(candidate.id, visible_space)
         });
         !masked
+    }
+
+    /// The Space the pointer -- and therefore the pressed stand-in -- is being
+    /// looked at in: the pointer display's current Space, with the system
+    /// active Space as the fallback, the same rule activation uses.
+    fn z_order_visible_space(&self, point: Point) -> Option<SpaceId> {
+        let displays = self.desktop.displays().unwrap_or_default();
+        self.visible_space_under_pointer(point, &displays)
+    }
+
+    /// Whether a candidate window can take the press on the Visible Space.
+    ///
+    /// Reads the candidate's live Space membership. Membership that cannot be
+    /// read is never evidence that the window covers the pointer -- refusing on
+    /// it would repeat the "unreadable is not covered" defect -- so the
+    /// candidate fails open and the decision is diagnosed once per window.
+    fn window_masks_in_visible_space(
+        &mut self,
+        candidate: WindowId,
+        visible_space: SpaceId,
+    ) -> bool {
+        match self.desktop.spaces_of_window(candidate) {
+            Ok(Some(spaces)) if !spaces.is_empty() => {
+                self.controls
+                    .reported_z_order_space_failures
+                    .remove(&candidate);
+                spaces.contains(&visible_space)
+            }
+            Ok(_) => {
+                self.report_z_order_space_unreadable(
+                    candidate,
+                    "the desktop read returned no Space",
+                );
+                false
+            }
+            Err(error) => {
+                self.report_z_order_space_unreadable(candidate, &error.to_string());
+                false
+            }
+        }
+    }
+
+    fn report_z_order_space_unreadable(&mut self, candidate: WindowId, reason: &str) {
+        if self
+            .controls
+            .reported_z_order_space_failures
+            .insert(candidate)
+        {
+            let mut fields = BTreeMap::new();
+            fields.insert("window".into(), candidate.0.to_string());
+            fields.insert("reason".into(), reason.into());
+            self.desktop_diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "stand-in control z-order Space unreadable",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
     }
 
     /// Read capabilities for presented stand-ins that have none yet, at most

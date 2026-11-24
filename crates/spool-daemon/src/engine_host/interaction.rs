@@ -269,7 +269,7 @@ where
         )
     }
 
-    fn visible_space_under_pointer(
+    pub(super) fn visible_space_under_pointer(
         &self,
         point: spool_domain::Point,
         displays: &[spool_domain::DisplayInfo],
