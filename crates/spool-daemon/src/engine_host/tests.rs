@@ -10671,6 +10671,180 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
     );
 }
 
+/// A window that is not in this Space's on-screen inventory cannot mask a
+/// Slot Drag target. The bounds port reads the WindowServer's on-screen list,
+/// which omits off-screen windows and the windows of other Spaces. An
+/// inventory that kept them -- or that read the `OptionAll` list without an
+/// on-screen filter -- would let a window the user cannot see refuse every
+/// drop whose bounds it happens to cover.
+#[test]
+fn offscreen_and_other_space_windows_never_mask_a_slot_drag_target() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    world.borrow_mut().windows.push(scripted_window(3));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    host.start();
+    let _ = install_slot_drag_tree(&mut host, &[WindowId(1), WindowId(2), WindowId(3)]);
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let display = host.target_display().unwrap();
+    let tree = current_view(&host.engine).spine_tree();
+    let layouts = tree.compute_layout(display.visible_frame);
+    let target_node = tree
+        .all_leaves()
+        .into_iter()
+        .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+        .unwrap();
+    let target_rect = layouts[&target_node];
+    let target_center = Point::new(
+        target_rect.origin.x + target_rect.size.width / 2.0,
+        target_rect.origin.y + target_rect.size.height / 2.0,
+    );
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+
+    // Both cover the target center exactly and are listed ahead of every app
+    // window. One is off screen, the other belongs to another Known Space;
+    // neither is part of this Space's on-screen inventory.
+    let mut offscreen = scripted_window(40);
+    offscreen.window.is_on_screen = false;
+    offscreen.window.cg_bounds = Some(target_rect);
+    offscreen.frame = Some(target_rect);
+    world.borrow_mut().windows.insert(0, offscreen);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(40), vec![SpaceId(7)]);
+
+    let mut other_space = scripted_window(41);
+    other_space.window.cg_bounds = Some(target_rect);
+    other_space.frame = Some(target_rect);
+    world.borrow_mut().windows.insert(0, other_space);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(41), vec![SpaceId(8)]);
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+    assert_eq!(
+        host.slot_drag
+            .as_ref()
+            .expect("the focused Slot handle still arms Slot Drag")
+            .target_slot(target_center),
+        Some(2),
+        "an off-screen or other-Space window cannot mask the target Slot"
+    );
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+
+    assert_eq!(
+        current_view(&host.engine).window_chain().window_ids(),
+        vec![WindowId(3), WindowId(2), WindowId(1)],
+        "the release under an invisible occluder still commits the swap"
+    );
+}
+
+/// The bounds inventory is read as the WindowServer's front-to-back order. A
+/// Normal on-screen window listed before the target's own record covers the
+/// pointer and must refuse the drop; a window listed after the target does not
+/// mask it (pinned in `spool-domain::slot_drag`). This is the list-order
+/// contract the Slot Drag gesture relies on.
+#[test]
+fn a_window_in_front_in_the_bounds_order_masks_a_slot_drag_target() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    world.borrow_mut().windows.push(scripted_window(3));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    host.start();
+    let _ = install_slot_drag_tree(&mut host, &[WindowId(1), WindowId(2), WindowId(3)]);
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let display = host.target_display().unwrap();
+    let tree = current_view(&host.engine).spine_tree();
+    let layouts = tree.compute_layout(display.visible_frame);
+    let target_node = tree
+        .all_leaves()
+        .into_iter()
+        .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+        .unwrap();
+    let target_rect = layouts[&target_node];
+    let target_center = Point::new(
+        target_rect.origin.x + target_rect.size.width / 2.0,
+        target_rect.origin.y + target_rect.size.height / 2.0,
+    );
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+
+    let mut front = scripted_window(42);
+    front.window.cg_bounds = Some(target_rect);
+    front.frame = Some(target_rect);
+    world.borrow_mut().windows.insert(0, front);
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(42), vec![SpaceId(7)]);
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+    assert_eq!(
+        host.slot_drag
+            .as_ref()
+            .expect("the focused Slot handle still arms Slot Drag")
+            .target_slot(target_center),
+        None,
+        "a window listed in front of the target covers the pointer"
+    );
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+
+    assert_eq!(
+        current_view(&host.engine).window_chain().window_ids(),
+        vec![WindowId(1), WindowId(2), WindowId(3)],
+        "releasing over a covered Slot is a cancel, not a swap"
+    );
+}
+
 #[test]
 fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
     let interaction = RecordingInteraction::default();

@@ -56,10 +56,15 @@ impl SystemDesktop {
     /// off-screen windows.
     ///
     /// [`WindowReading::window_rects`] is the engine's inventory: on-screen
-    /// only and own-process excluded. A probe fixture is the opposite case --
-    /// the probe owns the window and the case deliberately covers off-screen
-    /// candidates -- and its assertion must not depend on the shared AX
-    /// snapshot generation this probe's own observer keeps retiring.
+    /// only, own-process excluded, and ordered front to back for occlusion
+    /// decisions. A probe fixture is the opposite case -- the probe owns the
+    /// window and the case deliberately covers off-screen candidates -- and
+    /// its assertion must not depend on the shared AX snapshot generation this
+    /// probe's own observer keeps retiring.
+    ///
+    /// This is a separate read, not a wider `window_rects`: it is
+    /// `OptionAll`, whose order is not the WindowServer's stacking order, so a
+    /// pointer or drag decision must never read it as "what is above what".
     pub fn window_bounds_inventory(&self) -> Result<Vec<Window>, ReadError> {
         super::cg::enumerate_all()
     }
@@ -176,6 +181,15 @@ impl WindowReading for SystemDesktop {
     /// afford. Enumerating CoreGraphics directly keeps the grab: only identity
     /// and bounds facts are needed to decide which window sits in front of a
     /// Slot.
+    ///
+    /// The order of these records is part of the contract: Slot Drag reads the
+    /// list as the occlusion order ("everything before a Slot's window covers
+    /// it"). It must therefore come from [`super::cg::enumerate_on_screen`],
+    /// the one CoreGraphics list kept in front-to-back stacking order. The
+    /// `OptionAll` list also contains off-screen windows and does not keep its
+    /// on-screen entries in stacking order, so filtering it by `is_on_screen`
+    /// cannot recover the order. A read that genuinely needs off-screen
+    /// records belongs to [`Self::window_bounds_inventory`], never this port.
     fn window_rects(&self, display: Option<&DisplayId>) -> Result<Vec<Window>, ReadError> {
         if !super::accessibility::accessibility_granted() {
             return Err(ReadError::AccessibilityDenied);
@@ -190,7 +204,7 @@ impl WindowReading for SystemDesktop {
         };
         let own_process = ProcessId(std::process::id() as i32);
         let filter = WindowFilterOptions::on_screen_any_window();
-        Ok(super::cg::enumerate_all()?
+        Ok(super::cg::enumerate_on_screen()?
             .into_iter()
             .filter(|window| {
                 display_bounds.is_none_or(|bounds| rects_intersect(bounds, window.cg_bounds))

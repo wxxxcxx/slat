@@ -163,6 +163,12 @@ pub trait WindowReading {
     /// explicit grab on Spool's own Slot Drag Handle. Only identity and
     /// CoreGraphics bounds facts are guaranteed; adapters without a cheaper
     /// source may fall back to [`Self::windows`].
+    ///
+    /// The records are in the WindowServer's front-to-back stacking order.
+    /// Slot Drag reads a record's position as "every earlier record covers
+    /// it", so an implementation must not serve this port from a list whose
+    /// order is not stacking order. Off-screen records belong to a separate
+    /// read (the platform adapter's `window_bounds_inventory`), never here.
     fn window_rects(&self, display: Option<&DisplayId>) -> Result<Vec<Window>, ReadError> {
         self.windows(WindowFilterOptions::on_screen_any_window(), display)
     }
