@@ -49,6 +49,59 @@ pub(crate) struct RecentFocusedWindow {
 }
 
 impl WindowSnapshot {
+    /// The error recorded for one window, preferring a whole-PID failure when
+    /// the application element itself was unreadable.
+    pub(crate) fn error_for_window(
+        &self,
+        window_id: WindowId,
+        pid: ProcessId,
+    ) -> Option<&ReadError> {
+        self.errors_by_pid
+            .get(&pid)
+            .or_else(|| self.errors_by_window.get(&window_id))
+    }
+
+    /// Whether one window's Accessibility tree was closed to this process.
+    ///
+    /// A denial recorded per PID or per window is *not* a statement about the
+    /// caller's own permission: `capture` gates the whole generation on
+    /// `AXIsProcessTrusted` and records that failure in `capture_error`
+    /// instead. Callers must treat these windows as unreadable, not as a
+    /// reason to fail an otherwise usable inventory.
+    pub(crate) fn window_is_accessibility_denied(
+        &self,
+        window_id: WindowId,
+        pid: ProcessId,
+    ) -> bool {
+        matches!(
+            self.error_for_window(window_id, pid),
+            Some(ReadError::AccessibilityDenied)
+        )
+    }
+
+    /// How many PIDs refused Accessibility despite this process holding it.
+    ///
+    /// Denials are recorded once per PID in `errors_by_pid`, never once per
+    /// window, so diagnostics can report an aggregate instead of one error for
+    /// every window of an unreadable application.
+    pub(crate) fn denied_pid_count(&self) -> usize {
+        self.errors_by_pid
+            .values()
+            .filter(|error| matches!(error, ReadError::AccessibilityDenied))
+            .count()
+    }
+
+    /// Whether any window in this generation is unreadable because its
+    /// application refused Accessibility. One aggregate scan lets callers skip
+    /// the per-window lookup entirely for the common, fully readable case.
+    pub(crate) fn has_accessibility_denials(&self) -> bool {
+        self.denied_pid_count() > 0
+            || self
+                .errors_by_window
+                .values()
+                .any(|error| matches!(error, ReadError::AccessibilityDenied))
+    }
+
     fn failed(error: ReadError) -> Self {
         Self {
             captured_at: Instant::now(),
@@ -583,6 +636,16 @@ mod tests {
             },
         );
         snapshot
+    }
+
+    #[test]
+    fn a_denied_capture_surfaces_as_a_global_accessibility_error() {
+        let snapshot = std::sync::Arc::new(WindowSnapshot::failed(ReadError::AccessibilityDenied));
+        assert_eq!(
+            snapshot.as_result().unwrap_err(),
+            ReadError::AccessibilityDenied,
+            "the process losing Accessibility must still fail the whole read"
+        );
     }
 
     #[test]

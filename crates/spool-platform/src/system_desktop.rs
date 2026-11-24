@@ -82,11 +82,46 @@ fn snapshot_window_error(
     window_id: WindowId,
     pid: ProcessId,
 ) -> Option<ReadError> {
-    snapshot
-        .errors_by_pid
-        .get(&pid)
-        .or_else(|| snapshot.errors_by_window.get(&window_id))
-        .cloned()
+    snapshot.error_for_window(window_id, pid).cloned()
+}
+
+/// Apply the standard-window filter within one published snapshot.
+///
+/// The caller has already checked `AXIsProcessTrusted`, and `capture` refuses
+/// to publish a generation when that preflight fails. A denial recorded for one
+/// PID or one window therefore describes that application's tree being closed
+/// to this process, not the caller losing Accessibility. Those windows are
+/// unreadable and are skipped while the rest of the inventory stays available;
+/// `errors_by_pid` keeps one diagnostic fact per denied PID rather than one
+/// error per window. Only a generation in which every candidate is denied still
+/// reports the global error, because nothing then distinguishes it from a real
+/// loss of permission.
+fn select_standard_windows(
+    snapshot: &super::window_snapshot::WindowSnapshot,
+    candidates: Vec<Window>,
+    filter: WindowFilterOptions,
+    own_process: ProcessId,
+) -> Result<Vec<Window>, ReadError> {
+    let total = candidates.len();
+    let check_denials = snapshot.has_accessibility_denials();
+    let mut denied = 0usize;
+    let mut selected = Vec::with_capacity(total);
+    for window in candidates {
+        if check_denials && snapshot.window_is_accessibility_denied(window.id, window.pid) {
+            denied += 1;
+            continue;
+        }
+        let facts = snapshot.facts_by_window.get(&window.id);
+        let standard = facts.and_then(super::accessibility::is_standard_window);
+        let accessibility_frame = facts.and_then(|facts| facts.frame);
+        if filter.allows(&window, own_process, standard, accessibility_frame) {
+            selected.push(window);
+        }
+    }
+    if total > 0 && denied == total {
+        return Err(ReadError::AccessibilityDenied);
+    }
+    Ok(selected)
 }
 
 impl PermissionReading for SystemDesktop {
@@ -131,23 +166,7 @@ impl WindowReading for SystemDesktop {
         if !filter.standard_windows_only {
             return Ok(candidates);
         }
-        if snapshot
-            .errors_by_pid
-            .values()
-            .any(|error| matches!(error, ReadError::AccessibilityDenied))
-        {
-            return Err(ReadError::AccessibilityDenied);
-        }
-
-        Ok(candidates
-            .into_iter()
-            .filter(|window| {
-                let facts = snapshot.facts_by_window.get(&window.id);
-                let standard = facts.and_then(super::accessibility::is_standard_window);
-                let accessibility_frame = facts.and_then(|facts| facts.frame);
-                filter.allows(window, own_process, standard, accessibility_frame)
-            })
-            .collect())
+        select_standard_windows(&snapshot, candidates, filter, own_process)
     }
 
     /// A broad inventory is a WindowServer scan, so it must not depend on the
@@ -493,4 +512,152 @@ fn rects_intersect(display: spool_domain::Rect, window: Option<spool_domain::Rec
         && window.origin.x + window.size.width > display.origin.x
         && window.origin.y < display.origin.y + display.size.height
         && window.origin.y + window.size.height > display.origin.y
+}
+
+#[cfg(test)]
+mod tests {
+    use super::select_standard_windows;
+    use crate::accessibility::AXWindowFacts;
+    use crate::window_snapshot::WindowSnapshot;
+    use spool_domain::{
+        ProcessId, ReadError, Rect, Window, WindowFilterOptions, WindowId, WindowLayer,
+    };
+    use std::collections::HashMap;
+    use std::time::Instant;
+
+    fn window(id: u32, pid: i32) -> Window {
+        Window {
+            id: WindowId(id),
+            pid: ProcessId(pid),
+            app_name: None,
+            layer: WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: Some(Rect::new(0.0, 0.0, 300.0, 200.0)),
+        }
+    }
+
+    fn standard_facts() -> AXWindowFacts {
+        AXWindowFacts {
+            subrole: Some("AXStandardWindow".into()),
+            ..Default::default()
+        }
+    }
+
+    fn snapshot(
+        windows: Vec<Window>,
+        facts_by_window: HashMap<WindowId, AXWindowFacts>,
+        errors_by_pid: HashMap<ProcessId, ReadError>,
+        errors_by_window: HashMap<WindowId, ReadError>,
+    ) -> WindowSnapshot {
+        let windows_by_id = windows
+            .iter()
+            .cloned()
+            .map(|window| (window.id, window))
+            .collect();
+        WindowSnapshot {
+            captured_at: Instant::now(),
+            request_id: 1,
+            invalidation_epoch: 0,
+            windows,
+            windows_by_id,
+            facts_by_window,
+            errors_by_window,
+            errors_by_pid,
+            hidden_by_pid: HashMap::new(),
+            focused: Ok(None),
+            capture_error: None,
+        }
+    }
+
+    fn select(snapshot: &WindowSnapshot) -> Result<Vec<Window>, ReadError> {
+        select_standard_windows(
+            snapshot,
+            snapshot.windows.clone(),
+            WindowFilterOptions::standard_visible(),
+            ProcessId(999),
+        )
+    }
+
+    #[test]
+    fn one_denied_pid_does_not_fail_the_standard_enumeration() {
+        let readable = window(1, 11);
+        let denied = window(2, 22);
+        let denied_sibling = window(3, 22);
+        let snapshot = snapshot(
+            vec![readable.clone(), denied, denied_sibling],
+            HashMap::from([(WindowId(1), standard_facts())]),
+            HashMap::from([(ProcessId(22), ReadError::AccessibilityDenied)]),
+            HashMap::new(),
+        );
+
+        assert_eq!(
+            select(&snapshot).expect("a single denied PID must not fail the batch"),
+            vec![readable],
+            "windows owned by the denied PID are skipped; every readable window survives"
+        );
+        assert_eq!(
+            snapshot.denied_pid_count(),
+            1,
+            "the denial is recorded once per PID"
+        );
+    }
+
+    #[test]
+    fn a_window_level_denial_is_skipped_not_fatal() {
+        let readable = window(1, 11);
+        let denied = window(2, 22);
+        let snapshot = snapshot(
+            vec![readable.clone(), denied],
+            HashMap::from([(WindowId(1), standard_facts())]),
+            HashMap::new(),
+            HashMap::from([(WindowId(2), ReadError::AccessibilityDenied)]),
+        );
+
+        assert_eq!(
+            select(&snapshot).expect("window denial must not fail the batch"),
+            vec![readable]
+        );
+    }
+
+    #[test]
+    fn every_candidate_denied_still_reports_a_global_denial() {
+        let snapshot = snapshot(
+            vec![window(2, 22), window(3, 22)],
+            HashMap::new(),
+            HashMap::from([(ProcessId(22), ReadError::AccessibilityDenied)]),
+            HashMap::new(),
+        );
+
+        assert_eq!(select(&snapshot), Err(ReadError::AccessibilityDenied));
+    }
+
+    #[test]
+    fn a_non_denial_error_keeps_the_historical_layer_fallback() {
+        let timed_out = window(1, 11);
+        let snapshot = snapshot(
+            vec![timed_out.clone()],
+            HashMap::new(),
+            HashMap::from([(ProcessId(11), ReadError::Timeout("AXWindows".into()))]),
+            HashMap::new(),
+        );
+
+        assert_eq!(
+            select(&snapshot).expect("a timeout is not a permission denial"),
+            vec![timed_out],
+            "an unreadable subrole still falls back to a normal WindowServer layer"
+        );
+    }
+
+    #[test]
+    fn an_empty_generation_is_not_a_denial() {
+        let snapshot = snapshot(
+            Vec::new(),
+            HashMap::new(),
+            HashMap::from([(ProcessId(22), ReadError::AccessibilityDenied)]),
+            HashMap::new(),
+        );
+
+        assert_eq!(select(&snapshot), Ok(Vec::new()));
+    }
 }
