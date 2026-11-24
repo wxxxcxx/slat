@@ -48,6 +48,11 @@ pub(super) struct PendingControlAction {
     deadline: Instant,
 }
 
+/// How many Accessibility capability reads one reconcile boundary may take.
+/// Reads never run on the pointer path, so a re-presented stand-in depends on
+/// this budget to become drawable again.
+const MAX_CAPABILITY_READS_PER_RECONCILE: usize = 2;
+
 /// The one open Control Menu. Its screen rect is the same rect the engine
 /// hit-tests, so the platform can only draw it verbatim.
 pub(super) struct OpenControlMenu {
@@ -65,7 +70,15 @@ pub(super) struct StandInControlsState {
     hovered: Option<WindowId>,
     hovered_control: Option<StandInControl>,
     pressed: Option<PressedControl>,
+    /// The last capability read per window. This is the drawable truth: an
+    /// invalidation marks the entry stale instead of deleting it, so a
+    /// re-presented stand-in can draw its real cluster while the confirming
+    /// read is still pending.
     capabilities: BTreeMap<WindowId, StandInControlCapabilities>,
+    /// Windows whose entry above must be confirmed at the next reconcile
+    /// boundary (a window fact arrived, or the Space/display inventory
+    /// changed). The last known value stays drawable until that read lands.
+    stale_capabilities: BTreeSet<WindowId>,
     pending: BTreeMap<WindowId, PendingControlAction>,
     menu: Option<OpenControlMenu>,
     /// The green control the pointer has been resting on, and since when. The
@@ -94,6 +107,7 @@ impl StandInControlsState {
             hovered_control: None,
             pressed: None,
             capabilities: BTreeMap::new(),
+            stale_capabilities: BTreeSet::new(),
             pending: BTreeMap::new(),
             menu: None,
             menu_hover_since: None,
@@ -133,6 +147,21 @@ impl StandInControlsState {
 
     pub(super) fn capabilities(&self, window: WindowId) -> Option<StandInControlCapabilities> {
         self.capabilities.get(&window).copied()
+    }
+
+    /// Whether at least one capability read has landed for this window. Until
+    /// then the cluster has no honest state to draw.
+    fn knows_capabilities(&self, window: WindowId) -> bool {
+        self.capabilities.contains_key(&window)
+    }
+
+    /// Keep the last known value drawable and have the next reconcile confirm
+    /// it. Used where the window inventory moved but the windows themselves
+    /// did not, so their Accessibility capabilities cannot have changed.
+    fn mark_capabilities_stale(&mut self, window: WindowId) {
+        if self.capabilities.contains_key(&window) {
+            self.stale_capabilities.insert(window);
+        }
     }
 }
 
@@ -226,8 +255,17 @@ where
                 self.standins.set_controls_visible(previous, false);
                 self.present_standin_controls(previous);
             }
-            self.standins.set_controls_visible(window, true);
+            // Visibility belongs to `present_standin_controls`: it withholds
+            // the cluster until the window's capabilities are known instead of
+            // revealing a row of dead buttons.
             self.present_standin_controls(window);
+            if !self.controls.knows_capabilities(window) {
+                // Accessibility is never read on the pointer path. Ask the
+                // next reconcile boundary to take the read that unblocks the
+                // cluster.
+                self.scheduler
+                    .mark_dirty(DirtyReason::StandinCapabilityPending);
+            }
         }
         let hovered_control = self.standin_control_at(point, window);
         if self.controls.hovered_control != hovered_control {
@@ -425,20 +463,34 @@ where
         self.controls.pressed = None;
     }
 
-    /// Forget every per-window control state. Used when the Space or display
-    /// inventory changed; capability probes run again on the next reconcile.
+    /// Forget the visible per-window control state. Used when the Space or
+    /// display inventory changed. The capability entries stay drawable: the
+    /// windows themselves did not change, and a re-presented stand-in must not
+    /// flash a dead cluster while the confirming read is pending. Every entry
+    /// is marked stale so the next reconcile re-confirms it.
     pub(super) fn clear_standin_controls(&mut self) {
         self.hide_standin_controls();
-        self.controls.capabilities.clear();
+        for window in self
+            .controls
+            .capabilities
+            .keys()
+            .copied()
+            .collect::<Vec<_>>()
+        {
+            self.controls.mark_capabilities_stale(window);
+        }
         self.controls.reported_read_failures.clear();
         self.controls.reported_z_order_failures.clear();
         self.controls.accessibility_denied = false;
     }
 
     /// Tiling-off and every other "stand-ins are gone" reset: forget the grace
-    /// periods too, because no cover will consume them any more.
+    /// periods and the capability entries too, because no cover will consume
+    /// them any more.
     pub(super) fn reset_standin_controls(&mut self) {
         self.clear_standin_controls();
+        self.controls.capabilities.clear();
+        self.controls.stale_capabilities.clear();
         self.controls.pending.clear();
         self.sync_control_grace();
     }
@@ -636,8 +688,9 @@ where
             .filter(|control| {
                 capabilities
                     .map(|capabilities| capabilities.availability(*control).available)
-                    // Capabilities are not known yet: draw the cluster with
-                    // every button disabled rather than an empty band.
+                    // No read has landed for this window. The cluster is
+                    // withheld until one does, so this only keeps the button
+                    // geometry complete for a caller that asks anyway.
                     .unwrap_or(true)
             })
             .collect()
@@ -670,9 +723,19 @@ where
         if !self.controls.enabled() {
             return;
         }
-        let presentation = self.controls_presentation(window);
         let visible =
             self.controls.hovered == Some(window) || self.controls.menu_is_open_for(window);
+        if visible
+            && !self.controls.knows_capabilities(window)
+            && !self.controls.accessibility_denied
+        {
+            // No capability read has landed for this window. Drawing now would
+            // paint every button disabled until the read completes, so the
+            // cluster stays hidden and the read reveals it live.
+            self.standins.set_controls_visible(window, false);
+            return;
+        }
+        let presentation = self.controls_presentation(window);
         self.standins.set_controls_visible(window, visible);
         self.standins.present_controls(window, presentation);
     }
@@ -780,6 +843,9 @@ where
         self.controls
             .capabilities
             .retain(|window, _| presented_set.contains(window));
+        self.controls
+            .stale_capabilities
+            .retain(|window| presented_set.contains(window));
         let stale_pending = self
             .controls
             .pending
@@ -798,17 +864,27 @@ where
             .reported_z_order_failures
             .retain(|window| presented_set.contains(window));
         let mut reads = 0;
+        let mut deferred_unread = false;
         for window in presented {
-            if reads >= 2 {
-                break;
+            let known = self.controls.capabilities.contains_key(&window);
+            let stale = self.controls.stale_capabilities.contains(&window);
+            if known && !stale {
+                continue;
             }
-            if self.controls.capabilities.contains_key(&window) {
+            if reads >= MAX_CAPABILITY_READS_PER_RECONCILE {
+                // A window that has never been read is not merely stale: its
+                // cluster is withheld until the read lands, so ask the next
+                // reconcile to continue the backlog. A window whose read keeps
+                // failing is left for the next fact instead of looping.
+                deferred_unread |=
+                    !known && !self.controls.reported_read_failures.contains(&window);
                 continue;
             }
             reads += 1;
             match self.desktop.control_capabilities(window) {
                 Ok(Some(capabilities)) => {
                     self.controls.capabilities.insert(window, capabilities);
+                    self.controls.stale_capabilities.remove(&window);
                     // The full-screen fact is the confirmation a dispatched
                     // fullscreen action waits for. This is the only place the
                     // engine reads it, and it is a reconcile-boundary read.
@@ -834,7 +910,14 @@ where
                         }
                     }
                 }
-                Ok(None) => {}
+                Ok(None) => {
+                    // The window is no longer readable, so what was read for
+                    // it is not evidence about anything on screen. Forget it
+                    // rather than drawing a stale cluster; a later successful
+                    // read (or the window's disappearance) decides the rest.
+                    self.controls.capabilities.remove(&window);
+                    self.controls.stale_capabilities.remove(&window);
+                }
                 Err(error @ ReadError::AccessibilityDenied) => {
                     // Without Accessibility no control can be honoured, so the
                     // cluster is hidden (not drawn dead) and the refusal is
@@ -868,13 +951,25 @@ where
                 }
             }
         }
+        if deferred_unread && !self.controls.accessibility_denied {
+            self.scheduler
+                .mark_dirty(DirtyReason::StandinCapabilityPending);
+        }
     }
 
-    /// A window fact arrived. Invalidate its capability cache and clear a
-    /// grace period whose confirming fact has arrived.
+    /// A window fact arrived. Its Accessibility capabilities may have changed,
+    /// so the last known entry is marked stale and confirmed at the next
+    /// reconcile boundary; the cluster keeps drawing the last known state
+    /// meanwhile. A vanished window's entry is forgotten because that window
+    /// identity ended.
     pub(super) fn on_standin_control_window_fact(&mut self, change: WindowFactChange) {
         let window = change.window_id();
-        self.controls.capabilities.remove(&window);
+        if matches!(change, WindowFactChange::Vanished(_)) {
+            self.controls.capabilities.remove(&window);
+            self.controls.stale_capabilities.remove(&window);
+        } else {
+            self.controls.mark_capabilities_stale(window);
+        }
         if self.controls.hovered == Some(window) && matches!(change, WindowFactChange::Vanished(_))
         {
             self.hide_standin_controls();

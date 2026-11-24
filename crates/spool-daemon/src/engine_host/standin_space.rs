@@ -294,6 +294,10 @@ where
             // does not converge, the next dismissal counts a failed rebuild.
             let content = self.standin_content_to_keep(window_id);
             self.standins.present(window_id, expected_rect, content);
+            // The platform re-lays out the controls view with the new size;
+            // re-push the cluster so its buttons sit on the right geometry and
+            // keep the capabilities already read instead of starting blank.
+            self.present_standin_controls(window_id);
             let rebuilds = self
                 .standin_space
                 .pending
@@ -451,6 +455,11 @@ where
                     self.standins
                         .present(window_id, rect, entry.content.clone());
                     entry.presented = true;
+                    // The rebuild creates a new platform window, which starts
+                    // with no control presentation. Re-push the cluster from
+                    // the capability state the engine already holds so a
+                    // pointer that never moved still sees a live cluster.
+                    self.present_standin_controls(window_id);
                     // The rect and the target come from one Layout Memory
                     // projection, so the worker captures a frame with the
                     // stand-in's proportions. Reusing the target captured when
@@ -544,6 +553,7 @@ where
             self.standins
                 .present(window_id, rect, StandInContent::Snapshot(None));
             entry.presented = true;
+            self.present_standin_controls(window_id);
         }
         let mut fields = self.standin_space_fields(
             window_id,

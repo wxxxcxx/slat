@@ -24,6 +24,11 @@ pub enum DirtyReason {
     /// This is not a new timer: it only asks the next reconcile to consume the
     /// entries that the current pass could not present.
     StandinRebuildPending,
+    /// A presented stand-in has no capability read yet, so its control cluster
+    /// is withheld instead of drawn as a row of disabled buttons. This is not
+    /// a new timer: it asks the next reconcile boundary to take the bounded
+    /// Accessibility read that the pointer path must never take.
+    StandinCapabilityPending,
     /// A settled layout pass skipped at least one window because its live
     /// facts were unreadable. The skipped write is deferred, not dropped: the
     /// next reconcile re-reads the facts and writes the target once the
@@ -65,6 +70,7 @@ impl DirtyReason {
             Self::StageManagerChanged => "stageManagerChanged",
             Self::ManualReconcile => "manualReconcile",
             Self::StandinRebuildPending => "standinRebuildPending",
+            Self::StandinCapabilityPending => "standinCapabilityPending",
             Self::LayoutFactsUnreadable => "layoutFactsUnreadable",
             Self::ReconcileFactsUnreadable => "reconcileFactsUnreadable",
             Self::FocusUnreadable => "focusUnreadable",

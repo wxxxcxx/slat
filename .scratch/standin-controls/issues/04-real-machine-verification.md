@@ -35,6 +35,7 @@
   - [ ] 全屏期间 Spool backdrop、Split Handle、Slot Drag Handle 不出现异常；退出后交互正常。
   - [ ] 多 Space 下：替身只在所属 Space 可操作；切到别的 Space 后控件/菜单消失，不跨 Space 抢焦点。
 - [ ] **回归**：
+  - [ ] 切 Space 返回或替身重建后立即把指针移入：cluster 直接以正常彩色出现，不出现全灰禁用态；能力尚未读回时 cluster 延迟出现而不是先画灰（待人工验收；deterministic 覆盖在 `a_space_return_reuses_the_known_capabilities_instead_of_drawing_a_dead_cluster`、`a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window`、`a_cluster_with_no_capability_read_yet_is_never_drawn_dead`）。
   - [ ] 替身截图 500ms 刷新、Space 错位重建、Maximize 进出、焦点切换、Split/Slot Drag、Stage Manager 暂停/恢复均与改动前一致。
   - [ ] idle CPU / WindowServer 无明显上升；hover 不产生每帧布局或窗口写；截图刷新不重复创建窗口。
   - [ ] `standinControls.enabled = false` 与改动前逐像素一致；`blur = false` 保留控件但不画 band。

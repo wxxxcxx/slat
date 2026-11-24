@@ -15857,6 +15857,174 @@ fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
 }
 
 #[test]
+fn a_space_return_reuses_the_known_capabilities_instead_of_drawing_a_dead_cluster() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+
+    // Leaving and returning to the Space hides the cluster. The real window's
+    // capabilities did not change with the Space, so the engine must not throw
+    // away what it already read.
+    host.on_system_event(SystemEvent::SpaceChanged);
+
+    // The pointer reaches the re-presented stand-in before the next reconcile
+    // boundary can read Accessibility again.
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    let presentation = standins
+        .control_presentations
+        .borrow()
+        .last()
+        .cloned()
+        .expect("the hovered cluster is presented");
+    assert_eq!(presentation.0, WindowId(1));
+    assert!(
+        presentation.1.controls.iter().all(|state| state.enabled),
+        "a stand-in whose capabilities were already read keeps its live cluster, got {:?}",
+        presentation.1.controls
+    );
+}
+
+#[test]
+fn a_window_fact_keeps_the_last_known_cluster_until_the_next_read() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    // The window moved, so what was read for it is stale. The cluster keeps
+    // drawing the last known state until the next boundary confirms it.
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.update_standin_control_hover(Point::new(700.0, 700.0));
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    let presentation = standins
+        .control_presentations
+        .borrow()
+        .last()
+        .cloned()
+        .expect("re-entering the stand-in presents the cluster");
+    assert!(
+        presentation.1.controls.iter().all(|state| state.enabled),
+        "a stale entry is confirmed by the next reconcile, not drawn dead meanwhile: {:?}",
+        presentation.1.controls
+    );
+}
+
+#[test]
+fn a_cluster_with_no_capability_read_yet_is_never_drawn_dead() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+
+    // No capability read has landed for this window yet.
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(
+        standins
+            .control_presentations
+            .borrow()
+            .iter()
+            .all(|(_, presentation)| presentation.controls.iter().all(|state| state.enabled)),
+        "the cluster must wait for its capability read instead of drawing a row of dead buttons: {:?}",
+        standins.control_presentations.borrow()
+    );
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false)),
+        "nothing is revealed until the window's capabilities are known"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::StandinCapabilityPending)),
+        "the hover asks the next reconcile boundary to take the read"
+    );
+
+    // The read lands and the same hover now reveals a live cluster.
+    host.refresh_standin_control_capabilities();
+    let presentation = standins
+        .control_presentations
+        .borrow()
+        .last()
+        .cloned()
+        .expect("the read presents the cluster");
+    assert!(presentation.1.controls.iter().all(|state| state.enabled));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true))
+    );
+}
+
+#[test]
+fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
+    let standins = RecordingEngineStandIns::default();
+    let mut world = proxied_window_world(SpaceId(7));
+    world
+        .control_capabilities
+        .insert(WindowId(1), all_controls_enabled());
+    let (mut host, _world, _diagnostics) = host_with_standin_space_probe(world, standins.clone());
+
+    host.start();
+    host.refresh_standin_control_capabilities();
+    let rect = *standins
+        .rects
+        .borrow()
+        .get(&WindowId(1))
+        .expect("the proxied window starts covered");
+    let point = Point::new(rect.origin.x + 10.0, rect.origin.y + 10.0);
+    host.update_standin_control_hover(point);
+    assert!(
+        standins
+            .control_presentations
+            .borrow()
+            .last()
+            .is_some_and(|(_, presentation)| presentation
+                .controls
+                .iter()
+                .all(|state| state.enabled))
+    );
+
+    // The presented frame drifts from the remembered layout rect: the first
+    // reconcile rewrites it, the second destroys and re-presents the stand-in.
+    standins.frames.borrow_mut().insert(
+        WindowId(1),
+        DomainRect::new(
+            rect.origin.x + 40.0,
+            rect.origin.y,
+            rect.size.width,
+            rect.size.height,
+        ),
+    );
+    host.sync_windows();
+    let presentations_before_rebuild = standins.control_presentations.borrow().len();
+    host.sync_windows();
+
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "dismiss:1"),
+        "the drifted stand-in is destroyed and re-presented: {:?}",
+        standins.events.borrow()
+    );
+    let presentations = standins.control_presentations.borrow();
+    assert!(
+        presentations.len() > presentations_before_rebuild,
+        "the re-presented stand-in re-pushes its cluster instead of leaving the new platform window blank"
+    );
+    let (window, presentation) = presentations.last().expect("a post-rebuild presentation");
+    assert_eq!(*window, WindowId(1));
+    assert!(
+        presentation.controls.iter().all(|state| state.enabled),
+        "the rebuild keeps the capabilities the engine already read, got {:?}",
+        presentation.controls
+    );
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true)),
+        "the pointer never left, so the rebuilt cluster stays revealed"
+    );
+}
+
+#[test]
 fn hovering_outside_the_pointer_space_keeps_the_cluster_hidden() {
     let (mut host, world, standins, _diagnostics) = control_host();
     world
