@@ -202,10 +202,14 @@ impl WindowReading for SystemDesktop {
     /// A pointer hit test asks which window owns a press, so this process's own
     /// windows belong in the answer: the stand-in under the pointer is one of
     /// them. CoreGraphics metadata needs neither Accessibility nor a snapshot
-    /// generation, and the returned order is the WindowServer's own front-to-back
-    /// ordering, which is what "topmost under the pointer" means.
+    /// generation. The enumeration must be `OptionOnScreenOnly`: that is the
+    /// CoreGraphics list whose order is the WindowServer's own front to back
+    /// stacking, which is what "topmost under the pointer" means. `OptionAll`
+    /// is not in that order -- an on-screen window can precede one that is
+    /// actually in front of it -- so filtering it by `is_on_screen` does not
+    /// recover the order.
     fn window_hit_test_order(&self) -> Result<Vec<Window>, ReadError> {
-        Ok(super::cg::enumerate_all()?
+        Ok(super::cg::enumerate_on_screen()?
             .into_iter()
             .filter(|window| window.is_on_screen)
             .collect())

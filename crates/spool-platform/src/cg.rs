@@ -14,7 +14,23 @@ pub(crate) fn screen_capture_granted() -> bool {
 }
 
 pub(crate) fn enumerate_all() -> Result<Vec<Window>, ReadError> {
-    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionAll, 0)
+    enumerate(CGWindowListOption::OptionAll, false)
+}
+
+/// The WindowServer's on-screen windows, front to back.
+///
+/// Only `OptionOnScreenOnly` guarantees the stacking order. `OptionAll` also
+/// returns off-screen windows, and the on-screen ones are not kept in front to
+/// back order among them: an on-screen window routinely appears before one that
+/// is actually in front of it. A pointer hit test reads the order as "what is
+/// above what", so it must use this enumeration rather than filtering
+/// [`enumerate_all`].
+pub(crate) fn enumerate_on_screen() -> Result<Vec<Window>, ReadError> {
+    enumerate(CGWindowListOption::OptionOnScreenOnly, true)
+}
+
+fn enumerate(option: CGWindowListOption, on_screen_only: bool) -> Result<Vec<Window>, ReadError> {
+    let list = CGWindowListCopyWindowInfo(option, 0)
         .ok_or_else(|| ReadError::Unavailable("CoreGraphics window list".into()))?;
     let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(list) };
     let mut windows = Vec::with_capacity(array.len());
@@ -27,7 +43,13 @@ pub(crate) fn enumerate_all() -> Result<Vec<Window>, ReadError> {
         };
         let dictionary =
             unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(dictionary) };
-        if let Some(window) = decode_window(&dictionary) {
+        if let Some(mut window) = decode_window(&dictionary) {
+            if on_screen_only {
+                // Membership in the list is the on-screen fact. Do not depend
+                // on each dictionary carrying `kCGWindowIsOnscreen`: a missing
+                // key would filter out every window and refuse every press.
+                window.is_on_screen = true;
+            }
             windows.push(window);
         }
     }

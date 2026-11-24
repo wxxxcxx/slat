@@ -687,9 +687,11 @@ where
     ///
     /// A stand-in is masked only by a window that can own the press from a
     /// higher layer (or from the same layer, in front of it): another
-    /// application's window, or another presented stand-in. See
-    /// [`window_can_own_a_press`] for why Spool's click-through overlays never
-    /// count.
+    /// application's window, or another presented stand-in. A window that does
+    /// not cover the pointer is never a blocker, however early it appears in
+    /// the list. See [`window_can_own_a_press`] for why Spool's click-through
+    /// overlays never count and [`window_is_above_target`] for the ordering
+    /// rule.
     fn standin_control_z_order_ok(&mut self, window: WindowId, point: Point) -> bool {
         let Some(platform_window) = self.standins.standin_window_number(window) else {
             return false;
@@ -1271,8 +1273,11 @@ fn window_can_own_a_press(
 ///
 /// The WindowServer level dominates stacking: a window at a higher level is
 /// above every window at a lower one whatever the enumeration order says.
-/// Within one level the CoreGraphics list is front to back, so an earlier entry
-/// is above.
+/// Within one level the list is front to back, so an earlier entry is above.
+/// That index comparison is only meaningful because
+/// [`spool_domain::WindowReading::window_hit_test_order`] is the on-screen
+/// enumeration, the one CoreGraphics keeps in front-to-back order; filtering a
+/// full inventory would leave the indices unordered.
 fn window_is_above_target(
     candidate: &Window,
     candidate_index: usize,

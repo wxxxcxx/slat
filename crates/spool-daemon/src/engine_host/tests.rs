@@ -15624,6 +15624,66 @@ fn the_z_order_guard_ignores_spools_click_through_overlay() {
 }
 
 #[test]
+fn a_window_in_front_that_does_not_cover_the_pointer_never_masks() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        let stand_in = world.hit_test_order[0].clone();
+        world.hit_test_order = vec![
+            // In front of the stand-in in the WindowServer order, but nowhere
+            // near the control the press lands on.
+            hit_test_window(
+                WindowId(999),
+                WindowLayer::Normal,
+                DomainRect::new(500.0, 400.0, 200.0, 100.0),
+                false,
+            ),
+            stand_in,
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "a window in front of the stand-in cannot own a press outside its own bounds"
+    );
+}
+
+#[test]
+fn a_lower_layer_window_listed_before_the_stand_in_does_not_mask() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        let stand_in = world.hit_test_order[0].clone();
+        world.hit_test_order = vec![
+            hit_test_window(
+                WindowId(999),
+                WindowLayer::Other(-1),
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                false,
+            ),
+            stand_in,
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "a lower WindowServer level is below the stand-in whatever the list order"
+    );
+}
+
+#[test]
 fn a_window_behind_the_stand_in_does_not_mask_it() {
     let (mut host, world, _standins, _diagnostics) = control_host();
     {
