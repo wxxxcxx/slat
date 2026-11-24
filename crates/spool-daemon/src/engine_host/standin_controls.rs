@@ -9,8 +9,8 @@ use super::{ActivationSpaceOrigin, EngineHost};
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DirtyReason, Point, ReadError, StandInControl,
     StandInControlAction, StandInControlCapabilities, StandInControlState,
-    StandInControlsPresentation, StandInControlsPresentationSpec, WindowFactChange, WindowId,
-    WindowWriteError, WindowWriting, standin_control_cluster,
+    StandInControlsPresentation, StandInControlsPresentationSpec, Window, WindowFactChange,
+    WindowId, WindowWriteError, WindowWriting, contains_point, standin_control_cluster,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -51,6 +51,9 @@ pub(super) struct StandInControlsState {
     /// Capability reads that failed, so each window is diagnosed once rather
     /// than on every reconcile.
     reported_read_failures: BTreeSet<WindowId>,
+    /// Windows whose z-order inventory read failed, so the fail-open decision
+    /// is diagnosed once per window rather than on every press.
+    reported_z_order_failures: BTreeSet<WindowId>,
     reported_accessibility_denied: bool,
     /// Accessibility is refused, so no capability can be read and no control
     /// may be drawn.
@@ -67,6 +70,7 @@ impl StandInControlsState {
             capabilities: BTreeMap::new(),
             pending: BTreeMap::new(),
             reported_read_failures: BTreeSet::new(),
+            reported_z_order_failures: BTreeSet::new(),
             reported_accessibility_denied: false,
             accessibility_denied: false,
         }
@@ -157,6 +161,7 @@ where
         self.hide_standin_controls();
         self.controls.capabilities.clear();
         self.controls.reported_read_failures.clear();
+        self.controls.reported_z_order_failures.clear();
         self.controls.accessibility_denied = false;
     }
 
@@ -304,14 +309,72 @@ where
         self.standins.present_controls(window, presentation);
     }
 
-    fn standin_control_z_order_ok(&self, window: WindowId, point: Point) -> bool {
+    /// Whether the WindowServer would hand a press at `point` to the stand-in.
+    ///
+    /// The decision is read from the WindowServer window order and bounds only.
+    /// Reading it from the AX snapshot generation instead made it depend on a
+    /// fact that is invalidated by exactly the window writes and Space events
+    /// that precede a press, so "unreadable" was reported as "not topmost" and
+    /// every control click was refused.
+    ///
+    /// A stand-in is masked only by a window that can own the press from a
+    /// higher layer (or from the same layer, in front of it): another
+    /// application's window, or another presented stand-in. See
+    /// [`window_can_own_a_press`] for why Spool's click-through overlays never
+    /// count.
+    fn standin_control_z_order_ok(&mut self, window: WindowId, point: Point) -> bool {
         let Some(platform_window) = self.standins.standin_window_number(window) else {
             return false;
         };
-        match self.desktop.window_ids_at(point) {
-            Ok(ids) => ids.first() == Some(&platform_window),
-            Err(_) => false,
-        }
+        let windows = match self.desktop.window_hit_test_order() {
+            Ok(windows) => {
+                self.controls.reported_z_order_failures.remove(&window);
+                windows
+            }
+            Err(error) => {
+                // "Could not read" is not "not topmost". The press already
+                // reached this stand-in through Spool's own hover and Space
+                // facts, and refusing here would make a transient WindowServer
+                // read failure look like another window covering the stand-in --
+                // the defect this guard is here to avoid repeating. The action
+                // still lands on the window the stand-in represents, so the
+                // residual risk is a click the user aimed at a covering window.
+                if self.controls.reported_z_order_failures.insert(window) {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), window.0.to_string());
+                    fields.insert("reason".into(), error.to_string());
+                    self.desktop_diagnostics.report(DiagnosticEvent::new(
+                        spool_domain::DiagnosticLevel::Notice,
+                        "stand-in control z-order unreadable",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
+                return true;
+            }
+        };
+        let Some(target_index) = windows
+            .iter()
+            .position(|candidate| candidate.id == platform_window && candidate.is_on_screen)
+        else {
+            // A readable inventory without the stand-in is evidence that the
+            // WindowServer does not have it on screen at all, so it cannot own
+            // the press.
+            return false;
+        };
+        let target = &windows[target_index];
+        let stand_ins = self
+            .standins
+            .presented_standins()
+            .into_iter()
+            .map(|(_, platform_window)| platform_window)
+            .collect::<BTreeSet<_>>();
+        let masked = windows.iter().enumerate().any(|(index, candidate)| {
+            candidate.id != platform_window
+                && window_can_own_a_press(candidate, point, target, &stand_ins)
+                && window_is_above_target(candidate, index, target, target_index)
+        });
+        !masked
     }
 
     /// Read capabilities for presented stand-ins that have none yet, at most
@@ -345,6 +408,9 @@ where
         self.sync_control_grace();
         self.controls
             .reported_read_failures
+            .retain(|window| presented_set.contains(window));
+        self.controls
+            .reported_z_order_failures
             .retain(|window| presented_set.contains(window));
         let mut reads = 0;
         for window in presented {
@@ -717,6 +783,61 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
 
     fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.close(window_id)
+    }
+}
+
+/// Whether `candidate` could take a pointer press at `point` instead of the
+/// stand-in `target`.
+///
+/// Any window from another process can. A window of Spool's own process only
+/// can when it is a presented stand-in: every other Spool window -- the
+/// Floating interaction overlay and its decorations -- carries a private
+/// WindowServer event shape, so its CoreGraphics bounds say nothing about
+/// whether it owns a click. Counting those would refuse every control press on
+/// a Space that has an overlay, which is most of them. The WindowServer also
+/// skips fully transparent windows when it hit tests, so an invisible helper
+/// window is not a blocker either.
+fn window_can_own_a_press(
+    candidate: &Window,
+    point: Point,
+    target: &Window,
+    stand_ins: &BTreeSet<WindowId>,
+) -> bool {
+    if !candidate.is_on_screen {
+        return false;
+    }
+    let Some(bounds) = candidate.cg_bounds else {
+        return false;
+    };
+    if !contains_point(bounds, point) {
+        return false;
+    }
+    if candidate
+        .snapshot
+        .as_ref()
+        .is_some_and(|snapshot| snapshot.alpha <= 0.0)
+    {
+        return false;
+    }
+    candidate.pid != target.pid || stand_ins.contains(&candidate.id)
+}
+
+/// Whether `candidate` sits in front of `target` in the window order.
+///
+/// The WindowServer level dominates stacking: a window at a higher level is
+/// above every window at a lower one whatever the enumeration order says.
+/// Within one level the CoreGraphics list is front to back, so an earlier entry
+/// is above.
+fn window_is_above_target(
+    candidate: &Window,
+    candidate_index: usize,
+    target: &Window,
+    target_index: usize,
+) -> bool {
+    match candidate.layer.raw().cmp(&target.layer.raw()) {
+        std::cmp::Ordering::Greater => true,
+        std::cmp::Ordering::Equal => candidate_index < target_index,
+        std::cmp::Ordering::Less => false,
     }
 }
 

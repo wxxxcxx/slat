@@ -167,6 +167,26 @@ pub trait WindowReading {
         self.windows(WindowFilterOptions::on_screen_any_window(), display)
     }
 
+    /// The WindowServer's on-screen window order, front to back, for deciding
+    /// which window owns a pointer press.
+    ///
+    /// Unlike [`Self::window_rects`] this must keep this process's own windows:
+    /// the window a press belongs to is often one of them, so an inventory that
+    /// excludes them can never answer the question. Like `window_rects` an
+    /// implementation must not wait for a fresh Accessibility snapshot
+    /// generation -- the writes and Space events that precede a press keep it
+    /// invalidated. Only identity, owner, layer, on-screen and CoreGraphics
+    /// bounds facts are guaranteed.
+    ///
+    /// The default reports that the adapter cannot answer instead of falling
+    /// back to an inventory without its own windows: a wrong "not topmost"
+    /// answer is worse than an unreadable one, which callers handle explicitly.
+    fn window_hit_test_order(&self) -> Result<Vec<Window>, ReadError> {
+        Err(ReadError::Unavailable(
+            "the adapter cannot report the WindowServer hit-test order".into(),
+        ))
+    }
+
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError>;
 
     /// Latest background-maintained per-window fact. Unlike the full snapshot

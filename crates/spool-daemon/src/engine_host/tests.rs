@@ -18,8 +18,8 @@ use spool_domain::{
     StandIn, StandInContent, StandInControl, StandInControlCapabilities, StandInControlState,
     StandInControlsPresentation, StandInPresenter, Window, WindowClass, WindowFactChange,
     WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowScreenshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
-    WindowWriteError, WindowWriting, frame_is_visible, is_offscreen,
+    WindowObserving, WindowReading, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible, is_offscreen,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -78,7 +78,12 @@ struct TestWorld {
     /// Space each backdrop presentation was tagged with, aligned with `backdrop`.
     backdrop_spaces: Vec<Option<SpaceId>>,
     pointer: Point,
-    layer_order: Vec<WindowId>,
+    /// The WindowServer's on-screen window order the z-order guard reads,
+    /// front to back. Injected per test; empty means no window is on screen.
+    hit_test_order: Vec<Window>,
+    /// Models a WindowServer window-list read that fails, which is the
+    /// adapter-level failure the guard must not mistake for "not topmost".
+    fail_hit_test_order: bool,
     displays: Vec<DisplayInfo>,
     focused_window: Option<WindowId>,
     fail_focused_window: bool,
@@ -150,7 +155,8 @@ impl Default for TestWorld {
             backdrop: Vec::new(),
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
-            layer_order: Vec::new(),
+            hit_test_order: Vec::new(),
+            fail_hit_test_order: false,
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
@@ -397,7 +403,23 @@ impl WindowReading for TestDesktop {
     }
 
     fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
-        Ok(self.0.borrow().layer_order.clone())
+        Ok(self
+            .0
+            .borrow()
+            .hit_test_order
+            .iter()
+            .map(|window| window.id)
+            .collect())
+    }
+
+    fn window_hit_test_order(&self) -> Result<Vec<Window>, ReadError> {
+        let world = self.0.borrow();
+        if world.fail_hit_test_order {
+            return Err(ReadError::Unavailable(
+                "synthetic window hit-test order".into(),
+            ));
+        }
+        Ok(world.hit_test_order.clone())
     }
 }
 
@@ -1076,6 +1098,23 @@ fn live_window(id: WindowId) -> LiveWindow {
     }
 }
 
+/// One entry of the injected WindowServer hit-test order.
+///
+/// `own` marks a window of Spool's own process, which is the process the fake
+/// stand-ins belong to; every other window belongs to a synthetic application.
+/// Dialogs and overlays opt into layers and alpha through the same record.
+fn hit_test_window(id: WindowId, layer: WindowLayer, bounds: Rect, own: bool) -> Window {
+    Window {
+        id,
+        pid: ProcessId(if own { 999 } else { 9 }),
+        app_name: Some("Synthetic".into()),
+        layer,
+        is_on_screen: true,
+        snapshot: None,
+        cg_bounds: Some(bounds),
+    }
+}
+
 fn host_with_state() -> (
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     Rc<RefCell<TestWorld>>,
@@ -1200,7 +1239,8 @@ fn host_with_state_and_config(
         backdrop: Vec::new(),
         backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
-        layer_order: Vec::new(),
+        hit_test_order: Vec::new(),
+        fail_hit_test_order: false,
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
@@ -2064,7 +2104,8 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             backdrop: Vec::new(),
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
-            layer_order: Vec::new(),
+            hit_test_order: Vec::new(),
+            fail_hit_test_order: false,
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
@@ -2583,7 +2624,8 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             backdrop: Vec::new(),
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
-            layer_order: Vec::new(),
+            hit_test_order: Vec::new(),
+            fail_hit_test_order: false,
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
@@ -3286,7 +3328,8 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         backdrop: Vec::new(),
         backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
-        layer_order: Vec::new(),
+        hit_test_order: Vec::new(),
+        fail_hit_test_order: false,
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
@@ -7125,7 +7168,8 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         backdrop: Vec::new(),
         backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
-        layer_order: Vec::new(),
+        hit_test_order: Vec::new(),
+        fail_hit_test_order: false,
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
@@ -7255,7 +7299,8 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         backdrop: Vec::new(),
         backdrop_spaces: Vec::new(),
         pointer: Point::new(0.0, 0.0),
-        layer_order: Vec::new(),
+        hit_test_order: Vec::new(),
+        fail_hit_test_order: false,
         displays: Vec::new(),
         focused_window: None,
         fail_focused_window: false,
@@ -7451,7 +7496,8 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             backdrop: Vec::new(),
             backdrop_spaces: Vec::new(),
             pointer: Point::new(0.0, 0.0),
-            layer_order: Vec::new(),
+            hit_test_order: Vec::new(),
+            fail_hit_test_order: false,
             displays: Vec::new(),
             focused_window: None,
             fail_focused_window: false,
@@ -11052,7 +11098,7 @@ fn clicking_a_stand_in_focuses_and_activates_the_real_window() {
     let _ = host.scheduler.take_for_tick();
 
     world.borrow_mut().pointer = Point::new(250.0, 400.0);
-    world.borrow_mut().layer_order.clear();
+    world.borrow_mut().hit_test_order.clear();
     let pointer = world.borrow().pointer;
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -11112,7 +11158,7 @@ fn click_pointer_at(
     point: Point,
 ) {
     world.borrow_mut().pointer = point;
-    world.borrow_mut().layer_order.clear();
+    world.borrow_mut().hit_test_order.clear();
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
         origin: PointerOrigin::Local,
@@ -14635,7 +14681,12 @@ fn prepare_control_world(world: &Rc<RefCell<TestWorld>>) {
         name: "Test Display".into(),
         is_active: true,
     }];
-    world.layer_order = vec![standin_window_number(WindowId(1))];
+    world.hit_test_order = vec![hit_test_window(
+        standin_window_number(WindowId(1)),
+        WindowLayer::Normal,
+        DomainRect::new(0.0, 0.0, 400.0, 300.0),
+        true,
+    )];
     world
         .control_capabilities
         .insert(WindowId(1), all_controls_enabled());
@@ -14900,7 +14951,18 @@ fn dragging_off_the_button_cancels_the_press() {
 #[test]
 fn the_z_order_guard_refuses_a_click_covered_by_another_window() {
     let (mut host, world, _standins, _diagnostics) = control_host();
-    world.borrow_mut().layer_order = vec![WindowId(999)];
+    {
+        let mut world = world.borrow_mut();
+        world.hit_test_order = vec![
+            hit_test_window(
+                WindowId(999),
+                WindowLayer::Normal,
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                false,
+            ),
+            world.hit_test_order[0].clone(),
+        ];
+    }
     host.refresh_standin_control_capabilities();
     host.update_standin_control_hover(Point::new(10.0, 10.0));
 
@@ -14912,6 +14974,251 @@ fn the_z_order_guard_refuses_a_click_covered_by_another_window() {
         "the stand-in is not topmost, so the click belongs to the window above it"
     );
     assert_eq!(world.borrow().interactive_writes, 0);
+}
+
+#[test]
+fn the_z_order_guard_never_waits_for_an_ax_snapshot() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        // The AX inventory is invalidated for good, which is the state a press
+        // almost always finds: the window writes and Space events before it
+        // keep retiring the snapshot generation.
+        world.fail_windows = true;
+        world.fail_windows_until_snapshot_ensured = true;
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "the WindowServer order is readable, so the click dispatches"
+    );
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        0,
+        "the guard never waits for a fresh AX generation"
+    );
+}
+
+#[test]
+fn the_z_order_guard_ignores_spools_click_through_overlay() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        // The Floating interaction overlay covers the whole display at a higher
+        // level than the stand-in, but its private WindowServer event shape
+        // makes every pixel outside a handle click-through, so it cannot own
+        // this press.
+        world.hit_test_order = vec![
+            hit_test_window(
+                WindowId(500),
+                WindowLayer::Floating,
+                DomainRect::new(0.0, 0.0, 1000.0, 800.0),
+                true,
+            ),
+            world.hit_test_order[0].clone(),
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(world.borrow().closed, vec![WindowId(1)]);
+}
+
+#[test]
+fn a_window_behind_the_stand_in_does_not_mask_it() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        let stand_in = world.hit_test_order[0].clone();
+        world.hit_test_order = vec![
+            stand_in,
+            hit_test_window(
+                WindowId(999),
+                WindowLayer::Normal,
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                false,
+            ),
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "a window behind the stand-in owns no part of this press"
+    );
+}
+
+#[test]
+fn a_higher_layer_window_masks_the_stand_in_whatever_the_enumeration_order() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        let stand_in = world.hit_test_order[0].clone();
+        world.hit_test_order = vec![
+            stand_in,
+            hit_test_window(
+                WindowId(999),
+                WindowLayer::Floating,
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                false,
+            ),
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert!(
+        world.borrow().closed.is_empty(),
+        "the WindowServer level dominates stacking, so a floating window above masks"
+    );
+}
+
+#[test]
+fn a_fully_transparent_window_does_not_mask_the_stand_in() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        let mut helper = hit_test_window(
+            WindowId(999),
+            WindowLayer::Normal,
+            DomainRect::new(0.0, 0.0, 400.0, 300.0),
+            false,
+        );
+        // Invisible helper windows are present in the list but the WindowServer
+        // skips them when it hit tests.
+        helper.snapshot = Some(WindowSnapshot {
+            alpha: 0.0,
+            sharing_state: 0,
+            raw_layer: 0,
+        });
+        world.hit_test_order.insert(0, helper);
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(world.borrow().closed, vec![WindowId(1)]);
+}
+
+#[test]
+fn the_z_order_guard_refuses_a_click_covered_by_another_stand_in() {
+    let (mut host, world, mut standins, _diagnostics) = control_host();
+    standins.present(
+        WindowId(2),
+        DomainRect::new(0.0, 0.0, 400.0, 300.0),
+        StandInContent::Snapshot(None),
+    );
+    {
+        let mut world = world.borrow_mut();
+        world.hit_test_order = vec![
+            hit_test_window(
+                standin_window_number(WindowId(2)),
+                WindowLayer::Normal,
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                true,
+            ),
+            world.hit_test_order[0].clone(),
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert!(
+        world.borrow().closed.is_empty(),
+        "another presented stand-in is a Spool window that owns presses, so it masks"
+    );
+}
+
+#[test]
+fn an_own_process_window_that_is_not_a_stand_in_never_masks() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        world.hit_test_order = vec![
+            hit_test_window(
+                WindowId(500),
+                WindowLayer::Normal,
+                DomainRect::new(0.0, 0.0, 400.0, 300.0),
+                true,
+            ),
+            world.hit_test_order[0].clone(),
+        ];
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "a Spool drawing window without a presented stand-in cannot own the press"
+    );
+}
+
+#[test]
+fn an_unreadable_window_order_fails_open_and_is_diagnosed_once() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    world.borrow_mut().fail_hit_test_order = true;
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(Point::new(10.0, 10.0));
+
+    assert!(host.begin_standin_control_press(Point::new(10.0, 10.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+    assert_eq!(
+        world.borrow().closed,
+        vec![WindowId(1)],
+        "an unreadable order must not refuse a control the user pressed"
+    );
+
+    let count = |diagnostics: &TestDiagnostics| {
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == "stand-in control z-order unreadable")
+            .count()
+    };
+    assert_eq!(
+        count(&diagnostics),
+        1,
+        "the fail-open decision is diagnosed"
+    );
+
+    // The grace period of the first action ends before the next press, and the
+    // same window is not diagnosed a second time.
+    host.expire_standin_control_actions();
+    host.update_standin_control_hover(Point::new(10.0, 11.0));
+    assert!(host.begin_standin_control_press(Point::new(10.0, 11.0)));
+    assert!(host.finish_standin_control_press(Point::new(10.0, 11.0)));
+    assert_eq!(
+        count(&diagnostics),
+        1,
+        "the same window is diagnosed once, not on every press"
+    );
 }
 
 #[test]

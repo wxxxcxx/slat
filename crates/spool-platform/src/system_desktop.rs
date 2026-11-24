@@ -199,6 +199,18 @@ impl WindowReading for SystemDesktop {
             .collect())
     }
 
+    /// A pointer hit test asks which window owns a press, so this process's own
+    /// windows belong in the answer: the stand-in under the pointer is one of
+    /// them. CoreGraphics metadata needs neither Accessibility nor a snapshot
+    /// generation, and the returned order is the WindowServer's own front-to-back
+    /// ordering, which is what "topmost under the pointer" means.
+    fn window_hit_test_order(&self) -> Result<Vec<Window>, ReadError> {
+        Ok(super::cg::enumerate_all()?
+            .into_iter()
+            .filter(|window| window.is_on_screen)
+            .collect())
+    }
+
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         let snapshot = self.snapshots.current()?;
         let Some(window) = snapshot.windows_by_id.get(&window_id).cloned() else {
