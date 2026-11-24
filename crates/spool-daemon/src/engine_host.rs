@@ -275,6 +275,14 @@ struct MaximizeExitTriggers {
     displays_changed: bool,
 }
 
+/// One visible-Space sync. `visible` is `None` when the Space inventory itself
+/// could not be read; `complete` is false when some membership read failed and
+/// the caller must schedule a retry.
+struct VisibleSpaceSync {
+    visible: Option<Vec<(spool_domain::SpaceId, DisplayInfo)>>,
+    complete: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct ShutdownReport {
     pub unrestored: usize,
@@ -1205,7 +1213,9 @@ where
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                 self.engine.ensure_space(resolved.space);
                 self.engine.switch_space(resolved.space);
-                self.adopt_space_if_needed(resolved.space, &resolved.display);
+                if !self.adopt_space_if_needed(resolved.space, &resolved.display) {
+                    self.defer_reconcile_retry();
+                }
                 self.apply_layout_for(&resolved.display);
                 self.refresh_visible_split_handles();
                 self.retain_managed_standins();
@@ -1636,7 +1646,9 @@ where
                             self.engine.ensure_space(target.space);
                             self.engine.switch_space(target.space);
                             self.focus_display_id = Some(target.display.id.clone());
-                            self.adopt_space_if_needed(target.space, &target.display);
+                            if !self.adopt_space_if_needed(target.space, &target.display) {
+                                self.defer_reconcile_retry();
+                            }
                             if !self.verify_window_in_confirmed_space(
                                 moving_window_id,
                                 target.space,
@@ -2207,44 +2219,76 @@ where
         Ok(live_windows)
     }
 
+    /// Reconcile every Visible Space and, when a membership read failed, leave
+    /// a retry mark for the next engine loop.
     pub(super) fn sync_windows(&mut self) {
+        if !self.sync_windows_once() {
+            self.defer_reconcile_retry();
+        }
+    }
+
+    /// One sync attempt. It does not mark a retry, so a caller that retries
+    /// within its own budget (Manual Reconcile) does not leave a stale mark
+    /// behind when a later attempt succeeds.
+    fn sync_windows_once(&mut self) -> bool {
         if !self.engine.effective_tiling_enabled()
             || !self.desktop_io_enabled
             || e2e_empty_desktop()
         {
-            return;
+            return true;
         }
-        if let Some(visible) = self.sync_visible_spaces_with_snapshot_pipeline(true) {
+        let Some(sync) = self.sync_visible_spaces_with_snapshot_pipeline(true) else {
+            return true;
+        };
+        if let Some(visible) = sync.visible {
             self.reconcile_standin_spaces(&visible);
         }
+        sync.complete
     }
 
     fn sync_visible_spaces(&mut self, apply_layout: bool) {
-        let _ = self.sync_visible_spaces_with_snapshot_pipeline(apply_layout);
+        let complete = self
+            .sync_visible_spaces_with_snapshot_pipeline(apply_layout)
+            .is_none_or(|sync| sync.complete);
+        if !complete {
+            self.defer_reconcile_retry();
+        }
+    }
+
+    /// Schedule one more reconcile because a membership read failed. This is
+    /// not a timer: the next engine loop's `prepare_window_snapshot` gate
+    /// decides when the retry can actually read the facts.
+    fn defer_reconcile_retry(&mut self) {
+        self.scheduler
+            .mark_dirty(spool_domain::DirtyReason::ReconcileFactsUnreadable);
     }
 
     fn sync_visible_spaces_with_snapshot_pipeline(
         &mut self,
         apply_layout: bool,
-    ) -> Option<Vec<(spool_domain::SpaceId, DisplayInfo)>> {
+    ) -> Option<VisibleSpaceSync> {
         if !self.desktop_io_enabled {
             return None;
         }
         self.desktop.ensure_window_snapshot();
-        let visible = self.sync_visible_spaces_with_snapshot(apply_layout);
+        let sync = self.sync_visible_spaces_with_snapshot(apply_layout);
         self.desktop.commit_window_snapshot();
-        visible
+        Some(sync)
     }
 
-    fn sync_visible_spaces_with_snapshot(
-        &mut self,
-        apply_layout: bool,
-    ) -> Option<Vec<(spool_domain::SpaceId, DisplayInfo)>> {
+    fn sync_visible_spaces_with_snapshot(&mut self, apply_layout: bool) -> VisibleSpaceSync {
         let visible = match self.visible_spaces() {
             Ok(visible) => visible,
             Err(error) => {
                 self.report_error("visible display Spaces unreadable", error);
-                return None;
+                // A display inventory read is not a membership read. Retrying
+                // it belongs to the display/Space event sources; keeping it
+                // out of the membership retry avoids a stable failure (locked
+                // screen, lost permission) reconciling on every generation.
+                return VisibleSpaceSync {
+                    visible: None,
+                    complete: true,
+                };
             }
         };
         if visible.is_empty() {
@@ -2252,7 +2296,10 @@ where
                 "visible display Spaces unreadable",
                 "no display reported a current Space".into(),
             );
-            return None;
+            return VisibleSpaceSync {
+                visible: None,
+                complete: true,
+            };
         }
 
         let visible_space_ids = visible
@@ -2261,12 +2308,14 @@ where
             .collect::<BTreeSet<_>>();
         self.cancel_pointer_interactions_not_visible(&visible_space_ids);
         let mut membership_changed = false;
+        let mut complete = true;
         for (space, display) in &visible {
-            self.adopt_space_if_needed(*space, display);
+            complete &= self.adopt_space_if_needed(*space, display);
             match self.reconcile_membership(*space, display) {
                 Ok(changed) => membership_changed |= changed,
                 Err(error) => {
                     self.report_error("reconcile read failed", error);
+                    complete = false;
                     continue;
                 }
             }
@@ -2301,7 +2350,10 @@ where
         // syncs that did not run a layout.
         self.present_visible_space_handles(&visible);
         self.present_current_interaction();
-        Some(visible)
+        VisibleSpaceSync {
+            visible: Some(visible),
+            complete,
+        }
     }
 
     fn visible_spaces(&self) -> Result<Vec<(spool_domain::SpaceId, DisplayInfo)>, String> {
@@ -2370,11 +2422,14 @@ where
         }
     }
 
+    /// Adopt a Visible Space on first visit. Returns false when its window set
+    /// could not be read; the caller then treats the sync as incomplete and
+    /// schedules the retry.
     fn adopt_space_if_needed(
         &mut self,
         active_space: spool_domain::SpaceId,
         display: &DisplayInfo,
-    ) {
+    ) -> bool {
         // Stand-ins are transient windows tied to their own Space. Keep them
         // alive while switching so returning to a Space can reuse them; only
         // actual removal from the managed roster dismisses a stand-in.
@@ -2389,13 +2444,13 @@ where
             .tree_for_space(active_space)
             .is_some_and(|tree| !tree.all_window_ids().is_empty())
         {
-            return;
+            return true;
         }
         let live_windows = match self.current_managed_live_windows(display) {
             Ok(windows) => windows,
             Err(error) => {
                 self.report_error("first visit to Space unreadable", error);
-                return;
+                return false;
             }
         };
         self.forget_windows_from_other_spaces_and_dismiss(
@@ -2409,6 +2464,7 @@ where
             .engine
             .reconcile_live_windows(&live_windows, display.visible_frame);
         self.activate_restored_windows(reconciled);
+        true
     }
 
     fn reconcile_membership(

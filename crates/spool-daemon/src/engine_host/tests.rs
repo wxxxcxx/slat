@@ -53,6 +53,10 @@ struct TestWorld {
     /// writes preceding a press: the inventory is unreadable until a caller
     /// waits for a fresh generation with `ensure_window_snapshot`.
     fail_windows_until_snapshot_ensured: bool,
+    /// Models a snapshot that is still invalidated after the first bounded
+    /// wait: enumeration fails until this many `ensure_window_snapshot` calls
+    /// have happened.
+    fail_windows_until_ensure_count: usize,
     /// Models the WindowServer-only bounds inventory, which stays readable
     /// while the AX snapshot generation is invalidated.
     cg_inventory_readable: bool,
@@ -111,6 +115,7 @@ impl Default for TestWorld {
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            fail_windows_until_ensure_count: 0,
             cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -155,7 +160,10 @@ impl TestDesktop {
     ) -> Result<Vec<Window>, ReadError> {
         let mut world = self.0.borrow_mut();
         if !allow_when_ax_failed
-            && (world.fail_windows || world.fail_windows_until_snapshot_ensured)
+            && (world.fail_windows
+                || world.fail_windows_until_snapshot_ensured
+                || (world.fail_windows_until_ensure_count > 0
+                    && world.snapshot_ensures < world.fail_windows_until_ensure_count))
         {
             return Err(ReadError::Unavailable(
                 "synthetic window enumeration".into(),
@@ -1030,6 +1038,7 @@ fn host_with_state_and_config(
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        fail_windows_until_ensure_count: 0,
         cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -1743,6 +1752,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            fail_windows_until_ensure_count: 0,
             cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -1904,6 +1914,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            fail_windows_until_ensure_count: 0,
             cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -2597,6 +2608,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        fail_windows_until_ensure_count: 0,
         cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -5477,6 +5489,119 @@ fn repeated_scripted_reconcile_has_zero_window_writes() {
     );
 }
 
+/// Manual Reconcile must not answer `ran` when the membership read failed.
+/// The failed pass is deferred, not dropped: the scheduler keeps a retry mark
+/// so the next engine loop re-reads through the snapshot gate, and the caller
+/// is told the reconcile is retrying.
+#[test]
+fn manual_reconcile_retries_when_membership_facts_are_unreadable() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+
+    // Displace a window so a completed reconcile would have to write it.
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(1), Rect::new(20.0, 40.0, 300.0, 220.0));
+    world.borrow().events.borrow_mut().clear();
+    world.borrow_mut().fail_windows = true;
+    let reconciles_before = host.completed_reconciles;
+
+    assert_eq!(
+        host.request_reconcile(),
+        ManualReconcileOutcome::Retrying,
+        "an unreadable membership must not be reported as a completed reconcile"
+    );
+    assert_eq!(
+        host.completed_reconciles, reconciles_before,
+        "an unfinished pass must not count as a completed reconcile"
+    );
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "write:1"),
+        "no layout may run for a Space whose membership facts could not be read"
+    );
+
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("an incomplete manual reconcile must schedule the retry");
+    assert!(mark.contains(spool_domain::DirtyReason::ReconcileFactsUnreadable));
+    host.scheduler.requeue_for_tick(mark);
+
+    world.borrow_mut().fail_windows = false;
+    let retry_baseline = host.completed_reconciles;
+    host.on_tick();
+    assert_eq!(host.completed_reconciles, retry_baseline + 1);
+    assert!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "write:1"),
+        "the retry reconciles membership and writes the displaced window"
+    );
+}
+
+/// The RM-RECON-001 probe asserts that one Manual Reconcile request adds
+/// exactly one completed reconcile. A manual pass therefore re-reads through
+/// the snapshot gate inside the same request instead of leaving the retry for
+/// the engine loop to count as another reconcile.
+#[test]
+fn manual_reconcile_rereads_membership_inside_the_request() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+
+    world
+        .borrow_mut()
+        .frames
+        .insert(WindowId(1), Rect::new(20.0, 40.0, 300.0, 220.0));
+    world.borrow().events.borrow_mut().clear();
+    let visible_frame = host.target_display().unwrap().visible_frame;
+    let expected = {
+        let tree = current_view(&host.engine).spine_tree();
+        let layouts = tree.compute_layout(visible_frame);
+        let node_id = tree.find_leaf(WindowId(1)).unwrap().0;
+        layouts[&node_id]
+    };
+    let ensures_before = world.borrow().snapshot_ensures;
+    {
+        let mut world = world.borrow_mut();
+        // The first bounded wait still sees the invalidated generation; the
+        // next one publishes before the read.
+        world.fail_windows_until_ensure_count = ensures_before + 2;
+    }
+
+    let reconciles_before = host.completed_reconciles;
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(
+        host.completed_reconciles,
+        reconciles_before + 1,
+        "the retry stays inside the one manual request"
+    );
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        ensures_before + 2,
+        "the manual request re-reads instead of trusting the invalidated generation"
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)).copied(),
+        Some(expected),
+        "the successful re-read applies the displaced window at its target frame"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a manual re-read that succeeds must not leave an automatic retry mark"
+    );
+}
+
 #[test]
 fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
     let (mut host, world, _) = host_with_state();
@@ -6302,6 +6427,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        fail_windows_until_ensure_count: 0,
         cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -6422,6 +6548,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
+        fail_windows_until_ensure_count: 0,
         cg_inventory_readable: false,
         clamp_frames_to: None,
         reject_writes_for: None,
@@ -6608,6 +6735,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
+            fail_windows_until_ensure_count: 0,
             cg_inventory_readable: false,
             clamp_frames_to: None,
             reject_writes_for: None,
@@ -9002,7 +9130,11 @@ fn slot_drag_does_not_arm_when_occlusion_inventory_is_unreadable() {
                 .get("reason")
                 .is_some_and(|reason| reason.contains("synthetic window enumeration"))
     }));
-    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(
+        host.request_reconcile(),
+        ManualReconcileOutcome::Retrying,
+        "the unreadable window inventory also defers the manual reconcile"
+    );
 }
 
 /// The AX window snapshot is invalidated by the very window writes and Space

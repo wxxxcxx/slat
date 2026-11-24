@@ -4,6 +4,12 @@ use spool_domain::{
     WindowWriting,
 };
 
+/// A Manual Reconcile makes at most this many sync attempts (the first plus
+/// one re-read after an unreadable membership pass). Each attempt uses the
+/// existing bounded snapshot wait, so the whole call stays below the CLI's
+/// RPC timeout.
+const MANUAL_RECONCILE_SYNC_ATTEMPTS: usize = 2;
+
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: super::EngineDesktop,
@@ -220,8 +226,26 @@ where
             .request_manual(self.engine.effective_tiling_enabled());
         if outcome == ManualReconcileOutcome::Ran {
             self.finish_maximize_lifecycle_exits();
+            // A Manual Reconcile is an explicit user request, so it may wait
+            // for a fresh snapshot generation again before giving up. The
+            // engine loop cannot count this as an extra automatic reconcile:
+            // the whole retry stays inside this one request.
+            let mut complete = false;
+            for _ in 0..MANUAL_RECONCILE_SYNC_ATTEMPTS {
+                complete = self.sync_windows_once();
+                if complete {
+                    break;
+                }
+            }
+            if !complete {
+                // Still unreadable after the bounded re-read: defer the pass
+                // instead of reporting a completed reconcile. The next engine
+                // loop retries through its own snapshot gate.
+                self.defer_reconcile_retry();
+                return ManualReconcileOutcome::Retrying;
+            }
+            // Count only a pass that actually finished its membership reads.
             self.completed_reconciles += 1;
-            self.sync_windows();
         }
         outcome
     }

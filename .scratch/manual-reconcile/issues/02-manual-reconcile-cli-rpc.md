@@ -61,3 +61,11 @@ Status: resolved
 `lastAppliedEffects`。因此已回到位的窗口仍会跳过，未回到位的窗口会重写一次。`queued` 与
 `disabled` 不会提前重置。新增协调器层回归测试复现“两次定时未确认后手动请求仍不写”，修复后转为
 手动请求恰好补一次 place 并回到目标 frame。
+
+### 2026-11-24 状态扩展：`retrying`
+
+RM-RECON-001 发现成员读取在 750ms 快照等待之后仍可能 `AX window snapshot was invalidated`，
+旧实现只记 `reconcile read failed` 就返回 `ran`。手动请求现在会在同一请求内有界重读；仍不可读时
+返回第四个有效状态 `retrying`（退出码 0），并由 `ReconcileFactsUnreadable` 脏标记让下一趟 engine
+loop 重试。`ran` / `queued` / `disabled` 的语义与退出码不变。实现与回归测试见
+`.scratch/layout-core/issues/02-manual-reconcile-retries-unreadable-membership.md`。

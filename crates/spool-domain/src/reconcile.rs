@@ -29,6 +29,11 @@ pub enum DirtyReason {
     /// next reconcile re-reads the facts and writes the target once the
     /// snapshot is readable.
     LayoutFactsUnreadable,
+    /// A reconcile could not read the membership facts of at least one
+    /// Visible Space. Nothing was written for that Space; the next reconcile
+    /// retries through the snapshot gate instead of treating the pass as
+    /// complete.
+    ReconcileFactsUnreadable,
 }
 
 impl DirtyReason {
@@ -53,6 +58,7 @@ impl DirtyReason {
             Self::ManualReconcile => "manualReconcile",
             Self::StandinRebuildPending => "standinRebuildPending",
             Self::LayoutFactsUnreadable => "layoutFactsUnreadable",
+            Self::ReconcileFactsUnreadable => "reconcileFactsUnreadable",
         }
     }
 }
@@ -92,6 +98,9 @@ pub enum ManualReconcileOutcome {
     Queued,
     Disabled,
     Paused,
+    /// The pass ran but could not read membership facts, so it did not finish.
+    /// The scheduler holds a retry mark and the next engine loop tries again.
+    Retrying,
 }
 
 impl ManualReconcileOutcome {
@@ -101,6 +110,7 @@ impl ManualReconcileOutcome {
             Self::Queued => "queued",
             Self::Disabled => "disabled",
             Self::Paused => "paused",
+            Self::Retrying => "retrying",
         }
     }
 }

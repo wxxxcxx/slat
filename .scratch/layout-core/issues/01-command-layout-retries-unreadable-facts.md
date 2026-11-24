@@ -80,6 +80,7 @@ Requires: none
 
 - 2026-11-24：由 `.scratch/rm-verify-diagnosis-2026-11-24.md` 的诊断落票；分支 `wxxxcxx/layout-skip-fix`。
 - 2026-11-24：实现完成；w-code-review 规范轴/规格轴各发现的问题已处理（stale `layout_deferred`、更多 RPC handler 的推迟注解、GLOSSARY、目标 frame 断言）。真机项保持待人工验收。
+- 2026-11-24：真机验证发现同类问题还在 Manual Reconcile 的成员读取入口；见 [02](02-manual-reconcile-retries-unreadable-membership.md)。本票的 settled layout 重试保持有效。
 
 ## Comments
 

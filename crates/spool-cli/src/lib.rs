@@ -919,6 +919,9 @@ fn reconcile() -> i32 {
         "ran" => println!("✅ Reconcile ran."),
         "queued" => println!("⏳ Reconcile queued until layout gates open."),
         "disabled" => println!("⏸ Reconcile disabled: tiling is paused."),
+        "retrying" => {
+            println!("⏳ Reconcile could not read window facts; retrying on the next engine loop.")
+        }
         _ => {
             println!("❌ Invalid reconcile response: missing or unknown status");
             return 1;
