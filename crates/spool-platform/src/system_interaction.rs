@@ -1,21 +1,30 @@
-//! AppKit Slot Drag handle/feedback and split-handle overlays. All Apple objects stay here.
+//! AppKit Slot Drag and split-handle overlays. All Apple objects stay here.
+//!
+//! Slot Drag Handles live on the per-Space Floating overlay (one resident
+//! window per Space). Split Handles still use their own windows until the next
+//! slice moves them onto the same overlay.
 
 use objc2::{
     AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
     rc::{Allocated, Retained},
 };
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSCursor, NSEvent, NSPanel, NSTrackingArea, NSTrackingAreaOptions,
-    NSView, NSWindow, NSWindowStyleMask,
+    NSCursor, NSEvent, NSPanel, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor, Rect,
-    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, WindowId,
+    BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
+    DiagnosticsReporting, DisplayAndSpaceReading, InteractionPresentationSpec,
+    InteractionPresenting, NodeId, PointerCursor, Rect, SlotDragHandlePlacement, SpaceId,
+    SplitHandlePlacement, WindowId,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
+
+use super::input_shape;
+use super::overlay::OverlayWindow;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HandleCursor {
@@ -127,6 +136,13 @@ pub struct InteractionWindowAttributes {
     pub transient: bool,
     pub can_join_all_spaces: bool,
     pub ignores_cycle: bool,
+    /// The installed window-local shape in top-left points. Empty means every
+    /// click passes through.
+    pub input_shape_rects: Vec<Rect>,
+    /// Handle pills that contribute to the input shape.
+    pub interactive_layer_count: usize,
+    /// Pure-drawing layers (drag outlines, maximized border); never clickable.
+    pub decoration_layer_count: usize,
 }
 
 impl InteractionWindowAttributes {
@@ -154,38 +170,71 @@ struct SplitHandleWindow {
     placed_rect: Option<Rect>,
 }
 
-struct SlotDragHandleWindow {
-    window: Retained<NSPanel>,
-    content: Retained<FirstMouseInteractionView>,
-    /// See [`SplitHandleWindow::pill`].
-    pill: Retained<CALayer>,
-    tracking: Option<Retained<NSTrackingArea>>,
-    placement: SlotDragHandlePlacement,
+/// The private input shape capability, proven once for the process.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum InputShapeCapability {
+    Supported,
+    Unsupported(String),
 }
 
 /// Production overlays for Slot Drag and every split handle.
 pub struct SystemInteraction {
     marker: MainThreadMarker,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
-    /// One resident Slot Drag Handle per Known Space. Space switches never
+    /// One resident Floating overlay per Known Space. Space switches never
     /// destroy these windows; macOS hides and shows each through its Space
     /// collection affinity.
-    slot_drag_handles: BTreeMap<SpaceId, SlotDragHandleWindow>,
+    overlays: BTreeMap<SpaceId, OverlayWindow>,
     cursor: PointerCursor,
     presentation: InteractionPresentationSpec,
+    backdrop_presentation: BackdropPresentationSpec,
+    diagnostics: Option<Box<dyn DiagnosticsReporting>>,
+    capability: InputShapeCapability,
+    /// A shape installed after the self-check failed. The overlay is retired
+    /// and never recreated: a stale region could eat clicks.
+    shape_failure: Option<String>,
 }
 
 impl SystemInteraction {
     pub fn new(presentation: InteractionPresentationSpec) -> Result<Self, String> {
+        Self::create(presentation, BackdropPresentationSpec::default(), None)
+    }
+
+    /// Composition-root entry: the same probe, recorded once on the daemon's
+    /// `desktop` diagnostics, and the backdrop spec the Floating surfaces use.
+    pub fn new_with_diagnostics(
+        presentation: InteractionPresentationSpec,
+        backdrop_presentation: BackdropPresentationSpec,
+        diagnostics: Box<dyn DiagnosticsReporting>,
+    ) -> Result<Self, String> {
+        Self::create(presentation, backdrop_presentation, Some(diagnostics))
+    }
+
+    fn create(
+        presentation: InteractionPresentationSpec,
+        backdrop_presentation: BackdropPresentationSpec,
+        diagnostics: Option<Box<dyn DiagnosticsReporting>>,
+    ) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "interaction overlays must be created on the AppKit main thread".to_string()
         })?;
+        let capability = match &diagnostics {
+            Some(diagnostics) => capability(input_shape::ensure_supported_with_diagnostics(
+                marker,
+                diagnostics.as_ref(),
+            )),
+            None => capability(input_shape::ensure_supported(marker)),
+        };
         Ok(Self {
             marker,
             handles: BTreeMap::new(),
-            slot_drag_handles: BTreeMap::new(),
+            overlays: BTreeMap::new(),
             cursor: PointerCursor::Arrow,
             presentation,
+            backdrop_presentation,
+            diagnostics,
+            capability,
+            shape_failure: None,
         })
     }
 
@@ -196,8 +245,111 @@ impl SystemInteraction {
             .collect()
     }
 
+    /// Per-Space overlay diagnostics: window, shape, and layer counts.
+    pub fn overlay_attributes(&self) -> Vec<InteractionWindowAttributes> {
+        self.overlays
+            .values()
+            .map(|overlay| {
+                let mut attributes = window_attributes(overlay.window(), None);
+                attributes.input_shape_rects = overlay.shape_rects().to_vec();
+                attributes.interactive_layer_count = overlay.interactive_layer_count();
+                attributes.decoration_layer_count = overlay.decoration_layer_count();
+                attributes
+            })
+            .collect()
+    }
+
     pub const fn current_cursor(&self) -> PointerCursor {
         self.cursor
+    }
+
+    fn input_shape_ready(&self) -> bool {
+        matches!(self.capability, InputShapeCapability::Supported) && self.shape_failure.is_none()
+    }
+
+    /// Fail closed: retire every overlay and never build another one. A stale
+    /// input shape is the dangerous direction (it eats clicks), so the window
+    /// must disappear rather than keep a region that no longer matches.
+    fn fail_input_shape(&mut self, error: String) {
+        if self.shape_failure.is_none() {
+            self.shape_failure = Some(error.clone());
+            if let Some(diagnostics) = &self.diagnostics {
+                let mut fields = BTreeMap::new();
+                fields.insert("reason".into(), error);
+                diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Error,
+                    "interaction overlay input shape failed",
+                    fields,
+                    BTreeMap::new(),
+                ));
+            }
+        }
+        self.overlays.clear();
+    }
+
+    /// The Space's unique owner display. Overlay creation is a Visible Space
+    /// path: a Space no display currently shows has no owner, so it never gets
+    /// a window from a background reconcile.
+    fn overlay_display_frame(&self, space: SpaceId, hint: Option<Rect>) -> Option<Rect> {
+        if let Some(overlay) = self.overlays.get(&space)
+            && hint.is_none_or(|rect| overlay.display_frame().contains_rect(rect))
+        {
+            return Some(overlay.display_frame());
+        }
+        let displays = super::system_desktop::SystemDesktop::new()
+            .displays()
+            .ok()?;
+        spool_domain::presentation_owner_display(&displays, space).map(|display| display.frame)
+    }
+
+    fn ensure_overlay(&mut self, space: SpaceId, hint: Option<Rect>) -> Option<&mut OverlayWindow> {
+        if !self.input_shape_ready() {
+            return None;
+        }
+        let display_frame = self.overlay_display_frame(space, hint)?;
+        if let Some(overlay) = self.overlays.get_mut(&space) {
+            if overlay.display_frame() != display_frame
+                && let Err(error) = overlay.set_display_frame(display_frame)
+            {
+                self.fail_input_shape(error);
+                return None;
+            }
+            return self.overlays.get_mut(&space);
+        }
+        match OverlayWindow::new(self.marker, display_frame, self.presentation) {
+            Ok(overlay) => {
+                self.overlays.insert(space, overlay);
+                self.overlays.get_mut(&space)
+            }
+            Err(error) => {
+                self.fail_input_shape(error);
+                None
+            }
+        }
+    }
+
+    /// Present the Floating decorations owned by this Space's overlay. The
+    /// daemon still calls one `BackdropPresenting::present`; the composition
+    /// root routes the Floating surfaces here.
+    pub fn present_overlay_surfaces(
+        &mut self,
+        space: Option<SpaceId>,
+        surfaces: &[BackdropSurface],
+    ) {
+        let presentation = self.backdrop_presentation;
+        let Some(space) = space else {
+            for overlay in self.overlays.values_mut() {
+                overlay.present_decorations(None, &presentation);
+            }
+            return;
+        };
+        let hint = surfaces
+            .iter()
+            .find(|surface| presentation.overlay_style(surface.state).is_some())
+            .map(|surface| surface.rect);
+        if let Some(overlay) = self.ensure_overlay(space, hint) {
+            overlay.present_decorations(Some(surfaces), &presentation);
+        }
     }
 }
 
@@ -209,10 +361,18 @@ impl InteractionPresenting for SystemInteraction {
                 self.update_slot_drag_handle_for_space(space, Some(placement));
             }
             // Legacy entry point without a Space: hide every resident handle
-            // without destroying it. The daemon uses the per-Space entry.
+            // without destroying any overlay. The daemon uses the per-Space
+            // entry.
             None => {
-                for handle in self.slot_drag_handles.values() {
-                    handle.window.orderOut(None);
+                let mut error = None;
+                for overlay in self.overlays.values_mut() {
+                    if let Err(failure) = overlay.present_slot_handle(None) {
+                        error = Some(failure);
+                        break;
+                    }
+                }
+                if let Some(error) = error {
+                    self.fail_input_shape(error);
                 }
             }
         }
@@ -224,8 +384,12 @@ impl InteractionPresenting for SystemInteraction {
         placement: Option<SlotDragHandlePlacement>,
     ) {
         let Some(placement) = placement else {
-            if let Some(handle) = self.slot_drag_handles.get(&space) {
-                handle.window.orderOut(None);
+            let error = self
+                .overlays
+                .get_mut(&space)
+                .and_then(|overlay| overlay.present_slot_handle(None).err());
+            if let Some(error) = error {
+                self.fail_input_shape(error);
             }
             return;
         };
@@ -233,27 +397,14 @@ impl InteractionPresenting for SystemInteraction {
             placement.space_id, space,
             "the Slot Drag Handle placement must belong to the updated Space"
         );
-        if self
-            .slot_drag_handles
-            .get(&space)
-            .is_some_and(|handle| handle.placement == placement && handle.window.isVisible())
-        {
-            return;
+        let hint = placement.handle_rect;
+        let error = match self.ensure_overlay(space, Some(hint)) {
+            Some(overlay) => overlay.present_slot_handle(Some(placement)).err(),
+            None => None,
+        };
+        if let Some(error) = error {
+            self.fail_input_shape(error);
         }
-        let marker = self.marker;
-        let presentation = self.presentation;
-        let handle = self
-            .slot_drag_handles
-            .entry(space)
-            .or_insert_with(|| SlotDragHandleWindow::new(marker, &placement, presentation));
-        handle.placement = placement.clone();
-        let frame = engine_rect_to_appkit(placement.handle_rect);
-        handle.window.setFrame_display(frame, true);
-        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
-        handle.content.setFrame(bounds);
-        handle.pill.setFrame(bounds);
-        handle.update_tracking_area(bounds);
-        handle.window.orderFrontRegardless();
     }
 
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]) {
@@ -292,7 +443,7 @@ impl InteractionPresenting for SystemInteraction {
                 continue;
             }
             handle.placed_rect = Some(placement.handle_rect);
-            let frame = engine_rect_to_appkit(placement.handle_rect);
+            let frame = super::appkit::engine_rect_to_appkit(placement.handle_rect);
             handle.window.setFrame_display(frame, true);
             handle
                 .content
@@ -358,17 +509,36 @@ impl InteractionPresenting for SystemInteraction {
             handle.window.orderOut(None);
             false
         });
-        self.slot_drag_handles.retain(|space, handle| {
-            if spaces.contains(space) {
-                return true;
+        let retired: Vec<_> = self
+            .overlays
+            .keys()
+            .filter(|space| !spaces.contains(space))
+            .copied()
+            .collect();
+        for space in retired {
+            if let Some(overlay) = self.overlays.remove(&space) {
+                overlay.order_out();
             }
-            handle.window.orderOut(None);
-            false
-        });
+        }
     }
 
     fn set_cursor(&mut self, cursor: PointerCursor) {
         self.cursor = cursor;
+        // The daemon cancels gestures by setting the arrow cursor. That is the
+        // one signal that a frozen drag shape must be released even if the
+        // matching mouse up never arrived (Space switch, pause, lost display).
+        if cursor == PointerCursor::Arrow {
+            let mut error = None;
+            for overlay in self.overlays.values_mut() {
+                if let Err(failure) = overlay.release_drag_freeze() {
+                    error = Some(failure);
+                    break;
+                }
+            }
+            if let Some(error) = error {
+                self.fail_input_shape(error);
+            }
+        }
         #[allow(deprecated)]
         match cursor {
             PointerCursor::Arrow => NSCursor::arrowCursor().set(),
@@ -377,6 +547,13 @@ impl InteractionPresenting for SystemInteraction {
             PointerCursor::HorizontalResize => NSCursor::resizeLeftRightCursor().set(),
             PointerCursor::VerticalResize => NSCursor::resizeUpDownCursor().set(),
         }
+    }
+}
+
+fn capability(result: Result<(), String>) -> InputShapeCapability {
+    match result {
+        Ok(()) => InputShapeCapability::Supported,
+        Err(error) => InputShapeCapability::Unsupported(error),
     }
 }
 
@@ -403,7 +580,7 @@ impl SplitHandleWindow {
         placement: &SplitHandlePlacement,
         presentation: InteractionPresentationSpec,
     ) -> Self {
-        let window = borderless_panel(
+        let window = super::overlay::interaction_panel(
             marker,
             super::presentation::window_level(presentation.handle_window_level),
         );
@@ -453,96 +630,12 @@ impl SplitHandleWindow {
     }
 }
 
-impl SlotDragHandleWindow {
-    fn update_tracking_area(&mut self, rect: NSRect) {
-        if let Some(tracking) = self.tracking.take() {
-            self.content.removeTrackingArea(&tracking);
-        }
-        let tracking = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                rect,
-                tracking_options(),
-                Some(&self.content),
-                None,
-            )
-        };
-        self.content.addTrackingArea(&tracking);
-        self.tracking = Some(tracking);
-    }
-
-    fn new(
-        marker: MainThreadMarker,
-        placement: &SlotDragHandlePlacement,
-        presentation: InteractionPresentationSpec,
-    ) -> Self {
-        let spec = presentation.slot_drag_handle;
-        let window = borderless_panel(marker, super::presentation::window_level(spec.window_level));
-        window.setCollectionBehavior(super::presentation::behavior(spec.collection_behavior));
-        window.setAcceptsMouseMovedEvents(true);
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-        let content = FirstMouseInteractionView::with_frame(frame, HandleCursor::OpenHand);
-        content.setWantsLayer(true);
-        let pill = CALayer::new();
-        pill.setBackgroundColor(Some(
-            &super::presentation::color(spec.fill_color)
-                .colorWithAlphaComponent(spec.fill_alpha)
-                .CGColor(),
-        ));
-        pill.setCornerRadius(spec.corner_radius);
-        pill.setMasksToBounds(true);
-        if let Some(layer) = content.layer() {
-            layer.addSublayer(&pill);
-        }
-        let tracking = unsafe {
-            NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                frame,
-                tracking_options(),
-                Some(&content),
-                None,
-            )
-        };
-        content.addTrackingArea(&tracking);
-        window.setContentView(Some(&content));
-        Self {
-            window,
-            content,
-            pill,
-            tracking: Some(tracking),
-            placement: placement.clone(),
-        }
-    }
-}
-
 fn tracking_options() -> NSTrackingAreaOptions {
     NSTrackingAreaOptions::MouseEnteredAndExited
         | NSTrackingAreaOptions::MouseMoved
         | NSTrackingAreaOptions::CursorUpdate
         | NSTrackingAreaOptions::ActiveAlways
         | NSTrackingAreaOptions::EnabledDuringMouseDrag
-}
-
-fn borderless_panel(
-    marker: MainThreadMarker,
-    level: objc2_app_kit::NSWindowLevel,
-) -> Retained<NSPanel> {
-    let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
-        NSPanel::alloc(marker),
-        NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
-        NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel,
-        NSBackingStoreType::Buffered,
-        false,
-    );
-    panel.setFloatingPanel(true);
-    panel.setBecomesKeyOnlyIfNeeded(true);
-    panel.setWorksWhenModal(true);
-    panel.setOpaque(false);
-    panel.setBackgroundColor(Some(&NSColor::clearColor()));
-    panel.setHasShadow(false);
-    panel.setIgnoresMouseEvents(false);
-    panel.setLevel(level);
-    panel
 }
 
 pub(crate) fn window_attributes(
@@ -564,7 +657,7 @@ pub(crate) fn window_attributes(
     let window_number = window.windowNumber();
     InteractionWindowAttributes {
         window_number,
-        frame: appkit_rect_to_engine(window.frame()),
+        frame: super::appkit::appkit_rect_to_engine(window.frame()),
         level: window.level(),
         ignores_mouse_events: window.ignoresMouseEvents(),
         is_visible: window.isVisible(),
@@ -606,35 +699,8 @@ pub(crate) fn window_attributes(
         ignores_cycle: window
             .collectionBehavior()
             .contains(objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle),
+        input_shape_rects: Vec::new(),
+        interactive_layer_count: 0,
+        decoration_layer_count: 0,
     }
-}
-
-fn engine_rect_to_appkit(rect: Rect) -> NSRect {
-    let flip_height = primary_display_height();
-    NSRect::new(
-        NSPoint::new(
-            rect.origin.x,
-            flip_height - rect.origin.y - rect.size.height,
-        ),
-        NSSize::new(rect.size.width, rect.size.height),
-    )
-}
-
-fn appkit_rect_to_engine(rect: NSRect) -> Rect {
-    let flip_height = primary_display_height();
-    Rect::new(
-        rect.origin.x,
-        flip_height - rect.origin.y - rect.size.height,
-        rect.size.width,
-        rect.size.height,
-    )
-}
-
-fn primary_display_height() -> f64 {
-    let marker = MainThreadMarker::new().expect("AppKit overlay geometry runs on main thread");
-    objc2_app_kit::NSScreen::screens(marker)
-        .objectAtIndex(0)
-        .frame()
-        .size
-        .height
 }

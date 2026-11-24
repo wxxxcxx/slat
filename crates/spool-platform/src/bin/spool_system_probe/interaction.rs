@@ -3,9 +3,11 @@ use super::restore_probes::{
     wait_for_live_socket, wait_for_log_stage,
 };
 use super::*;
+use objc2_app_kit::NSScreen;
 use spool_domain::{
-    BackdropSurface, BackdropSurfaceKey, InteractionPresenting, ProcessId, SpaceId,
-    SplitHandlePlacement, SplitOrientation, WindowId, WindowLayer,
+    BackdropColor, BackdropSurface, BackdropSurfaceKey, InteractionPresenting, ProcessId,
+    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, SplitOrientation, WindowId,
+    WindowLayer,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -822,6 +824,7 @@ fn wait_for_slot_drag_handle(
 }
 
 fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
+    verify_interaction_overlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
     let presentation = spool_domain::InteractionPresentationSpec::default();
     let mut interaction = spool_platform::SystemInteraction::new(presentation)
@@ -866,8 +869,153 @@ fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
     Ok(())
 }
 
+/// The per-Space Floating overlay contract: one resident full-screen panel,
+/// an input shape equal to the Slot Drag Handle rectangle, and a hit test that
+/// follows that shape while the overlay stays ordered front.
+fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
+    let marker = MainThreadMarker::new()
+        .ok_or_else(|| ProbeFailure::Failed("overlay contract needs the main thread".into()))?;
+    let presentation = spool_domain::InteractionPresentationSpec::default();
+    let mut interaction = spool_platform::SystemInteraction::new(presentation)
+        .map_err(|error| ProbeFailure::Failed(format!("create overlay probe: {error}")))?;
+    let displays = SystemDesktop::new()
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("read overlay probe displays: {error}")))?;
+    let display = displays
+        .iter()
+        .find(|display| display.current_space.is_some())
+        .ok_or_else(|| {
+            ProbeFailure::Failed("overlay probe found no display showing a Space".into())
+        })?;
+    // The overlay is only created from a Visible Space path; a Space no
+    // display currently shows has no owner display.
+    let space = display
+        .current_space
+        .ok_or_else(|| ProbeFailure::Failed("overlay probe display had no current Space".into()))?;
+    let handle = Rect::new(
+        display.frame.origin.x + 100.0,
+        display.frame.origin.y + 100.0,
+        presentation.slot_drag_handle.width,
+        presentation.slot_drag_handle.height,
+    );
+    interaction.update_slot_drag_handle_for_space(
+        space,
+        Some(SlotDragHandlePlacement {
+            space_id: space,
+            source_slot: 0,
+            source_window: WindowId(1),
+            slot_rect: display.visible_frame,
+            handle_rect: handle,
+        }),
+    );
+    let attributes = interaction.overlay_attributes();
+    let [overlay] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(format!(
+            "overlay probe expected one resident overlay, got {}",
+            attributes.len()
+        )));
+    };
+    if !overlay.is_visible
+        || overlay.ignores_mouse_events
+        || !overlay.nonactivating_panel
+        || !overlay.accepts_first_mouse
+        || !overlay.transient
+        || overlay.can_join_all_spaces
+        || !overlay.ignores_cycle
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "interaction overlay window contract mismatch: {overlay:?}"
+        )));
+    }
+    let expected_shape = Rect::new(
+        handle.origin.x - display.frame.origin.x,
+        handle.origin.y - display.frame.origin.y,
+        handle.size.width,
+        handle.size.height,
+    );
+    if overlay.input_shape_rects != [expected_shape]
+        || overlay.interactive_layer_count != 1
+        || overlay.decoration_layer_count != 0
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "interaction overlay shape/layers mismatch: shape={:?} interactive={} decoration={}",
+            overlay.input_shape_rects,
+            overlay.interactive_layer_count,
+            overlay.decoration_layer_count
+        )));
+    }
+    if (overlay.frame.origin.x - display.frame.origin.x).abs() > 0.5
+        || (overlay.frame.origin.y - display.frame.origin.y).abs() > 0.5
+        || (overlay.frame.size.width - display.frame.size.width).abs() > 0.5
+        || (overlay.frame.size.height - display.frame.size.height).abs() > 0.5
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "interaction overlay frame {:?} is not the owner display frame {:?}",
+            overlay.frame, display.frame
+        )));
+    }
+
+    let primary_height = NSScreen::screens(marker)
+        .objectAtIndex(0)
+        .frame()
+        .size
+        .height;
+    let point = center(handle);
+    let appkit_point = NSPoint::new(point.x, primary_height - point.y);
+    let hit = || NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(appkit_point, 0, marker);
+    let window_number = overlay.window_number;
+    if hit() != window_number {
+        return Err(ProbeFailure::Failed(format!(
+            "overlay probe: handle center was not hit by overlay #{window_number} (got #{})",
+            hit()
+        )));
+    }
+
+    interaction.update_slot_drag_handle_for_space(space, None);
+    let attributes = interaction.overlay_attributes();
+    let [overlay] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "clearing the Slot Drag Handle destroyed the resident overlay".into(),
+        ));
+    };
+    if !overlay.is_visible
+        || !overlay.input_shape_rects.is_empty()
+        || overlay.interactive_layer_count != 0
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "cleared overlay must stay resident with an empty shape: {overlay:?}"
+        )));
+    }
+    if hit() == window_number {
+        return Err(ProbeFailure::Failed(
+            "an empty overlay input shape still captured the hit test".into(),
+        ));
+    }
+    interaction.retain_split_handle_spaces(&BTreeSet::new());
+    if !interaction.overlay_attributes().is_empty() {
+        return Err(ProbeFailure::Failed(
+            "retiring the Known Space set kept an overlay window".into(),
+        ));
+    }
+    probe_log!(
+        "interaction_overlay_contract=pass window:{window_number} space:{} shape_hit:true empty_shape_passthrough:true resident:true",
+        space.0
+    );
+    Ok(())
+}
+
 fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
-    let mut backdrop = spool_platform::SystemBackdrop::new(BackdropPresentationSpec::default())
+    // Drag outlines belong to the Floating overlay; the band paints a
+    // configured padding-band tint only.
+    let mut presentation = BackdropPresentationSpec::default();
+    for state in [
+        &mut presentation.drag_source,
+        &mut presentation.drag_target,
+        &mut presentation.drag_target_active,
+    ] {
+        state.background = BackdropColor::Rgba(255, 255, 255, 32);
+    }
+    let mut backdrop = spool_platform::SystemBackdrop::new(presentation)
         .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
     let space = SpaceId(1);
     let surfaces = [

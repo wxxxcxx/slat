@@ -30,8 +30,8 @@ mod tree;
 mod window;
 
 pub use backdrop::{
-    BackdropCandidates, BackdropPresenting, BackdropSurface, BackdropSurfaceKey, backdrop_surfaces,
-    surface_window,
+    BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
+    backdrop_surfaces, route_backdrop_surfaces, surface_window,
 };
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
 pub use chain::{

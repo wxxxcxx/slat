@@ -6,6 +6,7 @@ mod backdrop;
 mod cg;
 mod hotkeys;
 mod input_shape;
+mod overlay;
 mod presentation;
 mod skylight;
 mod system_capture;

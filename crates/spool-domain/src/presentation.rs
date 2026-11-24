@@ -334,6 +334,41 @@ impl BackdropPresentationSpec {
             collection_behavior: self.collection_behavior,
         }
     }
+
+    /// The part of a state the BelowNormal band presenter paints.
+    ///
+    /// A `Floating` state lives above real windows, so the band never draws it.
+    /// Drag outlines belong to the Floating overlay: a drag band keeps only its
+    /// background tint, which prevents two outlines on the same container
+    /// rectangle. `None` means this layer has nothing to paint for the state.
+    pub fn band_style(&self, state: BackdropState) -> Option<BackdropStyle> {
+        let style = self.surface_style(state);
+        if matches!(style.window_level, PresentationWindowLevel::Floating) {
+            return None;
+        }
+        let style = if state.is_drag() {
+            BackdropStyle {
+                border: None,
+                border_width: 0.0,
+                ..style
+            }
+        } else {
+            style
+        };
+        (style.material.is_some() || style.background.is_some() || style.border.is_some())
+            .then_some(style)
+    }
+
+    /// The border the Floating overlay paints for a state that belongs above
+    /// real windows (`maximized`, and the three drag states once the overlay
+    /// owns their outlines). The overlay is a pure drawing layer here; it never
+    /// contributes to the input shape.
+    pub fn overlay_style(&self, state: BackdropState) -> Option<BackdropStyle> {
+        let style = self.surface_style(state);
+        let owned =
+            matches!(style.window_level, PresentationWindowLevel::Floating) || state.is_drag();
+        (owned && style.border.is_some()).then_some(style)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -360,7 +395,9 @@ impl Default for SlotDragHandlePresentationSpec {
             window_level: PresentationWindowLevel::Floating,
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
-                ignores_cycle: false,
+                // The Slot Drag Handle is a direct-manipulation affordance, not
+                // a business window: it must never enter Cmd+` cycling.
+                ignores_cycle: true,
                 can_join_all_spaces: false,
             },
         }
@@ -453,6 +490,67 @@ mod tests {
         assert!(interaction.collection_behavior.transient);
         assert!(interaction.collection_behavior.ignores_cycle);
         assert!(!interaction.collection_behavior.can_join_all_spaces);
+        assert!(interaction.slot_drag_handle.collection_behavior.transient);
+        assert!(
+            interaction
+                .slot_drag_handle
+                .collection_behavior
+                .ignores_cycle
+        );
+        assert!(
+            !interaction
+                .slot_drag_handle
+                .collection_behavior
+                .can_join_all_spaces
+        );
+    }
+
+    #[test]
+    fn backdrop_layers_split_band_and_floating_overlay_paints() {
+        let backdrop = BackdropPresentationSpec::default();
+
+        // Focus stays a BelowNormal band with its material and border.
+        let focus = backdrop
+            .band_style(BackdropState::Focus)
+            .expect("focus is a band state");
+        assert!(focus.material.is_some());
+        assert!(focus.border.is_some());
+        assert!(backdrop.overlay_style(BackdropState::Focus).is_none());
+
+        // splitResize also stays on the band.
+        let split = backdrop
+            .band_style(BackdropState::SplitResize)
+            .expect("split resize is a band state");
+        assert!(split.background.is_some());
+        assert!(split.border.is_some());
+
+        // The maximized state lives above the covering window.
+        assert!(backdrop.band_style(BackdropState::Maximized).is_none());
+        let maximized = backdrop
+            .overlay_style(BackdropState::Maximized)
+            .expect("maximized belongs to the Floating overlay");
+        assert_eq!(maximized.window_level, PresentationWindowLevel::Floating);
+        assert!(maximized.border.is_some());
+
+        // A drag state with no configured colours paints nowhere.
+        for drag in [
+            BackdropState::DragSource,
+            BackdropState::DragTarget,
+            BackdropState::DragTargetActive,
+        ] {
+            assert!(backdrop.band_style(drag).is_none(), "{drag:?}");
+            assert!(backdrop.overlay_style(drag).is_none(), "{drag:?}");
+        }
+
+        // A background-only drag state remains a band tint and never a border.
+        let mut configured = backdrop;
+        configured.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
+        let band = configured
+            .band_style(BackdropState::DragTarget)
+            .expect("the configured drag tint is a band state");
+        assert!(band.background.is_some());
+        assert!(band.border.is_none());
+        assert_eq!(band.border_width, 0.0);
     }
 
     #[test]

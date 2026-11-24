@@ -44,11 +44,29 @@ impl Rect {
             && point.y >= self.origin.y
             && point.y < self.origin.y + self.size.height
     }
+
+    /// Half-open containment with a half-point tolerance, which absorbs the
+    /// AppKit/CoreGraphics rounding that separates a window frame from the
+    /// container rectangle it should fill.
+    pub fn contains_rect(&self, other: Rect) -> bool {
+        const EPSILON: f64 = 0.5;
+        other.origin.x >= self.origin.x - EPSILON
+            && other.origin.y >= self.origin.y - EPSILON
+            && other.origin.x + other.size.width <= self.origin.x + self.size.width + EPSILON
+            && other.origin.y + other.size.height <= self.origin.y + self.size.height + EPSILON
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{Point, Rect, Size};
+
+    #[test]
+    fn containment_absorbs_half_point_rounding() {
+        let outer = Rect::new(0.0, 25.0, 1000.0, 775.0);
+        assert!(outer.contains_rect(Rect::new(0.4, 25.4, 999.2, 774.2)));
+        assert!(!outer.contains_rect(Rect::new(0.0, 25.0, 1001.0, 775.0)));
+    }
 
     #[test]
     fn rect_is_composed_from_origin_and_size() {

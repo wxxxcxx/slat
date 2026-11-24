@@ -6,6 +6,7 @@ mod debug_seam;
 mod engine_host;
 mod engine_loop;
 mod hotkey_router;
+mod level_dispatch;
 mod profile_store;
 mod snapshot_worker;
 mod standin_host;
@@ -16,6 +17,7 @@ use engine_host::{
 };
 use engine_loop::{MainThreadCall, MainThreadInput};
 use hotkey_router::request_for_binding;
+use level_dispatch::{LevelDispatchBackdrop, SharedInteraction};
 use profile_store::{SlotProfileStore, production_path};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
@@ -180,10 +182,9 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         stage_manager.set_on_change(Some(Box::new(move |observation| {
             let _ = stage_manager_tx.send(MainThreadInput::StageManager(observation));
         })));
-        let backdrop = SystemBackdrop::new(spool_domain::BackdropPresentationSpec::from_config(
-            &engine_config.backdrop,
-        ))
-        .map_err(|error| {
+        let backdrop_presentation =
+            spool_domain::BackdropPresentationSpec::from_config(&engine_config.backdrop);
+        let band = SystemBackdrop::new(backdrop_presentation).map_err(|error| {
             log_event(
                 &run_config.log_path,
                 &run_config.version,
@@ -192,18 +193,30 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             );
             format!("create backdrop: {error}")
         })?;
-        let interaction = SystemInteraction::new(
-            spool_domain::InteractionPresentationSpec::default(),
-        )
-        .map_err(|error| {
-            log_event(
-                &run_config.log_path,
-                &run_config.version,
-                "interaction_overlay_failed",
-                json!({"error": error}),
-            );
-            format!("create interaction overlays: {error}")
-        })?;
+        let interaction = Rc::new(RefCell::new(
+            SystemInteraction::new_with_diagnostics(
+                spool_domain::InteractionPresentationSpec::default(),
+                backdrop_presentation,
+                Box::new(FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::Desktop,
+                )),
+            )
+            .map_err(|error| {
+                log_event(
+                    &run_config.log_path,
+                    &run_config.version,
+                    "interaction_overlay_failed",
+                    json!({"error": error}),
+                );
+                format!("create interaction overlays: {error}")
+            })?,
+        ));
+        let interaction_port = Box::new(SharedInteraction(Rc::clone(&interaction)));
+        // The composition root owns both presenters and dispatches each
+        // backdrop surface by its presentation level (D2). The daemon call
+        // sites stay `present(space, surfaces)`.
+        let backdrop = LevelDispatchBackdrop::new(band, interaction, backdrop_presentation);
 
         let standin_presentation = StandInPresentationSpec {
             corner_radius: engine_config.window_corner_radius,
@@ -247,11 +260,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 events: Box::new(events),
                 pointer: Box::new(pointer),
                 stage_manager: Box::new(stage_manager),
-                ui: EngineUiPorts::new(
-                    Box::new(standins),
-                    Box::new(backdrop),
-                    Box::new(interaction),
-                ),
+                ui: EngineUiPorts::new(Box::new(standins), Box::new(backdrop), interaction_port),
                 profile_store: SlotProfileStore::at(profile_path),
             },
         );

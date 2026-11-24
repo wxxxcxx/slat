@@ -9,7 +9,7 @@ use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSVisualEffectView, NSWindow, NSWindowCollectionBehavior,
     NSWindowLevel, NSWindowStyleMask,
 };
-use objc2_foundation::NSRect;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropState, BackdropStyle, BackdropSurface,
@@ -91,7 +91,7 @@ impl SystemBackdrop {
 
     pub fn frame(&self) -> Rect {
         self.focus_window()
-            .map(|window| appkit_rect_to_engine(window.window.frame()))
+            .map(|window| super::appkit::appkit_rect_to_engine(window.window.frame()))
             .unwrap_or_else(|| Rect::new(0.0, 0.0, 0.0, 0.0))
     }
 
@@ -187,10 +187,7 @@ impl BackdropWindow {
         let window = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(marker),
-                NSRect::new(
-                    objc2_foundation::NSPoint::new(0.0, 0.0),
-                    objc2_foundation::NSSize::new(1.0, 1.0),
-                ),
+                NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
                 NSWindowStyleMask::Borderless,
                 NSBackingStoreType::Buffered,
                 false,
@@ -216,7 +213,12 @@ impl BackdropWindow {
     }
 
     fn present(&mut self, surface: BackdropSurface, presentation: BackdropPresentationSpec) {
-        let style = presentation.surface_style(surface.state);
+        // Drag outlines belong to the Floating overlay; a band surface with no
+        // configured material/background/border has nothing to draw here.
+        let Some(style) = presentation.band_style(surface.state) else {
+            self.hide();
+            return;
+        };
         self.state = surface.state;
         self.corner_radius = surface.corner_radius;
         self.border_width = style.border_width;
@@ -231,9 +233,9 @@ impl BackdropWindow {
             return;
         }
         self.placed_rect = Some(surface.rect);
-        let frame = engine_rect_to_appkit(surface.rect);
+        let frame = super::appkit::engine_rect_to_appkit(surface.rect);
         self.window.setFrame_display(frame, true);
-        let bounds = NSRect::new(objc2_foundation::NSPoint::new(0.0, 0.0), frame.size);
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), frame.size);
         self.content.view().setFrame(bounds);
         if let Some(tint) = &self.tint {
             tint.setFrame(bounds);
@@ -302,10 +304,7 @@ impl BackdropContent {
     fn plain(marker: MainThreadMarker) -> Self {
         let view = objc2_app_kit::NSView::initWithFrame(
             objc2_app_kit::NSView::alloc(marker),
-            NSRect::new(
-                objc2_foundation::NSPoint::new(0.0, 0.0),
-                objc2_foundation::NSSize::new(1.0, 1.0),
-            ),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
         );
         view.setWantsLayer(true);
         Self::Plain(view)
@@ -319,10 +318,7 @@ impl BackdropContent {
     ) -> Self {
         let view = NSVisualEffectView::initWithFrame(
             NSVisualEffectView::alloc(marker),
-            NSRect::new(
-                objc2_foundation::NSPoint::new(0.0, 0.0),
-                objc2_foundation::NSSize::new(1.0, 1.0),
-            ),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
         );
         view.setMaterial(super::presentation::material(material));
         view.setBlendingMode(super::presentation::blending(blending));
@@ -330,33 +326,4 @@ impl BackdropContent {
         view.setWantsLayer(true);
         Self::Material(view)
     }
-}
-
-fn engine_rect_to_appkit(rect: Rect) -> NSRect {
-    let flip_height = primary_display_height();
-    NSRect::new(
-        objc2_foundation::NSPoint::new(
-            rect.origin.x,
-            flip_height - rect.origin.y - rect.size.height,
-        ),
-        objc2_foundation::NSSize::new(rect.size.width, rect.size.height),
-    )
-}
-
-fn appkit_rect_to_engine(rect: NSRect) -> Rect {
-    let flip_height = primary_display_height();
-    Rect::new(
-        rect.origin.x,
-        flip_height - rect.origin.y - rect.size.height,
-        rect.size.width,
-        rect.size.height,
-    )
-}
-
-fn primary_display_height() -> f64 {
-    let marker =
-        MainThreadMarker::new().expect("backdrop geometry reads displays on the main thread");
-    let screens = objc2_app_kit::NSScreen::screens(marker);
-    let frame = screens.objectAtIndex(0).frame();
-    frame.origin.y + frame.size.height
 }

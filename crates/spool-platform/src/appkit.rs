@@ -6,7 +6,7 @@ use dispatch2::{
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen};
 use objc2_core_foundation::CFUUID;
-use objc2_foundation::NSRect;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{DisplayId, Point, Rect};
 use std::ffi::c_void;
 
@@ -52,6 +52,38 @@ pub(crate) fn displays() -> Result<Vec<AppKitDisplay>, String> {
         });
     }
     Ok(displays)
+}
+
+/// Translate an engine-space rectangle (global, top-left, y down) into the
+/// AppKit window-frame coordinates all overlay adapters share.
+pub(crate) fn engine_rect_to_appkit(rect: Rect) -> NSRect {
+    let flip_height = primary_display_height();
+    NSRect::new(
+        NSPoint::new(
+            rect.origin.x,
+            flip_height - rect.origin.y - rect.size.height,
+        ),
+        NSSize::new(rect.size.width, rect.size.height),
+    )
+}
+
+pub(crate) fn appkit_rect_to_engine(rect: NSRect) -> Rect {
+    let flip_height = primary_display_height();
+    Rect::new(
+        rect.origin.x,
+        flip_height - rect.origin.y - rect.size.height,
+        rect.size.width,
+        rect.size.height,
+    )
+}
+
+pub(crate) fn primary_display_height() -> f64 {
+    let marker = MainThreadMarker::new().expect("AppKit display geometry runs on the main thread");
+    NSScreen::screens(marker)
+        .objectAtIndex(0)
+        .frame()
+        .size
+        .height
 }
 
 pub(crate) fn pointer_location() -> Result<Point, String> {

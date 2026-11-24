@@ -124,7 +124,7 @@ pub fn backdrop_surfaces(
         };
         // The resize region owns its padding band; a second surface inside it
         // would stack two colours on the same band.
-        if split_rect.is_some_and(|split| contains_rect(split, container)) {
+        if split_rect.is_some_and(|split| split.contains_rect(container)) {
             continue;
         }
         let Some(state) = WINDOW_STATE_PRIORITY
@@ -153,6 +153,36 @@ pub fn backdrop_surfaces(
     surfaces
 }
 
+/// One presentation pass split between the two resident presenters.
+///
+/// The composition root owns both: `band` draws below real windows, `overlay`
+/// draws above them. A surface may appear in both lists when the state paints a
+/// BelowNormal band and a Floating outline (a configured drag state).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BackdropRouting {
+    pub band: Vec<BackdropSurface>,
+    pub overlay: Vec<BackdropSurface>,
+}
+
+/// Route every surface to the layers that own its paint. The daemon call site
+/// stays a single `present()`: this is the only place that decides which
+/// presenter sees a surface.
+pub fn route_backdrop_surfaces(
+    presentation: &BackdropPresentationSpec,
+    surfaces: &[BackdropSurface],
+) -> BackdropRouting {
+    let mut routing = BackdropRouting::default();
+    for surface in surfaces {
+        if presentation.band_style(surface.state).is_some() {
+            routing.band.push(*surface);
+        }
+        if presentation.overlay_style(surface.state).is_some() {
+            routing.overlay.push(*surface);
+        }
+    }
+    routing
+}
+
 pub trait BackdropPresenting {
     /// `None` hides every retained surface: global pause, Stage Manager, or
     /// shutdown. `Some(space)` replaces only that Space's surfaces; other
@@ -172,17 +202,12 @@ pub fn surface_window(surface: &BackdropSurface) -> Option<WindowId> {
     }
 }
 
-fn contains_rect(outer: Rect, inner: Rect) -> bool {
-    let epsilon = 0.5;
-    inner.origin.x >= outer.origin.x - epsilon
-        && inner.origin.y >= outer.origin.y - epsilon
-        && inner.origin.x + inner.size.width <= outer.origin.x + outer.size.width + epsilon
-        && inner.origin.y + inner.size.height <= outer.origin.y + outer.size.height + epsilon
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{BackdropCandidates, BackdropSurfaceKey, backdrop_surfaces, surface_window};
+    use super::{
+        BackdropCandidates, BackdropSurface, BackdropSurfaceKey, backdrop_surfaces,
+        route_backdrop_surfaces, surface_window,
+    };
     use crate::{
         BackdropColor, BackdropPresentationSpec, BackdropState, ContainerNode, ContainerTree,
         LayoutConfig, LayoutPadding, NodeId, Rect, SplitOrientation, WindowId,
@@ -425,6 +450,76 @@ mod tests {
         assert_eq!(surfaces.len(), 1);
         assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
         assert_eq!(surfaces[0].state, BackdropState::Focus);
+    }
+
+    #[test]
+    fn routing_sends_band_states_to_the_band_and_maximized_to_the_overlay() {
+        let surfaces = [
+            BackdropSurface {
+                key: BackdropSurfaceKey::Window(WindowId(1)),
+                state: BackdropState::Focus,
+                rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+                corner_radius: 16.0,
+            },
+            BackdropSurface {
+                key: BackdropSurfaceKey::Window(WindowId(2)),
+                state: BackdropState::Maximized,
+                rect: Rect::new(0.0, 25.0, 1000.0, 775.0),
+                corner_radius: 10.0,
+            },
+            BackdropSurface {
+                key: BackdropSurfaceKey::SplitResize,
+                state: BackdropState::SplitResize,
+                rect: Rect::new(10.0, 10.0, 200.0, 200.0),
+                corner_radius: 16.0,
+            },
+        ];
+        let routing = route_backdrop_surfaces(&BackdropPresentationSpec::default(), &surfaces);
+        assert_eq!(routing.band.len(), 2);
+        assert_eq!(routing.overlay.len(), 1);
+        assert_eq!(routing.overlay[0].state, BackdropState::Maximized);
+        assert!(
+            routing
+                .band
+                .iter()
+                .all(|surface| surface.state != BackdropState::Maximized)
+        );
+    }
+
+    #[test]
+    fn a_background_only_drag_state_routes_to_the_band_alone() {
+        let mut presentation = BackdropPresentationSpec::default();
+        presentation.drag_target.background = BackdropColor::Rgba(1, 2, 3, 255);
+        let surfaces = [BackdropSurface {
+            key: BackdropSurfaceKey::Window(WindowId(2)),
+            state: BackdropState::DragTarget,
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            corner_radius: 16.0,
+        }];
+        let routing = route_backdrop_surfaces(&presentation, &surfaces);
+        assert_eq!(routing.band.len(), 1);
+        assert!(routing.overlay.is_empty());
+    }
+
+    #[test]
+    fn disabled_states_route_nowhere() {
+        let surfaces = [BackdropSurface {
+            key: BackdropSurfaceKey::Window(WindowId(1)),
+            state: BackdropState::Focus,
+            rect: Rect::new(0.0, 0.0, 100.0, 100.0),
+            corner_radius: 16.0,
+        }];
+        let mut presentation = BackdropPresentationSpec::from_config(&crate::BackdropConfig {
+            enabled: false,
+            ..crate::BackdropConfig::default()
+        });
+        // `enabled = false` clears both configured colours; the default focus
+        // material is not a configured state and is cleared here so the test
+        // really describes an unpainted state.
+        presentation.focus.material = None;
+        let routing = route_backdrop_surfaces(&presentation, &surfaces);
+        assert!(routing.band.is_empty());
+        assert!(routing.overlay.is_empty());
     }
 
     #[test]
