@@ -49,6 +49,10 @@ impl InteractionPresenting for SharedInteraction {
             .update_split_handles_for_space(space, placements);
     }
 
+    fn clear_interaction_presentation(&mut self) {
+        self.0.borrow_mut().clear_interaction_presentation();
+    }
+
     fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         self.0.borrow_mut().retain_split_handle_spaces(spaces);
     }

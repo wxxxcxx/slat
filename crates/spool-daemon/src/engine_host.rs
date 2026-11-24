@@ -471,10 +471,9 @@ where
                 self.backdrop.present(None, &[]);
                 self.cancel_all_pointer_interactions();
                 // Tiling-off is a global mode change, not a Space switch:
-                // retire every resident handle instead of leaving it visible
-                // over unmanaged windows.
-                self.interaction
-                    .retain_split_handle_spaces(&BTreeSet::new());
+                // clear every layer and shape but keep the overlays resident
+                // (D3). Resume repopulates them from the next layout pass.
+                self.interaction.clear_interaction_presentation();
             }
             EngineCommandResult::ToggledFloating { layer: Some(layer) } => {
                 if layer == spool_domain::WindowClass::Floating
@@ -2931,9 +2930,9 @@ where
     fn refresh_visible_split_handles(&mut self) {
         if !self.engine.effective_tiling_enabled() {
             // Tiling-off and global pauses have no interactive handles, even
-            // when an explicit Space command triggers this refresh.
-            self.interaction
-                .retain_split_handle_spaces(&BTreeSet::new());
+            // when an explicit Space command triggers this refresh. The
+            // windows stay resident.
+            self.interaction.clear_interaction_presentation();
             return;
         }
         let visible = match self.visible_spaces() {
@@ -3161,7 +3160,12 @@ where
 
     fn present_backdrop(&mut self) {
         let current_space = self.engine.current_space();
-        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+        if !self.engine.effective_tiling_enabled() {
+            self.interaction.clear_interaction_presentation();
+            self.backdrop.present(None, &[]);
+            return;
+        }
+        if !self.desktop_io_enabled {
             self.hide_slot_drag_handle(current_space);
             self.backdrop.present(None, &[]);
             return;

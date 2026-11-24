@@ -943,7 +943,8 @@ fn parse_container_node(value: &serde_json::Value) -> Result<ContainerNode, Prob
 
 /// The per-Space Floating overlay contract: one resident full-screen panel,
 /// a static input shape equal to the Slot Drag Handle plus every Split Handle
-/// rectangle, and a hit test that follows that shape.
+/// rectangle, layers that survive pause without a window rebuild, and a hit
+/// test that follows the shape.
 fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("overlay contract needs the main thread".into()))?;
@@ -976,27 +977,35 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         8.0,
         64.0,
     );
-    interaction.update_slot_drag_handle_for_space(
-        space,
-        Some(SlotDragHandlePlacement {
-            space_id: space,
-            source_slot: 0,
-            source_window: WindowId(1),
-            slot_rect: display.visible_frame,
-            handle_rect: slot_handle,
-        }),
-    );
-    interaction.update_split_handles_for_space(
-        space,
-        &[SplitHandlePlacement {
-            split_id: spool_domain::NodeId(1),
-            left_child_index: 0,
-            orientation: SplitOrientation::Horizontal,
-            handle_rect: split_handle,
-            parent_rect: display.visible_frame,
-            available_length: display.visible_frame.size.width,
-        }],
-    );
+    let slot_placement = SlotDragHandlePlacement {
+        space_id: space,
+        source_slot: 0,
+        source_window: WindowId(1),
+        slot_rect: display.visible_frame,
+        handle_rect: slot_handle,
+    };
+    let split_placement = SplitHandlePlacement {
+        split_id: spool_domain::NodeId(1),
+        left_child_index: 0,
+        orientation: SplitOrientation::Horizontal,
+        handle_rect: split_handle,
+        parent_rect: display.visible_frame,
+        available_length: display.visible_frame.size.width,
+    };
+    let local = |rect: Rect| {
+        Rect::new(
+            rect.origin.x - display.frame.origin.x,
+            rect.origin.y - display.frame.origin.y,
+            rect.size.width,
+            rect.size.height,
+        )
+    };
+    let show_handles = |interaction: &mut spool_platform::SystemInteraction| {
+        interaction.update_slot_drag_handle_for_space(space, Some(slot_placement.clone()));
+        interaction.update_split_handles_for_space(space, std::slice::from_ref(&split_placement));
+    };
+
+    show_handles(&mut interaction);
     let attributes = interaction.overlay_attributes();
     let [overlay] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(format!(
@@ -1016,23 +1025,17 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             "interaction overlay window contract mismatch: {overlay:?}"
         )));
     }
-    let local = |rect: Rect| {
-        Rect::new(
-            rect.origin.x - display.frame.origin.x,
-            rect.origin.y - display.frame.origin.y,
-            rect.size.width,
-            rect.size.height,
-        )
-    };
     if overlay.input_shape_rects != [local(slot_handle), local(split_handle)]
         || overlay.interactive_layer_count != 2
         || overlay.decoration_layer_count != 0
+        || overlay.estimated_surface_bytes == 0
     {
         return Err(ProbeFailure::Failed(format!(
-            "interaction overlay shape/layers mismatch: shape={:?} interactive={} decoration={}",
+            "interaction overlay shape/layers mismatch: shape={:?} interactive={} decoration={} estimated={}",
             overlay.input_shape_rects,
             overlay.interactive_layer_count,
-            overlay.decoration_layer_count
+            overlay.decoration_layer_count,
+            overlay.estimated_surface_bytes
         )));
     }
     if (overlay.frame.origin.x - display.frame.origin.x).abs() > 0.5
@@ -1045,7 +1048,8 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             overlay.frame, display.frame
         )));
     }
-
+    let window_number = overlay.window_number;
+    let estimated_bytes = overlay.estimated_surface_bytes;
     let primary_height = NSScreen::screens(marker)
         .objectAtIndex(0)
         .frame()
@@ -1059,10 +1063,47 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             marker,
         )
     };
-    let window_number = overlay.window_number;
-    if hit(slot_handle) != window_number || hit(split_handle) != window_number {
+
+    // A Known Space set that still contains the Space must keep the window.
+    interaction.retain_split_handle_spaces(&BTreeSet::from([space]));
+    if interaction.overlay_attributes().len() != 1 {
+        return Err(ProbeFailure::Failed(
+            "retaining the Known Space set destroyed a resident overlay".into(),
+        ));
+    }
+
+    // Pause keeps the window but drops every layer and the shape; resume
+    // repopulates the same window without a rebuild.
+    interaction.clear_interaction_presentation();
+    let attributes = interaction.overlay_attributes();
+    let [paused] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "pausing destroyed the resident overlay".into(),
+        ));
+    };
+    if !paused.is_visible
+        || !paused.input_shape_rects.is_empty()
+        || paused.interactive_layer_count != 0
+        || paused.decoration_layer_count != 0
+        || paused.window_number != window_number
+    {
         return Err(ProbeFailure::Failed(format!(
-            "overlay probe: a handle center was not hit by overlay #{window_number}"
+            "paused overlay must stay resident and click-through: {paused:?}"
+        )));
+    }
+    show_handles(&mut interaction);
+    let attributes = interaction.overlay_attributes();
+    let [resumed] = attributes.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "resuming lost the resident overlay".into(),
+        ));
+    };
+    if resumed.window_number != window_number
+        || resumed.input_shape_rects != [local(slot_handle), local(split_handle)]
+        || resumed.interactive_layer_count != 2
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "resume rebuilt or mis-shaped the overlay: {resumed:?}"
         )));
     }
 
@@ -1109,6 +1150,23 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
     {
         return Err(ProbeFailure::Failed(format!(
             "pure drawing layers changed the input shape or counts: {overlay:?}"
+        )));
+    }
+
+    let outside = Rect::new(
+        display.frame.origin.x + 700.0,
+        display.frame.origin.y + 700.0,
+        1.0,
+        1.0,
+    );
+    if hit(outside) == window_number {
+        return Err(ProbeFailure::Failed(
+            "a point outside every handle was still captured by the overlay".into(),
+        ));
+    }
+    if hit(slot_handle) != window_number || hit(split_handle) != window_number {
+        return Err(ProbeFailure::Failed(format!(
+            "overlay probe: a handle center was not hit by overlay #{window_number}"
         )));
     }
     if hit(decoration) == window_number || hit(maximized) == window_number {
@@ -1168,6 +1226,11 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             "an empty overlay input shape still captured the hit test".into(),
         ));
     }
+    let (overlay_count, estimated_total, resident) = interaction.overlay_memory_report();
+    let resident = resident.ok_or_else(|| {
+        ProbeFailure::Failed("overlay probe could not sample the process footprint".into())
+    })?;
+    interaction.retain_split_handle_spaces(&BTreeSet::new());
     interaction.retain_split_handle_spaces(&BTreeSet::new());
     if !interaction.overlay_attributes().is_empty() {
         return Err(ProbeFailure::Failed(
@@ -1175,7 +1238,7 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         ));
     }
     probe_log!(
-        "interaction_overlay_contract=pass window:{window_number} space:{} shape_hit:true split_union:true empty_shape_passthrough:true resident:true",
+        "interaction_overlay_contract=pass window:{window_number} space:{} shape_hit:true split_union:true empty_shape_passthrough:true resident_pause:true overlay_estimated_bytes:{estimated_bytes} overlay_count:{overlay_count} estimated_total:{estimated_total} resident_bytes:{resident}",
         space.0
     );
     Ok(())

@@ -95,8 +95,7 @@ where
                     .mark_dirty(spool_domain::DirtyReason::StageManagerChanged);
                 if enabled {
                     self.cancel_all_pointer_interactions();
-                    self.interaction
-                        .retain_split_handle_spaces(&std::collections::BTreeSet::new());
+                    self.interaction.clear_interaction_presentation();
                     self.standins.dismiss_all();
                     self.clear_standin_space_rebuilds();
                     self.backdrop.present(None, &[]);

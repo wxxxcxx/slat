@@ -35,12 +35,17 @@ pub trait InteractionPresenting {
     ) {
         self.update_split_handles(placements);
     }
+    /// Global pause, tiling-off or Stage Manager: clear every overlay's layers
+    /// and input shape but keep the windows resident. `retain_split_handle_spaces`
+    /// stays the only planned retirement path (the platform still fails closed
+    /// by dropping overlays when its private input shape breaks).
+    fn clear_interaction_presentation(&mut self) {}
     /// Destroys every interaction window whose Space is not in `spaces`.
     ///
     /// Space switches must pass the Known Space set, never the Visible Space
     /// set: resident handles are hidden and shown by macOS through their Space
     /// collection affinity. An empty set retires every handle, which is the
-    /// daemon-stop and global-pause path.
+    /// daemon-stop path.
     fn retain_split_handle_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
     fn set_cursor(&mut self, cursor: PointerCursor);
 }

@@ -61,7 +61,6 @@ static CAPABILITY: OnceLock<Result<(), String>> = OnceLock::new();
 /// Engine rectangles are global with a top-left origin; the window-local shape
 /// uses the same convention, so this is only the display origin translation.
 /// No `y` flip happens here.
-#[allow(dead_code)] // consumed by the per-Space overlay adapter (02)
 pub(crate) fn window_local_rect(rect: Rect, display_frame: Rect) -> Rect {
     Rect::new(
         rect.origin.x - display_frame.origin.x,
@@ -76,7 +75,6 @@ pub(crate) fn window_local_rect(rect: Rect, display_frame: Rect) -> Rect {
 /// Every boundary is preserved exactly (no inflation); identical rectangles are
 /// collapsed so the region union does not repeat work. Overlapping rectangles
 /// stay overlapping: the private region API performs the union.
-#[allow(dead_code)] // consumed by the per-Space overlay adapter (02)
 pub(crate) fn window_local_rects(rects: &[Rect], display_frame: Rect) -> Vec<Rect> {
     let mut local = Vec::with_capacity(rects.len());
     for rect in rects {
@@ -92,7 +90,6 @@ pub(crate) fn window_local_rects(rects: &[Rect], display_frame: Rect) -> Vec<Rec
 ///
 /// `CALayer` frames use a bottom-left origin inside the window, so only the
 /// vertical axis changes. Values stay in points; backing scale is AppKit's job.
-#[allow(dead_code)] // consumed by the per-Space overlay adapter (02)
 pub(crate) fn appkit_layer_rect(local: Rect, window_height: f64) -> Rect {
     Rect::new(
         local.origin.x,
@@ -142,7 +139,6 @@ pub(crate) fn ensure_supported(marker: MainThreadMarker) -> Result<(), String> {
 /// Run the capability probe and record its one-time conclusion on the caller's
 /// diagnostics sink (the daemon passes the `desktop` category). The per-Space
 /// overlay presenter attaches this in ticket 02.
-#[allow(dead_code)] // attached by the overlay presenter (02); the payload is unit-tested
 pub(crate) fn ensure_supported_with_diagnostics(
     marker: MainThreadMarker,
     diagnostics: &dyn spool_domain::DiagnosticsReporting,

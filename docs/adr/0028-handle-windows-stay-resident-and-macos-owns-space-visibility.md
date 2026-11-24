@@ -27,3 +27,14 @@ Spool 的 Split Handle 与 Slot Drag Handle 是按 Space 绑定的非激活 over
 - Space 切换、应用隐藏不再产生窗口 `orderOut`/`take`；确定性测试可以断言这些事件缺席。
 - 切回访问过的 Space 时把手立即可见；placement 在不可见期间的陈旧由下一次 reconcile 更新。
 - 每个访问过的 Known Space 保留其把手窗口；Known Space 数量有界，窗口不再随切换次数增长。
+
+## 阶段 1 全屏 overlay 的修订（2026-11-24）
+
+`.scratch/overlay-composition/spec.md` 的 D3 把「每个把手一个窗口」换成「每个 Space 一个常驻 Floating
+overlay」。在该形态下本 ADR 的「全局暂停也销毁窗口」被取代：
+
+- 全局暂停、tiling off 与 Stage Manager 暂停不再销毁 overlay。
+  `InteractionPresenting::clear_interaction_presentation` 清空所有 layer 与 input
+  shape，窗口保持 ordered-in；恢复时复用同一个窗口。
+- `retain_split_handle_spaces(空集合)` 只用于 Known Space 集合收缩与 daemon 停止。
+- 「窗口常驻 + macOS 管显隐、按 Known Space 退休」的结论不变。

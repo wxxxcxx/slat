@@ -96,9 +96,10 @@ impl ShapeState {
             &self.handles.borrow(),
             self.display_frame.get(),
         );
-        if self.installed.get() && local == *self.applied.borrow() {
-            return Ok(());
-        }
+        // Always reinstall, even when the logical set is unchanged. macOS owns
+        // hide/show across Spaces and may drop the private region; a skipped
+        // install would then leave the whole window capturing clicks. The
+        // measured cost is ~12-19 us per pass.
         match super::input_shape::apply_to_window(self.window_number.get(), &local) {
             Ok(()) => {
                 *self.applied.borrow_mut() = local;
@@ -427,6 +428,29 @@ impl OverlayWindow {
         }
     }
 
+    /// Global pause: drop every layer and clear the input shape, but keep the
+    /// window ordered in. Resume repopulates the same window.
+    pub(crate) fn clear(&mut self) -> Result<(), String> {
+        // A pause can arrive while a gesture owns the frozen shape; drop the
+        // freeze first so the clear really installs an empty shape.
+        self.shape.drag_active.set(false);
+        if let Some(slot) = &self.slot {
+            slot.layer.setHidden(true);
+        }
+        self.slot = None;
+        for (_, split) in std::mem::take(&mut self.splits) {
+            split.layer.removeFromSuperlayer();
+        }
+        for (_, decoration) in std::mem::take(&mut self.decorations) {
+            decoration.layer.removeFromSuperlayer();
+        }
+        self.recompute_shape()
+    }
+
+    pub(crate) fn estimated_surface_bytes(&self) -> u64 {
+        estimated_surface_bytes(self.display_frame, self.window.backingScaleFactor())
+    }
+
     pub(crate) fn order_out(&self) {
         self.window.orderOut(None);
     }
@@ -528,6 +552,17 @@ fn split_handle_pill_rect(
     }
 }
 
+/// Theoretical backing-store size of one full-screen overlay surface.
+///
+/// 1470x956 at 2x is about 21 MiB, 3008x1692 at 2x (6K) about 78 MiB. The
+/// resident model costs that much per Space, so the number is reported next to
+/// the process footprint instead of being estimated after the fact.
+fn estimated_surface_bytes(frame: Rect, backing_scale: f64) -> u64 {
+    let width = (frame.size.width * backing_scale).max(0.0);
+    let height = (frame.size.height * backing_scale).max(0.0);
+    (width * height * 4.0) as u64
+}
+
 fn pill_layer(
     color: spool_domain::PresentationColor,
     alpha: f64,
@@ -583,6 +618,15 @@ mod tests {
             parent_rect: Rect::new(0.0, 0.0, 1000.0, 800.0),
             available_length: 1000.0,
         }
+    }
+
+    #[test]
+    fn surface_estimates_match_the_research_values() {
+        let laptop = super::estimated_surface_bytes(Rect::new(0.0, 0.0, 1470.0, 956.0), 2.0);
+        assert_eq!(laptop, 22_485_120);
+        assert!((laptop as f64 / (1024.0 * 1024.0) - 21.44).abs() < 0.01);
+        let six_k = super::estimated_surface_bytes(Rect::new(0.0, 0.0, 3008.0, 1692.0), 2.0);
+        assert!((six_k as f64 / (1024.0 * 1024.0) - 77.7).abs() < 0.1);
     }
 
     #[test]

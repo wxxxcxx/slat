@@ -670,6 +670,10 @@ impl InteractionPresenting for RecordingInteraction {
             .borrow_mut()
             .push((space, placements.to_vec()));
     }
+    fn clear_interaction_presentation(&mut self) {
+        self.events.borrow_mut().push("clear-presentation".into());
+    }
+
     fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         self.retained.borrow_mut().push(spaces.clone());
         self.events
@@ -5156,13 +5160,24 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
         "stage-manager pause must clear Slot Drag feedback"
     );
     assert!(
-        interaction.slot_handle_windows.borrow().is_empty(),
-        "stage-manager pause must retire the resident Slot Drag Handles"
+        !interaction.slot_handle_windows.borrow().is_empty(),
+        "stage-manager pause keeps the resident Slot Drag Handles"
     );
-    assert_eq!(
-        interaction.retained.borrow().last(),
-        Some(&BTreeSet::new()),
-        "stage-manager pause must clear split handles"
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "clear-presentation"),
+        "stage-manager pause clears layers and shape without destroying windows"
+    );
+    assert!(
+        !interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "retain:0"),
+        "stage-manager pause is not a retirement"
     );
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
@@ -9849,10 +9864,9 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
         }
 
         assert!(host.slot_drag.is_none(), "{interruption}");
-        assert_eq!(
-            handle_destroyed(&interaction.events),
-            interruption == "stageManager",
-            "{interruption} must not retire resident handle windows; only the global pause does"
+        assert!(
+            !handle_destroyed(&interaction.events),
+            "{interruption} must not retire resident handle windows"
         );
         assert!(
             !last_backdrop_has_drag_state(&world),

@@ -42,6 +42,8 @@ pub struct InteractionWindowAttributes {
     pub interactive_layer_count: usize,
     /// Pure-drawing layers (drag outlines, maximized border); never clickable.
     pub decoration_layer_count: usize,
+    /// Theoretical backing-store size of this full-screen surface.
+    pub estimated_surface_bytes: u64,
 }
 
 impl InteractionWindowAttributes {
@@ -127,6 +129,7 @@ impl SystemInteraction {
                 attributes.input_shape_rects = overlay.shape_rects().to_vec();
                 attributes.interactive_layer_count = overlay.interactive_layer_count();
                 attributes.decoration_layer_count = overlay.decoration_layer_count();
+                attributes.estimated_surface_bytes = overlay.estimated_surface_bytes();
                 attributes
             })
             .collect()
@@ -134,6 +137,34 @@ impl SystemInteraction {
 
     pub const fn current_cursor(&self) -> PointerCursor {
         self.cursor
+    }
+
+    /// `(overlay count, estimated total surface bytes, process footprint)`.
+    /// The estimate is what the resident model costs; the footprint is the
+    /// daemon's real physical memory, which includes it.
+    pub fn overlay_memory_report(&self) -> (usize, u64, Option<u64>) {
+        (
+            self.overlays.len(),
+            self.overlays
+                .values()
+                .map(OverlayWindow::estimated_surface_bytes)
+                .sum(),
+            self.resident_memory_bytes(),
+        )
+    }
+
+    /// The daemon process's physical footprint, sampled on demand. The overlay
+    /// estimate is per Space; this is the real cost those estimates sit in.
+    pub fn resident_memory_bytes(&self) -> Option<u64> {
+        let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
+        let status = unsafe {
+            libc::proc_pid_rusage(
+                std::process::id() as libc::c_int,
+                libc::RUSAGE_INFO_V4,
+                info.as_mut_ptr().cast::<libc::rusage_info_t>(),
+            )
+        };
+        (status == 0).then(|| unsafe { info.assume_init() }.ri_phys_footprint)
     }
 
     fn input_shape_ready(&self) -> bool {
@@ -160,26 +191,61 @@ impl SystemInteraction {
         self.overlays.clear();
     }
 
-    /// The Space's unique owner display. Overlay creation is a Visible Space
-    /// path: a Space no display currently shows has no owner, so it never gets
-    /// a window from a background reconcile.
-    fn overlay_display_frame(&self, space: SpaceId, hint: Option<Rect>) -> Option<Rect> {
-        if let Some(overlay) = self.overlays.get(&space)
-            && hint.is_none_or(|rect| overlay.display_frame().contains_rect(rect))
-        {
-            return Some(overlay.display_frame());
+    fn report_overlay_memory(&self, message: &str, space: SpaceId, overlay: &OverlayWindow) {
+        let Some(diagnostics) = &self.diagnostics else {
+            return;
+        };
+        let per_overlay = overlay.estimated_surface_bytes();
+        let total = per_overlay
+            + self
+                .overlays
+                .values()
+                .map(OverlayWindow::estimated_surface_bytes)
+                .sum::<u64>();
+        let mut fields = BTreeMap::new();
+        fields.insert("space".into(), space.0.to_string());
+        fields.insert("overlayEstimatedBytes".into(), per_overlay.to_string());
+        fields.insert("overlayCount".into(), (self.overlays.len() + 1).to_string());
+        fields.insert("estimatedTotalBytes".into(), total.to_string());
+        if let Some(footprint) = self.resident_memory_bytes() {
+            fields.insert("residentFootprintBytes".into(), footprint.to_string());
         }
-        let displays = super::system_desktop::SystemDesktop::new()
-            .displays()
-            .ok()?;
-        spool_domain::presentation_owner_display(&displays, space).map(|display| display.frame)
+        diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            message,
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
-    fn ensure_overlay(&mut self, space: SpaceId, hint: Option<Rect>) -> Option<&mut OverlayWindow> {
+    /// The Space's unique owner display. Overlay creation is a Visible Space
+    /// path: a Space no display currently shows has no owner, so it never gets
+    /// a window from a background reconcile. Resolving on every pass also moves
+    /// the overlay and recomputes its window-local shape when the display
+    /// topology or resolution changes.
+    fn overlay_display_frame(&self, space: SpaceId) -> Option<Rect> {
+        if let Some(frame) = super::system_desktop::SystemDesktop::new()
+            .displays()
+            .ok()
+            .and_then(|displays| {
+                spool_domain::presentation_owner_display(&displays, space)
+                    .map(|display| display.frame)
+            })
+        {
+            return Some(frame);
+        }
+        // A transient inventory failure must not freeze an existing overlay
+        // on its old shape: keep its frame and let the caller recompute.
+        self.overlays
+            .get(&space)
+            .map(|overlay| overlay.display_frame())
+    }
+
+    fn ensure_overlay(&mut self, space: SpaceId) -> Option<&mut OverlayWindow> {
         if !self.input_shape_ready() {
             return None;
         }
-        let display_frame = self.overlay_display_frame(space, hint)?;
+        let display_frame = self.overlay_display_frame(space)?;
         if let Some(overlay) = self.overlays.get_mut(&space) {
             if overlay.display_frame() != display_frame
                 && let Err(error) = overlay.set_display_frame(display_frame)
@@ -191,6 +257,7 @@ impl SystemInteraction {
         }
         match OverlayWindow::new(self.marker, display_frame, self.presentation) {
             Ok(overlay) => {
+                self.report_overlay_memory("interaction overlay resident", space, &overlay);
                 self.overlays.insert(space, overlay);
                 self.overlays.get_mut(&space)
             }
@@ -216,11 +283,7 @@ impl SystemInteraction {
             }
             return;
         };
-        let hint = surfaces
-            .iter()
-            .find(|surface| presentation.overlay_paint(surface.state).is_some())
-            .map(|surface| surface.rect);
-        if let Some(overlay) = self.ensure_overlay(space, hint) {
+        if let Some(overlay) = self.ensure_overlay(space) {
             overlay.present_decorations(Some(surfaces), &presentation);
         }
     }
@@ -270,8 +333,7 @@ impl InteractionPresenting for SystemInteraction {
             placement.space_id, space,
             "the Slot Drag Handle placement must belong to the updated Space"
         );
-        let hint = placement.handle_rect;
-        let error = match self.ensure_overlay(space, Some(hint)) {
+        let error = match self.ensure_overlay(space) {
             Some(overlay) => overlay.present_slot_handle(Some(placement)).err(),
             None => None,
         };
@@ -305,11 +367,25 @@ impl InteractionPresenting for SystemInteraction {
         space: SpaceId,
         placements: &[SplitHandlePlacement],
     ) {
-        let hint = placements.first().map(|placement| placement.handle_rect);
-        let error = match self.ensure_overlay(space, hint) {
+        let error = match self.ensure_overlay(space) {
             Some(overlay) => overlay.present_split_handles(placements).err(),
             None => None,
         };
+        if let Some(error) = error {
+            self.fail_input_shape(error);
+        }
+    }
+
+    fn clear_interaction_presentation(&mut self) {
+        // Global pause keeps every window resident; only the layers and the
+        // input shape go away so nothing stays clickable.
+        let mut error = None;
+        for overlay in self.overlays.values_mut() {
+            if let Err(failure) = overlay.clear() {
+                error = Some(failure);
+                break;
+            }
+        }
         if let Some(error) = error {
             self.fail_input_shape(error);
         }
@@ -326,6 +402,7 @@ impl InteractionPresenting for SystemInteraction {
             .collect();
         for space in retired {
             if let Some(overlay) = self.overlays.remove(&space) {
+                self.report_overlay_memory("interaction overlay retired", space, &overlay);
                 overlay.order_out();
             }
         }
@@ -416,5 +493,6 @@ pub(crate) fn window_attributes(window: &NSWindow) -> InteractionWindowAttribute
         input_shape_rects: Vec::new(),
         interactive_layer_count: 0,
         decoration_layer_count: 0,
+        estimated_surface_bytes: 0,
     }
 }
