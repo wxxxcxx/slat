@@ -6369,7 +6369,7 @@ fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
     assert_eq!(outcome, RescueOutcome::new(2, 2, 1, 1));
     assert_eq!(
         world.borrow().frames[&WindowId(1)],
-        Rect::new(999.0, 774.0, 2000.0, 1493.927_125_506_073)
+        Rect::new(999.0, 774.0, 2000.0, 1_493.927_125_506_073)
     );
     assert!(world.borrow().frames[&WindowId(9)].origin.x < 1000.0);
     assert!(!diagnostics.0.borrow().iter().any(|event| {
