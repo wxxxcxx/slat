@@ -32,6 +32,11 @@ backdrop = {
   maximized = { background = "none", border = "accent" },
 }
 
+-- Snapshot Proxy traffic lights and the blur band that covers the lights
+-- baked into the snapshot. `enabled = false` restores the plain stand-in;
+-- `blur = false` keeps the buttons but leaves the snapshot's lights visible.
+standinControls = { enabled = true, blur = true }
+
 focusWrapping = "off"
 
 -- Preset focused-window shares visited by the ratio cycle shortcut. Values must

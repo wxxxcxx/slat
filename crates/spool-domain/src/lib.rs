@@ -26,6 +26,7 @@ mod reconcile;
 mod restore;
 mod slot_drag;
 mod standin;
+mod standin_controls;
 mod tree;
 mod window;
 
@@ -41,6 +42,7 @@ pub use chain::{
 pub use config::{
     BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
     LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
+    StandInControlsConfig,
 };
 pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
 pub use engine::{
@@ -104,7 +106,7 @@ pub use presentation::{
     BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
     InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
-    SlotDragHandlePresentationSpec, StandInPresentationSpec,
+    SlotDragHandlePresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,
@@ -117,6 +119,11 @@ pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
 };
 pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
+pub use standin_controls::{
+    ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
+    StandInControlClusterLayout, StandInControlState, StandInControlsPresentation,
+    standin_control_band, standin_control_cluster,
+};
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot, contains_point,

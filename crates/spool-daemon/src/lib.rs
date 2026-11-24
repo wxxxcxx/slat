@@ -23,8 +23,8 @@ use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
 use spool_config::{load_startup, user_config_path};
 use spool_domain::{
-    PointerEventObserving, StageManagerObserving, StandInPresentationSpec, SystemEventObserving,
-    WindowObserving,
+    PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
+    StandInPresentationSpec, SystemEventObserving, WindowObserving,
 };
 use spool_ipc::{
     EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer,
@@ -222,7 +222,11 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             corner_radius: engine_config.window_corner_radius,
             ..StandInPresentationSpec::default()
         };
-        let presenter = SystemStandInPresenter::new(SystemDesktop::new(), standin_presentation)?;
+        let presenter = SystemStandInPresenter::new(
+            SystemDesktop::new(),
+            standin_presentation,
+            StandInControlsPresentationSpec::from_config(&engine_config.standin_controls),
+        )?;
         let snapshots = ThreadedSnapshotWorker::new(
             engine_config.snapshot_refresh_interval_ms,
             SystemDesktop::new(),

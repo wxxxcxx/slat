@@ -32,6 +32,14 @@ pub(crate) fn color(value: PresentationColor) -> objc2::rc::Retained<NSColor> {
         PresentationColor::White => NSColor::whiteColor(),
         PresentationColor::Label => NSColor::labelColor(),
         PresentationColor::Accent => NSColor::controlAccentColor(),
+        PresentationColor::Rgba(red, green, blue, alpha) => {
+            NSColor::colorWithSRGBRed_green_blue_alpha(
+                f64::from(red) / 255.0,
+                f64::from(green) / 255.0,
+                f64::from(blue) / 255.0,
+                f64::from(alpha) / 255.0,
+            )
+        }
     }
 }
 

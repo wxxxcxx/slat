@@ -33,6 +33,7 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage",
   "CGRemoteOperation", "CGError", "CGWindow",
+  "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
   "std", "CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics",
@@ -43,7 +44,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSString", "NSUserDefaults",
 ] }
 objc2-image-io = { version = "0.3.2", default-features = false, features = [
-  "std", "CGImageDestination", "objc2", "objc2-core-graphics",
+  "std", "CGImageDestination", "CGImageSource", "objc2", "objc2-core-graphics",
 ] }
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "libc", "SCScreenshotManager", "SCShareableContent", "SCStream",

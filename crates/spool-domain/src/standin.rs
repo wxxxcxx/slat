@@ -30,6 +30,16 @@ pub trait StandInPresenter {
     /// Maximize uses this to reveal the target before its frame write lands;
     /// the stand-in is dismissed by a later layout/reconcile pass.
     fn reveal_real(&mut self, _stand_in: StandIn) {}
+    /// Fade the stand-in control cluster in or out. The band stays resident.
+    fn set_controls_visible(&mut self, _stand_in: StandIn, _visible: bool) {}
+    /// Replace what the cluster shows: which buttons exist, which are enabled,
+    /// and which one the pointer is on.
+    fn present_controls(
+        &mut self,
+        _stand_in: StandIn,
+        _controls: crate::StandInControlsPresentation,
+    ) {
+    }
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
     /// The platform window number Spool owns for a presented stand-in.

@@ -50,7 +50,10 @@ where
             PointerEvent::MouseDown { origin, point, .. } => {
                 self.begin_pointer_interaction(origin, point);
             }
-            PointerEvent::MouseMoved { point, .. } => self.refresh_pointer_cursor_at(point),
+            PointerEvent::MouseMoved { point, .. } => {
+                self.update_standin_control_hover(point);
+                self.refresh_pointer_cursor_at(point);
+            }
             PointerEvent::MouseDragged { point, .. } => self.update_pointer_drag(point),
             PointerEvent::MouseUp { point, .. } => self.end_pointer_interaction(point),
         }
@@ -182,6 +185,12 @@ where
             self.refresh_pointer_cursor_at(point);
             return;
         }
+        // Hover reveal is driven by pointer motion only. A click on a hidden
+        // cluster must fall through to the ordinary stand-in focus behaviour
+        // instead of both revealing and pressing a button in one event.
+        if self.begin_standin_control_press(point) {
+            return;
+        }
         if let Some(window_id) = self.standins.stand_in_at(point) {
             // A click operates on what is already visible, so a stand-in is
             // only an interaction source while it really belongs to the Space
@@ -239,6 +248,25 @@ where
                 false
             }
         }
+    }
+
+    /// Hover-only variant of the Space check: no diagnosis, because merely
+    /// moving the pointer over a stand-in is not an activation attempt.
+    pub(super) fn stand_in_is_in_pointer_space_quiet(
+        &self,
+        window_id: spool_domain::WindowId,
+        point: spool_domain::Point,
+    ) -> bool {
+        let Ok(displays) = self.desktop.displays() else {
+            return false;
+        };
+        let Some(space) = self.visible_space_under_pointer(point, &displays) else {
+            return false;
+        };
+        matches!(
+            self.desktop.spaces_of_window(window_id),
+            Ok(Some(spaces)) if spaces.contains(&space)
+        )
     }
 
     fn visible_space_under_pointer(
@@ -441,6 +469,10 @@ where
     }
 
     fn update_pointer_drag(&mut self, point: spool_domain::Point) {
+        if self.update_standin_control_drag(point) {
+            self.refresh_pointer_cursor_at(point);
+            return;
+        }
         if self.slot_drag.is_some() {
             let valid = self
                 .slot_drag
@@ -492,6 +524,9 @@ where
     }
 
     fn end_pointer_interaction(&mut self, point: spool_domain::Point) {
+        if self.finish_standin_control_press(point) {
+            return;
+        }
         if let Some(slot_drag) = self.slot_drag.take() {
             let current = self.slot_drag_is_current(&slot_drag);
             let target = current.then(|| slot_drag.target_at(point)).flatten();
@@ -552,7 +587,9 @@ where
     }
 
     fn refresh_pointer_cursor_at(&mut self, point: spool_domain::Point) {
-        let cursor = if self.slot_drag.is_some() {
+        let cursor = if self.controls.pressed().is_some() {
+            PointerCursor::Arrow
+        } else if self.slot_drag.is_some() {
             PointerCursor::ClosedHand
         } else {
             self.split_handle_drag
@@ -668,6 +705,7 @@ where
     /// this: macOS owns handle visibility through Space collection affinity,
     /// and destroying the windows here would force a rebuild on return.
     pub(super) fn cancel_all_pointer_interactions(&mut self) {
+        self.hide_standin_controls();
         self.cancel_split_handle_drag();
         self.slot_drag = None;
         self.slot_drag_hover = None;

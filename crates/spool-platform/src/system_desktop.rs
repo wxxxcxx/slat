@@ -294,6 +294,22 @@ impl WindowReading for SystemDesktop {
         self.snapshots.commit();
     }
 
+    /// A synchronous AX read, called only from the reconcile boundary. The
+    /// WindowServer record supplies the owning process without waiting for a
+    /// fresh AX snapshot generation.
+    fn control_capabilities(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<spool_domain::StandInControlCapabilities>, ReadError> {
+        let Some(pid) = super::cg::window_by_id(window_id)
+            .map_err(|error| ReadError::Platform(error.to_string()))?
+            .map(|window| window.pid)
+        else {
+            return Ok(None);
+        };
+        super::accessibility::control_capabilities(pid, window_id)
+    }
+
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
         let snapshot = self.snapshots.current()?;
         let Some(window) = snapshot.windows_by_id.get(&window_id) else {
