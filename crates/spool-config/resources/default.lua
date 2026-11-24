@@ -22,6 +22,9 @@ windowCornerRadius = 10
 backdrop = {
   enabled = true,
   focus = { background = "none", border = "white" },
+  dragSource = { background = "none", border = "white" },
+  dragTarget = { background = "none", border = "accent" },
+  dragTargetActive = { background = "none", border = "white" },
 }
 
 focusWrapping = "off"

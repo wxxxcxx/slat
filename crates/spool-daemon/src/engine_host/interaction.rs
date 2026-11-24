@@ -149,10 +149,10 @@ where
         }
         let slot_drag = self.begin_slot_drag_at(origin, point);
         if let Some(slot_drag) = slot_drag {
-            let feedback = slot_drag.feedback(None);
             self.slot_drag = Some(slot_drag);
+            self.slot_drag_hover = None;
             self.scheduler.set_gate(ReconcileGate::Dragging, false);
-            self.interaction.present_slot_drag_feedback(&feedback);
+            self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
             return;
         }
@@ -440,13 +440,22 @@ where
     }
 
     fn update_pointer_drag(&mut self, point: spool_domain::Point) {
-        if let Some(slot_drag) = self.slot_drag.as_ref() {
-            let valid = self.slot_drag_is_current(slot_drag);
+        if self.slot_drag.is_some() {
+            let valid = self
+                .slot_drag
+                .as_ref()
+                .is_some_and(|slot_drag| self.slot_drag_is_current(slot_drag));
             if !valid {
                 self.cancel_slot_drag();
             } else {
-                let feedback = slot_drag.feedback_at(Some(point));
-                self.interaction.present_slot_drag_feedback(&feedback);
+                let hover = self
+                    .slot_drag
+                    .as_ref()
+                    .and_then(|slot_drag| slot_drag.window_at(point));
+                if self.slot_drag_hover != hover {
+                    self.slot_drag_hover = hover;
+                    self.present_backdrop();
+                }
             }
         } else if self.split_handle_drag.is_active() {
             let placements = self.current_split_handle_placements();
@@ -501,7 +510,8 @@ where
                     std::collections::BTreeMap::new(),
                 ));
             }
-            self.interaction.present_slot_drag_feedback(&[]);
+            self.slot_drag_hover = None;
+            self.present_backdrop();
             self.scheduler.set_gate(ReconcileGate::Dragging, true);
             self.refresh_pointer_cursor_at(point);
             if let Some(SlotDragTarget { window_id, .. }) = target
@@ -604,7 +614,8 @@ where
 
     pub(super) fn cancel_slot_drag(&mut self) {
         self.slot_drag = None;
-        self.interaction.present_slot_drag_feedback(&[]);
+        self.slot_drag_hover = None;
+        self.present_backdrop();
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
@@ -647,8 +658,9 @@ where
     pub(super) fn cancel_all_pointer_interactions(&mut self) {
         self.cancel_split_handle_drag();
         self.slot_drag = None;
+        self.slot_drag_hover = None;
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
-        self.interaction.present_slot_drag_feedback(&[]);
+        self.present_backdrop();
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
 }

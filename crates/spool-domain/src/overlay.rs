@@ -15,20 +15,6 @@ pub enum PointerCursor {
     VerticalResize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SlotDragFeedbackKind {
-    Source,
-    Target,
-    ActiveTarget,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct SlotDragFeedback {
-    pub slot: usize,
-    pub rect: Rect,
-    pub kind: SlotDragFeedbackKind,
-}
-
 pub trait InteractionPresenting {
     fn update_slot_drag_handle(&mut self, _placement: Option<SlotDragHandlePlacement>) {}
     /// Presents the Slot Drag Handle that belongs to `space`. `None` means the
@@ -41,7 +27,6 @@ pub trait InteractionPresenting {
     ) {
         self.update_slot_drag_handle(placement);
     }
-    fn present_slot_drag_feedback(&mut self, _feedback: &[SlotDragFeedback]) {}
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);
     fn update_split_handles_for_space(
         &mut self,

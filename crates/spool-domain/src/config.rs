@@ -80,6 +80,9 @@ impl BackdropStateConfig {
 pub struct BackdropConfig {
     pub enabled: bool,
     pub focus: BackdropStateConfig,
+    pub drag_source: BackdropStateConfig,
+    pub drag_target: BackdropStateConfig,
+    pub drag_target_active: BackdropStateConfig,
 }
 
 impl Default for BackdropConfig {
@@ -87,6 +90,18 @@ impl Default for BackdropConfig {
         Self {
             enabled: true,
             focus: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+            ),
+            drag_source: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+            ),
+            drag_target: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::Accent),
+            ),
+            drag_target_active: BackdropStateConfig::new(
                 BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::White),
             ),

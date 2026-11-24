@@ -122,6 +122,23 @@ impl SystemBackdrop {
         self.focus_window()
             .map_or(0.0, |window| window.border_width)
     }
+
+    /// Visible drag-state surfaces of the active Space, for the system probe's
+    /// AppKit contract check.
+    pub fn drag_surface_attributes(
+        &self,
+    ) -> Vec<super::system_interaction::InteractionWindowAttributes> {
+        let Some(space) = self.active_space else {
+            return Vec::new();
+        };
+        self.windows
+            .iter()
+            .filter(|((window_space, _), window)| {
+                *window_space == space && window.state.is_drag() && window.window.isVisible()
+            })
+            .map(|(_, window)| super::system_interaction::window_attributes(&window.window, None))
+            .collect()
+    }
 }
 
 impl BackdropPresenting for SystemBackdrop {

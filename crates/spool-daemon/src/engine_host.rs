@@ -249,6 +249,9 @@ where
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,
     slot_drag: Option<SlotDragState>,
+    /// The target window currently under the pointer during a Slot Drag. It is
+    /// presentation-only; resolution still comes from the frozen gesture.
+    slot_drag_hover: Option<WindowId>,
     desktop_io_enabled: bool,
     /// Whether the command being executed deferred at least one window write
     /// because its live facts were unreadable. Reset per command; the RPC layer
@@ -334,6 +337,7 @@ where
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
             slot_drag: None,
+            slot_drag_hover: None,
             desktop_io_enabled: true,
             layout_deferred: false,
             floating_geometry_settling: false,
@@ -3119,8 +3123,23 @@ where
         });
         self.present_slot_drag_handle(current_space, slot_drag_handle);
 
+        let (drag_source, drag_targets, drag_target_active) = match self
+            .slot_drag
+            .as_ref()
+            .filter(|slot_drag| self.slot_drag_is_current(slot_drag))
+        {
+            Some(slot_drag) => (
+                Some(slot_drag.source_window()),
+                slot_drag.target_windows().collect(),
+                self.slot_drag_hover,
+            ),
+            None => (None, Vec::new(), None),
+        };
         let candidates = BackdropCandidates {
             focus: focus_owner.tiling_window_id(),
+            drag_source,
+            drag_targets,
+            drag_target_active,
             ..BackdropCandidates::default()
         };
         let surfaces = backdrop_surfaces(

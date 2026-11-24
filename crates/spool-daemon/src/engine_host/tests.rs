@@ -5,7 +5,7 @@ use super::{
 use crate::standin_host::EngineStandIns;
 use spool_domain::SystemEvent;
 use spool_domain::{
-    BackdropPresenting, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
+    BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
     ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
     DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand, EngineCommandResult, EngineState,
     FloatingMoveOutcome, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
@@ -624,16 +624,6 @@ impl InteractionPresenting for RecordingInteraction {
         }
     }
 
-    fn present_slot_drag_feedback(&mut self, feedback: &[spool_domain::SlotDragFeedback]) {
-        self.events.borrow_mut().push(format!(
-            "slot-feedback:{}",
-            feedback
-                .iter()
-                .map(|feedback| format!("{:?}:{}", feedback.kind, feedback.slot))
-                .collect::<Vec<_>>()
-                .join(",")
-        ));
-    }
     fn update_split_handles(&mut self, placements: &[spool_domain::SplitHandlePlacement]) {
         self.calls.borrow_mut().push((SpaceId(0), placements.len()));
     }
@@ -1082,6 +1072,38 @@ fn host_with_state_and_config(
 
 fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
     host_with_state().0
+}
+
+/// Whether any presentation of the recorded run contained a drag surface.
+fn presented_drag_state(world: &Rc<RefCell<TestWorld>>) -> bool {
+    world
+        .borrow()
+        .backdrop
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|surface| surface.state.is_drag())
+}
+
+fn presented_drag_state_of(world: &Rc<RefCell<TestWorld>>, state: BackdropState) -> bool {
+    world
+        .borrow()
+        .backdrop
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|surface| surface.state == state)
+}
+
+/// Whether the most recent presentation still carries a drag surface.
+fn last_backdrop_has_drag_state(world: &Rc<RefCell<TestWorld>>) -> bool {
+    world
+        .borrow()
+        .backdrop
+        .last()
+        .cloned()
+        .flatten()
+        .is_some_and(|surfaces| surfaces.iter().any(|surface| surface.state.is_drag()))
 }
 
 fn scripted_window(id: u32) -> LiveWindow {
@@ -4927,11 +4949,7 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
     assert_eq!(*standins.dismiss_all_calls.borrow(), 1);
     assert_eq!(world.borrow().backdrop.last(), Some(&None));
     assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event == "slot-feedback:"),
+        !last_backdrop_has_drag_state(&world),
         "stage-manager pause must clear Slot Drag feedback"
     );
     assert!(
@@ -8241,16 +8259,31 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         reads_before + 1,
         "MouseDown snapshots the current display's window facts once"
     );
-    let initial_feedback = interaction
-        .events
+    let surfaces = world
         .borrow()
-        .iter()
-        .find(|event| event.starts_with("slot-feedback:"))
+        .backdrop
+        .last()
         .cloned()
-        .expect("MouseDown presents the source and candidate target feedback");
-    assert_eq!(initial_feedback.matches("Target:").count(), 3);
-    assert!(initial_feedback.contains(&format!("Source:{}", handle.source_slot)));
-    assert!(!initial_feedback.contains("ActiveTarget"));
+        .flatten()
+        .expect("MouseDown presents the source and candidate target surfaces");
+    assert_eq!(
+        surfaces
+            .iter()
+            .filter(|surface| surface.state == BackdropState::DragTarget)
+            .count(),
+        3
+    );
+    assert!(
+        surfaces
+            .iter()
+            .any(|surface| surface.state == BackdropState::DragSource
+                && surface.key == BackdropSurfaceKey::Window(handle.source_window))
+    );
+    assert!(
+        !surfaces
+            .iter()
+            .any(|surface| surface.state == BackdropState::DragTargetActive)
+    );
     host.on_pointer_event(PointerEvent::MouseDragged {
         origin: PointerOrigin::Local,
         point: target_center,
@@ -8310,20 +8343,11 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
         "successful Slot Drag must not enqueue a settled reconcile"
     );
     assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event.contains("ActiveTarget:2"))
+        presented_drag_state_of(&world, BackdropState::DragTargetActive),
+        "the hovered target is painted as the active one"
     );
-    assert_eq!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .rfind(|event| event.starts_with("slot-feedback:"))
-            .map(String::as_str),
-        Some("slot-feedback:"),
+    assert!(
+        !last_backdrop_has_drag_state(&world),
         "MouseUp clears every Slot feedback surface"
     );
 
@@ -8440,11 +8464,7 @@ fn system_windowserver_windows_never_mask_a_slot_drag_target() {
         "the swap keeps focus following the dragged content"
     );
     assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event.contains("ActiveTarget:2")),
+        presented_drag_state_of(&world, BackdropState::DragTargetActive),
         "the hovered target is painted as the active one"
     );
 }
@@ -8767,11 +8787,7 @@ fn a_slot_drag_handle_press_survives_an_invalidated_window_inventory() {
         "the pointer path releases the pinned generation when it is done"
     );
     assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event.starts_with("slot-feedback:") && event.contains("Source:")),
+        presented_drag_state(&world),
         "the drag starts with the source Slot presented"
     );
 }
@@ -8822,11 +8838,7 @@ fn a_slot_drag_handle_press_reads_windowserver_bounds_without_waiting_for_ax() {
         "the press must not wait for an AX snapshot generation"
     );
     assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event.starts_with("slot-feedback:") && event.contains("Source:")),
+        presented_drag_state(&world),
         "the drag starts with the source Slot presented"
     );
 }
@@ -8990,9 +9002,15 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
         origin: PointerOrigin::Local,
         point: handle_center,
     });
-    let feedback = host.slot_drag.as_ref().unwrap().feedback(None);
-    assert_eq!(feedback.len(), 1);
-    assert_eq!(feedback[0].kind, spool_domain::SlotDragFeedbackKind::Source);
+    let surfaces = world
+        .borrow()
+        .backdrop
+        .last()
+        .cloned()
+        .flatten()
+        .unwrap_or_default();
+    assert_eq!(surfaces.len(), 1);
+    assert_eq!(surfaces[0].state, BackdropState::DragSource);
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Local,
         point: handle_center,
@@ -9010,13 +9028,7 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
         Some("cursor:OpenHand"),
         "an invalid release over the Handle restores its ordinary hover cursor"
     );
-    assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event == "slot-feedback:")
-    );
+    assert!(!last_backdrop_has_drag_state(&world));
 }
 
 #[test]
@@ -9065,11 +9077,10 @@ fn slot_drag_any_tracked_window_loss_cancels_before_release() {
             .slot_drag
             .as_ref()
             .unwrap()
-            .feedback(None)
-            .into_iter()
-            .find(|feedback| feedback.kind == spool_domain::SlotDragFeedbackKind::Target)
+            .targets()
+            .next()
             .unwrap()
-            .rect;
+            .slot_rect;
         let target_center = Point::new(
             target_rect.origin.x + target_rect.size.width / 2.0,
             target_rect.origin.y + target_rect.size.height / 2.0,
@@ -9137,11 +9148,10 @@ fn slot_drag_profile_change_cancels_before_the_old_target_can_commit() {
         .slot_drag
         .as_ref()
         .unwrap()
-        .feedback(None)
-        .into_iter()
-        .find(|feedback| feedback.kind == spool_domain::SlotDragFeedbackKind::Target)
+        .targets()
+        .next()
         .unwrap()
-        .rect;
+        .slot_rect;
     let target_center = Point::new(
         target_rect.origin.x + target_rect.size.width / 2.0,
         target_rect.origin.y + target_rect.size.height / 2.0,
@@ -9219,11 +9229,10 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
         .slot_drag
         .as_ref()
         .unwrap()
-        .feedback(None)
-        .into_iter()
-        .find(|feedback| feedback.kind == spool_domain::SlotDragFeedbackKind::Target)
+        .targets()
+        .next()
         .unwrap()
-        .rect;
+        .slot_rect;
     let target_center = Point::new(
         target_rect.origin.x + target_rect.size.width / 2.0,
         target_rect.origin.y + target_rect.size.height / 2.0,
@@ -9236,13 +9245,7 @@ fn slot_drag_source_disappearance_cancels_without_commit_or_drag_dirty_mark() {
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     assert!(host.slot_drag.is_none());
-    assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event == "slot-feedback:")
-    );
+    assert!(!last_backdrop_has_drag_state(&world));
     assert_eq!(
         interaction.events.borrow().last().map(String::as_str),
         Some("cursor:Arrow")
@@ -9327,11 +9330,10 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
             .slot_drag
             .as_ref()
             .unwrap()
-            .feedback(None)
-            .into_iter()
-            .find(|feedback| feedback.kind == spool_domain::SlotDragFeedbackKind::Target)
+            .targets()
+            .next()
             .unwrap()
-            .rect;
+            .slot_rect;
         let target_center = Point::new(
             target_rect.origin.x + target_rect.size.width / 2.0,
             target_rect.origin.y + target_rect.size.height / 2.0,
@@ -9362,11 +9364,7 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
             "{interruption} must not retire resident handle windows; only the global pause does"
         );
         assert!(
-            interaction
-                .events
-                .borrow()
-                .iter()
-                .any(|event| event == "slot-feedback:"),
+            !last_backdrop_has_drag_state(&world),
             "{interruption} clears Slot feedback"
         );
         assert!(
@@ -9489,9 +9487,8 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     let events = interaction.events.borrow();
     assert!(!events.iter().any(|event| event == "cursor:ClosedHand"));
     assert!(
-        !events
-            .iter()
-            .any(|event| event.starts_with("slot-feedback:"))
+        !presented_drag_state(&world),
+        "native drags never present a backdrop state"
     );
     assert!(
         !events
@@ -9593,13 +9590,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
             "occluder {occluder:?} must prevent a Slot swap"
         );
         assert_eq!(world.borrow().interactive_writes, writes_before);
-        assert!(
-            interaction
-                .events
-                .borrow()
-                .iter()
-                .any(|event| event == "slot-feedback:")
-        );
+        assert!(!last_backdrop_has_drag_state(&world));
     }
 }
 

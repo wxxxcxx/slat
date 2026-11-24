@@ -274,14 +274,14 @@ _避免_：floating resize、display move（前者改变尺寸，后者改变显
 ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为目标，不显示以窗口矩形为中心的 Drop Zone。
 
 **Slot Drag（拖到槽位）**：
-由 Spool 自有的 **Slot Drag Handle** 发起、以另一个平铺 Slot 为目标的指针交互。松手时只交换源与目标 Slot 中的内容，Slot Profile 与槽位几何不变。
+由 Spool 自有的 **Slot Drag Handle** 发起、以另一个平铺 Slot 为目标的指针交互。松手时只交换源与目标 Slot 中的内容，Slot Profile 与槽位几何不变。拖动期间源槽位显示 `dragSource` **Backdrop State**，每个候选目标显示 `dragTarget`，指针悬停的那个显示 `dragTargetActive`。
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
 挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。每个 Known Space 持有自己的常驻窗口，placement 随该 Space 的聚焦平铺 Slot 变化；当前 Space 没有平铺焦点时窗口隐藏但保留实例。
 
 **Resident Handle Window（常驻把手窗口）**：
-Split Handle 与 Slot Drag Handle 的窗口生命周期模型。窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；placement 变化只移动窗口，「取消手势」只清 pointer/Gate/cursor/feedback，不 `orderOut`、不销毁。只有边界或容器消失、Space 不再 Known、或 daemon 停止时才销毁。见 ADR-0028。
+Split Handle 与 Slot Drag Handle 的窗口生命周期模型。窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；placement 变化只移动窗口，「取消手势」只清 pointer/Gate/cursor 与该 Space 的拖动状态 **Backdrop Surface**，不 `orderOut`、不销毁。只有边界或容器消失、Space 不再 Known、或 daemon 停止时才销毁。见 ADR-0028。
 _避免_：全局浮层、每次切换重建（前者跨 Space 误显，后者制造切换空白期）
 
 ### 空间、屏幕与对账（Space / Display / Reconciliation）

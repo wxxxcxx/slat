@@ -117,7 +117,10 @@ fn read_backdrop(
             return Err(prefixed("backdrop has a non-string field name"));
         };
         let key = key.to_str()?.to_owned();
-        if !matches!(key.as_str(), "enabled" | "focus") {
+        if !matches!(
+            key.as_str(),
+            "enabled" | "focus" | "dragSource" | "dragTarget" | "dragTargetActive"
+        ) {
             return Err(prefixed(format!("backdrop has unknown field '{key}'")));
         }
     }
@@ -131,8 +134,17 @@ fn read_backdrop(
             )));
         }
     };
-    let focus = read_backdrop_state(&table, "focus", built_in.focus)?;
-    Ok(BackdropConfig { enabled, focus })
+    Ok(BackdropConfig {
+        enabled,
+        focus: read_backdrop_state(&table, "focus", built_in.focus)?,
+        drag_source: read_backdrop_state(&table, "dragSource", built_in.drag_source)?,
+        drag_target: read_backdrop_state(&table, "dragTarget", built_in.drag_target)?,
+        drag_target_active: read_backdrop_state(
+            &table,
+            "dragTargetActive",
+            built_in.drag_target_active,
+        )?,
+    })
 }
 
 fn read_backdrop_state(
@@ -573,7 +585,7 @@ mod tests {
         );
 
         let configured = parse_source(
-            r##"backdrop = { enabled = false, focus = { background = "#11223344", border = "accent" } }"##,
+            r##"backdrop = { enabled = false, focus = { background = "#11223344", border = "accent" }, dragSource = { border = "#00FF00" }, dragTargetActive = { background = "accent" } }"##,
             "config.lua",
         )
         .unwrap();
@@ -585,6 +597,18 @@ mod tests {
         assert_eq!(
             configured.backdrop.focus.border,
             BackdropColor::Semantic(PresentationColor::Accent)
+        );
+        assert_eq!(
+            configured.backdrop.drag_source.border,
+            BackdropColor::Rgba(0x00, 0xFF, 0x00, 0xFF)
+        );
+        assert_eq!(
+            configured.backdrop.drag_target_active.background,
+            BackdropColor::Semantic(PresentationColor::Accent)
+        );
+        assert_eq!(
+            configured.backdrop.drag_target,
+            LayoutConfig::default().backdrop.drag_target
         );
 
         let partial = parse_source(

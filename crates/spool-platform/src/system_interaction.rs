@@ -11,10 +11,8 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor,
-    PresentationCollectionBehavior, PresentationColor, PresentationWindowLevel, Rect,
-    SlotDragFeedback, SlotDragFeedbackKind, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement,
-    WindowId,
+    InteractionPresentationSpec, InteractionPresenting, NodeId, PointerCursor, Rect,
+    SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, WindowId,
 };
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
@@ -165,12 +163,6 @@ struct SlotDragHandleWindow {
     placement: SlotDragHandlePlacement,
 }
 
-struct SlotDragFeedbackWindow {
-    window: Retained<NSWindow>,
-    content: Retained<NSView>,
-    kind: SlotDragFeedbackKind,
-}
-
 /// Production overlays for Slot Drag and every split handle.
 pub struct SystemInteraction {
     marker: MainThreadMarker,
@@ -179,7 +171,6 @@ pub struct SystemInteraction {
     /// destroy these windows; macOS hides and shows each through its Space
     /// collection affinity.
     slot_drag_handles: BTreeMap<SpaceId, SlotDragHandleWindow>,
-    slot_drag_feedback: Vec<SlotDragFeedbackWindow>,
     cursor: PointerCursor,
     presentation: InteractionPresentationSpec,
 }
@@ -193,7 +184,6 @@ impl SystemInteraction {
             marker,
             handles: BTreeMap::new(),
             slot_drag_handles: BTreeMap::new(),
-            slot_drag_feedback: Vec::new(),
             cursor: PointerCursor::Arrow,
             presentation,
         })
@@ -203,14 +193,6 @@ impl SystemInteraction {
         self.handles
             .values()
             .map(|handle| window_attributes(&handle.window, handle.tracking.as_ref()))
-            .collect()
-    }
-
-    pub fn slot_drag_feedback_attributes(&self) -> Vec<InteractionWindowAttributes> {
-        self.slot_drag_feedback
-            .iter()
-            .filter(|feedback| feedback.window.isVisible())
-            .map(|feedback| window_attributes(&feedback.window, None))
             .collect()
     }
 
@@ -272,30 +254,6 @@ impl InteractionPresenting for SystemInteraction {
         handle.pill.setFrame(bounds);
         handle.update_tracking_area(bounds);
         handle.window.orderFrontRegardless();
-    }
-
-    fn present_slot_drag_feedback(&mut self, feedback: &[SlotDragFeedback]) {
-        if feedback.is_empty() {
-            for window in &self.slot_drag_feedback {
-                window.window.orderOut(None);
-            }
-            self.slot_drag_feedback.clear();
-            return;
-        }
-        while self.slot_drag_feedback.len() < feedback.len() {
-            let kind = feedback[self.slot_drag_feedback.len()].kind;
-            self.slot_drag_feedback.push(SlotDragFeedbackWindow::new(
-                self.marker,
-                kind,
-                self.presentation,
-            ));
-        }
-        for (window, feedback) in self.slot_drag_feedback.iter_mut().zip(feedback) {
-            window.present(*feedback, self.presentation);
-        }
-        for window in self.slot_drag_feedback.iter().skip(feedback.len()) {
-            window.window.orderOut(None);
-        }
     }
 
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]) {
@@ -557,104 +515,6 @@ impl SlotDragHandleWindow {
     }
 }
 
-struct SlotDragFeedbackStyle {
-    border_color: PresentationColor,
-    border_width: f64,
-    border_alpha: f64,
-    corner_radius: f64,
-    window_level: PresentationWindowLevel,
-    collection_behavior: PresentationCollectionBehavior,
-}
-
-impl SlotDragFeedbackWindow {
-    fn new(
-        marker: MainThreadMarker,
-        kind: SlotDragFeedbackKind,
-        presentation: InteractionPresentationSpec,
-    ) -> Self {
-        let style = slot_drag_feedback_style(presentation, kind);
-        let window = borderless_window(
-            marker,
-            true,
-            super::presentation::window_level(style.window_level),
-        );
-        window.setCollectionBehavior(super::presentation::behavior(style.collection_behavior));
-        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-        let content = NSView::initWithFrame(NSView::alloc(marker), frame);
-        content.setWantsLayer(true);
-        window.setContentView(Some(&content));
-        Self {
-            window,
-            content,
-            kind,
-        }
-    }
-
-    fn present(&mut self, feedback: SlotDragFeedback, presentation: InteractionPresentationSpec) {
-        let style = slot_drag_feedback_style(presentation, feedback.kind);
-        self.kind = feedback.kind;
-        self.window
-            .setLevel(super::presentation::window_level(style.window_level));
-        self.window
-            .setCollectionBehavior(super::presentation::behavior(style.collection_behavior));
-        let frame = engine_rect_to_appkit(feedback.rect);
-        self.window.setFrame_display(frame, true);
-        self.content
-            .setFrame(NSRect::new(NSPoint::new(0.0, 0.0), frame.size));
-        if let Some(layer) = self.content.layer() {
-            layer.setCornerRadius(style.corner_radius);
-            layer.setMasksToBounds(true);
-            layer.setBorderWidth(style.border_width);
-            let color = super::presentation::color(style.border_color)
-                .colorWithAlphaComponent(style.border_alpha);
-            layer.setBorderColor(Some(&color.CGColor()));
-            layer.setBackgroundColor(Some(&NSColor::clearColor().CGColor()));
-        }
-        self.window.orderFrontRegardless();
-    }
-}
-
-fn slot_drag_feedback_style(
-    presentation: InteractionPresentationSpec,
-    kind: SlotDragFeedbackKind,
-) -> SlotDragFeedbackStyle {
-    match kind {
-        SlotDragFeedbackKind::Source => {
-            let source = presentation.slot_drag_source;
-            SlotDragFeedbackStyle {
-                border_color: source.border_color,
-                border_width: source.border_width,
-                border_alpha: source.border_alpha,
-                corner_radius: source.corner_radius,
-                window_level: source.window_level,
-                collection_behavior: source.collection_behavior,
-            }
-        }
-        SlotDragFeedbackKind::Target => {
-            let target = presentation.slot_drag_target;
-            SlotDragFeedbackStyle {
-                border_color: target.border_color,
-                border_width: target.border_width,
-                border_alpha: target.border_alpha,
-                corner_radius: target.corner_radius,
-                window_level: target.window_level,
-                collection_behavior: target.collection_behavior,
-            }
-        }
-        SlotDragFeedbackKind::ActiveTarget => {
-            let target = presentation.slot_drag_target;
-            SlotDragFeedbackStyle {
-                border_color: target.active_border_color,
-                border_width: target.active_border_width,
-                border_alpha: target.active_border_alpha,
-                corner_radius: target.corner_radius,
-                window_level: target.window_level,
-                collection_behavior: target.collection_behavior,
-            }
-        }
-    }
-}
-
 fn tracking_options() -> NSTrackingAreaOptions {
     NSTrackingAreaOptions::MouseEnteredAndExited
         | NSTrackingAreaOptions::MouseMoved
@@ -685,29 +545,7 @@ fn borderless_panel(
     panel
 }
 
-fn borderless_window(
-    marker: MainThreadMarker,
-    ignores_mouse_events: bool,
-    level: objc2_app_kit::NSWindowLevel,
-) -> Retained<NSWindow> {
-    let window = unsafe {
-        NSWindow::initWithContentRect_styleMask_backing_defer(
-            NSWindow::alloc(marker),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
-            NSWindowStyleMask::Borderless,
-            NSBackingStoreType::Buffered,
-            false,
-        )
-    };
-    window.setOpaque(false);
-    window.setBackgroundColor(Some(&NSColor::clearColor()));
-    window.setHasShadow(false);
-    window.setIgnoresMouseEvents(ignores_mouse_events);
-    window.setLevel(level);
-    window
-}
-
-fn window_attributes(
+pub(crate) fn window_attributes(
     window: &NSWindow,
     tracking: Option<&Retained<NSTrackingArea>>,
 ) -> InteractionWindowAttributes {

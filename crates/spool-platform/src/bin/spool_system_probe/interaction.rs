@@ -4,8 +4,8 @@ use super::restore_probes::{
 };
 use super::*;
 use spool_domain::{
-    InteractionPresenting, ProcessId, SlotDragFeedback, SlotDragFeedbackKind, SpaceId,
-    SplitHandlePlacement, SplitOrientation, WindowLayer,
+    BackdropSurface, BackdropSurfaceKey, InteractionPresenting, ProcessId, SpaceId,
+    SplitHandlePlacement, SplitOrientation, WindowId, WindowLayer,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -411,7 +411,7 @@ fn run_native_input_pass_through(
 }
 
 /// Daemon-owned, visible non-normal windows containing `point`. A native drag
-/// must never leave a Slot Drag feedback or handle surface here.
+/// must never leave a Slot Drag backdrop or handle surface here.
 pub(super) fn daemon_overlays_at(
     windows: &[spool_domain::Window],
     daemon_pid: ProcessId,
@@ -822,7 +822,7 @@ fn wait_for_slot_drag_handle(
 }
 
 fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
-    verify_slot_drag_feedback_window_contract()?;
+    verify_slot_drag_backdrop_contract()?;
     let presentation = spool_domain::InteractionPresentationSpec::default();
     let mut interaction = spool_platform::SystemInteraction::new(presentation)
         .map_err(|error| ProbeFailure::Failed(format!("create Split Handle probe: {error}")))?;
@@ -866,33 +866,36 @@ fn verify_split_handle_window_contract() -> Result<(), ProbeFailure> {
     Ok(())
 }
 
-fn verify_slot_drag_feedback_window_contract() -> Result<(), ProbeFailure> {
-    let presentation = spool_domain::InteractionPresentationSpec::default();
-    let mut interaction = spool_platform::SystemInteraction::new(presentation)
+fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
+    let mut backdrop = spool_platform::SystemBackdrop::new(BackdropPresentationSpec::default())
         .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
-    let feedback = [
-        SlotDragFeedback {
-            slot: 0,
+    let space = SpaceId(1);
+    let surfaces = [
+        BackdropSurface {
+            key: BackdropSurfaceKey::Window(WindowId(1)),
+            state: BackdropState::DragSource,
             rect: Rect::new(20.0, 20.0, 240.0, 180.0),
-            kind: SlotDragFeedbackKind::Source,
+            corner_radius: 16.0,
         },
-        SlotDragFeedback {
-            slot: 1,
+        BackdropSurface {
+            key: BackdropSurfaceKey::Window(WindowId(2)),
+            state: BackdropState::DragTarget,
             rect: Rect::new(280.0, 20.0, 240.0, 180.0),
-            kind: SlotDragFeedbackKind::Target,
+            corner_radius: 16.0,
         },
-        SlotDragFeedback {
-            slot: 2,
+        BackdropSurface {
+            key: BackdropSurfaceKey::Window(WindowId(3)),
+            state: BackdropState::DragTargetActive,
             rect: Rect::new(540.0, 20.0, 240.0, 180.0),
-            kind: SlotDragFeedbackKind::ActiveTarget,
+            corner_radius: 16.0,
         },
     ];
-    interaction.present_slot_drag_feedback(&feedback);
-    let attributes = interaction.slot_drag_feedback_attributes();
-    if attributes.len() != feedback.len() {
+    backdrop.present(Some(space), &surfaces);
+    let attributes = backdrop.drag_surface_attributes();
+    if attributes.len() != surfaces.len() {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag feedback probe expected {} windows, got {}",
-            feedback.len(),
+            "Slot Drag backdrop probe expected {} windows, got {}",
+            surfaces.len(),
             attributes.len()
         )));
     }
@@ -907,17 +910,37 @@ fn verify_slot_drag_feedback_window_contract() -> Result<(), ProbeFailure> {
             || !window.ignores_cycle
     }) {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag feedback window contract mismatch: {attributes:?}"
+            "Slot Drag backdrop window contract mismatch: {attributes:?}"
         )));
     }
-    interaction.present_slot_drag_feedback(&[]);
-    if !interaction.slot_drag_feedback_attributes().is_empty() {
+    let window_numbers = attributes
+        .iter()
+        .map(|window| window.window_number)
+        .collect::<Vec<_>>();
+    // Hover moves the active state between two existing targets. Stable keys
+    // must reuse the same AppKit windows instead of creating new ones.
+    let mut hovered = surfaces;
+    hovered[1].state = BackdropState::DragTargetActive;
+    hovered[2].state = BackdropState::DragTarget;
+    backdrop.present(Some(space), &hovered);
+    let hovered_numbers = backdrop
+        .drag_surface_attributes()
+        .iter()
+        .map(|window| window.window_number)
+        .collect::<Vec<_>>();
+    if hovered_numbers != window_numbers {
+        return Err(ProbeFailure::Failed(format!(
+            "hovering a different target recreated windows: {window_numbers:?} -> {hovered_numbers:?}"
+        )));
+    }
+    backdrop.present(Some(space), &[]);
+    if !backdrop.drag_surface_attributes().is_empty() {
         return Err(ProbeFailure::Failed(
-            "Slot Drag feedback windows remained visible after cancellation".into(),
+            "Slot Drag backdrop windows remained visible after cancellation".into(),
         ));
     }
     probe_log!(
-        "slot_drag_feedback_window_contract=pass windows:{} key:false main:false mouse_ignored:true first_mouse:false transient:true ignores_cycle:true",
+        "slot_drag_backdrop_contract=pass windows:{} reused_on_hover:true key:false main:false mouse_ignored:true first_mouse:false transient:true ignores_cycle:true",
         attributes.len()
     );
     Ok(())

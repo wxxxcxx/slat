@@ -358,6 +358,26 @@ mod tests {
     }
 
     #[test]
+    fn targets_outside_the_tiling_tree_never_produce_a_surface() {
+        let tree = tree();
+        let candidates = BackdropCandidates {
+            drag_targets: vec![WindowId(99)],
+            drag_target_active: Some(WindowId(99)),
+            ..focus(1)
+        };
+        let surfaces = backdrop_surfaces(
+            &tree,
+            screen(),
+            screen(),
+            &BackdropPresentationSpec::default(),
+            &candidates,
+        );
+        assert_eq!(surfaces.len(), 1);
+        assert_eq!(surfaces[0].key, BackdropSurfaceKey::Window(WindowId(1)));
+        assert_eq!(surfaces[0].state, BackdropState::Focus);
+    }
+
+    #[test]
     fn disabled_feature_and_unknown_windows_produce_no_surface() {
         let tree = tree();
         let presentation = BackdropPresentationSpec::from_config(&crate::BackdropConfig {

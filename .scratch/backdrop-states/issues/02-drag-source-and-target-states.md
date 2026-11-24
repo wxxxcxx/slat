@@ -1,6 +1,6 @@
 # 02 — 拖动源与拖动目标接管既有拖拽反馈
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 01
 Requires: macos-27, accessibility, input-monitoring, visual-observation
 
@@ -90,3 +90,39 @@ cargo test -p spool-daemon
 - 不改提交语义（只交换源/目标 Slot 内容）、不改落点判定、不改 Focus Owner 跟随规则。
 - 不改变 Slot Drag Handle 的几何、光标与常驻窗口模型。
 - 不改原生拖动隔离（`.scratch/drag-to-slot/spec.md`）。
+
+## Answer
+
+已实现（w-implement）。
+
+- `SlotDragState` 增加 `targets()` / `target_windows()` / `window_at(Point)`；
+  `SlotDragFeedback`、`SlotDragFeedbackKind`、`InteractionPresenting::present_slot_drag_feedback`、
+  平台 `SlotDragFeedbackWindow` 与 `SlotDragSource/TargetPresentationSpec` 全部删除。
+- daemon 记录 `slot_drag_hover: Option<WindowId>`，`present_backdrop` 由源窗口、候选目标窗口与
+  悬停窗口组装 `BackdropCandidates`；开始 / 悬停变化 / 结束 / 取消 / 生命周期中断都重算底板面。
+- 拖动面几何 = 该槽位叶窗口的容器矩形，圆角 = `windowCornerRadius + containerPadding`，
+  层级 `BelowNormal(1)`；源/候选/悬停的默认色与宽度沿用 3/2/4pt 与 0.92/0.58/1.0。
+- 配置新增 `dragSource` / `dragTarget` / `dragTargetActive`；`default.lua` 同步。
+- 术语与行为同步：`docs/agents/command-flow.md`、`GLOSSARY.md` 不再描述「Slot Drag feedback 窗口」。
+
+评审（w-code-review）发现并已修复：probe 仍以 `slot_drag_feedback_*` 命名与旧文案描述新实现
+（改名 `verify_slot_drag_backdrop_contract` 并增加「hover 换目标复用同一批窗口」断言）；
+`command-flow.md` 同节混用 feedback/backdrop 两套词表；`window_at` 接受无意义的
+`Option<Point>`（改为 `Point`）；`target_rects()` 返回匿名元组且仅测试使用（改为
+`targets()` 返回 `&SlotDragTarget`）；拖动状态集合在两处重复枚举（加
+`BackdropState::is_drag()`）；`from_config` 六个平行赋值（改为按状态循环）；
+补了「树外目标不产生面」的领域测试。规格轴指出「悬停切换不新建窗口」缺少确定性证据：
+现由 probe 的复用断言覆盖（真机执行时验证）。
+
+验证：
+
+```shell
+cargo test -p spool-domain    # 199 passed
+cargo test -p spool-config    # 31 passed
+cargo test -p spool-platform  # 73 + 16 passed
+cargo test -p spool-daemon    # 275 passed
+cargo check -p spool-platform --bins
+cargo clippy -p spool-domain -p spool-config -p spool-platform -p spool-daemon --all-targets
+```
+
+真机项保持 `待人工验收`。
