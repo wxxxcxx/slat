@@ -8103,6 +8103,111 @@ fn slot_drag_swaps_only_source_and_target_and_commits_once_interactively() {
     );
 }
 
+/// The bounds inventory carries system windows as well as app windows. The
+/// Space under the pointer owns a backdrop at the display frame, and the Dock
+/// owns one too; the WindowServer lists both ahead of every app window.
+/// Counting them as occluders refuses every candidate Slot while the gesture
+/// still arms and paints its Source/Target feedback: the pointer sees blue
+/// targets it can never drop on.
+#[test]
+fn system_windowserver_windows_never_mask_a_slot_drag_target() {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    world.borrow_mut().windows.push(scripted_window(3));
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(3), vec![SpaceId(7)]);
+    host.start();
+    let _ = install_slot_drag_tree(&mut host, &[WindowId(1), WindowId(2), WindowId(3)]);
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let display = host.target_display().unwrap();
+    let tree = current_view(&host.engine).spine_tree();
+    let layouts = tree.compute_layout(display.visible_frame);
+    let target_node = tree
+        .all_leaves()
+        .into_iter()
+        .find_map(|(node, window)| (window == WindowId(3)).then_some(node))
+        .unwrap();
+    let target_rect = layouts[&target_node];
+    let target_center = Point::new(
+        target_rect.origin.x + target_rect.size.width / 2.0,
+        target_rect.origin.y + target_rect.size.height / 2.0,
+    );
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+
+    // System windows: on screen, the whole display frame, first in the
+    // WindowServer order, and not app windows.
+    for (id, owner, layer) in [
+        (900, "WindowManager", WindowLayer::Other(-2_147_483_603)),
+        (901, "Dock", WindowLayer::Dock),
+    ] {
+        let mut system_window = scripted_window(id);
+        system_window.window.pid = ProcessId(9);
+        system_window.window.app_name = Some(owner.into());
+        system_window.window.layer = layer;
+        system_window.window.cg_bounds = Some(display.frame);
+        system_window.frame = Some(display.frame);
+        system_window.subrole = None;
+        world.borrow_mut().windows.insert(0, system_window);
+        world
+            .borrow_mut()
+            .spaces
+            .insert(WindowId(id), vec![SpaceId(7)]);
+    }
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+    assert_eq!(
+        host.slot_drag
+            .as_ref()
+            .expect("the focused Slot handle still arms Slot Drag")
+            .target_slot(target_center),
+        Some(2),
+        "the backdrop must not mask the target Slot under the pointer"
+    );
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+
+    assert_eq!(
+        current_view(&host.engine).window_chain().window_ids(),
+        vec![WindowId(3), WindowId(2), WindowId(1)],
+        "releasing over a target commits exactly one swap"
+    );
+    assert_eq!(
+        current_view(&host.engine).focus_owner(),
+        FocusOwner::Tiling(WindowId(1)),
+        "the swap keeps focus following the dragged content"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.contains("ActiveTarget:2")),
+        "the hovered target is painted as the active one"
+    );
+}
+
 #[test]
 fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
     let interaction = RecordingInteraction::default();
@@ -8960,6 +9065,11 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     );
 }
 
+/// Both cases are app windows at the Normal layer: a managed float and a
+/// window Spool does not manage. Either one covers the target Slot, so the
+/// drop is refused. System-level windows (the Space backdrop, the Dock, the
+/// menu bar) are a different class and never occlude; see
+/// `system_windowserver_windows_never_mask_a_slot_drag_target`.
 #[test]
 fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
     for (occluder, floating) in [(WindowId(5), true), (WindowId(6), false)] {
@@ -9006,11 +9116,7 @@ fn slot_drag_rejects_floating_and_ignored_window_occlusion() {
             .find(|window| window.id() == occluder)
         {
             window.window.cg_bounds = Some(target_rect);
-            window.window.layer = if floating {
-                WindowLayer::Normal
-            } else {
-                WindowLayer::Dock
-            };
+            window.window.layer = WindowLayer::Normal;
             window.frame = Some(target_rect);
         }
         host.apply_current_layout();

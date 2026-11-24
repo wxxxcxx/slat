@@ -2,8 +2,8 @@ use super::ActivationSpaceOrigin;
 use super::EngineHost;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, PointerCursor,
-    PointerEvent, ReconcileGate, SlotDragState, SlotDragTarget, SpaceId, WindowWriting,
-    split_handle_at, split_handle_placements,
+    PointerEvent, ReconcileGate, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
+    WindowWriting, split_handle_at, split_handle_placements,
 };
 use std::collections::BTreeSet;
 
@@ -390,8 +390,18 @@ where
                 }
             }
         };
+        // The WindowServer bounds list is wider than the AX window list: it
+        // also carries private window-server windows. The Space under the
+        // pointer owns a backdrop at the display frame that is listed ahead of
+        // every app window, and the Dock and menu bar own full-width windows
+        // at their own levels. A drop resolves against app windows, so only
+        // Normal-layer windows may mask a candidate Slot. This is the same
+        // layer fallback the window filter already uses when a subrole is
+        // unreadable, and it is what keeps a backdrop from masking every
+        // target while the gesture still arms and paints its feedback.
         let mut windows = enumerated
             .into_iter()
+            .filter(|window| window.layer == WindowLayer::Normal)
             .filter_map(|window| {
                 Some(spool_domain::SlotDragWindowRect {
                     window_id: window.id,
