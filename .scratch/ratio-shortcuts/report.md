@@ -14,7 +14,7 @@
 
 - spec：`.scratch/ratio-shortcuts/spec.md`
 - ticket：`.scratch/ratio-shortcuts/issues/01-ratio-shortcuts.md`（Status: resolved；真机项 `待人工验收`）
-- ADR：`docs/adr/0029-ratio-shortcuts-target-the-focused-neighbour-boundary.md`
+- ADR：`docs/adr/0030-ratio-shortcuts-target-the-focused-neighbour-boundary.md`
 - GLOSSARY：Focused Share / Ratio Preset / Ratio Step
 - README、bundled default、`docs/agents/command-flow.md` 已同步
 

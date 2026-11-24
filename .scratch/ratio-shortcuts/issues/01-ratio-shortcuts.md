@@ -36,7 +36,7 @@ Requires: none
 - [x] `crates/spool-config`：`ratioPresets` / `ratioStep` 默认值、自定义值、非法值错误；bundled default 与 README 同步；`alt+=` / `alt+-` 别名。
 - [x] `crates/spool-domain` + `crates/spool-daemon`：三个动作解析、`Layout` RPC operation 路由、`EngineHost` 触发一次布局、持久化与 no-op 诊断。
 - [x] `cargo test -p spool-domain -p spool-config -p spool-daemon` 通过。
-- [x] GLOSSARY 增补 Focused Share / Ratio Preset / Ratio Step；ADR-0029 记录边界与取反决策；command-flow 更新。
+- [x] GLOSSARY 增补 Focused Share / Ratio Preset / Ratio Step；ADR-0030 记录边界与取反决策；command-flow 更新。
 - [ ] 待人工验收：真机按 `alt+0` / `alt+=` / `alt+-` 验证循环、取反、步进夹紧与浮动焦点 no-op（步骤见 spec）。
 
 ## Answer
@@ -45,7 +45,7 @@ Requires: none
 
 **实现。**
 - domain：`LayoutConfig` 新增 `ratio_presets` / `ratio_step` 与默认常量；`KnownSpaces::adjust_focused_layout_ratio` 负责焦点→槽位→子节点索引、份额换算、Cycle/Grow/Shrink 与夹紧；`SlotProfileEditOutcome` 新增 `NoFocusedTilingWindow` / `NoRatioNeighbour`；`EngineCommand::AdjustLayoutRatio`。
-- config：`ratioPresets` 要求非空、有限、`0.1..=0.9`、严格递增；`ratioStep` 要求 `0 < v < 1`。bundled default、README、GLOSSARY、ADR-0029、command-flow 同步。
+- config：`ratioPresets` 要求非空、有限、`0.1..=0.9`、严格递增；`ratioStep` 要求 `0 < v < 1`。bundled default、README、GLOSSARY、ADR-0030、command-flow 同步。
 - hotkey/RPC：新增 `layoutRatioCycle/Grow/Shrink` action 与 `HotkeyCommand::LayoutRatio`；`alt+0` / `alt+equal` / `alt+minus`（`KeyChord` 接受 `=` / `-` 别名）；`Layout` RPC operation `ratioCycle/ratioGrow/ratioShrink`。
 - daemon：`EngineHost::execute` 对比例快捷键的 no-op 记 Notice 诊断 `layout ratio shortcut has no target`；Applied 沿用 `apply_current_layout` + `persist_slot_profiles`。
 
