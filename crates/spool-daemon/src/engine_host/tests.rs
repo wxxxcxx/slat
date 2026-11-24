@@ -1726,7 +1726,8 @@ fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
     assert_eq!(windows[2].layer, spool_ipc::DumpLayer::Floating);
     assert_eq!(windows[2].window_id, 3);
     assert!(windows[2].focused);
-    assert!(windows[2].visible);
+    assert!(windows[2].onscreen);
+    assert_eq!(windows[2].visible, Some(true));
     assert!(
         windows[2].layout.is_none(),
         "a new float has no remembered layout yet"
@@ -1735,6 +1736,54 @@ fn dump_snapshot_groups_tiling_and_floating_windows_without_live_reads() {
     assert_eq!(world.borrow().reads, 0);
     assert_eq!(world.borrow().limits_reads, 0);
     assert_eq!(world.borrow().writes, 0);
+}
+
+/// `kCGWindowIsOnscreen` is not Space-scoped: WindowServer can report a window
+/// as on screen while the display shows a different Space. The dump must not
+/// turn that into `visible`.
+#[test]
+fn dump_does_not_mark_a_window_on_another_space_as_visible() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    assert!(world.borrow().windows[0].window.is_on_screen);
+
+    let snapshot = host.dump_snapshot();
+    let rows = &snapshot.displays[0].spaces[0].windows;
+    let window = rows.iter().find(|window| window.window_id == 1).unwrap();
+    assert!(
+        window.onscreen,
+        "the Space-independent WindowServer fact stays readable: {window:?}"
+    );
+    assert_eq!(
+        window.visible,
+        Some(false),
+        "a window on another Space is not visible here: {window:?}"
+    );
+}
+
+/// An unreadable Space membership is `unknown`, never a default `yes` or a
+/// silent `no`; the dump records one diagnostic for the episode.
+#[test]
+fn dump_reports_unknown_visibility_when_space_membership_is_unreadable() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    world.borrow_mut().fail_spaces_for = Some(WindowId(1));
+
+    let snapshot = host.dump_snapshot();
+    let rows = &snapshot.displays[0].spaces[0].windows;
+    let window = rows.iter().find(|window| window.window_id == 1).unwrap();
+    assert_eq!(window.visible, None, "{window:?}");
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message == "dump window Space membership unreadable"
+        }),
+        "the dump records why visibility is unknown"
+    );
 }
 
 #[test]

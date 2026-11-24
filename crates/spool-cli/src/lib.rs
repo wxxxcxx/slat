@@ -412,13 +412,24 @@ fn tree(args: &[String]) -> i32 {
     0
 }
 
+fn print_dump_usage() {
+    println!("Usage: spool dump [--json]");
+    println!();
+    println!("Window detail separates two visibility facts:");
+    println!("  onscreen=  WindowServer's on-screen fact; it is not Space-scoped, so a");
+    println!("             window on another Space can still print onscreen=yes.");
+    println!("  visible=   Space-scoped: yes only when the window belongs to a Visible");
+    println!("             Space and is on screen; unknown when the Space facts could");
+    println!("             not be read.");
+}
+
 fn dump(args: &[String]) -> i32 {
     if requests_help(args) {
-        println!("Usage: spool dump [--json]");
+        print_dump_usage();
         return 0;
     }
     if args.len() > 1 || args.first().is_some_and(|arg| arg != "--json") {
-        println!("Usage: spool dump [--json]");
+        print_dump_usage();
         return 1;
     }
     let response = match RpcClient::new(socket_path())
@@ -1094,7 +1105,7 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   swap <dir>        Swap the focused tiling container with its nearest directional neighbour
   swap <id1> <id2>  Swap two tiling container subtrees by ContainerID
   tree [--json]     Show initialized Spaces, ContainerIDs, focus, and trees
-  dump [--json]     Print the cached display/Space/window layout state for debugging
+  dump [--json]     Print the cached display/Space/window layout state for debugging (visible= is Space-scoped; onscreen= is the WindowServer fact)
   space switch <t>  Switch Focus Display Space: next | prev | <space-id>
   space move <t>    Move Focused Container to a Space; optional --follow
   display focus <t> Focus a Display: left | right | up | down | <display-id>

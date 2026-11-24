@@ -2181,25 +2181,56 @@ where
                     .collect::<HashMap<WindowId, Rect>>()
             })
             .unwrap_or_default();
-        let dump_displays = displays
-            .iter()
-            .map(|display| spool_ipc::DumpDisplay {
+        // `kCGWindowIsOnscreen` is not Space-scoped, so the dump's `visible`
+        // column cannot come from it alone. Membership in a Visible Space is
+        // the Space-scoped fact; when either read is unavailable the answer is
+        // unknown rather than a misleading default.
+        let visible_spaces: Option<BTreeSet<SpaceId>> = match self.visible_spaces() {
+            Ok(spaces) if !spaces.is_empty() => {
+                Some(spaces.into_iter().map(|(space, _)| space).collect())
+            }
+            Ok(_) => {
+                self.report_error(
+                    "dump Visible Space unreadable",
+                    "no display reported a current Space and no active Space was readable".into(),
+                );
+                None
+            }
+            Err(error) => {
+                self.report_error("dump Visible Space unreadable", error);
+                None
+            }
+        };
+        let mut unreadable_membership = Vec::new();
+        let mut dump_displays = Vec::with_capacity(displays.len());
+        for display in &displays {
+            let mut dump_spaces = Vec::new();
+            if let Some(spaces) = spaces_by_display.get(&display.id.0) {
+                for space in spaces {
+                    dump_spaces.push(self.dump_space(
+                        *space,
+                        display,
+                        &window_bounds,
+                        visible_spaces.as_ref(),
+                        &mut unreadable_membership,
+                    ));
+                }
+            }
+            dump_displays.push(spool_ipc::DumpDisplay {
                 display_id: display.id.0.clone(),
                 name: display.name.clone(),
                 frame: dump_rect(display.frame),
                 active: display.is_active,
                 main: display.is_active,
-                spaces: spaces_by_display
-                    .get(&display.id.0)
-                    .map(|spaces| {
-                        spaces
-                            .iter()
-                            .map(|space| self.dump_space(*space, display, &window_bounds))
-                            .collect()
-                    })
-                    .unwrap_or_default(),
-            })
-            .collect::<Vec<_>>();
+                spaces: dump_spaces,
+            });
+        }
+        if !unreadable_membership.is_empty() {
+            self.report_error(
+                "dump window Space membership unreadable",
+                format!("{unreadable_membership:?}"),
+            );
+        }
 
         spool_ipc::DumpSnapshot {
             schema: spool_ipc::RPC_SCHEMA.into(),
@@ -2212,6 +2243,8 @@ where
         space: SpaceId,
         display: &DisplayInfo,
         window_bounds: &HashMap<WindowId, Rect>,
+        visible_spaces: Option<&BTreeSet<SpaceId>>,
+        unreadable_membership: &mut Vec<WindowId>,
     ) -> spool_ipc::DumpSpace {
         let focus_owner = self.engine.focus_owner_for_space(space);
         let view = self.engine.view(space);
@@ -2237,6 +2270,8 @@ where
                         memory: view.layout_memory(),
                         focus_owner: &focus_owner,
                     },
+                    visible_spaces,
+                    unreadable_membership,
                 ));
             }
             for window_id in view.floating_layer().order() {
@@ -2263,6 +2298,8 @@ where
                             memory: view.layout_memory(),
                             focus_owner: &focus_owner,
                         },
+                        visible_spaces,
+                        unreadable_membership,
                     ),
                 );
             }
@@ -2283,6 +2320,8 @@ where
         space: SpaceId,
         window_id: WindowId,
         placement: DumpWindowPlacement<'_>,
+        visible_spaces: Option<&BTreeSet<SpaceId>>,
+        unreadable_membership: &mut Vec<WindowId>,
     ) -> spool_ipc::DumpWindow {
         let DumpWindowPlacement {
             slot,
@@ -2299,9 +2338,25 @@ where
             FocusOwner::Tiling(owner) | FocusOwner::Floating(owner) => *owner == window_id,
             FocusOwner::None => false,
         };
-        let visible = cached.as_ref().is_some_and(|snapshot| {
-            snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
-        });
+        let onscreen = !(memory.parks_real_window(window_id) && !standin)
+            && cached.as_ref().is_some_and(|snapshot| {
+                snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
+            });
+        let space_scope = match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) => {
+                visible_spaces.map(|visible| spaces.iter().any(|space| visible.contains(space)))
+            }
+            Ok(None) => None,
+            Err(_) => {
+                unreadable_membership.push(window_id);
+                None
+            }
+        };
+        let visible = match space_scope {
+            Some(true) => Some(onscreen),
+            Some(false) => Some(false),
+            None => None,
+        };
         let slot_profile = self
             .engine
             .slot_profile_for_space(space)
@@ -2331,11 +2386,8 @@ where
             parked_frame: parked_frame.map(dump_rect),
             parked: memory.parks_real_window(window_id),
             standin,
-            visible: if memory.parks_real_window(window_id) && !standin {
-                false
-            } else {
-                visible
-            },
+            onscreen,
+            visible,
             focused,
             slot_ratios: slot_profile,
             ignore_reason: None,

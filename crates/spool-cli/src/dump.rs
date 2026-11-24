@@ -107,9 +107,10 @@ fn write_window(output: &mut String, window: &DumpWindow, widths: &WindowWidths)
     .unwrap();
     writeln!(
         output,
-        "{DETAIL_INDENT}pid={}  visible={}  space=#{}  standin-real={}  parked-at={}  slot-profile={}  ignored={}",
+        "{DETAIL_INDENT}pid={}  onscreen={}  visible={}  space=#{}  standin-real={}  parked-at={}  slot-profile={}  ignored={}",
         optional_number(window.pid),
-        yes_no(window.visible),
+        yes_no(window.onscreen),
+        visibility_label(window.visible),
         window.space_id,
         window
             .standin_real_window_id
@@ -223,6 +224,16 @@ fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
+/// The Space-scoped `visible` field is a tri-state: `unknown` is a readable
+/// answer meaning the Space facts could not be read, not a missing value.
+fn visibility_label(value: Option<bool>) -> &'static str {
+    match value {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "unknown",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -247,7 +258,8 @@ mod tests {
             parked_frame: None,
             parked: false,
             standin: false,
-            visible: true,
+            onscreen: true,
+            visible: Some(true),
             focused,
             slot_ratios: vec![0.618],
             ignore_reason: None,
@@ -269,7 +281,8 @@ mod tests {
             parked_frame: None,
             parked: false,
             standin: false,
-            visible: true,
+            onscreen: true,
+            visible: Some(true),
             focused: false,
             slot_ratios: vec![0.618],
             ignore_reason: None,
@@ -378,13 +391,36 @@ mod tests {
         parked.real = Some(rect(1919.0, 1079.0, 960.0, 1055.0));
         parked.parked_frame = Some(rect(1919.0, 1079.0, 960.0, 1055.0));
         parked.parked = true;
-        parked.visible = false;
+        parked.onscreen = false;
+        parked.visible = Some(false);
 
         let output = render_dump(&single_space(vec![parked]));
         assert!(output.contains("parked=yes"), "{output}");
         assert!(output.contains("real=1919,1079 960x1055"), "{output}");
         assert!(output.contains("parked-at=1919,1079 960x1055"), "{output}");
-        assert!(output.contains("visible=no"), "{output}");
+        assert!(output.contains("onscreen=no  visible=no"), "{output}");
+    }
+
+    /// `onscreen` keeps the WindowServer fact while `visible` answers the
+    /// Space-scoped question; an unreadable Space read must not print `no`.
+    #[test]
+    fn window_prints_space_scoped_visibility_and_unknown_when_unreadable() {
+        let mut elsewhere = tiling_window(5, 0, false);
+        elsewhere.onscreen = true;
+        elsewhere.visible = Some(false);
+        let mut unreadable = floating_window(6);
+        unreadable.onscreen = false;
+        unreadable.visible = None;
+
+        let output = render_dump(&single_space(vec![elsewhere, unreadable]));
+        assert!(
+            output.contains("onscreen=yes  visible=no"),
+            "another Space's on-screen window is not visible here:\n{output}"
+        );
+        assert!(
+            output.contains("onscreen=no  visible=unknown"),
+            "an unreadable Space membership is unknown, not a default:\n{output}"
+        );
     }
 
     #[test]
@@ -392,7 +428,7 @@ mod tests {
         let mut standin = tiling_window(7, 0, true);
         standin.standin = true;
         standin.standin_real_window_id = Some(7);
-        standin.visible = false;
+        standin.visible = Some(false);
 
         let output = render_dump(&single_space(vec![standin]));
         assert!(output.contains("yes>#7"), "{output}");

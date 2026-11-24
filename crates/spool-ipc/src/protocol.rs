@@ -286,7 +286,16 @@ pub struct DumpWindow {
     pub parked_frame: Option<DumpRect>,
     pub parked: bool,
     pub standin: bool,
-    pub visible: bool,
+    /// WindowServer's on-screen fact (plus AX minimized/hidden and Spool's own
+    /// park state). This is `kCGWindowIsOnscreen` shaped: it is **not** scoped
+    /// to the Space a display is currently showing, so a window on another
+    /// Space can still report `onscreen = true`.
+    pub onscreen: bool,
+    /// Whether the window belongs to a Visible Space (see `onscreen` for the
+    /// Space-independent fact). `true` requires both a Visible Space membership
+    /// and an on-screen window; `null` means the Space membership or the
+    /// visible-Space inventory could not be read, so visibility is unknown.
+    pub visible: Option<bool>,
     pub focused: bool,
     pub slot_ratios: Vec<f64>,
     pub ignore_reason: Option<String>,
@@ -335,7 +344,8 @@ mod dump_tests {
             parked_frame: None,
             parked: false,
             standin: false,
-            visible: false,
+            onscreen: true,
+            visible: Some(true),
             focused: false,
             slot_ratios: Vec::new(),
             ignore_reason: None,
@@ -375,6 +385,8 @@ mod dump_tests {
         assert!(window["standin_real_window_id"].is_null());
         assert!(window["parked_frame"].is_null());
         assert!(window["ignore_reason"].is_null());
+        assert_eq!(window["onscreen"], true);
+        assert_eq!(window["visible"], true);
     }
 
     #[test]
