@@ -6,6 +6,11 @@
 //! every other pixel falls through to the application below. Decorations
 //! (drag outlines, the maximized border) are pure drawing layers and never
 //! enter the input shape.
+//!
+//! Handles and decorations track the pointer, so every layer frame is written
+//! through `place_layer`, which disables Core Animation's implicit animation.
+//! A bare `setFrame` would make each pill trail the pointer by a quarter
+//! second instead of landing in the current frame.
 
 use objc2::{
     ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -13,7 +18,7 @@ use objc2::{
 };
 use objc2_app_kit::{NSBackingStoreType, NSColor, NSEvent, NSPanel, NSView, NSWindowStyleMask};
 use objc2_foundation::{NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CALayer;
+use objc2_quartz_core::{CALayer, CATransaction};
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey, DisplayAndSpaceReading,
     DisplayInfo, InteractionPresentationSpec, NodeId, Rect, SlotDragHandlePlacement, SpaceId,
@@ -399,7 +404,7 @@ impl OverlayWindow {
         let root = content
             .layer()
             .ok_or_else(|| "the overlay content view did not create a layer".to_string())?;
-        root.setFrame(bounds);
+        place_layer(&root, bounds);
         window.setContentView(Some(&content));
 
         let mut overlay = Self {
@@ -443,7 +448,7 @@ impl OverlayWindow {
         self.window
             .setFrame_display(super::appkit::engine_rect_to_appkit(display_frame), true);
         self.content.setFrame(bounds);
-        self.root.setFrame(bounds);
+        place_layer(&self.root, bounds);
         self.layout_layers();
         // Window-local coordinates changed even if the logical handle set did
         // not: always reinstall the region.
@@ -473,7 +478,8 @@ impl OverlayWindow {
                         layer
                     }
                 };
-                layer.setFrame(self.layer_frame(placement.handle_rect));
+                let frame = self.layer_frame(placement.handle_rect);
+                place_layer(&layer, frame);
                 layer.setHidden(false);
                 self.slot = Some(SlotLayer { layer, placement });
             }
@@ -531,7 +537,8 @@ impl OverlayWindow {
                     layer
                 }
             };
-            layer.setFrame(self.layer_frame(split_handle_pill_rect(placement, self.presentation)));
+            let frame = self.layer_frame(split_handle_pill_rect(placement, self.presentation));
+            place_layer(&layer, frame);
             layer.setHidden(false);
             self.splits.insert(
                 key,
@@ -577,7 +584,8 @@ impl OverlayWindow {
                     layer
                 }
             };
-            layer.setFrame(self.layer_frame(surface.rect));
+            let frame = self.layer_frame(surface.rect);
+            place_layer(&layer, frame);
             layer.setCornerRadius(surface.corner_radius);
             layer.setBorderWidth(paint.border_width);
             layer.setBorderColor(Some(
@@ -675,16 +683,17 @@ impl OverlayWindow {
 
     fn layout_layers(&mut self) {
         for split in self.splits.values() {
-            split.layer.setFrame(
-                self.layer_frame(split_handle_pill_rect(&split.placement, self.presentation)),
-            );
+            let frame =
+                self.layer_frame(split_handle_pill_rect(&split.placement, self.presentation));
+            place_layer(&split.layer, frame);
         }
         if let Some(slot) = &self.slot {
-            slot.layer
-                .setFrame(self.layer_frame(slot.placement.handle_rect));
+            let frame = self.layer_frame(slot.placement.handle_rect);
+            place_layer(&slot.layer, frame);
         }
         for decoration in self.decorations.values() {
-            decoration.layer.setFrame(self.layer_frame(decoration.rect));
+            let frame = self.layer_frame(decoration.rect);
+            place_layer(&decoration.layer, frame);
         }
     }
 
@@ -747,6 +756,34 @@ fn estimated_surface_bytes(frame: Rect, backing_scale: f64) -> u64 {
     (width * height * 4.0) as u64
 }
 
+/// Run a layer mutation with Core Animation's implicit animation turned off.
+///
+/// A bare `CALayer` geometry write picks up an implicit action (roughly 0.25s)
+/// as soon as the layer is in a window's layer tree, which is what made the
+/// Split Handle trail the pointer once it moved from its own window onto this
+/// overlay. `CATransaction::begin` pushes a fresh transaction, so nesting is
+/// safe and an outer scope never inherits the flag.
+///
+/// Only geometry belongs here. Visual-only changes (fill color, border, hiding)
+/// may keep their implicit animation.
+pub(crate) fn without_implicit_animations<T>(body: impl FnOnce() -> T) -> T {
+    CATransaction::begin();
+    CATransaction::setDisableActions(true);
+    let value = body();
+    CATransaction::commit();
+    value
+}
+
+/// The single funnel for layer geometry.
+///
+/// Every handle pill, resize outline and layout pass writes its frame through
+/// here; the source guard in `tests` fails on any other `setFrame` / `setBounds`
+/// / `setPosition` write in this module, because one stray write is enough to
+/// bring the trailing-handle bug back.
+fn place_layer(layer: &CALayer, frame: NSRect) {
+    without_implicit_animations(|| layer.setFrame(frame));
+}
+
 fn pill_layer(
     color: spool_domain::PresentationColor,
     alpha: f64,
@@ -789,7 +826,9 @@ pub(crate) fn interaction_panel(
 
 #[cfg(test)]
 mod tests {
-    use super::{AffinityVerdict, SpaceAffinity, split_handle_pill_rect};
+    use super::{
+        AffinityVerdict, SpaceAffinity, split_handle_pill_rect, without_implicit_animations,
+    };
     use spool_domain::{
         InteractionPresentationSpec, NodeId, Rect, SplitHandlePlacement, SplitOrientation,
     };
@@ -947,6 +986,57 @@ mod tests {
                 presentation
             ),
             Rect::new(100.0, 110.0, 8.0, 20.0)
+        );
+    }
+
+    #[test]
+    fn without_implicit_animations_disables_actions_for_its_body_only() {
+        let observed = without_implicit_animations(|| {
+            let outer = objc2_quartz_core::CATransaction::disableActions();
+            let nested =
+                without_implicit_animations(|| objc2_quartz_core::CATransaction::disableActions());
+            (outer, nested)
+        });
+        assert!(observed.0, "the body must run with actions disabled");
+        assert!(observed.1, "a nested scope must disable actions as well");
+        assert_eq!(
+            without_implicit_animations(|| 7),
+            7,
+            "the scope must return the body's value"
+        );
+    }
+
+    /// Core Animation's implicit animation is not reachable from a
+    /// deterministic test, so the rule is enforced structurally instead: no
+    /// production line in this module may write layer geometry outside
+    /// `place_layer`. A new handle or decoration that calls `setFrame`
+    /// directly would start trailing the pointer again.
+    #[test]
+    fn every_layer_geometry_write_goes_through_the_funnel() {
+        let source = include_str!("overlay.rs");
+        let production = source
+            .split("#[cfg(test)]")
+            .next()
+            .expect("the module has a production part");
+        let needles = [".setFrame(", ".setBounds(", ".setPosition("];
+        let mut unexplained = Vec::new();
+        for (index, line) in production.lines().enumerate() {
+            if !needles.iter().any(|needle| line.contains(needle)) {
+                continue;
+            }
+            // The funnel is the one allowed layer write; `content` is an
+            // NSView, whose own frame is not implicitly animated (its layer is
+            // `root`, moved through the funnel).
+            let allowed =
+                line.contains("layer.setFrame(frame)") || line.contains("content.setFrame(");
+            if !allowed {
+                unexplained.push(format!("{}: {}", index + 1, line.trim()));
+            }
+        }
+        assert!(
+            unexplained.is_empty(),
+            "layer geometry must go through `place_layer` so it lands in the \
+             current frame instead of animating; raw writes found: {unexplained:?}"
         );
     }
 }
