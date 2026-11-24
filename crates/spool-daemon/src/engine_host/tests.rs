@@ -334,15 +334,25 @@ impl WindowReading for TestDesktop {
     /// `focused_now` to model macOS already naming the clicked window while
     /// the last snapshot generation still names the previous owner.
     fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
-        let world = self.0.borrow();
+        let mut world = self.0.borrow_mut();
         if world.fail_focused_now {
             return Err(ReadError::Unavailable(
                 "synthetic live focused-window refusal".into(),
             ));
         }
-        let Some(window_id) = world.focused_now.or(world.focused_window) else {
+        // Only an explicitly modeled live source answers on its own; without
+        // one the fake falls back to the snapshot fact, exactly like the
+        // default port method.
+        let live_source = world.focused_now;
+        let Some(window_id) = live_source.or(world.focused_window) else {
             return Ok(None);
         };
+        // Mirror the adapter contract: an authoritative live read replaces the
+        // retained background fact, so the pending-snapshot fast path cannot
+        // undo it.
+        if live_source.is_some() {
+            world.latest_focused = Some(window_id);
+        }
         let mut live = world
             .windows
             .iter()
@@ -8234,6 +8244,35 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
         Some(BackdropSurfaceKey::Window(WindowId(2))),
         "the backdrop must follow the live fact before any reconcile runs"
     );
+}
+
+/// The engine loop keeps calling the pending-snapshot fast path for as long as
+/// the next generation is being captured. That path must not re-adopt the
+/// previous application's retained fact and undo the live answer.
+#[test]
+fn a_live_focus_adoption_is_not_undone_by_a_stale_background_fact() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    while host.scheduler.take_for_tick().is_some() {
+        host.on_tick();
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    world.borrow_mut().latest_focused = Some(WindowId(1));
+    world.borrow_mut().focused_now = Some(WindowId(2));
+    world.borrow_mut().snapshot_pending = true;
+
+    host.on_system_event(SystemEvent::ApplicationActivated);
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+
+    for _ in 0..3 {
+        host.on_tick();
+        assert_eq!(
+            host.focused_window_id(),
+            Some(WindowId(2)),
+            "the retained fact must follow the live read, not revert to the old owner"
+        );
+    }
 }
 
 /// Maximize reads the same live fact as the event path. A press inside the

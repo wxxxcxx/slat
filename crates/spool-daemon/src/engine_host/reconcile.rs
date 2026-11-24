@@ -189,7 +189,7 @@ where
             return;
         }
         match self.desktop.focused_window_now() {
-            Ok(Some(focused)) => self.adopt_focus_fact(focused),
+            Ok(Some(focused)) => self.adopt_focus_fact(focused, "applicationActivated"),
             Ok(None) => self.present_backdrop(),
             // An unreadable live read keeps the previous Focus Owner; the
             // reconcile the event still schedules retries the read.
@@ -201,10 +201,10 @@ where
         let Some(focused) = self.desktop.recent_focused_window() else {
             return;
         };
-        self.adopt_focus_fact(focused);
+        self.adopt_focus_fact(focused, "backgroundFact");
     }
 
-    fn adopt_focus_fact(&mut self, focused: spool_domain::LiveWindow) {
+    fn adopt_focus_fact(&mut self, focused: spool_domain::LiveWindow, source: &'static str) {
         if self.engine.is_maximizing()
             && self
                 .engine
@@ -285,6 +285,7 @@ where
             self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
+        self.report_focus_adopted(source, focused.id());
         self.engine.set_focused_window(Some(focused.id()));
         self.present_backdrop();
     }

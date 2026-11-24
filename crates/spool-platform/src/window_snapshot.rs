@@ -2,7 +2,7 @@
 
 use crate::accessibility::{self, AXWindowFacts};
 use crate::cg;
-use spool_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
+use spool_domain::{LiveWindow, ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -214,6 +214,10 @@ impl SnapshotCacheState {
         self.recent_focused.clone()
     }
 
+    fn replace_recent_focused(&mut self, focused: Option<RecentFocusedWindow>) {
+        self.recent_focused = focused;
+    }
+
     fn replace_focused(&mut self, focused: Result<Option<FocusedWindowSnapshot>, ReadError>) {
         match focused {
             Ok(Some(focused)) => {
@@ -340,6 +344,28 @@ impl WindowSnapshotCache {
         if let Some(cache) = SHARED.get() {
             cache.refresh_focused();
         }
+    }
+
+    /// Record a synchronous focus read as the retained background focus fact.
+    ///
+    /// Focus adoption may read the system focus directly — for example on the
+    /// `ApplicationActivated` event — while the next snapshot generation is
+    /// still being captured. Without this write-through the retained fact
+    /// keeps naming the previous application, and the engine loop's pending
+    /// fast path re-adopts it on the next tick, undoing the live answer.
+    pub(crate) fn note_live_focused(&self, focused: Option<&LiveWindow>) {
+        let mut state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.replace_recent_focused(focused.map(|live| RecentFocusedWindow {
+            window: live.window.clone(),
+            // The event-time read deliberately skips the remaining AX facts;
+            // every consumer of the retained fact needs only the identity.
+            facts: AXWindowFacts::default(),
+            hidden: live.is_hidden,
+        }));
     }
 
     fn start_worker() -> Self {
@@ -605,7 +631,10 @@ fn focused_snapshot(
 
 #[cfg(test)]
 mod tests {
-    use super::{RecentWindowFact, SnapshotCacheState, WindowSnapshot, focused_snapshot};
+    use super::{
+        FocusedWindowSnapshot, RecentFocusedWindow, RecentWindowFact, SnapshotCacheState,
+        WindowSnapshot, focused_snapshot,
+    };
     use spool_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
 
     /// The window identity and its AX facts are separate reads. A host whose
@@ -669,6 +698,55 @@ mod tests {
             },
         );
         snapshot
+    }
+
+    fn snapshot_with_focused(window_id: WindowId) -> WindowSnapshot {
+        let mut snapshot = snapshot_with_recent_fact(
+            window_id,
+            spool_domain::Rect::new(0.0, 0.0, 10.0, 10.0),
+            false,
+        );
+        snapshot.focused = Ok(Some(FocusedWindowSnapshot {
+            window_id,
+            pid: ProcessId(1),
+            facts: Default::default(),
+        }));
+        snapshot
+    }
+
+    /// The engine loop re-reads the retained focus fact on every tick while a
+    /// snapshot generation is pending. A synchronous read (the
+    /// `ApplicationActivated` fast path) must be able to replace that fact, or
+    /// the loop re-adopts the previous application and undoes the live answer.
+    #[test]
+    fn a_live_focus_read_replaces_the_retained_fact_while_a_generation_is_pending() {
+        let mut state = SnapshotCacheState::default();
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        assert!(state.publish(request, snapshot_with_focused(WindowId(7))));
+        state.consume();
+        assert_eq!(
+            state
+                .recent_focused_window()
+                .map(|focused| focused.window.id),
+            Some(WindowId(7)),
+            "a published generation seeds the retained focus fact"
+        );
+
+        // The next generation is not ready yet.
+        assert!(state.prepare().is_none());
+        state.replace_recent_focused(Some(RecentFocusedWindow {
+            window: snapshot_with_focused(WindowId(9)).windows[0].clone(),
+            facts: Default::default(),
+            hidden: false,
+        }));
+        assert_eq!(
+            state
+                .recent_focused_window()
+                .map(|focused| focused.window.id),
+            Some(WindowId(9)),
+            "the live read must win over the older published fact"
+        );
     }
 
     #[test]

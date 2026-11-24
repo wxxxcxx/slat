@@ -237,6 +237,12 @@ pub trait WindowReading {
     /// inventory capture can take over a second. An adapter that can name the
     /// window with a cheap frontmost-application read overrides this; every
     /// other adapter answers from its usual focus read.
+    ///
+    /// An adapter that retains a background focus fact ([`Self::recent_focused_window`])
+    /// must record this read as that fact. The engine loop re-reads the
+    /// retained fact on every tick while the next snapshot generation is
+    /// pending; a fact left naming the previous application would undo the
+    /// live answer before the snapshot can confirm it.
     fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
         self.focused_window()
     }

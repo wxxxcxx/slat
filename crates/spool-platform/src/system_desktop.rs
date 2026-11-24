@@ -377,8 +377,14 @@ impl WindowReading for SystemDesktop {
     /// The event-time focus fact bypasses the cached snapshot generation:
     /// `ApplicationActivated` arrives before the full inventory that carries
     /// `focused` is re-captured, so the two cheap AX reads are made directly.
+    ///
+    /// The read is written through to the retained background fact. The engine
+    /// loop's pending-snapshot path reads that fact every tick; leaving it at
+    /// the previous application would make the slow path undo this answer.
     fn focused_window_now(&self) -> Result<Option<LiveWindow>, ReadError> {
-        super::accessibility::focused_live_window()
+        let focused = super::accessibility::focused_live_window()?;
+        self.snapshots.note_live_focused(focused.as_ref());
+        Ok(focused)
     }
 
     fn window_ids_at(&self, point: spool_domain::Point) -> Result<Vec<WindowId>, ReadError> {

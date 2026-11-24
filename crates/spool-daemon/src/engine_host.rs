@@ -3340,6 +3340,7 @@ where
             self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
+        self.report_focus_adopted("reconcile", focused.id());
         self.engine.set_focused_window(Some(focused.id()));
         self.present_backdrop();
     }
@@ -3684,6 +3685,21 @@ where
         self.desktop_diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Notice,
             message,
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// One line per Focus Owner change, so adoption latency is visible in the
+    /// log: `source` says whether the `ApplicationActivated` live read, the
+    /// retained background fact, or the full reconcile adopted the window.
+    fn report_focus_adopted(&self, source: &str, window: WindowId) {
+        let mut fields = BTreeMap::new();
+        fields.insert("source".into(), source.into());
+        fields.insert("window".into(), window.0.to_string());
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "focus owner adopted",
             fields,
             BTreeMap::new(),
         ));
