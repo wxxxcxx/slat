@@ -240,7 +240,7 @@ band 会被它完全遮住，因此该状态画在窗口之上、矩形取窗口
 浮动焦点不画。旧文档里的 `backdropSpread` 就是这个 `Container Padding`，配置已不再读取。
 
 **Split Handle（分割把手）**：
-从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。窗口实例按 Space 常驻，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。按住拖动期间，被调整的整块区域显示一圈 `splitResize` **Backdrop State**；它只表达状态，不参与比例计算。
+从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。把手是所属 Space 的 **Interaction Overlay** 里的一个 layer；overlay 按 Space 常驻，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。按住拖动期间，被调整的整块区域显示一圈 `splitResize` **Backdrop State**；它只表达状态，不参与比例计算。
 _避免_：Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
 
 **Split Handle Bounds（分割把手边界）**：
@@ -296,10 +296,27 @@ ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
-挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。每个 Known Space 持有自己的常驻窗口，placement 随该 Space 的聚焦平铺 Slot 变化；当前 Space 没有平铺焦点时窗口隐藏但保留实例。
+挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个 layer，placement 随该 Space 的聚焦平铺 Slot 变化；当前 Space 没有平铺焦点时 layer 隐藏，overlay 保留。
+
+**Interaction Overlay（交互 overlay）**：
+每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的 Split Handle、
+Slot Drag Handle、拖动轮廓与最大化边框。窗口以 Space 为键常驻，`can_join_all_spaces = false`，
+Space 显隐由 macOS 管理；布局变化只增删/移动 `CALayer`，拖动不创建窗口。全局暂停、tiling off
+与 Stage Manager 暂停只清空 layer 与输入形状，窗口保持 ordered-in；只有 Known Space 集合收缩
+或 daemon 停止才销毁。见 ADR-0028 的阶段 1 修订与 `.scratch/overlay-composition/spec.md`。
+
+**Input Shape（输入形状）**：
+Interaction Overlay 的可交互区域，等于当前 Space 全部可交互把手矩形（Slot Drag Handle +
+每个 Split Handle）的静态并集，使用窗口局部、左上原点、points、`y` 向下的坐标。并集之外的
+像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、最大化边框）永不进入。
+私有 `SLSSetWindowEventShape` 不可用时没有 overlay（fail closed）。拖动期间形状保持开始时的并集。
 
 **Resident Handle Window（常驻把手窗口）**：
-Split Handle 与 Slot Drag Handle 的窗口生命周期模型。窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；placement 变化只移动窗口，「取消手势」只清 pointer/Gate/cursor 与该 Space 的拖动状态 **Backdrop Surface**，不 `orderOut`、不销毁。只有边界或容器消失、Space 不再 Known、或 daemon 停止时才销毁。见 ADR-0028。
+Split Handle 与 Slot Drag Handle 的历史生命周期模型，阶段 1 后由 **Interaction Overlay**
+承载：实例以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；
+placement 变化只移动 layer/overlay，「取消手势」只清 pointer/Gate/cursor 与该 Space 的拖动状态
+**Backdrop Surface**，不 `orderOut`、不销毁。只有 Known Space 集合收缩或 daemon 停止时才销毁。
+见 ADR-0028。
 _避免_：全局浮层、每次切换重建（前者跨 Space 误显，后者制造切换空白期）
 
 ### 空间、屏幕与对账（Space / Display / Reconciliation）

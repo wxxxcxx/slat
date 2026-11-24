@@ -42,19 +42,6 @@ pub use system_stage_manager::SystemStageManagerObserver;
 pub use system_standin::{StandInBadgeAttributes, StandInWindowAttributes, SystemStandInPresenter};
 pub use system_window_writer::SystemWindowWriter;
 
-/// Executable probe entry for the private per-region input shape.
-///
-/// Loads `SLSSetWindowEventShape` and the CoreGraphics region constructors,
-/// then proves with an opaque throwaway window that an empty shape really
-/// passes the WindowServer hit test through. The per-Space overlay attaches the
-/// same capability to the daemon's `desktop` diagnostics; this façade lets the
-/// system probe report it on its own.
-pub fn verify_private_input_shape() -> Result<(), String> {
-    let marker = MainThreadMarker::new()
-        .ok_or_else(|| "input shape verification must run on the AppKit main thread".to_string())?;
-    input_shape::ensure_supported(marker)
-}
-
 /// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.
 pub fn run_window_space_worker_if_requested() -> Option<u8> {
     window_space_worker::run_if_requested().map(

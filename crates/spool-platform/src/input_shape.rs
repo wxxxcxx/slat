@@ -279,23 +279,24 @@ fn load_api() -> Result<InputShapeApi, String> {
         }};
     }
     // `CGSSetWindowEventShape` is the same entry point under its older name.
-    let set_window_event_shape = symbol!(
-        "SLSSetWindowEventShape",
-        unsafe extern "C" fn(i32, u32, RegionRef) -> CgError
-    )
-    .or_else(|| {
-        match unsafe {
+    let set_window_event_shape = match unsafe {
+        library.get::<unsafe extern "C" fn(i32, u32, RegionRef) -> CgError>(
+            b"SLSSetWindowEventShape\0",
+        )
+    } {
+        Ok(symbol) => Some(*symbol),
+        Err(_) => match unsafe {
             library.get::<unsafe extern "C" fn(i32, u32, RegionRef) -> CgError>(
                 b"CGSSetWindowEventShape\0",
             )
         } {
             Ok(symbol) => Some(*symbol),
-            Err(_) => None,
-        }
-    });
-    if set_window_event_shape.is_none() {
-        missing.push("CGSSetWindowEventShape");
-    }
+            Err(_) => {
+                missing.push("SLSSetWindowEventShape/CGSSetWindowEventShape");
+                None
+            }
+        },
+    };
     let main_connection_id = symbol!("SLSMainConnectionID", unsafe extern "C" fn() -> i32);
     let new_region_with_rect = symbol!(
         "CGSNewRegionWithRect",

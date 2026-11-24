@@ -388,8 +388,6 @@ pub struct SlotDragHandlePresentationSpec {
     pub corner_radius: f64,
     pub fill_color: PresentationColor,
     pub fill_alpha: f64,
-    pub window_level: PresentationWindowLevel,
-    pub collection_behavior: PresentationCollectionBehavior,
 }
 
 impl Default for SlotDragHandlePresentationSpec {
@@ -401,14 +399,6 @@ impl Default for SlotDragHandlePresentationSpec {
             corner_radius: 6.0,
             fill_color: PresentationColor::Accent,
             fill_alpha: 0.68,
-            window_level: PresentationWindowLevel::Floating,
-            collection_behavior: PresentationCollectionBehavior {
-                transient: true,
-                // The Slot Drag Handle is a direct-manipulation affordance, not
-                // a business window: it must never enter Cmd+` cycling.
-                ignores_cycle: true,
-                can_join_all_spaces: false,
-            },
         }
     }
 }
@@ -416,6 +406,9 @@ impl Default for SlotDragHandlePresentationSpec {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
     pub handle_window_level: PresentationWindowLevel,
+    /// Layer order inside the overlay: pills above pure-drawing outlines.
+    pub handle_layer_z: f64,
+    pub decoration_layer_z: f64,
     pub handle_corner_radius: f64,
     pub handle_thumb_thickness: f64,
     pub handle_thumb_max_length: f64,
@@ -429,6 +422,8 @@ impl Default for InteractionPresentationSpec {
     fn default() -> Self {
         Self {
             handle_window_level: PresentationWindowLevel::Floating,
+            handle_layer_z: 1.0,
+            decoration_layer_z: 0.0,
             handle_corner_radius: 2.0,
             handle_thumb_thickness: 8.0,
             handle_thumb_max_length: 64.0,
@@ -499,19 +494,6 @@ mod tests {
         assert!(interaction.collection_behavior.transient);
         assert!(interaction.collection_behavior.ignores_cycle);
         assert!(!interaction.collection_behavior.can_join_all_spaces);
-        assert!(interaction.slot_drag_handle.collection_behavior.transient);
-        assert!(
-            interaction
-                .slot_drag_handle
-                .collection_behavior
-                .ignores_cycle
-        );
-        assert!(
-            !interaction
-                .slot_drag_handle
-                .collection_behavior
-                .can_join_all_spaces
-        );
     }
 
     #[test]
@@ -659,6 +641,8 @@ mod tests {
             PresentationWindowLevel::Floating
         );
         assert!(!interaction.collection_behavior.can_join_all_spaces);
+        assert_eq!(interaction.handle_layer_z, 1.0);
+        assert_eq!(interaction.decoration_layer_z, 0.0);
         assert_eq!(interaction.slot_drag_handle.width, 24.0);
         assert_eq!(interaction.slot_drag_handle.height, 18.0);
         assert_eq!(interaction.slot_drag_handle.top_inset, 6.0);

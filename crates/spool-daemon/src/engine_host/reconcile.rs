@@ -68,6 +68,12 @@ where
             }
             SystemEvent::SpaceChanged => {
                 self.cancel_pointer_interactions_outside_visible_spaces();
+                // macOS may have hidden the returned Space's overlay with its
+                // previous input shape. Sync its handles and decorations now
+                // instead of waiting for a reconcile that may be gated by an
+                // unreadable snapshot.
+                self.refresh_visible_split_handles();
+                self.present_backdrop();
             }
             _ => {}
         }

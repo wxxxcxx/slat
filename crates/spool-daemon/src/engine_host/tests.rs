@@ -553,9 +553,9 @@ struct RecordingInteraction {
     events: Rc<RefCell<Vec<String>>>,
     retained: Rc<RefCell<Vec<BTreeSet<SpaceId>>>>,
     placements: RecordedPlacements,
-    /// Simulated window identity per Space and per split boundary. The
-    /// production presenter keys its windows the same way, so an unchanged
-    /// key after an update is the seam-level proof that the window was reused
+    /// Simulated layer identity per Space and per split boundary. The
+    /// production presenter keys its layers the same way, so an unchanged key
+    /// after an update is the seam-level proof that the layer was reused
     /// instead of destroyed and recreated.
     slot_handle_windows: Rc<RefCell<BTreeMap<SpaceId, u64>>>,
     split_handle_windows: SplitHandleWindows,

@@ -413,8 +413,10 @@ fn run_native_input_pass_through(
     Ok(())
 }
 
-/// Daemon-owned, visible non-normal windows containing `point`. A native drag
-/// must never leave a Slot Drag backdrop or handle surface here.
+/// Daemon-owned, visible non-normal windows containing `point`. Only the
+/// probe's own unit test uses the inventory form now; real pass-through is
+/// proved by the WindowServer hit test in `assert_no_probe_overlay`.
+#[cfg(test)]
 pub(super) fn daemon_overlays_at(
     windows: &[spool_domain::Window],
     daemon_pid: ProcessId,
@@ -434,33 +436,43 @@ pub(super) fn daemon_overlays_at(
         .collect()
 }
 
-fn probe_overlays_at(
-    desktop: &SystemDesktop,
-    daemon_pid: ProcessId,
-    point: Point,
-) -> Result<Vec<WindowId>, ProbeFailure> {
-    // Overlays include the 8pt Slot Drag handle, below the WindowServer
-    // inventory's 50pt floor, so this enumeration needs the snapshot.
-    let windows = read_windows_settled(
-        desktop,
-        WindowFilterOptions::all(),
-        None,
-        "read daemon overlays",
-    )?;
-    Ok(daemon_overlays_at(&windows, daemon_pid, point))
-}
-
+/// The WindowServer's own sports of hit test, the public proxy for "which
+/// window receives this mouse-down". The resident overlay covers the whole
+/// display, so its mere presence at `point` proves nothing; what must be true
+/// is that it is not the hit target outside its handles.
 fn assert_no_probe_overlay(
     desktop: &SystemDesktop,
     daemon_pid: ProcessId,
     point: Point,
 ) -> Result<(), ProbeFailure> {
+    let marker = MainThreadMarker::new()
+        .ok_or_else(|| ProbeFailure::Failed("overlay hit test needs the main thread".into()))?;
+    let primary_height = NSScreen::screens(marker)
+        .objectAtIndex(0)
+        .frame()
+        .size
+        .height;
+    let appkit_point = NSPoint::new(point.x, primary_height - point.y);
     for _ in 0..8 {
         pump_main_loop(Duration::from_millis(25));
-        let overlays = probe_overlays_at(desktop, daemon_pid, point)?;
-        if !overlays.is_empty() {
+        let hit =
+            NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(appkit_point, 0, marker);
+        if hit <= 0 {
+            continue;
+        }
+        let windows = read_windows_settled(
+            desktop,
+            WindowFilterOptions::all(),
+            None,
+            "read daemon overlays",
+        )?;
+        if windows.iter().any(|window| {
+            window.id.0 as isize == hit
+                && window.pid == daemon_pid
+                && window.layer != WindowLayer::Normal
+        }) {
             return Err(ProbeFailure::Failed(format!(
-                "native pass-through exposed daemon overlay(s) {overlays:?} at {point:?}"
+                "native pass-through let a daemon overlay win the hit test at {point:?}"
             )));
         }
     }

@@ -23,10 +23,6 @@ use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::rc::Rc;
 
-/// `CALayer` frames are bottom-left origin; handle pills sit above outlines.
-const INTERACTIVE_Z: f64 = 1.0;
-const DECORATION_Z: f64 = 0.0;
-
 /// The input shape lives in shared state because the content view's mouse-up
 /// handler must shrink it back to the current layout without borrowing the
 /// presenter. A mouse down freezes it until the matching mouse up.
@@ -35,7 +31,6 @@ struct ShapeState {
     display_frame: Cell<Rect>,
     handles: RefCell<Vec<Rect>>,
     applied: RefCell<Vec<Rect>>,
-    installed: Cell<bool>,
     drag_active: Cell<bool>,
 }
 
@@ -46,7 +41,6 @@ impl ShapeState {
             display_frame: Cell::new(display_frame),
             handles: RefCell::new(Vec::new()),
             applied: RefCell::new(Vec::new()),
-            installed: Cell::new(false),
             drag_active: Cell::new(false),
         }
     }
@@ -103,7 +97,6 @@ impl ShapeState {
         match super::input_shape::apply_to_window(self.window_number.get(), &local) {
             Ok(()) => {
                 *self.applied.borrow_mut() = local;
-                self.installed.set(true);
                 Ok(())
             }
             Err(error) => Err(error),
@@ -295,8 +288,12 @@ impl OverlayWindow {
                     Some(layer) => Retained::clone(layer),
                     None => {
                         let spec = self.presentation.slot_drag_handle;
-                        let layer =
-                            pill_layer(spec.fill_color, spec.fill_alpha, spec.corner_radius);
+                        let layer = pill_layer(
+                            spec.fill_color,
+                            spec.fill_alpha,
+                            spec.corner_radius,
+                            self.presentation.handle_layer_z,
+                        );
                         self.root.addSublayer(&layer);
                         self.slot_layer = Some(Retained::clone(&layer));
                         layer
@@ -354,6 +351,7 @@ impl OverlayWindow {
                         spool_domain::PresentationColor::Label,
                         self.presentation.handle_thumb_alpha,
                         self.presentation.handle_corner_radius,
+                        self.presentation.handle_layer_z,
                     );
                     self.root.addSublayer(&layer);
                     layer
@@ -381,8 +379,11 @@ impl OverlayWindow {
         presentation: &BackdropPresentationSpec,
     ) {
         let Some(surfaces) = surfaces else {
-            for decoration in self.decorations.values() {
-                decoration.layer.setHidden(true);
+            // A global pause drops the layers instead of hiding them: the
+            // diagnostics count and the "no residual layer" contract should
+            // both be true without a later clear.
+            for (_, decoration) in std::mem::take(&mut self.decorations) {
+                decoration.layer.removeFromSuperlayer();
             }
             return;
         };
@@ -398,7 +399,7 @@ impl OverlayWindow {
                     layer.setBackgroundColor(None);
                     layer.setMasksToBounds(true);
                     self.root.addSublayer(&layer);
-                    layer.setZPosition(DECORATION_Z);
+                    layer.setZPosition(self.presentation.decoration_layer_z);
                     layer
                 }
             };
@@ -567,6 +568,7 @@ fn pill_layer(
     color: spool_domain::PresentationColor,
     alpha: f64,
     corner_radius: f64,
+    z: f64,
 ) -> Retained<CALayer> {
     let layer = CALayer::new();
     layer.setBackgroundColor(Some(
@@ -576,7 +578,7 @@ fn pill_layer(
     ));
     layer.setCornerRadius(corner_radius);
     layer.setMasksToBounds(true);
-    layer.setZPosition(INTERACTIVE_Z);
+    layer.setZPosition(z);
     layer
 }
 

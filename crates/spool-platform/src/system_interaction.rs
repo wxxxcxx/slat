@@ -28,7 +28,6 @@ pub struct InteractionWindowAttributes {
     pub is_key_window: bool,
     pub is_main_window: bool,
     pub content_bounds: Rect,
-    pub tracking_area_rects: Vec<Rect>,
     pub windowserver_is_onscreen: Option<bool>,
     pub nonactivating_panel: bool,
     pub accepts_first_mouse: bool,
@@ -44,12 +43,6 @@ pub struct InteractionWindowAttributes {
     pub decoration_layer_count: usize,
     /// Theoretical backing-store size of this full-screen surface.
     pub estimated_surface_bytes: u64,
-}
-
-impl InteractionWindowAttributes {
-    pub fn tracking_area_count(&self) -> usize {
-        self.tracking_area_rects.len()
-    }
 }
 
 /// The private input shape capability, proven once for the process.
@@ -191,21 +184,31 @@ impl SystemInteraction {
         self.overlays.clear();
     }
 
-    fn report_overlay_memory(&self, message: &str, space: SpaceId, overlay: &OverlayWindow) {
+    fn report_overlay_memory(
+        &self,
+        message: &str,
+        space: SpaceId,
+        overlay: &OverlayWindow,
+        include_overlay: bool,
+    ) {
         let Some(diagnostics) = &self.diagnostics else {
             return;
         };
         let per_overlay = overlay.estimated_surface_bytes();
-        let total = per_overlay
-            + self
-                .overlays
-                .values()
-                .map(OverlayWindow::estimated_surface_bytes)
-                .sum::<u64>();
+        let remaining = self
+            .overlays
+            .values()
+            .map(OverlayWindow::estimated_surface_bytes)
+            .sum::<u64>();
+        let (count, total) = if include_overlay {
+            (self.overlays.len() + 1, remaining + per_overlay)
+        } else {
+            (self.overlays.len(), remaining)
+        };
         let mut fields = BTreeMap::new();
         fields.insert("space".into(), space.0.to_string());
         fields.insert("overlayEstimatedBytes".into(), per_overlay.to_string());
-        fields.insert("overlayCount".into(), (self.overlays.len() + 1).to_string());
+        fields.insert("overlayCount".into(), count.to_string());
         fields.insert("estimatedTotalBytes".into(), total.to_string());
         if let Some(footprint) = self.resident_memory_bytes() {
             fields.insert("residentFootprintBytes".into(), footprint.to_string());
@@ -257,7 +260,7 @@ impl SystemInteraction {
         }
         match OverlayWindow::new(self.marker, display_frame, self.presentation) {
             Ok(overlay) => {
-                self.report_overlay_memory("interaction overlay resident", space, &overlay);
+                self.report_overlay_memory("interaction overlay resident", space, &overlay, true);
                 self.overlays.insert(space, overlay);
                 self.overlays.get_mut(&space)
             }
@@ -402,7 +405,7 @@ impl InteractionPresenting for SystemInteraction {
             .collect();
         for space in retired {
             if let Some(overlay) = self.overlays.remove(&space) {
-                self.report_overlay_memory("interaction overlay retired", space, &overlay);
+                self.report_overlay_memory("interaction overlay retired", space, &overlay, false);
                 overlay.order_out();
             }
         }
@@ -466,7 +469,6 @@ pub(crate) fn window_attributes(window: &NSWindow) -> InteractionWindowAttribute
         is_key_window: window.isKeyWindow(),
         is_main_window: window.isMainWindow(),
         content_bounds,
-        tracking_area_rects: Vec::new(),
         windowserver_is_onscreen: (window_number > 0)
             .then(|| {
                 super::cg::window_by_id(WindowId(window_number as u32))
