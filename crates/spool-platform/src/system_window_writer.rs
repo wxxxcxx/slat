@@ -137,7 +137,20 @@ impl WindowWriting for SystemWindowWriter {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
-        let result = super::accessibility::set_boolean(&element, "AXMinimized", true);
+        let result = match super::accessibility::set_boolean(&element, "AXMinimized", true) {
+            Ok(()) => Ok(()),
+            // Some applications expose a settable `AXMinimized` but refuse the
+            // write until the window is frontmost; the title-bar button is the
+            // native path those apps do honour. When both fail the diagnostic
+            // keeps the attribute reason and the button's AX error.
+            Err(primary) => super::accessibility::press_window_button(&element, "AXMinimizeButton")
+                .map_err(|fallback| match primary {
+                    WindowWriteError::Platform(reason) => {
+                        WindowWriteError::Platform(format!("{reason}; {fallback}"))
+                    }
+                    other => other,
+                }),
+        };
         Self::invalidate_snapshot();
         result
     }

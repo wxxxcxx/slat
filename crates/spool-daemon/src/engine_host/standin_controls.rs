@@ -5,7 +5,7 @@
 //! dispatched. The platform only draws and animates. No pointer path reads AX:
 //! capabilities are probed at the reconcile boundary and cached per window.
 
-use super::EngineHost;
+use super::{ActivationSpaceOrigin, EngineHost};
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DirtyReason, Point, ReadError, StandInControl,
     StandInControlAction, StandInControlCapabilities, StandInControlState,
@@ -19,12 +19,12 @@ use std::time::{Duration, Instant};
 /// reconcile may lay that window out again. Facts normally clear the grace much
 /// earlier; the timeout is the "the app never answered" fallback.
 #[cfg(test)]
-fn close_grace_timeout() -> Duration {
+fn control_grace_timeout() -> Duration {
     Duration::ZERO
 }
 
 #[cfg(not(test))]
-fn close_grace_timeout() -> Duration {
+fn control_grace_timeout() -> Duration {
     Duration::from_millis(1_500)
 }
 
@@ -94,9 +94,8 @@ impl StandInControlsState {
 }
 
 fn is_wired(control: StandInControl) -> bool {
-    // Ticket 01 wires close only. Minimize and fullscreen are drawn disabled
-    // until their actions exist.
-    matches!(control, StandInControl::Close)
+    // Fullscreen stays drawn disabled until its ticket lands.
+    matches!(control, StandInControl::Close | StandInControl::Minimize)
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -494,7 +493,7 @@ where
             window,
             PendingControlAction {
                 action,
-                deadline: Instant::now() + close_grace_timeout(),
+                deadline: Instant::now() + control_grace_timeout(),
             },
         );
         self.sync_control_grace();
@@ -507,6 +506,13 @@ where
             "sent",
             "",
         );
+
+        // Minimizing has no sheet or animation to show, so it is the one
+        // action that deliberately leaves the window parked.
+        if control == StandInControl::Minimize {
+            self.dispatch_minimize(window);
+            return;
+        }
 
         // Reveal-first: put the real window where the user is looking and
         // raise it before pressing. The write goes straight to the low-level
@@ -529,17 +535,58 @@ where
         }
         if control == StandInControl::Close {
             match self.writer.close(window) {
-                Ok(()) => self.report_control_action(
-                    spool_domain::DiagnosticLevel::Notice,
-                    window,
-                    control,
-                    "press",
-                    "sent",
-                    "",
-                ),
+                Ok(()) => self.report_control_press(window, control),
                 Err(error) => self.report_control_write_error(window, control, "press", &error),
             }
         }
+    }
+
+    /// Minimize the real window without revealing it. Some applications refuse
+    /// `AXMinimized` until their application is active, so a refused write
+    /// activates the window (no reveal, no place) through the shared Visible
+    /// Space guard and retries exactly once.
+    fn dispatch_minimize(&mut self, window: WindowId) {
+        let control = StandInControl::Minimize;
+        let result = match self.writer.minimize(window) {
+            Ok(()) => Ok(()),
+            // A platform refusal is the only failure worth an activation
+            // retry; a vanished window or a denied Accessibility request
+            // cannot be fixed by focusing it.
+            Err(WindowWriteError::Platform(_)) => {
+                if !self.activate_in_visible_space(window, ActivationSpaceOrigin::Pointer) {
+                    self.report_control_action(
+                        spool_domain::DiagnosticLevel::Error,
+                        window,
+                        control,
+                        "activate",
+                        "refused",
+                        "the retrying activation was refused",
+                    );
+                    return;
+                }
+                self.writer
+                    .minimize(window)
+                    .map_err(|error| ("press", error))
+            }
+            Err(error) => Err(("press", error)),
+        };
+        match result {
+            Ok(()) => self.report_control_press(window, control),
+            Err((action, error)) => {
+                self.report_control_write_error(window, control, action, &error)
+            }
+        }
+    }
+
+    fn report_control_press(&self, window: WindowId, control: StandInControl) {
+        self.report_control_action(
+            spool_domain::DiagnosticLevel::Notice,
+            window,
+            control,
+            "press",
+            "sent",
+            "",
+        );
     }
 
     fn report_control_write_error(

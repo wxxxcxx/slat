@@ -106,6 +106,10 @@ struct TestWorld {
     /// Injected Accessibility control capabilities per real window.
     control_capabilities: HashMap<WindowId, StandInControlCapabilities>,
     control_capability_reads: usize,
+    /// Every `minimize` write the engine issued, including retries.
+    minimize_attempts: Vec<WindowId>,
+    /// Models an application that refuses `AXMinimized` until it is active.
+    minimize_fails_until_activated: bool,
     closed: Vec<WindowId>,
     events: Rc<RefCell<Vec<String>>>,
 }
@@ -167,6 +171,8 @@ impl Default for TestWorld {
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
+            minimize_attempts: Vec::new(),
+            minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         }
@@ -576,7 +582,23 @@ impl WindowWriting for TestWriter {
         Ok(())
     }
 
-    fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.minimize_attempts.push(window_id);
+        if world.reject_writes_for == Some(window_id) {
+            return Err(WindowWriteError::Platform(
+                "synthetic minimize refusal".into(),
+            ));
+        }
+        if world.minimize_fails_until_activated && !world.activated.contains(&window_id) {
+            return Err(WindowWriteError::Platform(
+                "the application is not active".into(),
+            ));
+        }
+        world
+            .events
+            .borrow_mut()
+            .push(format!("minimize:{}", window_id.0));
         Ok(())
     }
 
@@ -1189,6 +1211,8 @@ fn host_with_state_and_config(
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
+        minimize_attempts: Vec::new(),
+        minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
@@ -2051,6 +2075,8 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
+            minimize_attempts: Vec::new(),
+            minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
@@ -2568,6 +2594,8 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
+            minimize_attempts: Vec::new(),
+            minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
@@ -3269,6 +3297,8 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
+        minimize_attempts: Vec::new(),
+        minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     }));
@@ -7106,6 +7136,8 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
+        minimize_attempts: Vec::new(),
+        minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
@@ -7234,6 +7266,8 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         bounds_reads: 0,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
+        minimize_attempts: Vec::new(),
+        minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
@@ -7428,6 +7462,8 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             bounds_reads: 0,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
+            minimize_attempts: Vec::new(),
+            minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
@@ -14606,14 +14642,14 @@ fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
             },
             StandInControlState {
                 control: StandInControl::Minimize,
-                enabled: false,
+                enabled: true,
             },
             StandInControlState {
                 control: StandInControl::Fullscreen,
                 enabled: false,
             },
         ],
-        "ticket 01 wires close only; the other two are drawn disabled"
+        "close and minimize are wired; fullscreen is still drawn disabled"
     );
     assert_eq!(presentation.1.hovered, Some(StandInControl::Close));
 
@@ -14716,7 +14752,7 @@ fn the_z_order_guard_refuses_a_click_covered_by_another_window() {
 }
 
 #[test]
-fn a_disabled_or_missing_close_button_never_dispatches() {
+fn a_disabled_or_missing_close_button_never_dispatches_close() {
     for availability in [
         spool_domain::ControlAvailability::disabled(),
         spool_domain::ControlAvailability::missing(),
@@ -14732,8 +14768,22 @@ fn a_disabled_or_missing_close_button_never_dispatches() {
         host.refresh_standin_control_capabilities();
         host.update_standin_control_hover(Point::new(10.0, 10.0));
 
-        assert!(!host.begin_standin_control_press(Point::new(10.0, 10.0)));
-        assert!(world.borrow().closed.is_empty(), "{availability:?}");
+        let started = host.begin_standin_control_press(Point::new(10.0, 10.0));
+        if availability.available {
+            assert!(!started, "a disabled close button must not intercept");
+        } else {
+            // A hidden button leaves no gap: the now-leftmost minimize button
+            // owns the first hit rect.
+            assert!(
+                started,
+                "the missing close slot belongs to the next control"
+            );
+            assert!(host.finish_standin_control_press(Point::new(10.0, 10.0)));
+        }
+        assert!(
+            world.borrow().closed.is_empty(),
+            "{availability:?}: the close action never dispatches"
+        );
     }
 }
 
@@ -14931,5 +14981,242 @@ fn losing_the_pointer_space_hides_a_visible_cluster() {
     assert_eq!(
         standins.control_visibility.borrow().last().copied(),
         Some((WindowId(1), false))
+    );
+}
+
+// ---------------------------------------------------------------------------
+// Stand-in controls (ticket 02: the minimize control minimizes the real window)
+// ---------------------------------------------------------------------------
+
+/// Centre of the minimize control, derived from the same layout the engine
+/// hit-tests so a presentation-spec change cannot aim the test at a neighbour.
+fn minimize_control_center() -> Point {
+    let layout = spool_domain::standin_control_cluster(
+        DomainRect::new(0.0, 0.0, 400.0, 300.0),
+        &StandInControl::ALL,
+        &spool_domain::StandInControlsPresentationSpec::default(),
+    )
+    .expect("the fixture stand-in fits the cluster");
+    let button = layout
+        .button(StandInControl::Minimize)
+        .expect("the cluster lays out the minimize control");
+    Point::new(
+        button.origin.x + button.size.width / 2.0,
+        button.origin.y + button.size.height / 2.0,
+    )
+}
+
+#[test]
+fn clicking_the_minimize_control_minimizes_without_moving_the_real_window() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+
+    assert_eq!(
+        world.borrow().minimize_attempts,
+        vec![WindowId(1)],
+        "the minimize control asks the real window to minimize once"
+    );
+    assert!(
+        world.borrow().activated.is_empty(),
+        "minimize needs no activation when the first write is accepted"
+    );
+    assert_eq!(
+        world.borrow().interactive_writes,
+        0,
+        "minimize never reveals or places the real window"
+    );
+    assert!(
+        !world.borrow().frames.contains_key(&WindowId(1)),
+        "no frame write may accompany the minimize"
+    );
+    assert!(
+        standins.control_grace.borrow().contains(&WindowId(1)),
+        "the action holds layout writes for its window"
+    );
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false)),
+        "the cluster hides as soon as the action is dispatched"
+    );
+}
+
+#[test]
+fn a_disabled_or_missing_minimize_button_never_dispatches() {
+    for availability in [
+        spool_domain::ControlAvailability::disabled(),
+        spool_domain::ControlAvailability::missing(),
+    ] {
+        let (mut host, world, standins, _diagnostics) = control_host();
+        world.borrow_mut().control_capabilities.insert(
+            WindowId(1),
+            StandInControlCapabilities {
+                minimize: availability,
+                ..all_controls_enabled()
+            },
+        );
+        host.refresh_standin_control_capabilities();
+        host.update_standin_control_hover(minimize_control_center());
+
+        let presentation = standins
+            .control_presentations
+            .borrow()
+            .last()
+            .cloned()
+            .expect("hover presents the controls");
+        let shown = presentation
+            .1
+            .controls
+            .iter()
+            .any(|state| state.control == StandInControl::Minimize);
+        assert_eq!(
+            shown, availability.available,
+            "{availability:?}: a missing minimize attribute hides the button"
+        );
+        assert!(!host.begin_standin_control_press(minimize_control_center()));
+        assert!(
+            world.borrow().minimize_attempts.is_empty(),
+            "{availability:?}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_minimize_activates_the_window_and_retries_once() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    world.borrow_mut().minimize_fails_until_activated = true;
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+
+    assert_eq!(
+        world.borrow().minimize_attempts,
+        vec![WindowId(1), WindowId(1)],
+        "a refused minimize is retried exactly once"
+    );
+    assert_eq!(
+        world.borrow().activated,
+        vec![WindowId(1)],
+        "the retry activates the application without revealing the window"
+    );
+    assert_eq!(
+        world.borrow().interactive_writes,
+        0,
+        "activation is not a reveal: the window keeps its parked frame"
+    );
+    assert!(host.controls_are_pending_for(WindowId(1)));
+}
+
+#[test]
+fn a_minimize_that_stays_refused_is_diagnosed() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        world.minimize_fails_until_activated = true;
+        world.reject_activation_for = Some(WindowId(1));
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+
+    assert_eq!(world.borrow().minimize_attempts, vec![WindowId(1)]);
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "standin control action"
+                && event.fields.get("control").map(String::as_str) == Some("minimize")
+                && event.fields.get("action").map(String::as_str) == Some("activate")
+                && event.fields.get("outcome").map(String::as_str) == Some("refused")
+                && event.level == spool_domain::DiagnosticLevel::Error
+        }),
+        "the failure is reported instead of silently leaving the window as it was"
+    );
+}
+
+#[test]
+fn an_unconfirmed_minimize_clears_on_timeout_and_is_diagnosed_as_a_notice() {
+    let (mut host, world, standins, diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+
+    host.expire_standin_control_actions();
+
+    assert!(!host.controls_are_pending_for(WindowId(1)));
+    assert!(standins.control_grace.borrow().is_empty());
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "standin control action"
+                && event.fields.get("control").map(String::as_str) == Some("minimize")
+                && event.fields.get("action").map(String::as_str) == Some("grace-expired")
+                && event.level == spool_domain::DiagnosticLevel::Notice
+        }),
+        "a minimize no fact confirmed is a Notice, not an Error"
+    );
+    assert!(
+        world.borrow().minimize_attempts == vec![WindowId(1)],
+        "the timeout does not press again"
+    );
+}
+
+#[test]
+fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(800.0),
+            min_height: Some(600.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    world.borrow_mut().windows[0].is_minimized = true;
+    host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
+
+    assert!(
+        !host.controls_are_pending_for(WindowId(1)),
+        "the Minimized fact ends the grace period"
+    );
+    assert!(
+        standins.control_grace.borrow().is_empty(),
+        "the published grace set is cleared too"
+    );
+
+    host.sync_windows();
+    assert!(
+        !standins.presented.borrow().contains_key(&WindowId(1)),
+        "membership reconcile removes the minimized window and dismisses its stand-in"
+    );
+    assert!(
+        !host.engine.tiling_window_ids().contains(&WindowId(1)),
+        "a minimized window is no longer layout writable"
+    );
+
+    let reads_before = world.borrow().control_capability_reads;
+    world.borrow_mut().windows[0].is_minimized = false;
+    host.on_window_fact(WindowFactChange::Restored(WindowId(1)));
+    host.sync_windows();
+
+    assert!(
+        standins.presented.borrow().contains_key(&WindowId(1)),
+        "restoring re-adds the window and the layout builds its stand-in again"
+    );
+    assert!(
+        world.borrow().control_capability_reads > reads_before,
+        "the rebuilt stand-in probes capabilities again instead of reusing stale ones"
     );
 }
