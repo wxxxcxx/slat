@@ -21,11 +21,11 @@ use spool_domain::{
     EngineCommandResult, EngineState, FloatingGeometry, FocusBackdropPlacement,
     FocusBackdropPresenting, FocusDirection, FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding,
     KeyChord, LayoutConfig, LayoutPadding, PermissionReading, Point, PointerEvent,
-    PointerEventObserving, PointerOrigin, PointerReading, Rect, RestoreService, SpaceSwitchOutcome,
-    SpaceSwitching, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
-    SystemEventObserving, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
-    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, evaluate_window_state,
-    frame_is_visible, is_offscreen,
+    PointerEventObserving, PointerOrigin, PointerReading, ProcessId, ReadError, Rect,
+    RestoreService, SpaceSwitchOutcome, SpaceSwitching, StandInContent, StandInPresentationSpec,
+    StandInPresenter, SystemEvent, SystemEventObserving, Window, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowObserving, WindowReading, WindowSpaceMoving,
+    WindowTileState, WindowWriting, evaluate_window_state, frame_is_visible, is_offscreen,
 };
 use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
@@ -236,8 +236,8 @@ use display_migration::{probe_container_display_move, probe_floating_display_mov
 use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
-    assert_eq_rect, container_geometry_for, observed_frame, probe_floating, probe_focus,
-    request_write_until_applied, settle_frame,
+    assert_eq_rect, container_geometry_for, observed_frame, observed_window, probe_floating,
+    probe_focus, request_write_until_applied, settle_frame,
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{

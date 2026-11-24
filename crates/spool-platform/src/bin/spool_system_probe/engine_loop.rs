@@ -343,18 +343,12 @@ fn run_real_drag_scenario(
     window_server_pid: i32,
     evidence_dir: &Path,
 ) -> Result<ScenarioReport, ProbeFailure> {
-    let live = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("drag helper read: {error}")))?
-        .ok_or_else(|| ProbeFailure::Failed("drag helper window is unavailable".into()))?;
-    let frame = live
-        .frame
-        .ok_or_else(|| ProbeFailure::Failed("drag helper frame is unavailable".into()))?;
+    let (helper_pid, frame) = observed_window(desktop, window_id, "drag helper read")?;
     // The lookup still gates the pump exactly as before; only the activation
     // primitive changed to the shared probe seam (empty options, no all-windows
     // request, ADR-0026).
-    if NSRunningApplication::runningApplicationWithProcessIdentifier(live.window.pid.0).is_some() {
-        let _ = desktop.activate_application(live.window.pid);
+    if NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0).is_some() {
+        let _ = desktop.activate_application(helper_pid);
         pump_main_loop(Duration::from_millis(150));
     }
     let start = titlebar_point(frame);
@@ -374,10 +368,7 @@ fn run_real_drag_scenario(
         )));
     }
     pump_main_loop(Duration::from_millis(900));
-    let held_frame = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("held drag read: {error}")))?
-        .and_then(|window| window.frame);
+    let (_, held_frame) = observed_window(desktop, window_id, "held drag read")?;
     let cpu = cpu_start.finish(daemon_pid, window_server_pid)?;
     let _ = release.send(());
     let _ = poster.join();
@@ -401,9 +392,9 @@ fn run_real_drag_scenario(
             "real drag pointer sequence was incomplete: down={has_down} drag={has_drag} up={has_up}"
         )));
     }
-    if held_frame.is_none_or(|held| {
-        (held.origin.x - frame.origin.x).abs() < 1.0 && (held.origin.y - frame.origin.y).abs() < 1.0
-    }) {
+    if (held_frame.origin.x - frame.origin.x).abs() < 1.0
+        && (held_frame.origin.y - frame.origin.y).abs() < 1.0
+    {
         return Err(ProbeFailure::Failed(format!(
             "real titlebar drag did not move the source window: before={frame:?} held={held_frame:?}"
         )));

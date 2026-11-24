@@ -40,17 +40,83 @@ pub(super) fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -
 
 const WRITE_SETTLE_TIMEOUT: Duration = Duration::from_secs(2);
 const WRITE_SETTLE_INTERVAL: Duration = Duration::from_millis(50);
+/// Retry budget for one frame read. It stays far under a second because the
+/// AX snapshot is only the fallback source, not the primary one.
+const FRAME_READ_ATTEMPTS: usize = 3;
+const FRAME_READ_INTERVAL: Duration = Duration::from_millis(100);
+
+/// One attempt at a window's owning process and frame.
+///
+/// The WindowServer bounds inventory answers first. This probe's own window
+/// observer invalidates the shared AX snapshot on every fact change, and a
+/// full AX capture on this host outlasts the 750ms `ensure_window_snapshot`
+/// wait, so a read through `live_window` can legitimately arrive while no
+/// snapshot generation is publishable. The domain's cached fact APIs are
+/// AX-derived too, so they lag the WindowServer truth a movement assertion
+/// needs. A frame assertion only needs origin and size, which CoreGraphics
+/// reports directly. A window the on-screen inventory omits (minimized or
+/// hidden) still falls back to the AX snapshot; an inventory error simply
+/// falls through to that fallback, whose error is the one reported.
+fn read_frame_once(
+    desktop: &impl WindowReading,
+    window_id: WindowId,
+) -> Result<Option<(ProcessId, Rect)>, ReadError> {
+    if let Ok(windows) = desktop.window_rects(None)
+        && let Some(bounds) = frame_from_window_server(&windows, window_id)
+    {
+        return Ok(Some(bounds));
+    }
+    Ok(desktop
+        .live_window(window_id)?
+        .and_then(|window| window.frame.map(|frame| (window.window.pid, frame))))
+}
+
+fn frame_from_window_server(windows: &[Window], window_id: WindowId) -> Option<(ProcessId, Rect)> {
+    windows
+        .iter()
+        .find(|window| window.id == window_id)
+        .and_then(|window| window.cg_bounds.map(|frame| (window.pid, frame)))
+}
+
+/// A source that is not ready yet names a snapshot generation on its way
+/// (`warming` / `invalidated`), not a window that is gone, so a bounded retry
+/// can settle the read. Every other error is permanent for this read.
+fn frame_read_is_retryable(error: &ReadError) -> bool {
+    matches!(error, ReadError::Unavailable(_))
+}
+
+/// A window's owning process and frame, retried within a fixed budget.
+pub(super) fn observed_window(
+    desktop: &impl WindowReading,
+    window_id: WindowId,
+    label: &str,
+) -> Result<(ProcessId, Rect), ProbeFailure> {
+    let mut last_error = None;
+    for attempt in 0..FRAME_READ_ATTEMPTS {
+        match read_frame_once(desktop, window_id) {
+            Ok(Some(bounds)) => return Ok(bounds),
+            Ok(None) => {}
+            Err(error) if frame_read_is_retryable(&error) => last_error = Some(error.to_string()),
+            Err(error) => {
+                return Err(ProbeFailure::Failed(format!("{label} frame read: {error}")));
+            }
+        }
+        if attempt + 1 < FRAME_READ_ATTEMPTS {
+            thread::sleep(FRAME_READ_INTERVAL);
+        }
+    }
+    Err(ProbeFailure::Failed(match last_error {
+        Some(error) => format!("{label} frame read: {error}"),
+        None => format!("{label} frame was unreadable"),
+    }))
+}
 
 pub(super) fn observed_frame(
     desktop: &SystemDesktop,
     window_id: WindowId,
     label: &str,
 ) -> Result<Rect, ProbeFailure> {
-    desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("{label} frame read: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed(format!("{label} frame was unreadable")))
+    observed_window(desktop, window_id, label).map(|(_, frame)| frame)
 }
 
 pub(super) fn frame_matches(actual: Rect, expected: Rect) -> bool {
@@ -666,4 +732,210 @@ fn present_and_verify_bubble(
         backdrop.border_width()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{frame_from_window_server, frame_read_is_retryable, observed_window};
+    use spool_domain::{
+        DisplayId, LiveWindow, Point, ProcessId, ReadError, Rect, Window, WindowFilterOptions,
+        WindowId, WindowLayer, WindowLimits, WindowReading,
+    };
+    use std::cell::Cell;
+
+    /// Reproduces the two AX snapshot generations the probe kept losing: the
+    /// WindowServer inventory answer is generation-independent, while
+    /// `live_window` stands in for the AX snapshot.
+    struct FakeDesktop {
+        inventory: Vec<Window>,
+        inventory_error: Option<ReadError>,
+        live_window: Option<LiveWindow>,
+        /// `None` means the AX read never settles.
+        live_failures_before_success: Option<usize>,
+        live_error: ReadError,
+        live_attempts: Cell<usize>,
+    }
+
+    impl FakeDesktop {
+        fn new(inventory: Vec<Window>, live_window: Option<LiveWindow>) -> Self {
+            Self {
+                inventory,
+                inventory_error: None,
+                live_window,
+                live_failures_before_success: None,
+                live_error: ReadError::Unavailable("AX window snapshot is warming".into()),
+                live_attempts: Cell::new(0),
+            }
+        }
+    }
+
+    impl WindowReading for FakeDesktop {
+        fn windows(
+            &self,
+            _filter: WindowFilterOptions,
+            _display: Option<&DisplayId>,
+        ) -> Result<Vec<Window>, ReadError> {
+            Ok(Vec::new())
+        }
+
+        fn window_rects(&self, _display: Option<&DisplayId>) -> Result<Vec<Window>, ReadError> {
+            match &self.inventory_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(self.inventory.clone()),
+            }
+        }
+
+        fn live_window(&self, _window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+            let attempt = self.live_attempts.get();
+            self.live_attempts.set(attempt + 1);
+            let failing = match self.live_failures_before_success {
+                Some(failures) => attempt < failures,
+                None => true,
+            };
+            if failing {
+                return Err(self.live_error.clone());
+            }
+            Ok(self.live_window.clone())
+        }
+
+        fn size_limits(&self, _window_id: WindowId) -> Result<WindowLimits, ReadError> {
+            Ok(WindowLimits::unconstrained())
+        }
+
+        fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
+            Ok(None)
+        }
+
+        fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
+            Ok(Vec::new())
+        }
+    }
+
+    fn window(id: u32, pid: i32, cg_bounds: Option<Rect>) -> Window {
+        Window {
+            id: WindowId(id),
+            pid: ProcessId(pid),
+            app_name: None,
+            layer: WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds,
+        }
+    }
+
+    fn live_window(id: u32, pid: i32, frame: Rect) -> LiveWindow {
+        LiveWindow {
+            window: window(id, pid, None),
+            frame: Some(frame),
+            title: None,
+            subrole: None,
+            identifier: None,
+            has_titlebar: true,
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        }
+    }
+
+    #[test]
+    fn a_warming_ax_snapshot_does_not_hide_a_window_server_frame() {
+        let frame = Rect::new(100.0, 50.0, 640.0, 480.0);
+        let desktop = FakeDesktop::new(vec![window(2, 22, Some(frame))], None);
+
+        assert_eq!(
+            observed_window(&desktop, WindowId(2), "warming").unwrap(),
+            (ProcessId(22), frame)
+        );
+        assert_eq!(desktop.live_attempts.get(), 0);
+    }
+
+    #[test]
+    fn an_invalidated_ax_snapshot_is_retried_until_it_settles() {
+        let frame = Rect::new(10.0, 10.0, 400.0, 300.0);
+        let mut desktop = FakeDesktop::new(Vec::new(), Some(live_window(2, 22, frame)));
+        desktop.live_failures_before_success = Some(2);
+        desktop.live_error = ReadError::Unavailable("AX window snapshot was invalidated".into());
+
+        assert_eq!(
+            observed_window(&desktop, WindowId(2), "invalidated").unwrap(),
+            (ProcessId(22), frame)
+        );
+        assert_eq!(desktop.live_attempts.get(), 3);
+    }
+
+    #[test]
+    fn a_snapshot_that_never_settles_fails_after_the_retry_budget() {
+        let desktop = FakeDesktop::new(Vec::new(), None);
+
+        let error = observed_window(&desktop, WindowId(2), "warming").unwrap_err();
+        let message = format!("{error:?}");
+        assert!(
+            message.contains("AX window snapshot is warming"),
+            "{message}"
+        );
+        assert_eq!(desktop.live_attempts.get(), 3);
+    }
+
+    #[test]
+    fn a_window_server_inventory_error_falls_back_to_the_ax_snapshot() {
+        let frame = Rect::new(30.0, 40.0, 500.0, 350.0);
+        let mut desktop = FakeDesktop::new(Vec::new(), Some(live_window(2, 22, frame)));
+        desktop.inventory_error = Some(ReadError::Unavailable("CoreGraphics window list".into()));
+        desktop.live_failures_before_success = Some(0);
+
+        assert_eq!(
+            observed_window(&desktop, WindowId(2), "fallback").unwrap(),
+            (ProcessId(22), frame)
+        );
+    }
+
+    #[test]
+    fn a_permanent_ax_failure_is_not_retried() {
+        let mut desktop = FakeDesktop::new(Vec::new(), None);
+        desktop.live_error = ReadError::AccessibilityDenied;
+
+        assert!(observed_window(&desktop, WindowId(2), "denied").is_err());
+        assert_eq!(desktop.live_attempts.get(), 1);
+    }
+
+    #[test]
+    fn frame_from_window_server_resolves_the_requested_window() {
+        let frame = Rect::new(10.0, 20.0, 300.0, 400.0);
+        let windows = [
+            window(1, 11, Some(Rect::new(0.0, 0.0, 100.0, 100.0))),
+            window(2, 22, Some(frame)),
+        ];
+
+        assert_eq!(
+            frame_from_window_server(&windows, WindowId(2)),
+            Some((ProcessId(22), frame))
+        );
+        assert_eq!(frame_from_window_server(&windows, WindowId(3)), None);
+    }
+
+    #[test]
+    fn frame_from_window_server_needs_coregraphics_bounds() {
+        let windows = [window(7, 70, None)];
+
+        assert_eq!(frame_from_window_server(&windows, WindowId(7)), None);
+    }
+
+    #[test]
+    fn only_a_pending_snapshot_generation_is_retryable() {
+        assert!(frame_read_is_retryable(&ReadError::Unavailable(
+            "AX window snapshot is warming".into()
+        )));
+        assert!(frame_read_is_retryable(&ReadError::Unavailable(
+            "AX window snapshot was invalidated".into()
+        )));
+        assert!(!frame_read_is_retryable(&ReadError::AccessibilityDenied));
+        assert!(!frame_read_is_retryable(&ReadError::Timeout(
+            "AX read".into()
+        )));
+        assert!(!frame_read_is_retryable(&ReadError::Platform(
+            "boom".into()
+        )));
+    }
 }
