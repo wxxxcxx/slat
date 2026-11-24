@@ -449,6 +449,11 @@ where
                 self.clear_standin_space_rebuilds();
                 self.backdrop.present(None, None);
                 self.cancel_all_pointer_interactions();
+                // Tiling-off is a global mode change, not a Space switch:
+                // retire every resident handle instead of leaving it visible
+                // over unmanaged windows.
+                self.interaction
+                    .retain_split_handle_spaces(&BTreeSet::new());
             }
             EngineCommandResult::ToggledFloating { layer: Some(layer) } => {
                 if layer == spool_domain::WindowClass::Floating
@@ -2792,11 +2797,16 @@ where
             self.interaction
                 .update_split_handles_for_space(*space, &placements);
         }
-        let visible_spaces = visible
-            .iter()
-            .map(|(space, _)| *space)
+        // Retire handles only for Spaces that no longer exist in the engine.
+        // Visible Spaces keep their resident windows when they leave the
+        // screen: macOS hides them, and switching back shows them without a
+        // rebuild.
+        let known_spaces = self
+            .engine
+            .initialized_spaces()
+            .into_iter()
             .collect::<BTreeSet<_>>();
-        self.interaction.retain_split_handle_spaces(&visible_spaces);
+        self.interaction.retain_split_handle_spaces(&known_spaces);
     }
 
     pub(super) fn cancel_pointer_interactions_outside_visible_spaces(&mut self) {
@@ -2818,6 +2828,13 @@ where
     }
 
     fn refresh_visible_split_handles(&mut self) {
+        if !self.engine.effective_tiling_enabled() {
+            // Tiling-off and global pauses have no interactive handles, even
+            // when an explicit Space command triggers this refresh.
+            self.interaction
+                .retain_split_handle_spaces(&BTreeSet::new());
+            return;
+        }
         let visible = match self.visible_spaces() {
             Ok(visible) => visible,
             Err(error) => {
@@ -2825,11 +2842,6 @@ where
                 return;
             }
         };
-        if visible.is_empty() {
-            self.interaction
-                .retain_split_handle_spaces(&BTreeSet::new());
-            return;
-        }
         let visible_spaces = visible
             .iter()
             .map(|(space, _)| *space)
@@ -3026,39 +3038,62 @@ where
         self.present_focus_backdrop_impl();
     }
 
+    /// Hides the current Space's Slot Drag Handle without destroying it. Other
+    /// Spaces keep their own resident handles.
+    fn hide_slot_drag_handle(&mut self, space: Option<spool_domain::SpaceId>) {
+        if let Some(space) = space {
+            self.interaction
+                .update_slot_drag_handle_for_space(space, None);
+        }
+    }
+
+    fn present_slot_drag_handle(
+        &mut self,
+        current_space: Option<spool_domain::SpaceId>,
+        placement: Option<spool_domain::SlotDragHandlePlacement>,
+    ) {
+        match placement {
+            Some(placement) => {
+                let space = placement.space_id;
+                self.interaction
+                    .update_slot_drag_handle_for_space(space, Some(placement));
+            }
+            None => self.hide_slot_drag_handle(current_space),
+        }
+    }
+
     fn present_focus_backdrop_impl(&mut self) {
+        let current_space = self.engine.current_space();
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
-            self.interaction.update_slot_drag_handle(None);
+            self.hide_slot_drag_handle(current_space);
             self.backdrop.present(None, None);
             return;
         }
         let Some(display) = self.target_display() else {
-            self.interaction.update_slot_drag_handle(None);
+            self.hide_slot_drag_handle(current_space);
             self.backdrop.present(None, None);
             return;
         };
         let Some(view) = self.engine.current_space_view() else {
-            self.interaction.update_slot_drag_handle(None);
+            self.hide_slot_drag_handle(current_space);
             self.backdrop.present(None, None);
             return;
         };
         let tree = view.spine_tree();
-        let slot_drag_handle = self.engine.current_space().and_then(|space| {
+        let focus_owner = view.focus_owner();
+        let slot_drag_handle = current_space.and_then(|space| {
             SlotDragState::handle_placement(
                 space,
                 &tree,
-                view.focus_owner(),
+                focus_owner,
                 display.visible_frame,
                 spool_domain::InteractionPresentationSpec::default(),
             )
         });
-        self.interaction.update_slot_drag_handle(slot_drag_handle);
-        let Some(placement) = FocusBackdropPlacement::for_tree(
-            &tree,
-            view.focus_owner(),
-            true,
-            display.visible_frame,
-        ) else {
+        self.present_slot_drag_handle(current_space, slot_drag_handle);
+        let Some(placement) =
+            FocusBackdropPlacement::for_tree(&tree, focus_owner, true, display.visible_frame)
+        else {
             self.backdrop.present(None, None);
             return;
         };

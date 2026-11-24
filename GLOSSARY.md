@@ -190,7 +190,7 @@ _避免_：切 Space、跟随窗口（两者把激活与 Space 变更混为一�
 垫在聚焦容器下方的亮色磨砂窗口，填满该叶容器的 **Container Rect**，也就是窗口 **Usable Rect** 外扩 `Container Padding` 的那圈 padding 带；用一圈极细外框勾勒轮廓。不是贴在窗口上的边框，也不是发散阴影。旧文档里的 `backdropSpread` 就是这个 `Container Padding`，配置已不再读取。
 
 **Split Handle（分割把手）**：
-从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才显示；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。
+从某个 Known Space 的 Window Chain 与 Slot Profile 派生、覆盖在相邻容器矩形公共边上的拖拽控件，拖动它改变该 Space 中相邻容器的比例。它不参与容器布局计算，因此不改变 Container Padding 或两侧容器的几何；`Container Padding = 0` 时窗口相接，把手仍以接缝为中心覆盖两侧窗口边缘。只有所属 Space 是 Visible Space、对应边界仍可调整、且该 Space 有唯一 owner display 时才**可见**；几何只用 owner display 的 `visibleFrame` 计算，同一 Space 出现在多块显示器数据中时不会得到第二套几何。窗口实例按 Space 常驻，Space 切换时的显隐由 macOS 通过 collection affinity 完成，daemon 不销毁重建（见 **Resident Handle Window**）。焦点变化不单独控制可见性，鼠标进入其边界即显示方向对应的 resize 光标，但仍需按住后才能拖动。
 _避免_：Space Handle、global overlay（前者把所有权拆成第二个对象，后者抹掉所属 Space）
 
 **Split Handle Bounds（分割把手边界）**：
@@ -246,7 +246,11 @@ ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
-挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。
+挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。每个 Known Space 持有自己的常驻窗口，placement 随该 Space 的聚焦平铺 Slot 变化；当前 Space 没有平铺焦点时窗口隐藏但保留实例。
+
+**Resident Handle Window（常驻把手窗口）**：
+Split Handle 与 Slot Drag Handle 的窗口生命周期模型。窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；placement 变化只移动窗口，「取消手势」只清 pointer/Gate/cursor/feedback，不 `orderOut`、不销毁。只有边界或容器消失、Space 不再 Known、或 daemon 停止时才销毁。见 ADR-0028。
+_避免_：全局浮层、每次切换重建（前者跨 Space 误显，后者制造切换空白期）
 
 ### 空间、屏幕与对账（Space / Display / Reconciliation）
 

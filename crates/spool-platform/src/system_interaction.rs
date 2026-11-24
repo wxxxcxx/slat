@@ -175,7 +175,10 @@ struct SlotDragFeedbackWindow {
 pub struct SystemInteraction {
     marker: MainThreadMarker,
     handles: BTreeMap<HandleKey, SplitHandleWindow>,
-    slot_drag_handle: Option<SlotDragHandleWindow>,
+    /// One resident Slot Drag Handle per Known Space. Space switches never
+    /// destroy these windows; macOS hides and shows each through its Space
+    /// collection affinity.
+    slot_drag_handles: BTreeMap<SpaceId, SlotDragHandleWindow>,
     slot_drag_feedback: Vec<SlotDragFeedbackWindow>,
     cursor: PointerCursor,
     presentation: InteractionPresentationSpec,
@@ -189,7 +192,7 @@ impl SystemInteraction {
         Ok(Self {
             marker,
             handles: BTreeMap::new(),
-            slot_drag_handle: None,
+            slot_drag_handles: BTreeMap::new(),
             slot_drag_feedback: Vec::new(),
             cursor: PointerCursor::Arrow,
             presentation,
@@ -218,30 +221,49 @@ impl SystemInteraction {
 
 impl InteractionPresenting for SystemInteraction {
     fn update_slot_drag_handle(&mut self, placement: Option<SlotDragHandlePlacement>) {
+        match placement {
+            Some(placement) => {
+                let space = placement.space_id;
+                self.update_slot_drag_handle_for_space(space, Some(placement));
+            }
+            // Legacy entry point without a Space: hide every resident handle
+            // without destroying it. The daemon uses the per-Space entry.
+            None => {
+                for handle in self.slot_drag_handles.values() {
+                    handle.window.orderOut(None);
+                }
+            }
+        }
+    }
+
+    fn update_slot_drag_handle_for_space(
+        &mut self,
+        space: SpaceId,
+        placement: Option<SlotDragHandlePlacement>,
+    ) {
         let Some(placement) = placement else {
-            if let Some(handle) = self.slot_drag_handle.take() {
+            if let Some(handle) = self.slot_drag_handles.get(&space) {
                 handle.window.orderOut(None);
             }
             return;
         };
+        debug_assert_eq!(
+            placement.space_id, space,
+            "the Slot Drag Handle placement must belong to the updated Space"
+        );
         if self
-            .slot_drag_handle
-            .as_ref()
+            .slot_drag_handles
+            .get(&space)
             .is_some_and(|handle| handle.placement == placement && handle.window.isVisible())
         {
             return;
         }
-        if self.slot_drag_handle.is_none() {
-            self.slot_drag_handle = Some(SlotDragHandleWindow::new(
-                self.marker,
-                &placement,
-                self.presentation,
-            ));
-        }
+        let marker = self.marker;
+        let presentation = self.presentation;
         let handle = self
-            .slot_drag_handle
-            .as_mut()
-            .expect("the Slot Drag Handle was created above");
+            .slot_drag_handles
+            .entry(space)
+            .or_insert_with(|| SlotDragHandleWindow::new(marker, &placement, presentation));
         handle.placement = placement.clone();
         let frame = engine_rect_to_appkit(placement.handle_rect);
         handle.window.setFrame_display(frame, true);
@@ -293,22 +315,24 @@ impl InteractionPresenting for SystemInteraction {
                 left_child_index: placement.left_child_index,
             })
             .collect();
-        // Refresh only this Space's surfaces. Other visible Spaces keep their
-        // handles until the caller supplies the complete visible-Space set.
-        for (key, handle) in &self.handles {
-            if key.space_id == space_id {
-                handle.window.orderOut(None);
-            }
-        }
+        // Refresh only this Space's surfaces. Other Spaces keep their windows:
+        // macOS owns their visibility through Space collection affinity, so a
+        // Space switch never needs an orderOut/orderFront round trip.
+        let marker = self.marker;
+        let specification = self.presentation;
         for placement in placements {
             let key = HandleKey {
                 space_id,
                 split_id: placement.split_id,
                 left_child_index: placement.left_child_index,
             };
-            let handle = self.handles.entry(key).or_insert_with(|| {
-                SplitHandleWindow::new(self.marker, placement, self.presentation)
-            });
+            let handle = self
+                .handles
+                .entry(key)
+                .or_insert_with(|| SplitHandleWindow::new(marker, placement, specification));
+            if handle.placed_rect == Some(placement.handle_rect) && handle.window.isVisible() {
+                continue;
+            }
             handle.placed_rect = Some(placement.handle_rect);
             let frame = engine_rect_to_appkit(placement.handle_rect);
             handle.window.setFrame_display(frame, true);
@@ -366,20 +390,23 @@ impl InteractionPresenting for SystemInteraction {
         }
     }
 
-    fn retain_split_handle_spaces(&mut self, visible_spaces: &BTreeSet<SpaceId>) {
-        for (key, handle) in &self.handles {
-            if !visible_spaces.contains(&key.space_id) {
-                handle.window.orderOut(None);
+    fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
+        // This is the only bulk destruction path for interaction windows.
+        // Callers pass the Known Space set; an empty set retires everything.
+        self.handles.retain(|key, handle| {
+            if spaces.contains(&key.space_id) {
+                return true;
             }
-        }
-        if self
-            .slot_drag_handle
-            .as_ref()
-            .is_some_and(|handle| !visible_spaces.contains(&handle.placement.space_id))
-            && let Some(handle) = self.slot_drag_handle.as_ref()
-        {
             handle.window.orderOut(None);
-        }
+            false
+        });
+        self.slot_drag_handles.retain(|space, handle| {
+            if spaces.contains(space) {
+                return true;
+            }
+            handle.window.orderOut(None);
+            false
+        });
     }
 
     fn set_cursor(&mut self, cursor: PointerCursor) {

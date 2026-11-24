@@ -20,6 +20,10 @@ where
         }
 
         self.cancel_all_pointer_interactions();
+        // Cancelling gestures no longer retires the overlay windows, so the
+        // stop path explicitly destroys every resident handle.
+        self.interaction
+            .retain_split_handle_spaces(&std::collections::BTreeSet::new());
         self.observer.stop();
         self.events.stop();
         self.pointer.stop();

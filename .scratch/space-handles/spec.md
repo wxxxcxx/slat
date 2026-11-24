@@ -17,7 +17,7 @@ Split Handle 已经从 Window Chain 与 Slot Profile 派生，平台层也已经
 把 Split Handle 视为某个 Space 的附属呈现，而不是 daemon 全局浮层：
 
 - 每个 Known Space 的把手由该 Space 的 Window Chain 与 Slot Profile 派生；把手本身不是持久状态。
-- 一个 Space 只有作为 Visible Space 时才呈现自己的把手；切走后隐藏并保留窗口实例，切回时按原 Chain、Profile 和几何恢复。
+- 一个 Space 只有作为 Visible Space 时才呈现自己的把手；**窗口实例按 Space 常驻**，切走时由 macOS 的 Space affinity 自动隐藏（daemon 不 `orderOut`、不销毁），切回时在同一帧显示并按原 Chain、Profile 和几何恢复。见 ADR-0028。
 - 各 Visible Space 按各自 owner display 的 `visibleFrame` 独立计算；同一 Space 出现在多个显示器的数据中时只使用唯一 owner display。
 - 没有可调 Split 边界的 Space 不产生把手；只有浮窗或没有平铺窗口的屏自然没有把手。
 - 活动拖动绑定开始时的 Space。该 Space 离开 Visible Space、归属显示变化或显式切走时，结束手势、收起把手、复位 cursor、释放 Gate，且不把拖动状态带到新 Space。
@@ -49,7 +49,8 @@ Split Handle 已经从 Window Chain 与 Slot Profile 派生，平台层也已经
 - **拖动绑定 Space**：Split Handle 拖动状态在开始时记录 SpaceID。每次 motion 和 mouse-up 都必须验证该 Space 仍是当前 Space，并仍具有对应的可调边界；不匹配时取消，不执行 ratio 调整或交互布局。
 - **取消不是事务回滚**：拖动期间已应用于该 Space Slot Profile 的比例保留，并且取消时持久化；切换 Space 只终止后续指针事件、cursor 与 Gate，不恢复旧手势。理由是比例在拖动中已经是实时布局预览，隐藏 Space 后回滚会造成用户看不见的尺寸变化。
 - **Visible Space 是唯一呈现集合**：刷新把手时遍历当前 Visible Space 集合，从每个 Space 的 projection 计算边界，以 owner display 的 `visibleFrame` 得出手把。排序策略不会产生重复 Space。
-- **不应用布局也要刷新控件**：只做成员/可见性同步时仍更新并把不再可见的 Space 把手隐藏；不能把控件生命周期附属于一次 settled/interactive layout。
+- **不应用布局也要刷新控件**：只做成员/可见性同步时仍更新可见 Space 的 placements；不能把控件生命周期附属于一次 settled/interactive layout。不可见 Space 的把手窗口由 macOS 隐藏，daemon 不 `orderOut`。
+- **取消不等于销毁**：Space/Display 事件只取消手势并释放 Gate/cursor/feedback；把手窗口常驻，只有边界消失、Space 不再 Known 或 daemon 停止时才销毁（ADR-0028）。
 - **显式切换立即收敛**：成功的 Space 或 Focus Display 切换在更新当前 Space 后，使用新的 Visible Space 数据立即刷新把手可见集，不等系统通知。
 - **系统事件延后到事实收敛**：Space/Display 系统事件仍只置 Dirty Mark；下一趟同步读到新的 Visible Space 后，仅取消其所属 Space 已不可见的交互。这样另一块显示器上的无关拖动不会被全局 `SpaceChanged` 误杀。
 - **焦点不是可见性条件**：Focus Owner 变化不隐藏可见 Space 的把手。焦点切到不可见 Space 时，系统可见性变化负责隐藏旧集合；多屏上两个 Visible Space 的把手可共存。
@@ -90,6 +91,6 @@ Split Handle 已经从 Window Chain 与 Slot Profile 派生，平台层也已经
 
 - **焦点在别的 Space 窗口上**：不增加 Focus Owner 可见性门。若目标 Space 可见，其把手保留；若目标不可见，系统可见 Space 集合变化会让旧把手隐藏。把手表达布局结构而非焦点装饰，焦点变化不应引发闪烁。
 - **maximize 交互**：不新增 maximize 状态。原生全屏/缩放最终只改变成员事实或可用 Split 边界；有边界则显示，无边界则隐藏。这样避免外部窗口 frame 成为第二套布局真值。
-- **取消语义**：中止 = 停止指针跟踪、收起控件、复位 cursor/Gate；不回滚已实时生效的 Slot Profile 比例。这是现有连续 resize 语义的最小惊讶延伸。
+- **取消语义**：中止 = 停止指针跟踪、复位 cursor/Gate；**不 `orderOut`、不销毁把手窗口**，也不回滚已实时生效的 Slot Profile 比例。这是现有连续 resize 语义的最小惊讶延伸。见 ADR-0028。
 - **多显示器取消范围**：只为拖动所属 Space/display 的可见性变化取消，另一块显示器上的无关 Space 切换不打断该拖动。
-- **ADR/术语表**：新增 ADR-0022 记录“附属呈现而非持久状态”的跨层取舍；更新 Split Handle 定义，避免“全局常驻”的旧解读。
+- **ADR/术语表**：新增 ADR-0022 记录“附属呈现而非持久状态”的跨层取舍；更新 Split Handle 定义，避免“全局常驻”的旧解读。ADR-0028（2026-11-24）进一步明确窗口常驻与 macOS 管理 Space 显隐。

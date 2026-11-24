@@ -31,6 +31,16 @@ pub struct SlotDragFeedback {
 
 pub trait InteractionPresenting {
     fn update_slot_drag_handle(&mut self, _placement: Option<SlotDragHandlePlacement>) {}
+    /// Presents the Slot Drag Handle that belongs to `space`. `None` means the
+    /// Space currently has no focused tiled Slot: the window is hidden but
+    /// stays resident, and other Spaces' handles are untouched.
+    fn update_slot_drag_handle_for_space(
+        &mut self,
+        _space: SpaceId,
+        placement: Option<SlotDragHandlePlacement>,
+    ) {
+        self.update_slot_drag_handle(placement);
+    }
     fn present_slot_drag_feedback(&mut self, _feedback: &[SlotDragFeedback]) {}
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);
     fn update_split_handles_for_space(
@@ -40,7 +50,13 @@ pub trait InteractionPresenting {
     ) {
         self.update_split_handles(placements);
     }
-    fn retain_split_handle_spaces(&mut self, _visible_spaces: &BTreeSet<SpaceId>) {}
+    /// Destroys every interaction window whose Space is not in `spaces`.
+    ///
+    /// Space switches must pass the Known Space set, never the Visible Space
+    /// set: resident handles are hidden and shown by macOS through their Space
+    /// collection affinity. An empty set retires every handle, which is the
+    /// daemon-stop and global-pause path.
+    fn retain_split_handle_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
     fn set_cursor(&mut self, cursor: PointerCursor);
 }
 

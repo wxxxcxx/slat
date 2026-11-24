@@ -640,14 +640,15 @@ where
         }
     }
 
+    /// Stops every pointer gesture without touching the resident handle
+    /// windows. Space switches, application hiding and display changes call
+    /// this: macOS owns handle visibility through Space collection affinity,
+    /// and destroying the windows here would force a rebuild on return.
     pub(super) fn cancel_all_pointer_interactions(&mut self) {
         self.cancel_split_handle_drag();
         self.slot_drag = None;
         self.scheduler.set_gate(ReconcileGate::Dragging, true);
         self.interaction.present_slot_drag_feedback(&[]);
-        self.interaction.update_slot_drag_handle(None);
-        self.interaction
-            .retain_split_handle_spaces(&BTreeSet::new());
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
 }

@@ -75,13 +75,14 @@ ADR-0015 把普通原生窗口拖动解释为换位候选，并以窗口矩形�
 ### 取消与隔离
 
 - 在提交前，手势不修改 Window Chain、Slot Profile、Focus Owner、窗口 frame 或持久化状态。
-- 取消会清除目标反馈、恢复普通光标，并确保布局闸门处于可用状态。
+- 取消会清除目标反馈、恢复普通光标，并确保布局闸门处于可用状态。**取消不等于销毁**：Space 切换、显示器变化或应用隐藏只终止手势，Slot Drag Handle 窗口按 Space 常驻，由 macOS 的 Space affinity 管理显隐；daemon 不 `orderOut`、不 `take`（ADR-0028）。
 - 普通原生窗口/内容拖动不开始 Slot Drag、不关闭布局闸门、不创建 Spool 目标反馈、不修改链、不产生 Dirty Mark。
 - Space 切换、显示器变化、Stage Manager 打开、daemon 停止或应用生命周期中断都必须取消进行中的 Slot Drag。
 - Spool 只观察原生事件；不得 consume、rewrite、replay，亦不得建立 `NSDraggingSession` 代替应用拖动。
 
 ### 呈现
 
+- Slot Drag Handle 按 Space 持有窗口：每个 Known Space 一个常驻实例，`can_join_all_spaces = false`。其 placement 来自该 Space 当前的聚焦平铺 Slot；placement 变化只移动窗口，`None` 只隐藏当前 Space 的窗口。
 - Slot Drag Handle 的尺寸、材质、层级、hover/pressed 状态与目标反馈都由 `spool-domain::presentation` 的显式 `PresentationSpec` 定义；`spool-platform` 只映射 AppKit 原语。
 - 拖动开始时突出源 Slot；所有有效目标 Slot 显示非遮挡轮廓，当前 hover 目标使用更强提示。
 - 无效区域不显示可投放状态。反馈不能遮住窗口内容，不使用全窗口材质或模糊。

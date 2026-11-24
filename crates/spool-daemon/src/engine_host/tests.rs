@@ -539,22 +539,82 @@ struct RecordingInteraction {
     events: Rc<RefCell<Vec<String>>>,
     retained: Rc<RefCell<Vec<BTreeSet<SpaceId>>>>,
     placements: RecordedPlacements,
+    /// Simulated window identity per Space and per split boundary. The
+    /// production presenter keys its windows the same way, so an unchanged
+    /// key after an update is the seam-level proof that the window was reused
+    /// instead of destroyed and recreated.
+    slot_handle_windows: Rc<RefCell<BTreeMap<SpaceId, u64>>>,
+    split_handle_windows: Rc<RefCell<BTreeMap<(SpaceId, spool_domain::NodeId, usize), u64>>>,
+    next_handle_window: Rc<RefCell<u64>>,
 }
 
 type RecordedPlacements = Rc<RefCell<Vec<(SpaceId, Vec<spool_domain::SplitHandlePlacement>)>>>;
+
+impl RecordingInteraction {
+    fn next_handle_window(&self) -> u64 {
+        let mut next = self.next_handle_window.borrow_mut();
+        *next += 1;
+        *next
+    }
+
+    fn slot_handle_window(&self, space: SpaceId) -> Option<u64> {
+        self.slot_handle_windows.borrow().get(&space).copied()
+    }
+
+    fn has_split_handles_for(&self, space: SpaceId) -> bool {
+        self.split_handle_windows
+            .borrow()
+            .keys()
+            .any(|key| key.0 == space)
+    }
+}
 
 impl InteractionPresenting for RecordingInteraction {
     fn update_slot_drag_handle(
         &mut self,
         placement: Option<spool_domain::SlotDragHandlePlacement>,
     ) {
-        self.events.borrow_mut().push(format!(
-            "slot-handle:{}",
-            placement
-                .map(|placement| format!("{}:{}", placement.source_window.0, placement.source_slot))
-                .unwrap_or_else(|| "none".into())
-        ));
+        match placement {
+            Some(placement) => {
+                let space = placement.space_id;
+                self.update_slot_drag_handle_for_space(space, Some(placement));
+            }
+            None => self
+                .events
+                .borrow_mut()
+                .push("slot-handle-hide:legacy".into()),
+        }
     }
+
+    fn update_slot_drag_handle_for_space(
+        &mut self,
+        space: SpaceId,
+        placement: Option<spool_domain::SlotDragHandlePlacement>,
+    ) {
+        match placement {
+            Some(placement) => {
+                let window = {
+                    let mut windows = self.slot_handle_windows.borrow_mut();
+                    if let Some(window) = windows.get(&space) {
+                        *window
+                    } else {
+                        let window = self.next_handle_window();
+                        windows.insert(space, window);
+                        window
+                    }
+                };
+                self.events.borrow_mut().push(format!(
+                    "slot-handle:{}:{}:{}:{}",
+                    space.0, window, placement.source_window.0, placement.source_slot
+                ));
+            }
+            None => self
+                .events
+                .borrow_mut()
+                .push(format!("slot-handle-hide:{}", space.0)),
+        }
+    }
+
     fn present_slot_drag_feedback(&mut self, feedback: &[spool_domain::SlotDragFeedback]) {
         self.events.borrow_mut().push(format!(
             "slot-feedback:{}",
@@ -573,6 +633,31 @@ impl InteractionPresenting for RecordingInteraction {
         space: SpaceId,
         placements: &[spool_domain::SplitHandlePlacement],
     ) {
+        let active: BTreeSet<_> = placements
+            .iter()
+            .map(|placement| (space, placement.split_id, placement.left_child_index))
+            .collect();
+        let removed: Vec<_> = self
+            .split_handle_windows
+            .borrow()
+            .keys()
+            .filter(|key| key.0 == space && !active.contains(*key))
+            .copied()
+            .collect();
+        for key in removed {
+            self.split_handle_windows.borrow_mut().remove(&key);
+            self.events.borrow_mut().push(format!(
+                "split-handle-destroy:{}:{}:{}",
+                space.0, key.1.0, key.2
+            ));
+        }
+        for placement in placements {
+            let key = (space, placement.split_id, placement.left_child_index);
+            if !self.split_handle_windows.borrow().contains_key(&key) {
+                let window = self.next_handle_window();
+                self.split_handle_windows.borrow_mut().insert(key, window);
+            }
+        }
         self.calls.borrow_mut().push((space, placements.len()));
         self.placements
             .borrow_mut()
@@ -583,6 +668,33 @@ impl InteractionPresenting for RecordingInteraction {
         self.events
             .borrow_mut()
             .push(format!("retain:{}", spaces.len()));
+        let removed_slots: Vec<_> = self
+            .slot_handle_windows
+            .borrow()
+            .keys()
+            .filter(|space| !spaces.contains(space))
+            .copied()
+            .collect();
+        for space in removed_slots {
+            self.slot_handle_windows.borrow_mut().remove(&space);
+            self.events
+                .borrow_mut()
+                .push(format!("slot-handle-destroy:{}", space.0));
+        }
+        let removed_splits: Vec<_> = self
+            .split_handle_windows
+            .borrow()
+            .keys()
+            .filter(|key| !spaces.contains(&key.0))
+            .copied()
+            .collect();
+        for key in removed_splits {
+            self.split_handle_windows.borrow_mut().remove(&key);
+            self.events.borrow_mut().push(format!(
+                "split-handle-destroy:{}:{}:{}",
+                key.0.0, key.1.0, key.2
+            ));
+        }
     }
     fn set_cursor(&mut self, cursor: PointerCursor) {
         self.events.borrow_mut().push(format!("cursor:{cursor:?}"));
@@ -4392,7 +4504,8 @@ fn two_screens_publish_owner_frame_geometry_and_one_switch_leaves_the_other_alon
     );
     assert_eq!(
         retained.borrow().last(),
-        Some(&BTreeSet::from([SpaceId(1), SpaceId(3)]))
+        Some(&BTreeSet::from([SpaceId(1), SpaceId(2), SpaceId(3)])),
+        "the departed Space stays Known, so its resident handles survive the switch"
     );
 }
 
@@ -4469,7 +4582,7 @@ fn empty_and_float_only_screens_publish_no_handles() {
 }
 
 #[test]
-fn explicit_space_switch_immediately_retains_only_the_new_visible_space() {
+fn explicit_space_switch_keeps_the_departed_space_handles_resident() {
     let calls = Rc::new(RefCell::new(Vec::new()));
     let retained = Rc::new(RefCell::new(Vec::new()));
     let interaction = RecordingInteraction {
@@ -4508,8 +4621,8 @@ fn explicit_space_switch_immediately_retains_only_the_new_visible_space() {
     );
     assert_eq!(
         retained.borrow().last(),
-        Some(&BTreeSet::from([SpaceId(8)])),
-        "the departed Space must leave the visible handle set without waiting for a system event"
+        Some(&BTreeSet::from([SpaceId(7), SpaceId(8)])),
+        "leaving Space 7 must not destroy its resident handles"
     );
     let space_seven_profile = host
         .engine
@@ -4529,8 +4642,8 @@ fn explicit_space_switch_immediately_retains_only_the_new_visible_space() {
     );
     assert_eq!(
         retained.borrow().last(),
-        Some(&BTreeSet::from([SpaceId(7)])),
-        "returning to Space 7 must restore only Space 7's handles"
+        Some(&BTreeSet::from([SpaceId(7), SpaceId(8)])),
+        "returning to Space 7 still keeps both Known Spaces' resident handles"
     );
     assert_eq!(
         host.engine.slot_profile_for_space(SpaceId(7)).unwrap(),
@@ -4795,12 +4908,8 @@ fn stage_manager_pause_hides_ui_keeps_dirty_facts_and_resumes_with_one_reconcile
         "stage-manager pause must clear Slot Drag feedback"
     );
     assert!(
-        interaction
-            .events
-            .borrow()
-            .iter()
-            .any(|event| event == "slot-handle:none"),
-        "stage-manager pause must hide the Slot Drag Handle"
+        interaction.slot_handle_windows.borrow().is_empty(),
+        "stage-manager pause must retire the resident Slot Drag Handles"
     );
     assert_eq!(
         interaction.retained.borrow().last(),
@@ -8229,15 +8338,205 @@ fn slot_drag_handle_follows_tiling_focus_and_disappears_for_floating_focus() {
             .events
             .borrow()
             .iter()
-            .any(|event| event == "slot-handle:2:1")
+            .any(|event| event.ends_with(":2:1"))
     );
 
     interaction.events.borrow_mut().clear();
     let _ = host.execute(EngineCommand::ToggleFloating);
     assert_eq!(
         interaction.events.borrow().last().map(String::as_str),
-        Some("slot-handle:none")
+        Some("slot-handle-hide:7")
     );
+}
+
+fn resident_handle_host() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingInteraction,
+) {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, _) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    world.borrow_mut().windows = vec![live_window(WindowId(1)), live_window(WindowId(2))];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(7)]),
+    ]);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    install_drag_tree(&mut host);
+    host.present_current_interaction();
+    (host, world, interaction)
+}
+
+fn handle_destroyed(events: &RefCell<Vec<String>>) -> bool {
+    events.borrow().iter().any(|event| {
+        event.starts_with("slot-handle-destroy:")
+            || event.starts_with("split-handle-destroy:")
+            || event == "retain:0"
+    })
+}
+
+#[test]
+fn a_space_switch_keeps_resident_handles_and_reuses_their_windows() {
+    let (mut host, world, interaction) = resident_handle_host();
+    let slot_window = interaction
+        .slot_handle_window(SpaceId(7))
+        .expect("Space 7 presents a resident Slot Drag Handle");
+    assert!(
+        interaction.has_split_handles_for(SpaceId(7)),
+        "the split tree presents resident Split Handles"
+    );
+    interaction.events.borrow_mut().clear();
+
+    world.borrow_mut().space = SpaceId(8);
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(8));
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert!(
+        !handle_destroyed(&interaction.events),
+        "leaving a Space must not destroy its resident handles: {:?}",
+        interaction.events.borrow()
+    );
+    assert_eq!(
+        interaction.slot_handle_window(SpaceId(7)),
+        Some(slot_window),
+        "Space 7 keeps the same Slot Drag Handle window while it is off screen"
+    );
+    assert!(
+        interaction.has_split_handles_for(SpaceId(7)),
+        "Space 7 keeps its Split Handle windows while it is off screen"
+    );
+    assert!(
+        interaction
+            .retained
+            .borrow()
+            .iter()
+            .all(|set| !set.is_empty()),
+        "a Space switch never retires every handle"
+    );
+
+    world.borrow_mut().space = SpaceId(7);
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(7));
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    assert_eq!(
+        interaction.slot_handle_window(SpaceId(7)),
+        Some(slot_window),
+        "returning to Space 7 reuses the resident window instead of rebuilding it"
+    );
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == &format!("slot-handle:7:{slot_window}:1:0")),
+        "the returning Space is presented with the original window identity: {:?}",
+        interaction.events.borrow()
+    );
+    assert!(
+        !handle_destroyed(&interaction.events),
+        "the A→B→A round trip never destroys a resident handle"
+    );
+}
+
+#[test]
+fn a_slot_handle_placement_change_moves_the_same_space_window() {
+    let (mut host, _, interaction) = resident_handle_host();
+    let slot_window = interaction
+        .slot_handle_window(SpaceId(7))
+        .expect("Space 7 presents a resident Slot Drag Handle");
+    interaction.events.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Focus {
+            command: FocusCommand::Right,
+            floating_entry: None,
+        }),
+        EngineCommandResult::Focused {
+            owner: FocusOwner::Tiling(WindowId(2)),
+            ..
+        }
+    ));
+
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == &format!("slot-handle:7:{slot_window}:2:1")),
+        "the handle follows the new focused Slot: {:?}",
+        interaction.events.borrow()
+    );
+    assert_eq!(
+        interaction.slot_handle_window(SpaceId(7)),
+        Some(slot_window),
+        "a placement change moves the existing window instead of replacing it"
+    );
+    assert!(!handle_destroyed(&interaction.events));
+}
+
+#[test]
+fn a_vanished_container_destroys_only_its_split_handle() {
+    let (mut host, world, interaction) = resident_handle_host();
+    let slot_window = interaction
+        .slot_handle_window(SpaceId(7))
+        .expect("Space 7 presents a resident Slot Drag Handle");
+    assert!(interaction.has_split_handles_for(SpaceId(7)));
+    interaction.events.borrow_mut().clear();
+
+    world
+        .borrow_mut()
+        .windows
+        .retain(|window| window.id() != WindowId(2));
+    world.borrow_mut().spaces.remove(&WindowId(2));
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(2)));
+    host.on_tick();
+
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("split-handle-destroy:7:")),
+        "the boundary that no longer exists is destroyed: {:?}",
+        interaction.events.borrow()
+    );
+    assert!(!interaction.has_split_handles_for(SpaceId(7)));
+    assert_eq!(
+        interaction.slot_handle_window(SpaceId(7)),
+        Some(slot_window),
+        "losing a boundary must not destroy the Space's Slot Drag Handle"
+    );
+}
+
+#[test]
+fn daemon_shutdown_retires_every_resident_handle() {
+    let (mut host, _, interaction) = resident_handle_host();
+    assert!(interaction.slot_handle_window(SpaceId(7)).is_some());
+    assert!(interaction.has_split_handles_for(SpaceId(7)));
+    interaction.events.borrow_mut().clear();
+
+    host.shutdown();
+
+    assert!(
+        interaction.slot_handle_windows.borrow().is_empty(),
+        "shutdown destroys the resident Slot Drag Handles"
+    );
+    assert!(
+        !interaction.has_split_handles_for(SpaceId(7)),
+        "shutdown destroys the resident Split Handles"
+    );
+    assert_eq!(
+        interaction.retained.borrow().last(),
+        Some(&BTreeSet::new()),
+        "shutdown retires every Space at once"
+    );
+    assert!(handle_destroyed(&interaction.events));
 }
 
 #[test]
@@ -8920,6 +9219,11 @@ fn slot_drag_lifecycle_interruptions_cancel_and_release_the_gate() {
         }
 
         assert!(host.slot_drag.is_none(), "{interruption}");
+        assert_eq!(
+            handle_destroyed(&interaction.events),
+            interruption == "stageManager",
+            "{interruption} must not retire resident handle windows; only the global pause does"
+        );
         assert!(
             interaction
                 .events
@@ -9055,7 +9359,8 @@ fn pointer_gestures_outside_the_slot_drag_handle_remain_unowned() {
     assert!(
         !events
             .iter()
-            .any(|event| event.starts_with("slot-handle:") && event != "slot-handle:none"),
+            .any(|event| event.starts_with("slot-handle:")
+                && !event.starts_with("slot-handle-hide:")),
         "native drags never move or replace the Slot Drag Handle: {events:?}"
     );
 }
