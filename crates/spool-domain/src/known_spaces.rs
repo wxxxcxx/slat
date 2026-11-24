@@ -1145,12 +1145,25 @@ impl KnownSpaces {
             );
             WindowClass::Floating
         } else {
-            match state
+            let mut classified = state
                 .floating_layer
-                .classify(window_id, facts, live.is_resizable)
+                .classify(window_id, facts, live.is_resizable);
+            if classified == WindowClass::Tiled && !tiling_eligible {
+                classified = WindowClass::Floating;
+            }
+            // ADR-0032: a read that carried no Accessibility facts is a
+            // missing fact, not a window saying it is no longer tiled. An
+            // existing chain member stays where it is until a readable read
+            // answers; the next pass corrects it either way. A window the
+            // pass has not seen before still has to earn a slot from readable
+            // facts, so it keeps the conservative floating default.
+            if classified == WindowClass::Floating
+                && already_in_chain
+                && !live.has_accessibility_facts()
             {
-                WindowClass::Tiled if !tiling_eligible => WindowClass::Floating,
-                class => class,
+                WindowClass::Tiled
+            } else {
+                classified
             }
         };
         let restored_slot = match class {
@@ -2050,6 +2063,75 @@ mod tests {
             Some(true)
         );
         assert_eq!(spaces.focus_owner(), FocusOwner::Tiling(WindowId(1)));
+    }
+
+    /// A CoreGraphics-only read: the window identity was read, its
+    /// Accessibility element was not. Every AX-derived field is at its
+    /// default, which is the shape a Space switch produces for a moment.
+    fn ax_pending(window_id: u32) -> LiveWindow {
+        LiveWindow {
+            frame: None,
+            title: None,
+            subrole: None,
+            identifier: None,
+            has_titlebar: false,
+            is_movable: false,
+            is_resizable: false,
+            ..live(window_id, false)
+        }
+    }
+
+    #[test]
+    fn unreadable_accessibility_facts_do_not_demote_a_chain_member() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+
+        spaces.reconcile_live_windows(&[ax_pending(1), ax_pending(2)], Rect::default());
+
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2)],
+            "a read with no AX facts is a missing fact, not a decision to float"
+        );
+        assert!(
+            spaces
+                .floating_layer_for_space(SpaceId(1))
+                .unwrap()
+                .is_empty()
+        );
+
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2)]
+        );
+        assert!(
+            spaces
+                .floating_layer_for_space(SpaceId(1))
+                .unwrap()
+                .is_empty(),
+            "the readable read must not find a floating residue to correct"
+        );
+    }
+
+    #[test]
+    fn a_window_the_pass_has_not_seen_before_still_earns_its_slot_from_readable_facts() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true)], Rect::default());
+
+        spaces.reconcile_live_windows(&[live(1, true), ax_pending(2)], Rect::default());
+
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1)]
+        );
+        assert!(
+            spaces
+                .floating_layer_for_space(SpaceId(1))
+                .unwrap()
+                .contains(WindowId(2)),
+            "an unknown window with no readable facts keeps the floating default"
+        );
     }
 
     #[test]

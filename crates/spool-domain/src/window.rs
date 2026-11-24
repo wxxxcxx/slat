@@ -84,6 +84,30 @@ impl LiveWindow {
             && self.has_titlebar
             && self.is_standard_window()
     }
+
+    /// Whether this read carried any Accessibility fact for the window.
+    ///
+    /// A read that could identify the CoreGraphics window but not its AX
+    /// element (the adapter's `facts: None`) produces a window whose
+    /// AX-derived fields all sit at their defaults: no title, no subrole, not
+    /// resizable, no titlebar. That is a *missing* fact, not a window
+    /// reporting itself as unidentified. Callers that would otherwise change
+    /// retained state from these defaults must wait for a readable read
+    /// (ADR-0032 constraint 3: a failed read is not "no change").
+    ///
+    /// `frame` is deliberately not consulted: it has a CoreGraphics source of
+    /// its own (ADR-0032's CG-bounds-first rule), so a frame alone does not
+    /// prove the AX element was read.
+    pub fn has_accessibility_facts(&self) -> bool {
+        self.title.is_some()
+            || self.subrole.is_some()
+            || self.identifier.is_some()
+            || self.has_titlebar
+            || self.is_movable
+            || self.is_resizable
+            || self.is_minimized
+            || self.is_full_screen
+    }
 }
 
 /// Per-dimension constraint fact.

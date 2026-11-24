@@ -17459,3 +17459,80 @@ fn clicking_a_button_while_the_menu_is_open_closes_the_menu_and_presses_the_butt
     assert!(host.finish_standin_control_press(fullscreen_control_center()));
     assert_eq!(world.borrow().fullscreen_attempts, vec![WindowId(1)]);
 }
+
+/// A window whose CoreGraphics identity was read but whose Accessibility
+/// element was not: the adapter's `facts: None` shape, which leaves every
+/// AX-derived field at its default.
+fn ax_pending(live: LiveWindow) -> LiveWindow {
+    LiveWindow {
+        frame: None,
+        title: None,
+        subrole: None,
+        identifier: None,
+        has_titlebar: false,
+        is_movable: false,
+        is_resizable: false,
+        ..live
+    }
+}
+
+/// ADR-0032: a Space switch leaves the arriving window facts unreadable for a
+/// moment. The chain members that were already tiled must stay tiled — the
+/// empty AX projection is a missing fact, not a window that says it floats.
+#[test]
+fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(43))];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(41), vec![SpaceId(7)]),
+        (WindowId(43), vec![SpaceId(7)]),
+    ]);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    assert_eq!(
+        host.engine.tiling_window_ids(),
+        vec![WindowId(41), WindowId(43)]
+    );
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    host.sync_visible_spaces(true);
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(7))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    // The switched-back read: WindowServer already lists both windows as
+    // on-screen, Accessibility has not published their facts yet.
+    world.borrow_mut().windows = vec![
+        ax_pending(live_window(WindowId(41))),
+        ax_pending(live_window(WindowId(43))),
+    ];
+    host.sync_visible_spaces(true);
+    assert_eq!(
+        host.engine.tiling_window_ids(),
+        vec![WindowId(41), WindowId(43)],
+        "an unreadable AX read must not demote a chain member to floating"
+    );
+    assert_eq!(
+        host.engine
+            .floating_layer_for_space(SpaceId(7))
+            .map(|layer| layer.order().to_vec()),
+        Some(Vec::new())
+    );
+
+    // Once the facts are readable the pass still holds the same chain.
+    world.borrow_mut().windows = vec![live_window(WindowId(41)), live_window(WindowId(43))];
+    host.sync_visible_spaces(true);
+    assert_eq!(
+        host.engine.tiling_window_ids(),
+        vec![WindowId(41), WindowId(43)]
+    );
+    assert_eq!(
+        host.engine
+            .floating_layer_for_space(SpaceId(7))
+            .map(|layer| layer.order().to_vec()),
+        Some(Vec::new())
+    );
+}
