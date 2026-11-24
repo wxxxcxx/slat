@@ -390,7 +390,10 @@ impl Default for InteractionPresentationSpec {
             handle_thumb_alpha: 0.6,
             collection_behavior: PresentationCollectionBehavior {
                 transient: true,
-                ignores_cycle: false,
+                // space-handles/spec.md: Split Handle windows must not enter
+                // the application window cycle (Cmd+`); they are not business
+                // windows and must never become a focus choice.
+                ignores_cycle: true,
                 can_join_all_spaces: false,
             },
             slot_drag_handle: SlotDragHandlePresentationSpec::default(),
@@ -439,6 +442,17 @@ mod tests {
         for state in BackdropState::ALL {
             assert!(!disabled.style(state).is_visible(), "{state:?}");
         }
+    }
+
+    #[test]
+    fn split_handle_windows_stay_out_of_the_application_window_cycle() {
+        // space-handles/spec.md and issues/01: Split Handle panels are
+        // transient, single-Space and must not enter Cmd+` cycling or become a
+        // focus choice.
+        let interaction = InteractionPresentationSpec::default();
+        assert!(interaction.collection_behavior.transient);
+        assert!(interaction.collection_behavior.ignores_cycle);
+        assert!(!interaction.collection_behavior.can_join_all_spaces);
     }
 
     #[test]
