@@ -6,9 +6,8 @@ use spool_domain::{
 use std::collections::{BTreeMap, BTreeSet};
 
 /// A Manual Reconcile makes at most this many sync attempts (the first plus
-/// one re-read after an unreadable membership pass). Each attempt uses the
-/// existing bounded snapshot wait, so the whole call stays below the CLI's
-/// RPC timeout.
+/// one re-read after an unfinished pass). Each attempt uses the existing
+/// bounded snapshot wait, so the whole call stays below the CLI's RPC timeout.
 const MANUAL_RECONCILE_SYNC_ATTEMPTS: usize = 2;
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -181,9 +180,15 @@ where
                     .collect::<Vec<_>>()
                     .join(","),
             );
-            self.completed_reconciles += 1;
-            self.sync_windows();
+            // Count the pass only after it ran, and only when it actually read
+            // the facts it needed. A pass that could not read the display
+            // inventory or a Space's membership did not reconcile anything
+            // (ADR-0032 constraint 3).
+            let outcome = self.sync_windows();
             self.desktop.commit_window_snapshot();
+            if outcome.is_complete() {
+                self.completed_reconciles += 1;
+            }
         }
     }
 
@@ -315,21 +320,23 @@ where
             // for a fresh snapshot generation again before giving up. The
             // engine loop cannot count this as an extra automatic reconcile:
             // the whole retry stays inside this one request.
-            let mut complete = false;
-            for _ in 0..MANUAL_RECONCILE_SYNC_ATTEMPTS {
-                complete = self.sync_windows_once();
-                if complete {
+            let mut sync = self.sync_windows_once();
+            for _ in 1..MANUAL_RECONCILE_SYNC_ATTEMPTS {
+                if sync.is_complete() {
                     break;
                 }
+                sync = self.sync_windows_once();
             }
-            if !complete {
-                // Still unreadable after the bounded re-read: defer the pass
-                // instead of reporting a completed reconcile. The next engine
-                // loop retries through its own snapshot gate.
-                self.defer_reconcile_retry();
+            if !sync.is_complete() {
+                // Still unfinished after the bounded re-read: report it as
+                // retrying instead of a completed reconcile. Only a membership
+                // failure schedules the engine-loop retry; a display inventory
+                // failure is a stable failure the display/Space event sources
+                // own, so it must not leave a membership mark behind.
+                self.schedule_membership_retry(sync);
                 return ManualReconcileOutcome::Retrying;
             }
-            // Count only a pass that actually finished its membership reads.
+            // Count only a pass that actually finished the facts it needed.
             self.completed_reconciles += 1;
         }
         outcome

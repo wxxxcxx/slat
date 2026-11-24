@@ -146,7 +146,7 @@ _避免_：把两者都当成同一个 `WindowUnavailable` 静默跳过（命令
 _避免_：在命令路径同步等待快照（`ensure_window_snapshot`）、对 `Ok(None)` 无限重试、把推迟说成布局已落地
 
 **Reconcile Facts Retry（对账事实重试）**：
-成员对账的窗口清单读取（`WindowReading::windows`）失败——典型是 750ms 快照等待之后仍 `AX window snapshot was invalidated`——时，这一趟不算完成：Layout Scheduler 以 `ReconcileFactsUnreadable` 置脏，下一次 Engine Loop 经 `prepare_window_snapshot` 闸门重读。Manual Reconcile 是显式请求，会先在同一请求内做一次有界重读；仍不可读才返回 `retrying` 并把重试留给下一趟。读到了但没有可见 Space 不算这一类，避免锁屏等稳定状态下自激。
+成员对账的窗口清单读取（`WindowReading::windows`）失败——典型是 750ms 快照等待之后仍 `AX window snapshot was invalidated`——时，这一趟不算完成：Layout Scheduler 以 `ReconcileFactsUnreadable` 置脏，下一次 Engine Loop 经 `prepare_window_snapshot` 闸门重读。Manual Reconcile 是显式请求，会先在同一请求内做一次有界重读；仍不可读才返回 `retrying` 并把重试留给下一趟。显示器清单读不到（含「没有显示器报告 current Space」）同样让这一趟不算完成，但不属于本类重试：它由显示器/Space 事件源负责下一次读取，不置 `ReconcileFactsUnreadable`，避免锁屏等稳定状态下自激。两条都只在整趟读完所需事实后才计入完成数。
 _避免_：把成员读取失败只记一条 `reconcile read failed` 就继续、报 `ran`、或无限等待快照
 
 **Unconfirmed Retry（未确认重试）**：
@@ -394,7 +394,7 @@ _避免_：source callback、AX callback（它们只能提交事实，不能直�
 什么时候跑由 **Layout Scheduler（布局调度器）** 决定：AX 窗口事实、系统事件、后台 snapshot 结果或 **Session Window Set Observer** 置脏后，下一次 **Engine Loop** 的 Loop Boundary 检查标记。reconcile 一旦开始，就在该 Loop 内完整执行。**Manual Reconcile** 仍是用户显式请求一趟完整对账的入口；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是另外的置脏来源。
 
 **Manual Reconcile（手动对账）**：
-用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。结果为 `ran` / `queued` / `disabled`；成员事实不可读时它在同一请求内有界重读，仍不可读则返回 `retrying`（**Reconcile Facts Retry**）。
+用户通过 `spool reconcile` / `⌥⌘R` 请求的一趟完整 Reconcile。它先对全部 Known Space 执行 **Global Membership Reconcile**，再对全部 Visible Space 执行 **Visible Full Reconcile**；不重建 Window Chain 或 Slot Profile，也不绕过 Gate。结果为 `ran` / `queued` / `disabled`；所需事实不可读（成员清单不可读，或显示器清单读不到 / 没有显示器报告 current Space）时它在同一请求内有界重读，仍未读完则返回 `retrying` 且不计入完成数。
 
 **Orphan Rescue（孤儿召回）**：
 启动时把上次异常中止遗留在屏幕外的窗口拉回屏幕内。

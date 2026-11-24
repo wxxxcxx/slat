@@ -53,6 +53,10 @@ struct TestWorld {
     fail_live_until_snapshot_ensured: bool,
     fail_live_after_write_for: Option<WindowId>,
     fail_displays: bool,
+    /// Models one display's membership read failing while a sibling display's
+    /// read succeeds, which leaves the pass unfinished without dropping the
+    /// Spaces that were readable.
+    fail_windows_for_display: Option<DisplayId>,
     /// Number of upcoming live display reads that fail before the inventory
     /// becomes readable again. Models one Space's exit losing the read while a
     /// sibling Space still sees it. A `Cell` keeps the read path on a shared
@@ -147,6 +151,7 @@ impl Default for TestWorld {
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_displays_for_reads: Cell::new(0),
+            fail_windows_for_display: None,
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
@@ -207,6 +212,10 @@ impl TestDesktop {
         if !allow_when_ax_failed
             && (world.fail_windows
                 || world.fail_windows_until_snapshot_ensured
+                || world
+                    .fail_windows_for_display
+                    .as_ref()
+                    .is_some_and(|failed| display == Some(failed))
                 || (world.fail_windows_until_ensure_count > 0
                     && world.snapshot_ensures < world.fail_windows_until_ensure_count))
         {
@@ -1270,6 +1279,7 @@ fn host_with_state_and_config(
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_displays_for_reads: Cell::new(0),
+        fail_windows_for_display: None,
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -2137,6 +2147,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_displays_for_reads: Cell::new(0),
+            fail_windows_for_display: None,
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
@@ -2659,6 +2670,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_displays_for_reads: Cell::new(0),
+            fail_windows_for_display: None,
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,
@@ -3365,6 +3377,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_displays_for_reads: Cell::new(0),
+        fail_windows_for_display: None,
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -6611,6 +6624,118 @@ fn repeated_scripted_reconcile_has_zero_window_writes() {
     );
 }
 
+/// A pass that could not read the display inventory read no membership fact,
+/// so it is not a completed reconcile. Counting it would tell the user the
+/// engine had converged while it is still retrying (ADR-0032 constraint 3).
+/// The stable display failure still must not leave a membership retry mark:
+/// the display/Space event sources own it.
+#[test]
+fn a_tick_without_a_readable_display_inventory_does_not_count_a_completed_reconcile() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    let completed_before = host.completed_reconciles;
+
+    world.borrow_mut().fail_displays = true;
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    assert_eq!(
+        host.completed_reconciles, completed_before,
+        "a pass that read no membership fact is not a completed reconcile"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message == "visible display Spaces unreadable"),
+        "the unreadable inventory is still diagnosed: {:?}",
+        diagnostics.0.borrow()
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a stable display inventory failure must not schedule a membership retry"
+    );
+}
+
+/// The complementary half: an unreadable membership read is a pass the engine
+/// must retry, and it also must not count as completed.
+#[test]
+fn a_tick_with_unreadable_membership_facts_does_not_count_a_completed_reconcile() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    let completed_before = host.completed_reconciles;
+
+    world.borrow_mut().fail_windows = true;
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    assert_eq!(
+        host.completed_reconciles, completed_before,
+        "an unfinished pass is not a completed reconcile"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::ReconcileFactsUnreadable)),
+        "an unreadable membership read still schedules the retry"
+    );
+
+    world.borrow_mut().fail_windows = false;
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    assert_eq!(
+        host.completed_reconciles,
+        completed_before + 1,
+        "a readable pass counts"
+    );
+}
+
+/// One Space's unreadable membership leaves the pass unfinished even though a
+/// sibling Space was readable and still reconciled: the user must not be told
+/// the whole pass converged, and the failed Space still owns the retry.
+#[test]
+fn a_tick_that_reads_only_some_visible_spaces_does_not_count_a_completed_reconcile() {
+    let readable = WindowId(41);
+    let unreadable = WindowId(42);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(readable), live_window(unreadable)];
+    world.borrow_mut().spaces =
+        HashMap::from([(readable, vec![SpaceId(1)]), (unreadable, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = two_display_visible_spaces();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    let completed_before = host.completed_reconciles;
+    let target = world.borrow().frames[&readable];
+
+    world
+        .borrow_mut()
+        .frames
+        .insert(readable, Rect::new(20.0, 40.0, 300.0, 220.0));
+    world.borrow_mut().fail_windows_for_display = Some(DisplayId("right".into()));
+    host.on_window_fact(WindowFactChange::Vanished(unreadable));
+    host.on_tick();
+
+    assert_eq!(
+        host.completed_reconciles, completed_before,
+        "a pass that read only some Spaces is not a completed reconcile"
+    );
+    assert_eq!(
+        world.borrow().frames.get(&readable).copied(),
+        Some(target),
+        "the readable Space still reconciles its membership and layout"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::ReconcileFactsUnreadable)),
+        "the unreadable Space still owns the retry"
+    );
+}
+
 /// Manual Reconcile must not answer `ran` when the membership read failed.
 /// The failed pass is deferred, not dropped: the scheduler keeps a retry mark
 /// so the next engine loop re-reads through the snapshot gate, and the caller
@@ -6668,6 +6793,34 @@ fn manual_reconcile_retries_when_membership_facts_are_unreadable() {
             .iter()
             .any(|event| event == "write:1"),
         "the retry reconciles membership and writes the displaced window"
+    );
+}
+
+/// A Manual Reconcile that cannot read the display inventory never read a
+/// membership fact either: it reports `Retrying` and leaves the completion
+/// count alone, without scheduling a membership retry the stable display
+/// failure does not own.
+#[test]
+fn manual_reconcile_without_a_readable_display_inventory_stays_retrying_and_uncounted() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    let completed_before = host.completed_reconciles;
+
+    world.borrow_mut().fail_displays = true;
+
+    assert_eq!(
+        host.request_reconcile(),
+        ManualReconcileOutcome::Retrying,
+        "a pass that read no membership fact did not finish"
+    );
+    assert_eq!(
+        host.completed_reconciles, completed_before,
+        "an unfinished pass must not count as a completed reconcile"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the stable display failure must not leave a membership retry mark"
     );
 }
 
@@ -7548,6 +7701,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_displays_for_reads: Cell::new(0),
+        fail_windows_for_display: None,
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -7681,6 +7835,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         fail_live_after_write_for: None,
         fail_displays: false,
         fail_displays_for_reads: Cell::new(0),
+        fail_windows_for_display: None,
         fail_active_space: false,
         fail_windows: false,
         fail_windows_until_snapshot_ensured: false,
@@ -7880,6 +8035,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             fail_live_after_write_for: None,
             fail_displays: false,
             fail_displays_for_reads: Cell::new(0),
+            fail_windows_for_display: None,
             fail_active_space: false,
             fail_windows: false,
             fail_windows_until_snapshot_ensured: false,

@@ -32,7 +32,7 @@ ADR-0010 否决自动轮询的前提是：事件驱动足够覆盖窗口生命�
 
 轮询范围是整个用户会话、所有显示器当前可见窗口的并集，不等于某一块屏幕或某一个 Space。一个程序可以存在多个 Visible Space；这层区分由后续 Global Membership Reconcile / Visible Full Reconcile 使用，不由 observer 推断。
 
-每秒轮询不能替代 Manual Reconcile。用户显式请求仍会强制核对系统事实，并保留 `ran` / `queued` / `disabled`（以及成员事实不可读时的 `retrying`，2026-11-24）与 Gate 语义。
+每秒轮询不能替代 Manual Reconcile。用户显式请求仍会强制核对系统事实，并保留 `ran` / `queued` / `disabled`（以及成员事实不可读时的 `retrying`，2026-11-24；显示器清单读不到时同样返回 `retrying` 且不计入完成数，2026-11-25）与 Gate 语义。
 
 ## Considered alternatives
 

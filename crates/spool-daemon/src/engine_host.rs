@@ -327,11 +327,38 @@ impl MaximizeExitAttempt {
 }
 
 /// One visible-Space sync. `visible` is `None` when the Space inventory itself
-/// could not be read; `complete` is false when some membership read failed and
-/// the caller must schedule a retry.
+/// could not be read.
 struct VisibleSpaceSync {
     visible: Option<Vec<(spool_domain::SpaceId, DisplayInfo)>>,
-    complete: bool,
+    outcome: ReconcileSyncOutcome,
+}
+
+/// What one reconcile pass achieved. Counting the pass as completed and
+/// scheduling a membership retry are two separate questions (ADR-0032
+/// constraint 3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ReconcileSyncOutcome {
+    /// Every fact the pass needed was readable. Only this outcome is a
+    /// completed reconcile.
+    Complete,
+    /// The visible-Space inventory could not be read: a display read failed,
+    /// or no display reported a current Space. No membership fact was read,
+    /// and this is a stable failure the display/Space event sources own, so it
+    /// never asks for a membership retry.
+    VisibleSpacesUnreadable,
+    /// The Space inventory was read but at least one membership read failed.
+    /// The caller must schedule a retry.
+    MembershipUnreadable,
+}
+
+impl ReconcileSyncOutcome {
+    fn is_complete(self) -> bool {
+        matches!(self, Self::Complete)
+    }
+
+    fn needs_membership_retry(self) -> bool {
+        matches!(self, Self::MembershipUnreadable)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2495,36 +2522,44 @@ where
 
     /// Reconcile every Visible Space and, when a membership read failed, leave
     /// a retry mark for the next engine loop.
-    pub(super) fn sync_windows(&mut self) {
-        if !self.sync_windows_once() {
-            self.defer_reconcile_retry();
-        }
+    pub(super) fn sync_windows(&mut self) -> ReconcileSyncOutcome {
+        let outcome = self.sync_windows_once();
+        self.schedule_membership_retry(outcome);
+        outcome
     }
 
     /// One sync attempt. It does not mark a retry, so a caller that retries
     /// within its own budget (Manual Reconcile) does not leave a stale mark
     /// behind when a later attempt succeeds.
-    fn sync_windows_once(&mut self) -> bool {
+    fn sync_windows_once(&mut self) -> ReconcileSyncOutcome {
         if !self.engine.effective_tiling_enabled()
             || !self.desktop_io_enabled
             || e2e_empty_desktop()
         {
-            return true;
+            return ReconcileSyncOutcome::Complete;
         }
         let Some(sync) = self.sync_visible_spaces_with_snapshot_pipeline(true) else {
-            return true;
+            return ReconcileSyncOutcome::Complete;
         };
         if let Some(visible) = sync.visible {
             self.reconcile_standin_spaces(&visible);
         }
-        sync.complete
+        sync.outcome
     }
 
     fn sync_visible_spaces(&mut self, apply_layout: bool) {
-        let complete = self
+        let outcome = self
             .sync_visible_spaces_with_snapshot_pipeline(apply_layout)
-            .is_none_or(|sync| sync.complete);
-        if !complete {
+            .map_or(ReconcileSyncOutcome::Complete, |sync| sync.outcome);
+        self.schedule_membership_retry(outcome);
+    }
+
+    /// Ask the next engine loop to retry only a failed membership read. An
+    /// unreadable display inventory is left to the display/Space event
+    /// sources; scheduling it here would reconcile a stable failure (locked
+    /// screen, lost permission) on every generation.
+    fn schedule_membership_retry(&mut self, outcome: ReconcileSyncOutcome) {
+        if outcome.needs_membership_retry() {
             self.defer_reconcile_retry();
         }
     }
@@ -2559,9 +2594,11 @@ where
                 // it belongs to the display/Space event sources; keeping it
                 // out of the membership retry avoids a stable failure (locked
                 // screen, lost permission) reconciling on every generation.
+                // It is still not a completed pass: no membership fact was
+                // read (ADR-0032 constraint 3).
                 return VisibleSpaceSync {
                     visible: None,
-                    complete: true,
+                    outcome: ReconcileSyncOutcome::VisibleSpacesUnreadable,
                 };
             }
         };
@@ -2572,7 +2609,7 @@ where
             );
             return VisibleSpaceSync {
                 visible: None,
-                complete: true,
+                outcome: ReconcileSyncOutcome::VisibleSpacesUnreadable,
             };
         }
 
@@ -2624,7 +2661,11 @@ where
         self.present_current_interaction();
         VisibleSpaceSync {
             visible: Some(visible),
-            complete,
+            outcome: if complete {
+                ReconcileSyncOutcome::Complete
+            } else {
+                ReconcileSyncOutcome::MembershipUnreadable
+            },
         }
     }
 

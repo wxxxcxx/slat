@@ -108,8 +108,10 @@ pub enum ManualReconcileOutcome {
     Queued,
     Disabled,
     Paused,
-    /// The pass ran but could not read membership facts, so it did not finish.
-    /// The scheduler holds a retry mark and the next engine loop tries again.
+    /// The pass ran but could not read the facts it needed, so it did not
+    /// finish and must not be counted as a completed reconcile. A membership
+    /// failure leaves a retry mark for the next engine loop; a display
+    /// inventory failure is left to the display/Space event sources.
     Retrying,
 }
 

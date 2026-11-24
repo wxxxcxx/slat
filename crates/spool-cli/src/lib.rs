@@ -920,7 +920,7 @@ fn reconcile() -> i32 {
         "queued" => println!("⏳ Reconcile queued until layout gates open."),
         "disabled" => println!("⏸ Reconcile disabled: tiling is paused."),
         "retrying" => {
-            println!("⏳ Reconcile could not read window facts; retrying on the next engine loop.")
+            println!("⏳ Reconcile could not read the facts it needed; it did not finish.")
         }
         _ => {
             println!("❌ Invalid reconcile response: missing or unknown status");
