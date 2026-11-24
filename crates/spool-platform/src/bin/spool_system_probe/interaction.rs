@@ -13,6 +13,14 @@ use spool_domain::{
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+/// WindowServer applies an ordered-in panel and its private input shape on a
+/// later run loop turn. A hit test issued in the same turn as `show_handles`
+/// can still see the pre-commit frame, so the overlay contract polls with the
+/// run loop pumped between attempts. Twenty 25 ms turns cover the commit
+/// observed on real displays without a fixed sleep.
+const OVERLAY_HIT_ATTEMPTS: usize = 20;
+const OVERLAY_HIT_INTERVAL: Duration = Duration::from_millis(25);
+
 pub(super) fn fact_kind(change: &WindowFactChange) -> &'static str {
     match change {
         WindowFactChange::Appeared(_) => "appeared",
@@ -953,6 +961,114 @@ fn parse_container_node(value: &serde_json::Value) -> Result<ContainerNode, Prob
     }
 }
 
+/// The window a WindowServer hit test must report for one probe point.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ExpectedHit {
+    /// A point inside the overlay's input shape: the overlay itself wins.
+    Overlay,
+    /// A point outside the shape: any window but the overlay wins.
+    AnythingElse,
+}
+
+/// Whether `hit` already reflects the committed input shape.
+fn hit_is_settled(window_number: isize, expected: ExpectedHit, hit: isize) -> bool {
+    match expected {
+        ExpectedHit::Overlay => hit == window_number,
+        ExpectedHit::AnythingElse => hit != window_number,
+    }
+}
+
+/// Whether WindowServer has committed the overlay state the probe installed:
+/// the overlay is not reported off screen, and the hit test agrees with the
+/// expected shape.
+///
+/// `windowserver_is_onscreen` is `None` while the window is absent from the
+/// CoreGraphics list or unreadable; only an explicit `false` blocks the read.
+fn overlay_read_settled(
+    window_number: isize,
+    expected: ExpectedHit,
+    windowserver_is_onscreen: Option<bool>,
+    hit: isize,
+) -> bool {
+    windowserver_is_onscreen != Some(false) && hit_is_settled(window_number, expected, hit)
+}
+
+/// Poll until `poll` reports a settled observation, calling `wait` between
+/// attempts. Returns `None` when the bounded budget runs out.
+fn retry_settled<T>(
+    attempts: usize,
+    mut poll: impl FnMut() -> Option<T>,
+    mut wait: impl FnMut(),
+) -> Option<T> {
+    for attempt in 0..attempts {
+        if let Some(settled) = poll() {
+            return Some(settled);
+        }
+        if attempt + 1 < attempts {
+            wait();
+        }
+    }
+    None
+}
+
+/// The WindowServer's answer to "which window receives a mouse-down here".
+fn hit_test_at(marker: MainThreadMarker, rect: Rect, primary_height: f64) -> isize {
+    let point = center(rect);
+    NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
+        NSPoint::new(point.x, primary_height - point.y),
+        0,
+        marker,
+    )
+}
+
+/// Wait for WindowServer to commit the overlay frame and input shape that the
+/// preceding presentation pass installed, then assert the hit test at `rect`.
+///
+/// `NSWindow.windowNumber(at:)` is answered by the WindowServer, so reading it
+/// in the same run loop turn as `orderFrontRegardless` or a shape install can
+/// observe the previous frame. Pumping the main loop between bounded attempts
+/// is the minimum wait that makes the read truthful: a fixed sleep would be
+/// both slower and no more correct, and skipping the assertion would hide a
+/// real shape regression.
+fn wait_for_overlay_hit(
+    marker: MainThreadMarker,
+    interaction: &spool_platform::SystemInteraction,
+    window_number: isize,
+    rect: Rect,
+    primary_height: f64,
+    expected: ExpectedHit,
+    label: &str,
+) -> Result<(), ProbeFailure> {
+    let mut last_hit = 0;
+    let mut last_onscreen = None;
+    let settled = retry_settled(
+        OVERLAY_HIT_ATTEMPTS,
+        || {
+            last_onscreen = interaction
+                .overlay_attributes()
+                .iter()
+                .find(|attributes| attributes.window_number == window_number)
+                .and_then(|attributes| attributes.windowserver_is_onscreen);
+            last_hit = hit_test_at(marker, rect, primary_height);
+            overlay_read_settled(window_number, expected, last_onscreen, last_hit).then_some(())
+        },
+        || pump_main_loop(OVERLAY_HIT_INTERVAL),
+    );
+    if settled.is_some() {
+        return Ok(());
+    }
+    let expectation = match expected {
+        ExpectedHit::Overlay => format!("overlay #{window_number}"),
+        ExpectedHit::AnythingElse => format!("any window other than overlay #{window_number}"),
+    };
+    Err(ProbeFailure::Failed(format!(
+        "overlay probe: {label} at {:?} expected {expectation}, got window #{last_hit} \
+         after {OVERLAY_HIT_ATTEMPTS} pumped attempts
+         (overlay #{window_number} windowserver_is_onscreen={last_onscreen:?})",
+        center(rect)
+    )))
+}
+
 /// The per-Space Floating overlay contract: one resident full-screen panel,
 /// a static input shape equal to the Slot Drag Handle plus every Split Handle
 /// rectangle, layers that survive pause without a window rebuild, and a hit
@@ -1067,14 +1183,6 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         .frame()
         .size
         .height;
-    let hit = |rect: Rect| {
-        let point = center(rect);
-        NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(
-            NSPoint::new(point.x, primary_height - point.y),
-            0,
-            marker,
-        )
-    };
 
     // A Known Space set that still contains the Space must keep the window.
     interaction.retain_split_handle_spaces(&BTreeSet::from([space]));
@@ -1171,21 +1279,57 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         1.0,
         1.0,
     );
-    if hit(outside) == window_number {
-        return Err(ProbeFailure::Failed(
-            "a point outside every handle was still captured by the overlay".into(),
-        ));
-    }
-    if hit(slot_handle) != window_number || hit(split_handle) != window_number {
-        return Err(ProbeFailure::Failed(format!(
-            "overlay probe: a handle center was not hit by overlay #{window_number}"
-        )));
-    }
-    if hit(decoration) == window_number || hit(maximized) == window_number {
-        return Err(ProbeFailure::Failed(
-            "a pure drawing layer entered the overlay input shape".into(),
-        ));
-    }
+    // Every check below is answered by WindowServer. `show_handles` ordered the
+    // panel in and installed the shape in this same run loop turn, so the
+    // surface may not be committed yet; each assertion waits for its own
+    // commit instead of reading a stale frame. The in-shape handles are
+    // asserted first so the shared commit is proven before the pass-through
+    // points are read.
+    wait_for_overlay_hit(
+        marker,
+        &interaction,
+        window_number,
+        slot_handle,
+        primary_height,
+        ExpectedHit::Overlay,
+        "the Slot Drag Handle center",
+    )?;
+    wait_for_overlay_hit(
+        marker,
+        &interaction,
+        window_number,
+        split_handle,
+        primary_height,
+        ExpectedHit::Overlay,
+        "the Split Handle center",
+    )?;
+    wait_for_overlay_hit(
+        marker,
+        &interaction,
+        window_number,
+        outside,
+        primary_height,
+        ExpectedHit::AnythingElse,
+        "a point outside every handle",
+    )?;
+    wait_for_overlay_hit(
+        marker,
+        &interaction,
+        window_number,
+        decoration,
+        primary_height,
+        ExpectedHit::AnythingElse,
+        "a pure drawing layer",
+    )?;
+    wait_for_overlay_hit(
+        marker,
+        &interaction,
+        window_number,
+        maximized,
+        primary_height,
+        ExpectedHit::AnythingElse,
+        "the maximized surface",
+    )?;
     interaction.present_overlay_surfaces(Some(space), &[]);
     let attributes = interaction.overlay_attributes();
     let [overlay] = attributes.as_slice() else {
@@ -1212,11 +1356,15 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             "removing the Split Handle left a stale shape: {overlay:?}"
         )));
     }
-    if hit(split_handle) == window_number {
-        return Err(ProbeFailure::Failed(
-            "a removed Split Handle still captured the hit test".into(),
-        ));
-    }
+    wait_for_overlay_hit(
+        marker,
+        &interaction,
+        window_number,
+        split_handle,
+        primary_height,
+        ExpectedHit::AnythingElse,
+        "the removed Split Handle center",
+    )?;
 
     interaction.update_slot_drag_handle_for_space(space, None);
     let attributes = interaction.overlay_attributes();
@@ -1233,11 +1381,15 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             "cleared overlay must stay resident with an empty shape: {overlay:?}"
         )));
     }
-    if hit(slot_handle) == window_number {
-        return Err(ProbeFailure::Failed(
-            "an empty overlay input shape still captured the hit test".into(),
-        ));
-    }
+    wait_for_overlay_hit(
+        marker,
+        &interaction,
+        window_number,
+        slot_handle,
+        primary_height,
+        ExpectedHit::AnythingElse,
+        "the cleared Slot Drag Handle center",
+    )?;
     let (overlay_count, estimated_total, resident) = interaction.overlay_memory_report();
     let resident = resident.ok_or_else(|| {
         ProbeFailure::Failed("overlay probe could not sample the process footprint".into())
@@ -2117,4 +2269,87 @@ pub(super) fn post_mouse_drag_hold_async(
         Instant::now()
     });
     (poster, dragged_rx, release_tx)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ExpectedHit, hit_is_settled, overlay_read_settled, retry_settled};
+
+    #[test]
+    fn overlay_hit_expectation_is_direction_sensitive() {
+        assert!(hit_is_settled(42, ExpectedHit::Overlay, 42));
+        assert!(!hit_is_settled(42, ExpectedHit::Overlay, 7));
+
+        assert!(hit_is_settled(42, ExpectedHit::AnythingElse, 7));
+        assert!(hit_is_settled(42, ExpectedHit::AnythingElse, 0));
+        assert!(!hit_is_settled(42, ExpectedHit::AnythingElse, 42));
+    }
+
+    #[test]
+    fn an_overlay_reported_off_screen_never_counts_as_settled() {
+        assert!(!overlay_read_settled(
+            42,
+            ExpectedHit::Overlay,
+            Some(false),
+            42
+        ));
+        assert!(!overlay_read_settled(
+            42,
+            ExpectedHit::AnythingElse,
+            Some(false),
+            7
+        ));
+    }
+
+    #[test]
+    fn an_absent_or_onscreen_overlay_lets_the_hit_test_decide() {
+        // `None` means the window is missing from the CoreGraphics list or the
+        // list is unreadable; only an explicit `false` blocks the read.
+        for onscreen in [None, Some(true)] {
+            assert!(overlay_read_settled(42, ExpectedHit::Overlay, onscreen, 42));
+            assert!(!overlay_read_settled(42, ExpectedHit::Overlay, onscreen, 7));
+        }
+    }
+
+    #[test]
+    fn retry_returns_the_first_settled_observation_without_waiting() {
+        let mut waits = 0;
+        let settled = retry_settled(5, || Some("committed"), || waits += 1);
+        assert_eq!(settled, Some("committed"));
+        assert_eq!(waits, 0, "a settled first read must not pump the loop");
+    }
+
+    #[test]
+    fn retry_pumps_between_attempts_until_the_read_settles() {
+        let mut polls = 0;
+        let mut waits = 0;
+        let settled = retry_settled(
+            5,
+            || {
+                polls += 1;
+                (polls == 3).then_some(polls)
+            },
+            || waits += 1,
+        );
+        assert_eq!(settled, Some(3));
+        assert_eq!(polls, 3);
+        assert_eq!(waits, 2, "one pump between each pair of attempts");
+    }
+
+    #[test]
+    fn retry_exhausts_its_budget_without_an_extra_wait() {
+        let mut polls = 0;
+        let mut waits = 0;
+        let settled: Option<()> = retry_settled(
+            4,
+            || {
+                polls += 1;
+                None
+            },
+            || waits += 1,
+        );
+        assert_eq!(settled, None);
+        assert_eq!(polls, 4);
+        assert_eq!(waits, 3, "no pump after the final attempt");
+    }
 }
