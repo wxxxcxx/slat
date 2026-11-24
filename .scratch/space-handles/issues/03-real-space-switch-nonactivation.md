@@ -26,3 +26,7 @@ Blocked by: 01 — Split Handle 绑定 Visible Space 并中止跨 Space 拖动
 
 - 原第一项引用的 `RM-SPACE-003` 在 `scripts/real-machine-regression` registry 与 `docs/agents/real-machine-regression.md` 中都不存在；已改为指向实际存在的 `RM-SPACE-001`，并为 Split Handle 专用的 collection-affinity 观察建议补建 `RM-SPACE-003`。
 - 待 `multi-space` 环境可用、且 probe 前置恢复后，重跑 `RM-SPACE-001` 并补上人工 Split Handle 观察。
+
+### 2026-11-24 自动契约更新
+
+`851ac8fb` 之后，`RM-PERF-002` 的自动窗口契约已通过：`split_handle_window_contract=pass nonactivating:true first_mouse:true transient:true ignores_cycle:true can_join_all_spaces:false`（run `20261124T150549-89588`）。该 run 后续因探针读取 handle 窗口时 AX 快照 warming 而失败，与本票的 Space 切换/非激活人工项无关。人工项仍未执行。

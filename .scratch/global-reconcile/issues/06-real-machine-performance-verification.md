@@ -96,6 +96,26 @@ Runtime commit（实际验证）：`11bf0d61a54d147e864afc50f59b092708588496`（
 - `RM-RECON-001` 本轮两次 FAIL（`daemon never adopted helper windows`、`reconcile helper frame did not settle`），细节见 `.scratch/engine-loop/issues/04-window-close-event-storm.md`。
 - `multi_display`、root 性能采样、真实故障注入仍未完成；清理 PASS，无 helper 残留。
 
+### 2026-11-24 真机重跑 #3（`91879ee8` / `31640a3e` / `851ac8fb` 后）
+
+Runtime main：`a98d85997edabe99d220c2c1984b0c4148393508`；实际 run 树 `e9a01e187067c5718ead6d58e808aaa12d872ed1`（main + docs，clean）。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`），跑完按原命令重启（`Managed Windows: 5`、`Current: #1`）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-PERF-003`（第 1 次） | `20261124T150415-88725` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark`（探针时序：idle 窗口早于 daemon 首次 reconcile） |
+| `RM-PERF-003`（第 2 次） | `20261124T150507-89170` | FAIL：`read IME fixture window: AX window snapshot was invalidated is unavailable`；idle（`59.54 Hz`、`reconciles:+0`）、real_drag（`58.91 Hz`、`last 2.86 ms`）、overrun 注入（`20.08 Hz`、`46.34 ms`、growth `191.21 ms`）全部 PASS |
+| `RM-PERF-002` | `20261124T150549-89588` | FAIL：`read daemon handle windows: AX window snapshot is warming is unavailable`；但两个窗口契约已通过 |
+| `RM-RECON-001` | `20261124T150259-88073` | FAIL：Manual Reconcile 未纠正 drift；`reconcile-failure-dump.json` 见 engine-loop/04 |
+
+关键结论：
+
+- **`851ac8fb` 已验证**：`split_handle_window_contract=pass nonactivating:true first_mouse:true transient:true ignores_cycle:true can_join_all_spaces:false`，`slot_drag_backdrop_contract=pass ... ignores_cycle:true`。Split Handle 的 `ignoresCycle` 现在为 true。
+- `RM-PERF-002` 的失败不是契约，而是读数：`interaction.rs:976-983` 的 handle 枚举用 `read_windows_settled`，因为 8pt 宽窗口低于 WindowServer inventory 的 50pt 下限；但重试预算只有 `READ_ATTEMPTS=3` × `READ_INTERVAL=100ms`（`focus_floating.rs:47-48`），短于本机冷 AX 捕获（~0.8s）。属探针预算问题。
+- `RM-PERF-003` 的 IME 读取未修：`31640a3e` 只改了 `reconcile.rs`；`engine_loop.rs:464-466` 仍直接 `desktop.windows(all_filter, None)`，无重试，属同类探针问题。
+- `RM-PERF-003` 第 1 次的 idle 失败：`wait_for_stable_reconciles`（`engine_loop.rs:836-859`）只要求计数稳定 1s、不要求 ≥1；本机首次 reconcile 约在 daemon 启动后 3.3s，落在 2s idle 窗口内。
+- `RM-PERF-001` 仍无 fixture；`multi_display`、root 采样、故障注入仍未完成。
+- 清理：每个 case 后 `cleanup` PASS；`RM-PERF-002` 的 runner cleanup 额外发现并强制清理一个 orphan probe daemon，最终无残留。
+
 ## Comments
 
 - 分诊（2026-11-21）：自动化部分与已记录的人工验收见 Answer。剩余 5 个验收框要求双屏、跨 Space 的窗口关闭/迁移组合、SoC 能耗采样与运行时故障注入；本机只有一块显示器，`powermetrics` 需要 root。因此本票保持 `ready-for-human`，不把暂缓项写成已验证。

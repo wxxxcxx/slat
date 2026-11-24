@@ -109,3 +109,32 @@ Runtime commit（实际验证）：`11bf0d61a54d147e864afc50f59b092708588496`（
 - idle 的 `+1 reconcile without a Dirty Mark` 本次两次 run 中出现一次（11-24 上一轮也出现过一次），仍是间歇签名，不是稳定复现。
 - 本票的 TextEdit save sheet 场景仍未执行；没有把 deterministic 测试或历史 run 写成当前 commit 的 PASS。
 - 清理：每个 case 后 `cleanup` PASS，`pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 无残留。
+
+### 2026-11-24 真机重跑 #3（命令路径重试 `91879ee8` + 探针 Space 归一化 `31640a3e` 后）
+
+Runtime main：`a98d85997edabe99d220c2c1984b0c4148393508`；实际 run 树：`e9a01e187067c5718ead6d58e808aaa12d872ed1`（main + 仅 docs 提交，clean）。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`，quit 无 unrestored 警告），跑完按原命令重启（`Managed Windows: 5`、`Current: #1`，5 个都是 owner 真实窗口 182650/156772/74/98/31415）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-RECON-001` | `20261124T150259-88073` | FAIL：`Manual Reconcile left window #185561 at Rect { 614,639 820x276 } instead of Rect { 554,609 900x336 }`；新增 `evidence/reconcile-failure-dump.json` |
+| `RM-PERF-003`（第 1 次） | `20261124T150415-88725` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark`（探针在 daemon 首次 reconcile 之前开始 idle 窗口，见下） |
+| `RM-PERF-003`（第 2 次，flake check） | `20261124T150507-89170` | FAIL：`read IME fixture window: AX window snapshot was invalidated is unavailable`；idle PASS（`59.54 Hz`、`reconciles:+0`）、real_drag PASS（`58.91 Hz`、`last 2.86 ms`、`reconciles:+0`）、overrun 注入 PASS（`20.08 Hz`、`46.34 ms`、lifetime growth `191.21 ms`） |
+
+#### `91879ee8` 已验证有效的部分
+
+`reconcile-failure-dump.json` 关键字段（窗口 185561）：
+
+- `slot: 2`，`slot_ratios: [0.37, 0.618, 0.618]` → `profileSet` / `insert` 已在模型里生效（上一轮卡在 setup 的问题消失）。
+- `layout: { x: 551.46, y: 608.41, w: 906.54, h: 335.59 }`（目标），`real: { x: 614, y: 639, w: 820, h: 276 }`（探针写入的 drift）。
+- `focused: true`、`visible: true`、`layer: "tiling"`。
+
+daemon 日志同时出现 `engine loop reconcile reasons: LayoutFactsUnreadable`（`791.894`），证明命令路径遇到不可读事实时确实按新逻辑置脏重试了。
+
+#### 仍未通过的部分
+
+- `RM-RECON-001` 现在卡在 **Manual Reconcile 的成员读取**：`792.766` 收到 `reconcile-first`，`793.524` 记录 `reconcile read failed: AX window snapshot was invalidated is unavailable`（约 758ms，正好是 `ensure_window_snapshot` 的 750ms 上界），随后没有任何 `engine loop reconcile`，窗口停在 drift。也就是说 `request_reconcile` 返回 `ran`，但成员读取失败→布局没有执行→没有像命令路径那样标脏重试。
+- 同一 run 里命令路径的 AX 读取还出现 `AX attribute AXWindows timed out`（四个 helper 窗口，`790.66–790.96`）；这是本机 AX 慢/超时的环境因素，不是 `91879ee8` 能消除的。
+- `RM-PERF-003` 的 IME 读取仍未修：`31640a3e` 只改了 `reconcile.rs`，`engine_loop.rs:464-466` 的 `desktop.windows(all_filter, None)` 仍走 AX 快照且没有重试。
+- `RM-PERF-003` 第 1 次的 idle 失败是探针时序：`wait_for_stable_reconciles`（`engine_loop.rs:836-859`）只要求 `completedReconciles` 稳定 1s，不要求它 ≥1；本机首次 reconcile 约在 daemon 启动后 3.3s，落在 idle 的 2s 窗口内 → `+1`。
+- 清理：每个 case 后 `cleanup` PASS；`RM-PERF-002` 那次 runner 的 cleanup 额外发现一个 orphan probe daemon 并强制清理，最终 `pgrep` 无 probe/helper 残留。
+- 安全副作用（非本票结论）：orphan 诊断把 probe daemon 的完整环境（含 token）打印进了 run 的 `stdout.log`；建议后续脱敏。
