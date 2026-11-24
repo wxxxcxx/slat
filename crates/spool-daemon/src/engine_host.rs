@@ -500,6 +500,7 @@ where
                 self.clear_standin_space_rebuilds();
                 self.backdrop.present(None, &[]);
                 self.cancel_all_pointer_interactions();
+                self.reset_standin_controls();
                 // Tiling-off is a global mode change, not a Space switch:
                 // clear every layer and shape but keep the overlays resident
                 // (D3). Resume repopulates them from the next layout pass.

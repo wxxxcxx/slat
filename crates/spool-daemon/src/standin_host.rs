@@ -215,6 +215,14 @@ impl StandInPresenter for ManagedStandIns {
         self.presenter.present_controls(stand_in, controls);
     }
 
+    fn present_control_menu(
+        &mut self,
+        stand_in: StandIn,
+        menu: Option<spool_domain::StandInControlMenuPresentation>,
+    ) {
+        self.presenter.present_control_menu(stand_in, menu);
+    }
+
     fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
         self.presenter.stand_in_window_number(stand_in)
     }

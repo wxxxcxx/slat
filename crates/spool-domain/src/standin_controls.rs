@@ -128,6 +128,73 @@ impl StandInControlsPresentation {
     }
 }
 
+/// A menu-only action. Pressing the green control and choosing its single v1
+/// entry mean the same thing; menu entries that are not controls of their own
+/// (Spool Maximize, move to next display) add variants here instead of growing
+/// the button cluster.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum StandInControlMenuAction {
+    Fullscreen,
+}
+
+impl StandInControlMenuAction {
+    pub const ALL: [Self; 1] = [Self::Fullscreen];
+
+    /// The product label of this entry.
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Fullscreen => "进入全屏",
+        }
+    }
+
+    /// The control whose action this entry dispatches.
+    pub const fn control(self) -> StandInControl {
+        match self {
+            Self::Fullscreen => StandInControl::Fullscreen,
+        }
+    }
+}
+
+/// One row of the green control's menu, as the engine holds it: the action it
+/// dispatches, the label to draw, and whether it may be chosen right now.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StandInControlMenuItem {
+    pub action: StandInControlMenuAction,
+    pub title: &'static str,
+    pub enabled: bool,
+}
+
+/// What the platform draws for one menu row. The engine owns hit testing, so
+/// the platform never derives hover or press state itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StandInControlMenuPresentationItem {
+    pub title: &'static str,
+    pub enabled: bool,
+    pub hovered: bool,
+    pub pressed: bool,
+}
+
+/// The open Control Menu: a screen-coordinate rect and the rows inside it.
+/// The platform only draws this; the engine hit-tests the same rect.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandInControlMenuPresentation {
+    pub rect: Rect,
+    pub items: Vec<StandInControlMenuPresentationItem>,
+}
+
+/// The screen rects one open menu occupies, in points with a top-left origin.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StandInControlMenuLayout {
+    pub rect: Rect,
+    pub item_rects: Vec<Rect>,
+}
+
+impl StandInControlMenuLayout {
+    pub fn item_at(&self, point: Point) -> Option<usize> {
+        self.item_rects.iter().position(|rect| rect.contains(point))
+    }
+}
+
 /// The rects a rendered control cluster occupies, in stand-in-local points
 /// with a top-left origin.
 #[derive(Debug, Clone, PartialEq)]
@@ -219,10 +286,57 @@ pub fn standin_control_cluster(
     })
 }
 
+/// Place the Control Menu in screen coordinates.
+///
+/// The preferred origin is the green button's lower-left corner plus
+/// `menu_offset`. A menu that would run past the screen's bottom edge flips
+/// above the green button, and the result is clamped into `screen` on both
+/// axes. The engine hit-tests this same rect, so the platform must draw it
+/// rather than repeat the clamping itself.
+pub fn standin_control_menu_layout(
+    cluster: &StandInControlClusterLayout,
+    item_count: usize,
+    screen: Rect,
+    spec: &StandInControlsPresentationSpec,
+) -> Option<StandInControlMenuLayout> {
+    if !spec.enabled || item_count == 0 || screen.size.width <= 0.0 || screen.size.height <= 0.0 {
+        return None;
+    }
+    let origin = cluster.menu_origin?;
+    let green = cluster.button(StandInControl::Fullscreen)?;
+    let width = spec.menu_width.min(screen.size.width).max(0.0);
+    let height = (spec.menu_item_height * item_count as f64).min(screen.size.height);
+    if width <= 0.0 || height <= 0.0 {
+        return None;
+    }
+    // The cluster already carries the stand-in's screen origin.
+    let preferred_x = origin.x;
+    let preferred_y = origin.y;
+    let above_y = green.origin.y - spec.menu_offset - height;
+    let lowest_y = screen.origin.y + screen.size.height - height;
+    let y = if preferred_y + height <= screen.origin.y + screen.size.height {
+        preferred_y
+    } else {
+        above_y
+    };
+    let x = preferred_x.clamp(
+        screen.origin.x,
+        (screen.origin.x + screen.size.width - width).max(screen.origin.x),
+    );
+    let y = y.clamp(screen.origin.y, lowest_y.max(screen.origin.y));
+    let rect = Rect::new(x, y, width, height);
+    let row_height = height / item_count as f64;
+    let item_rects = (0..item_count)
+        .map(|index| Rect::new(x, y + index as f64 * row_height, width, row_height))
+        .collect();
+    Some(StandInControlMenuLayout { rect, item_rects })
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        ControlAvailability, StandInControl, standin_control_band, standin_control_cluster,
+        ControlAvailability, StandInControl, StandInControlMenuAction, standin_control_band,
+        standin_control_cluster, standin_control_menu_layout,
     };
     use crate::Rect;
     use crate::presentation::StandInControlsPresentationSpec;
@@ -365,6 +479,84 @@ mod tests {
         assert_eq!(
             standin_control_cluster(standin(0.0, 0.0, 400.0, 300.0), &StandInControl::ALL, &spec),
             None
+        );
+    }
+
+    #[test]
+    fn the_menu_opens_below_the_green_control_and_flips_above_at_the_bottom_edge() {
+        let spec = StandInControlsPresentationSpec::default();
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let standin_rect = standin(100.0, 50.0, 400.0, 300.0);
+        let cluster =
+            standin_control_cluster(standin_rect, &StandInControl::ALL, &spec).expect("cluster");
+        let layout = standin_control_menu_layout(&cluster, 1, screen, &spec)
+            .expect("a green control anchors the menu");
+        assert_eq!(layout.rect, Rect::new(155.0, 77.0, 180.0, 24.0));
+        assert_eq!(layout.item_at(crate::Point::new(200.0, 90.0)), Some(0));
+        assert_eq!(layout.item_at(crate::Point::new(200.0, 150.0)), None);
+
+        // A stand-in near the bottom edge has no room below the green control,
+        // so the menu flips above it instead of running off the screen.
+        let low = standin(100.0, 770.0, 400.0, 300.0);
+        let cluster = standin_control_cluster(low, &StandInControl::ALL, &spec).expect("cluster");
+        let layout = standin_control_menu_layout(&cluster, 1, screen, &spec).expect("menu");
+        assert_eq!(layout.rect, Rect::new(155.0, 751.0, 180.0, 24.0));
+    }
+
+    #[test]
+    fn the_menu_clamps_into_the_screen_on_both_axes_and_stacks_its_rows() {
+        let spec = StandInControlsPresentationSpec::default();
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let standin_rect = standin(900.0, 790.0, 400.0, 300.0);
+        let cluster =
+            standin_control_cluster(standin_rect, &StandInControl::ALL, &spec).expect("cluster");
+        let layout = standin_control_menu_layout(&cluster, 2, screen, &spec).expect("menu");
+        assert_eq!(
+            layout.rect,
+            Rect::new(820.0, 747.0, 180.0, 48.0),
+            "the menu stays inside the screen's right and bottom edges"
+        );
+        assert_eq!(layout.item_rects.len(), 2);
+        assert_eq!(layout.item_rects[0], Rect::new(820.0, 747.0, 180.0, 24.0));
+        assert_eq!(layout.item_rects[1], Rect::new(820.0, 771.0, 180.0, 24.0));
+        assert_eq!(layout.item_at(crate::Point::new(850.0, 755.0)), Some(0));
+        assert_eq!(layout.item_at(crate::Point::new(850.0, 780.0)), Some(1));
+    }
+
+    #[test]
+    fn no_green_control_means_no_menu_and_an_empty_menu_has_no_layout() {
+        let spec = StandInControlsPresentationSpec::default();
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let standin_rect = standin(0.0, 0.0, 400.0, 300.0);
+        let cluster = standin_control_cluster(
+            standin_rect,
+            &[StandInControl::Close, StandInControl::Minimize],
+            &spec,
+        )
+        .expect("cluster");
+        assert_eq!(
+            standin_control_menu_layout(&cluster, 1, screen, &spec),
+            None
+        );
+
+        let cluster =
+            standin_control_cluster(standin_rect, &StandInControl::ALL, &spec).expect("cluster");
+        assert_eq!(
+            standin_control_menu_layout(&cluster, 0, screen, &spec),
+            None
+        );
+    }
+
+    #[test]
+    fn the_v1_menu_has_one_fullscreen_entry() {
+        assert_eq!(
+            StandInControlMenuAction::ALL,
+            [StandInControlMenuAction::Fullscreen]
+        );
+        assert_eq!(StandInControlMenuAction::Fullscreen.title(), "进入全屏");
+        assert_eq!(
+            StandInControlMenuAction::Fullscreen.control(),
+            StandInControl::Fullscreen
         );
     }
 

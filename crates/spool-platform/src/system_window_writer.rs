@@ -161,6 +161,13 @@ impl WindowWriting for SystemWindowWriter {
         Self::invalidate_snapshot();
         result
     }
+
+    fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let element = self.element(window_id)?;
+        let result = super::accessibility::enter_fullscreen(&element);
+        Self::invalidate_snapshot();
+        result
+    }
 }
 
 fn clamp_axis(value: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {

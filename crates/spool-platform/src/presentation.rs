@@ -18,6 +18,7 @@ pub(crate) const fn material(value: PresentationMaterial) -> NSVisualEffectMater
 pub(crate) const fn blending(value: PresentationBlending) -> NSVisualEffectBlendingMode {
     match value {
         PresentationBlending::BehindWindow => NSVisualEffectBlendingMode::BehindWindow,
+        PresentationBlending::WithinWindow => NSVisualEffectBlendingMode::WithinWindow,
     }
 }
 

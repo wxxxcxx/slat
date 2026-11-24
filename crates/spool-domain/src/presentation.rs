@@ -13,6 +13,7 @@ pub enum PresentationMaterial {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PresentationBlending {
     BehindWindow,
+    WithinWindow,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,6 +130,21 @@ pub struct StandInControlsPresentationSpec {
     pub menu_width: f64,
     pub menu_item_height: f64,
     pub menu_offset: f64,
+    /// The Control Menu panel is a child borderless non-activating panel with
+    /// a frosted background, the same family as the blur band.
+    pub menu_material: PresentationMaterial,
+    pub menu_blending: PresentationBlending,
+    pub menu_effect_state: PresentationState,
+    pub menu_window_level: PresentationWindowLevel,
+    pub menu_collection_behavior: PresentationCollectionBehavior,
+    pub menu_corner_radius: f64,
+    pub menu_text_color: PresentationColor,
+    pub menu_text_inset: f64,
+    pub menu_font_size: f64,
+    /// Row tint under the pointer.
+    pub menu_highlight_color: PresentationColor,
+    /// Row tint while the row is held down.
+    pub menu_pressed_color: PresentationColor,
     pub close_color: PresentationColor,
     pub minimize_color: PresentationColor,
     pub fullscreen_color: PresentationColor,
@@ -165,6 +181,21 @@ impl Default for StandInControlsPresentationSpec {
             menu_width: 180.0,
             menu_item_height: 24.0,
             menu_offset: 4.0,
+            menu_material: PresentationMaterial::HudWindow,
+            menu_blending: PresentationBlending::WithinWindow,
+            menu_effect_state: PresentationState::Active,
+            menu_window_level: PresentationWindowLevel::Floating,
+            menu_collection_behavior: PresentationCollectionBehavior {
+                transient: true,
+                ignores_cycle: true,
+                can_join_all_spaces: false,
+            },
+            menu_corner_radius: 8.0,
+            menu_text_color: PresentationColor::White,
+            menu_text_inset: 10.0,
+            menu_font_size: 13.0,
+            menu_highlight_color: PresentationColor::Rgba(0xFF, 0xFF, 0xFF, 0x24),
+            menu_pressed_color: PresentationColor::Rgba(0xFF, 0xFF, 0xFF, 0x3A),
             close_color: PresentationColor::Rgba(0xFF, 0x5F, 0x57, 0xFF),
             minimize_color: PresentationColor::Rgba(0xFE, 0xBC, 0x2E, 0xFF),
             fullscreen_color: PresentationColor::Rgba(0x28, 0xC8, 0x40, 0xFF),

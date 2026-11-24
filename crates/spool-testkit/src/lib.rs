@@ -254,6 +254,7 @@ pub enum ScriptedWriteKind {
     Raise,
     Activate,
     Minimize,
+    EnterFullscreen,
 }
 
 #[derive(Clone, Default)]
@@ -331,6 +332,10 @@ impl WindowWriting for ScriptedWindowWriter {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.record(window_id, None, ScriptedWriteKind::Minimize)
+    }
+
+    fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.record(window_id, None, ScriptedWriteKind::EnterFullscreen)
     }
 }
 
@@ -577,7 +582,12 @@ mod tests {
         writer
             .place(WindowId(4), Rect::new(1.0, 2.0, 3.0, 4.0), true)
             .unwrap();
-        assert_eq!(writer.writes().borrow().len(), 1);
+        writer.enter_fullscreen(WindowId(4)).unwrap();
+        assert_eq!(writer.writes().borrow().len(), 2);
+        assert_eq!(
+            writer.writes().borrow()[1].kind,
+            super::ScriptedWriteKind::EnterFullscreen
+        );
         assert_eq!(ParityHarness.compare(|| 7, || 7).unwrap(), 7);
     }
 

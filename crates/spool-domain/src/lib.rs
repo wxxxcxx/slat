@@ -121,8 +121,10 @@ pub use slot_drag::{
 pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
 pub use standin_controls::{
     ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
-    StandInControlClusterLayout, StandInControlState, StandInControlsPresentation,
-    standin_control_band, standin_control_cluster,
+    StandInControlClusterLayout, StandInControlMenuAction, StandInControlMenuItem,
+    StandInControlMenuLayout, StandInControlMenuPresentation, StandInControlMenuPresentationItem,
+    StandInControlState, StandInControlsPresentation, standin_control_band,
+    standin_control_cluster, standin_control_menu_layout,
 };
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{

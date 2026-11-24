@@ -211,7 +211,7 @@ where
     /// pointer sits on no display, or that display reports no Space, the
     /// system active Space stands in. An unreadable Space, or unreadable
     /// membership, fails closed: the click is not a Spool interaction.
-    fn stand_in_is_in_pointer_space(
+    pub(super) fn stand_in_is_in_pointer_space(
         &self,
         window_id: spool_domain::WindowId,
         point: spool_domain::Point,

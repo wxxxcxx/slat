@@ -7,25 +7,33 @@
 
 use super::{ActivationSpaceOrigin, EngineHost};
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, DirtyReason, Point, ReadError, StandInControl,
-    StandInControlAction, StandInControlCapabilities, StandInControlState,
-    StandInControlsPresentation, StandInControlsPresentationSpec, Window, WindowFactChange,
-    WindowId, WindowWriteError, WindowWriting, contains_point, standin_control_cluster,
+    DiagnosticEvent, DiagnosticsReporting, DirtyReason, Point, ReadError, Rect, StandInControl,
+    StandInControlAction, StandInControlCapabilities, StandInControlMenuAction,
+    StandInControlMenuItem, StandInControlMenuLayout, StandInControlMenuPresentation,
+    StandInControlMenuPresentationItem, StandInControlState, StandInControlsPresentation,
+    StandInControlsPresentationSpec, Window, WindowFactChange, WindowId, WindowWriteError,
+    WindowWriting, contains_point, standin_control_cluster, standin_control_menu_layout,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
 
 /// One control action may touch its window for this long before the next
 /// reconcile may lay that window out again. Facts normally clear the grace much
-/// earlier; the timeout is the "the app never answered" fallback.
+/// earlier; the timeout is the "the app never answered" fallback. Native full
+/// screen runs a longer animation and a Space transition, so it gets more room.
 #[cfg(test)]
-fn control_grace_timeout() -> Duration {
+fn control_grace_timeout(_action: StandInControlAction) -> Duration {
     Duration::ZERO
 }
 
 #[cfg(not(test))]
-fn control_grace_timeout() -> Duration {
-    Duration::from_millis(1_500)
+fn control_grace_timeout(action: StandInControlAction) -> Duration {
+    match action {
+        StandInControlAction::Fullscreen => Duration::from_secs(4),
+        StandInControlAction::Close | StandInControlAction::Minimize => {
+            Duration::from_millis(1_500)
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -40,6 +48,17 @@ pub(super) struct PendingControlAction {
     deadline: Instant,
 }
 
+/// The one open Control Menu. Its screen rect is the same rect the engine
+/// hit-tests, so the platform can only draw it verbatim.
+pub(super) struct OpenControlMenu {
+    window: WindowId,
+    items: Vec<StandInControlMenuItem>,
+    layout: StandInControlMenuLayout,
+    /// The row under the pointer. Rows are identified by their action, not
+    /// their position, so a future second entry cannot confuse the two.
+    hovered: Option<StandInControlMenuAction>,
+}
+
 /// Everything the engine remembers about stand-in controls.
 pub(super) struct StandInControlsState {
     spec: StandInControlsPresentationSpec,
@@ -48,6 +67,13 @@ pub(super) struct StandInControlsState {
     pressed: Option<PressedControl>,
     capabilities: BTreeMap<WindowId, StandInControlCapabilities>,
     pending: BTreeMap<WindowId, PendingControlAction>,
+    menu: Option<OpenControlMenu>,
+    /// The green control the pointer has been resting on, and since when. The
+    /// engine loop's boundary check turns this into an open menu; there is no
+    /// extra timer.
+    menu_hover_since: Option<(WindowId, Instant)>,
+    menu_open_delay: Duration,
+    pressed_menu_item: Option<StandInControlMenuAction>,
     /// Capability reads that failed, so each window is diagnosed once rather
     /// than on every reconcile.
     reported_read_failures: BTreeSet<WindowId>,
@@ -69,11 +95,24 @@ impl StandInControlsState {
             pressed: None,
             capabilities: BTreeMap::new(),
             pending: BTreeMap::new(),
+            menu: None,
+            menu_hover_since: None,
+            menu_open_delay: Duration::from_secs_f64(spec.menu_open_delay_seconds.max(0.0)),
+            pressed_menu_item: None,
             reported_read_failures: BTreeSet::new(),
             reported_z_order_failures: BTreeSet::new(),
             reported_accessibility_denied: false,
             accessibility_denied: false,
         }
+    }
+
+    #[cfg(test)]
+    pub(super) fn set_menu_open_delay(&mut self, delay: Duration) {
+        self.menu_open_delay = delay;
+    }
+
+    pub(super) fn menu_is_open_for(&self, window: WindowId) -> bool {
+        self.menu.as_ref().is_some_and(|menu| menu.window == window)
     }
 
     pub(super) fn enabled(&self) -> bool {
@@ -98,8 +137,44 @@ impl StandInControlsState {
 }
 
 fn is_wired(control: StandInControl) -> bool {
-    // Fullscreen stays drawn disabled until its ticket lands.
-    matches!(control, StandInControl::Close | StandInControl::Minimize)
+    // Zoom is deliberately absent: only the three actions that take the window
+    // out of layout are real affordances under Spool.
+    matches!(
+        control,
+        StandInControl::Close | StandInControl::Minimize | StandInControl::Fullscreen
+    )
+}
+
+/// The rows of one window's menu. A control that is absent from the window is
+/// absent from the menu too; one that exists but is disabled keeps its row and
+/// draws it greyed out, exactly like the button cluster.
+fn menu_items(capabilities: StandInControlCapabilities) -> Vec<StandInControlMenuItem> {
+    StandInControlMenuAction::ALL
+        .into_iter()
+        .filter(|action| {
+            let control = action.control();
+            is_wired(control) && capabilities.availability(control).available
+        })
+        .map(|action| StandInControlMenuItem {
+            action,
+            title: action.title(),
+            enabled: capabilities.availability(action.control()).is_actionable(),
+        })
+        .collect()
+}
+
+/// Whether a drawn row may be chosen right now. Capabilities are re-read at
+/// reconcile boundaries, so an already-open menu can lose an action.
+fn menu_item_is_enabled(
+    capabilities: Option<StandInControlCapabilities>,
+    item: StandInControlMenuItem,
+) -> bool {
+    item.enabled
+        && capabilities.is_some_and(|capabilities| {
+            capabilities
+                .availability(item.action.control())
+                .is_actionable()
+        })
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -116,8 +191,15 @@ where
     /// Whether the pointer currently rests on a presented stand-in in the
     /// pointer's Visible Space. Hover itself is presentation-only, so this
     /// never diagnoses a Space refusal.
+    ///
+    /// While a Control Menu is open, the pointer counts as inside as long as it
+    /// stays within the stand-in or the menu, so choosing a row does not fade
+    /// the cluster out from under the user.
     pub(super) fn update_standin_control_hover(&mut self, point: Point) {
         if !self.controls.enabled() {
+            return;
+        }
+        if self.pointer_is_on_open_menu(point) {
             return;
         }
         let Some(window) = self.standins.stand_in_at(point) else {
@@ -127,6 +209,17 @@ where
         if !self.stand_in_is_in_pointer_space_quiet(window, point) {
             self.hide_standin_controls();
             return;
+        }
+        if self.controls.menu_is_open_for(window) {
+            if let Some(menu) = self.controls.menu.as_mut()
+                && menu.hovered.take().is_some()
+            {
+                self.present_standin_control_menu(window);
+            }
+        } else if self.controls.menu.is_some() {
+            // The pointer came back onto a different stand-in: the menu belongs
+            // to the stand-in the pointer left, and only one may be open.
+            self.close_standin_control_menu();
         }
         if self.controls.hovered != Some(window) {
             if let Some(previous) = self.controls.hovered.replace(window) {
@@ -141,12 +234,189 @@ where
             self.controls.hovered_control = hovered_control;
             self.present_standin_controls(window);
         }
+        // The green control's dwell timer. The engine loop turns it into an
+        // open menu; leaving the green control cancels it.
+        let on_green = hovered_control == Some(StandInControl::Fullscreen);
+        let already_tracked = self
+            .controls
+            .menu_hover_since
+            .is_some_and(|(tracked, _)| tracked == window);
+        if on_green {
+            if !already_tracked {
+                self.controls.menu_hover_since = Some((window, Instant::now()));
+            }
+        } else {
+            self.controls.menu_hover_since = None;
+        }
+    }
+
+    /// The pointer is inside the open menu: keep the cluster visible, move the
+    /// row highlight, and never let the menu anchor its own dwell timer.
+    fn pointer_is_on_open_menu(&mut self, point: Point) -> bool {
+        let Some(window) = self.controls.menu.as_ref().map(|menu| menu.window) else {
+            return false;
+        };
+        let inside = self
+            .controls
+            .menu
+            .as_ref()
+            .is_some_and(|menu| menu.layout.rect.contains(point));
+        if inside {
+            let hovered = self.controls.menu.as_ref().and_then(|menu| {
+                menu.layout
+                    .item_at(point)
+                    .and_then(|index| menu.items.get(index))
+                    .map(|item| item.action)
+            });
+            let changed = self
+                .controls
+                .menu
+                .as_ref()
+                .is_some_and(|menu| menu.hovered != hovered);
+            if changed {
+                if let Some(menu) = self.controls.menu.as_mut() {
+                    menu.hovered = hovered;
+                }
+                self.present_standin_control_menu(window);
+            }
+            self.controls.hovered_control = None;
+            self.controls.menu_hover_since = None;
+            return true;
+        }
+        let on_standin = self
+            .standins
+            .stand_in_rect(window)
+            .is_some_and(|rect| rect.contains(point));
+        if !on_standin {
+            // Leaving the stand-in ∪ menu closes the menu and fades the
+            // cluster; the click, if any, is ordinary desktop input.
+            self.hide_standin_controls();
+            return true;
+        }
+        false
+    }
+
+    /// The engine-loop boundary check that opens the menu after the pointer
+    /// has rested on the green control for `menu_open_delay_seconds`. It rides
+    /// the existing tick; there is no menu timer.
+    pub(super) fn update_standin_control_menu(&mut self) {
+        if !self.controls.enabled() || self.controls.menu.is_some() {
+            return;
+        }
+        let Some((window, since)) = self.controls.menu_hover_since else {
+            return;
+        };
+        if self.controls.hovered != Some(window)
+            || self.controls.hovered_control != Some(StandInControl::Fullscreen)
+        {
+            self.controls.menu_hover_since = None;
+            return;
+        }
+        if Instant::now() < since + self.controls.menu_open_delay {
+            return;
+        }
+        self.open_standin_control_menu(window);
+    }
+
+    fn open_standin_control_menu(&mut self, window: WindowId) {
+        let Some(rect) = self.standins.stand_in_rect(window) else {
+            return;
+        };
+        let Some(capabilities) = self.controls.capabilities(window) else {
+            return;
+        };
+        let Some(screen) = self.standin_screen_rect(rect) else {
+            return;
+        };
+        let controls = self.drawn_control_list(window);
+        let Some(cluster) = standin_control_cluster(rect, &controls, &self.controls.spec) else {
+            return;
+        };
+        let items = menu_items(capabilities);
+        let Some(layout) =
+            standin_control_menu_layout(&cluster, items.len(), screen, &self.controls.spec)
+        else {
+            return;
+        };
+        self.controls.menu = Some(OpenControlMenu {
+            window,
+            items,
+            layout,
+            hovered: None,
+        });
+        self.controls.menu_hover_since = None;
+        self.present_standin_control_menu(window);
+    }
+
+    /// The screen whose visible frame anchors the menu: the one under the
+    /// stand-in, else the active display, else the first.
+    fn standin_screen_rect(&self, standin: Rect) -> Option<Rect> {
+        let center = Point::new(
+            standin.origin.x + standin.size.width / 2.0,
+            standin.origin.y + standin.size.height / 2.0,
+        );
+        let displays = self.desktop.displays().ok()?;
+        displays
+            .iter()
+            .find(|display| display.frame.contains(center))
+            .or_else(|| displays.iter().find(|display| display.is_active))
+            .or_else(|| displays.first())
+            .map(|display| display.visible_frame)
+    }
+
+    pub(super) fn close_standin_control_menu(&mut self) {
+        if let Some(menu) = self.controls.menu.take() {
+            self.standins.present_control_menu(menu.window, None);
+        }
+        self.controls.pressed_menu_item = None;
+        self.controls.menu_hover_since = None;
+    }
+
+    pub(super) fn present_standin_control_menu(&mut self, window: WindowId) {
+        let Some(menu) = self.controls.menu.as_ref() else {
+            return;
+        };
+        if menu.window != window {
+            return;
+        }
+        let capabilities = self.controls.capabilities(window);
+        let pressed = self.controls.pressed_menu_item;
+        let items = menu
+            .items
+            .iter()
+            .map(|item| {
+                let enabled = menu_item_is_enabled(capabilities, *item);
+                StandInControlMenuPresentationItem {
+                    title: item.title,
+                    enabled,
+                    hovered: menu.hovered == Some(item.action),
+                    pressed: enabled && pressed == Some(item.action),
+                }
+            })
+            .collect::<Vec<_>>();
+        let presentation = StandInControlMenuPresentation {
+            rect: menu.layout.rect,
+            items,
+        };
+        self.standins
+            .present_control_menu(window, Some(presentation));
+    }
+
+    fn menu_item_at(&self, point: Point) -> Option<(WindowId, StandInControlMenuAction)> {
+        let menu = self.controls.menu.as_ref()?;
+        let action = menu
+            .layout
+            .item_at(point)
+            .and_then(|index| menu.items.get(index))
+            .map(|item| item.action)?;
+        Some((menu.window, action))
     }
 
     /// Drop the visible cluster without touching any window. Space switches,
     /// display changes, dismissal, Stage Manager pauses and daemon stop use
     /// this so a stale cluster is never left on screen.
     pub(super) fn hide_standin_controls(&mut self) {
+        self.close_standin_control_menu();
         if let Some(window) = self.controls.hovered.take() {
             self.standins.set_controls_visible(window, false);
             self.present_standin_controls(window);
@@ -165,13 +435,37 @@ where
         self.controls.accessibility_denied = false;
     }
 
+    /// Tiling-off and every other "stand-ins are gone" reset: forget the grace
+    /// periods too, because no cover will consume them any more.
+    pub(super) fn reset_standin_controls(&mut self) {
+        self.clear_standin_controls();
+        self.controls.pending.clear();
+        self.sync_control_grace();
+    }
+
     /// Record a MouseDown that landed on a visible, enabled control. Returns
     /// true when the press belongs to the cluster, in which case the caller
     /// must not fall through to the ordinary stand-in focus path.
+    ///
+    /// Menu rows are checked first; a click elsewhere while the menu is open
+    /// closes it and continues down the ordinary path, exactly as a native
+    /// menu dismisses and lets the click through.
     pub(super) fn begin_standin_control_press(&mut self, point: Point) -> bool {
         if !self.controls.enabled() {
             return false;
         }
+        if self.begin_standin_menu_press(point) {
+            return true;
+        }
+        // Any click outside the menu dismisses it, even when it also lands on
+        // a button; the click itself is not swallowed by the dismissal.
+        if self.controls.menu.is_some() {
+            self.close_standin_control_menu();
+        }
+        self.begin_standin_button_press(point)
+    }
+
+    fn begin_standin_button_press(&mut self, point: Point) -> bool {
         let Some(window) = self.controls.hovered else {
             return false;
         };
@@ -190,10 +484,30 @@ where
         true
     }
 
+    fn begin_standin_menu_press(&mut self, point: Point) -> bool {
+        let Some((window, action)) = self.menu_item_at(point) else {
+            return false;
+        };
+        self.controls.pressed_menu_item = Some(action);
+        self.present_standin_control_menu(window);
+        true
+    }
+
     /// Mouse motion while a control is held. Leaving the hit rect cancels the
     /// press, exactly like a native button. Returns whether a press was active
     /// so the caller can skip other pointer work.
     pub(super) fn update_standin_control_drag(&mut self, point: Point) -> bool {
+        if let Some(pressed_action) = self.controls.pressed_menu_item {
+            let still_inside =
+                self.menu_item_at(point).map(|(_, action)| action) == Some(pressed_action);
+            if !still_inside {
+                self.controls.pressed_menu_item = None;
+                if let Some(window) = self.controls.menu.as_ref().map(|menu| menu.window) {
+                    self.present_standin_control_menu(window);
+                }
+            }
+            return true;
+        }
         let Some(pressed) = self.controls.pressed else {
             return false;
         };
@@ -208,10 +522,60 @@ where
         true
     }
 
+    /// MouseUp on a menu row. The action dispatches only when the release is
+    /// still on the same enabled row.
+    fn finish_standin_menu_press(&mut self, point: Point) -> bool {
+        let Some(menu_window) = self.controls.menu.as_ref().map(|menu| menu.window) else {
+            self.controls.pressed_menu_item = None;
+            return false;
+        };
+        let Some(pressed_action) = self.controls.pressed_menu_item.take() else {
+            return false;
+        };
+        self.present_standin_control_menu(menu_window);
+        if self.menu_item_at(point) != Some((menu_window, pressed_action)) {
+            return true;
+        }
+        let Some(item) = self
+            .controls
+            .menu
+            .as_ref()
+            .and_then(|menu| menu.items.iter().find(|item| item.action == pressed_action))
+            .copied()
+        else {
+            return true;
+        };
+        if !menu_item_is_enabled(self.controls.capabilities(menu_window), item) {
+            return true;
+        }
+        // Same Visible Space rule as a button press: a stand-in the pointer is
+        // not really looking at cannot steal the action. The refusal path is
+        // the existing activation refusal, so the diagnostic category and
+        // wording stay shared.
+        if !self.standin_control_space_allows(menu_window, point) {
+            return true;
+        }
+        self.dispatch_standin_control(menu_window, item.action.control());
+        true
+    }
+
+    /// The activation Space rule applied to a control action. Reads the display
+    /// inventory (never Accessibility) and reports the existing activation
+    /// refusal when the stand-in is outside the pointer's Visible Space.
+    fn standin_control_space_allows(&self, window: WindowId, point: Point) -> bool {
+        let Ok(displays) = self.desktop.displays() else {
+            return false;
+        };
+        self.stand_in_is_in_pointer_space(window, point, &displays)
+    }
+
     /// MouseUp on a control. Dispatch only when the pointer is still on the
     /// same hit rect and the stand-in is really the topmost WindowServer
     /// window under the pointer.
     pub(super) fn finish_standin_control_press(&mut self, point: Point) -> bool {
+        if self.finish_standin_menu_press(point) {
+            return true;
+        }
         let Some(pressed) = self.controls.pressed.take() else {
             return false;
         };
@@ -230,6 +594,9 @@ where
                 "refused",
                 "the stand-in is not the topmost window under the pointer",
             );
+            return true;
+        }
+        if !self.standin_control_space_allows(pressed.window, point) {
             return true;
         }
         self.dispatch_standin_control(pressed.window, pressed.control);
@@ -304,7 +671,8 @@ where
             return;
         }
         let presentation = self.controls_presentation(window);
-        let visible = self.controls.hovered == Some(window);
+        let visible =
+            self.controls.hovered == Some(window) || self.controls.menu_is_open_for(window);
         self.standins.set_controls_visible(window, visible);
         self.standins.present_controls(window, presentation);
     }
@@ -392,6 +760,21 @@ where
         {
             self.hide_standin_controls();
         }
+        if self
+            .controls
+            .menu
+            .as_ref()
+            .is_some_and(|menu| !presented_set.contains(&menu.window))
+        {
+            self.close_standin_control_menu();
+        }
+        if self
+            .controls
+            .menu_hover_since
+            .is_some_and(|(window, _)| !presented_set.contains(&window))
+        {
+            self.controls.menu_hover_since = None;
+        }
         self.controls
             .capabilities
             .retain(|window, _| presented_set.contains(window));
@@ -424,7 +807,30 @@ where
             match self.desktop.control_capabilities(window) {
                 Ok(Some(capabilities)) => {
                     self.controls.capabilities.insert(window, capabilities);
+                    // The full-screen fact is the confirmation a dispatched
+                    // fullscreen action waits for. This is the only place the
+                    // engine reads it, and it is a reconcile-boundary read.
+                    if capabilities.is_full_screen
+                        && self.controls.pending.get(&window).is_some_and(|pending| {
+                            pending.action == StandInControlAction::Fullscreen
+                        })
+                    {
+                        self.clear_control_grace(window);
+                    }
                     self.present_standin_controls(window);
+                    if self.controls.menu_is_open_for(window) {
+                        // A control that vanished from the window must vanish
+                        // from an open menu too; a merely disabled one keeps
+                        // its greyed row.
+                        if capabilities
+                            .availability(StandInControl::Fullscreen)
+                            .available
+                        {
+                            self.present_standin_control_menu(window);
+                        } else {
+                            self.close_standin_control_menu();
+                        }
+                    }
                 }
                 Ok(None) => {}
                 Err(error @ ReadError::AccessibilityDenied) => {
@@ -522,6 +928,24 @@ where
         }
     }
 
+    /// The second fullscreen confirmation: a Space change after the window has
+    /// left the layout means the move into its FullscreenApp Space landed.
+    pub(super) fn confirm_fullscreen_grace_after_space_change(&mut self) {
+        let layout = self.engine.tiling_window_ids();
+        let confirmed = self
+            .controls
+            .pending
+            .iter()
+            .filter(|(window, pending)| {
+                pending.action == StandInControlAction::Fullscreen && !layout.contains(window)
+            })
+            .map(|(window, _)| *window)
+            .collect::<Vec<_>>();
+        for window in confirmed {
+            self.clear_control_grace(window);
+        }
+    }
+
     fn clear_control_grace(&mut self, window: WindowId) {
         if self.controls.pending.remove(&window).is_some() {
             self.sync_control_grace();
@@ -559,7 +983,7 @@ where
             window,
             PendingControlAction {
                 action,
-                deadline: Instant::now() + control_grace_timeout(),
+                deadline: Instant::now() + control_grace_timeout(action),
             },
         );
         self.sync_control_grace();
@@ -599,11 +1023,19 @@ where
         if let Err(error) = self.writer.activate(window) {
             self.report_control_write_error(window, control, "activate", &error);
         }
-        if control == StandInControl::Close {
-            match self.writer.close(window) {
+        match control {
+            StandInControl::Close => match self.writer.close(window) {
                 Ok(()) => self.report_control_press(window, control),
                 Err(error) => self.report_control_write_error(window, control, "press", &error),
-            }
+            },
+            // The application owns the animation into its FullscreenApp Space.
+            // The stand-in stays presented until a fact confirms the move, so
+            // the cover never disappears before the real window is visible.
+            StandInControl::Fullscreen => match self.writer.enter_fullscreen(window) {
+                Ok(()) => self.report_control_press(window, control),
+                Err(error) => self.report_control_write_error(window, control, "press", &error),
+            },
+            StandInControl::Minimize => unreachable!("minimize is dispatched above"),
         }
     }
 

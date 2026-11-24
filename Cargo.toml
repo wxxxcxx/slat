@@ -17,7 +17,8 @@ libloading = "0.9.1"
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "block2", "NSApplication", "NSCell", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSGraphics",
-  "NSImage", "NSImageCell", "NSImageView", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSTrackingArea",
+  "NSFont", "NSImage", "NSImageCell", "NSImageView", "NSPanel", "NSResponder", "NSRunningApplication",
+  "NSScreen", "NSTextField", "NSTrackingArea",
   "NSView",
   "NSVisualEffectView", "NSWindow", "NSWorkspace",
   "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",

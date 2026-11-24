@@ -15,11 +15,12 @@ use spool_domain::{
     ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SlotDragState,
     SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
     SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
-    StandIn, StandInContent, StandInControl, StandInControlCapabilities, StandInControlState,
-    StandInControlsPresentation, StandInPresenter, Window, WindowClass, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowWriteError, WindowWriting, frame_is_visible, is_offscreen,
+    StandIn, StandInContent, StandInControl, StandInControlCapabilities,
+    StandInControlMenuPresentation, StandInControlState, StandInControlsPresentation,
+    StandInPresenter, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
+    WindowWriting, frame_is_visible, is_offscreen,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -114,6 +115,8 @@ struct TestWorld {
     control_capability_reads: usize,
     /// Every `minimize` write the engine issued, including retries.
     minimize_attempts: Vec<WindowId>,
+    /// Every `enter_fullscreen` write the engine issued.
+    fullscreen_attempts: Vec<WindowId>,
     /// Models an application that refuses `AXMinimized` until it is active.
     minimize_fails_until_activated: bool,
     closed: Vec<WindowId>,
@@ -179,6 +182,7 @@ impl Default for TestWorld {
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
+            fullscreen_attempts: Vec::new(),
             minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
@@ -612,6 +616,10 @@ impl WindowWriting for TestWriter {
         world
             .activation_order
             .push(format!("activate:{}", window_id.0));
+        world
+            .events
+            .borrow_mut()
+            .push(format!("activate:{}", window_id.0));
         Ok(())
     }
 
@@ -642,6 +650,21 @@ impl WindowWriting for TestWriter {
             .events
             .borrow_mut()
             .push(format!("close:{}", window_id.0));
+        Ok(())
+    }
+
+    fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.fullscreen_attempts.push(window_id);
+        world
+            .events
+            .borrow_mut()
+            .push(format!("fullscreen:{}", window_id.0));
+        if world.reject_writes_for == Some(window_id) {
+            return Err(WindowWriteError::Platform(
+                "synthetic fullscreen refusal".into(),
+            ));
+        }
         Ok(())
     }
 }
@@ -948,8 +971,11 @@ struct RecordingEngineStandIns {
     rects: Rc<RefCell<BTreeMap<WindowId, DomainRect>>>,
     control_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
     control_presentations: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
+    control_menus: Rc<RefCell<Vec<RecordedControlMenu>>>,
     control_grace: Rc<RefCell<BTreeSet<WindowId>>>,
 }
+
+type RecordedControlMenu = (WindowId, Option<StandInControlMenuPresentation>);
 
 /// Stand-in platform window numbers are derived from the engine window so a
 /// test can pin the stand-in's Space in the scripted desktop.
@@ -1008,6 +1034,14 @@ impl StandInPresenter for RecordingEngineStandIns {
         self.control_presentations
             .borrow_mut()
             .push((stand_in, controls));
+    }
+
+    fn present_control_menu(
+        &mut self,
+        stand_in: StandIn,
+        menu: Option<StandInControlMenuPresentation>,
+    ) {
+        self.control_menus.borrow_mut().push((stand_in, menu));
     }
 }
 
@@ -1263,6 +1297,7 @@ fn host_with_state_and_config(
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
+        fullscreen_attempts: Vec::new(),
         minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
@@ -2128,6 +2163,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
+            fullscreen_attempts: Vec::new(),
             minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
@@ -2648,6 +2684,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
+            fullscreen_attempts: Vec::new(),
             minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
@@ -3352,6 +3389,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
+        fullscreen_attempts: Vec::new(),
         minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
@@ -7192,6 +7230,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
+        fullscreen_attempts: Vec::new(),
         minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
@@ -7323,6 +7362,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
+        fullscreen_attempts: Vec::new(),
         minimize_fails_until_activated: false,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
@@ -7520,6 +7560,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
+            fullscreen_attempts: Vec::new(),
             minimize_fails_until_activated: false,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
@@ -14860,10 +14901,10 @@ fn hovering_a_standin_reveals_the_cluster_and_leaving_hides_it() {
             },
             StandInControlState {
                 control: StandInControl::Fullscreen,
-                enabled: false,
+                enabled: true,
             },
         ],
-        "close and minimize are wired; fullscreen is still drawn disabled"
+        "all three wired controls draw enabled when the window supports them"
     );
     assert_eq!(presentation.1.hovered, Some(StandInControl::Close));
 
@@ -15546,7 +15587,14 @@ fn a_disabled_or_missing_minimize_button_never_dispatches() {
             shown, availability.available,
             "{availability:?}: a missing minimize attribute hides the button"
         );
-        assert!(!host.begin_standin_control_press(minimize_control_center()));
+        // A disabled control still owns its slot but never intercepts; a
+        // missing one leaves its slot to the next drawn control, so the old
+        // coordinate may now belong to the green control. Either way the
+        // minimize action never dispatches.
+        let started = host.begin_standin_control_press(minimize_control_center());
+        if started {
+            assert!(host.finish_standin_control_press(minimize_control_center()));
+        }
         assert!(
             world.borrow().minimize_attempts.is_empty(),
             "{availability:?}"
@@ -15689,4 +15737,556 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
         world.borrow().control_capability_reads > reads_before,
         "the rebuilt stand-in probes capabilities again instead of reusing stale ones"
     );
+}
+
+// ---------------------------------------------------------------------------
+// Stand-in controls (ticket 03: the green control and its menu)
+// ---------------------------------------------------------------------------
+
+/// Centre of one control, derived from the same layout the engine hit-tests.
+fn control_center(control: StandInControl) -> Point {
+    let layout = spool_domain::standin_control_cluster(
+        DomainRect::new(0.0, 0.0, 400.0, 300.0),
+        &StandInControl::ALL,
+        &spool_domain::StandInControlsPresentationSpec::default(),
+    )
+    .expect("the fixture stand-in fits the cluster");
+    let button = layout
+        .button(control)
+        .expect("the cluster lays out the control");
+    Point::new(
+        button.origin.x + button.size.width / 2.0,
+        button.origin.y + button.size.height / 2.0,
+    )
+}
+
+fn fullscreen_control_center() -> Point {
+    control_center(StandInControl::Fullscreen)
+}
+
+/// The single v1 menu, laid out against the fixture display.
+fn fixture_menu_layout() -> spool_domain::StandInControlMenuLayout {
+    let spec = spool_domain::StandInControlsPresentationSpec::default();
+    let standin = DomainRect::new(0.0, 0.0, 400.0, 300.0);
+    let cluster = spool_domain::standin_control_cluster(standin, &StandInControl::ALL, &spec)
+        .expect("cluster");
+    spool_domain::standin_control_menu_layout(
+        &cluster,
+        1,
+        DomainRect::new(0.0, 0.0, 1000.0, 800.0),
+        &spec,
+    )
+    .expect("the green control anchors a menu")
+}
+
+fn menu_item_center() -> Point {
+    let item = fixture_menu_layout().item_rects[0];
+    Point::new(
+        item.origin.x + item.size.width / 2.0,
+        item.origin.y + item.size.height / 2.0,
+    )
+}
+
+fn last_presented_menu(
+    standins: &RecordingEngineStandIns,
+) -> Option<Option<StandInControlMenuPresentation>> {
+    standins
+        .control_menus
+        .borrow()
+        .last()
+        .cloned()
+        .map(|(_, menu)| menu)
+}
+
+/// Hover the green control and run the loop boundary that opens the menu.
+fn open_control_menu(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    standins: &RecordingEngineStandIns,
+) {
+    host.controls.set_menu_open_delay(std::time::Duration::ZERO);
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+    host.update_standin_control_menu();
+    assert!(
+        last_presented_menu(standins).is_some_and(|menu| menu.is_some()),
+        "the green control's dwell opens the menu at the loop boundary"
+    );
+}
+
+#[test]
+fn clicking_the_green_control_enters_fullscreen_once_after_revealing_the_window() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+
+    assert!(host.begin_standin_control_press(fullscreen_control_center()));
+    assert!(host.finish_standin_control_press(fullscreen_control_center()));
+
+    assert_eq!(
+        world.borrow().fullscreen_attempts,
+        vec![WindowId(1)],
+        "the green control asks the real window to enter full screen exactly once"
+    );
+    assert_eq!(
+        world.borrow().events.borrow().as_slice(),
+        &["write:1", "activate:1", "fullscreen:1"],
+        "reveal-first: place the real window, activate it, then press"
+    );
+    assert_eq!(world.borrow().activated, vec![WindowId(1)]);
+    assert_eq!(world.borrow().interactive_writes, 1);
+    assert!(
+        standins.control_grace.borrow().contains(&WindowId(1)),
+        "the action holds layout writes for its window"
+    );
+    assert!(
+        standins.presented.borrow().contains_key(&WindowId(1)),
+        "the stand-in stays presented until a fact dismisses it"
+    );
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false)),
+        "the cluster hides as soon as the action is dispatched"
+    );
+}
+
+#[test]
+fn a_disabled_or_missing_fullscreen_button_never_dispatches() {
+    for availability in [
+        spool_domain::ControlAvailability::disabled(),
+        spool_domain::ControlAvailability::missing(),
+    ] {
+        let (mut host, world, standins, _diagnostics) = control_host();
+        world.borrow_mut().control_capabilities.insert(
+            WindowId(1),
+            StandInControlCapabilities {
+                fullscreen: availability,
+                ..all_controls_enabled()
+            },
+        );
+        host.refresh_standin_control_capabilities();
+        host.update_standin_control_hover(fullscreen_control_center());
+
+        let presentation = standins
+            .control_presentations
+            .borrow()
+            .last()
+            .cloned()
+            .expect("hover presents the controls");
+        let shown = presentation
+            .1
+            .controls
+            .iter()
+            .any(|state| state.control == StandInControl::Fullscreen);
+        assert_eq!(
+            shown, availability.available,
+            "{availability:?}: a missing fullscreen attribute hides the green control"
+        );
+        let started = host.begin_standin_control_press(fullscreen_control_center());
+        if started {
+            assert!(host.finish_standin_control_press(fullscreen_control_center()));
+        }
+        assert!(
+            world.borrow().fullscreen_attempts.is_empty(),
+            "{availability:?}: no fullscreen dispatch"
+        );
+    }
+}
+
+#[test]
+fn an_unconfirmed_fullscreen_clears_on_timeout_and_is_an_error() {
+    let (mut host, _world, standins, diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+    assert!(host.begin_standin_control_press(fullscreen_control_center()));
+    assert!(host.finish_standin_control_press(fullscreen_control_center()));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+
+    host.expire_standin_control_actions();
+
+    assert!(!host.controls_are_pending_for(WindowId(1)));
+    assert!(standins.control_grace.borrow().is_empty());
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "standin control action"
+                && event.fields.get("control").map(String::as_str) == Some("fullscreen")
+                && event.fields.get("action").map(String::as_str) == Some("grace-expired")
+                && event.level == spool_domain::DiagnosticLevel::Error
+        }),
+        "a fullscreen no fact confirmed is an Error, unlike close or minimize"
+    );
+}
+
+#[test]
+fn the_is_full_screen_fact_confirms_and_clears_the_grace() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+    assert!(host.begin_standin_control_press(fullscreen_control_center()));
+    assert!(host.finish_standin_control_press(fullscreen_control_center()));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+
+    world.borrow_mut().control_capabilities.insert(
+        WindowId(1),
+        StandInControlCapabilities {
+            is_full_screen: true,
+            ..all_controls_enabled()
+        },
+    );
+    let reads_before = world.borrow().control_capability_reads;
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.refresh_standin_control_capabilities();
+
+    assert!(
+        world.borrow().control_capability_reads > reads_before,
+        "the fact invalidated the capability cache and the reconcile re-read it"
+    );
+    assert!(
+        !host.controls_are_pending_for(WindowId(1)),
+        "is_full_screen is the fullscreen confirmation"
+    );
+    assert!(standins.control_grace.borrow().is_empty());
+}
+
+#[test]
+fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuilds_it() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    world.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(800.0),
+            min_height: Some(600.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+    assert!(host.begin_standin_control_press(fullscreen_control_center()));
+    assert!(host.finish_standin_control_press(fullscreen_control_center()));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+
+    world.borrow_mut().windows[0].is_full_screen = true;
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.sync_windows();
+
+    assert!(
+        !host.engine.tiling_window_ids().contains(&WindowId(1)),
+        "a full-screen window is no longer layout writable"
+    );
+    assert!(
+        !standins.presented.borrow().contains_key(&WindowId(1)),
+        "membership reconcile dismisses the stand-in of the full-screen window"
+    );
+    assert!(
+        !host.controls_are_pending_for(WindowId(1)),
+        "the dismissed stand-in also ends the grace period"
+    );
+
+    let reads_before = world.borrow().control_capability_reads;
+    world.borrow_mut().windows[0].is_full_screen = false;
+    host.on_window_fact(WindowFactChange::Restored(WindowId(1)));
+    host.sync_windows();
+
+    assert!(
+        standins.presented.borrow().contains_key(&WindowId(1)),
+        "leaving full screen re-adds the window and rebuilds its stand-in"
+    );
+    assert!(
+        world.borrow().control_capability_reads > reads_before,
+        "the rebuilt stand-in probes capabilities again"
+    );
+}
+
+#[test]
+fn the_menu_waits_for_the_green_control_dwell() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    host.controls
+        .set_menu_open_delay(std::time::Duration::from_secs(1));
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+
+    host.update_standin_control_menu();
+
+    assert!(
+        last_presented_menu(&standins).is_none(),
+        "the loop boundary before the dwell elapses opens nothing"
+    );
+
+    host.controls.set_menu_open_delay(std::time::Duration::ZERO);
+    host.update_standin_control_menu();
+    let menu = last_presented_menu(&standins)
+        .flatten()
+        .expect("the dwell elapsed and the menu opened");
+    assert_eq!(menu.rect, fixture_menu_layout().rect);
+    assert_eq!(menu.items.len(), 1);
+    assert_eq!(menu.items[0].title, "进入全屏");
+    assert!(menu.items[0].enabled);
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true)),
+        "opening the menu keeps the cluster visible"
+    );
+}
+
+#[test]
+fn entering_the_menu_keeps_the_cluster_visible_and_leaving_the_union_closes_it() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    host.update_standin_control_hover(menu_item_center());
+
+    assert!(
+        last_presented_menu(&standins)
+            .flatten()
+            .expect("the menu stays open")
+            .items[0]
+            .hovered,
+        "the row under the pointer highlights"
+    );
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), true)),
+        "moving into the menu never fades the cluster"
+    );
+
+    // Still inside the stand-in (not the menu) keeps both open as well.
+    host.update_standin_control_hover(Point::new(300.0, 200.0));
+    assert!(last_presented_menu(&standins).flatten().is_some());
+
+    host.update_standin_control_hover(Point::new(900.0, 700.0));
+
+    assert_eq!(
+        last_presented_menu(&standins),
+        Some(None),
+        "leaving the stand-in ∪ menu closes the menu"
+    );
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false))
+    );
+}
+
+#[test]
+fn a_click_outside_the_menu_closes_it_and_returns_to_the_ordinary_path() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    assert!(
+        !host.begin_standin_control_press(Point::new(300.0, 200.0)),
+        "a click on the stand-in but outside the menu is not a control press"
+    );
+
+    assert_eq!(last_presented_menu(&standins), Some(None));
+    assert!(world.borrow().fullscreen_attempts.is_empty());
+}
+
+#[test]
+fn choosing_the_menu_entry_enters_fullscreen_once() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    assert!(host.begin_standin_control_press(menu_item_center()));
+    assert!(host.finish_standin_control_press(menu_item_center()));
+
+    assert_eq!(world.borrow().fullscreen_attempts, vec![WindowId(1)]);
+    assert_eq!(
+        world.borrow().events.borrow().as_slice(),
+        &["write:1", "activate:1", "fullscreen:1"],
+        "a menu entry goes through the same reveal-first dispatch as the button"
+    );
+    assert_eq!(last_presented_menu(&standins), Some(None));
+    assert!(host.controls_are_pending_for(WindowId(1)));
+}
+
+#[test]
+fn dragging_off_a_menu_row_cancels_it() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    assert!(host.begin_standin_control_press(menu_item_center()));
+    assert!(host.update_standin_control_drag(Point::new(900.0, 700.0)));
+    assert!(
+        !host.finish_standin_control_press(Point::new(900.0, 700.0)),
+        "the drag already consumed the menu press"
+    );
+    assert!(world.borrow().fullscreen_attempts.is_empty());
+}
+
+#[test]
+fn a_menu_entry_disabled_by_a_new_capability_read_never_dispatches() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    world.borrow_mut().control_capabilities.insert(
+        WindowId(1),
+        StandInControlCapabilities {
+            fullscreen: spool_domain::ControlAvailability::disabled(),
+            ..all_controls_enabled()
+        },
+    );
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.refresh_standin_control_capabilities();
+
+    let menu = last_presented_menu(&standins)
+        .flatten()
+        .expect("the menu stays open");
+    assert!(
+        !menu.items[0].enabled,
+        "a disabled capability greys the row"
+    );
+
+    assert!(host.begin_standin_control_press(menu_item_center()));
+    assert!(host.finish_standin_control_press(menu_item_center()));
+    assert!(world.borrow().fullscreen_attempts.is_empty());
+}
+
+#[test]
+fn a_space_switch_and_a_dismissal_close_the_menu() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+
+    assert_eq!(last_presented_menu(&standins), Some(None));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false))
+    );
+}
+
+#[test]
+fn the_menu_path_never_reads_accessibility() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.controls.set_menu_open_delay(std::time::Duration::ZERO);
+    let reads_before = world.borrow().control_capability_reads;
+
+    host.update_standin_control_hover(fullscreen_control_center());
+    host.update_standin_control_menu();
+    host.update_standin_control_hover(menu_item_center());
+    let _ = host.begin_standin_control_press(menu_item_center());
+    let _ = host.update_standin_control_drag(Point::new(900.0, 700.0));
+    let _ = host.finish_standin_control_press(Point::new(900.0, 700.0));
+
+    assert_eq!(
+        world.borrow().control_capability_reads,
+        reads_before,
+        "hover, dwell, and menu clicks never read Accessibility"
+    );
+    assert!(
+        standins.presented.borrow().contains_key(&WindowId(1)),
+        "the menu path never touches the stand-in window"
+    );
+}
+
+#[test]
+fn a_control_action_outside_the_pointer_space_is_refused() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+    assert!(host.begin_standin_control_press(fullscreen_control_center()));
+
+    // The stand-in moves to another Space without a SpaceChanged event; the
+    // action must still be refused at dispatch time.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    assert!(host.finish_standin_control_press(fullscreen_control_center()));
+
+    assert!(
+        world.borrow().fullscreen_attempts.is_empty(),
+        "an action on a stand-in outside the pointer's Space never dispatches"
+    );
+    assert!(world.borrow().activated.is_empty());
+    assert_eq!(world.borrow().interactive_writes, 0);
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message.contains("activation refused")),
+        "the refusal reuses the existing activation diagnostic"
+    );
+}
+
+#[test]
+fn a_menu_click_outside_the_pointer_space_is_refused() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+    assert!(host.begin_standin_control_press(menu_item_center()));
+
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    assert!(host.finish_standin_control_press(menu_item_center()));
+
+    assert!(world.borrow().fullscreen_attempts.is_empty());
+}
+
+#[test]
+fn a_vanished_window_closes_its_menu() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.refresh_standin_control_capabilities();
+
+    assert_eq!(last_presented_menu(&standins), Some(None));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false))
+    );
+}
+
+#[test]
+fn stage_manager_pause_closes_the_menu() {
+    let (mut host, _world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    host.on_stage_manager_observation(StageManagerObservation::Enabled(true));
+
+    assert_eq!(last_presented_menu(&standins), Some(None));
+    assert_eq!(
+        standins.control_visibility.borrow().last().copied(),
+        Some((WindowId(1), false))
+    );
+}
+
+#[test]
+fn a_missing_fullscreen_capability_closes_an_open_menu() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    world.borrow_mut().control_capabilities.insert(
+        WindowId(1),
+        StandInControlCapabilities {
+            fullscreen: spool_domain::ControlAvailability::missing(),
+            ..all_controls_enabled()
+        },
+    );
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.refresh_standin_control_capabilities();
+
+    assert_eq!(
+        last_presented_menu(&standins),
+        Some(None),
+        "a control that vanished from the window takes its menu row away"
+    );
+}
+
+#[test]
+fn clicking_a_button_while_the_menu_is_open_closes_the_menu_and_presses_the_button() {
+    let (mut host, world, standins, _diagnostics) = control_host();
+    open_control_menu(&mut host, &standins);
+
+    assert!(host.begin_standin_control_press(fullscreen_control_center()));
+
+    assert_eq!(
+        last_presented_menu(&standins),
+        Some(None),
+        "the click outside the menu dismisses it without swallowing the press"
+    );
+    assert!(host.finish_standin_control_press(fullscreen_control_center()));
+    assert_eq!(world.borrow().fullscreen_attempts, vec![WindowId(1)]);
 }

@@ -473,6 +473,42 @@ pub(crate) fn press_window_button(
     perform_action(&button, "AXPress")
 }
 
+/// Enter native full screen.
+///
+/// `AXFullScreenButton` is the documented path and is tried first. Some
+/// applications expose only a settable `AXFullScreen` window attribute, so
+/// that write is the best-effort fallback; it is never attempted when the
+/// attribute is not settable. When both fail, the button's error stays primary
+/// and the attribute's error is appended, the same shape `minimize` uses.
+pub(crate) fn enter_fullscreen(window: &AXUIElement) -> Result<(), WindowWriteError> {
+    let Err(primary) = press_window_button(window, "AXFullScreenButton") else {
+        return Ok(());
+    };
+    let settable = match is_attribute_settable(window, "AXFullScreen") {
+        Ok(settable) => settable,
+        Err(error) => return Err(merge_platform_error(primary, error.to_string())),
+    };
+    if !settable {
+        return Err(primary);
+    }
+    match set_boolean(window, "AXFullScreen", true) {
+        Ok(()) => Ok(()),
+        Err(fallback) => Err(merge_platform_error(primary, fallback.to_string())),
+    }
+}
+
+/// Keep the primary failure's variant (a denied Accessibility request stays
+/// denied, a vanished window stays not-found) and append the fallback reason
+/// so the diagnostic still names both attempts.
+fn merge_platform_error(primary: WindowWriteError, fallback: String) -> WindowWriteError {
+    match primary {
+        WindowWriteError::Platform(reason) => {
+            WindowWriteError::Platform(format!("{reason}; {fallback}"))
+        }
+        other => other,
+    }
+}
+
 pub(crate) fn perform_action(element: &AXUIElement, action: &str) -> Result<(), WindowWriteError> {
     let error = unsafe { element.perform_action(&CFString::from_str(action)) };
     write_result(error, action)

@@ -80,6 +80,7 @@ where
             SystemEvent::SpaceChanged => {
                 self.cancel_pointer_interactions_outside_visible_spaces();
                 self.clear_standin_controls();
+                self.confirm_fullscreen_grace_after_space_change();
                 // macOS may have hidden the returned Space's overlay with its
                 // previous input shape. Sync its handles and decorations now
                 // instead of waiting for a reconcile that may be gated by an
@@ -150,6 +151,10 @@ where
         // as the AX snapshot stays invalidated.
         self.dismiss_pending_maximize_standin();
         self.expire_standin_control_actions();
+        // The menu dwell rides this boundary instead of adding a timer. It
+        // reads displays only, never Accessibility, so it is safe off the
+        // pointer path.
+        self.update_standin_control_menu();
         self.standins.drain_events();
         if !self.engine.effective_tiling_enabled() {
             return;

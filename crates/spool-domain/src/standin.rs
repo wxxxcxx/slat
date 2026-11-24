@@ -40,6 +40,14 @@ pub trait StandInPresenter {
         _controls: crate::StandInControlsPresentation,
     ) {
     }
+    /// Show or close the Control Menu anchored to one stand-in's green
+    /// control. `None` closes it; at most one menu is open at a time.
+    fn present_control_menu(
+        &mut self,
+        _stand_in: StandIn,
+        _menu: Option<crate::StandInControlMenuPresentation>,
+    ) {
+    }
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
     /// The platform window number Spool owns for a presented stand-in.

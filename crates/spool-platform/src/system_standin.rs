@@ -10,8 +10,9 @@ use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
     DisplayAndSpaceReading, ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInControl, StandInControlsPresentation, StandInControlsPresentationSpec,
-    StandInPresentationSpec, StandInPresenter, WindowId, WindowReading,
+    StandInControl, StandInControlMenuPresentation, StandInControlsPresentation,
+    StandInControlsPresentationSpec, StandInPresentationSpec, StandInPresenter, WindowId,
+    WindowReading,
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -37,6 +38,8 @@ pub struct StandInWindowAttributes {
     /// Button frames in stand-in-local top-left points, only for drawn
     /// buttons.
     pub button_frames: Vec<(StandInControl, Rect)>,
+    /// Whether this stand-in's Control Menu is on screen.
+    pub menu_open: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -170,6 +173,10 @@ pub struct SystemStandInPresenter {
     presentation: StandInPresentationSpec,
     controls: StandInControlsPresentationSpec,
     windows: BTreeMap<WindowId, StandInWindow>,
+    /// At most one Control Menu is open at a time, and it belongs to the
+    /// stand-in whose green control opened it.
+    menu: Option<super::standin_menu::StandInMenuPanel>,
+    menu_standin: Option<StandIn>,
 }
 
 impl SystemStandInPresenter {
@@ -187,6 +194,8 @@ impl SystemStandInPresenter {
             presentation,
             controls,
             windows: BTreeMap::new(),
+            menu: None,
+            menu_standin: None,
         })
     }
 
@@ -233,6 +242,7 @@ impl SystemStandInPresenter {
                 .as_ref()
                 .map(super::standin_controls::StandInControlLayers::button_frames)
                 .unwrap_or_default(),
+            menu_open: self.menu_standin == Some(stand_in) && self.menu_is_visible(),
             badge: StandInBadgeAttributes {
                 frame: Rect::new(
                     icon_frame.origin.x,
@@ -276,6 +286,17 @@ impl SystemStandInPresenter {
 
     pub fn presented_count(&self) -> usize {
         self.windows.len()
+    }
+
+    fn hide_control_menu(&mut self) {
+        if let Some(panel) = self.menu.as_mut() {
+            panel.hide();
+        }
+        self.menu_standin = None;
+    }
+
+    fn menu_is_visible(&self) -> bool {
+        self.menu.as_ref().is_some_and(|panel| panel.is_visible())
     }
 
     fn app_kit_rect(&self, rect: Rect) -> Result<NSRect, String> {
@@ -454,6 +475,11 @@ impl StandInPresenter for SystemStandInPresenter {
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
+        // The menu is a child of the stand-in window; hiding the parent while
+        // leaving the panel ordered in would strand it on screen.
+        if self.menu_standin == Some(stand_in) {
+            self.hide_control_menu();
+        }
         if let Some(window) = self.windows.remove(&stand_in) {
             window.window.orderOut(None);
         }
@@ -477,6 +503,37 @@ impl StandInPresenter for SystemStandInPresenter {
         {
             layers.present(&controls);
         }
+    }
+
+    fn present_control_menu(
+        &mut self,
+        stand_in: StandIn,
+        menu: Option<StandInControlMenuPresentation>,
+    ) {
+        let Some(menu) = menu else {
+            self.hide_control_menu();
+            return;
+        };
+        let Some(parent) = self
+            .windows
+            .get(&stand_in)
+            .map(|window| window.window.clone())
+        else {
+            return;
+        };
+        let Ok(frame) = self.app_kit_rect(menu.rect) else {
+            return;
+        };
+        if self.menu.is_none() {
+            self.menu = Some(super::standin_menu::StandInMenuPanel::new(
+                self.marker,
+                &self.controls,
+            ));
+        }
+        if let Some(panel) = self.menu.as_mut() {
+            panel.show(self.marker, &menu, frame, &parent, &self.controls);
+        }
+        self.menu_standin = Some(stand_in);
     }
 
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}

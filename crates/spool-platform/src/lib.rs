@@ -10,6 +10,7 @@ mod overlay;
 mod presentation;
 mod skylight;
 mod standin_controls;
+mod standin_menu;
 mod system_capture;
 mod system_desktop;
 mod system_event_sources;

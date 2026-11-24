@@ -339,6 +339,14 @@ pub trait WindowWriting {
             "this writer cannot close windows".into(),
         ))
     }
+    /// Ask the real window to enter native full screen. The application owns
+    /// the animation and the new FullscreenApp Space, so success only means the
+    /// request was made; the fullscreen fact confirms it.
+    fn enter_fullscreen(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Err(WindowWriteError::Platform(
+            "this writer cannot enter full screen".into(),
+        ))
+    }
 }
 
 #[cfg(test)]

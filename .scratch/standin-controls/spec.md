@@ -120,7 +120,7 @@ pub fn standin_control_cluster(
 - 命中矩形：视觉圆外扩 `button_hit_padding`，且不重叠。
 - band：左上角 `band_width × band_height`，clamp 到替身 bounds；圆角 `band_corner_radius`。band 永远绘制（若 `enabled && blur`），与控件是否显示无关。
 - 控件簇在 `standin.width < minimum_standin_width || standin.height < minimum_standin_height` 时返回 `None`（只有 band）。
-- 菜单原点：绿钮下缘 + `menu_offset`，水平与绿钮左缘对齐；若无绿钮则不提供菜单；靠近屏幕右/下边缘时由平台翻转（domain 提供 preferred origin，平台 clamp）。
+- 菜单矩形：绿钮下缘 + `menu_offset`，水平与绿钮左缘对齐；若无绿钮则不提供菜单。底部放不下时翻到绿钮上方，两轴 clamp 到屏幕 visible frame。**翻转与 clamp 由纯函数 `standin_control_menu_layout` 在 domain 一次算成屏幕坐标**，引擎命中与平台绘制共用这个 rect；平台只按给定 rect 画，不重复计算（否则命中与显示会各算一套而错位）。
 
 ### 5.3 悬停显形（Hover Reveal）
 
@@ -200,9 +200,9 @@ reveal 的具体步骤（全部在 Engine Loop / AppKit 主线程，复用既有
 
 - 呈现：一个 Spool 自有的 child borderless `NSPanel`；`.nonactivatingPanel`、`canBecomeKey = false`、`becomesKeyOnlyIfNeeded = true`、level `Floating`、`collectionBehavior = Transient | IgnoresCycle`、`hasShadow = true`。不用 `NSPopover`（理由见 research §3.5）。
 - 触发：指针在绿钮命中矩形内持续 `menu_open_delay_seconds`（默认 0.32s）；在 Engine Loop 的 LoopBoundary 检查，不新增定时器。
-- 内容（v1 默认）：
+- 内容（v1，owner 2026-11-25 拍板）：
   - `进入全屏` —— 等同绿钮点击。
-  - 可选扩展位（owner 拍板，见 §12）：`最大化（Spool）`、`移到下一个显示器`。
+  - `最大化（Spool）` 与 `移到下一个显示器` **推迟到后续票**，不在 03 落地。原因：替身场景下真实窗口在屏外且未聚焦，既有 `EngineCommand::Maximize` 依赖异步到达的 AX 焦点事实来选目标，紧跟 reveal 调用很容易变成「按了没反应」；要可靠必须先给 Maximize 增加显式 target 入口并处理焦点落地，属于跨模块改动。菜单类型（`StandInControlMenuAction`）与呈现结构已按可扩展形状实现，新增条目只需加变体与一个 dispatch 分支。
   - 不提供 zoom / 半屏 tile。
 - 交互：菜单项按下/抬起与按钮同一套 pressed 语义；选中后派发动作并关闭菜单。
 - 关闭：指针离开「替身 ∪ 菜单」、菜单外 MouseDown、Space 切换、替身 dismiss、暂停、动作派发后。
@@ -389,7 +389,7 @@ standinControls = {
 ## 12. 需要 owner 拍板
 
 1. 关闭 / 全屏是否 reveal-first（推荐是；代价是动作前真实窗口短暂出现在替身位置）。
-2. 绿钮菜单内容（推荐「进入全屏」+「最大化（Spool）」；是否要「移到下一个显示器」）。
+2. 绿钮菜单内容（已决，2026-11-25）：v1 只放「进入全屏」；「最大化（Spool）」与「移到下一个显示器」推迟到后续票（见 §5.8）。
 3. band veil 强度（推荐 0.80；更轻更漂亮但原色会以柔斑透出）。
 4. inactive app 时按钮是否保持彩色（推荐保持）。
 5. 最小替身尺寸 84×36 是否合适。
