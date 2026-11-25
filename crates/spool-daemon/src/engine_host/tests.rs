@@ -13772,6 +13772,48 @@ fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
 }
 
 #[test]
+fn space_index_switches_to_the_nth_space_and_an_out_of_range_index_fails_loudly() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+    let reported = diagnostics.0.borrow().len();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Index(2)),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Index(3)),
+        SpaceSwitchCommandOutcome::Failed
+    );
+    assert_eq!(
+        host.engine.current_space(),
+        Some(SpaceId(8)),
+        "an out-of-range index must not switch anywhere"
+    );
+    let events = diagnostics.0.borrow();
+    let failure = events
+        .iter()
+        .skip(reported)
+        .find(|event| event.message == "Space index out of range")
+        .expect("an out-of-range Space index leaves a diagnostic");
+    assert_eq!(failure.level, spool_domain::DiagnosticLevel::Error);
+    assert_eq!(failure.fields.get("display"), Some(&"main".to_string()));
+    assert_eq!(failure.fields.get("requestedIndex"), Some(&"3".to_string()));
+    assert_eq!(
+        failure.fields.get("availableSpaces"),
+        Some(&"2".to_string())
+    );
+    assert_eq!(
+        failure.fields.get("reason"),
+        Some(&"display has only 2 Spaces; requested index 3".to_string())
+    );
+}
+
+#[test]
 fn switch_space_to_empty_secondary_space_keeps_focus_display_for_relative_targets() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![

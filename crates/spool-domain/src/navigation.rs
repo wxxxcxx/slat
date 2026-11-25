@@ -29,6 +29,9 @@ impl SpaceStep {
 pub enum SpaceTarget {
     Step(SpaceStep),
     Id(SpaceId),
+    /// The display's own Nth Space, 1-based. Unlike `Id`, this is an ordinal in
+    /// the display's Space order, not a macOS Space identifier.
+    Index(usize),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -167,6 +170,17 @@ pub fn resolve_space_target(
                 space: *space,
             })
         }
+        SpaceTarget::Index(index) => {
+            let display = displays
+                .iter()
+                .find(|display| &display.id == focus_display_id)
+                .or_else(|| active_display(displays))?;
+            let space = space_at_index(display, *index)?;
+            Some(ResolvedSpaceTarget {
+                display: display.clone(),
+                space,
+            })
+        }
     }
 }
 
@@ -209,6 +223,16 @@ pub fn adjacent_space(display: &DisplayInfo, current: SpaceId, step: SpaceStep) 
         }
     }
     None
+}
+
+/// The Space at the 1-based `index` in this display's own Space order.
+///
+/// The order is the display's raw order — the same list `adjacent_space` steps
+/// through and the Skylight gesture delta is computed from. `None` means the
+/// display has no Space list or fewer than `index` Spaces.
+pub fn space_at_index(display: &DisplayInfo, index: usize) -> Option<SpaceId> {
+    let spaces = display.spaces.as_ref()?;
+    spaces.get(index.checked_sub(1)?).map(|space| space.id)
 }
 
 pub fn adjacent_display<'a>(
@@ -274,7 +298,7 @@ mod tests {
     use super::{
         ContainerMoveOutcome, DisplayTarget, SpaceStep, SpaceTarget, adjacent_display,
         adjacent_space, display_for_space, focus_display, presentation_owner_display,
-        resolve_display_target, resolve_space_target,
+        resolve_display_target, resolve_space_target, space_at_index,
     };
     use crate::{DisplayId, DisplayInfo, FocusDirection, Rect, SpaceId, SpaceInfo, SpaceType};
 
@@ -503,6 +527,121 @@ mod tests {
         assert_eq!(
             display_for_space(&displays, SpaceId(9)).unwrap().id,
             DisplayId("right".into())
+        );
+    }
+
+    #[test]
+    fn space_index_takes_the_nth_entry_in_the_display_order() {
+        // Same raw strip as the gesture delta: user desktops and fullscreen
+        // Spaces interleave, so index 3 is the fullscreen Space, not "id 3".
+        let displays = vec![display(
+            "main",
+            0.0,
+            1000.0,
+            vec![
+                space(1, SpaceType::UserDesktop),
+                space(3987, SpaceType::UserDesktop),
+                space(3794, SpaceType::FullscreenApp),
+            ],
+        )];
+        let focus = DisplayId("main".into());
+        for (index, expected) in [(1, 1), (2, 3987), (3, 3794)] {
+            let resolved =
+                resolve_space_target(&displays, &focus, &SpaceTarget::Index(index)).unwrap();
+            assert_eq!(resolved.space, SpaceId(expected), "index {index}");
+            assert_eq!(resolved.display.id, focus);
+        }
+        assert_eq!(space_at_index(&displays[0], 2), Some(SpaceId(3987)));
+        assert_eq!(space_at_index(&displays[0], 0), None);
+        // Out of range fails instead of clamping to the nearest Space.
+        for out_of_range in [0, 4, 9] {
+            assert_eq!(
+                resolve_space_target(&displays, &focus, &SpaceTarget::Index(out_of_range)),
+                None,
+                "index {out_of_range}"
+            );
+        }
+    }
+
+    #[test]
+    fn space_index_uses_the_focused_displays_own_order() {
+        // The displays interleave their Space ids, so the same index lands on a
+        // different Space per display.
+        let displays = vec![
+            display(
+                "main",
+                0.0,
+                1000.0,
+                vec![
+                    space(1, SpaceType::UserDesktop),
+                    space(2, SpaceType::UserDesktop),
+                ],
+            ),
+            display(
+                "right",
+                1000.0,
+                800.0,
+                vec![
+                    space(9, SpaceType::UserDesktop),
+                    space(7, SpaceType::UserDesktop),
+                ],
+            ),
+            display(
+                "third",
+                1800.0,
+                800.0,
+                vec![space(5, SpaceType::UserDesktop)],
+            ),
+        ];
+        let main =
+            resolve_space_target(&displays, &DisplayId("main".into()), &SpaceTarget::Index(2))
+                .unwrap();
+        let right = resolve_space_target(
+            &displays,
+            &DisplayId("right".into()),
+            &SpaceTarget::Index(2),
+        )
+        .unwrap();
+        assert_eq!(
+            (main.display.id.0.as_str(), main.space),
+            ("main", SpaceId(2))
+        );
+        assert_eq!(
+            (right.display.id.0.as_str(), right.space),
+            ("right", SpaceId(7))
+        );
+        // A display with only one Space rejects an index the others accept.
+        assert_eq!(
+            resolve_space_target(
+                &displays,
+                &DisplayId("third".into()),
+                &SpaceTarget::Index(2)
+            ),
+            None
+        );
+        assert_eq!(
+            resolve_space_target(
+                &displays,
+                &DisplayId("third".into()),
+                &SpaceTarget::Index(1)
+            )
+            .map(|resolved| resolved.space),
+            Some(SpaceId(5))
+        );
+    }
+
+    #[test]
+    fn space_index_has_no_target_without_a_readable_space_list() {
+        let mut unknown = display("main", 0.0, 1000.0, vec![]);
+        unknown.spaces = None;
+        assert_eq!(space_at_index(&unknown, 1), None);
+        assert_eq!(
+            resolve_space_target(
+                &[unknown],
+                &DisplayId("main".into()),
+                &SpaceTarget::Index(1)
+            ),
+            None
         );
     }
 

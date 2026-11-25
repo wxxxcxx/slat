@@ -304,11 +304,13 @@ impl HotkeyCommand {
         action: HotkeyAction,
         direction: Option<&str>,
         space_id: Option<&str>,
+        index: Option<usize>,
         display_id: Option<&str>,
         follow: Option<bool>,
     ) -> Result<Self, HotkeyCommandError> {
         let has_direction = direction.is_some();
         let has_space_id = space_id.is_some();
+        let has_index = index.is_some();
         let has_display_id = display_id.is_some();
         let has_follow = follow.is_some();
         let command = match action {
@@ -317,6 +319,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -327,6 +330,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -337,6 +341,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -347,6 +352,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -357,6 +363,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -367,6 +374,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -377,6 +385,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -387,6 +396,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -397,6 +407,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -407,6 +418,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -417,6 +429,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -427,6 +440,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -437,6 +451,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -447,6 +462,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -457,6 +473,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -467,6 +484,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -477,6 +495,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -487,6 +506,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -497,31 +517,34 @@ impl HotkeyCommand {
             }
             HotkeyAction::SwitchSpace => {
                 if has_display_id || has_follow {
-                    return Err(command_error(action, "accepts only direction or spaceId"));
+                    return Err(command_error(
+                        action,
+                        "accepts only direction, spaceId, or index",
+                    ));
                 }
-                let target = space_target(action, direction, space_id)?;
+                let target = space_target(action, direction, space_id, index)?;
                 Self::SwitchSpace(target)
             }
             HotkeyAction::MoveContainerToSpace => {
                 if has_display_id {
                     return Err(command_error(action, "does not accept displayId"));
                 }
-                let target = space_target(action, direction, space_id)?;
+                let target = space_target(action, direction, space_id, index)?;
                 Self::MoveContainerToSpace {
                     target,
                     follow: follow.unwrap_or(false),
                 }
             }
             HotkeyAction::FocusDisplay => {
-                if has_space_id || has_follow {
+                if has_space_id || has_index || has_follow {
                     return Err(command_error(action, "accepts only direction or displayId"));
                 }
                 let target = display_target(action, direction, display_id)?;
                 Self::FocusDisplay(target)
             }
             HotkeyAction::MoveContainerToDisplay => {
-                if has_space_id {
-                    return Err(command_error(action, "does not accept spaceId"));
+                if has_space_id || has_index {
+                    return Err(command_error(action, "does not accept spaceId or index"));
                 }
                 let target = display_target(action, direction, display_id)?;
                 Self::MoveContainerToDisplay {
@@ -534,6 +557,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -544,6 +568,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -554,6 +579,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -564,6 +590,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -642,10 +669,11 @@ fn reject_extra(
     action: HotkeyAction,
     has_direction: bool,
     has_space_id: bool,
+    has_index: bool,
     has_display_id: bool,
     has_follow: bool,
 ) -> Result<(), HotkeyCommandError> {
-    if has_direction || has_space_id || has_display_id || has_follow {
+    if has_direction || has_space_id || has_index || has_display_id || has_follow {
         return Err(command_error(action, "does not accept target fields"));
     }
     Ok(())
@@ -655,10 +683,11 @@ fn reject_target_kinds(
     action: HotkeyAction,
     has_direction: bool,
     has_space_id: bool,
+    has_index: bool,
     has_display_id: bool,
     has_follow: bool,
 ) -> Result<(), HotkeyCommandError> {
-    if has_space_id || has_display_id || has_follow || !has_direction {
+    if has_space_id || has_index || has_display_id || has_follow || !has_direction {
         return Err(command_error(
             action,
             "requires exactly one direction and no other fields",
@@ -671,18 +700,21 @@ fn space_target(
     action: HotkeyAction,
     direction: Option<&str>,
     space_id: Option<&str>,
+    index: Option<usize>,
 ) -> Result<SpaceTarget, HotkeyCommandError> {
-    match (direction, space_id) {
-        (Some(direction), None) => SpaceStep::parse(direction)
+    match (direction, space_id, index) {
+        (Some(direction), None, None) => SpaceStep::parse(direction)
             .map(SpaceTarget::Step)
             .ok_or_else(|| command_error(action, "direction must be next or prev")),
-        (None, Some(space_id)) => space_id
+        (None, Some(space_id), None) => space_id
             .parse::<u64>()
             .map(|id| SpaceTarget::Id(SpaceId(id)))
             .map_err(|_| command_error(action, "spaceId must be an unsigned integer")),
+        (None, None, Some(index)) if index > 0 => Ok(SpaceTarget::Index(index)),
+        (None, None, Some(_)) => Err(command_error(action, "index must be 1 or greater")),
         _ => Err(command_error(
             action,
-            "requires exactly one of direction or spaceId",
+            "requires exactly one of direction, spaceId, or index",
         )),
     }
 }
@@ -719,6 +751,7 @@ fn target_summary(target: &SpaceTarget) -> String {
     match target {
         SpaceTarget::Step(step) => format!("direction={}", step.as_str()),
         SpaceTarget::Id(space) => format!("spaceId={}", space.0),
+        SpaceTarget::Index(index) => format!("index={index}"),
     }
 }
 
@@ -1031,10 +1064,10 @@ mod tests {
             ("layoutRatioShrink", HotkeyAction::LayoutRatioShrink),
         ] {
             assert_eq!(HotkeyAction::parse(name), Some(action));
-            let command = HotkeyCommand::from_parts(action, None, None, None, None).unwrap();
+            let command = HotkeyCommand::from_parts(action, None, None, None, None, None).unwrap();
             assert_eq!(command.action(), action);
             assert!(
-                HotkeyCommand::from_parts(action, Some("left"), None, None, None).is_err(),
+                HotkeyCommand::from_parts(action, Some("left"), None, None, None, None).is_err(),
                 "{name} rejects target fields"
             );
         }
@@ -1064,12 +1097,14 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             ),
             Ok(HotkeyCommand::InsertFirst)
         );
         assert_eq!(
             HotkeyCommand::from_parts(
                 HotkeyAction::parse("insertLast").unwrap(),
+                None,
                 None,
                 None,
                 None,
@@ -1084,9 +1119,70 @@ mod tests {
                 None,
                 None,
                 None,
+                None,
             )
             .is_err()
         );
+    }
+
+    #[test]
+    fn space_index_is_an_ordinal_and_stays_exclusive_with_the_other_targets() {
+        assert_eq!(
+            HotkeyCommand::from_parts(HotkeyAction::SwitchSpace, None, None, Some(2), None, None),
+            Ok(HotkeyCommand::SwitchSpace(SpaceTarget::Index(2)))
+        );
+        assert_eq!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::MoveContainerToSpace,
+                None,
+                None,
+                Some(3),
+                None,
+                Some(true),
+            ),
+            Ok(HotkeyCommand::MoveContainerToSpace {
+                target: SpaceTarget::Index(3),
+                follow: true,
+            })
+        );
+        assert_eq!(
+            HotkeyCommand::SwitchSpace(SpaceTarget::Index(2)).summary(),
+            "switchSpace index=2"
+        );
+
+        for (direction, space_id, index) in [
+            (Some("next"), None, Some(2)),
+            (None, Some("368"), Some(2)),
+            (Some("next"), Some("368"), None),
+            (None, None, Some(0)),
+            (None, None, None),
+        ] {
+            assert!(
+                HotkeyCommand::from_parts(
+                    HotkeyAction::SwitchSpace,
+                    direction,
+                    space_id,
+                    index,
+                    None,
+                    None
+                )
+                .is_err(),
+                "accepted direction={direction:?} spaceId={space_id:?} index={index:?}"
+            );
+        }
+
+        // `index` belongs to Space targets only.
+        for (action, direction) in [
+            (HotkeyAction::FocusLeft, None),
+            (HotkeyAction::Swap, Some("left")),
+            (HotkeyAction::FocusDisplay, Some("left")),
+        ] {
+            assert!(
+                HotkeyCommand::from_parts(action, direction, None, Some(2), None, None).is_err(),
+                "{} accepted index",
+                action.as_str()
+            );
+        }
     }
 
     #[test]

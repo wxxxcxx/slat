@@ -167,24 +167,24 @@ keys = {
   { chord = "alt+shift+[", action = "moveContainerToSpace", direction = "prev" },
   { chord = "alt+shift+]", action = "moveContainerToSpace", direction = "next" },
 
-  { chord = "alt+1", action = "switchSpace", spaceId = "1" },
-  { chord = "alt+2", action = "switchSpace", spaceId = "2" },
-  { chord = "alt+3", action = "switchSpace", spaceId = "3" },
-  { chord = "alt+4", action = "switchSpace", spaceId = "4" },
-  { chord = "alt+5", action = "switchSpace", spaceId = "5" },
-  { chord = "alt+6", action = "switchSpace", spaceId = "6" },
-  { chord = "alt+7", action = "switchSpace", spaceId = "7" },
-  { chord = "alt+8", action = "switchSpace", spaceId = "8" },
-  { chord = "alt+9", action = "switchSpace", spaceId = "9" },
-  { chord = "alt+shift+1", action = "moveContainerToSpace", spaceId = "1" },
-  { chord = "alt+shift+2", action = "moveContainerToSpace", spaceId = "2" },
-  { chord = "alt+shift+3", action = "moveContainerToSpace", spaceId = "3" },
-  { chord = "alt+shift+4", action = "moveContainerToSpace", spaceId = "4" },
-  { chord = "alt+shift+5", action = "moveContainerToSpace", spaceId = "5" },
-  { chord = "alt+shift+6", action = "moveContainerToSpace", spaceId = "6" },
-  { chord = "alt+shift+7", action = "moveContainerToSpace", spaceId = "7" },
-  { chord = "alt+shift+8", action = "moveContainerToSpace", spaceId = "8" },
-  { chord = "alt+shift+9", action = "moveContainerToSpace", spaceId = "9" },
+  { chord = "alt+1", action = "switchSpace", index = 1 },
+  { chord = "alt+2", action = "switchSpace", index = 2 },
+  { chord = "alt+3", action = "switchSpace", index = 3 },
+  { chord = "alt+4", action = "switchSpace", index = 4 },
+  { chord = "alt+5", action = "switchSpace", index = 5 },
+  { chord = "alt+6", action = "switchSpace", index = 6 },
+  { chord = "alt+7", action = "switchSpace", index = 7 },
+  { chord = "alt+8", action = "switchSpace", index = 8 },
+  { chord = "alt+9", action = "switchSpace", index = 9 },
+  { chord = "alt+shift+1", action = "moveContainerToSpace", index = 1 },
+  { chord = "alt+shift+2", action = "moveContainerToSpace", index = 2 },
+  { chord = "alt+shift+3", action = "moveContainerToSpace", index = 3 },
+  { chord = "alt+shift+4", action = "moveContainerToSpace", index = 4 },
+  { chord = "alt+shift+5", action = "moveContainerToSpace", index = 5 },
+  { chord = "alt+shift+6", action = "moveContainerToSpace", index = 6 },
+  { chord = "alt+shift+7", action = "moveContainerToSpace", index = 7 },
+  { chord = "alt+shift+8", action = "moveContainerToSpace", index = 8 },
+  { chord = "alt+shift+9", action = "moveContainerToSpace", index = 9 },
 
   -- Move keyboard focus between displays.
   { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
@@ -202,12 +202,17 @@ keys = {
 }
 ```
 
-**Space 号不是序号。** `switchSpace` / `moveContainerToSpace` 的 `spaceId` 是 macOS 给该
-Space 的**真实 id**（本机形如 `1`、`3987`、`3794`、`5133`），默认键位里的 `"1"`…`"9"`
-只是这些 id 的字面值，不会按「第几个 Space」去换算。目标 id 不在目标显示器的 Space 列表里
-时，快捷键明确失败并留下诊断，不会退化成「切到最接近的那个」或静默 no-op（ADR-0033）；
-所以默认的 `alt+2`…`alt+9` 在本机大多会失败，直到你把对应 Space 的真实 id 填进去
-（`spool status` 会列出 Space 事实）。
+**`index` 是序号，`spaceId` 是真实 id。** `switchSpace` / `moveContainerToSpace` 的目标
+三选一（`direction` / `spaceId` / `index`，同时给多个是配置错误）：
+
+- `index = 2` 表示「切到当前显示器的第 2 个 Space」，1 基，顺序是该显示器自己的 Space
+  排列（与 macOS 自带的向左/向右切换 Space 同序，全屏 Space 也算一个）；跨显示器时
+  用焦点所在显示器的列表，不会拿别的显示器的序号来套。请求的序号超过该显示器的 Space
+  数量时，快捷键明确失败并留诊断（写明「显示器只有 K 个 Space，请求第 N 个」），不会
+  夹到最后一个或静默 no-op（ADR-0033）。
+- `spaceId = "3987"` 是 macOS 给该 Space 的**真实 id**（本机形如 `1`、`3987`、`3794`），
+  不是序号；目标 id 不在任何显示器的 Space 列表里时同样明确失败并记诊断。需要精确指定
+  某个 Space 时才用 `spaceId`（`spool status` 会列出 Space 事实）。
 
 ### 状态底板（backdrop）
 

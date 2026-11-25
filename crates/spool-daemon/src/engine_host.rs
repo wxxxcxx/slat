@@ -1610,6 +1610,9 @@ where
             return SpaceSwitchCommandOutcome::Failed;
         };
         let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
+            if let SpaceTarget::Index(index) = &target {
+                self.report_space_index_out_of_range(&focus_display, *index);
+            }
             return SpaceSwitchCommandOutcome::Failed;
         };
         if self.engine.current_space() == Some(resolved.space)
@@ -1993,6 +1996,9 @@ where
             return ContainerMoveOutcome::Failed;
         };
         let Some(resolved) = resolve_space_target(&displays, &focus_display.id, &target) else {
+            if let SpaceTarget::Index(index) = &target {
+                self.report_space_index_out_of_range(&focus_display, *index);
+            }
             return ContainerMoveOutcome::Failed;
         };
         let Some(container_id) = self.focused_container_id() else {
@@ -4264,6 +4270,29 @@ where
         self.desktop_diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Error,
             "Space switch failed",
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// A `SpaceTarget::Index` named an ordinal the display does not have.
+    ///
+    /// The shortfall is reported instead of clamped: an index past the strip is
+    /// a configuration mistake, and switching to the nearest Space would hide
+    /// it behind a switch that looks like it worked.
+    fn report_space_index_out_of_range(&self, display: &DisplayInfo, index: usize) {
+        let available = display.spaces.as_ref().map_or(0, Vec::len);
+        let mut fields = BTreeMap::new();
+        fields.insert("display".into(), display.id.0.clone());
+        fields.insert("requestedIndex".into(), index.to_string());
+        fields.insert("availableSpaces".into(), available.to_string());
+        fields.insert(
+            "reason".into(),
+            format!("display has only {available} Spaces; requested index {index}"),
+        );
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Error,
+            "Space index out of range",
             fields,
             BTreeMap::new(),
         ));

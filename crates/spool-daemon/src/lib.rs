@@ -1064,7 +1064,7 @@ fn dispatch_value(
             let Some(target) = parse_space_target(request.params.as_ref(), false) else {
                 return RPCResponse::failure(
                     request.id.clone(),
-                    "switchSpace requires exactly one of 'direction' or 'spaceId'",
+                    "switchSpace requires exactly one of 'direction', 'spaceId', or 'index'",
                 );
             };
             let outcome = engine.switch_space_target(target);
@@ -1074,7 +1074,7 @@ fn dispatch_value(
             let Some(target) = parse_space_target(request.params.as_ref(), true) else {
                 return RPCResponse::failure(
                     request.id.clone(),
-                    "moveContainerToSpace requires exactly one of 'direction' or 'spaceId'",
+                    "moveContainerToSpace requires exactly one of 'direction', 'spaceId', or 'index'",
                 );
             };
             let Some(follow) = parse_follow(request.params.as_ref()) else {
@@ -1293,14 +1293,16 @@ fn parse_space_target(
 ) -> Option<spool_domain::SpaceTarget> {
     let params = params?;
     if params.keys().any(|key| {
-        !(matches!(key.as_str(), "direction" | "spaceId") || allow_follow && key == "follow")
+        !(matches!(key.as_str(), "direction" | "spaceId" | "index")
+            || allow_follow && key == "follow")
     }) {
         return None;
     }
     let direction = params.get("direction");
     let space_id = params.get("spaceId");
-    match (direction, space_id) {
-        (Some(direction), None) => match direction.as_str() {
+    let index = params.get("index");
+    match (direction, space_id, index) {
+        (Some(direction), None, None) => match direction.as_str() {
             "next" => Some(spool_domain::SpaceTarget::Step(
                 spool_domain::SpaceStep::Next,
             )),
@@ -1309,10 +1311,15 @@ fn parse_space_target(
             )),
             _ => None,
         },
-        (None, Some(space_id)) => space_id
+        (None, Some(space_id), None) => space_id
             .parse::<u64>()
             .ok()
             .map(|id| spool_domain::SpaceTarget::Id(spool_domain::SpaceId(id))),
+        (None, None, Some(index)) => index
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index > 0)
+            .map(spool_domain::SpaceTarget::Index),
         _ => None,
     }
 }
@@ -1650,6 +1657,40 @@ mod tests {
                 false
             ),
             Some(spool_domain::SpaceTarget::Id(spool_domain::SpaceId(368)))
+        );
+        assert_eq!(
+            parse_space_target(Some(&HashMap::from([("index".into(), "2".into())])), false),
+            Some(spool_domain::SpaceTarget::Index(2))
+        );
+        for invalid_index in ["0", "two", "-1", ""] {
+            assert_eq!(
+                parse_space_target(
+                    Some(&HashMap::from([("index".into(), invalid_index.into())])),
+                    false
+                ),
+                None,
+                "index {invalid_index:?}"
+            );
+        }
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([
+                    ("index".into(), "2".into()),
+                    ("spaceId".into(), "368".into())
+                ])),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([
+                    ("index".into(), "2".into()),
+                    ("direction".into(), "next".into())
+                ])),
+                false
+            ),
+            None
         );
         assert_eq!(
             parse_space_target(

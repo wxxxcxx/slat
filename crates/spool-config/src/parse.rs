@@ -505,6 +505,7 @@ fn read_key_bindings(globals: &Table) -> Result<Vec<KeyBinding>, ConfigError> {
             "action",
             "direction",
             "spaceId",
+            "index",
             "displayId",
             "follow",
         ];
@@ -537,12 +538,14 @@ fn read_key_bindings(globals: &Table) -> Result<Vec<KeyBinding>, ConfigError> {
         })?;
         let direction = read_optional_key_string(&entry, "direction")?;
         let space_id = read_optional_key_string(&entry, "spaceId")?;
+        let space_index = read_optional_key_index(&entry, "index")?;
         let display_id = read_optional_key_string(&entry, "displayId")?;
         let follow = read_optional_key_bool(&entry, "follow")?;
         let command = HotkeyCommand::from_parts(
             action,
             direction.as_deref(),
             space_id.as_deref(),
+            space_index,
             display_id.as_deref(),
             follow,
         )
@@ -590,6 +593,25 @@ fn read_optional_key_bool(entry: &Table, field: &str) -> Result<Option<bool>, Co
             value.type_name()
         ))),
     }
+}
+
+fn read_optional_key_index(entry: &Table, field: &str) -> Result<Option<usize>, ConfigError> {
+    let value = match entry.get::<Value>(field)? {
+        Value::Nil => return Ok(None),
+        Value::Integer(value) => value,
+        Value::Number(value) if value.fract() == 0.0 => value as i64,
+        value => {
+            return Err(prefixed(format!(
+                "key field '{field}' is {}, expected a positive integer",
+                value.type_name()
+            )));
+        }
+    };
+    usize::try_from(value)
+        .ok()
+        .filter(|value| *value > 0)
+        .map(Some)
+        .ok_or_else(|| prefixed(format!("key field '{field}' must be 1 or greater")))
 }
 
 fn global(globals: &Table, name: &str) -> Result<Value, ConfigError> {
@@ -686,12 +708,12 @@ mod tests {
             assert!(!chords.iter().any(|chord| chord == removed));
         }
         for digit in 1..=9 {
-            let space = SpaceId(digit);
             let switch_chord = format!("alt+{digit}");
             assert!(
                 config.key_bindings.iter().any(|binding| {
                     binding.chord.to_string() == switch_chord
-                        && binding.command == HotkeyCommand::SwitchSpace(SpaceTarget::Id(space))
+                        && binding.command
+                            == HotkeyCommand::SwitchSpace(SpaceTarget::Index(digit as usize))
                 }),
                 "{switch_chord}"
             );
@@ -701,7 +723,7 @@ mod tests {
                     binding.chord.to_string() == move_chord
                         && binding.command
                             == HotkeyCommand::MoveContainerToSpace {
-                                target: SpaceTarget::Id(space),
+                                target: SpaceTarget::Index(digit as usize),
                                 follow: false,
                             }
                 }),
@@ -1172,6 +1194,44 @@ mod tests {
             bindings[5].command,
             HotkeyCommand::Swap(FocusDirection::Down)
         );
+    }
+
+    #[test]
+    fn space_index_bindings_accept_a_positive_integer_and_reject_mixing_or_zero() {
+        let bindings = parse_bindings(
+            r#"
+            keys = {
+              { chord = "alt+2", action = "switchSpace", index = 2 },
+              { chord = "alt+shift+3", action = "moveContainerToSpace", index = 3, follow = true },
+            }
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            bindings[0].command,
+            HotkeyCommand::SwitchSpace(SpaceTarget::Index(2))
+        );
+        assert_eq!(
+            bindings[1].command,
+            HotkeyCommand::MoveContainerToSpace {
+                target: SpaceTarget::Index(3),
+                follow: true,
+            }
+        );
+
+        for source in [
+            r#"keys = { { chord = "alt+1", action = "switchSpace", index = 0 } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", index = -1 } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", index = 2.5 } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", index = "2" } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", index = true } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", index = 2, spaceId = "368" } }"#,
+            r#"keys = { { chord = "alt+1", action = "switchSpace", index = 2, direction = "next" } }"#,
+            r#"keys = { { chord = "alt+1", action = "focusLeft", index = 2 } }"#,
+            r#"keys = { { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left", index = 2 } }"#,
+        ] {
+            assert!(parse_bindings(source).is_err(), "accepted {source}");
+        }
     }
 
     #[test]

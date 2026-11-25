@@ -87,6 +87,7 @@ fn space_target_params(target: SpaceTarget) -> HashMap<String, String> {
     match target {
         SpaceTarget::Step(step) => HashMap::from([("direction".into(), step.as_str().into())]),
         SpaceTarget::Id(space) => HashMap::from([("spaceId".into(), space.0.to_string())]),
+        SpaceTarget::Index(index) => HashMap::from([("index".into(), index.to_string())]),
     }
 }
 
@@ -265,92 +266,92 @@ mod tests {
             (
                 "alt+1",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "1")]),
+                params(&[("index", "1")]),
             ),
             (
                 "alt+2",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "2")]),
+                params(&[("index", "2")]),
             ),
             (
                 "alt+3",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "3")]),
+                params(&[("index", "3")]),
             ),
             (
                 "alt+4",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "4")]),
+                params(&[("index", "4")]),
             ),
             (
                 "alt+5",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "5")]),
+                params(&[("index", "5")]),
             ),
             (
                 "alt+6",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "6")]),
+                params(&[("index", "6")]),
             ),
             (
                 "alt+7",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "7")]),
+                params(&[("index", "7")]),
             ),
             (
                 "alt+8",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "8")]),
+                params(&[("index", "8")]),
             ),
             (
                 "alt+9",
                 spool_ipc::RPCMethod::SwitchSpace,
-                params(&[("spaceId", "9")]),
+                params(&[("index", "9")]),
             ),
             (
                 "alt+shift+1",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "1")]),
+                params(&[("index", "1")]),
             ),
             (
                 "alt+shift+2",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "2")]),
+                params(&[("index", "2")]),
             ),
             (
                 "alt+shift+3",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "3")]),
+                params(&[("index", "3")]),
             ),
             (
                 "alt+shift+4",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "4")]),
+                params(&[("index", "4")]),
             ),
             (
                 "alt+shift+5",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "5")]),
+                params(&[("index", "5")]),
             ),
             (
                 "alt+shift+6",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "6")]),
+                params(&[("index", "6")]),
             ),
             (
                 "alt+shift+7",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "7")]),
+                params(&[("index", "7")]),
             ),
             (
                 "alt+shift+8",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "8")]),
+                params(&[("index", "8")]),
             ),
             (
                 "alt+shift+9",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
-                params(&[("spaceId", "9")]),
+                params(&[("index", "9")]),
             ),
             (
                 "ctrl+alt+h",
