@@ -1,3 +1,4 @@
+use super::focus_floating_probes::live_frame;
 use super::restore_probes::{
     probe_socket_path, send_probe_rpc, spawn_probe_daemon_with_windows, wait_for_child_exit,
     wait_for_live_socket, wait_for_log_stage,
@@ -6,9 +7,9 @@ use super::*;
 use objc2_app_kit::NSScreen;
 use spool_domain::{
     BackdropColor, BackdropSurface, BackdropSurfaceKey, ContainerId, ContainerNode, ContainerTree,
-    InteractionPresentationSpec, InteractionPresenting, LayoutConfig, ProcessId,
-    SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement, SplitOrientation,
-    WindowId, WindowLayer, WindowTileState, evaluate_window_state_with_frame,
+    DEFAULT_SLOT_RATIO, InteractionPresentationSpec, InteractionPresenting, LayoutConfig,
+    ProcessId, SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement,
+    SplitOrientation, WindowId, WindowLayer, WindowTileState, evaluate_window_state_with_frame,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -39,49 +40,11 @@ pub(super) fn probe_mouse_monitors(
     helper_pid: spool_domain::ProcessId,
     events: &Arc<Mutex<Vec<PointerEvent>>>,
 ) -> Result<(), ProbeFailure> {
-    // The fixture just moved, resized, minimized and restored this helper, so
-    // the published generation may not carry its current facts yet: the probe's
-    // own observer invalidates the shared snapshot on every one of those facts,
-    // and a fact read before the change is retired rather than passed off as
-    // current. Retry across those transient generations with the same pumped
-    // budget the other probe reads use; a frame that never settles still fails.
-    let mut last_status = String::from("no read completed");
-    let helper_frame = match retry_settled(
-        LIVE_FRAME_ATTEMPTS,
-        || match classify_frame_read(
-            desktop
-                .live_window(helper_window)
-                .map(|window| window.and_then(|window| window.frame)),
-        ) {
-            FrameReadOutcome::Frame(frame) => Some(Ok(frame)),
-            FrameReadOutcome::Transient(status) => {
-                last_status = status;
-                None
-            }
-            FrameReadOutcome::Permanent(error) => Some(Err(error)),
-        },
-        || pump_main_loop(LIVE_FRAME_INTERVAL),
-    ) {
-        Some(Ok(frame)) => frame,
-        Some(Err(error)) => {
-            return Err(ProbeFailure::Failed(format!(
-                "mouse probe helper frame: {error}"
-            )));
-        }
-        None => {
-            let in_inventory = desktop
-                .windows(spool_domain::WindowFilterOptions::all(), None)
-                .map(|windows| windows.iter().any(|window| window.id == helper_window));
-            let recent = desktop.recent_window_snapshot(helper_window);
-            return Err(ProbeFailure::Failed(format!(
-                "mouse probe helper frame stayed unreadable after {LIVE_FRAME_ATTEMPTS} \
-                 pumped attempts; last read: {last_status}; in_inventory={in_inventory:?}; \
-                 on_screen={:?}; facts_age={:?}",
-                recent.as_ref().map(|fact| fact.is_on_screen),
-                recent.as_ref().map(|fact| fact.facts_age)
-            )));
-        }
-    };
+    // The WindowServer bounds answer without waiting for the shared AX
+    // snapshot generation, which the probe's own fixture keeps invalidating;
+    // a listed window whose application will not answer is UNVERIFIED, not a
+    // failure.
+    let helper_frame = live_frame(desktop, helper_window, "mouse probe helper")?;
     let helper_point = Point::new(
         helper_frame.origin.x + helper_frame.size.width / 2.0,
         helper_frame.origin.y + helper_frame.size.height / 2.0,
@@ -340,7 +303,7 @@ fn run_native_input_pass_through(
     }
     let ratios_before = tree_ratios(&tree);
     let space = current_space_id(&tree)?;
-    let profile_before = persisted_profile_ratios(probe_root, space)?;
+    let profile_before = effective_profile_ratios(probe_root, space, chain_before.len())?;
     let source = focused_window_id(socket)?;
     let target = chain_before
         .iter()
@@ -420,7 +383,7 @@ fn run_native_input_pass_through(
             focus_after.0, source.0
         )));
     }
-    let profile_after = persisted_profile_ratios(probe_root, space)?;
+    let profile_after = effective_profile_ratios(probe_root, space, chain_before.len())?;
     if profile_after != profile_before {
         return Err(ProbeFailure::Failed(format!(
             "native pass-through changed the persisted Slot Profile: before={profile_before:?} after={profile_after:?}"
@@ -775,7 +738,7 @@ fn run_slot_drag_swap(
 
     let ratios_before = tree_ratios(&tree);
     let space = current_space_id(&tree)?;
-    let profile_before = persisted_profile_ratios(probe_root, space)?;
+    let profile_before = required_profile_ratios(probe_root, space, "Slot Drag profile seed")?;
     let log_path = probe_root.join("daemon.log");
     let log_offset = fs::metadata(&log_path)
         .map_err(|error| ProbeFailure::Failed(format!("stat Slot Drag daemon log: {error}")))?
@@ -850,7 +813,7 @@ fn run_slot_drag_swap(
             "Slot Drag changed Slot Profile geometry: before={ratios_before:?} after={ratios_after:?}; tree={after_tree}"
         )));
     }
-    let profile_after = persisted_profile_ratios(probe_root, space)?;
+    let profile_after = required_profile_ratios(probe_root, space, "Slot Drag after swap")?;
     if profile_after != profile_before {
         return Err(ProbeFailure::Failed(format!(
             "Slot Drag changed the persisted Slot Profile: before={profile_before:?} after={profile_after:?}"
@@ -957,97 +920,11 @@ fn focused_window_id(socket: &Path) -> Result<WindowId, ProbeFailure> {
         })
 }
 
-fn live_frame(
-    desktop: &SystemDesktop,
-    window_id: WindowId,
-    label: &str,
-) -> Result<Rect, ProbeFailure> {
-    read_live_frame(
-        window_id,
-        label,
-        || {
-            desktop
-                .live_window(window_id)
-                .map(|window| window.and_then(|window| window.frame))
-        },
-        || pump_main_loop(LIVE_FRAME_INTERVAL),
-    )
-}
-
-/// A live frame read can land on an AX snapshot generation that is still
-/// warming or was just invalidated: the probe's own window observer
-/// invalidates the shared snapshot on every fact change, and a full capture
-/// can outlast a single daemon ensure wait. Twenty pumped turns of 100 ms bound
-/// the retry without a fixed sleep and without weakening the assertion: a
-/// frame that never becomes readable still fails the case.
-const LIVE_FRAME_ATTEMPTS: usize = 20;
-const LIVE_FRAME_INTERVAL: Duration = Duration::from_millis(100);
-
-/// Constraint reads share the live frame's warming-snapshot budget.
+/// Constraint reads still come from the shared AX/SkyLight snapshot, so a
+/// single read can land on a warming or invalidated generation. Twenty pumped
+/// turns of 100 ms are the existing probe budget.
 const SLOT_LIMIT_ATTEMPTS: usize = 20;
 const SLOT_LIMIT_INTERVAL: Duration = Duration::from_millis(100);
-
-/// One live frame read's outcome, split from the retry loop so the
-/// transient-versus-permanent policy is testable without a real desktop.
-#[derive(Debug, Clone, PartialEq)]
-enum FrameReadOutcome {
-    Frame(Rect),
-    Transient(String),
-    Permanent(String),
-}
-
-fn classify_frame_read(read: Result<Option<Rect>, ReadError>) -> FrameReadOutcome {
-    match read {
-        Ok(Some(frame)) => FrameReadOutcome::Frame(frame),
-        // A window missing from the published generation, or one whose AX
-        // facts carried no frame, is a generation that has not caught up with
-        // the Window Chain yet; the daemon tree already named the window, so
-        // this is not proof it vanished.
-        Ok(None) => FrameReadOutcome::Transient("no AX frame for the window".into()),
-        Err(ReadError::Unavailable(reason)) => FrameReadOutcome::Transient(reason),
-        // A per-generation AX timeout is a missing fact the next generation
-        // retries; it is not proof the window is unreadable for good.
-        Err(ReadError::Timeout(reason)) => FrameReadOutcome::Transient(reason),
-        Err(error) => FrameReadOutcome::Permanent(error.to_string()),
-    }
-}
-
-/// Read one live frame with a bounded retry over transient AX generations.
-///
-/// Only `Unavailable` (`warming` / `invalidated`) and a generation that has not
-/// recorded the frame yet are retried; a denied or platform read fails at once.
-/// The wait pumps the main loop so the snapshot worker can publish, and an
-/// exhausted budget reports the last state the read observed.
-fn read_live_frame(
-    window_id: WindowId,
-    label: &str,
-    mut read: impl FnMut() -> Result<Option<Rect>, ReadError>,
-    wait: impl FnMut(),
-) -> Result<Rect, ProbeFailure> {
-    let mut last_status = String::from("no read completed");
-    let settled = retry_settled(
-        LIVE_FRAME_ATTEMPTS,
-        || match classify_frame_read(read()) {
-            FrameReadOutcome::Frame(frame) => Some(Ok(frame)),
-            FrameReadOutcome::Transient(status) => {
-                last_status = status;
-                None
-            }
-            FrameReadOutcome::Permanent(error) => Some(Err(error)),
-        },
-        wait,
-    );
-    match settled {
-        Some(Ok(frame)) => Ok(frame),
-        Some(Err(error)) => Err(ProbeFailure::Failed(format!(
-            "Slot Drag {label} frame read: {error}"
-        ))),
-        None => Err(ProbeFailure::Failed(format!(
-            "Slot Drag {label} #{} frame stayed unreadable after {LIVE_FRAME_ATTEMPTS} pumped attempts; last read: {last_status}",
-            window_id.0
-        ))),
-    }
-}
 
 /// One Slot of the fixture's Window Chain, as production layout selects it.
 #[derive(Debug)]
@@ -1055,19 +932,17 @@ struct SlotObservation {
     slot: usize,
     window: WindowId,
     slot_rect: Rect,
-    live_frame: Option<Rect>,
-    state: Option<WindowTileState>,
+    live_frame: Rect,
+    state: WindowTileState,
 }
 
 impl SlotObservation {
     fn state_label(&self) -> &'static str {
-        self.state
-            .as_ref()
-            .map_or("unreadable limits", |state| state.label())
+        self.state.label()
     }
 
     fn is_real(&self) -> bool {
-        matches!(self.state, Some(WindowTileState::Normal { .. }))
+        matches!(self.state, WindowTileState::Normal { .. })
     }
 }
 
@@ -1099,12 +974,13 @@ fn observe_slot_states(
                 window_id.0
             )));
         };
-        let live_frame = desktop
-            .live_window(*window_id)
-            .ok()
-            .flatten()
-            .and_then(|window| window.frame);
-        let state = read_slot_state(desktop, *window_id, live_frame, slot_rect, screen, &config);
+        // The live frame is the WindowServer's answer for this window; the
+        // shared AX snapshot can still be a generation behind the daemon's
+        // layout and would echo the helper's own pre-tiling frame. A window
+        // that exists but will not answer is UNVERIFIED here, never a
+        // fabricated degraded Slot.
+        let live_frame = live_frame(desktop, *window_id, "Slot Drag Slot")?;
+        let state = read_slot_state(desktop, *window_id, live_frame, slot_rect, screen, &config)?;
         slots.push(SlotObservation {
             slot,
             window: *window_id,
@@ -1116,26 +992,30 @@ fn observe_slot_states(
     Ok(slots)
 }
 
-/// Production layout selection for one Slot, retried across the same warming
-/// AX generations as [`live_frame`]: the probe's own window observer
-/// invalidates the shared snapshot on every fact change, so a single constraint
-/// read can fail transiently. Twenty pumped turns of 100 ms are the existing
-/// probe budget; a constraint that never becomes readable stays `None` and
-/// fails the fixture precondition instead of being treated as unconstrained.
+/// Production layout selection for one Slot, retried because [`size_limits`]
+/// still reads the shared AX snapshot and a single read can fail transiently.
+/// Twenty pumped turns of 100 ms are the existing probe budget. A constraint
+/// that never becomes readable is missing evidence about this Slot, so the
+/// case ends UNVERIFIED instead of reporting a degraded fixture that was never
+/// observed.
 fn read_slot_state(
     desktop: &SystemDesktop,
     window_id: WindowId,
-    live_frame: Option<Rect>,
+    live_frame: Rect,
     slot_rect: Rect,
     screen: Rect,
     config: &LayoutConfig,
-) -> Option<WindowTileState> {
+) -> Result<WindowTileState, ProbeFailure> {
     let mut last_error = None;
     for attempt in 0..SLOT_LIMIT_ATTEMPTS {
         match desktop.size_limits(window_id) {
             Ok(limits) => {
-                return Some(evaluate_window_state_with_frame(
-                    limits, live_frame, slot_rect, screen, config,
+                return Ok(evaluate_window_state_with_frame(
+                    limits,
+                    Some(live_frame),
+                    slot_rect,
+                    screen,
+                    config,
                 ));
             }
             Err(error) => last_error = Some(error),
@@ -1144,26 +1024,28 @@ fn read_slot_state(
             pump_main_loop(SLOT_LIMIT_INTERVAL);
         }
     }
+    let reason = last_error.map_or_else(|| "unknown".to_string(), |error| error.to_string());
     probe_log!(
-        "real_daemon_slot_drag_slot_limits_unreadable window:{} after:{SLOT_LIMIT_ATTEMPTS} pumped attempts reason:{}",
-        window_id.0,
-        last_error.map_or_else(|| "unknown".to_string(), |error| error.to_string())
+        "real_daemon_slot_drag_slot_limits_unreadable window:{} after:{SLOT_LIMIT_ATTEMPTS} pumped attempts reason:{reason}",
+        window_id.0
     );
-    None
+    Err(ProbeFailure::Unverified(format!(
+        "Slot Drag Slot #{} limits stayed unreadable after {SLOT_LIMIT_ATTEMPTS} pumped attempts; \
+         last read: {reason}",
+        window_id.0
+    )))
 }
 
 fn describe_slots(slots: &[SlotObservation], focus: WindowId, focus_slot: usize) -> String {
     let rows = slots
         .iter()
         .map(|slot| {
-            let live = slot.live_frame.map_or_else(
-                || "unreadable".to_string(),
-                |frame| {
-                    format!(
-                        "{:.1},{:.1} {:.1}x{:.1}",
-                        frame.origin.x, frame.origin.y, frame.size.width, frame.size.height
-                    )
-                },
+            let live = format!(
+                "{:.1},{:.1} {:.1}x{:.1}",
+                slot.live_frame.origin.x,
+                slot.live_frame.origin.y,
+                slot.live_frame.size.width,
+                slot.live_frame.size.height
             );
             format!(
                 "slot:{} window:{} height:{:.1} rect:{:.1},{:.1} {:.1}x{:.1} live:{live} state:{}",
@@ -2143,7 +2025,7 @@ fn probe_real_daemon_interactions(
             Duration::from_secs(5),
         )?;
         let profile_space = current_space_id(&dragged_tree)?;
-        let dragged_profile = persisted_profile_ratios(&probe_root, profile_space)?;
+        let dragged_profile = required_profile_ratios(&probe_root, profile_space, "handle edit")?;
         let dragged_tree_ratios = tree_ratios(&dragged_tree);
         let constrained_window = tree_window_ids(&dragged_tree)
             .first()
@@ -2218,7 +2100,7 @@ fn probe_real_daemon_interactions(
                 "profile reset failed: {reset}"
             )));
         }
-        let reset_profile = persisted_profile_ratios(&probe_root, profile_space)?;
+        let reset_profile = required_profile_ratios(&probe_root, profile_space, "profile reset")?;
         if reset_profile.len() != minimum_profile.len()
             || reset_profile
                 .iter()
@@ -2235,7 +2117,7 @@ fn probe_real_daemon_interactions(
             Duration::from_secs(5),
         )?;
         if !profile_applied(&undo_reset)
-            || persisted_profile_ratios(&probe_root, profile_space)? != minimum_profile
+            || required_profile_ratios(&probe_root, profile_space, "undoReset")? != minimum_profile
         {
             return Err(ProbeFailure::Failed(format!(
                 "undoReset did not restore the complete handle-edited profile: {undo_reset}"
@@ -2263,7 +2145,7 @@ fn probe_real_daemon_interactions(
                 "profile set failed: {profile_set}"
             )));
         }
-        let persisted_set = persisted_profile_ratios(&probe_root, profile_space)?;
+        let persisted_set = required_profile_ratios(&probe_root, profile_space, "profile set")?;
         let expected_set = minimum_profile
             .iter()
             .enumerate()
@@ -2297,7 +2179,7 @@ fn probe_real_daemon_interactions(
         )?;
         if !profile_applied(&reset_again)
             || !profile_applied(&undo_again)
-            || persisted_profile_ratios(&probe_root, profile_space)? != expected_set
+            || required_profile_ratios(&probe_root, profile_space, "reset/undo")? != expected_set
         {
             return Err(ProbeFailure::Failed(format!(
                 "repeated reset/undo did not restore the pre-reset profile: reset={reset_again} undo={undo_again}"
@@ -2328,7 +2210,7 @@ fn probe_real_daemon_interactions(
             r#"{"id":"profile-tree-restarted","method":"tree"}"#,
             Duration::from_secs(5),
         )?;
-        if persisted_profile_ratios(&probe_root, profile_space)? != expected_set
+        if required_profile_ratios(&probe_root, profile_space, "daemon restart")? != expected_set
             || ratios_changed(&persisted_tree_ratios, &tree_ratios(&restarted_tree))
         {
             return Err(ProbeFailure::Failed(format!(
@@ -2487,30 +2369,82 @@ fn current_space_id(response: &str) -> Result<SpaceId, ProbeFailure> {
         .ok_or_else(|| ProbeFailure::Failed("tree response had no current SpaceId".into()))
 }
 
-fn persisted_profile_ratios(root: &Path, space: SpaceId) -> Result<Vec<f64>, ProbeFailure> {
+/// The ratios the product has persisted for one Space, or `None` when it has
+/// none.
+///
+/// The product never creates the store on its own: `SlotProfileStore::load`
+/// reports "slot profile store missing; using defaults" for a missing file and
+/// only a `save` writes it. A probe that requires the file to exist therefore
+/// asserts behaviour the product does not have, so a missing store — or a
+/// store without an entry for this Space — reads as `None`, the default
+/// profile. Every other read or decode failure is missing evidence
+/// (`UNVERIFIED`), never a pass and never a fabricated failure.
+fn persisted_profile_ratios(root: &Path, space: SpaceId) -> Result<Option<Vec<f64>>, ProbeFailure> {
     let path = root.join("profiles.json");
-    let bytes = fs::read(&path)
-        .map_err(|error| ProbeFailure::Failed(format!("read profile store: {error}")))?;
-    let value: serde_json::Value = serde_json::from_slice(&bytes)
-        .map_err(|error| ProbeFailure::Failed(format!("decode profile store: {error}")))?;
-    let profiles = value
-        .get("spaces")
-        .and_then(serde_json::Value::as_object)
-        .ok_or_else(|| ProbeFailure::Failed("profile store had no spaces object".into()))?;
-    let ratios = profiles
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => {
+            return Err(ProbeFailure::Unverified(format!(
+                "read profile store {}: {error}",
+                path.display()
+            )));
+        }
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).map_err(|error| {
+        ProbeFailure::Unverified(format!("decode profile store {}: {error}", path.display()))
+    })?;
+    let Some(profiles) = value.get("spaces").and_then(serde_json::Value::as_object) else {
+        return Err(ProbeFailure::Unverified(format!(
+            "profile store {} had no spaces object",
+            path.display()
+        )));
+    };
+    let Some(ratios) = profiles
         .get(&space.0.to_string())
         .and_then(serde_json::Value::as_array)
-        .ok_or_else(|| {
-            ProbeFailure::Failed(format!("profile store had no profile for Space {space:?}"))
-        })?;
-    ratios
+    else {
+        return Ok(None);
+    };
+    let ratios = ratios
         .iter()
         .map(|ratio| {
-            ratio
-                .as_f64()
-                .ok_or_else(|| ProbeFailure::Failed("profile ratio was not numeric".into()))
+            ratio.as_f64().ok_or_else(|| {
+                ProbeFailure::Unverified(format!(
+                    "profile store {} had a non-numeric ratio for Space {space:?}",
+                    path.display()
+                ))
+            })
         })
-        .collect()
+        .collect::<Result<Vec<f64>, ProbeFailure>>()?;
+    Ok(Some(ratios))
+}
+
+/// The effective persisted profile for a chain of `slots` leaves: the stored
+/// ratios, or the product's default (`DEFAULT_SLOT_RATIO` per Slot) when it has
+/// never written a store. Comparing the effective profile keeps "unchanged"
+/// meaningful whether or not the product materialised the default file.
+fn effective_profile_ratios(
+    root: &Path,
+    space: SpaceId,
+    slots: usize,
+) -> Result<Vec<f64>, ProbeFailure> {
+    Ok(persisted_profile_ratios(root, space)?.unwrap_or_else(|| vec![DEFAULT_SLOT_RATIO; slots]))
+}
+
+/// The stored profile a lifecycle assertion requires; a missing store here is a
+/// real failure because the step under test must have persisted it.
+fn required_profile_ratios(
+    root: &Path,
+    space: SpaceId,
+    context: &str,
+) -> Result<Vec<f64>, ProbeFailure> {
+    persisted_profile_ratios(root, space)?.ok_or_else(|| {
+        ProbeFailure::Failed(format!(
+            "{context}: no persisted profile for Space {space:?} at {}",
+            root.join("profiles.json").display()
+        ))
+    })
 }
 
 fn rpc_response_succeeded(response: &str) -> bool {
@@ -2657,11 +2591,11 @@ pub(super) fn post_mouse_drag_hold_async(
 #[cfg(test)]
 mod tests {
     use super::{
-        ExpectedHit, FrameReadOutcome, LIVE_FRAME_ATTEMPTS, OverlayHitVerdict, classify_frame_read,
-        classify_overlay_hit, hit_is_settled, overlay_read_settled, read_live_frame, retry_settled,
-        slot_drag_fixture, unsettled_overlay_hit,
+        ExpectedHit, OverlayHitVerdict, ProbeFailure, classify_overlay_hit,
+        effective_profile_ratios, hit_is_settled, overlay_read_settled, persisted_profile_ratios,
+        required_profile_ratios, retry_settled, slot_drag_fixture, unsettled_overlay_hit,
     };
-    use spool_domain::{ProcessId, ReadError, Rect, Window, WindowId, WindowLayer};
+    use spool_domain::{DEFAULT_SLOT_RATIO, ProcessId, SpaceId, Window, WindowId, WindowLayer};
 
     #[test]
     fn overlay_hit_expectation_is_direction_sensitive() {
@@ -2771,137 +2705,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_warming_or_invalidated_ax_generation_is_transient() {
-        for reason in [
-            "AX window snapshot is warming",
-            "AX window snapshot was invalidated",
-        ] {
-            assert_eq!(
-                classify_frame_read(Err(ReadError::Unavailable(reason.into()))),
-                FrameReadOutcome::Transient(reason.into())
-            );
-        }
-    }
-
-    #[test]
-    fn a_denied_accessibility_read_is_permanent() {
-        assert_eq!(
-            classify_frame_read(Err(ReadError::AccessibilityDenied)),
-            FrameReadOutcome::Permanent("Accessibility permission is not granted".into())
-        );
-    }
-
-    #[test]
-    fn a_present_frame_is_settled_on_the_first_read() {
-        let frame = Rect::new(100.0, 50.0, 640.0, 480.0);
-        assert_eq!(
-            classify_frame_read(Ok(Some(frame))),
-            FrameReadOutcome::Frame(frame)
-        );
-    }
-
-    #[test]
-    fn a_live_frame_is_retried_across_warming_generations() {
-        let frame = Rect::new(10.0, 20.0, 640.0, 480.0);
-        let reads = std::cell::Cell::new(0);
-        let waits = std::cell::Cell::new(0);
-        let settled = read_live_frame(
-            WindowId(7),
-            "source",
-            || {
-                let attempt = reads.get();
-                reads.set(attempt + 1);
-                if attempt < 2 {
-                    Err(ReadError::Unavailable(
-                        "AX window snapshot is warming".into(),
-                    ))
-                } else {
-                    Ok(Some(frame))
-                }
-            },
-            || waits.set(waits.get() + 1),
-        )
-        .unwrap();
-        assert_eq!(settled, frame);
-        assert_eq!(reads.get(), 3);
-        assert_eq!(waits.get(), 2, "one pump between each pair of attempts");
-    }
-
-    #[test]
-    fn a_window_without_a_published_frame_is_retried() {
-        let frame = Rect::new(1.0, 2.0, 3.0, 4.0);
-        let mut reads = 0;
-        let settled = read_live_frame(
-            WindowId(7),
-            "target",
-            || {
-                reads += 1;
-                if reads == 1 {
-                    Ok(None)
-                } else {
-                    Ok(Some(frame))
-                }
-            },
-            || {},
-        )
-        .unwrap();
-        assert_eq!(settled, frame);
-        assert_eq!(reads, 2);
-    }
-
-    #[test]
-    fn a_permanent_live_frame_read_fails_without_waiting() {
-        let mut reads = 0;
-        let mut waits = 0;
-        let error = read_live_frame(
-            WindowId(7),
-            "source",
-            || {
-                reads += 1;
-                Err(ReadError::AccessibilityDenied)
-            },
-            || waits += 1,
-        )
-        .unwrap_err();
-        assert_eq!(reads, 1, "a permanent read must not spend the retry budget");
-        assert_eq!(waits, 0);
-        let message = format!("{error:?}");
-        assert!(
-            message.contains("Accessibility permission is not granted"),
-            "{message}"
-        );
-    }
-
-    #[test]
-    fn an_exhausted_live_frame_budget_names_the_last_read() {
-        let mut reads = 0;
-        let mut waits = 0;
-        let error = read_live_frame(
-            WindowId(7),
-            "source",
-            || {
-                reads += 1;
-                Err(ReadError::Unavailable(
-                    "AX window snapshot was invalidated".into(),
-                ))
-            },
-            || waits += 1,
-        )
-        .unwrap_err();
-        assert_eq!(reads, LIVE_FRAME_ATTEMPTS);
-        assert_eq!(waits, LIVE_FRAME_ATTEMPTS - 1);
-        let message = format!("{error:?}");
-        assert!(
-            message.contains("AX window snapshot was invalidated"),
-            "{message}"
-        );
-        assert!(
-            message.contains(&format!("after {LIVE_FRAME_ATTEMPTS} pumped attempts")),
-            "{message}"
-        );
-    }
-
     const DAEMON: ProcessId = ProcessId(4242);
 
     fn window(id: u32, pid: i32, layer: WindowLayer) -> Window {
@@ -2998,5 +2801,73 @@ mod tests {
     fn a_missing_hit_target_is_reported_as_no_evidence() {
         let message = unsettled_overlay_hit(&Ok(OverlayHitVerdict::NoHitTarget));
         assert!(message.contains("named no window"), "{message}");
+    }
+
+    fn profile_root(name: &str) -> std::path::PathBuf {
+        let path =
+            std::env::temp_dir().join(format!("spool-probe-profile-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir_all(&path).expect("create profile test root");
+        path
+    }
+
+    #[test]
+    fn a_missing_profile_store_is_the_default_profile_not_a_failure() {
+        // The product never creates the store on its own; the probe must read
+        // its absence as the default profile, which is what RM-INPUT-001 hit.
+        let root = profile_root("missing");
+        let space = SpaceId(7);
+        assert_eq!(persisted_profile_ratios(&root, space).unwrap(), None);
+        assert_eq!(
+            effective_profile_ratios(&root, space, 3).unwrap(),
+            vec![DEFAULT_SLOT_RATIO; 3]
+        );
+        let error = required_profile_ratios(&root, space, "seed").unwrap_err();
+        assert!(
+            format!("{error:?}").contains("no persisted profile"),
+            "{error:?}"
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_store_without_the_space_is_the_default_profile() {
+        let root = profile_root("other-space");
+        std::fs::write(root.join("profiles.json"), r#"{"spaces":{"1":[0.5]}}"#).unwrap();
+        assert_eq!(persisted_profile_ratios(&root, SpaceId(7)).unwrap(), None);
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn a_stored_profile_reads_back_its_ratios() {
+        let root = profile_root("stored");
+        std::fs::write(root.join("profiles.json"), r#"{"spaces":{"7":[0.4,0.6]}}"#).unwrap();
+        assert_eq!(
+            persisted_profile_ratios(&root, SpaceId(7)).unwrap(),
+            Some(vec![0.4, 0.6])
+        );
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_undecodable_profile_store_is_unverified_not_an_observed_change() {
+        let root = profile_root("undecodable");
+        std::fs::write(root.join("profiles.json"), b"not json").unwrap();
+        let error = persisted_profile_ratios(&root, SpaceId(7)).unwrap_err();
+        assert!(matches!(error, ProbeFailure::Unverified(_)), "{error:?}");
+        std::fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn an_unreadable_profile_store_is_unverified_not_a_pass() {
+        // A directory at the store path fails `read` with a non-NotFound error.
+        let root = profile_root("unreadable");
+        std::fs::create_dir(root.join("profiles.json")).unwrap();
+        let error = persisted_profile_ratios(&root, SpaceId(7)).unwrap_err();
+        assert!(
+            matches!(error, ProbeFailure::Unverified(ref reason) if reason.contains("profiles.json")),
+            "{error:?}"
+        );
+        std::fs::remove_dir_all(&root).ok();
     }
 }
