@@ -280,9 +280,13 @@ APPLE_TOKEN = re.compile(
     r"ImageIO|Carbon|SkyLight|IOKit|block2|dispatch2|Foundation|Cocoa|"
     r"CoreFoundation|Security|NS[A-Z][a-z][A-Za-z0-9_]*|CG[A-Z][a-z][A-Za-z0-9_]*|"
     r"CF[A-Z][a-z][A-Za-z0-9_]*|AX[A-Z][a-z][A-Za-z0-9_]*|SC[A-Z][a-z][A-Za-z0-9_]*|"
-    r"CA[A-Z][a-z][A-Za-z0-9_]*)\b|"
-    r'#\s*\[\s*link\s*\([^\]]*"(?:AppKit|ApplicationServices|CoreGraphics|'
-    r'ScreenCaptureKit|QuartzCore|ImageIO|Carbon|SkyLight|IOKit|Foundation|Security)"',
+    r"CA[A-Z][a-z][A-Za-z0-9_]*)\b"
+)
+RUST_RAW_STRING_START = re.compile(r'(?:b|c|br|cr)?r(#*)"')
+APPLE_LINK_ATTRIBUTE = re.compile(r"#\s*\[\s*link\s*\([^)]*\)")
+APPLE_LINK_FRAMEWORK = re.compile(
+    r'"(?:AppKit|ApplicationServices|CoreGraphics|ScreenCaptureKit|QuartzCore|'
+    r'ImageIO|Carbon|SkyLight|IOKit|Foundation|Security)"'
 )
 UNSAFE_CODE = re.compile(r"\bunsafe\b")
 MACRO_EXPORT = re.compile(r"#\s*\[\s*macro_export\s*\]")
@@ -345,6 +349,113 @@ def strip_comments(text: str) -> str:
     return re.sub(r"//.*", "", text)
 
 
+def blank_region(chars: list[str], start: int, end: int) -> None:
+    for index in range(max(start, 0), min(end, len(chars))):
+        if chars[index] != "\n":
+            chars[index] = " "
+
+
+def skip_plain_literal(text: str, start: int) -> int:
+    """Return the offset just past a `"`-delimited literal whose body starts at `start`."""
+    cursor = start
+    while cursor < len(text):
+        if text[cursor] == "\\":
+            cursor += 2
+        elif text[cursor] == '"':
+            return cursor + 1
+        else:
+            cursor += 1
+    return len(text)
+
+
+def skip_char_literal(text: str, start: int) -> int:
+    """Return the offset just past a char literal, or -1 when `start` opens a lifetime."""
+    cursor = start + 1
+    if cursor >= len(text):
+        return -1
+    if text[cursor] == "\\":
+        cursor += 1
+        if cursor >= len(text):
+            return -1
+        escape = text[cursor]
+        cursor += 1
+        if escape == "x":
+            cursor += 2
+        elif escape == "u":
+            if cursor >= len(text) or text[cursor] != "{":
+                return -1
+            close = text.find("}", cursor)
+            if close < 0:
+                return -1
+            cursor = close + 1
+        return cursor + 1 if cursor < len(text) and text[cursor] == "'" else -1
+    return cursor + 2 if cursor + 1 < len(text) and text[cursor + 1] == "'" else -1
+
+
+def strip_rust_non_code(text: str) -> str:
+    """Blank Rust comments, string literals and char literals, preserving offsets.
+
+    Guards below care about code paths only: a binding name quoted in a test
+    assertion or a doc comment is prose, not a dependency. Blanking rather than
+    deleting keeps line and column numbers identical, and keeps tokens on either
+    side of a removed literal from joining. The scanner is a small state machine
+    instead of a regex so that escaped quotes, raw strings with any number of
+    `#` fences, nested block comments, byte strings and lifetimes are handled
+    the way rustc handles them.
+    """
+    chars = list(text)
+    length = len(text)
+    index = 0
+    while index < length:
+        character = text[index]
+        if character in "bcr":
+            match = RUST_RAW_STRING_START.match(text, index)
+            if match and (index == 0 or not (text[index - 1].isalnum() or text[index - 1] == "_")):
+                closing = '"' + "#" * len(match.group(1))
+                end = text.find(closing, match.end())
+                end = length if end < 0 else end + len(closing)
+                blank_region(chars, index, end)
+                index = end
+                continue
+        if character == "/" and index + 1 < length:
+            if text[index + 1] == "/":
+                end = text.find("\n", index)
+                end = length if end < 0 else end
+                blank_region(chars, index, end)
+                index = end
+                continue
+            if text[index + 1] == "*":
+                depth = 0
+                cursor = index
+                while cursor < length:
+                    if text.startswith("/*", cursor):
+                        depth += 1
+                        cursor += 2
+                    elif text.startswith("*/", cursor):
+                        depth -= 1
+                        cursor += 2
+                        if depth == 0:
+                            break
+                    else:
+                        cursor += 1
+                blank_region(chars, index, cursor)
+                index = cursor
+                continue
+        if character == '"':
+            end = skip_plain_literal(text, index + 1)
+            blank_region(chars, index, end)
+            index = end
+            continue
+        if character == "'":
+            end = skip_char_literal(text, index)
+            if end > 0:
+                blank_region(chars, index, end)
+                index = end
+                continue
+        index += 1
+    return "".join(chars)
+
+
 def public_facade_lines(source: Path) -> set[str]:
     lines: set[str] = set()
     for line in source.read_text(encoding="utf-8").splitlines():
@@ -371,12 +482,16 @@ def check_facades() -> None:
         if source.name == "build.rs" and "spool-platform" not in source.parts:
             fail(f"non-platform crates cannot own build scripts: {source}")
         if "spool-platform" not in source.parts:
-            text = strip_comments(source.read_text(encoding="utf-8", errors="replace"))
-            if APPLE_TOKEN.search(text):
+            original = source.read_text(encoding="utf-8", errors="replace")
+            code = strip_rust_non_code(original)
+            if APPLE_TOKEN.search(code):
                 fail(f"Apple binding referenced outside spool-platform: {source}")
-            if UNSAFE_CODE.search(text):
+            for attribute in APPLE_LINK_ATTRIBUTE.finditer(code):
+                if APPLE_LINK_FRAMEWORK.search(original[attribute.start() : attribute.end()]):
+                    fail(f"Apple framework linkage outside spool-platform: {source}")
+            if UNSAFE_CODE.search(code):
                 fail(f"unsafe code outside spool-platform: {source}")
-            if MACRO_EXPORT.search(text) and Path(*source.parts) not in MACRO_EXPORT_ALLOWLIST:
+            if MACRO_EXPORT.search(code) and Path(*source.parts) not in MACRO_EXPORT_ALLOWLIST:
                 fail(f"macro export outside an explicit façade allowlist: {source}")
 
         relative = Path(*source.parts)

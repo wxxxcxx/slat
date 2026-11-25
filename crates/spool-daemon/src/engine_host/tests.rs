@@ -712,7 +712,7 @@ impl WindowWriting for TestWriter {
             .push(format!("off-space-write:{}", window_id.0));
         if world.unlocatable_windows.contains(&window_id) {
             return Err(WindowWriteError::Platform(format!(
-                "window #{0} could not be located through the scoped window enumeration or the off-Space token",
+                "window #{0} could not be located through AXWindows or the off-Space AX token",
                 window_id.0
             )));
         }
@@ -9146,7 +9146,7 @@ fn graceful_restore_counts_a_window_neither_locator_can_find() {
             && event
                 .fields
                 .get("reason")
-                .is_some_and(|reason| reason.contains("off-Space token"))
+                .is_some_and(|reason| reason.contains("off-Space AX token"))
     });
     assert!(
         reported,
