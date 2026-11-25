@@ -475,7 +475,16 @@ impl PointerEventObserving for FakePointerInput {
 }
 
 #[derive(Clone, Default)]
-pub struct FakeWindowObserver;
+pub struct FakeWindowObserver {
+    reregisters: std::rc::Rc<std::cell::RefCell<usize>>,
+}
+
+impl FakeWindowObserver {
+    /// How many times the active Space asked to re-enumerate observed windows.
+    pub fn reregister_count(&self) -> usize {
+        *self.reregisters.borrow()
+    }
+}
 
 impl WindowObserving for FakeWindowObserver {
     fn set_on_change(
@@ -498,6 +507,10 @@ impl WindowObserving for FakeWindowObserver {
 
     fn observed_application_count(&self) -> usize {
         0
+    }
+
+    fn reregister_windows(&mut self) {
+        *self.reregisters.borrow_mut() += 1;
     }
 }
 
@@ -522,7 +535,7 @@ impl Default for ScriptedScenario {
             events: FakeSystemEvents::default(),
             pointer: FakePointerInput::default(),
             stage_manager: FakeStageManager::default(),
-            observer: FakeWindowObserver,
+            observer: FakeWindowObserver::default(),
         }
     }
 }

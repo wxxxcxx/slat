@@ -78,8 +78,18 @@ struct WorkerLoopHandle {
 unsafe impl Send for WorkerLoopHandle {}
 unsafe impl Sync for WorkerLoopHandle {}
 
+#[derive(Debug)]
 enum ObserverCommand {
     Observe {
+        generation: u64,
+        pids: Vec<ProcessId>,
+    },
+    /// Re-enumerate the windows of applications already observed.
+    ///
+    /// `AXWindows` only lists the active Space's windows, so an application
+    /// first observed while its windows were elsewhere has no window
+    /// notifications. A Space change makes those windows enumerable.
+    Reregister {
         generation: u64,
         pids: Vec<ProcessId>,
     },
@@ -101,6 +111,37 @@ struct ObserverCommandState {
     failed_pids: BTreeSet<ProcessId>,
     shutdown: bool,
     loop_handle: Option<WorkerLoopHandle>,
+}
+
+/// Queue a re-registration, merging a pending one for the same generation.
+///
+/// Merging rather than appending keeps the queue from growing with every Space
+/// event the user triggers; the worker still re-enumerates each PID once.
+fn enqueue_reregister(state: &mut ObserverCommandState, generation: u64, pids: Vec<ProcessId>) {
+    if pids.is_empty() {
+        return;
+    }
+    for command in &mut state.commands {
+        let ObserverCommand::Reregister {
+            generation: queued_generation,
+            pids: queued_pids,
+        } = command
+        else {
+            continue;
+        };
+        if *queued_generation != generation {
+            continue;
+        }
+        for pid in pids {
+            if !queued_pids.contains(&pid) {
+                queued_pids.push(pid);
+            }
+        }
+        return;
+    }
+    state
+        .commands
+        .push_back(ObserverCommand::Reregister { generation, pids });
 }
 
 struct ObserverShared {
@@ -128,6 +169,23 @@ impl ObserverShared {
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         state.commands.push_back(command);
+        if let Some(handle) = state.loop_handle.as_ref() {
+            handle.wakeup_source.signal();
+            handle.run_loop.wake_up();
+        }
+    }
+
+    /// Queue one re-registration for the applications already observed.
+    ///
+    /// Repeated Space events coalesce into one pending command, because a
+    /// second re-registration cannot discover anything the first one missed and
+    /// each one costs an `AXWindows` round trip per application.
+    fn enqueue_reregister(&self, generation: u64, pids: Vec<ProcessId>) {
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        enqueue_reregister(&mut state, generation, pids);
         if let Some(handle) = state.loop_handle.as_ref() {
             handle.wakeup_source.signal();
             handle.run_loop.wake_up();
@@ -343,6 +401,27 @@ impl ObserverWorker {
                         }
                     }
                 }
+                ObserverCommand::Reregister { generation, pids } => {
+                    if generation != current_generation {
+                        continue;
+                    }
+                    for pid in pids {
+                        if !self.observations.contains_key(&pid) {
+                            continue;
+                        }
+                        match self.register_windows(pid) {
+                            Ok(appeared) => {
+                                for window_id in appeared {
+                                    self.emit(WindowFactChange::Appeared(window_id));
+                                }
+                            }
+                            // A background refresh is retried by the next Space
+                            // change; recording it as a failure would drop the
+                            // application's observation entirely.
+                            Err(_) => {}
+                        }
+                    }
+                }
                 ObserverCommand::Remove { generation, pid } => {
                     if generation != current_generation {
                         continue;
@@ -370,8 +449,17 @@ impl ObserverWorker {
 fn register_windows_in(observation: &mut ApplicationObservation) -> Result<Vec<WindowId>, String> {
     let elements = accessibility::window_elements(observation.context.pid)
         .map_err(|error| error.to_string())?;
+    // Re-registration after a Space change sees the windows already observed as
+    // well as the ones that just became enumerable. Only the latter need a new
+    // notification; adding an existing one again would be a duplicate.
+    let candidates = unregistered_candidates(
+        &observation.windows,
+        elements
+            .into_iter()
+            .map(|element| (element_key(&element), element)),
+    );
     let mut appeared = Vec::new();
-    for element in elements {
+    for (key, element) in candidates {
         let Ok(facts) = accessibility::read_facts(&element) else {
             continue;
         };
@@ -383,10 +471,8 @@ fn register_windows_in(observation: &mut ApplicationObservation) -> Result<Vec<W
         else {
             continue;
         };
-        let key = element_key(&element);
-        if observation.windows.insert(key, window_id).is_none() {
-            appeared.push(window_id);
-        }
+        observation.windows.insert(key, window_id);
+        appeared.push(window_id);
         for name in [
             WINDOW_MOVED,
             WINDOW_RESIZED,
@@ -403,6 +489,21 @@ fn register_windows_in(observation: &mut ApplicationObservation) -> Result<Vec<W
         }
     }
     Ok(appeared)
+}
+
+/// The elements whose notifications the observation does not hold yet.
+///
+/// Identity is the accessibility element's hash, which is also what the destroy
+/// callback maps back to a window; an element the observation already tracks
+/// keeps its registration and must not be added again.
+fn unregistered_candidates<T>(
+    known: &BTreeMap<usize, WindowId>,
+    candidates: impl IntoIterator<Item = (usize, T)>,
+) -> Vec<(usize, T)> {
+    candidates
+        .into_iter()
+        .filter(|(key, _)| !known.contains_key(key))
+        .collect()
 }
 
 struct WorkerPerformInfo {
@@ -681,6 +782,14 @@ impl WindowObserving for SystemWindowObserver {
         self.queue_observe(pids)
     }
 
+    fn reregister_windows(&mut self) {
+        let pids = self.tracked_pids.iter().copied().collect::<Vec<_>>();
+        if pids.is_empty() {
+            return;
+        }
+        self.shared.enqueue_reregister(self.generation, pids);
+    }
+
     fn remove_application(&mut self, pid: ProcessId) {
         self.tracked_pids.remove(&pid);
         self.reported_failures.remove(&pid);
@@ -753,8 +862,9 @@ unsafe extern "C-unwind" fn ax_changed(
 #[cfg(test)]
 mod tests {
     use super::{
-        ObserverCommand, SystemWindowObserver, drain_observer_events, is_observable_window,
-        should_observe_application,
+        ObserverCommand, ObserverCommandState, SystemWindowObserver, drain_observer_events,
+        enqueue_reregister, is_observable_window, should_observe_application,
+        unregistered_candidates,
     };
     use crate::accessibility::AXWindowFacts;
     use spool_domain::{ProcessId, WindowFactChange, WindowId, WindowObserving};
@@ -825,5 +935,56 @@ mod tests {
         observer
             .shared
             .enqueue(ObserverCommand::Stop { generation: 1 });
+    }
+
+    /// Re-registration must add notifications only for windows the observation
+    /// does not know yet: repeat Space events cannot duplicate registrations.
+    #[test]
+    fn reregistration_skips_windows_that_are_already_observed() {
+        let known = std::collections::BTreeMap::from([(11, WindowId(101)), (22, WindowId(102))]);
+        assert_eq!(
+            unregistered_candidates(&known, [(11, WindowId(101)), (33, WindowId(103))]),
+            vec![(33, WindowId(103))],
+            "only the window the observation does not track may be registered again"
+        );
+        assert!(
+            unregistered_candidates(&known, [(11, WindowId(101))]).is_empty(),
+            "an unchanged application produces no duplicate registration"
+        );
+    }
+
+    #[test]
+    fn repeated_space_changes_coalesce_into_one_reregistration() {
+        let mut state = ObserverCommandState::default();
+        enqueue_reregister(&mut state, 0, vec![ProcessId(42)]);
+        enqueue_reregister(&mut state, 0, vec![ProcessId(42), ProcessId(43)]);
+
+        assert_eq!(
+            state.commands.len(),
+            1,
+            "a second Space event must not queue a second re-registration"
+        );
+        match &state.commands[0] {
+            ObserverCommand::Reregister { pids, .. } => assert_eq!(
+                pids,
+                &vec![ProcessId(42), ProcessId(43)],
+                "applications tracked between the two events are still re-enumerated"
+            ),
+            other => panic!("expected a re-registration, got {other:?}"),
+        }
+
+        enqueue_reregister(&mut state, 1, vec![ProcessId(42)]);
+        assert_eq!(
+            state.commands.len(),
+            2,
+            "a new observer generation is a different command"
+        );
+    }
+
+    #[test]
+    fn reregistration_without_tracked_applications_queues_nothing() {
+        let mut state = ObserverCommandState::default();
+        enqueue_reregister(&mut state, 0, Vec::new());
+        assert!(state.commands.is_empty());
     }
 }

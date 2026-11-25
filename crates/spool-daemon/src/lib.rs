@@ -41,6 +41,7 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -246,7 +247,13 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         let mut engine = EngineHost::new(
             engine_config,
             EngineHostDependencies {
-                desktop: SystemDesktop::new(),
+                // The engine's desktop reads every snapshot generation, so it
+                // is the one that records applications `AXWindows` left
+                // unenumerated because their windows are on another Space.
+                desktop: SystemDesktop::with_diagnostics(Arc::new(FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::Desktop,
+                ))),
                 writer: SystemWindowWriter::new(),
                 diagnostics: FileDiagnostics::new(
                     run_config.log_path.clone(),

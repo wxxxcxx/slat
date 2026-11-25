@@ -100,6 +100,11 @@ where
                 self.clear_standin_controls();
             }
             SystemEvent::SpaceChanged => {
+                // `AXWindows` only enumerates the active Space, so an
+                // application first observed while its windows were elsewhere
+                // has no window notifications. Now that its windows can be
+                // listed, re-enumerate them so move/resize events resume.
+                self.observer.reregister_windows();
                 self.cancel_pointer_interactions_outside_visible_spaces();
                 self.clear_standin_controls();
                 self.confirm_fullscreen_grace_after_space_change();

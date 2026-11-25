@@ -11,6 +11,13 @@ use std::time::{Duration, Instant};
 
 const INITIAL_SNAPSHOT_WAIT: Duration = Duration::from_millis(750);
 
+/// Shortest extent that still describes a real application window.
+///
+/// The WindowServer inventory also carries per-application helper windows
+/// (a 1920×30 strip is common) and shadow records. Counting those as evidence
+/// of a real window would make every accessory application look unenumerated.
+const MIN_REAL_WINDOW_EXTENT: f64 = 50.0;
+
 static SHARED: OnceLock<WindowSnapshotCache> = OnceLock::new();
 
 thread_local! {
@@ -25,6 +32,22 @@ pub(crate) struct FocusedWindowSnapshot {
     pub(crate) facts: AXWindowFacts,
 }
 
+/// One application `AXWindows` did not enumerate even though it owns windows.
+///
+/// Accessibility filters `AXWindows` to the windows WindowServer reports
+/// on-screen on the *active* Space. An application whose windows are all on
+/// another Space (or minimized) answers with an empty array and no error, so an
+/// empty read is "not enumerated this generation", never "owns no window".
+/// Keeping that apart from `errors_by_pid` preserves ADR-0032's rule that a
+/// missing fact is not a failed read: the windows keep their degraded
+/// `LiveWindow` shape instead of failing the whole batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WindowEnumerationGap {
+    pub(crate) pid: ProcessId,
+    /// Real windows the WindowServer still reports for this application.
+    pub(crate) real_windows: usize,
+}
+
 #[derive(Debug)]
 pub(crate) struct WindowSnapshot {
     #[allow(dead_code)]
@@ -36,6 +59,9 @@ pub(crate) struct WindowSnapshot {
     pub(crate) facts_by_window: HashMap<WindowId, AXWindowFacts>,
     pub(crate) errors_by_window: HashMap<WindowId, ReadError>,
     pub(crate) errors_by_pid: HashMap<ProcessId, ReadError>,
+    /// Applications `AXWindows` returned empty for while the WindowServer
+    /// inventory still lists a real window. Sorted by PID.
+    pub(crate) enumeration_gaps: Vec<WindowEnumerationGap>,
     pub(crate) hidden_by_pid: HashMap<ProcessId, bool>,
     pub(crate) focused: Result<Option<FocusedWindowSnapshot>, ReadError>,
     pub(crate) capture_error: Option<ReadError>,
@@ -112,6 +138,7 @@ impl WindowSnapshot {
             facts_by_window: HashMap::new(),
             errors_by_window: HashMap::new(),
             errors_by_pid: HashMap::new(),
+            enumeration_gaps: Vec::new(),
             hidden_by_pid: HashMap::new(),
             focused: Ok(None),
             capture_error: Some(error),
@@ -588,6 +615,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
     }
     let windows = cg::enumerate_all()?;
     let own_pid = ProcessId(std::process::id() as i32);
+    let real_window_counts = real_window_counts(&windows, own_pid);
     let mut pids = windows
         .iter()
         .map(|window| window.pid)
@@ -596,6 +624,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
     let mut facts_by_window = HashMap::new();
     let mut errors_by_window = HashMap::new();
     let mut errors_by_pid = HashMap::new();
+    let mut enumeration_gaps = Vec::new();
     let mut hidden_by_pid = HashMap::new();
 
     for pid in pids.drain() {
@@ -611,6 +640,13 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
                 continue;
             }
         };
+        if let Some(gap) = enumeration_gap(
+            pid,
+            real_window_counts.get(&pid).copied().unwrap_or(0),
+            elements.len(),
+        ) {
+            enumeration_gaps.push(gap);
+        }
         for element in elements {
             let Ok(Some(window_id)) = accessibility::window_id_of(&element) else {
                 continue;
@@ -625,6 +661,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
             }
         }
     }
+    enumeration_gaps.sort_by_key(|gap| gap.pid);
 
     let focused = capture_focused();
     let windows_by_id = windows
@@ -642,10 +679,51 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
         facts_by_window,
         errors_by_window,
         errors_by_pid,
+        enumeration_gaps,
         hidden_by_pid,
         focused,
         capture_error: None,
     })
+}
+
+/// Real windows the WindowServer reports for each application.
+///
+/// Only normal-layer records with both extents at least
+/// [`MIN_REAL_WINDOW_EXTENT`] count: a status-item strip or a shadow record is
+/// not a window the user can see, and an application that owns only those is
+/// genuinely windowless rather than unenumerated. Spool's own windows are
+/// excluded, matching the rest of the capture.
+fn real_window_counts(windows: &[Window], own_process: ProcessId) -> HashMap<ProcessId, usize> {
+    let mut counts = HashMap::new();
+    for window in windows {
+        if window.pid == own_process || !is_real_window(window) {
+            continue;
+        }
+        *counts.entry(window.pid).or_insert(0) += 1;
+    }
+    counts
+}
+
+fn is_real_window(window: &Window) -> bool {
+    window.layer == spool_domain::WindowLayer::Normal
+        && window.cg_bounds.is_some_and(|bounds| {
+            bounds.size.width >= MIN_REAL_WINDOW_EXTENT
+                && bounds.size.height >= MIN_REAL_WINDOW_EXTENT
+        })
+}
+
+/// Whether one application's successful `AXWindows` read was an empty subset.
+///
+/// An empty array is only a gap when the WindowServer still reports real
+/// windows for the application; otherwise the application really has none and
+/// recording it would bury the signal under menubar agents.
+fn enumeration_gap(
+    pid: ProcessId,
+    real_windows: usize,
+    enumerated_windows: usize,
+) -> Option<WindowEnumerationGap> {
+    (real_windows > 0 && enumerated_windows == 0)
+        .then_some(WindowEnumerationGap { pid, real_windows })
 }
 
 fn capture_focused() -> Result<Option<FocusedWindowSnapshot>, ReadError> {
@@ -681,7 +759,8 @@ fn focused_snapshot(
 mod tests {
     use super::{
         FocusedWindowSnapshot, RecentFocusedWindow, RecentWindowFact, SnapshotCacheState,
-        WindowSnapshot, focused_snapshot,
+        WindowEnumerationGap, WindowSnapshot, enumeration_gap, focused_snapshot,
+        real_window_counts,
     };
     use spool_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
 
@@ -713,6 +792,7 @@ mod tests {
             facts_by_window: Default::default(),
             errors_by_window: Default::default(),
             errors_by_pid: Default::default(),
+            enumeration_gaps: Vec::new(),
             hidden_by_pid: Default::default(),
             focused: Ok(None),
             capture_error: None,
@@ -1156,6 +1236,93 @@ mod tests {
         assert!(
             matches!(cache.current(), Err(ReadError::Unavailable(_))),
             "after commit, subsequent reads observe the invalidation"
+        );
+    }
+
+    fn cg_window(
+        id: u32,
+        pid: i32,
+        layer: spool_domain::WindowLayer,
+        bounds: spool_domain::Rect,
+    ) -> Window {
+        Window {
+            id: WindowId(id),
+            pid: ProcessId(pid),
+            app_name: None,
+            layer,
+            is_on_screen: false,
+            snapshot: None,
+            cg_bounds: Some(bounds),
+        }
+    }
+
+    /// `AXWindows` lists only the active Space's windows, so an application
+    /// whose windows are elsewhere answers empty without an error. The
+    /// generation must mark that application as unenumerated — but only when
+    /// the WindowServer still shows it owns a real window, or every menubar
+    /// agent would be reported on every snapshot.
+    #[test]
+    fn an_empty_enumeration_over_real_windows_is_recorded_as_unenumerated() {
+        let windows = [
+            cg_window(
+                1,
+                7,
+                spool_domain::WindowLayer::Normal,
+                spool_domain::Rect::new(0.0, 0.0, 900.0, 600.0),
+            ),
+            // A per-application helper strip, not a window the user sees.
+            cg_window(
+                2,
+                8,
+                spool_domain::WindowLayer::Normal,
+                spool_domain::Rect::new(0.0, 0.0, 1920.0, 30.0),
+            ),
+            cg_window(
+                3,
+                9,
+                spool_domain::WindowLayer::Floating,
+                spool_domain::Rect::new(10.0, 10.0, 200.0, 200.0),
+            ),
+            cg_window(
+                4,
+                999,
+                spool_domain::WindowLayer::Normal,
+                spool_domain::Rect::new(0.0, 0.0, 500.0, 500.0),
+            ),
+        ];
+
+        let counts = real_window_counts(&windows, ProcessId(999));
+        assert_eq!(counts.get(&ProcessId(7)), Some(&1));
+        assert!(
+            !counts.contains_key(&ProcessId(8)),
+            "a 1920×30 status strip is not evidence of a real window"
+        );
+        assert!(
+            !counts.contains_key(&ProcessId(9)),
+            "a non-normal layer is not a real application window"
+        );
+        assert!(
+            !counts.contains_key(&ProcessId(999)),
+            "Spool's own windows are excluded like everywhere else in the capture"
+        );
+
+        assert_eq!(
+            enumeration_gap(ProcessId(7), 1, 0),
+            Some(WindowEnumerationGap {
+                pid: ProcessId(7),
+                real_windows: 1,
+            }),
+            "an empty AXWindows over a real window is a gap, not a windowless application"
+        );
+        assert_eq!(
+            enumeration_gap(ProcessId(7), 1, 1),
+            None,
+            "enumerating any window proves the application was enumerated"
+        );
+        assert_eq!(
+            enumeration_gap(ProcessId(8), 0, 0),
+            None,
+            "an application the WindowServer gives no real window is genuinely windowless"
         );
     }
 }

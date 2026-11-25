@@ -142,17 +142,20 @@ pub(crate) fn locate_window(
     if !accessibility_granted() {
         return Err(ReadError::AccessibilityDenied);
     }
-    let application = unsafe { AXUIElement::new_application(pid.0) };
-    unsafe {
-        let _ = application.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
-    }
+    let application = application_element(pid);
+    // `AXWindows` is the active Space's on-screen subset, so an empty array is
+    // not proof the window is gone: the window can be on another Space and
+    // still be named by the focused/main-window attribute.
     let Some(windows) = copy_attribute(&application, "AXWindows")? else {
-        return Ok(None);
+        return single_window_fallback(&application, window_id);
     };
     let Ok(windows) = windows.downcast::<CFArray>() else {
         return Err(ReadError::Platform("AXWindows was not an array".into()));
     };
     let windows = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(windows) };
+    if windows.len() == 0 {
+        return single_window_fallback(&application, window_id);
+    }
     for index in 0..windows.len() {
         let Some(value) = windows.get(index) else {
             continue;
@@ -168,6 +171,66 @@ pub(crate) fn locate_window(
         }
     }
     Ok(None)
+}
+
+/// The window attributes that can still name one window while `AXWindows` is
+/// empty. Focused first: that is the window the user is looking at.
+const SINGLE_WINDOW_FALLBACK_ATTRIBUTES: [&str; 2] = ["AXFocusedWindow", "AXMainWindow"];
+
+/// Recover one window's element when enumeration returned nothing.
+///
+/// This is deliberately a single-window fallback, never an enumeration
+/// substitute: `AXFocusedWindow` / `AXMainWindow` name at most one window each,
+/// and the caller must still prove identity through the resolved CGWindowID.
+fn single_window_fallback(
+    application: &AXUIElement,
+    window_id: WindowId,
+) -> Result<Option<CFRetained<AXUIElement>>, ReadError> {
+    let candidates = SINGLE_WINDOW_FALLBACK_ATTRIBUTES.into_iter().map(|name| {
+        let value = copy_attribute(application, name)?;
+        Ok(value
+            .and_then(|value| value.downcast::<AXUIElement>().ok())
+            .map(|element| {
+                unsafe {
+                    let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+                }
+                element
+            }))
+    });
+    first_matching_candidate(candidates, |element| window_id_of(element), window_id)
+}
+
+/// Pick the first candidate that resolves to `requested`, in order.
+///
+/// An unreadable candidate is skipped so a missing `AXFocusedWindow` cannot
+/// hide a readable `AXMainWindow`; the first read error is only returned when
+/// no candidate matched, because a failure to read is not proof the window is
+/// absent (ADR-0032).
+fn first_matching_candidate<T>(
+    candidates: impl IntoIterator<Item = Result<Option<T>, ReadError>>,
+    mut identity: impl FnMut(&T) -> Result<Option<WindowId>, ReadError>,
+    requested: WindowId,
+) -> Result<Option<T>, ReadError> {
+    let mut first_error = None;
+    for candidate in candidates {
+        match candidate {
+            Ok(Some(candidate)) => match identity(&candidate) {
+                Ok(Some(window_id)) if window_id == requested => return Ok(Some(candidate)),
+                Ok(_) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
+            },
+            Ok(None) => {}
+            Err(error) => {
+                first_error.get_or_insert(error);
+            }
+        }
+    }
+    match first_error {
+        Some(error) => Err(error),
+        None => Ok(None),
+    }
 }
 
 pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadError> {
@@ -818,11 +881,11 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
 mod tests {
     use super::{
         ControlAvailability, ControlButtonAttempt, FocusSource, MESSAGING_TIMEOUT_SECONDS,
-        StandInControlCapabilities, ax_error, finish_control_with_button, focus_sources,
-        merge_attempt_error, resolve_button_attempt, resolve_control_capabilities,
+        StandInControlCapabilities, ax_error, finish_control_with_button, first_matching_candidate,
+        focus_sources, merge_attempt_error, resolve_button_attempt, resolve_control_capabilities,
     };
     use objc2_application_services::AXError;
-    use spool_domain::{ProcessId, ReadError, WindowWriteError};
+    use spool_domain::{ProcessId, ReadError, WindowId, WindowWriteError};
     use std::cell::Cell;
 
     /// `-25204` (`kAXErrorCannotComplete`) from the system-wide element must
@@ -1063,6 +1126,79 @@ mod tests {
                 "window exposes no pressable AXFullScreenButton; AXFullScreen is not settable"
                     .into()
             )
+        );
+    }
+
+    /// The single-window fallback only answers for the requested window, and
+    /// only from the attributes it is given, in order.
+    #[test]
+    fn the_single_window_fallback_matches_only_the_requested_window() {
+        let identity =
+            |window_id: &WindowId| -> Result<Option<WindowId>, ReadError> { Ok(Some(*window_id)) };
+
+        // The focused window is a different one; the main window is the target.
+        assert_eq!(
+            first_matching_candidate(
+                [Ok(Some(WindowId(2))), Ok(Some(WindowId(1)))],
+                identity,
+                WindowId(1),
+            ),
+            Ok(Some(WindowId(1))),
+            "a candidate that is not the requested window must not be accepted"
+        );
+
+        // Neither attribute names the target: no match, not a wrong element.
+        assert_eq!(
+            first_matching_candidate(
+                [Ok(Some(WindowId(2))), Ok(Some(WindowId(3)))],
+                identity,
+                WindowId(1),
+            ),
+            Ok(None)
+        );
+
+        // No focused window at all still leaves the main window to try.
+        assert_eq!(
+            first_matching_candidate([Ok(None), Ok(Some(WindowId(1)))], identity, WindowId(1)),
+            Ok(Some(WindowId(1)))
+        );
+
+        // An unreadable focused attribute must not hide a readable main window.
+        assert_eq!(
+            first_matching_candidate(
+                [
+                    Err(ReadError::Timeout("AXFocusedWindow".into())),
+                    Ok(Some(WindowId(1))),
+                ],
+                identity,
+                WindowId(1),
+            ),
+            Ok(Some(WindowId(1)))
+        );
+    }
+
+    /// A failed read is not proof the window is absent: with no candidate left
+    /// to match, the read error is the answer ADR-0032 wants.
+    #[test]
+    fn the_single_window_fallback_surfaces_a_read_failure_when_nothing_matches() {
+        assert_eq!(
+            first_matching_candidate(
+                [
+                    Err(ReadError::Timeout("AXFocusedWindow".into())),
+                    Ok(Some(WindowId(2))),
+                ],
+                |window_id: &WindowId| Ok(Some(*window_id)),
+                WindowId(1),
+            ),
+            Err(ReadError::Timeout("AXFocusedWindow".into()))
+        );
+        assert_eq!(
+            first_matching_candidate(
+                [Ok::<_, ReadError>(None), Ok(None)],
+                |window_id: &WindowId| Ok(Some(*window_id)),
+                WindowId(1),
+            ),
+            Ok(None)
         );
     }
 }

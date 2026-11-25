@@ -906,6 +906,7 @@ struct TestObserver {
     calls: Rc<RefCell<Vec<Vec<ProcessId>>>>,
     starts: Rc<RefCell<usize>>,
     stops: Rc<RefCell<usize>>,
+    reregisters: Rc<RefCell<usize>>,
 }
 
 impl WindowObserving for TestObserver {
@@ -929,6 +930,10 @@ impl WindowObserving for TestObserver {
 
     fn observed_application_count(&self) -> usize {
         0
+    }
+
+    fn reregister_windows(&mut self) {
+        *self.reregisters.borrow_mut() += 1;
     }
 }
 
@@ -4354,6 +4359,25 @@ fn drag_tree() -> spool_domain::ContainerNode {
         ],
         Some(vec![0.5, 0.5]),
     )
+}
+
+/// `AXWindows` only lists the active Space's windows, so an application first
+/// observed on another Space has no window notifications. A Space change must
+/// ask the observer to re-enumerate the tracked applications.
+#[test]
+fn a_space_change_reregisters_the_observed_applications() {
+    let scenario = scripted_scenario(&[1]);
+    let observer = scenario.observer.clone();
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+
+    host.on_system_event(SystemEvent::SpaceChanged);
+
+    assert_eq!(
+        observer.reregister_count(),
+        1,
+        "the active Space change is the moment the tracked applications' windows become enumerable"
+    );
 }
 
 #[test]

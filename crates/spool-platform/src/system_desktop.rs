@@ -1,15 +1,81 @@
 use spool_domain::{
-    DisplayAndSpaceReading, DisplayId, DisplayInfo, LiveWindow, PermissionReading,
-    PermissionStatus, PointerReading, PointerWriting, ProcessId, ReadError, SpaceId, SpaceInfo,
-    SpaceSwitchOutcome, SpaceSwitching, Window, WindowFact, WindowFilterOptions, WindowId,
-    WindowLimits, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
+    DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
+    ProcessId, ReadError, SpaceId, SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, Window,
+    WindowFact, WindowFilterOptions, WindowId, WindowLimits, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::{Arc, Mutex};
 
 /// Production adapter implementing every read-only desktop capability port.
 #[derive(Debug, Clone)]
 pub struct SystemDesktop {
     snapshots: super::window_snapshot::WindowSnapshotCache,
+    /// When the composition root supplies a desktop sink, one diagnostic per
+    /// application per snapshot generation records an `AXWindows` read that
+    /// came back empty while the application still owns real windows. Only the
+    /// engine's desktop gets one; the stand-in presenter and snapshot worker
+    /// read the same shared cache.
+    enumeration_gap_reporter: Option<Arc<EnumerationGapReporter>>,
+}
+
+/// Records the snapshot generations' `AXWindows` enumeration gaps.
+///
+/// A generation is read once per visible display, so the generation id is the
+/// bound the diagnostic needs: one line per application per snapshot, never one
+/// per read or per window.
+struct EnumerationGapReporter {
+    diagnostics: Arc<dyn DiagnosticsReporting + Send + Sync>,
+    reported: Mutex<HashSet<(u64, ProcessId)>>,
+}
+
+impl std::fmt::Debug for EnumerationGapReporter {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("EnumerationGapReporter")
+            .finish_non_exhaustive()
+    }
+}
+
+impl EnumerationGapReporter {
+    fn new(diagnostics: Arc<dyn DiagnosticsReporting + Send + Sync>) -> Self {
+        Self {
+            diagnostics,
+            reported: Mutex::new(HashSet::new()),
+        }
+    }
+
+    fn report(
+        &self,
+        snapshot_generation: u64,
+        gaps: &[super::window_snapshot::WindowEnumerationGap],
+    ) {
+        if gaps.is_empty() {
+            return;
+        }
+        let mut reported = self
+            .reported
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Only the newest generation can still be read; older entries can
+        // never suppress a later report, so drop them instead of growing.
+        reported.retain(|(generation, _)| *generation == snapshot_generation);
+        for gap in gaps {
+            if !reported.insert((snapshot_generation, gap.pid)) {
+                continue;
+            }
+            let mut fields = BTreeMap::new();
+            fields.insert("pid".into(), gap.pid.0.to_string());
+            fields.insert("windows".into(), gap.real_windows.to_string());
+            self.diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Notice,
+                "AXWindows enumerated no window: the application has no on-screen window on the active Space",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
+    }
 }
 
 impl Default for SystemDesktop {
@@ -74,11 +140,31 @@ impl SystemDesktop {
     pub fn new() -> Self {
         Self {
             snapshots: super::window_snapshot::WindowSnapshotCache::shared(),
+            enumeration_gap_reporter: None,
+        }
+    }
+
+    /// A desktop that records each snapshot generation's enumeration gaps.
+    ///
+    /// `AXWindows` answers with the active Space's windows only, so an
+    /// application whose windows are elsewhere is silently unenumerated. The
+    /// engine's desktop owns the `desktop` diagnostic category and is the one
+    /// that reads every generation, so it is the one that reports them.
+    pub fn with_diagnostics(diagnostics: Arc<dyn DiagnosticsReporting + Send + Sync>) -> Self {
+        Self {
+            snapshots: super::window_snapshot::WindowSnapshotCache::shared(),
+            enumeration_gap_reporter: Some(Arc::new(EnumerationGapReporter::new(diagnostics))),
         }
     }
 
     fn invalidate_window_snapshot(&self) {
         self.snapshots.invalidate();
+    }
+
+    fn report_enumeration_gaps(&self, snapshot: &super::window_snapshot::WindowSnapshot) {
+        if let Some(reporter) = &self.enumeration_gap_reporter {
+            reporter.report(snapshot.request_id, &snapshot.enumeration_gaps);
+        }
     }
 }
 
@@ -157,6 +243,7 @@ impl WindowReading for SystemDesktop {
         };
         let own_process = ProcessId(std::process::id() as i32);
         let snapshot = self.snapshots.current()?;
+        self.report_enumeration_gaps(&snapshot);
         let candidates = snapshot
             .windows
             .iter()
@@ -289,6 +376,7 @@ impl WindowReading for SystemDesktop {
                     .collect();
             }
         };
+        self.report_enumeration_gaps(&snapshot);
         window_ids
             .iter()
             .map(|window_id| {
@@ -578,13 +666,15 @@ fn rects_intersect(display: spool_domain::Rect, window: Option<spool_domain::Rec
 
 #[cfg(test)]
 mod tests {
-    use super::select_standard_windows;
+    use super::{EnumerationGapReporter, select_standard_windows};
     use crate::accessibility::AXWindowFacts;
-    use crate::window_snapshot::WindowSnapshot;
+    use crate::window_snapshot::{WindowEnumerationGap, WindowSnapshot};
     use spool_domain::{
-        ProcessId, ReadError, Rect, Window, WindowFilterOptions, WindowId, WindowLayer,
+        DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId, ReadError, Rect, Window,
+        WindowFilterOptions, WindowId, WindowLayer,
     };
     use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
     use std::time::Instant;
 
     fn window(id: u32, pid: i32) -> Window {
@@ -626,6 +716,7 @@ mod tests {
             facts_by_window,
             errors_by_window,
             errors_by_pid,
+            enumeration_gaps: Vec::new(),
             hidden_by_pid: HashMap::new(),
             focused: Ok(None),
             capture_error: None,
@@ -721,5 +812,68 @@ mod tests {
         );
 
         assert_eq!(select(&snapshot), Ok(Vec::new()));
+    }
+
+    #[derive(Default)]
+    struct Recorded(Arc<Mutex<Vec<DiagnosticEvent>>>);
+
+    impl DiagnosticsReporting for Recorded {
+        fn is_enabled(&self, _level: DiagnosticLevel) -> bool {
+            true
+        }
+
+        fn report(&self, event: DiagnosticEvent) {
+            self.0.lock().expect("diagnostics lock").push(event);
+        }
+    }
+
+    /// One snapshot generation is read once per visible display, so a gap must
+    /// produce one line per application per snapshot — not one per read.
+    #[test]
+    fn an_enumeration_gap_is_reported_once_per_application_per_snapshot() {
+        let recorded = Recorded::default();
+        let events = Arc::clone(&recorded.0);
+        let reporter = EnumerationGapReporter::new(Arc::new(recorded));
+        let gaps = [
+            WindowEnumerationGap {
+                pid: ProcessId(7),
+                real_windows: 3,
+            },
+            WindowEnumerationGap {
+                pid: ProcessId(8),
+                real_windows: 1,
+            },
+        ];
+
+        reporter.report(4, &gaps);
+        reporter.report(4, &gaps);
+        assert_eq!(
+            events.lock().expect("events").len(),
+            2,
+            "a repeated read of the same generation must not repeat its diagnostics"
+        );
+        {
+            let events = events.lock().expect("events");
+            assert_eq!(events[0].level, DiagnosticLevel::Notice);
+            assert!(
+                events[0]
+                    .message
+                    .contains("no on-screen window on the active Space"),
+                "the diagnostic must say why AXWindows was empty: {}",
+                events[0].message
+            );
+            assert_eq!(events[0].fields.get("pid").map(String::as_str), Some("7"));
+            assert_eq!(
+                events[0].fields.get("windows").map(String::as_str),
+                Some("3")
+            );
+        }
+
+        reporter.report(5, &gaps);
+        assert_eq!(
+            events.lock().expect("events").len(),
+            4,
+            "a later generation is a new fact and is reported again"
+        );
     }
 }

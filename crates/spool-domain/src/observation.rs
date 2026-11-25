@@ -58,6 +58,15 @@ pub trait WindowObserving {
     fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure>;
     fn remove_application(&mut self, pid: ProcessId);
     fn observed_application_count(&self) -> usize;
+
+    /// Re-enumerate the windows of every tracked application.
+    ///
+    /// `AXWindows` only lists the windows on the active Space, so an
+    /// application first observed while its windows were elsewhere has no
+    /// window notifications registered. The engine calls this when the active
+    /// Space changes; implementations must be idempotent and must not add a
+    /// notification the observation already holds.
+    fn reregister_windows(&mut self) {}
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
