@@ -46,9 +46,11 @@ impl SystemWindowWriter {
         element: &objc2_application_services::AXUIElement,
         frame: Rect,
     ) -> Result<(), WindowWriteError> {
-        super::accessibility::set_position(element, "AXPosition", frame.origin)?;
-        super::accessibility::set_size(element, "AXSize", frame.size)?;
-        super::accessibility::set_position(element, "AXPosition", frame.origin)
+        run_frame_protocol(
+            frame,
+            |size| super::accessibility::set_size(element, "AXSize", size),
+            |origin| super::accessibility::set_position(element, "AXPosition", origin),
+        )
     }
 
     fn invalidate_snapshot() {
@@ -165,6 +167,34 @@ impl WindowWriting for SystemWindowWriter {
     }
 }
 
+/// One frame-write step, named so tests can assert the protocol order.
+#[cfg(test)]
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FrameWrite {
+    Position(spool_domain::Point),
+    Size(spool_domain::Size),
+}
+
+/// Writes one frame as `size → position → size`.
+///
+/// Never reorder this to `position → size`. macOS clamps every `AXSize` write
+/// to what fits on the display the window is currently on, so a size written
+/// after the move is clamped against the *old* display; the window would land
+/// on the new display with a truncated frame. Writing the size first, moving,
+/// and writing the same size again gives the window its full size on the
+/// display it now occupies. yabai, AeroSpace, Silica, Hammerspoon and
+/// Rectangle all use this order for exactly this reason
+/// (`.scratch/wm-research/window-management-comparison.md` §3.1).
+fn run_frame_protocol(
+    frame: Rect,
+    mut write_size: impl FnMut(spool_domain::Size) -> Result<(), WindowWriteError>,
+    mut write_position: impl FnMut(spool_domain::Point) -> Result<(), WindowWriteError>,
+) -> Result<(), WindowWriteError> {
+    write_size(frame.size)?;
+    write_position(frame.origin)?;
+    write_size(frame.size)
+}
+
 fn clamp_axis(value: f64, minimum: Option<f64>, maximum: Option<f64>) -> f64 {
     let mut value = value;
     if let Some(minimum) = minimum.filter(|minimum| *minimum > 0.0) {
@@ -180,5 +210,77 @@ fn map_read_error(error: spool_domain::ReadError) -> WindowWriteError {
     match error {
         spool_domain::ReadError::AccessibilityDenied => WindowWriteError::AccessibilityDenied,
         other => WindowWriteError::Platform(other.to_string()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FrameWrite, run_frame_protocol};
+    use spool_domain::{Rect, WindowWriteError};
+    use std::cell::RefCell;
+
+    /// Records every step the protocol issues, optionally failing the write at
+    /// `fail_at` (zero-based) to lock the error semantics.
+    fn record(
+        frame: Rect,
+        fail_at: Option<usize>,
+    ) -> (Vec<FrameWrite>, Result<(), WindowWriteError>) {
+        let writes = RefCell::new(Vec::new());
+        let write = |step: FrameWrite| {
+            let mut writes = writes.borrow_mut();
+            let index = writes.len();
+            writes.push(step);
+            if fail_at == Some(index) {
+                Err(WindowWriteError::AccessibilityDenied)
+            } else {
+                Ok(())
+            }
+        };
+        let result = run_frame_protocol(
+            frame,
+            |size| write(FrameWrite::Size(size)),
+            |origin| write(FrameWrite::Position(origin)),
+        );
+        (writes.into_inner(), result)
+    }
+
+    /// macOS clamps a size write to what fits on the display the window is
+    /// currently on. The protocol therefore writes size, moves the window, and
+    /// writes the same size again so the window reaches its full size on the
+    /// display it now occupies (see `run_frame_protocol`).
+    #[test]
+    fn the_frame_protocol_writes_size_position_size() {
+        let frame = Rect::new(120.0, 80.0, 900.0, 600.0);
+        let (writes, result) = record(frame, None);
+
+        assert!(result.is_ok(), "an accepting writer completes the protocol");
+        assert_eq!(
+            writes,
+            vec![
+                FrameWrite::Size(frame.size),
+                FrameWrite::Position(frame.origin),
+                FrameWrite::Size(frame.size),
+            ],
+            "size is written before and after the move, and both writes carry the same size"
+        );
+    }
+
+    /// A failing step ends the protocol exactly where it failed: the error is
+    /// returned unchanged and nothing later is attempted, matching the
+    /// `?`-chained semantics this protocol has always had.
+    #[test]
+    fn a_failed_write_stops_the_protocol_without_a_retry() {
+        let frame = Rect::new(120.0, 80.0, 900.0, 600.0);
+        let (writes, result) = record(frame, Some(1));
+
+        assert!(matches!(result, Err(WindowWriteError::AccessibilityDenied)));
+        assert_eq!(
+            writes,
+            vec![
+                FrameWrite::Size(frame.size),
+                FrameWrite::Position(frame.origin),
+            ],
+            "no step after the failed position write is attempted"
+        );
     }
 }
