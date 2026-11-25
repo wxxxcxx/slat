@@ -409,16 +409,13 @@ impl ObserverWorker {
                         if !self.observations.contains_key(&pid) {
                             continue;
                         }
-                        match self.register_windows(pid) {
-                            Ok(appeared) => {
-                                for window_id in appeared {
-                                    self.emit(WindowFactChange::Appeared(window_id));
-                                }
+                        // A background refresh is retried by the next Space
+                        // change; recording it as a failure would drop the
+                        // application's observation entirely.
+                        if let Ok(appeared) = self.register_windows(pid) {
+                            for window_id in appeared {
+                                self.emit(WindowFactChange::Appeared(window_id));
                             }
-                            // A background refresh is retried by the next Space
-                            // change; recording it as a failure would drop the
-                            // application's observation entirely.
-                            Err(_) => {}
                         }
                     }
                 }

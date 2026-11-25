@@ -277,7 +277,7 @@ pub(crate) fn locate_window(
         return Err(ReadError::Platform("AXWindows was not an array".into()));
     };
     let windows = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(windows) };
-    if windows.len() == 0 {
+    if windows.is_empty() {
         return single_window_fallback(&application, window_id);
     }
     for index in 0..windows.len() {
@@ -314,11 +314,8 @@ fn single_window_fallback(
         let value = copy_attribute(application, name)?;
         Ok(value
             .and_then(|value| value.downcast::<AXUIElement>().ok())
-            .map(|element| {
-                unsafe {
-                    let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
-                }
-                element
+            .inspect(|element| unsafe {
+                let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
             }))
     });
     first_matching_candidate(candidates, |element| window_id_of(element), window_id)
