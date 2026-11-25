@@ -89,12 +89,18 @@ keys = {
   { chord = "alt+4", action = "switchSpace", spaceId = "4" },
   { chord = "alt+5", action = "switchSpace", spaceId = "5" },
   { chord = "alt+6", action = "switchSpace", spaceId = "6" },
+  { chord = "alt+7", action = "switchSpace", spaceId = "7" },
+  { chord = "alt+8", action = "switchSpace", spaceId = "8" },
+  { chord = "alt+9", action = "switchSpace", spaceId = "9" },
   { chord = "alt+shift+1", action = "moveContainerToSpace", spaceId = "1" },
   { chord = "alt+shift+2", action = "moveContainerToSpace", spaceId = "2" },
   { chord = "alt+shift+3", action = "moveContainerToSpace", spaceId = "3" },
   { chord = "alt+shift+4", action = "moveContainerToSpace", spaceId = "4" },
   { chord = "alt+shift+5", action = "moveContainerToSpace", spaceId = "5" },
   { chord = "alt+shift+6", action = "moveContainerToSpace", spaceId = "6" },
+  { chord = "alt+shift+7", action = "moveContainerToSpace", spaceId = "7" },
+  { chord = "alt+shift+8", action = "moveContainerToSpace", spaceId = "8" },
+  { chord = "alt+shift+9", action = "moveContainerToSpace", spaceId = "9" },
 
   -- Move keyboard focus between displays.
   { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },

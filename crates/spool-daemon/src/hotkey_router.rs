@@ -293,6 +293,21 @@ mod tests {
                 params(&[("spaceId", "6")]),
             ),
             (
+                "alt+7",
+                spool_ipc::RPCMethod::SwitchSpace,
+                params(&[("spaceId", "7")]),
+            ),
+            (
+                "alt+8",
+                spool_ipc::RPCMethod::SwitchSpace,
+                params(&[("spaceId", "8")]),
+            ),
+            (
+                "alt+9",
+                spool_ipc::RPCMethod::SwitchSpace,
+                params(&[("spaceId", "9")]),
+            ),
+            (
                 "alt+shift+1",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
                 params(&[("spaceId", "1")]),
@@ -321,6 +336,21 @@ mod tests {
                 "alt+shift+6",
                 spool_ipc::RPCMethod::MoveContainerToSpace,
                 params(&[("spaceId", "6")]),
+            ),
+            (
+                "alt+shift+7",
+                spool_ipc::RPCMethod::MoveContainerToSpace,
+                params(&[("spaceId", "7")]),
+            ),
+            (
+                "alt+shift+8",
+                spool_ipc::RPCMethod::MoveContainerToSpace,
+                params(&[("spaceId", "8")]),
+            ),
+            (
+                "alt+shift+9",
+                spool_ipc::RPCMethod::MoveContainerToSpace,
+                params(&[("spaceId", "9")]),
             ),
             (
                 "ctrl+alt+h",
@@ -364,7 +394,7 @@ mod tests {
             ),
             ("ctrl+alt+shift+cmd+q", spool_ipc::RPCMethod::Quit, None),
         ];
-        assert_eq!(bindings.len(), 44);
+        assert_eq!(bindings.len(), 50);
         assert_eq!(bindings.len(), expected.len());
         for (binding, (chord, method, expected_params)) in bindings.into_iter().zip(expected) {
             assert_eq!(binding.chord, KeyChord::parse(chord).unwrap());

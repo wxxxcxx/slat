@@ -173,12 +173,18 @@ keys = {
   { chord = "alt+4", action = "switchSpace", spaceId = "4" },
   { chord = "alt+5", action = "switchSpace", spaceId = "5" },
   { chord = "alt+6", action = "switchSpace", spaceId = "6" },
+  { chord = "alt+7", action = "switchSpace", spaceId = "7" },
+  { chord = "alt+8", action = "switchSpace", spaceId = "8" },
+  { chord = "alt+9", action = "switchSpace", spaceId = "9" },
   { chord = "alt+shift+1", action = "moveContainerToSpace", spaceId = "1" },
   { chord = "alt+shift+2", action = "moveContainerToSpace", spaceId = "2" },
   { chord = "alt+shift+3", action = "moveContainerToSpace", spaceId = "3" },
   { chord = "alt+shift+4", action = "moveContainerToSpace", spaceId = "4" },
   { chord = "alt+shift+5", action = "moveContainerToSpace", spaceId = "5" },
   { chord = "alt+shift+6", action = "moveContainerToSpace", spaceId = "6" },
+  { chord = "alt+shift+7", action = "moveContainerToSpace", spaceId = "7" },
+  { chord = "alt+shift+8", action = "moveContainerToSpace", spaceId = "8" },
+  { chord = "alt+shift+9", action = "moveContainerToSpace", spaceId = "9" },
 
   -- Move keyboard focus between displays.
   { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
@@ -195,6 +201,13 @@ keys = {
   { chord = "ctrl+alt+shift+cmd+q", action = "quit" },
 }
 ```
+
+**Space 号不是序号。** `switchSpace` / `moveContainerToSpace` 的 `spaceId` 是 macOS 给该
+Space 的**真实 id**（本机形如 `1`、`3987`、`3794`、`5133`），默认键位里的 `"1"`…`"9"`
+只是这些 id 的字面值，不会按「第几个 Space」去换算。目标 id 不在目标显示器的 Space 列表里
+时，快捷键明确失败并留下诊断，不会退化成「切到最接近的那个」或静默 no-op（ADR-0033）；
+所以默认的 `alt+2`…`alt+9` 在本机大多会失败，直到你把对应 Space 的真实 id 填进去
+（`spool status` 会列出 Space 事实）。
 
 ### 状态底板（backdrop）
 

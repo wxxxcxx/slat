@@ -651,7 +651,7 @@ mod tests {
         assert_eq!(config.backdrop, defaults.backdrop);
         assert_eq!(config.ratio_presets, defaults.ratio_presets);
         assert_eq!(config.ratio_step, 0.05);
-        assert_eq!(config.key_bindings.len(), 44);
+        assert_eq!(config.key_bindings.len(), 50);
         let chords = config
             .key_bindings
             .iter()
@@ -664,7 +664,7 @@ mod tests {
                 .map(|binding| binding.chord)
                 .collect::<std::collections::HashSet<_>>()
                 .len(),
-            44
+            50
         );
         for required in [
             "alt+home",
@@ -684,6 +684,29 @@ mod tests {
         }
         for removed in ["alt+p", "alt+c", "alt+v", "alt+t"] {
             assert!(!chords.iter().any(|chord| chord == removed));
+        }
+        for digit in 1..=9 {
+            let space = SpaceId(digit);
+            let switch_chord = format!("alt+{digit}");
+            assert!(
+                config.key_bindings.iter().any(|binding| {
+                    binding.chord.to_string() == switch_chord
+                        && binding.command == HotkeyCommand::SwitchSpace(SpaceTarget::Id(space))
+                }),
+                "{switch_chord}"
+            );
+            let move_chord = format!("alt+shift+{digit}");
+            assert!(
+                config.key_bindings.iter().any(|binding| {
+                    binding.chord.to_string() == move_chord
+                        && binding.command
+                            == HotkeyCommand::MoveContainerToSpace {
+                                target: SpaceTarget::Id(space),
+                                follow: false,
+                            }
+                }),
+                "{move_chord}"
+            );
         }
         assert_eq!(config.key_bindings[0].command, HotkeyCommand::Reconcile);
     }
