@@ -171,11 +171,45 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert status["data"]["schema"] == "spool-rpc-v1"
         assert status["data"]["managedWindows"] == "0"
         assert status["data"]["tilingEnabled"] is True
+        # A missing config is a supported state: the daemon runs on the bundled
+        # defaults and never creates init.lua. Assert the defaults actually
+        # reached the engine instead of asserting a file exists.
         config_path = root / "init.lua"
-        if not config_path.exists():
-            raise AssertionError("the Rust daemon did not create its bundled init.lua")
-        if '"configGap":12' not in read_log(log_path):
-            raise AssertionError("the Rust daemon did not load the shared LayoutConfig value")
+        if config_path.exists():
+            raise AssertionError(
+                "the Rust daemon must not create init.lua for a missing config"
+            )
+        if (
+            "using built-in defaults (the file is not created automatically)"
+            not in read_log(root / "daemon.out")
+        ):
+            raise AssertionError(
+                "the Rust daemon did not report built-in defaults for a missing config"
+            )
+        start = next(
+            (
+                json.loads(line)["fields"]
+                for line in read_log(log_path).splitlines()
+                if '"stage":"start"' in line
+            ),
+            None,
+        )
+        if start is None:
+            raise AssertionError("the Rust daemon did not log its startup config")
+        if start["config"] != str(config_path):
+            raise AssertionError(f"daemon read the wrong config path: {start['config']!r}")
+        if start["configSpacePadding"] != {"top": 6, "bottom": 6, "left": 6, "right": 6}:
+            raise AssertionError(
+                f"daemon did not resolve the default space padding: {start['configSpacePadding']!r}"
+            )
+        if start["configContainerPadding"] != 6:
+            raise AssertionError(
+                f"daemon did not resolve the default container padding: {start['configContainerPadding']!r}"
+            )
+        if start["keyBindings"] <= 0:
+            raise AssertionError(
+                "daemon did not resolve the bundled default keybindings"
+            )
 
         status_cli = run([str(binary), "status"], env=env)
         assert "Daemon State (via Local IPC):      🟢 Active" in status_cli.stdout
@@ -199,6 +233,9 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert quit_response["success"] is True
         assert quit_response["data"] == {"status": "shutting_down", "unrestored": 0}
         wait_exit(daemon, 0)
+        assert not config_path.exists(), (
+            "a full daemon lifecycle must never create init.lua"
+        )
         assert not socket_path.exists(), "quit must remove the socket"
         assert_log_stages(log_path)
         text = read_log(log_path)
@@ -1818,7 +1855,7 @@ def config_surface(binary: Path, root: Path) -> None:
         raise AssertionError("config check rewrote a valid file")
 
     for label, source in (
-        ("type error", "gap = 'wide'\n"),
+        ("type error", "containerPadding = 'wide'\n"),
         ("syntax error", "gap = = 3\n"),
         ("runtime error", "assert(false, 'boom')\n"),
         ("budget error", "while true do end\n"),
@@ -1843,7 +1880,10 @@ def config_surface(binary: Path, root: Path) -> None:
     if written != default_path.read_bytes():
         raise AssertionError("config reset did not write the bundled default byte-for-byte")
     check(["config", "check"], 0, "ok")
-    effective = check(["config", "effective"], 0, "keys: 41")
+    bundled_keys = sum(
+        1 for line in default_path.read_text().splitlines() if "{ chord =" in line
+    )
+    effective = check(["config", "effective"], 0, f"keys: {bundled_keys}")
     for removed in ("alt+p ", "alt+c ", "alt+v ", "alt+t "):
         if removed in effective[1]:
             raise AssertionError(f"obsolete default chord remained active: {removed!r}")
