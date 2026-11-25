@@ -362,6 +362,18 @@ _避免_：Managed Space（会误解为其中所有窗口都受管）、Workspac
 **Visible Space（可见 Space）**：
 某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。每个 Visible Space 只有一个 owner display，其几何取该屏的 `visibleFrame`；同一 Space 出现在多块屏时，活动显示器优先，否则取显示器列表中的第一块。
 
+**Space Switch（Space 切换，`switch_space`）**：
+显式把某块显示器切到目标 Space 的操作，用户入口是 `space switch` 命令与 `switchSpace` 热键。它必须走系统真实过渡并回读确认；失败时明确报告，不用部分写入冒充成功。见 ADR-0033。
+_避免_：Space 跳转、workspace switch（前者暗示用户没有要求的切换，后者混入 i3 语义）
+
+**Displayed Space Set（显示中的 Space 集合）**：
+一块显示器此刻真正被合成的 Space 集合；过渡正确时每块活动显示器只显示一个 Space。它与 `current_space` 指针是两回事：指针可以指向目标，而集合仍同时包含源与目标，表现为两个 Space 的窗口和菜单栏一起显示。见 ADR-0033。
+_避免_：On-Screen Window Set（那是窗口并集，不是 Space 集合）、当前 Space（只是指针）
+
+**Synthesized Space Transition（合成 Space 过渡）**：
+通过合成系统手势事件（默认）或系统 `Ctrl+Fn+←/→` 快捷键事件（配置要求动画）让 macOS 自己完成 Space 切换。它是唯一被接受的切换方式，需要 Accessibility 授权，没有私有 set 降级。见 ADR-0033。
+_避免_：直接 set、私有切 Space（前者就是本 ADR 修掉的根因）
+
 **Global Membership Reconcile（全局成员对账）**：
 用一次 session-wide 窗口存在性与 Space 归属事实，把每个 Known Space 的树、浮动层、分类缓存与 proxy 注册收敛到一致。它只修改内存成员状态，不执行真实窗口布局写入；不可见 Space 的 `onscreen=false` 不等于关闭。
 _避免_：全局重排（它不重建 Window Chain 或 Slot Profile）
