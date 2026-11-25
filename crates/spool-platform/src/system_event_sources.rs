@@ -58,8 +58,11 @@ impl SystemEventSources {
         event: SystemEvent,
     ) {
         let callback = Rc::clone(&self.on_event);
-        let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
-            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized();
+        let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
+            let pid = application_pid(unsafe { notification.as_ref() });
+            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized(
+                invalidation_scope(event, pid),
+            );
             if let Some(callback) = callback.borrow_mut().as_mut() {
                 callback(event);
             }
@@ -79,7 +82,9 @@ impl SystemEventSources {
             let Some(pid) = application_pid(unsafe { notification.as_ref() }) else {
                 return;
             };
-            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized();
+            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized(
+                crate::window_snapshot::InvalidationScope::Inventory,
+            );
             if let Some(callback) = callback.borrow_mut().as_mut() {
                 callback(SystemEvent::ApplicationTerminated(pid));
             }
@@ -309,6 +314,24 @@ fn key_modifiers(flags: NSEventModifierFlags) -> KeyModifiers {
         modifiers.insert(KeyModifiers::SHIFT);
     }
     modifiers
+}
+
+/// What one workspace notification can contradict in the published snapshot.
+///
+/// Activation, hiding and unhiding change one application's facts; a launch,
+/// termination, Space change or display change can change which windows exist
+/// or which ones `AXWindows` enumerates at all.
+fn invalidation_scope(
+    event: SystemEvent,
+    pid: Option<ProcessId>,
+) -> crate::window_snapshot::InvalidationScope {
+    use crate::window_snapshot::InvalidationScope as Scope;
+    match event {
+        SystemEvent::ApplicationActivated
+        | SystemEvent::ApplicationHidden
+        | SystemEvent::ApplicationUnhidden => pid.map_or(Scope::Inventory, Scope::Application),
+        _ => Scope::Inventory,
+    }
 }
 
 fn application_pid(notification: &NSNotification) -> Option<ProcessId> {

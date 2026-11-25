@@ -49,6 +49,11 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
 
     let (downstream_tap, downstream_source) = start_downstream_hotkey_tap()?;
     DOWNSTREAM_HOTKEY_KEY_DOWNS.store(0, Ordering::SeqCst);
+    // Let the session tap chain settle after the taps this probe just created
+    // and the synthetic pointer events that preceded it. A key-down posted in
+    // the same turn as tap creation is not guaranteed to reach the tail tap,
+    // which this case reads as "the miss escaped the consuming tap".
+    pump_main_loop(Duration::from_millis(300));
     let exact_modifiers = ModifierSnapshot(ModifierSnapshot::CONTROL | ModifierSnapshot::OPTION);
 
     post_probe_hotkey(reconcile_chord.key_code, exact_modifiers)?;

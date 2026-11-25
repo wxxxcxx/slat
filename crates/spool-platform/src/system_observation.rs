@@ -237,7 +237,7 @@ struct ObserverWorker {
 
 impl ObserverWorker {
     fn emit(&self, change: WindowFactChange) {
-        WindowSnapshotCache::invalidate_if_initialized();
+        WindowSnapshotCache::invalidate_if_initialized(observation_scope(change));
         if self.shared.event_tx.send(change).is_ok() {
             let observer_id = self.shared.observer_id;
             crate::dispatch_async_to_main(move || drain_observer_events(observer_id));
@@ -828,6 +828,22 @@ fn add_notification(
             "AXObserverAddNotification({name}) failed with AXError({})",
             error.0
         ))
+    }
+}
+
+/// What one AX notification can contradict in the published snapshot.
+///
+/// A move, resize, minimize or restore changes one window's facts. A window
+/// that appeared or vanished changes the window list itself, which is only a
+/// fact once the whole inventory has been read again (ADR-0032).
+fn observation_scope(change: WindowFactChange) -> crate::window_snapshot::InvalidationScope {
+    use crate::window_snapshot::InvalidationScope as Scope;
+    match change {
+        WindowFactChange::Appeared(_) | WindowFactChange::Vanished(_) => Scope::Inventory,
+        WindowFactChange::Moved(window_id)
+        | WindowFactChange::Resized(window_id)
+        | WindowFactChange::Minimized(window_id)
+        | WindowFactChange::Restored(window_id) => Scope::Window(window_id),
     }
 }
 

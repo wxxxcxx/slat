@@ -1631,6 +1631,36 @@ fn probe_space_switch(
     }
 }
 
+/// Read one helper frame until the restore precondition holds.
+///
+/// A write request only asks the application to move; the Accessibility frame
+/// it reports lands a few generations later, and the write itself invalidates
+/// the facts read before it. Twenty pumped turns of 100 ms bound the wait; a
+/// frame that never reaches the predicate still fails with the last one read.
+fn wait_for_helper_frame(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+    label: &str,
+    holds: impl Fn(Rect) -> bool,
+) -> Result<Rect, ProbeFailure> {
+    let mut last = String::from("no read completed");
+    for _ in 0..20 {
+        match desktop
+            .live_window(window_id)
+            .map(|window| window.and_then(|window| window.frame))
+        {
+            Ok(Some(frame)) if holds(frame) => return Ok(frame),
+            Ok(Some(frame)) => last = format!("frame {frame:?}"),
+            Ok(None) => last = "no AX frame for the window".into(),
+            Err(error) => last = error.to_string(),
+        }
+        pump_main_loop(Duration::from_millis(100));
+    }
+    Err(ProbeFailure::Failed(format!(
+        "{label} never settled: {last}"
+    )))
+}
+
 fn probe_restore_visible_and_clamp(
     desktop: &SystemDesktop,
     visible_id: WindowId,
@@ -1647,11 +1677,12 @@ fn probe_restore_visible_and_clamp(
     writer
         .park(visible_id, offscreen)
         .map_err(|error| ProbeFailure::Failed(format!("park visible-restore probe: {error}")))?;
-    let parked = desktop
-        .live_window(visible_id)
-        .map_err(|error| ProbeFailure::Failed(format!("parked frame readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("parked frame was unreadable".into()))?;
+    // The application owns when the parked write lands, and the write
+    // invalidates this window's facts, so poll real generations for a bounded
+    // number of turns instead of reading the pre-write frame once.
+    let parked = wait_for_helper_frame(desktop, visible_id, "parked frame", |frame| {
+        is_offscreen(frame, &[visible_frame])
+    })?;
     if !is_offscreen(parked, &[visible_frame]) {
         return Err(ProbeFailure::Failed(format!(
             "the restore probe could not park the helper offscreen: {parked:?}"
@@ -1660,11 +1691,9 @@ fn probe_restore_visible_and_clamp(
     let diagnostics = ProbeDiagnostics::default();
     let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
     let unrestored = service.graceful_restore(&[visible_id], &[visible_id]);
-    let restored = desktop
-        .live_window(visible_id)
-        .map_err(|error| ProbeFailure::Failed(format!("restored frame readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("restored frame was unreadable".into()))?;
+    let restored = wait_for_helper_frame(desktop, visible_id, "restored frame", |frame| {
+        frame_is_visible(frame, &[visible_frame])
+    })?;
     if unrestored != 0 || !frame_is_visible(restored, &[visible_frame]) {
         return Err(ProbeFailure::Failed(format!(
             "graceful restore did not place helper #{} in the visible area: unrestored={unrestored} frame={restored:?}",

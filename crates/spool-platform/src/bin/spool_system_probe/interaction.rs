@@ -39,11 +39,49 @@ pub(super) fn probe_mouse_monitors(
     helper_pid: spool_domain::ProcessId,
     events: &Arc<Mutex<Vec<PointerEvent>>>,
 ) -> Result<(), ProbeFailure> {
-    let helper_frame = desktop
-        .live_window(helper_window)
-        .map_err(|error| ProbeFailure::Failed(format!("mouse probe helper frame: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("mouse probe helper frame was unreadable".into()))?;
+    // The fixture just moved, resized, minimized and restored this helper, so
+    // the published generation may not carry its current facts yet: the probe's
+    // own observer invalidates the shared snapshot on every one of those facts,
+    // and a fact read before the change is retired rather than passed off as
+    // current. Retry across those transient generations with the same pumped
+    // budget the other probe reads use; a frame that never settles still fails.
+    let mut last_status = String::from("no read completed");
+    let helper_frame = match retry_settled(
+        LIVE_FRAME_ATTEMPTS,
+        || match classify_frame_read(
+            desktop
+                .live_window(helper_window)
+                .map(|window| window.and_then(|window| window.frame)),
+        ) {
+            FrameReadOutcome::Frame(frame) => Some(Ok(frame)),
+            FrameReadOutcome::Transient(status) => {
+                last_status = status;
+                None
+            }
+            FrameReadOutcome::Permanent(error) => Some(Err(error)),
+        },
+        || pump_main_loop(LIVE_FRAME_INTERVAL),
+    ) {
+        Some(Ok(frame)) => frame,
+        Some(Err(error)) => {
+            return Err(ProbeFailure::Failed(format!(
+                "mouse probe helper frame: {error}"
+            )));
+        }
+        None => {
+            let in_inventory = desktop
+                .windows(spool_domain::WindowFilterOptions::all(), None)
+                .map(|windows| windows.iter().any(|window| window.id == helper_window));
+            let recent = desktop.recent_window_snapshot(helper_window);
+            return Err(ProbeFailure::Failed(format!(
+                "mouse probe helper frame stayed unreadable after {LIVE_FRAME_ATTEMPTS} \
+                 pumped attempts; last read: {last_status}; in_inventory={in_inventory:?}; \
+                 on_screen={:?}; facts_age={:?}",
+                recent.as_ref().map(|fact| fact.is_on_screen),
+                recent.as_ref().map(|fact| fact.facts_age)
+            )));
+        }
+    };
     let helper_point = Point::new(
         helper_frame.origin.x + helper_frame.size.width / 2.0,
         helper_frame.origin.y + helper_frame.size.height / 2.0,
@@ -967,6 +1005,9 @@ fn classify_frame_read(read: Result<Option<Rect>, ReadError>) -> FrameReadOutcom
         // this is not proof it vanished.
         Ok(None) => FrameReadOutcome::Transient("no AX frame for the window".into()),
         Err(ReadError::Unavailable(reason)) => FrameReadOutcome::Transient(reason),
+        // A per-generation AX timeout is a missing fact the next generation
+        // retries; it is not proof the window is unreadable for good.
+        Err(ReadError::Timeout(reason)) => FrameReadOutcome::Transient(reason),
         Err(error) => FrameReadOutcome::Permanent(error.to_string()),
     }
 }

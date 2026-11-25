@@ -1,3 +1,4 @@
+use super::window_snapshot::InvalidationScope;
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
     DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
@@ -136,12 +137,12 @@ impl SystemDesktop {
     ) -> Result<(), String> {
         let ax_result = super::accessibility::set_application_hidden(process_id, hidden);
         if ax_result.is_ok() && super::appkit::app_is_hidden(process_id.0) == hidden {
-            self.invalidate_window_snapshot();
+            self.invalidate_window_snapshot(InvalidationScope::Application(process_id));
             return Ok(());
         }
         ax_result?;
         let appkit_result = super::appkit::set_application_hidden(process_id.0, hidden);
-        self.invalidate_window_snapshot();
+        self.invalidate_window_snapshot(InvalidationScope::Application(process_id));
         if appkit_result? {
             Ok(())
         } else {
@@ -267,8 +268,8 @@ impl SystemDesktop {
         }
     }
 
-    fn invalidate_window_snapshot(&self) {
-        self.snapshots.invalidate();
+    fn invalidate_window_snapshot(&self, scope: InvalidationScope) {
+        self.snapshots.invalidate(scope);
     }
 
     fn report_enumeration_gaps(&self, snapshot: &super::window_snapshot::WindowSnapshot) {
@@ -783,7 +784,7 @@ impl WindowSpaceMoving for SystemDesktop {
         space: SpaceId,
     ) -> WindowSpaceMoveOutcome {
         let outcome = super::window_space_worker::move_windows_to_space(window_ids, space);
-        self.invalidate_window_snapshot();
+        self.invalidate_window_snapshot(InvalidationScope::Inventory);
         outcome
     }
 }
@@ -791,7 +792,7 @@ impl WindowSpaceMoving for SystemDesktop {
 impl SpaceSwitching for SystemDesktop {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
         let outcome = super::skylight::switch_space(space, display);
-        self.invalidate_window_snapshot();
+        self.invalidate_window_snapshot(InvalidationScope::Inventory);
         outcome
     }
 }
@@ -856,6 +857,7 @@ mod tests {
             windows,
             windows_by_id,
             facts_by_window,
+            facts_read_seq: HashMap::new(),
             facts_age_by_window: HashMap::new(),
             errors_by_window,
             errors_by_pid,

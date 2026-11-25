@@ -84,8 +84,13 @@ impl SystemWindowWriter {
         )
     }
 
-    fn invalidate_snapshot() {
-        super::window_snapshot::WindowSnapshotCache::shared().invalidate();
+    fn invalidate_snapshot(scope: super::window_snapshot::InvalidationScope) {
+        super::window_snapshot::WindowSnapshotCache::shared().invalidate(scope);
+    }
+
+    /// A write changed one window's facts, not the window list.
+    const fn window_scope(window_id: WindowId) -> super::window_snapshot::InvalidationScope {
+        super::window_snapshot::InvalidationScope::Window(window_id)
     }
 
     fn place_frame(
@@ -114,7 +119,7 @@ impl SystemWindowWriter {
         let result = super::accessibility::with_enhanced_ui_disabled(pid, || {
             Self::run_protocol(&element, target)
         });
-        Self::invalidate_snapshot();
+        Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
 }
@@ -158,14 +163,14 @@ impl WindowWriting for SystemWindowWriter {
         let result = super::accessibility::with_enhanced_ui_disabled(pid, || {
             Self::run_protocol(&element, frame)
         });
-        Self::invalidate_snapshot();
+        Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
         let result = super::accessibility::perform_action(&element, "AXRaise");
-        Self::invalidate_snapshot();
+        Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
 
@@ -180,7 +185,9 @@ impl WindowWriting for SystemWindowWriter {
         let element = match Self::element_for_pid(pid, window_id) {
             Ok(element) => element,
             Err(error) => {
-                Self::invalidate_snapshot();
+                Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Application(
+                    pid,
+                ));
                 return Err(error);
             }
         };
@@ -189,7 +196,7 @@ impl WindowWriting for SystemWindowWriter {
             super::accessibility::set_boolean(&element, "AXMain", true)?;
             super::accessibility::set_boolean(&element, "AXFocused", true)
         })();
-        Self::invalidate_snapshot();
+        Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Application(pid));
         result
     }
 
@@ -201,21 +208,23 @@ impl WindowWriting for SystemWindowWriter {
         // title-bar button from this path is what froze the pointer for
         // 552–575 ms and then misread the in-flight animation as a failure.
         let result = super::accessibility::write_minimize(&element);
-        Self::invalidate_snapshot();
+        Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
 
     fn press_minimize_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
         let result = super::accessibility::press_control_result(&element, "AXMinimizeButton");
-        Self::invalidate_snapshot();
+        Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
 
     fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
         let result = super::accessibility::press_window_button(&element, "AXCloseButton");
-        Self::invalidate_snapshot();
+        // The window leaves the inventory; its absence is only a fact once the
+        // whole window list has been read again.
+        Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Inventory);
         result
     }
 
@@ -224,14 +233,16 @@ impl WindowWriting for SystemWindowWriter {
         // Write request only; the system transition's fact is confirmed by the
         // engine loop, which also owns the bounded button fallback.
         let result = super::accessibility::write_fullscreen(&element);
-        Self::invalidate_snapshot();
+        // Full screen moves the window to its own Space, which re-scopes what
+        // `AXWindows` enumerates.
+        Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Inventory);
         result
     }
 
     fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
         let result = super::accessibility::press_control_result(&element, "AXFullScreenButton");
-        Self::invalidate_snapshot();
+        Self::invalidate_snapshot(super::window_snapshot::InvalidationScope::Inventory);
         result
     }
 }

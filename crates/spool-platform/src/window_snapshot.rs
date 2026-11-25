@@ -52,6 +52,10 @@ pub(crate) enum EnumerationGapReason {
     /// the inventory reports. The count is a heuristic (Accessibility can list
     /// panels that are not real windows), so it is only a diagnostic signal.
     PartialEnumeration,
+    /// A recent read of this application timed out and the bounded cooldown
+    /// has not elapsed, so no Accessibility round trip was paid this
+    /// generation. Its facts are retained; they are not current.
+    UnresponsiveRead,
 }
 
 impl EnumerationGapReason {
@@ -60,6 +64,7 @@ impl EnumerationGapReason {
             Self::NoOnScreenWindow => "no_on_screen_window",
             Self::EmptyOnScreenEnumeration => "empty_on_screen_enumeration",
             Self::PartialEnumeration => "partial_enumeration",
+            Self::UnresponsiveRead => "unresponsive_read",
         }
     }
 }
@@ -116,6 +121,10 @@ pub(crate) struct WindowSnapshot {
     pub(crate) windows: Vec<Window>,
     pub(crate) windows_by_id: HashMap<WindowId, Window>,
     pub(crate) facts_by_window: HashMap<WindowId, AXWindowFacts>,
+    /// The invalidation sequence each fact was read at. `publish` retires a
+    /// fact whose sequence is older than a matching invalidation that arrived
+    /// during the pass, instead of discarding the whole pass.
+    pub(crate) facts_read_seq: HashMap<WindowId, u64>,
     /// Age of every inventory window's facts. Filled by `publish`, not by
     /// `capture`: only the publisher knows the generation and the ledger.
     /// Current facts are in `facts_by_window`; retained ones are not, and must
@@ -200,6 +209,7 @@ impl WindowSnapshot {
             windows: Vec::new(),
             windows_by_id: HashMap::new(),
             facts_by_window: HashMap::new(),
+            facts_read_seq: HashMap::new(),
             facts_age_by_window: HashMap::new(),
             errors_by_window: HashMap::new(),
             errors_by_pid: HashMap::new(),
@@ -223,6 +233,115 @@ impl WindowSnapshot {
 struct RefreshRequest {
     id: u64,
     invalidation_epoch: u64,
+    inventory_invalidation_epoch: u64,
+}
+
+/// How much of a published generation one fact change can contradict.
+///
+/// The scope is what lets a generation survive the events that arrive while it
+/// runs. A window that moved says nothing about the other windows, so only its
+/// own facts have to be retired; a Space or display change re-scopes
+/// `AXWindows` itself, so the whole inventory has to be read again (ADR-0034).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum InvalidationScope {
+    /// The window set or the enumeration scope itself may have changed: an
+    /// application launched, terminated, or changed Space, or a display did.
+    Inventory,
+    /// One application's facts changed (hidden state, window set).
+    Application(ProcessId),
+    /// One window's facts changed (moved, resized, minimized, restored).
+    Window(WindowId),
+}
+
+impl InvalidationScope {
+    const fn changes_inventory(self) -> bool {
+        matches!(self, Self::Inventory)
+    }
+}
+
+/// How long an application whose Accessibility read timed out is left alone.
+///
+/// A single unresponsive process otherwise costs one full messaging timeout in
+/// every generation. Real-machine measurement on 2026-11-25: one system XPC
+/// service that never answers `AXHidden` or `AXWindows` made every generation
+/// take 1.1 s while the other 48 applications together took ~35 ms.
+const UNRESPONSIVE_BASE_COOLDOWN: Duration = Duration::from_secs(1);
+const UNRESPONSIVE_MAX_COOLDOWN: Duration = Duration::from_secs(60);
+
+/// A timed-out read only counts as "unresponsive" when it actually waited.
+///
+/// Accessibility reports `kAXErrorCannotComplete` almost immediately for some
+/// processes; those are retried every generation as before. The cooldown is
+/// for the read that consumes a real share of the 500 ms messaging timeout.
+const UNRESPONSIVE_SLOW_READ: Duration = Duration::from_millis(250);
+
+/// Slow `AXWindows` timeouts in a row before an application is left alone.
+///
+/// One missed read is not evidence of an unresponsive process: an application
+/// that is busy minimizing or launching can miss a single round trip and then
+/// answer normally. The cooldown starts only when the *next* attempt times out
+/// as well, which is what a process that never answers does.
+const UNRESPONSIVE_TIMEOUT_STREAK: u32 = 2;
+
+/// Cooldown after `consecutive_timeouts` failed reads, doubling to a bound.
+///
+/// The first cooldown is short on purpose: an application that is busy for two
+/// reads and then answers again must not lose five seconds of freshness. A
+/// process that keeps missing doubles to one probe per minute, so the cost of a
+/// permanently unresponsive one stays negligible. Recovery is immediate on the
+/// first successful read.
+fn unresponsive_cooldown(consecutive_timeouts: u32) -> Duration {
+    let doublings = consecutive_timeouts.saturating_sub(1).min(6);
+    (UNRESPONSIVE_BASE_COOLDOWN * (1 << doublings)).min(UNRESPONSIVE_MAX_COOLDOWN)
+}
+
+#[derive(Debug, Clone, Copy)]
+struct ResponsivenessEntry {
+    consecutive_timeouts: u32,
+    probe_after: Instant,
+}
+
+/// Applications whose Accessibility reads timed out recently.
+///
+/// This is not a cache of facts: it only decides when the next *attempt* is
+/// worth its messaging timeout. A skipped application keeps its retained facts
+/// and is reported as an enumeration gap, so a reader still learns that its
+/// facts are old (ADR-0032's "a failed read is a missing fact").
+#[derive(Debug, Default)]
+struct ApplicationResponsiveness {
+    entries: HashMap<ProcessId, ResponsivenessEntry>,
+}
+
+impl ApplicationResponsiveness {
+    fn may_read(&self, pid: ProcessId, now: Instant) -> bool {
+        self.entries
+            .get(&pid)
+            .is_none_or(|entry| entry.probe_after <= now)
+    }
+
+    fn record_timeout(&mut self, pid: ProcessId, now: Instant) {
+        let entry = self.entries.entry(pid).or_insert(ResponsivenessEntry {
+            consecutive_timeouts: 0,
+            probe_after: now,
+        });
+        entry.consecutive_timeouts = entry.consecutive_timeouts.saturating_add(1);
+        if entry.consecutive_timeouts >= UNRESPONSIVE_TIMEOUT_STREAK {
+            // The first strike only makes the next attempt happen now.
+            entry.probe_after = now
+                + unresponsive_cooldown(
+                    entry.consecutive_timeouts - UNRESPONSIVE_TIMEOUT_STREAK + 1,
+                );
+        }
+    }
+
+    fn record_success(&mut self, pid: ProcessId) {
+        self.entries.remove(&pid);
+    }
+
+    /// Forget applications that left the session so the map cannot grow.
+    fn retain(&mut self, pids: &HashSet<ProcessId>) {
+        self.entries.retain(|pid, _| pids.contains(pid));
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -259,11 +378,25 @@ struct SnapshotCacheState {
     /// overwrite a newer answer that already landed.
     adopted_focus_read_seq: u64,
     next_focus_read_seq: u64,
+    /// Every invalidation, whatever its scope. A generation whose facts were
+    /// read before the newest entry is not the newest possible answer, so the
+    /// Engine Loop still waits for the next one (see [`Self::prepare`]).
     latest_invalidation: u64,
+    /// The newest invalidation whose scope can change the *inventory*: a Space
+    /// or display change, or an application whose window set changed. Only
+    /// these make a published generation unreadable, because only these can
+    /// make a window exist or vanish behind the reader's back.
+    latest_inventory_invalidation: u64,
+    /// Invalidations that arrived since the in-flight generation was
+    /// scheduled, with the sequence they were assigned. Publishing uses them to
+    /// retire the facts that were read before the change instead of throwing
+    /// away the whole generation.
+    invalidation_log: Vec<(u64, InvalidationScope)>,
     next_request: u64,
     in_flight: Option<RefreshRequest>,
     completed_request: u64,
     completed_invalidation: u64,
+    completed_inventory_invalidation: u64,
     consumed_request: u64,
 }
 
@@ -274,7 +407,11 @@ impl SnapshotCacheState {
             self.in_flight = Some(RefreshRequest {
                 id: self.next_request,
                 invalidation_epoch: self.latest_invalidation,
+                inventory_invalidation_epoch: self.latest_inventory_invalidation,
             });
+            // Everything already recorded is covered by this request's epochs;
+            // only changes that arrive while the pass runs matter to publish.
+            self.invalidation_log.clear();
         }
     }
 
@@ -289,8 +426,13 @@ impl SnapshotCacheState {
         None
     }
 
-    fn invalidate(&mut self) {
+    fn invalidate(&mut self, scope: InvalidationScope) {
         self.latest_invalidation += 1;
+        if scope.changes_inventory() {
+            self.latest_inventory_invalidation = self.latest_invalidation;
+        }
+        self.invalidation_log
+            .push((self.latest_invalidation, scope));
         self.schedule_refresh();
     }
 
@@ -304,7 +446,7 @@ impl SnapshotCacheState {
                 "AX window snapshot is warming".into(),
             ));
         };
-        if self.completed_invalidation < self.latest_invalidation {
+        if self.completed_inventory_invalidation < self.latest_inventory_invalidation {
             return Err(ReadError::Unavailable(
                 "AX window snapshot was invalidated".into(),
             ));
@@ -381,19 +523,25 @@ impl SnapshotCacheState {
 
     /// Publish one generation and advance the retained-fact ledger.
     ///
-    /// Returns `false` when the generation is older than the newest
-    /// invalidation; that case leaves the ledger, ages and projection untouched
-    /// (ADR-0034). A failed generation (`capture_error`) is still published so
+    /// Returns `false` when an inventory-scoped change arrived after this pass
+    /// was scheduled; that case leaves the ledger, ages and projection
+    /// untouched (ADR-0034). A change scoped to one application or window does
+    /// not refuse the pass: it retires only the facts read before it. A failed generation (`capture_error`) is still published so
     /// `current()` can report the error, but its empty inventory never prunes
     /// the ledger: an unreadable inventory is not proof that every window is
     /// gone.
     fn publish(&mut self, request: RefreshRequest, mut snapshot: WindowSnapshot) -> bool {
-        if request.invalidation_epoch < self.latest_invalidation {
+        // Only an inventory-scoped change makes a finished pass unusable: its
+        // window list may no longer describe the system. A change scoped to one
+        // application or window is retired per fact instead of discarding the
+        // work the pass already did.
+        if request.inventory_invalidation_epoch < self.latest_inventory_invalidation {
             return false;
         }
         snapshot.request_id = request.id;
         snapshot.invalidation_epoch = request.invalidation_epoch;
         if snapshot.capture_error.is_none() {
+            self.retire_superseded_facts(&mut snapshot, request.invalidation_epoch);
             self.refresh_retained_facts(request.id, &mut snapshot);
         }
         if let Ok(Some(focused)) = &snapshot.focused {
@@ -425,8 +573,52 @@ impl SnapshotCacheState {
         self.snapshot = Some(Arc::new(snapshot));
         self.completed_request = request.id;
         self.completed_invalidation = request.invalidation_epoch;
+        self.completed_inventory_invalidation = request.inventory_invalidation_epoch;
         self.in_flight = None;
+        self.invalidation_log.clear();
+        if request.invalidation_epoch < self.latest_invalidation {
+            // A change arrived while this pass ran, so at least one fact was
+            // retired above. Nothing else would read it again on a quiet
+            // desktop: the daemon's next `prepare` would, but a command reader
+            // (`spool status`, `live_window`) never schedules a refresh. Keep
+            // one generation in flight until a pass covers every change.
+            self.schedule_refresh();
+        }
         true
+    }
+
+    /// Retire every fact that a change arriving during the pass has superseded.
+    ///
+    /// The fact is removed from `facts_by_window`, so `refresh_retained_facts`
+    /// keeps the window on the retained ledger and marks it `Retained`: the
+    /// older value stays visible to diagnostics but never reaches layout as a
+    /// current fact (ADR-0034). Facts read after the change stay current, which
+    /// is why the pass no longer has to be thrown away.
+    fn retire_superseded_facts(&self, snapshot: &mut WindowSnapshot, since: u64) {
+        let mut retired: HashSet<WindowId> = HashSet::new();
+        for (seq, scope) in self.invalidation_log.iter().filter(|(seq, _)| *seq > since) {
+            match scope {
+                // An inventory change during the pass refuses the publish, so
+                // there is nothing to age per fact here.
+                InvalidationScope::Inventory => {}
+                InvalidationScope::Application(pid) => {
+                    for window in &snapshot.windows {
+                        if window.pid == *pid && was_read_before(snapshot, window.id, *seq) {
+                            retired.insert(window.id);
+                        }
+                    }
+                }
+                InvalidationScope::Window(window_id) => {
+                    if was_read_before(snapshot, *window_id, *seq) {
+                        retired.insert(*window_id);
+                    }
+                }
+            }
+        }
+        for window_id in retired {
+            snapshot.facts_by_window.remove(&window_id);
+            snapshot.facts_read_seq.remove(&window_id);
+        }
     }
 
     /// Advance the ledger, age every inventory window and rebuild the
@@ -514,6 +706,17 @@ impl SnapshotCacheState {
         self.in_flight = None;
         self.schedule_refresh();
     }
+
+    fn current_invalidation_seq(&self) -> u64 {
+        self.latest_invalidation
+    }
+}
+
+fn was_read_before(snapshot: &WindowSnapshot, window_id: WindowId, seq: u64) -> bool {
+    snapshot
+        .facts_read_seq
+        .get(&window_id)
+        .is_some_and(|read| *read < seq)
 }
 
 #[derive(Debug)]
@@ -538,9 +741,9 @@ impl WindowSnapshotCache {
             .clone()
     }
 
-    pub(crate) fn invalidate_if_initialized() {
+    pub(crate) fn invalidate_if_initialized(scope: InvalidationScope) {
         if let Some(cache) = SHARED.get() {
-            cache.invalidate();
+            cache.invalidate(scope);
         }
     }
 
@@ -661,13 +864,13 @@ impl WindowSnapshotCache {
         state.consume();
     }
 
-    pub(crate) fn invalidate(&self) {
+    pub(crate) fn invalidate(&self, scope: InvalidationScope) {
         let mut state = self
             .shared
             .state
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        state.invalidate();
+        state.invalidate(scope);
         drop(state);
         self.shared.ready.notify_all();
     }
@@ -720,7 +923,17 @@ impl WindowSnapshotCache {
         state.current()
     }
 
+    fn current_invalidation_seq(&self) -> u64 {
+        let state = self
+            .shared
+            .state
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        state.current_invalidation_seq()
+    }
+
     fn run(&self) {
+        let mut responsiveness = ApplicationResponsiveness::default();
         loop {
             let request = {
                 let mut state = self
@@ -740,13 +953,15 @@ impl WindowSnapshotCache {
                 }
             };
 
-            let snapshot = capture().unwrap_or_else(WindowSnapshot::failed);
+            let snapshot = capture(&|| self.current_invalidation_seq(), &mut responsiveness)
+                .unwrap_or_else(WindowSnapshot::failed);
             let mut state = self
                 .shared
                 .state
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            if state.publish(request, snapshot) {
+            let accepted = state.publish(request, snapshot);
+            if accepted {
                 drop(state);
                 self.shared.ready.notify_all();
             } else {
@@ -756,7 +971,10 @@ impl WindowSnapshotCache {
     }
 }
 
-fn capture() -> Result<WindowSnapshot, ReadError> {
+fn capture(
+    current_invalidation_seq: &dyn Fn() -> u64,
+    responsiveness: &mut ApplicationResponsiveness,
+) -> Result<WindowSnapshot, ReadError> {
     if !accessibility::accessibility_granted() {
         return Err(ReadError::AccessibilityDenied);
     }
@@ -770,19 +988,58 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
         .filter(|pid| *pid != own_pid && pid.0 > 0)
         .collect::<HashSet<_>>();
     let mut facts_by_window = HashMap::new();
+    let mut facts_read_seq = HashMap::new();
     let mut errors_by_window = HashMap::new();
     let mut errors_by_pid = HashMap::new();
     let mut enumeration_gaps = Vec::new();
     let mut hidden_by_pid = HashMap::new();
+    responsiveness.retain(&pids);
 
     for pid in pids.drain() {
-        hidden_by_pid.insert(
-            pid,
-            super::appkit::app_is_hidden(pid.0)
-                || accessibility::application_is_hidden(pid).unwrap_or(false),
-        );
+        // Taken before the first read so any invalidation that lands while
+        // this application is being read retires its facts at publish.
+        let read_seq = current_invalidation_seq();
         let real_windows = real_window_counts.get(&pid).copied().unwrap_or(0);
         let on_screen_windows = on_screen_window_counts.get(&pid).copied().unwrap_or(0);
+        let appkit_hidden = super::appkit::app_is_hidden(pid.0);
+
+        // An application with no Normal-layer window of real extent anywhere
+        // in the session has no layout-writable window, so per-window facts
+        // cannot matter. This is a structural property of the session-wide
+        // inventory (ADR-0034 §1), not the display-scoped on-screen flag the
+        // disabled prefilter below depends on: menu-bar agents, status-item
+        // owners and shadow-only helpers hit it, and each otherwise costs an
+        // `AXWindows` round trip in every generation (21 of 49 applications on
+        // the 2026-11-25 measurement host). `CursorUIViewService` does *not*
+        // hit it — the inventory reports real windows for it — so it relies on
+        // the unresponsive backoff below.
+        if real_windows == 0 {
+            hidden_by_pid.insert(pid, appkit_hidden);
+            continue;
+        }
+
+        if !responsiveness.may_read(pid, Instant::now()) {
+            // A recent read burned its messaging timeout. Paying another one
+            // in every generation is what let one unresponsive process
+            // dominate the capture; its facts stay retained instead.
+            hidden_by_pid.insert(pid, appkit_hidden);
+            enumeration_gaps.push(WindowEnumerationGap {
+                pid,
+                real_windows,
+                on_screen_windows,
+                enumerated_windows: 0,
+                reason: EnumerationGapReason::UnresponsiveRead,
+            });
+            continue;
+        }
+        // A slow `AXHidden` is not enough to call the application unresponsive:
+        // it is one attribute, and an application that is busy minimizing may
+        // miss it while still enumerating its windows fine. The AppKit value is
+        // the fallback the old code OR-ed in anyway.
+        hidden_by_pid.insert(
+            pid,
+            appkit_hidden || accessibility::application_is_hidden(pid).unwrap_or(false),
+        );
         if skips_ax_enumeration(SKIP_OFFSCREEN_AX_ENUMERATION, on_screen_windows) {
             // The read would be structurally empty. These windows are on
             // another Space (or off-screen), so they are not layout-writable
@@ -792,9 +1049,22 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
             }
             continue;
         }
+        let ax_start = Instant::now();
         let elements = match accessibility::window_elements(pid) {
-            Ok(elements) => elements,
+            Ok(elements) => {
+                responsiveness.record_success(pid);
+                elements
+            }
             Err(error) => {
+                let ax_elapsed = ax_start.elapsed();
+                // `AXWindows` is the read that produces the facts. Only a read
+                // that actually sat on the messaging timeout makes the
+                // application unresponsive; `kAXErrorCannotComplete` comes back
+                // in well under a millisecond and stays on the normal retry
+                // path.
+                if matches!(error, ReadError::Timeout(_)) && ax_elapsed >= UNRESPONSIVE_SLOW_READ {
+                    responsiveness.record_timeout(pid, Instant::now());
+                }
                 errors_by_pid.insert(pid, error);
                 continue;
             }
@@ -803,15 +1073,23 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
             enumeration_gaps.push(gap);
         }
         for element in elements {
-            let Ok(Some(window_id)) = accessibility::window_id_of(&element) else {
-                continue;
-            };
-            match accessibility::read_facts(&element) {
-                Ok(facts) => {
+            let fact_result = accessibility::window_id_of(&element).and_then(|window_id| {
+                let Some(window_id) = window_id else {
+                    return Ok(None);
+                };
+                accessibility::read_facts(&element).map(|facts| Some((window_id, facts)))
+            });
+            match fact_result {
+                Ok(Some((window_id, facts))) => {
                     facts_by_window.insert(window_id, facts);
+                    facts_read_seq.insert(window_id, read_seq);
                 }
+                Ok(None) => {}
                 Err(error) => {
-                    errors_by_window.insert(window_id, error);
+                    let window_id = accessibility::window_id_of(&element).ok().flatten();
+                    if let Some(window_id) = window_id {
+                        errors_by_window.insert(window_id, error);
+                    }
                 }
             }
         }
@@ -832,6 +1110,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
         windows,
         windows_by_id,
         facts_by_window,
+        facts_read_seq,
         facts_age_by_window: HashMap::new(),
         errors_by_window,
         errors_by_pid,
@@ -991,6 +1270,7 @@ mod tests {
             windows: Vec::new(),
             windows_by_id: Default::default(),
             facts_by_window: Default::default(),
+            facts_read_seq: Default::default(),
             facts_age_by_window: Default::default(),
             errors_by_window: Default::default(),
             errors_by_pid: Default::default(),
@@ -1206,7 +1486,7 @@ mod tests {
                 true
             )
         ));
-        state.invalidate();
+        state.invalidate(super::InvalidationScope::Inventory);
         assert_eq!(
             state.recent_window_fact(WindowId(7)),
             Some(RecentWindowFact {
@@ -1319,6 +1599,9 @@ mod tests {
                     ..Default::default()
                 },
             );
+            // Read before any invalidation: the first invalidation this test
+            // raises supersedes it.
+            snapshot.facts_read_seq.insert(*window_id, 0);
         }
         snapshot.hidden_by_pid = hidden.iter().map(|pid| (*pid, true)).collect();
         snapshot
@@ -1544,7 +1827,7 @@ mod tests {
         // an empty inventory; it must be discarded, not prune the window.
         assert!(state.prepare().is_none());
         let stale = state.next_refresh().expect("refresh is in flight");
-        state.invalidate();
+        state.invalidate(super::InvalidationScope::Inventory);
         assert!(!state.publish(stale, generation_snapshot(Vec::new(), &[], &[])));
 
         assert_eq!(state.recent_window_fact(WindowId(7)), before);
@@ -1622,7 +1905,7 @@ mod tests {
             })),
             seq,
         );
-        state.invalidate();
+        state.invalidate(super::InvalidationScope::Inventory);
         assert_eq!(
             state
                 .recent_focused_window()
@@ -1639,7 +1922,7 @@ mod tests {
         let request = state.next_refresh().expect("refresh is in flight");
         assert!(state.publish(request, snapshot()));
 
-        state.invalidate();
+        state.invalidate(super::InvalidationScope::Inventory);
         assert!(matches!(state.current(), Err(ReadError::Unavailable(_))));
         let scheduled = state
             .next_refresh()
@@ -1654,12 +1937,14 @@ mod tests {
         assert_eq!(current.invalidation_epoch, 1);
     }
 
+    /// An *inventory* change still refuses the in-flight pass: its window list
+    /// may no longer describe the system.
     #[test]
     fn invalidation_during_capture_discards_the_result_and_refreshes_again() {
         let mut state = SnapshotCacheState::default();
         assert!(state.prepare().is_none());
         let request = state.next_refresh().expect("refresh is in flight");
-        state.invalidate();
+        state.invalidate(super::InvalidationScope::Inventory);
 
         assert!(!state.publish(request, snapshot()));
         state.abandon_stale_refresh();
@@ -1667,6 +1952,176 @@ mod tests {
         assert_eq!(refresh.invalidation_epoch, 1);
         assert!(state.publish(refresh, snapshot()));
         assert!(state.current().is_ok());
+    }
+
+    fn two_window_generation() -> WindowSnapshot {
+        generation_snapshot(
+            vec![
+                inventory_window(WindowId(7), ProcessId(1), true),
+                inventory_window(WindowId(8), ProcessId(2), true),
+            ],
+            &[
+                (WindowId(7), spool_domain::Rect::new(0.0, 0.0, 100.0, 100.0)),
+                (
+                    WindowId(8),
+                    spool_domain::Rect::new(200.0, 0.0, 100.0, 100.0),
+                ),
+            ],
+            &[],
+        )
+    }
+
+    /// A window that moved while the pass ran says nothing about the other
+    /// windows: the pass publishes and only that window's read is retired, so
+    /// it keeps its previous retained fact instead of reaching layout as a
+    /// current one (ADR-0034).
+    #[test]
+    fn a_window_invalidation_during_capture_publishes_and_retires_only_that_window() {
+        let mut state = SnapshotCacheState::default();
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        state.invalidate(super::InvalidationScope::Window(WindowId(7)));
+
+        assert!(
+            state.publish(request, two_window_generation()),
+            "a fact-scoped change must not throw away the whole generation"
+        );
+        let published = state.snapshot.clone().expect("published");
+        assert!(
+            !published.facts_by_window.contains_key(&WindowId(7)),
+            "the window that changed is no longer a current fact"
+        );
+        assert!(
+            published.facts_by_window.contains_key(&WindowId(8)),
+            "an untouched window keeps its current fact"
+        );
+        assert!(state.current().is_ok());
+    }
+
+    /// The published generation stays readable: the retired window is missing
+    /// a *current* fact, not the whole inventory.
+    /// The generation that retires a fact must schedule the one that reads it
+    /// again; a command reader never calls `prepare` and would otherwise keep
+    /// the retired fact forever on a quiet desktop.
+    #[test]
+    fn a_generation_that_retires_a_fact_schedules_the_next_read() {
+        let mut state = SnapshotCacheState::default();
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        state.invalidate(super::InvalidationScope::Window(WindowId(7)));
+
+        assert!(state.publish(request, two_window_generation()));
+        assert!(
+            state.next_refresh().is_some(),
+            "the retired window still needs a current fact"
+        );
+    }
+
+    #[test]
+    fn a_window_invalidation_does_not_make_the_published_generation_unreadable() {
+        let mut state = SnapshotCacheState::default();
+        let first = publish_generation(&mut state, two_window_generation());
+        state.invalidate(super::InvalidationScope::Window(WindowId(7)));
+        let current = state
+            .current()
+            .expect("a window-scoped change does not invalidate the inventory");
+        assert_eq!(current.request_id, first.id);
+    }
+
+    #[test]
+    fn an_application_invalidation_retires_only_that_applications_windows() {
+        let mut state = SnapshotCacheState::default();
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        state.invalidate(super::InvalidationScope::Application(ProcessId(1)));
+
+        assert!(state.publish(request, two_window_generation()));
+        let published = state.snapshot.clone().expect("published");
+        assert!(!published.facts_by_window.contains_key(&WindowId(7)));
+        assert!(published.facts_by_window.contains_key(&WindowId(8)));
+    }
+
+    /// A fact read *after* the change is newer than it, so it stays current:
+    /// only reads that started before the change are retired.
+    #[test]
+    fn a_fact_read_after_the_invalidation_stays_current() {
+        let mut state = SnapshotCacheState::default();
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        state.invalidate(super::InvalidationScope::Window(WindowId(7)));
+        let mut snapshot = two_window_generation();
+        snapshot.facts_read_seq.insert(WindowId(7), 1);
+
+        assert!(state.publish(request, snapshot));
+        let published = state.snapshot.clone().expect("published");
+        assert!(published.facts_by_window.contains_key(&WindowId(7)));
+    }
+
+    /// The reported failure: a change storm arriving faster than one capture
+    /// used to make every generation stale, so nothing was ever published.
+    /// Scoped changes now retire the affected window and let each pass through.
+    #[test]
+    fn a_scoped_invalidation_storm_still_publishes_every_generation() {
+        let mut state = SnapshotCacheState::default();
+        for _ in 0..20 {
+            assert!(state.prepare().is_none());
+            let request = state.next_refresh().expect("refresh is in flight");
+            // An event lands while the pass is running.
+            state.invalidate(super::InvalidationScope::Window(WindowId(7)));
+            assert!(
+                state.publish(request, two_window_generation()),
+                "each pass publishes instead of being discarded"
+            );
+            state.consume();
+        }
+        assert!(state.current().is_ok());
+    }
+
+    #[test]
+    fn unresponsive_cooldown_doubles_to_a_bound() {
+        use super::{UNRESPONSIVE_MAX_COOLDOWN, unresponsive_cooldown};
+        assert_eq!(unresponsive_cooldown(1), std::time::Duration::from_secs(1));
+        assert_eq!(unresponsive_cooldown(2), std::time::Duration::from_secs(2));
+        assert_eq!(unresponsive_cooldown(3), std::time::Duration::from_secs(4));
+        assert_eq!(unresponsive_cooldown(4), std::time::Duration::from_secs(8));
+        assert_eq!(unresponsive_cooldown(5), std::time::Duration::from_secs(16));
+        assert_eq!(unresponsive_cooldown(6), std::time::Duration::from_secs(32));
+        assert_eq!(unresponsive_cooldown(7), UNRESPONSIVE_MAX_COOLDOWN);
+        assert_eq!(unresponsive_cooldown(9), UNRESPONSIVE_MAX_COOLDOWN);
+    }
+
+    /// One missed read is transient: the next attempt still happens. Only a
+    /// process that misses again is left alone, and a success forgets it
+    /// immediately.
+    #[test]
+    fn a_single_timeout_does_not_start_a_cooldown_but_a_streak_does() {
+        use super::ApplicationResponsiveness;
+        let mut responsiveness = ApplicationResponsiveness::default();
+        let now = std::time::Instant::now();
+        assert!(responsiveness.may_read(ProcessId(1), now));
+        responsiveness.record_timeout(ProcessId(1), now);
+        assert!(
+            responsiveness.may_read(ProcessId(1), now),
+            "a busy application is retried on the next generation"
+        );
+        responsiveness.record_timeout(ProcessId(1), now);
+        assert!(
+            !responsiveness.may_read(ProcessId(1), now),
+            "a second consecutive timeout starts the cooldown"
+        );
+        let after_cooldown = now + std::time::Duration::from_secs(2);
+        assert!(responsiveness.may_read(ProcessId(1), after_cooldown));
+        responsiveness.record_timeout(ProcessId(1), after_cooldown);
+        assert!(
+            !responsiveness.may_read(ProcessId(1), after_cooldown),
+            "a third timeout backs off further"
+        );
+        assert!(responsiveness.may_read(
+            ProcessId(1),
+            after_cooldown + std::time::Duration::from_secs(3)
+        ));
+        responsiveness.record_success(ProcessId(1));
+        assert!(responsiveness.may_read(ProcessId(1), now));
     }
 
     #[test]
@@ -1710,7 +2165,7 @@ mod tests {
         );
 
         assert!(cache.prepare());
-        cache.invalidate();
+        cache.invalidate(super::InvalidationScope::Inventory);
         assert!(
             cache.current().is_ok(),
             "pinned snapshot remains valid for the current reconcile pass"
