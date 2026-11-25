@@ -12629,7 +12629,7 @@ fn moving_with_follow_switches_to_the_target_space_and_focuses_the_container() {
 
 #[test]
 fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
-    let (mut host, world, _) = host_with_state();
+    let (mut host, world, diagnostics) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
     host.start();
 
@@ -12638,6 +12638,7 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
         let tree = current_view(&host.engine).spine_tree().clone();
         let activated = world.borrow().activated.clone();
         let writes = world.borrow().writes;
+        let reported = diagnostics.0.borrow().len();
         world.borrow_mut().switch_space_outcome = outcome;
 
         assert_eq!(
@@ -12649,6 +12650,19 @@ fn switch_space_platform_failures_do_not_mutate_engine_layout_or_focus() {
         assert_eq!(world.borrow().activated, activated);
         assert_eq!(world.borrow().writes, writes);
         assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(7)));
+        let events = diagnostics.0.borrow();
+        let failure = events
+            .iter()
+            .skip(reported)
+            .find(|event| event.message == "Space switch failed")
+            .expect("a failed Space switch leaves a diagnostic");
+        assert_eq!(failure.level, spool_domain::DiagnosticLevel::Error);
+        assert_eq!(
+            failure.fields.get("outcome"),
+            Some(&outcome.as_str().to_string())
+        );
+        assert_eq!(failure.fields.get("space"), Some(&"8".to_string()));
+        assert_eq!(failure.fields.get("display"), Some(&"main".to_string()));
     }
 }
 

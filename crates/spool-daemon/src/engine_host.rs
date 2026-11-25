@@ -1549,8 +1549,13 @@ where
                 self.focus_display_id = Some(resolved.display.id.clone());
                 SpaceSwitchCommandOutcome::Switched
             }
-            SpaceSwitchOutcome::Unsupported => SpaceSwitchCommandOutcome::Unsupported,
-            SpaceSwitchOutcome::Failed => SpaceSwitchCommandOutcome::Failed,
+            SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
+                // The platform switch is gesture-only on purpose: the private
+                // current-Space write is what left two Spaces composited, so
+                // there is no fallback that could paper this failure over.
+                self.report_space_switch_failure(resolved.space, &resolved.display.id, outcome);
+                SpaceSwitchCommandOutcome::from(outcome)
+            }
         }
     }
 
@@ -1949,7 +1954,8 @@ where
                     self.standins.dismiss(*window_id);
                 }
                 if follow {
-                    match self.desktop.switch_space(target.space, &target.display.id) {
+                    let space_switch = self.desktop.switch_space(target.space, &target.display.id);
+                    match space_switch {
                         SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                             self.engine.ensure_space(target.space);
                             self.engine.switch_space(target.space);
@@ -1976,6 +1982,11 @@ where
                             }
                         }
                         SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
+                            self.report_space_switch_failure(
+                                target.space,
+                                &target.display.id,
+                                space_switch,
+                            );
                             self.scheduler
                                 .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
                             return ContainerMoveOutcome::MovedFollowFailed;
@@ -3969,6 +3980,35 @@ where
         self.diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Notice,
             "layout ratio shortcut has no target",
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// A requested Space switch did not settle through the system gesture.
+    ///
+    /// There is deliberately no private fallback: `SLSManagedDisplaySetCurrentSpace`
+    /// skips the WindowServer's shown-Space bookkeeping and can leave two
+    /// Spaces composited on one display, so the command reports failure and
+    /// leaves the next attempt to the user or the next automatic pass.
+    fn report_space_switch_failure(
+        &self,
+        space: SpaceId,
+        display: &DisplayId,
+        outcome: SpaceSwitchOutcome,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("space".into(), space.0.to_string());
+        fields.insert("display".into(), display.0.clone());
+        fields.insert("outcome".into(), outcome.as_str().into());
+        fields.insert(
+            "reason".into(),
+            "the native Space gesture did not land; no private current-Space write was attempted"
+                .into(),
+        );
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Error,
+            "Space switch failed",
             fields,
             BTreeMap::new(),
         ));
