@@ -15,7 +15,13 @@ WindowServer 正在合成的 Space 集合；于是源 Space 的整条窗口列�
 
 切 Space 一律走**系统真实过渡**，让 macOS 自己更新显示集合：
 
-- **默认非动画**：合成系统手势事件（私有 CGEvent 字段，`SessionEventTap`，phase 1→4）。
+- **默认非动画**：合成系统手势事件（私有 CGEvent 字段，`SessionEventTap`）：每一步是
+  `DockControl(30)` 的 began → changed → ended，每个 `DockControl` 事件后面紧跟一个
+  `Gesture(29)` companion 事件，并在 CGEvent 字段 `4205` 里带一份序列化的原始 IOHID
+  payload（28 字节 queue header + 40 字节 fluid-touch gesture，ended 相位再追加 28 字节
+  velocity）。macOS 27 的 Dock 会静默丢弃不带这两样的合成 swipe；payload、progress
+  （±0.1）与 ended 相位的 fling velocity（±9999）取自真机实测通过的构造
+  （`.scratch/space-restore-bug/gesture-landing.md`）。
 - **配置要求动画**：合成 `Ctrl+Fn+←/→` 键盘事件（`HIDEventTap`）。
 - **步数**由该显示器自己的 Space 顺序算出：目标下标减当前下标，正数向右、负数向左，
   为 0 时是 `Noop`；目标 Space 不在该显示器的列表里时明确失败。实现取自归档
@@ -59,7 +65,7 @@ WindowServer 正在合成的 Space 集合；于是源 Space 的整条窗口列�
 
 - 需要 Accessibility 授权：手势与键盘都是合成事件。未授权时切换明确失败并记诊断，
   而不是绕道私有 set。
-- 私有 CGEvent 字段与系统手势的私有语义随 macOS 升级可能失效。失效表现为明确失败
+- 私有 CGEvent 字段、字段 `4205` 的 payload 字节布局与系统手势的私有语义随 macOS 升级可能失效。失效表现为明确失败
   （读回校验不过），不会静默产生错误的显示状态。
 - 切换有过渡成本，比直接 set 慢；换来的是显示状态正确。
 - 每次切换多几条 SLS 读（显示器 Space 列表、current Space、on-screen 窗口列表），
