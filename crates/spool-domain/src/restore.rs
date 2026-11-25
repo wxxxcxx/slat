@@ -2,7 +2,7 @@
 
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow,
-    ReadError, Rect, Size, WindowFilterOptions, WindowId, WindowReading, WindowWriteError,
+    ReadError, Rect, Size, SpaceId, WindowFilterOptions, WindowId, WindowReading, WindowWriteError,
     WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -15,6 +15,39 @@ pub const RESTORE_ATTEMPTS: usize = 3;
 pub const RESTORE_SETTLE: Duration = Duration::from_millis(300);
 const FALLBACK_SCREEN: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
 const EDGE_SLOP: f64 = 5.0;
+
+/// The display and Space inventory one rescue or restore pass works from.
+struct ScreenAreas {
+    screens: Vec<Rect>,
+    target: Rect,
+    /// Every Space a display currently shows. `None` means the Space inventory
+    /// could not be read; ADR-0032 forbids reading that as "no window is in a
+    /// visible Space", so callers must stop moving windows instead.
+    visible_spaces: Option<BTreeSet<SpaceId>>,
+}
+
+/// What the live Space membership says about moving one window right now.
+enum SpaceScope {
+    Visible,
+    Elsewhere,
+    /// The membership could not be read. The `Some` reason is reported per
+    /// window; `None` means the whole visible-Space inventory was already
+    /// diagnosed once for the pass.
+    Unreadable(Option<String>),
+}
+
+impl ScreenAreas {
+    /// The inventory used when the display read itself failed. Frames are still
+    /// judged against a nominal screen, but nothing may be moved: without a
+    /// display there is no visible Space to scope the write to.
+    fn fallback() -> Self {
+        Self {
+            screens: vec![FALLBACK_SCREEN],
+            target: FALLBACK_SCREEN,
+            visible_spaces: None,
+        }
+    }
+}
 
 /// Counts from one orphan-rescue pass. `offscreen` is the number of writes
 /// attempted; `moved` is the number that were observed on a visible display.
@@ -161,11 +194,16 @@ impl<'a> RestoreService<'a> {
         self
     }
 
-    /// Rescue only windows that were not parked by this engine. `parked`
-    /// answers from the existing layout memory; it is not a second restore
-    /// state.
+    /// Rescue only windows that were not parked by this engine and that live on
+    /// a Space a display currently shows. `parked` answers from the existing
+    /// layout memory; it is not a second restore state. A window of another
+    /// Space is left where it is: moving it would migrate it into the visible
+    /// Space, and an unreadable Space membership stops the move entirely
+    /// (ADR-0032).
     pub fn orphan_rescue(&self, parked: impl Fn(WindowId) -> bool) -> RescueOutcome {
-        let (screens, target) = self.screen_areas();
+        let areas = self.screen_areas();
+        let screens = areas.screens;
+        let rescue_rect = centered(RESCUE_SIZE, areas.target);
         self.wait_for_snapshot();
         let windows = match self
             .desktop
@@ -178,7 +216,6 @@ impl<'a> RestoreService<'a> {
             }
         };
 
-        let rescue_rect = centered(RESCUE_SIZE, target);
         let mut readable = 0;
         let mut offscreen = 0;
         let mut moved = 0;
@@ -225,6 +262,24 @@ impl<'a> RestoreService<'a> {
             if !is_offscreen(frame, &screens) {
                 continue;
             }
+            match self.space_scope(metadata.id, &areas.visible_spaces) {
+                SpaceScope::Visible => {}
+                // A window of a background Space is exactly where that Space's
+                // user left it. Pulling it onto the visible screen would move
+                // it between Spaces.
+                SpaceScope::Elsewhere => continue,
+                SpaceScope::Unreadable(Some(reason)) => {
+                    report_window_error(
+                        self.diagnostics,
+                        "window Space unreadable during rescue",
+                        metadata.id,
+                        reason,
+                        live.title.as_deref(),
+                    );
+                    continue;
+                }
+                SpaceScope::Unreadable(None) => continue,
+            }
 
             offscreen += 1;
             let mut fields = BTreeMap::new();
@@ -243,12 +298,18 @@ impl<'a> RestoreService<'a> {
         RescueOutcome::new(windows.len(), readable, offscreen, moved)
     }
 
-    /// Restore every managed offscreen window, including this engine's own
-    /// parked windows. `managed` and `parked` are projections of existing tree
-    /// membership and layout memory.
+    /// Restore every managed offscreen window of the visible Spaces, including
+    /// this engine's own parked windows. `managed` and `parked` are projections
+    /// of existing tree membership and layout memory.
+    ///
+    /// The returned count is the number of windows this pass tried and failed
+    /// to move plus the candidates it could not scope because their Space was
+    /// unreadable; a window that demonstrably belongs to a background Space is
+    /// out of scope and does not count.
     pub fn graceful_restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize {
-        let (screens, target) = self.screen_areas();
-        let restore_rect = centered(RESTORE_SIZE, target);
+        let areas = self.screen_areas();
+        let screens = areas.screens;
+        let restore_rect = centered(RESTORE_SIZE, areas.target);
         let managed = managed.iter().copied().collect::<BTreeSet<_>>();
         self.wait_for_snapshot();
         let metadata = match self
@@ -289,13 +350,37 @@ impl<'a> RestoreService<'a> {
                 Some(window) if !is_parked && !is_worth_restoring(window) => continue,
                 // A parked window is this engine's own offscreen placement. It
                 // must be attempted even when Accessibility cannot describe it:
-                // a window in a Space that is not active is outside `AXWindows`,
-                // so `live_window` answers `frame: None` and is_movable false.
-                // Skipping it left an invisible window behind while `unrestored`
-                // stayed 0, and `spool quit` printed a clean exit.
+                // a live AX read can come back empty while the Space scope below
+                // still admits the window. Skipping it left an invisible window
+                // behind while `unrestored` stayed 0, and `spool quit` printed a
+                // clean exit.
                 Some(_) => {}
                 None if is_parked => {}
                 None => continue,
+            }
+            // Restore only the Spaces the user can currently see. A window of a
+            // background Space belongs to that Space; moving it here would
+            // migrate it between Spaces, and failing to move it is not an
+            // unrestored window of this one. A window whose Space cannot be read
+            // is different: the write was skipped without knowing whether it was
+            // needed, so it is diagnosed and counted (ADR-0032 — a skipped write
+            // is not a success).
+            match self.space_scope(window_id, &areas.visible_spaces) {
+                SpaceScope::Visible => {}
+                SpaceScope::Elsewhere => continue,
+                SpaceScope::Unreadable(reason) => {
+                    if let Some(reason) = reason {
+                        report_window_error(
+                            self.diagnostics,
+                            "window Space unreadable during restore",
+                            window_id,
+                            reason,
+                            live.as_ref().and_then(|window| window.title.as_deref()),
+                        );
+                    }
+                    unrestored += 1;
+                    continue;
+                }
             }
             let title = live.and_then(|window| window.title);
             if !self.place(window_id, restore_rect, &screens, title.as_deref()) {
@@ -305,19 +390,17 @@ impl<'a> RestoreService<'a> {
         unrestored
     }
 
-    fn screen_areas(&self) -> (Vec<Rect>, Rect) {
+    fn screen_areas(&self) -> ScreenAreas {
         let displays = match self.displays.displays() {
             Ok(displays) if !displays.is_empty() => displays,
-            Ok(_) => {
-                return (vec![FALLBACK_SCREEN], FALLBACK_SCREEN);
-            }
+            Ok(_) => return ScreenAreas::fallback(),
             Err(error) => {
                 report_global_error(
                     self.diagnostics,
                     "display inventory unreadable during restore",
                     error,
                 );
-                return (vec![FALLBACK_SCREEN], FALLBACK_SCREEN);
+                return ScreenAreas::fallback();
             }
         };
         let target = displays
@@ -326,13 +409,70 @@ impl<'a> RestoreService<'a> {
             .or_else(|| displays.first())
             .map(|display| display.visible_frame)
             .unwrap_or(FALLBACK_SCREEN);
-        (
-            displays
+        let mut visible_spaces = displays
+            .iter()
+            .filter_map(|display| display.current_space)
+            .collect::<BTreeSet<_>>();
+        if visible_spaces.is_empty() {
+            // A display read can succeed while the Space inventory behind it is
+            // unavailable (`SkyLight` failed, so every `current_space` is
+            // `None`). The active Space is the one fact left that can say what
+            // the user is looking at.
+            match self.displays.active_space() {
+                Ok(Some(space)) => {
+                    visible_spaces.insert(space);
+                }
+                Ok(None) => {
+                    report_global_error(
+                        self.diagnostics,
+                        "visible Space inventory unreadable during restore",
+                        ReadError::Unavailable("no display reported a current Space".into()),
+                    );
+                }
+                Err(error) => {
+                    report_global_error(
+                        self.diagnostics,
+                        "visible Space inventory unreadable during restore",
+                        error,
+                    );
+                }
+            }
+        }
+        ScreenAreas {
+            screens: displays
                 .iter()
                 .map(|display| display.visible_frame)
                 .collect(),
             target,
-        )
+            visible_spaces: (!visible_spaces.is_empty()).then_some(visible_spaces),
+        }
+    }
+
+    /// Decides whether one window may be moved by looking at the Space it lives
+    /// in, not at the Space this engine last remembered. Lives here rather than
+    /// in a cache because `window → Space` is a failing live fact (ADR-0034):
+    /// reading it at the write point keeps a stale attribution out of the
+    /// decision.
+    fn space_scope(
+        &self,
+        window_id: WindowId,
+        visible_spaces: &Option<BTreeSet<SpaceId>>,
+    ) -> SpaceScope {
+        let Some(visible) = visible_spaces else {
+            // The pass already diagnosed the unreadable inventory once.
+            return SpaceScope::Unreadable(None);
+        };
+        match self.displays.spaces_of_window(window_id) {
+            Ok(Some(spaces)) if spaces.iter().any(|space| visible.contains(space)) => {
+                SpaceScope::Visible
+            }
+            // A readable "no Space" answer (including an empty list) cannot
+            // justify a cross-Space write either: the window is not on a Space
+            // the user can see.
+            Ok(Some(_)) => SpaceScope::Elsewhere,
+            Ok(None) => SpaceScope::Unreadable(Some("Space membership unavailable".into())),
+            Err(error) => SpaceScope::Unreadable(Some(error.to_string())),
+        }
     }
 
     fn place(

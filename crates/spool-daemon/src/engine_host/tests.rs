@@ -8524,6 +8524,11 @@ fn rescue_skips_the_engines_own_parked_window_and_moves_a_genuine_orphan() {
         .borrow_mut()
         .frames
         .insert(WindowId(9), Rect::new(2_000.0, 100.0, 500.0, 400.0));
+    // The orphan is on the visible Space: rescue may move it.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(9), vec![SpaceId(7)]);
 
     let outcome = host.rescue();
     assert_eq!(outcome, RescueOutcome::new(2, 2, 1, 1));
@@ -8662,10 +8667,11 @@ fn graceful_restore_observes_the_writes_it_made_through_a_pinned_snapshot() {
     );
 }
 
-/// A parked window can be absent from `AXWindows` (its Space is not active)
-/// while the WindowServer still reports its frame. Landing must come from the
-/// WindowServer: waiting for an AX snapshot that can never describe the window
-/// would report every restored window as unrestored.
+/// Accessibility can fail to describe a window the WindowServer still knows
+/// about while the window is on the visible Space (the snapshot is scoped to
+/// what it enumerated, the generation may be stale, or permission is partial).
+/// Landing must come from the WindowServer: waiting for an AX snapshot that
+/// never describes the window would report every restored window as unrestored.
 #[test]
 fn graceful_restore_lands_a_parked_window_without_a_readable_ax_frame() {
     let (mut host, world, diagnostics) = host_with_state();
@@ -8677,8 +8683,8 @@ fn graceful_restore_lands_a_parked_window_without_a_readable_ax_frame() {
         vec![WindowId(1)],
         "the oversized window is parked behind a stand-in"
     );
-    // A window in a Space that is not active is outside `AXWindows`: the
-    // WindowServer still reports its frame, Accessibility describes nothing.
+    // The WindowServer still reports the frame while Accessibility describes
+    // nothing, even though restore's Space scope admits the window.
     world.borrow_mut().ax_frames_unreadable.insert(WindowId(1));
     let before = diagnostics.0.borrow().len();
 
@@ -8731,10 +8737,10 @@ fn graceful_restore_accepts_a_window_server_frame_the_application_did_not_report
     );
 }
 
-/// A parked window in a Space that is not active is outside `AXWindows`:
-/// Accessibility reports no frame and an immovable window while the
-/// WindowServer still knows it exists. Restore must attempt it and report the
-/// failure instead of dropping it silently and exiting with a clean status.
+/// Accessibility can report no frame and an immovable window while the
+/// WindowServer still knows it exists, even for a window restore's Space scope
+/// admits. Restore must attempt it and report the failure instead of dropping
+/// it silently and exiting with a clean status.
 #[test]
 fn graceful_restore_reports_a_parked_window_accessibility_cannot_describe() {
     let (mut host, world, diagnostics) = host_with_state();
@@ -8898,12 +8904,23 @@ fn park_too_large(window_id: WindowId, world: &Rc<RefCell<TestWorld>>) {
 
 /// Leaves the active display on a Known Space that owns no window, so every
 /// parked window of the engine belongs to a background Known Space.
+///
+/// The engine switch and the desktop's visible Space move together: restore
+/// scopes its candidates to the Spaces the fake display currently shows, so a
+/// test that only changed the engine would leave the display reporting the old
+/// Space.
 fn switch_to_an_empty_background_space(
     host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    world: &Rc<RefCell<TestWorld>>,
 ) {
     host.engine.ensure_space(SpaceId(8));
     host.engine.switch_space(SpaceId(8));
     assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    let mut world = world.borrow_mut();
+    world.space = SpaceId(8);
+    for display in &mut world.displays {
+        display.current_space = Some(SpaceId(8));
+    }
 }
 
 #[test]
@@ -8915,7 +8932,7 @@ fn rescue_skips_a_parked_window_that_belongs_to_a_background_known_space() {
     assert!(host.engine.parks_real_window(WindowId(1)));
     let parked_frame = world.borrow().frames[&WindowId(1)];
 
-    switch_to_an_empty_background_space(&mut host);
+    switch_to_an_empty_background_space(&mut host, &world);
     assert_eq!(
         host.engine.parked_window_ids(),
         vec![WindowId(1)],
@@ -8935,21 +8952,118 @@ fn rescue_skips_a_parked_window_that_belongs_to_a_background_known_space() {
     }));
 }
 
+/// Restore is scoped to the Spaces the user can currently see. This test used
+/// to pin the opposite expectation ("restore every Known Space"): a parked
+/// window of a background Known Space was dragged back on screen at quit. That
+/// is exactly the cross-Space move the Space-scope ticket forbids — a write the
+/// system may one day accept would migrate another Space's window into the
+/// visible one. Windows of an invisible Space stay where that Space left them
+/// and are not counted as unrestored.
 #[test]
-fn graceful_restore_restores_parked_windows_of_every_known_space() {
+fn graceful_restore_leaves_parked_windows_of_a_background_space_alone() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().windows.truncate(1);
     park_too_large(WindowId(1), &world);
     host.start();
+    let parked_frame = world.borrow().frames[&WindowId(1)];
 
-    switch_to_an_empty_background_space(&mut host);
-    assert_eq!(host.graceful_restore(), 0);
+    switch_to_an_empty_background_space(&mut host, &world);
+    assert_eq!(
+        host.engine.parked_window_ids(),
+        vec![WindowId(1)],
+        "the parked window still belongs to the background Known Space"
+    );
+    let writes = world.borrow().writes;
+
+    assert_eq!(
+        host.graceful_restore(),
+        0,
+        "a window outside every visible Space is neither moved nor counted"
+    );
+    assert_eq!(
+        world.borrow().frames[&WindowId(1)],
+        parked_frame,
+        "a parked window of a background Space is not dragged into the visible one"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        writes,
+        "restore must not write a window that belongs to another Space"
+    );
+}
+
+/// ADR-0032: a failed Space read is a missing fact, not "the window belongs
+/// nowhere". The window is left untouched, the failure is diagnosed, and the
+/// skipped write is not reported as success.
+#[test]
+fn graceful_restore_leaves_a_window_alone_when_its_space_is_unreadable() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let offscreen = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        world.frames.insert(WindowId(1), offscreen);
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap()
+            .window
+            .cg_bounds = Some(offscreen);
+        world.fail_spaces_for = Some(WindowId(1));
+    }
+    let writes = world.borrow().writes;
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(
+        host.graceful_restore(),
+        1,
+        "a window that was not moved because its Space is unreadable is unrestored"
+    );
+
+    assert_eq!(
+        world.borrow().frames[&WindowId(1)],
+        offscreen,
+        "an unreadable Space must not be written through"
+    );
+    assert_eq!(world.borrow().writes, writes);
     assert!(
-        frame_is_visible(
-            world.borrow().frames[&WindowId(1)],
-            &[Rect::new(0.0, 0.0, 1920.0, 1080.0)]
-        ),
-        "shutdown must restore windows parked by any Known Space, not only the current one"
+        diagnostics.0.borrow().iter().skip(before).any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message == "window Space unreadable during restore"
+                && event.fields.get("window") == Some(&"1".to_string())
+        }),
+        "an unreadable Space membership must leave a diagnostic"
+    );
+}
+
+/// The same scope rule guards orphan rescue: an unmanaged window parked
+/// offscreen by another Space is not rescued into the visible one.
+#[test]
+fn rescue_leaves_a_genuine_orphan_parked_in_a_background_space_alone() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    let orphan_frame = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        world.windows.push(live_window(WindowId(9)));
+        world.frames.insert(WindowId(9), orphan_frame);
+        world.spaces.insert(WindowId(9), vec![SpaceId(8)]);
+    }
+
+    let outcome = host.rescue();
+
+    assert_eq!(
+        outcome,
+        RescueOutcome::new(2, 2, 0, 0),
+        "the background-Space orphan is scanned and readable but never written"
+    );
+    assert_eq!(
+        world.borrow().frames[&WindowId(9)],
+        orphan_frame,
+        "rescue must not pull another Space's window onto the visible screen"
     );
 }
 
