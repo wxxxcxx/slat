@@ -210,15 +210,15 @@ fn probe_all_default_hotkeys() -> Result<(), ProbeFailure> {
             "{downstream} matched default hotkey events escaped the consuming tap"
         )));
     }
-    probe_log!("global_hotkeys_default_41=dispatched_and_consumed");
+    probe_log!("global_hotkeys_default_47=dispatched_and_consumed");
     Ok(())
 }
 
 /// Independent expected table for the real event-tap probe. The default-file
 /// contract test separately parses `bundled_default.lua` and proves the same
-/// 41 routes, so neither source can drift without failing one of the pair.
+/// 47 routes, so neither source can drift without failing one of the pair.
 fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
-    let mut bindings = Vec::with_capacity(41);
+    let mut bindings = Vec::with_capacity(47);
     let mut bind = |chord: &str, command: HotkeyCommand| {
         bindings.push(KeyBinding {
             chord: KeyChord::parse(chord).unwrap(),
@@ -263,13 +263,13 @@ fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
             follow: false,
         },
     );
-    for slot in 1..=6 {
+    for slot in 1..=9 {
         bind(
             &format!("alt+{slot}"),
             HotkeyCommand::SwitchSpace(SpaceTarget::Id(spool_domain::SpaceId(slot))),
         );
     }
-    for slot in 1..=6 {
+    for slot in 1..=9 {
         bind(
             &format!("alt+shift+{slot}"),
             HotkeyCommand::MoveContainerToSpace {
@@ -304,7 +304,7 @@ fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
         );
     }
     bind("ctrl+alt+shift+cmd+q", HotkeyCommand::Quit);
-    assert_eq!(bindings.len(), 41);
+    assert_eq!(bindings.len(), 47);
     bindings
 }
 
