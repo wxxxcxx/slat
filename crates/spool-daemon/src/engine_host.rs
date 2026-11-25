@@ -90,13 +90,41 @@ pub(crate) enum DirectionalHotkeyOutcome {
 #[derive(Debug, Clone, Copy)]
 struct LayoutGeometryEcho {
     suppress_until: Instant,
+    /// The window this round was armed for. The map is keyed by it too; the
+    /// copy makes the diagnostics name the write without a second lookup.
+    window: WindowId,
+    /// Which write armed this round. A window can be written several times in
+    /// one Loop, so the diagnostic says which write's echo was compared rather
+    /// than only which window echoed.
+    generation: u64,
     expects_moved: bool,
     expects_resized: bool,
+    /// The frame the write asked for. A geometry fact inside the burst is
+    /// absorbed only when the WindowServer reports this frame within
+    /// [`spool_domain::rectangles_within_tolerance`]; a different frame is a
+    /// real change (owner decision: `.scratch/wm-research/
+    /// window-management-comparison.md` §3.2 -- compare evidence, do not just
+    /// trust the suppression window).
+    expected_frame: Option<Rect>,
     /// One absorbed fact per window per suppression round is reported; the
     /// rest of that round's echoes are folded into the same line. A layout
     /// pass can write many windows, and each write can echo back both a
     /// `Moved` and a `Resized`, so per-fact logging would flood the file.
     diagnosed: bool,
+}
+
+/// What one geometry fact means for the suppression round it arrived in.
+#[derive(Debug, Clone, Copy)]
+enum EchoDecision {
+    /// Not this round's echo: no entry, expired, or a fact kind the write did
+    /// not expect. The fact stays a real change, as before.
+    NotAnEcho,
+    /// The round's echo, absorbed without a Dirty Mark. Frame evidence either
+    /// matched the write, was never recorded, or was unreadable.
+    Absorbed,
+    /// The round's echo window, but the WindowServer frame contradicts the
+    /// frame the write asked for. This is a real change.
+    Mismatched { expected: Rect, observed: Rect },
 }
 
 struct DumpWindowPlacement<'a> {
@@ -111,7 +139,12 @@ struct DumpWindowPlacement<'a> {
 }
 
 impl LayoutGeometryEcho {
-    fn for_transition(now: Instant, transition: spool_domain::FrameTransition) -> Option<Self> {
+    fn for_transition(
+        now: Instant,
+        window: WindowId,
+        generation: u64,
+        transition: spool_domain::FrameTransition,
+    ) -> Option<Self> {
         let (moved, resized) = transition
             .from
             .map(|from| {
@@ -128,29 +161,65 @@ impl LayoutGeometryEcho {
             .unwrap_or((true, true));
         let echo = Self {
             suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
+            window,
+            generation,
             expects_moved: moved,
             expects_resized: resized,
+            expected_frame: Some(transition.to),
             diagnosed: false,
         };
         (moved || resized).then_some(echo)
     }
 
-    fn absorb(&mut self, change: WindowFactChange) -> bool {
+    fn expects_fact(&self, change: WindowFactChange) -> bool {
         match change {
-            WindowFactChange::Moved(_) if self.expects_moved => true,
-            WindowFactChange::Resized(_) if self.expects_resized => true,
+            WindowFactChange::Moved(_) => self.expects_moved,
+            WindowFactChange::Resized(_) => self.expects_resized,
             _ => false,
         }
     }
 
-    fn for_floating_move(now: Instant) -> Self {
+    /// Decide a geometry fact against the frame the write asked for.
+    ///
+    /// `observed` is the WindowServer's frame for the window, read by the
+    /// caller only when this round recorded an expectation. Missing evidence
+    /// (no recorded target, or an adapter that cannot report the frame) is not
+    /// proof of a user move, so it stays absorbed: swallowing one echo round is
+    /// the conservative side, and the absorbed diagnostic says so.
+    fn decide(&self, change: WindowFactChange, observed: Option<Rect>) -> EchoDecision {
+        if !self.expects_fact(change) {
+            return EchoDecision::NotAnEcho;
+        }
+        match (self.expected_frame, observed) {
+            (Some(expected), Some(observed))
+                if !spool_domain::rectangles_within_tolerance(expected, observed) =>
+            {
+                EchoDecision::Mismatched { expected, observed }
+            }
+            _ => EchoDecision::Absorbed,
+        }
+    }
+
+    fn for_floating_move(now: Instant, window: WindowId, generation: u64, expected: Rect) -> Self {
         Self {
             suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
+            window,
+            generation,
             expects_moved: true,
             expects_resized: true,
+            expected_frame: Some(expected),
             diagnosed: false,
         }
     }
+}
+
+/// Frames in diagnostics are written as `x,y wxh` with one decimal so a
+/// tolerance-sized difference stays visible without dumping floats.
+fn describe_rect(rect: Rect) -> String {
+    format!(
+        "{:.1},{:.1} {:.1}x{:.1}",
+        rect.origin.x, rect.origin.y, rect.size.width, rect.size.height
+    )
 }
 
 pub(crate) trait EngineDesktop:
@@ -300,6 +369,10 @@ where
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
     layout_geometry_echoes: BTreeMap<WindowId, LayoutGeometryEcho>,
+    /// Source of the write generation stamped on each echo round. It names the
+    /// write whose echo a diagnostic compared, so a window written several
+    /// times in one Loop stays traceable across rounds.
+    layout_echo_generation: u64,
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
@@ -453,6 +526,7 @@ where
             session_window_set: None,
             last_session_poll: None,
             layout_geometry_echoes: BTreeMap::new(),
+            layout_echo_generation: 0,
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
@@ -1262,9 +1336,10 @@ where
             self.report_window_error("floating move write refused", window_id, error.to_string());
             return FloatingMoveOutcome::Refused;
         }
+        let generation = self.next_layout_echo_generation();
         self.layout_geometry_echoes.insert(
             window_id,
-            LayoutGeometryEcho::for_floating_move(Instant::now()),
+            LayoutGeometryEcho::for_floating_move(Instant::now(), window_id, generation, requested),
         );
         let observed = match observed {
             FloatingMoveObservation::Observed(observed) => observed,
@@ -3353,6 +3428,11 @@ where
         self.layout_deferred
     }
 
+    fn next_layout_echo_generation(&mut self) -> u64 {
+        self.layout_echo_generation = self.layout_echo_generation.wrapping_add(1);
+        self.layout_echo_generation
+    }
+
     fn arm_layout_echoes(&mut self, report: &LayoutPassReport) {
         let now = Instant::now();
         for result in report
@@ -3360,7 +3440,13 @@ where
             .iter()
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
         {
-            if let Some(echo) = LayoutGeometryEcho::for_transition(now, result.transition) {
+            let generation = self.next_layout_echo_generation();
+            if let Some(echo) = LayoutGeometryEcho::for_transition(
+                now,
+                result.window_id,
+                generation,
+                result.transition,
+            ) {
                 self.layout_geometry_echoes.insert(result.window_id, echo);
             }
         }
@@ -3949,17 +4035,23 @@ where
     /// file sink keeps everything above `Debug`, which leaves the line
     /// available when a write the application did not honor has to be traced
     /// back. At most one line per window per suppression round; `fact` names
-    /// the first absorbed kind and `suppression_remaining_ms` the round's
-    /// leftover budget.
+    /// the first absorbed kind, `suppression_remaining_ms` the round's leftover
+    /// budget, `write_generation` the write whose echo this was, and `evidence`
+    /// how the frame was checked (`matched`, `expectation-missing`, or
+    /// `unreadable`).
     fn report_layout_echo_absorbed(
         &self,
         window: WindowId,
+        generation: u64,
         fact: &'static str,
+        evidence: &'static str,
         remaining: Duration,
     ) {
         let mut fields = BTreeMap::new();
         fields.insert("window".into(), window.0.to_string());
         fields.insert("fact".into(), fact.into());
+        fields.insert("write_generation".into(), generation.to_string());
+        fields.insert("evidence".into(), evidence.into());
         fields.insert(
             "suppression_remaining_ms".into(),
             remaining.as_millis().to_string(),
@@ -3967,6 +4059,33 @@ where
         self.diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Info,
             "layout geometry echo absorbed",
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// A geometry fact arrived inside a suppression round but the WindowServer
+    /// reports a frame the write did not ask for, so the fact is treated as a
+    /// real change: the echo entry is dropped and the scheduler marks dirty.
+    /// Reported at `Notice` with both frames and the write generation, which is
+    /// how this line is told apart from an absorbed echo at `Info`.
+    fn report_layout_echo_mismatch(
+        &self,
+        window: WindowId,
+        generation: u64,
+        fact: &'static str,
+        expected: Rect,
+        observed: Rect,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), window.0.to_string());
+        fields.insert("fact".into(), fact.into());
+        fields.insert("write_generation".into(), generation.to_string());
+        fields.insert("expected_frame".into(), describe_rect(expected));
+        fields.insert("observed_frame".into(), describe_rect(observed));
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "layout geometry echo did not match the write",
             fields,
             BTreeMap::new(),
         ));

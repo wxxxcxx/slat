@@ -37,30 +37,76 @@ where
         ) {
             let now = std::time::Instant::now();
             let window_id = change.window_id();
-            // The first absorbed fact of a suppression round is reported with
-            // the time the round has left; later facts in the same round are
-            // folded into that line so one layout pass cannot flood the log.
-            let mut absorbed_notice = None;
-            let suppress = self
-                .layout_geometry_echoes
-                .get_mut(&window_id)
-                .is_some_and(|echo| {
-                    if now > echo.suppress_until || !echo.absorb(change) {
-                        return false;
-                    }
-                    if !echo.diagnosed {
-                        echo.diagnosed = true;
-                        absorbed_notice = Some(echo.suppress_until.saturating_duration_since(now));
-                    }
-                    true
-                });
-            if suppress {
-                if let Some(remaining) = absorbed_notice {
-                    self.report_layout_echo_absorbed(window_id, fact_kind(change), remaining);
+            // Compare the fact against the frame the write asked for instead of
+            // trusting the suppression window alone (owner decision:
+            // `.scratch/wm-research/window-management-comparison.md` §3.2). The
+            // WindowServer's frame is the compositor's truth and stays readable
+            // right after the write that invalidated the AX snapshot.
+            let (decision, observed) = match self.layout_geometry_echoes.get(&window_id) {
+                Some(echo) if now <= echo.suppress_until && echo.expects_fact(change) => {
+                    let observed = echo
+                        .expected_frame
+                        .and_then(|_| self.desktop.window_server_frame(window_id));
+                    (echo.decide(change, observed), observed)
                 }
-                return;
+                _ => (super::EchoDecision::NotAnEcho, None),
+            };
+            match decision {
+                super::EchoDecision::Absorbed => {
+                    // The first absorbed fact of a suppression round is
+                    // reported with the time the round has left; later facts in
+                    // the same round are folded into that line so one layout
+                    // pass cannot flood the log.
+                    let notice = self
+                        .layout_geometry_echoes
+                        .get_mut(&window_id)
+                        .and_then(|echo| {
+                            if echo.diagnosed {
+                                return None;
+                            }
+                            echo.diagnosed = true;
+                            let evidence = match (echo.expected_frame, observed) {
+                                (Some(_), Some(_)) => "matched",
+                                (Some(_), None) => "unreadable",
+                                (None, _) => "expectation-missing",
+                            };
+                            Some((
+                                echo.window,
+                                echo.generation,
+                                evidence,
+                                echo.suppress_until.saturating_duration_since(now),
+                            ))
+                        });
+                    if let Some((window, generation, evidence, remaining)) = notice {
+                        self.report_layout_echo_absorbed(
+                            window,
+                            generation,
+                            fact_kind(change),
+                            evidence,
+                            remaining,
+                        );
+                    }
+                    return;
+                }
+                super::EchoDecision::Mismatched { expected, observed } => {
+                    if let Some((window, generation)) = self
+                        .layout_geometry_echoes
+                        .remove(&window_id)
+                        .map(|echo| (echo.window, echo.generation))
+                    {
+                        self.report_layout_echo_mismatch(
+                            window,
+                            generation,
+                            fact_kind(change),
+                            expected,
+                            observed,
+                        );
+                    }
+                }
+                super::EchoDecision::NotAnEcho => {
+                    self.layout_geometry_echoes.remove(&window_id);
+                }
             }
-            self.layout_geometry_echoes.remove(&window_id);
         }
         self.scheduler.mark_dirty(change.dirty_reason());
     }
