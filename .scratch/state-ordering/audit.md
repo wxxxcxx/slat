@@ -1,6 +1,6 @@
 # 状态一致性审计（只读）
 
-> **Status:** `needs-info`（V11–V13 需 owner 裁决；V3 已裁决维持现状；其余按票推进）
+> **Status:** `needs-info`（V11–V13 需 owner 裁决；V3 已裁决，并于同日复议修订为按期望 frame 比对，实现于 `e7cf2e43`；其余按票推进）
 > **基准：** `wxxxcxx/state-ordering-audit`（main 的 worktree），审计起点 `e5d44d7f`。
 > **原则：** [ADR-0032](../../docs/adr/0032-newer-facts-win-and-operations-are-not-rolled-back.md)。
 > **规格：** [spec.md](./spec.md)。
@@ -14,7 +14,7 @@
 | --- | --- | --- | --- | --- | --- |
 | V1 | 违规 | 严重 | 最大化 / 生命周期退出 | 2 | 01 |
 | V2 | 违规 | 高 | 焦点 / 成员对账 | 1 | 02 |
-| V3 | 已裁决（维持现状） | 中 | 布局写入 / 回声 | 1、3 | [ADR-0014 §4](../../docs/adr/0014-event-paths-must-not-observe-themselves-or-block-input.md) |
+| V3 | 已裁决（复议后修订：按期望 frame 比对，已实现） | 中 | 布局写入 / 回声 | 1、3 | [ADR-0014 §4](../../docs/adr/0014-event-paths-must-not-observe-themselves-or-block-input.md) |
 | V4 | 违规 | 中 | 焦点保留事实 | 1 | 03 |
 | V5 | 违规 | 中 | 最大化 / 部分失败 | 3 | 01 |
 | V6 | 违规 | 中低 | 替身截图 | 3 | 04 |
@@ -26,7 +26,8 @@
 | V12 | 争议 | 低 | Maximize 退出 | 1 | 裁决 3 |
 | V13 | 争议 | 低 | 焦点 | 1 | 裁决 4 |
 
-**违规 10 条**（V1–V10），其中 V3 已裁决维持现状（不补延迟验证，见 ADR-0014 §4），不修；
+**违规 10 条**（V1–V10），其中 V3 已由 ADR-0014 §4「修订一」覆盖：回声吸收改为按期望 frame 比对，
+实现于 `e7cf2e43`，不再需要单独修；
 **争议 3 条**（V11–V13）不计入违规。另有 1 条灰区（`restore_follow_source`，见 spec 开放裁决 5）。
 
 最严重的 5 条：
@@ -34,9 +35,9 @@
 1. **V1**：一次显示器拓扑变化留下的生命周期退出意图可以存活到很久以后，把用户**之后**进入的
    Maximize 静默退出。
 2. **V2**：成员变化的对账趟跳过焦点复查，于是"最后插入的窗口"这个派生判断压过了实时 AX 焦点。
-3. **V3**：回声抑制把"应用没有照办写入"的唯一信号一并吸收，且不安排验证；ADR-0006 修订五/七
-   假设的重试触发源因此不存在。已裁决维持现状：留给下一次用户操作或后续对账纠正，残余风险与
-   重新考虑的触发条件见 ADR-0014 §4「已裁决」。
+3. **V3**：回声抑制曾把"应用没有照办写入"的唯一信号一并吸收，且不安排验证；ADR-0006 修订五/七
+   假设的重试触发源因此不存在。owner 当日复议后推翻"维持现状"，改为按期望 frame 比对
+   （`e7cf2e43`）：一致才吸收，不一致置脏并报 `Notice`，见 ADR-0014 §4「修订一」。
 4. **V4**：两个 live 焦点 reader 无条件覆盖同一个保留槽位，较旧的读取可以后写——与 `637437f6`
    同一类，只是方向反过来。
 5. **V5**：生命周期退出用 `|=` 聚合结果，一个 Space 成功就清掉重试意图，失败的那个 Space 被留下。
@@ -100,12 +101,12 @@ Maximize。几分钟后用户对某个窗口按 Alt+Enter。下一次带 dirty m
 
 ---
 
-## V3（中，已裁决：维持现状）几何回声抑制丢掉更新的真实事实，且不安排验证
+## V3（中，已裁决并修订：按期望 frame 比对）几何回声抑制丢掉更新的真实事实，且不安排验证
 
 **场景。** 应用把 Spool 的写入夹到别的 frame（最小尺寸、最大尺寸、比例锁定）；或用户在 Spool
 写入后的 100ms 内自己挪了一下窗口。
 
-**现在的行为。**
+**审计起点的行为（`e5d44d7f`，行号为当时值）。**
 - 写入成功后 `arm_layout_echoes` 为窗口装一个 100ms 的抑制窗口
   （`crates/spool-daemon/src/engine_host.rs:3124`）。
 - 期间同窗口、同类型的 `Moved`/`Resized` 事实被 `absorb` 直接吞掉，`on_window_fact` 在置脏前
@@ -137,13 +138,39 @@ Manual Reconcile 保证"以换取输入延迟；ADR-0006 修订五/七则假设�
 被吸收，因此仍不能把写入记录当作已落地。重新考虑的触发条件：出现"窗口停住不动但 Spool 认为
 成功"的高频用户报告，或真机证据显示被夹取的 frame 长期无人纠正。
 
+**复议与修订（2026-11-25，实现 `e7cf2e43`，真机证据随后记于 `02845e1f`）。** owner 读过
+`.scratch/wm-research/window-management-comparison.md` §3.2 后推翻上面的裁决，采纳该研究的
+建议 2：按证据吸收，而不是只按时间窗。上述「裁决」保留为历史记录，不再有效。现行行为：
+
+- 每轮抑制记录窗口、`write_generation` 与期望 frame（settled 取该窗口本轮 `FrameTransition.to`，
+  Floating Move 取请求写入的 frame）。
+- 抑制窗内的 `Moved` / `Resized` 只有 WindowServer frame 与期望 frame 满足
+  `rectangles_within_tolerance`（原点 1pt、尺寸 2pt；与 ADR-0006 修订一「是否已到位」共用同一
+  判定）时才被吸收。
+- 不一致 → 丢弃该轮、照常置脏，报 `Notice` `layout geometry echo did not match the write`
+  （字段 `window` / `fact` / `write_generation` / `expected_frame` / `observed_frame`）；该轮
+  后续的同批事实也按真实变化处理。
+- 期望缺失或 `window_server_frame` 读不到 → 保守仍吸收，`Info` 行
+  `layout geometry echo absorbed` 带 `write_generation` 与
+  `evidence=matched | expectation-missing | unreadable`。
+- 非几何事实、过期轮次、写入未预期的事实类型行为不变。
+
+代价：只对"抑制窗内 + 同窗口 + 预期类型"的几何事实做一次非 AX 的 WindowServer frame 读，
+不增加 AX 读、不等快照代次。V3 的"唯一信号被吞掉"因此不再成立；ADR-0006 修订五/七的后续
+settled pass 重新有了触发源。仍会被吸收的只剩容差内偏差（夹取 ≤2pt）与用户恰好在窗内把窗口
+挪到期望 frame 容差范围内这两种情形。
+
 **已有测试。** `scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the_echo`
 （`tests.rs:6037`）、`directional_hotkey_floating_move_absorbs_its_echo_but_an_unrelated_move_stays_dirty`
 （`:8732`）、`floating_move_echo_suppression_stays_window_scoped_typed_and_time_bounded`
-（`:9078`）都钉住当前行为。回声诊断由
+（`:9078`）钉住抑制的窗口/类型/时间边界（行号为审计起点值）。回声诊断由
 `an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round` 与
 `facts_that_are_not_absorbed_leave_no_echo_diagnostic` 钉住（每窗口每轮一条、未被吸收与过期
-不产生诊断）。
+不产生诊断）。期望 frame 比对的五条行为由 `an_echo_whose_window_server_frame_matches_the_write_is_absorbed`、
+`an_echo_whose_window_server_frame_contradicts_the_write_is_a_real_change`、
+`a_geometry_fact_outside_the_echo_round_is_untouched`、
+`an_echo_without_a_recorded_expectation_is_absorbed_with_a_diagnostic` 与
+`an_echo_with_an_unreadable_window_server_frame_is_absorbed_with_a_diagnostic` 钉住（`e7cf2e43`）。
 
 ---
 

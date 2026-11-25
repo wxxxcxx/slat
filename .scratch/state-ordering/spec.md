@@ -1,6 +1,6 @@
 # 状态一致性：新事实优先、结果不回退、失败向前
 
-> **Status:** `needs-info`（V3 已裁决维持现状；其余[开放裁决](#开放裁决与已裁决记录)待 owner 逐条拍板）
+> **Status:** `needs-info`（V3 已裁决，同日复议修订为按期望 frame 比对并实现于 `e7cf2e43`；其余[开放裁决](#开放裁决与已裁决记录)待 owner 逐条拍板）
 > **来源：** owner 原则「操作尊重现有真实状态，每次操作，不回退结果，失败交由下次用户或程序下次处理」；
 > 已修复的样例 `637437f6`；对焦点/Space、布局写入、最大化、替身、overlay/backdrop 的后台路径审计。
 > **决策记录：** [ADR-0032](../../docs/adr/0032-newer-facts-win-and-operations-are-not-rolled-back.md)
@@ -76,9 +76,11 @@ Reconcile 的语义；不为"失败"新增用户可见 UI。
 
 - **ADR-0006 修订五/七**假设"应用拒绝的写入会继续产生 dirty fact，因此每个后续 settled pass
   都会再试"。该假设与 ADR-0014 §4 的回声抑制直接冲突：抑制掉的正是这些 fact。
-  audit 的 V3 记录了这个洞。owner 已裁决维持现状、不补延迟验证（见
+  audit 的 V3 记录了这个洞。owner 先裁决维持现状、不补延迟验证；同日读过
+  `.scratch/wm-research/window-management-comparison.md` §3.2 后复议推翻，改为按期望 frame
+  比对并实现于 `e7cf2e43`（见
   [ADR-0014 §4](../../docs/adr/0014-event-paths-must-not-observe-themselves-or-block-input.md)
-  「已裁决」），不实现修复。
+  「修订一」）。
 - **ADR-0014 §4** 接受"最终一致性由无关事件 / Session Window Set Observer / Manual Reconcile
   保证"。Session Window Set Observer 只比较 `(窗口, is_on_screen)`（`engine_host.rs:3576`），
   不覆盖 move / resize，因此它不能兜住被夹取的 frame。
@@ -92,13 +94,18 @@ Reconcile 的语义；不为"失败"新增用户可见 UI。
 每条都写成"现状 / 为什么有争议 / 需要 owner 选什么"。裁决后在原编号上更新结论并拆票；已裁决
 条目保留编号，避免既有引用失效。
 
-1. **回声抑制不补延迟验证（audit V3）。已裁决（维持现状），2026-11-25。** 现状：写入后 100ms
-   内的同窗口几何事实被直接吸收，不置脏、不验证。争议：ADR-0014 §4 明确接受这个代价换输入延迟，
-   但 ADR-0006 修订五依赖这些事实触发重试；应用夹取写入因此可能停在错位 frame，直到无关事件或
-   Manual Reconcile。裁决：维持现状，不补延迟验证（原选项 B 不做）。理由是应用没照办时用户看得见
-   窗口没动、可以再操作，下一次用户操作或后续对账会带来新事实并纠正；残余风险与重新考虑的触发
-   条件见 [ADR-0014 §4](../../docs/adr/0014-event-paths-must-not-observe-themselves-or-block-input.md)
-   「已裁决」。
+1. **回声抑制（audit V3）。已裁决，2026-11-25；同日复议修订为按期望 frame 比对。** 现状：
+   写入后 100ms 内的同窗口几何事实曾按窗口与事实类型直接吸收，不置脏、不验证。争议：ADR-0014
+   §4 明确接受这个代价换输入延迟，但 ADR-0006 修订五依赖这些事实触发重试；应用夹取写入因此可能
+   停在错位 frame，直到无关事件或 Manual Reconcile。
+   **原裁决（2026-11-25，已被取代）：** 维持现状，不补延迟验证（原选项 B 不做）。理由是应用没
+   照办时用户看得见窗口没动、可以再操作，下一次用户操作或后续对账会带来新事实并纠正。
+   **修订（2026-11-25，实现 `e7cf2e43`）：** owner 读过
+   `.scratch/wm-research/window-management-comparison.md` §3.2 后推翻原裁决，改为抑制窗内按
+   WindowServer frame 与写入期望 frame 比对（原点 1pt、尺寸 2pt）：一致才吸收；不一致丢弃该轮、
+   置脏并报 `Notice`；期望缺失或读不到保守吸收并标出证据状态。详见
+   [ADR-0014 §4](../../docs/adr/0014-event-paths-must-not-observe-themselves-or-block-input.md)
+   「修订一」。
 2. **实时焦点读失败时，Maximize 是否可以用旧快照作为目标（audit V11）。**
    `system_focused_managed_window`（`engine_host.rs:1348`）在 live 读失败时回退到最近发布的
    generation，再回退到引擎 Focus Owner。选项：A) 保持"宁可作用在旧焦点上也别无反应"；

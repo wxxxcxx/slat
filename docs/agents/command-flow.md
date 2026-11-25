@@ -149,7 +149,7 @@ Important invariants:
 - Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation clears every drag backdrop surface, restores the cursor, and reopens the layout gate without writing windows.
 - Split Handle interaction never performs live AX reads, readback waits, or settled retries.
 - Interactive layout still re-evaluates Normal / Centered / SnapshotProxy from cached constraints.
-- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile.
+- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile, but only when the WindowServer frame matches the frame the write asked for (origin 1pt, size 2pt); a contradicting frame stays a real change and marks dirty with a `Notice`.
 - Application termination and Space/display changes cancel a pending split-handle gesture, restore the cursor, and release the drag gate.
 - If an interaction leaves an unrelated geometry fact dirty, the LoopBoundary after that pointer batch schedules the settled reconcile; sources never reconcile directly.
 

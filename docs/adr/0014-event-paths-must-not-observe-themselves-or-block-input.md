@@ -40,17 +40,39 @@
 
 不得为 drag-to-swap 激活目标应用、调用 application unhide 或写入 `AXHidden`。普通原生拖动由应用和 macOS 持有；`Option` 不再是换位修饰键。相关产品边界见 ADR 0015。
 
-Spool 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` / `WindowResized` 是 **Layout Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则一次布局写入会反向触发下一轮 settled reconcile，重新读 AX 并阻塞主线程，让同一把手或窗口在数秒内无法继续操作。抑制只针对刚由布局路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。
+Spool 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved` / `WindowResized` 是 **Layout Geometry Echo**，must be suppressed before它们进入 Dirty Mark。否则一次布局写入会反向触发下一轮 settled reconcile，重新读 AX 并阻塞主线程，让同一把手或窗口在数秒内无法继续操作。抑制只针对刚由布局路径写入的窗口和短暂时间窗；无关窗口或过期后的几何事实仍正常置脏。（2026-11-25 修订：抑制条件除窗口与时间窗外，还要求 WindowServer frame 与写入的期望 frame 一致，见下方「修订一」。）
 
 这是一项有意的延迟优先策略：交互帧优先保证输入跟手，最终一致性由无关事件、Session Window Set Observer 或 Manual Reconcile 保证。
 
-#### 已裁决：回声抑制维持现状，不补延迟验证（2026-11-25）
+#### 已裁决（已由「修订一」取代）：回声抑制维持现状，不补延迟验证（2026-11-25）
+
+> 2026-11-25 当日复议：owner 读过 `.scratch/wm-research/window-management-comparison.md` §3.2 后推翻本条裁决，改为按期望 frame 比对。以下保留为历史决策记录，不再是现行规则。
 
 回声的匹配条件只有窗口与事实类型，不比较真实 frame（`LayoutGeometryEcho::absorb`）。因此它也会吞掉「应用没有照办写入」的唯一信号：应用把写入夹到最小/最大尺寸或比例锁定的 frame，或用户在写入后 100ms 内自己挪动窗口时，这些 `WindowMoved` / `WindowResized` 被吸收，不产生 Dirty Mark，布局趟仍把这次写入记为已应用。状态一致性审计把这一点列为 V3（`.scratch/state-ordering/audit.md`），并建议在回声窗结束后对写过的窗口补一次 WindowServer bounds 读回。owner 裁决不补：应用没照办时用户看得见窗口没动，可以再操作一次；下一次用户操作或后续对账会带来新事实并据此纠正，属于 ADR-0032「失败留给下一次用户或程序处理」的合法情形。为这一个罕见失败在每次布局写入后追加一次读回，不值得牺牲这条路径换来的输入延迟。
 
 **残余风险与诊断。** 写入被拒绝后，引擎内部的布局认知（`LayoutMemory` 记录的已应用 frame）可能与真实 frame 不一致，直到下一次事实变化把它标脏。回声事实被 `absorb` 时现在会留下一条 `Info` 诊断 `layout geometry echo absorbed`，字段为窗口、被吸收的事实类型（`fact`）与抑制窗口剩余时间（`suppression_remaining_ms`），同一窗口同一轮抑制最多一条，因此「某个几何事实被当作回声吞掉」可以从日志查出来。这条诊断不比较真实 frame，只证明事实被吸收，所以仍然不能把「写入已记录」当作「写入已落地」；纠正只来自下一次无关事实、Manual Reconcile 或用户再次操作时读回的真实 frame。
 
 **重新考虑的触发条件。** 出现用户报告「窗口停住不动，但 Spool 认为写入成功」的高频案例，或真机证据显示被夹取的 frame 在没有任何后续事实时长期停在错位状态。届时先按 V3 的建议在回声窗结束后做一次 bounds 读回并报诊断，再决定是否置脏。
+
+#### 修订一：回声吸收改为「按期望 frame 比对」（2026-11-25）
+
+实现：`e7cf2e43`（`fix: compare layout echoes against the frame the write asked for`）；随后 `02845e1f` 记录了同一条规则的真机证据。本条修订同一天推翻了上面的「已裁决」，原裁决保留在上文，不再有效。
+
+**原裁决是什么。** 回声只看「窗口 + 事实类型 + 100ms 时间窗」：抑制窗内同窗口的 `WindowMoved` / `WindowResized` 一律吸收，不比较真实 frame。当时的理由是额外读回要牺牲输入延迟，而「应用没照办」属于罕见失败，可以留给下一次用户操作或后续对账纠正（ADR-0032）。
+
+**为什么改。** 对照研究（`.scratch/wm-research/window-management-comparison.md` §3.2）后发现，「回声靠时间还是靠证据」是五家实现里的真分歧：i3 用 X sequence、yabai 比对期望 frame（`node->area`）、Rectangle 记上次动作 frame、AeroSpace 看鼠标按键状态；只有 Amethyst 与我们原先一样只靠时间窗。纯时间窗无法区分「我们的写入回显」与「应用把写入夹到别的 frame」或「用户在这 100ms 内自己挪了窗口」，于是把「应用没照办」的唯一信号一起吞掉（状态一致性审计 V3），并让 ADR-0006 修订五/七假设的「后续 settled pass 读回实时 frame」失去触发源。更关键的是，按证据比对**不需要新增 AX 读**：`WindowFactChange` 本身不携带几何，比较时读的是 WindowServer（CGWindow）bounds——合成器真值，不等待 AX 快照代次。原裁决拒绝的是「每次布局写入后对所有写过的窗口追加一次读回」；修订只在抑制窗内、同窗口、预期类型的候选回声事实上读一次，代价窄得多，而且读的正是判断落地本来就该用的那份真值。
+
+**新规则。**
+
+- 每轮抑制记录三元组：窗口、写入代次（`write_generation`，每次 arm 自增）与期望 frame。settled layout 取该窗口本轮 `FrameTransition.to`；Floating Move 取请求写入的 frame。
+- 抑制窗内的 `WindowMoved` / `WindowResized` 只有在 WindowServer frame 与期望 frame 满足 `rectangles_within_tolerance`（原点各 1pt、尺寸各 2pt）时才吸收。该容差与 ADR-0006 修订一「窗口是否已到位」的判定共用同一函数，所以「算回声」与「算已到位」不会对同一个 frame 得出相反结论。
+- 不一致 → 丢弃该轮抑制、照常置脏，并报 `Notice` 诊断 `layout geometry echo did not match the write`，字段为 `window`、`fact`、`write_generation`、`expected_frame`、`observed_frame`。该轮被丢弃后，同一写入后续的回声事实也按真实变化处理——这是有意的：这次写入没有被照办，同一批事实同样不值得信任。
+- 证据缺失或读不到 → **仍吸收**（保守侧）：该轮没有记录期望，或 adapter 无法回答 WindowServer frame 时，宁可多吞一轮回声，也不把「读不到」当成用户挪了窗口。原有 `Info` 行 `layout geometry echo absorbed` 因此新增 `write_generation` 与 `evidence=matched | expectation-missing | unreadable`。当前两条 arm 路径都会记录期望，`expectation-missing` 是为没有期望的轮次与 adapter 保留的守卫。
+- 非几何事实（如 `ApplicationActivated`）、过期轮次、以及写入没有预期的那种事实（例如只写了位置却收到 `Resized`）行为不变：仍按真实事实置脏。
+
+**读取代价。** 只有「抑制窗内 + 同窗口 + 预期类型」的几何事实才触发一次 `WindowReading::window_server_frame`（`CGWindow` bounds）：不做 AX 读、不等快照代次，因此不会退回 §4 拒绝的那条阻塞路径。WindowServer 是合成器的真值；AX 会先回显请求值、也可能滞后，判断落地不能用它（见 memory「Restore: WindowServer vs AX」）。
+
+**后果与残余。** 审计 V3 的「唯一信号被吞掉」不再成立：被拒或被夹的写入会在下一次回声时置脏，ADR-0006 修订五/七因此重新有了触发源。仍会被吸收的只剩两类：偏差落在容差内（夹取 ≤2pt，本就在布局允许的漂移内），以及用户恰好在 100ms 内把窗口挪到期望 frame 的容差范围内。两者都不改变「容差之外的真实变化一定置脏」这条边界。
 
 ### 5. 性能回归必须先做基线
 

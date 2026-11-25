@@ -422,11 +422,11 @@ _避免_：定时器、sync timer、ticker、0.3 秒节拍（这些属于旧模�
 **Dirty Mark（脏标记）**：
 "需要再跑一趟对账"这一个布尔事实。多数来源表达"世界变了"；**Layout Facts Retry** 与 **Reconcile Facts Retry** 是例外，它们表达的是"有一笔被推迟的写入或成员对账还没完成"。系统事件只置脏；Manual Reconcile 请求立即执行，但仍由 Layout Scheduler 决定能否执行。
 幂等：同一条事件重复到达与到达一次等价。
-**Layout Geometry Echo** 例外：Spool 自己的 settled 或 interactive 布局写入造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile。
+**Layout Geometry Echo** 例外：Spool 自己的 settled 或 interactive 布局写入造成的短时 `WindowMoved` / `WindowResized` 不置脏，否则会反向触发一次阻塞输入的 settled reconcile；前提是事实与写入的期望 frame 一致，不一致就是真实变化。
 _避免_：needsRedraw、invalidate（两者都暗示界面重绘，这里是窗口集合与几何）
 
 **Layout Geometry Echo（布局几何回声）**：
-Spool 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；在窗口与短时窗匹配时必须被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
+Spool 自己通过 settled layout、split-handle 的 interactive commit 或 Floating Move 写入真实窗口后，AX 立即回报的同一批 `WindowMoved` / `WindowResized`。它表达的是引擎刚施加的效果，不是新的世界变化；只有在窗口、事实类型、短时窗以及**写入的期望 frame** 都匹配时才被 daemon 吸收，避免布局写入反向触发下一轮 reconcile。比对的是 WindowServer frame 而不是 AX 回显；frame 与期望不一致说明应用没照办或用户改了窗口，按真实变化置脏。证据缺失或读不到时保守吸收，并在诊断里标明证据状态。无关窗口、其他事实类型或超出抑制窗的事件仍产生 **Dirty Mark**。
 
 **Gate（闸门）**：
 "此刻不能跑对账"的开关，共两种：结算中（一次窗口写入正在等落地）与交互拖动中（Split Handle 或 Slot Drag）。
