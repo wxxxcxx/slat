@@ -350,8 +350,8 @@ standinControls = {
 | `band_width` | 120.0 | 覆盖 60pt 簇 + 余量 |
 | `band_height` | 44.0 | |
 | `band_corner_radius` | 10.0 | 只影响 veil 的圆角/裁剪 |
-| `band_veil_alpha` | 0.80 | 左上角最大 |
-| `band_fade_exponent` | 1.2 | α = (1-x/w)^p · (1-y/h)^p |
+| `band_veil_alpha` | 0.85 | 控件簇命中包络内保持满强度（实现见 `standin_control_plateau_size`） |
+| `band_fade_exponent` | 1.2 | 平台期后按 (1-progress)^p 衰减；边界用 smoothstep 过渡 |
 | `band_blur_downscale` | 14.0 | 模糊副本的缩小倍数 |
 | `minimum_standin_width` | 84.0 | 低于此值隐藏控件簇 |
 | `minimum_standin_height` | 36.0 | |

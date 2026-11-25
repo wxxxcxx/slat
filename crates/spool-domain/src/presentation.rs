@@ -91,6 +91,14 @@ impl Default for StandInPresentationSpec {
     }
 }
 
+/// Fraction of each band axis spent handing the band ramp over from its
+/// full-alpha plateau to the exponential fade.
+///
+/// The hand-off is a smoothstep, whose slope is zero at both ends, so the
+/// plateau and the fade meet without a visible edge. The plateau itself covers
+/// the drawn control cluster (`standin_control_plateau_size`).
+pub const BAND_VEIL_PLATEAU_TRANSITION: f64 = 0.12;
+
 /// Product visual values for the stand-in controls drawn inside a Snapshot
 /// Proxy stand-in and for the blur band that covers the lights baked into the
 /// snapshot. Every geometry and colour token lives here; the Apple adapter maps
@@ -166,7 +174,7 @@ impl Default for StandInControlsPresentationSpec {
             band_width: 120.0,
             band_height: 44.0,
             band_corner_radius: 10.0,
-            band_veil_alpha: 0.80,
+            band_veil_alpha: 0.85,
             band_fade_exponent: 1.2,
             band_blur_downscale: 14.0,
             minimum_blur_downscale: 2.0,

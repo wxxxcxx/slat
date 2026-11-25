@@ -5,7 +5,7 @@
 //! rectangles and tokens from [`crate::presentation`] into layers.
 
 use crate::presentation::StandInControlsPresentationSpec;
-use crate::{Point, Rect};
+use crate::{Point, Rect, Size};
 
 /// One of the three stand-in controls Spool can mirror on a Snapshot Proxy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -237,6 +237,26 @@ pub fn standin_control_band(standin: Rect, spec: &StandInControlsPresentationSpe
     Some(Rect::new(standin.origin.x, standin.origin.y, width, height))
 }
 
+/// The band area that must keep the veil at full strength: the three-control
+/// cluster plus every button's hit padding.
+///
+/// The snapshot's baked-in traffic lights sit underneath the drawn cluster, so
+/// the band's alpha ramp may only start fading once this whole area is
+/// covered. The returned size is in stand-in-local points with a top-left
+/// origin, matching the cluster layout. A control whose attribute is missing
+/// still leaves the snapshot's own light in place, so the plateau is always
+/// sized for the full [`StandInControl::ALL`] cluster.
+pub fn standin_control_plateau_size(spec: &StandInControlsPresentationSpec) -> Size {
+    let count = StandInControl::ALL.len() as f64;
+    Size::new(
+        spec.leading_inset
+            + count * spec.button_diameter
+            + (count - 1.0) * spec.button_gap
+            + spec.button_hit_padding,
+        spec.top_inset + spec.button_diameter + spec.button_hit_padding,
+    )
+}
+
 /// The control cluster inside one stand-in, or `None` when the stand-in is
 /// smaller than the configured minimum (only the band is drawn then).
 pub fn standin_control_cluster(
@@ -336,10 +356,10 @@ pub fn standin_control_menu_layout(
 mod tests {
     use super::{
         ControlAvailability, StandInControl, StandInControlMenuAction, standin_control_band,
-        standin_control_cluster, standin_control_menu_layout,
+        standin_control_cluster, standin_control_menu_layout, standin_control_plateau_size,
     };
-    use crate::Rect;
     use crate::presentation::StandInControlsPresentationSpec;
+    use crate::{Rect, Size};
 
     fn standin(x: f64, y: f64, width: f64, height: f64) -> Rect {
         Rect::new(x, y, width, height)
@@ -382,6 +402,27 @@ mod tests {
         assert_eq!(
             standin_control_band(standin(0.0, 0.0, 400.0, 300.0), &spec),
             None
+        );
+    }
+
+    #[test]
+    fn the_veil_plateau_covers_the_cluster_hit_envelope() {
+        let spec = StandInControlsPresentationSpec::default();
+        // Three 14pt buttons at 9pt inset with 9pt gaps, plus the 4pt hit
+        // padding on the outer edge: 9 + 3*14 + 2*9 + 4 = 73 by 9 + 14 + 4.
+        assert_eq!(standin_control_plateau_size(&spec), Size::new(73.0, 27.0));
+
+        let larger = StandInControlsPresentationSpec {
+            button_diameter: 16.0,
+            button_gap: 10.0,
+            leading_inset: 12.0,
+            top_inset: 11.0,
+            button_hit_padding: 5.0,
+            ..StandInControlsPresentationSpec::default()
+        };
+        assert_eq!(
+            standin_control_plateau_size(&larger),
+            Size::new(12.0 + 3.0 * 16.0 + 2.0 * 10.0 + 5.0, 11.0 + 16.0 + 5.0)
         );
     }
 

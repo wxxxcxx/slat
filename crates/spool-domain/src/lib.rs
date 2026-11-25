@@ -102,8 +102,8 @@ pub use ports::{
     WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 pub use presentation::{
-    BACKDROP_BACKGROUND_ALPHA, BackdropColor, BackdropOverlayPaint, BackdropPaint,
-    BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
+    BACKDROP_BACKGROUND_ALPHA, BAND_VEIL_PLATEAU_TRANSITION, BackdropColor, BackdropOverlayPaint,
+    BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
     InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
     SlotDragHandlePresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
@@ -124,7 +124,7 @@ pub use standin_controls::{
     StandInControlClusterLayout, StandInControlMenuAction, StandInControlMenuItem,
     StandInControlMenuLayout, StandInControlMenuPresentation, StandInControlMenuPresentationItem,
     StandInControlState, StandInControlsPresentation, standin_control_band,
-    standin_control_cluster, standin_control_menu_layout,
+    standin_control_cluster, standin_control_menu_layout, standin_control_plateau_size,
 };
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{

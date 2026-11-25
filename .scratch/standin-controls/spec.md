@@ -228,7 +228,7 @@ pub struct StandInControlsPresentationSpec {
     pub band_width: f64,               // 120.0
     pub band_height: f64,              // 44.0
     pub band_corner_radius: f64,       // 10.0
-    pub band_veil_alpha: f64,          // 0.80
+    pub band_veil_alpha: f64,          // 0.85
     pub band_fade_exponent: f64,       // 1.2
     pub band_blur_downscale: f64,      // 14.0
     pub minimum_standin_width: f64,    // 84.0
@@ -255,7 +255,7 @@ pub struct StandInControlsPresentationSpec {
 
 1. 每趟截图刷新时（`snapshot_refresh_interval_ms`，默认 500ms），从新截图的左上 band 区域生成 downsample 副本（`band_blur_downscale`），保存为 band 视图的 contents。
 2. band 视图拉伸回 band 矩形（bilinear 平滑即模糊），用 `CALayer.mask`（2D alpha ramp）淡出；mask 图小（如 64×32）并拉伸。
-3. veil：同尺寸纯色（中性深色）图层，alpha 从左上 `band_veil_alpha` 按 `(1-x/w)^p · (1-y/h)^p` 衰减到右/下 0；与 band 共用同一 ramp。
+3. veil：同尺寸纯色（中性深色）图层，与 band 共用同一 ramp。ramp 是**平台期 + 衰减**：在控件簇命中包络（`standin_control_plateau_size`，默认 73×27 pt）内保持满 `band_veil_alpha`，之后用 `BAND_VEIL_PLATEAU_TRANSITION` 宽的 smoothstep 平滑接入原有 `(1-progress)^p` 指数曲线，衰减到右/下 0。平台边界值与斜率都连续；簇正下方的烘死灰灯因此处于满强度区，不再透出。band 被小替身裁短时按真实 band 尺寸重新光栅化 ramp，平台期在屏幕上仍是 73×27 pt。
 4. z-order：`snapshot_view` → `band_view`（模糊副本）→ `veil_view` → `icon_view` → `controls_view`。按钮/徽标必须在 band 之上（`maskImage` / layer mask 不 mask 兄弟视图，但 band 不应盖住它们）。
 5. band 的裁剪区域按**替身 bounds** 的左上角计算，再映射到截图的 stretched 坐标（截图用 `ScaleAxesIndependently` 填满 bounds，`system_standin.rs:58`），保证与屏幕上的截图逐像素对齐。
 6. `blur = false`：不创建 band/veil；控件仍在 hover 时显示（截图原灯会露出，用户自选）。
@@ -390,7 +390,7 @@ standinControls = {
 
 1. 关闭 / 全屏是否 reveal-first（推荐是；代价是动作前真实窗口短暂出现在替身位置）。
 2. 绿钮菜单内容（已决，2026-11-25）：v1 只放「进入全屏」；「最大化（Spool）」与「移到下一个显示器」推迟到后续票（见 §5.8）。
-3. band veil 强度（推荐 0.80；更轻更漂亮但原色会以柔斑透出）。
+3. band veil 强度（已决，2026-11-25）：`band_veil_alpha` 由 0.80 提到 0.85，同时把 ramp 改成平台期 + 衰减；不加到 1.0、不整片加浓，避免变成实心灰板。
 4. inactive app 时按钮是否保持彩色（推荐保持）。
 5. 最小替身尺寸 84×36 是否合适。
 6. 关闭未保存文档：是否只在 `AXEdited` 为 true 时 reveal，还是始终 reveal。

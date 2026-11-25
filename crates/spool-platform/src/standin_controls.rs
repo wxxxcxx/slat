@@ -18,8 +18,9 @@ use objc2_core_graphics::{
 use objc2_image_io::CGImageSource;
 use objc2_quartz_core::{CALayer, CATransaction};
 use spool_domain::{
-    Rect, Size, StandInControl, StandInControlsPresentation, StandInControlsPresentationSpec,
-    standin_control_band, standin_control_cluster,
+    BAND_VEIL_PLATEAU_TRANSITION, Rect, Size, StandInControl, StandInControlsPresentation,
+    StandInControlsPresentationSpec, standin_control_band, standin_control_cluster,
+    standin_control_plateau_size,
 };
 
 /// One control's layers: the coloured circle and its glyph.
@@ -40,6 +41,11 @@ pub(crate) struct StandInControlLayers {
     buttons: Vec<ButtonLayers>,
     snapshot: Option<CFRetained<CGImage>>,
     standin_size: Size,
+    /// Band size the veil and mask ramps were rasterised for. The bitmap is
+    /// stretched over the band frame, so a band clamped by a small stand-in
+    /// needs a ramp generated against its real size for the plateau to stay
+    /// 73pt wide on screen.
+    ramp_band: Option<Size>,
     controls_visible: bool,
 }
 
@@ -71,13 +77,7 @@ impl StandInControlLayers {
             veil.setMagnificationFilter(unsafe { objc2_quartz_core::kCAFilterLinear });
             veil.setCornerRadius(spec.band_corner_radius);
             veil.setMasksToBounds(true);
-            if let Some(contents) = ramp_image(&spec, 1.0) {
-                unsafe { veil.setContents(Some(image_contents(&contents))) };
-            }
             let band_mask = CALayer::new();
-            if let Some(contents) = ramp_image(&spec, 1.0) {
-                unsafe { band_mask.setContents(Some(image_contents(&contents))) };
-            }
             unsafe { band.setMask(Some(&band_mask)) };
             band_layer.addSublayer(&band);
             band_layer.addSublayer(&veil);
@@ -119,7 +119,7 @@ impl StandInControlLayers {
             })
             .collect();
 
-        Self {
+        let mut layers = Self {
             spec,
             band,
             band_mask,
@@ -128,8 +128,13 @@ impl StandInControlLayers {
             buttons,
             snapshot: None,
             standin_size: Size::new(0.0, 0.0),
+            ramp_band: None,
             controls_visible: false,
-        }
+        };
+        // The stand-in size is not known yet; start with the design band so
+        // the veil has contents before the first layout pass.
+        layers.refresh_ramp(Size::new(spec.band_width, spec.band_height));
+        layers
     }
 
     pub(crate) fn band_enabled(&self) -> bool {
@@ -305,6 +310,27 @@ impl StandInControlLayers {
         if let Some(layer) = &self.veil {
             layer.setFrame(frame);
         }
+        self.refresh_ramp(band.size);
+    }
+
+    /// Regenerate the veil and mask ramps when the band's real size changes.
+    /// The bitmap is stretched over the band, so the plateau fractions must be
+    /// computed from the size that will be on screen, not the design size.
+    fn refresh_ramp(&mut self, band: Size) {
+        if self.ramp_band == Some(band) {
+            return;
+        }
+        self.ramp_band = Some(band);
+        if let Some(layer) = &self.veil {
+            if let Some(image) = ramp_image(&self.spec, band, 1.0) {
+                unsafe { layer.setContents(Some(image_contents(&image))) };
+            }
+        }
+        if let Some(layer) = &self.band_mask {
+            if let Some(image) = ramp_image(&self.spec, band, 1.0) {
+                unsafe { layer.setContents(Some(image_contents(&image))) };
+            }
+        }
     }
 
     /// Rebuild the downsampled snapshot copy for the band. Called on snapshot
@@ -361,17 +387,106 @@ pub(crate) fn band_crop_pixels(
     Some((width.clamp(1, image_width), height.clamp(1, image_height)))
 }
 
-/// `alpha(x, y) = band_veil_alpha * (1 - x/w)^p * (1 - y/h)^p`.
+/// The plateau's right and bottom edges as fractions of the band.
 ///
-/// `x` and `y` are fractions of the band width/height in `0.0..=1.0`.
-pub(crate) fn veil_alpha_at(x: f64, y: f64, base: f64, exponent: f64) -> f64 {
-    let ramp = |value: f64| (1.0 - value.clamp(0.0, 1.0)).max(0.0).powf(exponent);
-    (base * ramp(x) * ramp(y)).clamp(0.0, 1.0)
+/// A band clamped by a small stand-in is narrower than the design band, so the
+/// plateau is measured against the band's real on-screen size.
+fn veil_plateau_fractions(spec: &StandInControlsPresentationSpec, band: Size) -> (f64, f64) {
+    let plateau = standin_control_plateau_size(spec);
+    let fraction = |extent: f64, band: f64| {
+        if band > 0.0 {
+            (extent / band).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    };
+    (
+        fraction(plateau.width, band.width),
+        fraction(plateau.height, band.height),
+    )
 }
 
-/// The 2D alpha ramp shared by the band mask and the veil bitmap:
-/// `alpha(x, y) = base * (1 - x/w)^p * (1 - y/h)^p`.
-fn ramp_image(spec: &StandInControlsPresentationSpec, base: f64) -> Option<CFRetained<CGImage>> {
+fn smoothstep(value: f64) -> f64 {
+    let value = value.clamp(0.0, 1.0);
+    value * value * (3.0 - 2.0 * value)
+}
+
+/// One axis of the veil ramp: full strength through the plateau, then the
+/// existing exponential fade re-anchored after it.
+///
+/// The first `BAND_VEIL_PLATEAU_TRANSITION` of the fade is eased in with a
+/// smoothstep so the plateau hands off with matching value and zero slope; the
+/// remaining span is the plain `(1 - progress)^exponent` curve.
+fn veil_axis_attenuation(value: f64, plateau: f64, exponent: f64) -> f64 {
+    let value = value.clamp(0.0, 1.0);
+    let plateau = plateau.clamp(0.0, 1.0);
+    if value <= plateau {
+        return 1.0;
+    }
+    let span = (1.0 - plateau).max(f64::EPSILON);
+    let progress = ((value - plateau) / span).clamp(0.0, 1.0);
+    let fade = (1.0 - progress).max(0.0).powf(exponent);
+    let transition_end = (plateau + BAND_VEIL_PLATEAU_TRANSITION).min(1.0);
+    if value >= transition_end || transition_end <= plateau {
+        return fade;
+    }
+    let blend = smoothstep((value - plateau) / (transition_end - plateau));
+    1.0 - blend * (1.0 - fade)
+}
+
+/// [`veil_alpha_at`] for a spec and band size: applies the configured base
+/// alpha, exponent, and the cluster-derived plateau.
+fn veil_alpha(
+    spec: &StandInControlsPresentationSpec,
+    band: Size,
+    x: f64,
+    y: f64,
+    base: f64,
+) -> f64 {
+    let (plateau_x, plateau_y) = veil_plateau_fractions(spec, band);
+    veil_alpha_at(
+        x,
+        y,
+        spec.band_veil_alpha.min(1.0) * base,
+        spec.band_fade_exponent,
+        plateau_x,
+        plateau_y,
+    )
+}
+
+/// Alpha at a normalized point in the band.
+///
+/// `x` and `y` are fractions of the band width/height in `0.0..=1.0`.
+/// `alpha(x, y) = base * a(x) * a(y)`, where each axis is full through the
+/// plateau and then follows the existing exponential curve:
+///
+/// ```text
+/// a(u) = 1                                        u <= p
+///      = 1 - smoothstep((u - p) / t) * (1 - e(u))  p < u < p + t
+///      = e(u) = (1 - (u - p) / (1 - p))^exponent   u >= p + t
+/// ```
+///
+/// `t` is [`BAND_VEIL_PLATEAU_TRANSITION`]. The smoothstep's slope is zero at
+/// both ends, so the axis function is continuous with zero slope at the
+/// plateau edge, and the product stays monotone.
+pub(crate) fn veil_alpha_at(
+    x: f64,
+    y: f64,
+    base: f64,
+    exponent: f64,
+    plateau_x: f64,
+    plateau_y: f64,
+) -> f64 {
+    let ramp = |value: f64, plateau: f64| veil_axis_attenuation(value, plateau, exponent);
+    (base * ramp(x, plateau_x) * ramp(y, plateau_y)).clamp(0.0, 1.0)
+}
+
+/// The 2D alpha ramp shared by the band mask and the veil bitmap.
+fn ramp_image(
+    spec: &StandInControlsPresentationSpec,
+    band: Size,
+    base: f64,
+) -> Option<CFRetained<CGImage>> {
     let width = spec.veil_bitmap_width.max(2) as usize;
     let height = spec.veil_bitmap_height.max(2) as usize;
     let space = CGColorSpace::new_device_rgb()?;
@@ -397,11 +512,12 @@ fn ramp_image(spec: &StandInControlsPresentationSpec, base: f64) -> Option<CFRet
     };
     for y in 0..height {
         for x in 0..width {
-            let alpha = veil_alpha_at(
+            let alpha = veil_alpha(
+                spec,
+                band,
                 x as f64 / (width - 1) as f64,
                 y as f64 / (height - 1) as f64,
-                spec.band_veil_alpha.min(1.0) * base,
-                spec.band_fade_exponent,
+                base,
             );
             let offset = (y * width + x) * 4;
             // Premultiplied RGBA.
@@ -519,7 +635,7 @@ fn image_contents(image: &CFRetained<CGImage>) -> &AnyObject {
 mod tests {
     use super::{
         StandInControlLayers, band_crop_pixels, flipped_frame, ramp_image, unflipped_frame,
-        veil_alpha_at,
+        veil_alpha, veil_alpha_at, veil_plateau_fractions,
     };
     use objc2_core_foundation::{CFMutableData, CFString};
     use objc2_image_io::CGImageDestination;
@@ -561,7 +677,7 @@ mod tests {
         assert!(unsafe { band_mask.contents() }.is_some());
 
         layers.set_standin_size(Size::new(400.0, 300.0));
-        let image = ramp_image(&spec, 1.0).expect("ramp image");
+        let image = ramp_image(&spec, default_band(), 1.0).expect("ramp image");
         layers.set_snapshot(&encode_png(&image));
         let band = layers.band.as_ref().expect("the blur band exists");
         assert!(
@@ -666,17 +782,195 @@ mod tests {
         );
     }
 
+    fn default_spec() -> StandInControlsPresentationSpec {
+        StandInControlsPresentationSpec::default()
+    }
+
+    fn default_band() -> Size {
+        Size::new(120.0, 44.0)
+    }
+
     #[test]
-    fn veil_ramp_fades_from_the_top_left_corner_to_zero() {
-        let base = 0.80;
-        let exponent = 1.2;
-        assert!((veil_alpha_at(0.0, 0.0, base, exponent) - base).abs() < 1e-9);
-        assert_eq!(veil_alpha_at(1.0, 0.0, base, exponent), 0.0);
-        assert_eq!(veil_alpha_at(0.0, 1.0, base, exponent), 0.0);
-        assert_eq!(veil_alpha_at(1.0, 1.0, base, exponent), 0.0);
-        // Both axes contribute, so the middle is well below a one-axis ramp.
-        let middle = veil_alpha_at(0.5, 0.5, base, exponent);
-        assert!(middle > 0.0 && middle < base * 0.4);
+    fn veil_holds_full_alpha_across_the_control_cluster() {
+        let spec = default_spec();
+        let base = spec.band_veil_alpha;
+        let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
+        // The plateau is the cluster hit envelope: 73 x 27 points, i.e. the
+        // three buttons plus their outer hit padding.
+        assert!((plateau_x * spec.band_width - 73.0).abs() < 1e-9);
+        assert!((plateau_y * spec.band_height - 27.0).abs() < 1e-9);
+
+        for (x, y) in [
+            (0.0, 0.0),
+            (plateau_x, 0.0),
+            (0.0, plateau_y),
+            (plateau_x, plateau_y),
+            (plateau_x * 0.5, plateau_y * 0.5),
+        ] {
+            assert!(
+                (veil_alpha(&spec, default_band(), x, y, 1.0) - base).abs() < 1e-9,
+                "({x}, {y}) must stay at the full veil alpha"
+            );
+        }
+
+        // The snapshot's baked-in lights sit at roughly x 0..69, y 0..23 pt;
+        // the whole light, not just its centre, stays under the plateau.
+        let lights_right = 69.0 / spec.band_width;
+        let lights_bottom = 23.0 / spec.band_height;
+        for (x, y) in [
+            (lights_right, 0.0),
+            (0.0, lights_bottom),
+            (lights_right, lights_bottom),
+        ] {
+            assert!((veil_alpha(&spec, default_band(), x, y, 1.0) - base).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn veil_decays_monotonically_outside_the_plateau() {
+        let spec = default_spec();
+        let base = spec.band_veil_alpha;
+        let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
+
+        let mut previous = base;
+        for step in 0..=400 {
+            let x = f64::from(step) / 400.0;
+            let alpha = veil_alpha(&spec, default_band(), x, plateau_y * 0.5, 1.0);
+            assert!(
+                alpha <= previous + 1e-12,
+                "the x ramp must not rise at {x}: {previous} -> {alpha}"
+            );
+            previous = alpha;
+        }
+        assert_eq!(
+            veil_alpha(&spec, default_band(), 1.0, plateau_y * 0.5, 1.0),
+            0.0
+        );
+
+        let mut previous = base;
+        for step in 0..=400 {
+            let y = f64::from(step) / 400.0;
+            let alpha = veil_alpha(&spec, default_band(), plateau_x * 0.5, y, 1.0);
+            assert!(
+                alpha <= previous + 1e-12,
+                "the y ramp must not rise at {y}: {previous} -> {alpha}"
+            );
+            previous = alpha;
+        }
+        assert_eq!(
+            veil_alpha(&spec, default_band(), plateau_x * 0.5, 1.0, 1.0),
+            0.0
+        );
+        assert_eq!(veil_alpha(&spec, default_band(), 1.0, 1.0, 1.0), 0.0);
+    }
+
+    #[test]
+    fn veil_hands_off_from_the_plateau_without_an_edge() {
+        let spec = default_spec();
+        let base = spec.band_veil_alpha;
+        let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
+        let y = plateau_y * 0.5;
+        let epsilon = 1e-4;
+
+        let before = veil_alpha(&spec, default_band(), plateau_x - epsilon, y, 1.0);
+        let at = veil_alpha(&spec, default_band(), plateau_x, y, 1.0);
+        let after = veil_alpha(&spec, default_band(), plateau_x + epsilon, y, 1.0);
+        assert!((before - at).abs() < 1e-9);
+        assert!((at - base).abs() < 1e-9);
+        assert!(
+            (after - at).abs() < 1e-4,
+            "the fade starts with zero slope, got {at} -> {after}"
+        );
+
+        // No hard edge anywhere along the axis: a 1/1000 step never jumps.
+        let mut previous = veil_alpha(&spec, default_band(), 0.0, y, 1.0);
+        for step in 1..=1000 {
+            let x = f64::from(step) / 1000.0;
+            let alpha = veil_alpha(&spec, default_band(), x, y, 1.0);
+            assert!(
+                (previous - alpha).abs() < 0.02,
+                "jump at {x}: {previous} -> {alpha}"
+            );
+            previous = alpha;
+        }
+    }
+
+    #[test]
+    fn a_clamped_band_keeps_the_plateau_over_the_cluster() {
+        let spec = default_spec();
+        let base = spec.band_veil_alpha;
+
+        // A stand-in between the 84pt minimum and the 120pt design band gets a
+        // clamped band whose ramp is stretched to its real width, so the
+        // plateau must still measure 73 x 27 points on screen.
+        let narrow = Size::new(84.0, 36.0);
+        let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, narrow);
+        assert!((plateau_x * narrow.width - 73.0).abs() < 1e-9);
+        assert!((plateau_y * narrow.height - 27.0).abs() < 1e-9);
+        assert!(
+            (veil_alpha(&spec, narrow, 69.0 / 84.0, 23.0 / 36.0, 1.0) - base).abs() < 1e-9,
+            "the baked lights still sit inside the plateau after clamping"
+        );
+
+        // A band smaller than the cluster in either axis holds full alpha on
+        // that whole axis.
+        let tiny = Size::new(60.0, 20.0);
+        assert_eq!(veil_plateau_fractions(&spec, tiny), (1.0, 1.0));
+
+        // The rasterised ramp follows the band's real size.
+        let band_layer = CALayer::new();
+        let control_layer = CALayer::new();
+        let mut layers = StandInControlLayers::new(spec, &band_layer, &control_layer);
+        layers.set_standin_size(narrow);
+        assert_eq!(layers.ramp_band, Some(narrow));
+        assert!(
+            unsafe { layers.veil.as_ref().expect("veil").contents() }.is_some(),
+            "the veil is re-rasterised for the clamped band"
+        );
+    }
+
+    #[test]
+    fn veil_alpha_stays_configurable() {
+        let soft = StandInControlsPresentationSpec {
+            band_veil_alpha: 0.5,
+            ..default_spec()
+        };
+        let (plateau_x, plateau_y) = veil_plateau_fractions(&soft, default_band());
+        assert!(
+            (veil_alpha(&soft, default_band(), plateau_x * 0.5, plateau_y * 0.5, 1.0) - 0.5).abs()
+                < 1e-9
+        );
+
+        let strong = StandInControlsPresentationSpec {
+            band_veil_alpha: 0.95,
+            ..default_spec()
+        };
+        assert!(
+            (veil_alpha(
+                &strong,
+                default_band(),
+                plateau_x * 0.5,
+                plateau_y * 0.5,
+                1.0
+            ) - 0.95)
+                .abs()
+                < 1e-9
+        );
+
+        // The exponent still shapes the falloff once the plateau ends.
+        let steep = StandInControlsPresentationSpec {
+            band_fade_exponent: 3.0,
+            ..default_spec()
+        };
+        let x = ((plateau_x + 1.0) / 2.0).min(0.95);
+        assert!(
+            veil_alpha(&steep, default_band(), x, plateau_y * 0.5, 1.0)
+                < veil_alpha(&default_spec(), default_band(), x, plateau_y * 0.5, 1.0)
+        );
+
+        // `veil_alpha_at` keeps its axis semantics for direct callers.
+        assert_eq!(veil_alpha_at(1.0, 0.0, 0.85, 1.2, 0.0, 0.0), 0.0);
+        assert_eq!(veil_alpha_at(0.0, 1.0, 0.85, 1.2, 0.0, 0.0), 0.0);
     }
 
     #[test]
