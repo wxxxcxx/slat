@@ -2,17 +2,28 @@
 
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow,
-    ReadError, Rect, Size, SpaceId, WindowFilterOptions, WindowId, WindowReading, WindowWriteError,
-    WindowWriting,
+    ProcessId, ReadError, Rect, Size, SpaceId, Window, WindowFilterOptions, WindowId, WindowLayer,
+    WindowReading, WindowWriteError, WindowWriting,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Mutex;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 pub const RESCUE_SIZE: Size = Size::new(600.0, 400.0);
 pub const RESTORE_SIZE: Size = Size::new(700.0, 500.0);
 pub const RESTORE_ATTEMPTS: usize = 3;
 pub const RESTORE_SETTLE: Duration = Duration::from_millis(300);
+/// Bounded retries for the inventory read when the shared snapshot was
+/// invalidated underneath it. Each retry waits for a fresh generation.
+pub const RESTORE_ENUMERATION_ATTEMPTS: usize = 3;
+/// Wall-clock ceiling for one parallel restore pass. Applications run
+/// concurrently, so this bounds shutdown even when several of them are slow;
+/// a group past the deadline counts its remaining windows as unrestored.
+pub const RESTORE_DEADLINE: Duration = Duration::from_secs(10);
+/// Upper bound on applications restored at the same time.
+pub const RESTORE_MAX_PARALLEL_APPS: usize = 8;
 const FALLBACK_SCREEN: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
 const EDGE_SLOP: f64 = 5.0;
 
@@ -187,12 +198,8 @@ pub fn frame_is_visible(frame: Rect, screens: &[Rect]) -> bool {
 /// the real system probe call this exact implementation; tests inject fake
 /// window readers and writers at the same public boundary.
 pub struct RestoreService<'a> {
-    desktop: &'a dyn WindowReading,
-    displays: &'a dyn DisplayAndSpaceReading,
-    writer: &'a dyn WindowWriting,
+    core: RestoreCore<'a>,
     diagnostics: &'a dyn DiagnosticsReporting,
-    attempts: usize,
-    settle: Duration,
 }
 
 impl<'a> RestoreService<'a> {
@@ -203,18 +210,13 @@ impl<'a> RestoreService<'a> {
         diagnostics: &'a dyn DiagnosticsReporting,
     ) -> Self {
         Self {
-            desktop,
-            displays,
-            writer,
+            core: RestoreCore::new(desktop, displays, writer),
             diagnostics,
-            attempts: RESTORE_ATTEMPTS,
-            settle: RESTORE_SETTLE,
         }
     }
 
     pub fn with_policy(mut self, attempts: usize, settle: Duration) -> Self {
-        self.attempts = attempts.max(1);
-        self.settle = settle;
+        self.core = self.core.with_policy(attempts, settle);
         self
     }
 
@@ -227,10 +229,11 @@ impl<'a> RestoreService<'a> {
     /// safe and does not migrate it into the visible Space. Only an unreadable
     /// Space membership stops the move (ADR-0032).
     pub fn orphan_rescue(&self, parked: impl Fn(WindowId) -> bool) -> RescueOutcome {
-        let areas = self.screen_areas();
+        let areas = self.core.screen_areas(self.diagnostics);
         let screens = &areas.screens;
-        self.wait_for_snapshot();
+        self.core.wait_for_snapshot();
         let windows = match self
+            .core
             .desktop
             .windows(WindowFilterOptions::standard_visible(), None)
         {
@@ -246,7 +249,7 @@ impl<'a> RestoreService<'a> {
         let mut moved = 0;
 
         for metadata in &windows {
-            let live = match self.fresh_live_window(metadata.id) {
+            let live = match self.core.fresh_live_window(metadata.id) {
                 Ok(Some(live)) => live,
                 Ok(None) => {
                     report_window_error(
@@ -288,7 +291,7 @@ impl<'a> RestoreService<'a> {
                 continue;
             }
             let (spaces, on_visible_space) =
-                match self.space_scope(metadata.id, &areas.visible_spaces) {
+                match self.core.space_scope(metadata.id, &areas.visible_spaces) {
                     SpaceScope::Readable { spaces, visible } => (spaces, visible),
                     SpaceScope::Unreadable(Some(reason)) => {
                         report_window_error(
@@ -313,13 +316,14 @@ impl<'a> RestoreService<'a> {
                 BTreeMap::new(),
             ));
             let rescue_rect = centered(RESCUE_SIZE, areas.target_for(&spaces));
-            if self.place(
+            if self.core.place(
                 metadata.id,
                 rescue_rect,
                 screens,
                 live.title.as_deref(),
                 &spaces,
                 on_visible_space,
+                self.diagnostics,
             ) {
                 moved += 1;
             }
@@ -338,30 +342,130 @@ impl<'a> RestoreService<'a> {
     /// background Space is not out of scope: its element is reached through
     /// the adapter's off-Space locator, its frame is restored onto the display
     /// that owns its Space, and its Space membership is left unchanged.
+    ///
+    /// When the window inventory cannot be read even after bounded retries,
+    /// the pass does not report success: the engine's own parked windows are
+    /// still known by identity, so they are attempted without the inventory
+    /// and their failures are counted (ADR-0032 — a failed read is not "no
+    /// change", and a skipped write is not a success).
     pub fn graceful_restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize {
-        let areas = self.screen_areas();
+        let areas = self.core.screen_areas(self.diagnostics);
+        let parked = parked.iter().copied().collect::<BTreeSet<_>>();
+        let Some(plan) = self.core.plan(managed, &parked, &areas, self.diagnostics) else {
+            return self
+                .core
+                .restore_without_inventory(&parked, &areas, self.diagnostics);
+        };
+        let mut unrestored = 0;
+        for window_id in plan.candidates {
+            let is_parked = parked.contains(&window_id);
+            if self
+                .core
+                .restore_window(window_id, is_parked, &areas, self.diagnostics)
+            {
+                unrestored += 1;
+            }
+        }
+        unrestored
+    }
+}
+
+/// The candidates one restore pass works from.
+struct RestorePlan {
+    /// Candidates in the historical window-id order, so the sequential path
+    /// writes in exactly the order it always did.
+    candidates: Vec<WindowId>,
+    /// Owner of each candidate the inventory could name. A parked window the
+    /// inventory missed has no entry and is restored without an application
+    /// group.
+    pid_of: BTreeMap<WindowId, ProcessId>,
+}
+
+/// The per-window work shared by [`RestoreService`] and
+/// [`ParallelRestoreService`]: reads, Space scoping, the write protocol and
+/// the landing verdict. Only the scheduling above it differs.
+struct RestoreCore<'a> {
+    desktop: &'a dyn WindowReading,
+    displays: &'a dyn DisplayAndSpaceReading,
+    writer: &'a dyn WindowWriting,
+    attempts: usize,
+    settle: Duration,
+}
+
+impl<'a> RestoreCore<'a> {
+    fn new(
+        desktop: &'a dyn WindowReading,
+        displays: &'a dyn DisplayAndSpaceReading,
+        writer: &'a dyn WindowWriting,
+    ) -> Self {
+        Self {
+            desktop,
+            displays,
+            writer,
+            attempts: RESTORE_ATTEMPTS,
+            settle: RESTORE_SETTLE,
+        }
+    }
+
+    fn with_policy(mut self, attempts: usize, settle: Duration) -> Self {
+        self.attempts = attempts.max(1);
+        self.settle = settle;
+        self
+    }
+
+    /// Reads the window inventory, retrying a read that failed because the
+    /// shared snapshot was invalidated underneath it.
+    ///
+    /// Window writes invalidate the snapshot generation, and the restore path
+    /// is entered right after the engine stopped the surfaces that write, so a
+    /// first read can legitimately answer "the snapshot was invalidated". That
+    /// is a missing fact, not an empty inventory: without the retry one quit
+    /// printed a clean exit while every parked window stayed offscreen.
+    fn enumerate(&self, diagnostics: &dyn DiagnosticsReporting) -> Option<Vec<Window>> {
+        let mut last_error = None;
+        for attempt in 0..RESTORE_ENUMERATION_ATTEMPTS {
+            self.wait_for_snapshot();
+            match self
+                .desktop
+                .windows(WindowFilterOptions::anywhere_any_window(), None)
+            {
+                Ok(windows) => return Some(windows),
+                Err(error) => {
+                    last_error = Some(error);
+                    if attempt + 1 < RESTORE_ENUMERATION_ATTEMPTS {
+                        // Give the snapshot worker a generation boundary to
+                        // publish before asking again.
+                        thread::sleep(self.settle);
+                    }
+                }
+            }
+        }
+        if let Some(error) = last_error {
+            report_global_error(diagnostics, "restore window enumeration failed", error);
+        }
+        None
+    }
+
+    /// Applies the candidate rule to a readable inventory.
+    fn plan(
+        &self,
+        managed: &[WindowId],
+        parked: &BTreeSet<WindowId>,
+        areas: &ScreenAreas,
+        diagnostics: &dyn DiagnosticsReporting,
+    ) -> Option<RestorePlan> {
         let screens = &areas.screens;
         let managed = managed.iter().copied().collect::<BTreeSet<_>>();
-        self.wait_for_snapshot();
-        let metadata = match self
-            .desktop
-            .windows(WindowFilterOptions::anywhere_any_window(), None)
-        {
-            Ok(windows) => windows,
-            Err(error) => {
-                report_global_error(self.diagnostics, "restore window enumeration failed", error);
-                return 0;
-            }
-        };
+        let metadata = self.enumerate(diagnostics)?;
         let by_id = metadata
             .into_iter()
             .map(|window| (window.id, window))
             .collect::<BTreeMap<_, _>>();
 
-        let mut candidates = parked.iter().copied().collect::<BTreeSet<_>>();
+        let mut candidates = parked.clone();
         for window in by_id.values() {
             if managed.contains(&window.id)
-                && window.layer == crate::WindowLayer::Normal
+                && window.layer == WindowLayer::Normal
                 && window
                     .cg_bounds
                     .is_some_and(|frame| is_offscreen(frame, screens))
@@ -370,72 +474,104 @@ impl<'a> RestoreService<'a> {
             }
         }
 
+        let pid_of = candidates
+            .iter()
+            .filter_map(|window_id| by_id.get(window_id).map(|window| (*window_id, window.pid)))
+            .collect();
+        Some(RestorePlan {
+            candidates: candidates.into_iter().collect(),
+            pid_of,
+        })
+    }
+
+    /// Restores the engine's own parked windows when the inventory is
+    /// unreadable. Identity and Space membership are still live facts, so the
+    /// windows this engine parked offscreen must be attempted; every failure
+    /// is counted so the caller cannot report a clean quit.
+    fn restore_without_inventory(
+        &self,
+        parked: &BTreeSet<WindowId>,
+        areas: &ScreenAreas,
+        diagnostics: &dyn DiagnosticsReporting,
+    ) -> usize {
         let mut unrestored = 0;
-        for window_id in candidates {
-            let is_parked = parked.contains(&window_id);
-            let live = self.fresh_live_window(window_id).ok().flatten();
-            match live.as_ref() {
-                // A window the application itself is keeping out of the way is
-                // not ours to move.
-                Some(window) if must_leave_alone(window) => continue,
-                Some(window) if !is_parked && !is_worth_restoring(window) => continue,
-                // A parked window is this engine's own offscreen placement. It
-                // must be attempted even when Accessibility cannot describe it:
-                // a live AX read can come back empty while the Space scope below
-                // still admits the window. Skipping it left an invisible window
-                // behind while `unrestored` stayed 0, and `spool quit` printed a
-                // clean exit.
-                Some(_) => {}
-                None if is_parked => {}
-                None => continue,
-            }
-            // A window of a background Space is movable now: the write changes
-            // the frame, never the Space membership, so the window is back on
-            // its own display the next time the user visits that Space. A
-            // window whose Space cannot be read is different: the write would
-            // be skipped without knowing whether it was needed, so it is
-            // diagnosed and counted (ADR-0032 — a skipped write is not a
-            // success).
-            let (spaces, on_visible_space) =
-                match self.space_scope(window_id, &areas.visible_spaces) {
-                    SpaceScope::Readable { spaces, visible } => (spaces, visible),
-                    SpaceScope::Unreadable(reason) => {
-                        if let Some(reason) = reason {
-                            report_window_error(
-                                self.diagnostics,
-                                "window Space unreadable during restore",
-                                window_id,
-                                reason,
-                                live.as_ref().and_then(|window| window.title.as_deref()),
-                            );
-                        }
-                        unrestored += 1;
-                        continue;
-                    }
-                };
-            let title = live.and_then(|window| window.title);
-            let restore_rect = centered(RESTORE_SIZE, areas.target_for(&spaces));
-            if !self.place(
-                window_id,
-                restore_rect,
-                screens,
-                title.as_deref(),
-                &spaces,
-                on_visible_space,
-            ) {
+        for window_id in parked.iter().copied() {
+            if self.restore_window(window_id, true, areas, diagnostics) {
                 unrestored += 1;
             }
         }
         unrestored
     }
 
-    fn screen_areas(&self) -> ScreenAreas {
+    /// One candidate's complete restore sequence. Returns `true` when the
+    /// window was attempted and did not land (or its Space was unreadable),
+    /// which is exactly the count [`RestoreService::graceful_restore`]
+    /// reports.
+    fn restore_window(
+        &self,
+        window_id: WindowId,
+        is_parked: bool,
+        areas: &ScreenAreas,
+        diagnostics: &dyn DiagnosticsReporting,
+    ) -> bool {
+        let live = self.fresh_live_window(window_id).ok().flatten();
+        match live.as_ref() {
+            // A window the application itself is keeping out of the way is
+            // not ours to move.
+            Some(window) if must_leave_alone(window) => return false,
+            Some(window) if !is_parked && !is_worth_restoring(window) => return false,
+            // A parked window is this engine's own offscreen placement. It
+            // must be attempted even when Accessibility cannot describe it:
+            // a live AX read can come back empty while the Space scope below
+            // still admits the window. Skipping it left an invisible window
+            // behind while `unrestored` stayed 0, and `spool quit` printed a
+            // clean exit.
+            Some(_) => {}
+            None if is_parked => {}
+            None => return false,
+        }
+        // A window of a background Space is movable now: the write changes
+        // the frame, never the Space membership, so the window is back on
+        // its own display the next time the user visits that Space. A
+        // window whose Space cannot be read is different: the write would
+        // be skipped without knowing whether it was needed, so it is
+        // diagnosed and counted (ADR-0032 — a skipped write is not a
+        // success).
+        let (spaces, on_visible_space) = match self.space_scope(window_id, &areas.visible_spaces) {
+            SpaceScope::Readable { spaces, visible } => (spaces, visible),
+            SpaceScope::Unreadable(reason) => {
+                if let Some(reason) = reason {
+                    report_window_error(
+                        diagnostics,
+                        "window Space unreadable during restore",
+                        window_id,
+                        reason,
+                        live.as_ref().and_then(|window| window.title.as_deref()),
+                    );
+                }
+                return true;
+            }
+        };
+        let title = live.and_then(|window| window.title);
+        let restore_rect = centered(RESTORE_SIZE, areas.target_for(&spaces));
+        !self.place(
+            window_id,
+            restore_rect,
+            &areas.screens,
+            title.as_deref(),
+            &spaces,
+            on_visible_space,
+            diagnostics,
+        )
+    }
+
+    fn screen_areas(&self, diagnostics: &dyn DiagnosticsReporting) -> ScreenAreas {
         let displays = match self.displays.displays() {
             Ok(displays) if !displays.is_empty() => displays,
             Ok(_) => return ScreenAreas::fallback(),
             Err(error) => {
                 report_global_error(
-                    self.diagnostics,
+                    diagnostics,
                     "display inventory unreadable during restore",
                     error,
                 );
@@ -463,14 +599,14 @@ impl<'a> RestoreService<'a> {
                 }
                 Ok(None) => {
                     report_global_error(
-                        self.diagnostics,
+                        diagnostics,
                         "visible Space inventory unreadable during restore",
                         ReadError::Unavailable("no display reported a current Space".into()),
                     );
                 }
                 Err(error) => {
                     report_global_error(
-                        self.diagnostics,
+                        diagnostics,
                         "visible Space inventory unreadable during restore",
                         error,
                     );
@@ -534,6 +670,7 @@ impl<'a> RestoreService<'a> {
         known_title: Option<&str>,
         spaces: &[SpaceId],
         on_visible_space: bool,
+        diagnostics: &dyn DiagnosticsReporting,
     ) -> bool {
         let mut last_refusal: Option<WindowWriteError> = None;
         for attempt in 0..self.attempts {
@@ -554,7 +691,7 @@ impl<'a> RestoreService<'a> {
 
         if let Some(error) = last_refusal {
             report_window_failure(
-                self.diagnostics,
+                diagnostics,
                 "window write refused",
                 window_id,
                 error.to_string(),
@@ -574,7 +711,7 @@ impl<'a> RestoreService<'a> {
                 .map(describe_rect)
                 .unwrap_or_else(|| "unreadable".into());
             report_window_failure(
-                self.diagnostics,
+                diagnostics,
                 "window did not come back on screen",
                 window_id,
                 format!("target {}, actual {}", describe_rect(target), actual),
@@ -670,6 +807,280 @@ impl<'a> RestoreService<'a> {
     }
 }
 
+/// One application's restore work.
+///
+/// `pid` is `None` when the inventory could not name the window's owner; such
+/// windows cannot be grouped safely, so they run in their own group and their
+/// sequence stays serial.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RestoreGroup {
+    pub pid: Option<ProcessId>,
+    pub windows: Vec<WindowId>,
+}
+
+/// Splits restore candidates into one ordered group per application.
+///
+/// Accessibility requests are answered by the target application's main
+/// thread. Two windows of the same application therefore serialize no matter
+/// how many threads issue them, while two applications proceed independently.
+/// Windows inside a group keep ascending window-id order (the sequential
+/// order); groups are ordered by pid so the plan is deterministic, with the
+/// ungroupable windows last so they cannot delay a real application.
+pub fn group_windows_by_pid(
+    windows: impl IntoIterator<Item = (WindowId, Option<ProcessId>)>,
+) -> Vec<RestoreGroup> {
+    let mut by_pid: BTreeMap<Option<ProcessId>, BTreeSet<WindowId>> = BTreeMap::new();
+    for (window_id, pid) in windows {
+        by_pid.entry(pid).or_default().insert(window_id);
+    }
+    let mut groups = by_pid
+        .into_iter()
+        .map(|(pid, windows)| RestoreGroup {
+            pid,
+            windows: windows.into_iter().collect(),
+        })
+        .collect::<Vec<_>>();
+    groups.sort_by_key(|group| (group.pid.is_none(), group.pid));
+    groups
+}
+
+/// Restore that runs one worker per application.
+///
+/// The per-window work is the same [`RestoreCore`] the sequential
+/// [`RestoreService`] uses; only the scheduling differs. Groups run
+/// concurrently, at most [`RESTORE_MAX_PARALLEL_APPS`] at a time, and each
+/// group's windows run in order. A group that takes too long is abandoned at
+/// the pass deadline: its remaining windows are counted as unrestored and
+/// diagnosed once, so one slow application cannot extend the shutdown beyond
+/// the deadline or hide behind a clean exit.
+///
+/// Diagnostics are collected inside each worker and emitted after the workers
+/// join, in group order. The sink is therefore never touched concurrently, and
+/// a run's lines do not depend on which worker finished first.
+pub struct ParallelRestoreService<'a> {
+    desktop: &'a (dyn WindowReading + Sync),
+    displays: &'a (dyn DisplayAndSpaceReading + Sync),
+    writer: &'a (dyn WindowWriting + Sync),
+    diagnostics: &'a (dyn DiagnosticsReporting + Sync),
+    attempts: usize,
+    settle: Duration,
+    deadline: Duration,
+    max_parallel: usize,
+}
+
+impl<'a> ParallelRestoreService<'a> {
+    pub fn new(
+        desktop: &'a (dyn WindowReading + Sync),
+        displays: &'a (dyn DisplayAndSpaceReading + Sync),
+        writer: &'a (dyn WindowWriting + Sync),
+        diagnostics: &'a (dyn DiagnosticsReporting + Sync),
+    ) -> Self {
+        Self {
+            desktop,
+            displays,
+            writer,
+            diagnostics,
+            attempts: RESTORE_ATTEMPTS,
+            settle: RESTORE_SETTLE,
+            deadline: RESTORE_DEADLINE,
+            max_parallel: RESTORE_MAX_PARALLEL_APPS,
+        }
+    }
+
+    pub fn with_policy(mut self, attempts: usize, settle: Duration) -> Self {
+        self.attempts = attempts.max(1);
+        self.settle = settle;
+        self
+    }
+
+    pub fn with_deadline(mut self, deadline: Duration) -> Self {
+        self.deadline = deadline;
+        self
+    }
+
+    pub fn with_max_parallel(mut self, max_parallel: usize) -> Self {
+        self.max_parallel = max_parallel.max(1);
+        self
+    }
+
+    pub fn graceful_restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize {
+        let started = Instant::now();
+        let core = self.core();
+        let areas = core.screen_areas(self.diagnostics);
+        let parked = parked.iter().copied().collect::<BTreeSet<_>>();
+        let Some(plan) = core.plan(managed, &parked, &areas, self.diagnostics) else {
+            return core.restore_without_inventory(&parked, &areas, self.diagnostics);
+        };
+        let groups = group_windows_by_pid(
+            plan.candidates
+                .iter()
+                .map(|window_id| (*window_id, plan.pid_of.get(window_id).copied())),
+        );
+        let outcomes = self.run_groups(&groups, &parked, &areas, started);
+        let mut unrestored = 0;
+        for outcome in outcomes {
+            for event in outcome.events {
+                self.diagnostics.report(event);
+            }
+            unrestored += outcome.unrestored;
+        }
+        let mut fields = BTreeMap::new();
+        fields.insert("candidates".into(), plan.candidates.len().to_string());
+        fields.insert("groups".into(), groups.len().to_string());
+        fields.insert("max_parallel".into(), self.max_parallel.to_string());
+        fields.insert(
+            "elapsed_ms".into(),
+            started.elapsed().as_millis().to_string(),
+        );
+        fields.insert("unrestored".into(), unrestored.to_string());
+        self.diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Debug,
+            "restore ran per application",
+            fields,
+            BTreeMap::new(),
+        ));
+        unrestored
+    }
+
+    fn core(&self) -> RestoreCore<'_> {
+        RestoreCore {
+            desktop: self.desktop,
+            displays: self.displays,
+            writer: self.writer,
+            attempts: self.attempts,
+            settle: self.settle,
+        }
+    }
+
+    fn run_groups(
+        &self,
+        groups: &[RestoreGroup],
+        parked: &BTreeSet<WindowId>,
+        areas: &ScreenAreas,
+        started: Instant,
+    ) -> Vec<GroupRestore> {
+        if groups.is_empty() {
+            return Vec::new();
+        }
+        let queue = Mutex::new(groups.iter().enumerate().collect::<VecDeque<_>>());
+        let outcomes = Mutex::new(Vec::with_capacity(groups.len()));
+        let workers = self.max_parallel.min(groups.len());
+        thread::scope(|scope| {
+            for _ in 0..workers {
+                scope.spawn(|| {
+                    loop {
+                        let next = queue
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .pop_front();
+                        let Some((index, group)) = next else {
+                            break;
+                        };
+                        let diagnostics = CollectingDiagnostics::new(self.diagnostics);
+                        let unrestored =
+                            self.restore_group(group, parked, areas, started, &diagnostics);
+                        outcomes
+                            .lock()
+                            .unwrap_or_else(|poisoned| poisoned.into_inner())
+                            .push(GroupRestore {
+                                index,
+                                unrestored,
+                                events: diagnostics.into_events(),
+                            });
+                    }
+                });
+            }
+        });
+        let mut outcomes = outcomes
+            .into_inner()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        outcomes.sort_by_key(|outcome| outcome.index);
+        outcomes
+    }
+
+    fn restore_group(
+        &self,
+        group: &RestoreGroup,
+        parked: &BTreeSet<WindowId>,
+        areas: &ScreenAreas,
+        started: Instant,
+        diagnostics: &CollectingDiagnostics<'_>,
+    ) -> usize {
+        let core = self.core();
+        let deadline = started + self.deadline;
+        let mut unrestored = 0;
+        for (position, window_id) in group.windows.iter().enumerate() {
+            if Instant::now() >= deadline {
+                let remaining = group.windows.len() - position;
+                let mut fields = BTreeMap::new();
+                if let Some(pid) = group.pid {
+                    fields.insert("pid".into(), pid.0.to_string());
+                }
+                fields.insert("remaining_windows".into(), remaining.to_string());
+                fields.insert("deadline_ms".into(), self.deadline.as_millis().to_string());
+                fields.insert(
+                    "elapsed_ms".into(),
+                    started.elapsed().as_millis().to_string(),
+                );
+                diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Error,
+                    "restore deadline exceeded",
+                    fields,
+                    BTreeMap::new(),
+                ));
+                unrestored += remaining;
+                break;
+            }
+            if core.restore_window(*window_id, parked.contains(window_id), areas, diagnostics) {
+                unrestored += 1;
+            }
+        }
+        unrestored
+    }
+}
+
+struct GroupRestore {
+    index: usize,
+    unrestored: usize,
+    events: Vec<DiagnosticEvent>,
+}
+
+/// Per-worker diagnostic buffer.
+///
+/// The real sink may be shared by several workers, so nothing is written
+/// through it until the workers joined. `is_enabled` still asks the real sink,
+/// so a level the sink would drop is not buffered as if it were reported.
+struct CollectingDiagnostics<'a> {
+    sink: &'a (dyn DiagnosticsReporting + Sync),
+    events: RefCell<Vec<DiagnosticEvent>>,
+}
+
+impl<'a> CollectingDiagnostics<'a> {
+    fn new(sink: &'a (dyn DiagnosticsReporting + Sync)) -> Self {
+        Self {
+            sink,
+            events: RefCell::new(Vec::new()),
+        }
+    }
+
+    fn into_events(self) -> Vec<DiagnosticEvent> {
+        self.events.into_inner()
+    }
+}
+
+impl DiagnosticsReporting for CollectingDiagnostics<'_> {
+    fn category(&self) -> crate::DiagnosticCategory {
+        self.sink.category()
+    }
+
+    fn is_enabled(&self, level: DiagnosticLevel) -> bool {
+        self.sink.is_enabled(level)
+    }
+
+    fn report(&self, event: DiagnosticEvent) {
+        self.events.borrow_mut().push(event);
+    }
+}
 fn is_worth_restoring(window: &crate::LiveWindow) -> bool {
     !window.is_minimized && !window.is_full_screen && window.is_movable && !window.is_hidden
 }
@@ -807,5 +1218,605 @@ mod tests {
             centered(Size::new(600.0, 400.0), screen),
             Rect::new(300.0, 250.0, 600.0, 400.0)
         );
+    }
+
+    use super::{ParallelRestoreService, RestoreGroup, RestoreService, group_windows_by_pid};
+    use crate::{
+        DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
+        DisplayInfo, LiveWindow, Point, ProcessId, ReadError, SpaceId, SpaceInfo, SpaceType,
+        Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
+        WindowWriteError, WindowWriting,
+    };
+    use std::collections::{BTreeMap, BTreeSet};
+    use std::sync::{Arc, Condvar, Mutex};
+    use std::thread;
+    use std::time::Duration;
+
+    const VISIBLE: Rect = Rect::new(0.0, 25.0, 1000.0, 700.0);
+    const OFFSCREEN: Rect = Rect::new(2000.0, 100.0, 500.0, 400.0);
+
+    #[test]
+    fn candidates_group_by_application_with_windows_in_order() {
+        let groups = group_windows_by_pid([
+            (WindowId(5), Some(ProcessId(9))),
+            (WindowId(2), Some(ProcessId(3))),
+            (WindowId(7), Some(ProcessId(3))),
+            (WindowId(4), None),
+        ]);
+        assert_eq!(
+            groups,
+            vec![
+                RestoreGroup {
+                    pid: Some(ProcessId(3)),
+                    windows: vec![WindowId(2), WindowId(7)],
+                },
+                RestoreGroup {
+                    pid: Some(ProcessId(9)),
+                    windows: vec![WindowId(5)],
+                },
+                RestoreGroup {
+                    pid: None,
+                    windows: vec![WindowId(4)],
+                },
+            ],
+            "groups are ordered by pid, windows ascending, unknown owners last"
+        );
+    }
+
+    #[test]
+    fn grouping_an_empty_plan_has_no_groups() {
+        assert!(group_windows_by_pid([]).is_empty());
+    }
+
+    /// What one fake write saw.
+    #[derive(Debug)]
+    struct WriteRecord {
+        window: WindowId,
+        pid: ProcessId,
+        thread: thread::ThreadId,
+    }
+
+    #[derive(Default)]
+    struct FakeWorld {
+        windows: Vec<Window>,
+        frames: BTreeMap<WindowId, Rect>,
+        spaces: BTreeMap<WindowId, Vec<SpaceId>>,
+        writes: Vec<WriteRecord>,
+        refused: BTreeSet<WindowId>,
+        fail_enumerations: usize,
+        /// Writes in flight per application, to detect same-app overlap.
+        active_by_pid: BTreeMap<ProcessId, usize>,
+        /// Writes in flight across all applications, to detect overlap.
+        active_total: usize,
+        same_app_overlaps: usize,
+        cross_app_overlaps: usize,
+    }
+
+    fn pid_of(world: &FakeWorld, window_id: WindowId) -> ProcessId {
+        world
+            .windows
+            .iter()
+            .find(|window| window.id == window_id)
+            .map(|window| window.pid)
+            .unwrap_or(ProcessId(-1))
+    }
+
+    #[derive(Default)]
+    struct RendezvousState {
+        arrived: BTreeSet<ProcessId>,
+        timeouts: usize,
+    }
+
+    /// Makes the first write of every application wait until every application
+    /// has arrived. A concurrent restore always passes; a sequential one times
+    /// out, which is what makes the overlap assertion deterministic.
+    #[derive(Clone)]
+    struct Rendezvous {
+        state: Arc<(Mutex<RendezvousState>, Condvar)>,
+        expected: usize,
+    }
+
+    impl Rendezvous {
+        fn new(expected: usize) -> Self {
+            Self {
+                state: Arc::new((Mutex::new(RendezvousState::default()), Condvar::new())),
+                expected,
+            }
+        }
+
+        fn arrive(&self, pid: ProcessId) {
+            if self.expected < 2 {
+                return;
+            }
+            let (lock, condvar) = &*self.state;
+            let mut state = lock.lock().unwrap();
+            if state.arrived.contains(&pid) {
+                return;
+            }
+            state.arrived.insert(pid);
+            condvar.notify_all();
+            let (mut state, timed_out) = condvar
+                .wait_timeout_while(state, Duration::from_secs(2), |state| {
+                    state.arrived.len() < self.expected
+                })
+                .unwrap();
+            if timed_out.timed_out() && state.arrived.len() < self.expected {
+                state.timeouts += 1;
+            }
+        }
+
+        fn arrived(&self) -> usize {
+            self.state.0.lock().unwrap().arrived.len()
+        }
+
+        fn timeouts(&self) -> usize {
+            self.state.0.lock().unwrap().timeouts
+        }
+    }
+
+    #[derive(Clone)]
+    struct FakeDesktop(Arc<Mutex<FakeWorld>>);
+
+    #[derive(Clone)]
+    struct FakeWriter {
+        world: Arc<Mutex<FakeWorld>>,
+        rendezvous: Rendezvous,
+    }
+
+    #[derive(Clone, Default)]
+    struct FakeDiagnostics(Arc<Mutex<Vec<DiagnosticEvent>>>);
+
+    impl FakeDiagnostics {
+        fn events(&self) -> Vec<DiagnosticEvent> {
+            self.0.lock().unwrap().clone()
+        }
+    }
+
+    impl DiagnosticsReporting for FakeDiagnostics {
+        fn is_enabled(&self, level: DiagnosticLevel) -> bool {
+            level != DiagnosticLevel::Debug
+        }
+
+        fn report(&self, event: DiagnosticEvent) {
+            self.0.lock().unwrap().push(event);
+        }
+    }
+
+    fn window(id: u32, pid: i32, cg_bounds: Rect) -> Window {
+        Window {
+            id: WindowId(id),
+            pid: ProcessId(pid),
+            app_name: Some(format!("app-{pid}")),
+            layer: WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: Some(cg_bounds),
+        }
+    }
+
+    fn live(window: &Window, frame: Option<Rect>) -> LiveWindow {
+        LiveWindow {
+            window: window.clone(),
+            frame,
+            title: Some(format!("window {}", window.id.0)),
+            subrole: Some("StandardWindow".into()),
+            identifier: None,
+            has_titlebar: true,
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        }
+    }
+
+    fn fake(
+        windows: &[(u32, i32)],
+        refused: &[u32],
+        fail_enumerations: usize,
+        expected_pids: usize,
+    ) -> (FakeDesktop, FakeWriter, FakeDiagnostics, Rendezvous) {
+        let world = Arc::new(Mutex::new(FakeWorld {
+            windows: windows
+                .iter()
+                .map(|(id, pid)| window(*id, *pid, OFFSCREEN))
+                .collect(),
+            ..FakeWorld::default()
+        }));
+        {
+            let mut world = world.lock().unwrap();
+            for (id, _) in windows {
+                world.frames.insert(WindowId(*id), OFFSCREEN);
+                world.spaces.insert(WindowId(*id), vec![SpaceId(1)]);
+            }
+            world.fail_enumerations = fail_enumerations;
+            for id in refused {
+                world.refused.insert(WindowId(*id));
+            }
+        }
+        let rendezvous = Rendezvous::new(expected_pids);
+        (
+            FakeDesktop(Arc::clone(&world)),
+            FakeWriter {
+                world,
+                rendezvous: rendezvous.clone(),
+            },
+            FakeDiagnostics::default(),
+            rendezvous,
+        )
+    }
+
+    impl WindowReading for FakeDesktop {
+        fn windows(
+            &self,
+            _filter: WindowFilterOptions,
+            _display: Option<&DisplayId>,
+        ) -> Result<Vec<Window>, ReadError> {
+            let mut world = self.0.lock().unwrap();
+            if world.fail_enumerations > 0 {
+                world.fail_enumerations -= 1;
+                return Err(ReadError::Unavailable(
+                    "AX window snapshot was invalidated".into(),
+                ));
+            }
+            Ok(world.windows.clone())
+        }
+
+        fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
+            let world = self.0.lock().unwrap();
+            Ok(world
+                .windows
+                .iter()
+                .find(|window| window.id == window_id)
+                .map(|window| live(window, world.frames.get(&window_id).copied())))
+        }
+
+        fn size_limits(&self, _window_id: WindowId) -> Result<WindowLimits, ReadError> {
+            Ok(WindowLimits::unconstrained())
+        }
+
+        fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
+            Ok(None)
+        }
+
+        fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
+            Ok(Vec::new())
+        }
+
+        fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
+            self.0.lock().unwrap().frames.get(&window_id).copied()
+        }
+    }
+
+    impl DisplayAndSpaceReading for FakeDesktop {
+        fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
+            Ok(vec![DisplayInfo {
+                id: DisplayId("fake".into()),
+                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                visible_frame: VISIBLE,
+                menu_bar_height: 25.0,
+                spaces: Some(vec![SpaceInfo {
+                    id: SpaceId(1),
+                    kind: SpaceType::UserDesktop,
+                }]),
+                current_space: Some(SpaceId(1)),
+                name: "Fake".into(),
+                is_active: true,
+            }])
+        }
+
+        fn spaces(&self, _display: &DisplayId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+            Ok(Some(vec![SpaceId(1)]))
+        }
+
+        fn current_space(&self, _display: &DisplayId) -> Result<Option<SpaceId>, ReadError> {
+            Ok(Some(SpaceId(1)))
+        }
+
+        fn menu_bar_height(&self, _display: &DisplayId) -> Result<Option<f64>, ReadError> {
+            Ok(Some(25.0))
+        }
+
+        fn active_space(&self) -> Result<Option<SpaceId>, ReadError> {
+            Ok(Some(SpaceId(1)))
+        }
+
+        fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+            Ok(self.0.lock().unwrap().spaces.get(&window_id).cloned())
+        }
+    }
+
+    impl WindowWriting for FakeWriter {
+        fn place(
+            &self,
+            window_id: WindowId,
+            frame: Rect,
+            _clamping: bool,
+        ) -> Result<(), WindowWriteError> {
+            let pid = {
+                let mut world = self.world.lock().unwrap();
+                // A write counts as in flight from the moment it enters the
+                // port, so the rendezvous below is observed as overlap.
+                let pid = pid_of(&world, window_id);
+                *world.active_by_pid.entry(pid).or_default() += 1;
+                world.active_total += 1;
+                if world.active_by_pid[&pid] > 1 {
+                    world.same_app_overlaps += 1;
+                }
+                if world.active_total > 1 {
+                    world.cross_app_overlaps += 1;
+                }
+                world.writes.push(WriteRecord {
+                    window: window_id,
+                    pid,
+                    thread: thread::current().id(),
+                });
+                pid
+            };
+            self.rendezvous.arrive(pid);
+            let mut world = self.world.lock().unwrap();
+            let refused = world.refused.contains(&window_id);
+            if !refused {
+                world.frames.insert(window_id, frame);
+            }
+            *world.active_by_pid.get_mut(&pid).unwrap() -= 1;
+            world.active_total -= 1;
+            if refused {
+                Err(WindowWriteError::Platform("synthetic refusal".into()))
+            } else {
+                Ok(())
+            }
+        }
+
+        fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+
+        fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+
+        fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+            Ok(())
+        }
+    }
+
+    fn managed_and_parked(windows: &[(u32, i32)]) -> (Vec<WindowId>, Vec<WindowId>) {
+        let ids = windows
+            .iter()
+            .map(|(id, _)| WindowId(*id))
+            .collect::<Vec<_>>();
+        (ids.clone(), ids)
+    }
+
+    /// One failed restore per refused window, in deterministic order.
+    fn failed_windows(events: &[DiagnosticEvent]) -> Vec<String> {
+        events
+            .iter()
+            .filter(|event| event.message == "window write refused")
+            .filter_map(|event| event.fields.get("window").cloned())
+            .collect()
+    }
+
+    #[test]
+    fn parallel_restore_runs_one_application_at_a_time_and_overlaps_different_ones() {
+        // Two applications, two windows each: the same app must stay serial,
+        // different apps must be able to overlap.
+        let windows = [(10, 1), (11, 1), (20, 2), (21, 2)];
+        let (desktop, writer, diagnostics, rendezvous) = fake(&windows, &[], 0, 2);
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = ParallelRestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(unrestored, 0);
+        assert_eq!(
+            rendezvous.arrived(),
+            2,
+            "both applications reached their first write at the same time"
+        );
+        assert_eq!(
+            rendezvous.timeouts(),
+            0,
+            "a sequential restore would have timed out here"
+        );
+
+        let world = desktop.0.lock().unwrap();
+        assert_eq!(
+            world.writes.len(),
+            4,
+            "every window is written exactly once"
+        );
+        assert_eq!(
+            world.same_app_overlaps, 0,
+            "two writes of one application must never be in flight together"
+        );
+        assert!(
+            world.cross_app_overlaps > 0,
+            "writes of different applications must be able to overlap"
+        );
+        let threads_by_pid = |pid: ProcessId| {
+            let mut threads = world
+                .writes
+                .iter()
+                .filter(|write| write.pid == pid)
+                .map(|write| write.thread)
+                .collect::<Vec<_>>();
+            threads.dedup();
+            threads
+        };
+        let first_app_threads = threads_by_pid(ProcessId(1));
+        let second_app_threads = threads_by_pid(ProcessId(2));
+        assert_eq!(
+            first_app_threads.len(),
+            1,
+            "one application is restored by one worker, in order"
+        );
+        assert_eq!(second_app_threads.len(), 1);
+        assert_ne!(
+            first_app_threads[0], second_app_threads[0],
+            "different applications are restored by different workers"
+        );
+        let windows_by_pid = |pid: ProcessId| {
+            world
+                .writes
+                .iter()
+                .filter(|write| write.pid == pid)
+                .map(|write| write.window)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            windows_by_pid(ProcessId(1)),
+            vec![WindowId(10), WindowId(11)],
+            "one application's windows keep their order inside the group"
+        );
+        assert_eq!(
+            windows_by_pid(ProcessId(2)),
+            vec![WindowId(20), WindowId(21)]
+        );
+        assert!(
+            world
+                .frames
+                .values()
+                .all(|frame| super::frame_is_visible(*frame, &[VISIBLE])),
+            "every window landed on screen"
+        );
+        let summary = diagnostics
+            .events()
+            .into_iter()
+            .find(|event| event.message == "restore ran per application")
+            .expect("the pass records that it ran per application");
+        assert_eq!(summary.fields.get("groups").map(String::as_str), Some("2"));
+        assert_eq!(
+            summary.fields.get("max_parallel").map(String::as_str),
+            Some("8")
+        );
+    }
+
+    #[test]
+    fn parallel_restore_emits_diagnostics_in_application_then_window_order() {
+        let windows = [(10, 1), (11, 1), (20, 2), (21, 2)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[11, 21], 0, 2);
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = ParallelRestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(unrestored, 2, "the refused windows are counted");
+        assert_eq!(
+            failed_windows(&diagnostics.events()),
+            vec!["11".to_string(), "21".to_string()],
+            "one group's lines are emitted together, in pid order, whatever order the workers finished"
+        );
+    }
+
+    #[test]
+    fn parallel_restore_counts_every_window_when_the_deadline_is_already_spent() {
+        let windows = [(10, 1), (11, 1), (20, 2)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = ParallelRestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .with_deadline(Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(
+            unrestored, 3,
+            "windows left behind by the deadline are unrestored, not success"
+        );
+        let deadline_events = diagnostics
+            .events()
+            .into_iter()
+            .filter(|event| event.message == "restore deadline exceeded")
+            .collect::<Vec<_>>();
+        assert_eq!(deadline_events.len(), 2, "one record per application group");
+        assert!(
+            diagnostics.events().iter().all(|event| {
+                event.message != "restore deadline exceeded"
+                    || event
+                        .fields
+                        .get("remaining_windows")
+                        .is_some_and(|value| value.parse::<usize>().unwrap_or(0) > 0)
+            }),
+            "the record names how many windows were not attempted"
+        );
+    }
+
+    #[test]
+    fn restore_retries_an_inventory_read_invalidated_by_the_snapshot() {
+        let windows = [(10, 1), (11, 1)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 2, 1);
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(unrestored, 0);
+        assert!(
+            !diagnostics
+                .events()
+                .iter()
+                .any(|event| event.message == "restore window enumeration failed"),
+            "a retry that succeeds is not a failure"
+        );
+        assert!(
+            desktop
+                .0
+                .lock()
+                .unwrap()
+                .frames
+                .values()
+                .all(|frame| super::frame_is_visible(*frame, &[VISIBLE]))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_inventory_still_restores_parked_windows_and_counts_failures() {
+        // More failures than retries: the inventory never becomes readable.
+        let windows = [(10, 1), (20, 2)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[10, 20], 10, 1);
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(
+            unrestored, 2,
+            "an unreadable inventory is not a clean quit: every refused parked window is counted"
+        );
+        assert_eq!(
+            desktop.0.lock().unwrap().writes.len(),
+            2,
+            "the engine's own parked windows are still attempted without the inventory"
+        );
+        assert!(
+            diagnostics
+                .events()
+                .iter()
+                .any(|event| event.message == "restore window enumeration failed"),
+            "the read failure is still diagnosed"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_inventory_can_still_restore_parked_windows_cleanly() {
+        let windows = [(10, 1)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 10, 1);
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(unrestored, 0);
+        assert!(super::frame_is_visible(
+            desktop.0.lock().unwrap().frames[&WindowId(10)],
+            &[VISIBLE]
+        ));
     }
 }

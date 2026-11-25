@@ -232,6 +232,17 @@ pub(crate) trait EngineDesktop:
 {
 }
 
+/// The shutdown restore pass, injected by the composition root.
+///
+/// Production supplies a runner that groups candidates by application and
+/// restores different applications concurrently; unit tests keep the
+/// single-threaded `RestoreService` because their ports are `Rc` fakes. The
+/// host itself only knows this seam, so the shutdown lifecycle is identical in
+/// both cases.
+pub(crate) trait GracefulRestoreRunner {
+    fn restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize;
+}
+
 struct InteractiveWindowWriter<'a, W>(&'a W);
 
 impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
@@ -381,6 +392,9 @@ where
     #[cfg(debug_assertions)]
     e2e_geometry_outcomes: VecDeque<GeometryOutcome>,
     restore_outcome: Option<usize>,
+    /// Production's per-application parallel restore. `None` keeps the
+    /// sequential path, which is what unit tests and probes use.
+    restore_runner: Option<Box<dyn GracefulRestoreRunner>>,
     /// Covers the previous Maximize layout pass wanted kept for one frame. The
     /// engine loop dismisses them before the next tick's reconcile gate, so an
     /// unreadable AX snapshot cannot keep a stand-in over a maximized window.
@@ -548,6 +562,7 @@ where
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
+            restore_runner: None,
             pending_maximize_standin_dismiss: BTreeSet::new(),
             maximize_exits: MaximizeExitTriggers::default(),
             standin_space: StandInSpaceReconciler::default(),

@@ -1,7 +1,7 @@
 use super::{
     EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
-    INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho,
-    WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
+    GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST,
+    LayoutGeometryEcho, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
@@ -19654,5 +19654,49 @@ fn a_space_switch_with_unreadable_ax_facts_keeps_the_chain() {
             .floating_layer_for_space(SpaceId(7))
             .map(|layer| layer.order().to_vec()),
         Some(Vec::new())
+    );
+}
+
+/// Shutdown restore is a seam: the production composition root installs the
+/// per-application parallel runner, and every other host keeps the sequential
+/// default. This proves the lifecycle calls whichever runner is installed
+/// instead of hard-coding one strategy.
+#[test]
+fn shutdown_restore_dispatches_to_the_installed_runner() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+
+    let managed = host.engine.managed_window_ids();
+    let parked = host.engine.parked_window_ids();
+    assert_eq!(parked, vec![WindowId(1)]);
+
+    type RestoreCalls = std::sync::Arc<std::sync::Mutex<Vec<(Vec<WindowId>, Vec<WindowId>)>>>;
+    struct RecordingRunner(RestoreCalls);
+    impl GracefulRestoreRunner for RecordingRunner {
+        fn restore(&self, managed: &[WindowId], parked: &[WindowId]) -> usize {
+            self.0
+                .lock()
+                .unwrap()
+                .push((managed.to_vec(), parked.to_vec()));
+            7
+        }
+    }
+
+    let calls = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    host.restore_runner = Some(Box::new(RecordingRunner(std::sync::Arc::clone(&calls))));
+
+    let report = host.shutdown();
+
+    assert!(report.restore_executed);
+    assert_eq!(
+        report.unrestored, 7,
+        "the installed runner's count is what quit reports"
+    );
+    assert_eq!(
+        calls.lock().unwrap().as_slice(),
+        &[(managed, parked)],
+        "the runner receives the engine's managed and parked projections"
     );
 }

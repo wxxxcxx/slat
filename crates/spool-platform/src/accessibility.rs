@@ -8,6 +8,7 @@ use spool_domain::{
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 use std::ptr::{self, NonNull};
+use std::sync::Arc;
 use std::sync::Mutex;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU8, Ordering};
@@ -25,7 +26,25 @@ const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;
 /// reported as an ineffective control and is never retried.
 const CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS: f32 = 0.075;
 
-static ENHANCED_UI_WRITE_LOCK: Mutex<()> = Mutex::new(());
+/// Serializes the enhanced-UI frame protocol per application.
+///
+/// `AXEnhancedUserInterface` is a property of one application element, so two
+/// applications' protocols are independent: restore moves different
+/// applications from different threads (the Accessibility request still runs on
+/// that application's main thread), and a process-wide lock would serialize
+/// work that the system already runs concurrently. Windows of the same
+/// application must stay serialized, because each protocol reads the attribute,
+/// turns it off, writes, and restores it; two overlapping protocols would
+/// observe each other's temporary value and could leave the attribute off.
+static ENHANCED_UI_WRITE_LOCKS: Mutex<BTreeMap<ProcessId, Arc<Mutex<()>>>> =
+    Mutex::new(BTreeMap::new());
+
+fn enhanced_ui_write_lock(pid: ProcessId) -> Arc<Mutex<()>> {
+    let mut locks = ENHANCED_UI_WRITE_LOCKS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    Arc::clone(locks.entry(pid).or_default())
+}
 
 const AVAILABILITY_UNKNOWN: u8 = 0;
 const AVAILABILITY_AVAILABLE: u8 = 1;
@@ -195,9 +214,8 @@ pub(crate) fn with_enhanced_ui_disabled<T>(
     pid: ProcessId,
     operation: impl FnOnce() -> Result<T, WindowWriteError>,
 ) -> Result<T, WindowWriteError> {
-    let _guard = ENHANCED_UI_WRITE_LOCK
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let lock = enhanced_ui_write_lock(pid);
+    let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let application = application_element(pid);
     let original = boolean_attribute(&application, "AXEnhancedUserInterface")
         .ok()

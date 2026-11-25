@@ -1,4 +1,4 @@
-use super::{EngineHost, restore_settle_delay};
+use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
 use spool_domain::{DiagnosticsReporting, RescueOutcome, RestoreService, WindowWriting};
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -65,6 +65,9 @@ where
         }
         let managed = self.engine.managed_window_ids();
         let parked = self.engine.parked_window_ids();
+        if let Some(runner) = self.restore_runner.as_ref() {
+            return runner.restore(&managed, &parked);
+        }
         // See `rescue`: restore owns the snapshot reads around its own writes.
         RestoreService::new(
             &self.desktop,
@@ -74,5 +77,59 @@ where
         )
         .with_policy(spool_domain::RESTORE_ATTEMPTS, restore_settle_delay())
         .graceful_restore(&managed, &parked)
+    }
+}
+
+/// Installs the port-level parallel restore used by the production daemon.
+///
+/// Accessibility answers on the target application's main thread, so windows of
+/// one application cannot overlap and windows of different applications can.
+/// [`ParallelRestoreService`](spool_domain::ParallelRestoreService) encodes
+/// that split. Callers must call this before `start()`; a host without it keeps
+/// the sequential `RestoreService` (unit tests, probes).
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: super::EngineDesktop + Clone + Sync + 'static,
+    W: WindowWriting + Clone + Sync + 'static,
+    G: DiagnosticsReporting + Clone + Sync + 'static,
+{
+    pub(crate) fn enable_parallel_restore(&mut self) {
+        self.restore_runner = Some(Box::new(ParallelRestoreRunner {
+            desktop: self.desktop.clone(),
+            writer: self.writer.clone(),
+            diagnostics: self.desktop_diagnostics.clone(),
+            attempts: spool_domain::RESTORE_ATTEMPTS,
+            settle: restore_settle_delay(),
+        }));
+    }
+}
+
+struct ParallelRestoreRunner<D, W, G> {
+    desktop: D,
+    writer: W,
+    diagnostics: G,
+    attempts: usize,
+    settle: std::time::Duration,
+}
+
+impl<D, W, G> GracefulRestoreRunner for ParallelRestoreRunner<D, W, G>
+where
+    D: super::EngineDesktop + Sync,
+    W: WindowWriting + Sync,
+    G: DiagnosticsReporting + Sync,
+{
+    fn restore(
+        &self,
+        managed: &[spool_domain::WindowId],
+        parked: &[spool_domain::WindowId],
+    ) -> usize {
+        spool_domain::ParallelRestoreService::new(
+            &self.desktop,
+            &self.desktop,
+            &self.writer,
+            &self.diagnostics,
+        )
+        .with_policy(self.attempts, self.settle)
+        .graceful_restore(managed, parked)
     }
 }

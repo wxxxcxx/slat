@@ -275,6 +275,11 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 profile_store: SlotProfileStore::at(profile_path),
             },
         );
+        // Shutdown restore moves different applications concurrently: each
+        // Accessibility request is answered on its owner's main thread, so a
+        // pid is the unit that can overlap. Unit tests and probes keep the
+        // sequential path by never installing this runner.
+        engine.enable_parallel_restore();
         #[cfg(debug_assertions)]
         if e2e_empty_desktop()
             || e2e_focus_tree()
