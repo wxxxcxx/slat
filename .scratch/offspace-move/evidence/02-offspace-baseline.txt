@@ -1,0 +1,9 @@
+== spaces ==
+display=E92F715F-CCDC-44E8-9CFF-F80F7B16005A current=1 spaces=[1, 3987, 3794]
+== frame ==
+{"cg":[400,300,800,500],"onscreen":false,"spaces":[3987],"wid":194731}
+== ax (AXWindows vs AXFocusedWindow) ==
+AXWindows pid=72075 code=0 count=0
+AXFocusedWindow wid=194731 frame=(400.0, 300.0, 800.0, 500.0)
+== remote facts ==
+{"cg":[400,300,800,500],"cmd":"remote-facts","frame":[400,300,800,500],"hasCloseButton":true,"pidOfElement":72075,"role":"AXWindow","scanMs":18.19002628326416,"settablePosition":true,"settableSize":true,"spaces":[3987],"subrole":"AXStandardWindow","title":"OFFSPACE-PROBE","wid":194731}

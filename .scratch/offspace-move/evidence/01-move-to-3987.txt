@@ -1,0 +1,1 @@
+{"after":[{"bounds":[400,300,800,500],"settled":true,"spaces":[3987],"wid":194731}],"before":[{"bounds":[400,300,800,500],"spaces":[3987],"wid":194731}],"cmd":"move-space","space":3987,"status":0,"stderr":"","stdout":"{\"version\":1,\"event\":\"started\"}\n{\"version\":1,\"event\":\"dispatched\"}\n"}
