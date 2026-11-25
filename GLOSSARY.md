@@ -367,7 +367,7 @@ _避免_：Managed Space（会误解为其中所有窗口都受管）、Workspac
 _避免_：Space 跳转、workspace switch（前者暗示用户没有要求的切换，后者混入 i3 语义）
 
 **Displayed Space Set（显示中的 Space 集合）**：
-一块显示器此刻真正被合成的 Space 集合；过渡正确时每块活动显示器只显示一个 Space。它与 `current_space` 指针是两回事：指针可以指向目标，而集合仍同时包含源与目标，表现为两个 Space 的窗口和菜单栏一起显示。见 ADR-0033。
+一块显示器此刻真正被合成的 Space 集合；过渡正确时每块活动显示器只显示一个 Space。它与 `current_space` 指针是两回事：指针可以指向目标，而集合仍同时包含源与目标，表现为两个 Space 的窗口和菜单栏一起显示。窗口快照的 AX 事实只覆盖各活动显示器的这个集合的并集上 on-screen 的窗口。见 ADR-0033、ADR-0034。
 _避免_：On-Screen Window Set（那是窗口并集，不是 Space 集合）、当前 Space（只是指针）
 
 **Synthesized Space Transition（合成 Space 过渡）**：
@@ -546,6 +546,16 @@ port 与产品策略属引擎层；`spool-platform` 的 AppKit adapter 只执行
 替身 generation、单调序列号或时间戳）。说不出这两样的事实之间不存在"谁更新"，任何覆盖都是猜测。
 来源优先级的已成立先例：窗口尺寸过滤时 CG bounds 优先于 AX frame。_避免_：新旧、时间顺序（两者都
 没有说明比较的是取得时刻还是写入时刻）
+
+**Enumeration Gap（枚举缺口）**：
+`AXWindows` 成功返回空数组、而 WindowServer 仍报告该应用拥有真实窗口的状态。它表示"这一代没有
+枚举到"，不是"应用没有窗口"；成因是该应用的窗口都不在显示中的 Space 上（或已最小化 / 隐藏）。
+见 `ca361e3f` 与 ADR-0034。_避免_：读失败（那是错误的 AX 返回，不是成功但为空）
+
+**Window Fact Age（窗口事实代次）**：
+一条窗口 AX 事实由哪一代快照读取：`Current` 表示本代重读，`Retained` 表示本代枚举不到、沿用旧代。
+CG inventory 来源的字段（存在性、bounds、`is_on_screen`）每代刷新，不适用 AX 事实代次。
+见 ADR-0034。_避免_：stale fact（暗示一定错误）、timestamp（快照没有统一时钟）
 
 ### 配置（Configuration）
 
