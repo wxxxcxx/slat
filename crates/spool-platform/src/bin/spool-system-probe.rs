@@ -251,9 +251,11 @@ use display_migration::{probe_container_display_move, probe_floating_display_mov
 use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
-    assert_eq_rect, container_geometry_for, observed_frame, observed_window, probe_floating,
-    probe_focus, read_live_ax_facts_settled, read_live_ax_limits_settled, read_on_screen_windows,
-    read_windows_settled, request_write_until_applied, windows_under_point_in_order,
+    assert_eq_rect, container_geometry_for, live_frame, observed_frame, observed_window,
+    probe_floating, probe_focus, read_live_ax_facts_settled, read_live_ax_limits_settled,
+    read_live_window_fact, read_on_screen_windows, read_windows_settled,
+    request_write_until_applied, retry_ax_action, wait_for_live_fact, wait_for_live_frame,
+    wait_for_settled_live_frame, windows_under_point_in_order,
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
@@ -388,6 +390,15 @@ fn report_probe_result(case: Option<ProbeCase>, result: Result<ProbeOutcome, Pro
             ));
             std::process::exit(2);
         }
+        Err(ProbeFailure::Unverified(reason)) => {
+            probe_log!("system_probe=unverified reason={reason}");
+            emit_probe_event(&format!(
+                "{{\"event\":\"case_result\",\"case\":{},\"status\":\"UNVERIFIED\",\"reason\":{}}}",
+                json_string(case_id),
+                json_string(&reason)
+            ));
+            std::process::exit(2);
+        }
         Err(ProbeFailure::Permission(message)) => {
             probe_log!("system_probe=blocked reason={message}");
             eprintln!("Accessibility permission is required for window facts: {message}");
@@ -425,6 +436,12 @@ enum ProbeOutcome {
 #[derive(Debug)]
 enum ProbeFailure {
     Permission(String),
+    /// The case asked the desktop for a fact or an action it could not finish,
+    /// while every readable piece of evidence says the window still exists and
+    /// the system is merely not answering (an application busy with the
+    /// previous Accessibility request). It ends the case as `UNVERIFIED`
+    /// instead of `FAIL`, exactly like [`ProbeOutcome::Unverified`].
+    Unverified(String),
     Failed(String),
 }
 
@@ -837,6 +854,7 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         "ax_window_notifications={:?}",
         expected_facts.iter().copied().collect::<Vec<_>>()
     );
+    wait_for_helper_settled(&desktop, window_id)?;
 
     if let Some(case) = case {
         // The six-kind notification contract is already asserted above. Keeping
@@ -1386,6 +1404,7 @@ enum AxFactVerdict<T> {
 fn unverified_reason(failure: ProbeFailure) -> Result<String, ProbeFailure> {
     match failure {
         ProbeFailure::Permission(message) => Err(ProbeFailure::Permission(message)),
+        ProbeFailure::Unverified(reason) => Err(ProbeFailure::Unverified(reason)),
         ProbeFailure::Failed(message) => Ok(message),
     }
 }
@@ -1631,33 +1650,43 @@ fn probe_space_switch(
     }
 }
 
-/// Read one helper frame until the restore precondition holds.
+/// Wait until the helper's first window stops moving.
 ///
-/// A write request only asks the application to move; the Accessibility frame
-/// it reports lands a few generations later, and the write itself invalidates
-/// the facts read before it. Twenty pumped turns of 100 ms bound the wait; a
-/// frame that never reaches the predicate still fails with the last one read.
-fn wait_for_helper_frame(
+/// The fixture ends its window-fact sequence with a minimize/deminiaturize
+/// cycle. The `restored` notification the probe waits for arrives while AppKit
+/// is still putting the window back, and the WindowServer keeps reporting
+/// intermediate frames for well over a second. A case that starts in that
+/// window parks or writes the helper and then races the animation: the
+/// WindowServer frame keeps changing under the assertion, and the application
+/// answers `cannotComplete` to Accessibility while it animates. Three identical
+/// WindowServer frames in a row is the settled state the cases are written
+/// against.
+fn wait_for_helper_settled(
     desktop: &SystemDesktop,
     window_id: WindowId,
-    label: &str,
-    holds: impl Fn(Rect) -> bool,
-) -> Result<Rect, ProbeFailure> {
-    let mut last = String::from("no read completed");
-    for _ in 0..20 {
-        match desktop
-            .live_window(window_id)
-            .map(|window| window.and_then(|window| window.frame))
-        {
-            Ok(Some(frame)) if holds(frame) => return Ok(frame),
-            Ok(Some(frame)) => last = format!("frame {frame:?}"),
-            Ok(None) => last = "no AX frame for the window".into(),
-            Err(error) => last = error.to_string(),
+) -> Result<(), ProbeFailure> {
+    let mut previous = None;
+    let mut identical = 0;
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut last = None;
+    while Instant::now() < deadline {
+        let frame = desktop.window_server_frame(window_id);
+        if frame.is_some() && frame == previous {
+            identical += 1;
+            if identical >= 2 {
+                probe_log!("helper_settled frame:{frame:?}");
+                return Ok(());
+            }
+        } else {
+            identical = 0;
         }
-        pump_main_loop(Duration::from_millis(100));
+        last = frame;
+        previous = frame;
+        pump_main_loop(Duration::from_millis(150));
     }
     Err(ProbeFailure::Failed(format!(
-        "{label} never settled: {last}"
+        "helper window #{} never stopped moving; last WindowServer frame {last:?}",
+        window_id.0
     )))
 }
 
@@ -1674,13 +1703,13 @@ fn probe_restore_visible_and_clamp(
         600.0,
         600.0,
     );
-    writer
-        .park(visible_id, offscreen)
-        .map_err(|error| ProbeFailure::Failed(format!("park visible-restore probe: {error}")))?;
-    // The application owns when the parked write lands, and the write
-    // invalidates this window's facts, so poll real generations for a bounded
-    // number of turns instead of reading the pre-write frame once.
-    let parked = wait_for_helper_frame(desktop, visible_id, "parked frame", |frame| {
+    retry_ax_action(desktop, visible_id, "park visible-restore probe", || {
+        writer.park(visible_id, offscreen)
+    })?;
+    // The application owns when the parked write lands, so poll the live frame
+    // — read for this one window, never from the shared snapshot generation
+    // this probe's own writes keep retiring.
+    let parked = wait_for_live_frame(desktop, visible_id, "parked frame", |frame| {
         is_offscreen(frame, &[visible_frame])
     })?;
     if !is_offscreen(parked, &[visible_frame]) {
@@ -1691,15 +1720,23 @@ fn probe_restore_visible_and_clamp(
     let diagnostics = ProbeDiagnostics::default();
     let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
     let unrestored = service.graceful_restore(&[visible_id], &[visible_id]);
-    let restored = wait_for_helper_frame(desktop, visible_id, "restored frame", |frame| {
+    let restored = match wait_for_live_frame(desktop, visible_id, "restored frame", |frame| {
         frame_is_visible(frame, &[visible_frame])
-    })?;
-    if unrestored != 0 || !frame_is_visible(restored, &[visible_frame]) {
-        return Err(ProbeFailure::Failed(format!(
-            "graceful restore did not place helper #{} in the visible area: unrestored={unrestored} frame={restored:?}",
-            visible_id.0
-        )));
-    }
+    }) {
+        Ok(frame) if unrestored == 0 => frame,
+        Ok(frame) => {
+            return Err(ProbeFailure::Failed(format!(
+                "graceful restore did not place helper #{} in the visible area: unrestored={unrestored} frame={frame:?}",
+                visible_id.0
+            )));
+        }
+        Err(ProbeFailure::Failed(reason)) => {
+            return Err(ProbeFailure::Failed(format!(
+                "{reason}; unrestored={unrestored}"
+            )));
+        }
+        Err(other) => return Err(other),
+    };
     probe_log!(
         "graceful_restore=visible window:{} frame:{:.0}x{:.0} at {:.0},{:.0}",
         visible_id.0,
@@ -1709,15 +1746,11 @@ fn probe_restore_visible_and_clamp(
         restored.origin.y
     );
 
-    writer
-        .park(clamped_id, offscreen)
-        .map_err(|error| ProbeFailure::Failed(format!("park clamped-restore probe: {error}")))?;
+    retry_ax_action(desktop, clamped_id, "park clamped-restore probe", || {
+        writer.park(clamped_id, offscreen)
+    })?;
     let unrestored = service.graceful_restore(&[clamped_id], &[clamped_id]);
-    let clamped = desktop
-        .live_window(clamped_id)
-        .map_err(|error| ProbeFailure::Failed(format!("clamped frame readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("clamped frame was unreadable".into()))?;
+    let clamped = live_frame(desktop, clamped_id, "clamped frame readback")?;
     if unrestored != 0 || !frame_is_visible(clamped, &[visible_frame]) {
         return Err(ProbeFailure::Failed(format!(
             "system-clamped restore was not accepted as visible: unrestored={unrestored} frame={clamped:?}"
@@ -1751,29 +1784,16 @@ fn probe_multidisplay_restore(
         350.0,
     );
     let writer = SystemWindowWriter::new();
-    writer
-        .place(window_id, destination, false)
-        .map_err(|error| ProbeFailure::Failed(format!("move helper to second display: {error}")))?;
-    let before = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("second-display readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("second-display frame was unreadable".into()))?;
-    if !frame_is_visible(before, &[visible]) {
-        return Err(ProbeFailure::Failed(format!(
-            "helper did not land in the second display visible frame: {before:?}"
-        )));
-    }
+    retry_ax_action(desktop, window_id, "move helper to second display", || {
+        writer.place(window_id, destination, false)
+    })?;
+    let before = wait_for_live_frame(desktop, window_id, "second-display readback", |frame| {
+        frame_is_visible(frame, &[visible])
+    })?;
     let diagnostics = ProbeDiagnostics::default();
     let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
     let unrestored = service.graceful_restore(&[window_id], &[]);
-    let after = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("second-display restore readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| {
-            ProbeFailure::Failed("second-display restore frame was unreadable".into())
-        })?;
+    let after = live_frame(desktop, window_id, "second-display restore readback")?;
     if unrestored != 0 || after != before || !diagnostics.0.borrow().is_empty() {
         return Err(ProbeFailure::Failed(format!(
             "a visible second-display window was not left alone: before={before:?} after={after:?} unrestored={unrestored} diagnostics={:?}",
@@ -2554,20 +2574,25 @@ fn install_helper_visibility_signals(
         let block = RcBlock::new(move || {
             let marker = MainThreadMarker::new().expect("helper visibility runs on main thread");
             let application = NSApplication::sharedApplication(marker);
+            let window = unsafe { &*(window_address as *const NSWindow) };
             if hidden {
-                let window = unsafe { &*(window_address as *const NSWindow) };
-                window.orderOut(None);
+                // Hide the *application*, not just this window. Restore's
+                // leave-alone boundary is the application's own hidden state
+                // (`LiveWindow::is_hidden` reads `NSRunningApplication`); a
+                // window that is merely ordered out is indistinguishable from
+                // Spool's own parked window, and restoring it is exactly what
+                // the product is supposed to do.
+                application.hide(None);
                 let _ = fs::write(
                     &status_path,
-                    format!("window-hidden visible:{}\n", window.isVisible()),
+                    format!("app-hidden visible:{}\n", window.isVisible()),
                 );
             } else {
-                let window = unsafe { &*(window_address as *const NSWindow) };
-                window.orderFrontRegardless();
                 application.unhide(None);
+                window.orderFrontRegardless();
                 let _ = fs::write(
                     &status_path,
-                    format!("window-shown visible:{}\n", window.isVisible()),
+                    format!("app-shown visible:{}\n", window.isVisible()),
                 );
             }
         });

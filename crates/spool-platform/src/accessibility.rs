@@ -313,21 +313,27 @@ pub(crate) fn locate_window(
     if windows.is_empty() {
         return single_window_fallback(&application, window_id);
     }
-    for index in 0..windows.len() {
-        let Some(value) = windows.get(index) else {
-            continue;
-        };
-        let Ok(element) = value.downcast::<AXUIElement>() else {
-            continue;
-        };
+    // One element's identifier read can answer `kAXErrorCannotComplete` while
+    // the application is still processing a previous request (the probes issue
+    // `AXRaise` / `AXMain` / `AXFocused` back to back). Aborting the whole
+    // lookup on that one answer used to hide a perfectly readable target behind
+    // an unrelated busy sibling, so an unreadable element is skipped exactly as
+    // [`first_matching_candidate`] skips an unreadable fallback attribute: the
+    // first read error is only the answer when no element matched, because a
+    // failed read is not proof the window is absent (ADR-0032).
+    let candidates = (0..windows.len()).filter_map(|index| {
+        let value = windows.get(index)?;
+        let element = value.downcast::<AXUIElement>().ok()?;
         unsafe {
             let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
         }
-        if window_id_of(&element)? == Some(window_id) {
-            return Ok(Some(element));
-        }
-    }
-    Ok(None)
+        Some(element)
+    });
+    first_matching_candidate(
+        candidates.map(|element| Ok(Some(element))),
+        |element| window_id_of(element),
+        window_id,
+    )
 }
 
 /// The window attributes that can still name one window while `AXWindows` is
@@ -1625,6 +1631,34 @@ mod tests {
                 WindowId(1),
             ),
             Ok(Some(WindowId(1)))
+        );
+    }
+
+    /// The `AXWindows` lookup now routes through the same policy: a sibling
+    /// window whose identifier read answers `cannotComplete` is skipped, so a
+    /// readable target listed after it is still found. Losing that would put
+    /// back the `AX window identifier timed out` failure that made a healthy
+    /// helper window impossible to raise.
+    #[test]
+    fn an_unreadable_sibling_does_not_hide_the_requested_ax_window() {
+        let identity =
+            |window_id: &WindowId| -> Result<Option<WindowId>, ReadError> { Ok(Some(*window_id)) };
+        let unreadable = || -> Result<Option<WindowId>, ReadError> {
+            Err(ReadError::Timeout("AX window identifier".into()))
+        };
+        assert_eq!(
+            first_matching_candidate(
+                [Ok(Some(WindowId(2))), unreadable(), Ok(Some(WindowId(1))),],
+                identity,
+                WindowId(1),
+            ),
+            Ok(Some(WindowId(1))),
+            "a busy sibling must not end the lookup before the target is seen"
+        );
+        // With nothing matched the failure is still reported, not `Ok(None)`.
+        assert_eq!(
+            first_matching_candidate([Ok(Some(WindowId(2))), unreadable()], identity, WindowId(1),),
+            Err(ReadError::Timeout("AX window identifier".into()))
         );
     }
 

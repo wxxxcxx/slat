@@ -890,6 +890,9 @@ mod tests {
             Err(ProbeFailure::Permission(message)) => {
                 panic!("unexpected permission failure: {message}")
             }
+            Err(ProbeFailure::Unverified(message)) => {
+                panic!("unexpected unverified result: {message}")
+            }
             Ok(observation) => panic!("a request that never converges passed: {observation:?}"),
         }
     }
@@ -912,6 +915,9 @@ mod tests {
             }
             Err(ProbeFailure::Permission(message)) => {
                 panic!("unexpected permission failure: {message}")
+            }
+            Err(ProbeFailure::Unverified(message)) => {
+                panic!("unexpected unverified result: {message}")
             }
             Ok(observation) => panic!("a completed pass left the drift in place: {observation:?}"),
         }
@@ -942,6 +948,9 @@ mod tests {
                 }
                 Err(ProbeFailure::Permission(message)) => {
                     panic!("unexpected permission failure: {message}")
+                }
+                Err(ProbeFailure::Unverified(message)) => {
+                    panic!("unexpected unverified result: {message}")
                 }
                 Ok(reply) => panic!("{status} must not be accepted, got {}", reply.as_str()),
             }
