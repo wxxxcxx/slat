@@ -189,9 +189,11 @@
 | 接口 | 用途 | 目标 | 样本 | 成功 | 平均 µs | 中位 µs | p95 µs | 最大 µs | 错误码 |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | AXRaise (action) | 把窗口提到应用内最前 (raise) | window 元素 | 50 | 50/50 | 40 | 38 | 59 | 72 | — |
-| AXPress AXMinimizeButton (action) | 最小化：AXMinimized 写入被拒时的 fallback | 最小化按钮元素 | 25 | 25/25 | 3,460 | 426 | 3,274 | 72,753 | — |
+| AXPress AXMinimizeButton (action) | 本行样本全是**对已最小化窗口的 no-op press**，不代表真实路径；真实窗口 press 见下方更正 | 最小化按钮元素 | 25 | 25/25 | 3,460 | 426 | 3,274 | 72,753 | — |
 | AXPress AXFullScreenButton (action) | 进入/退出原生全屏的首选路径 | 全屏按钮元素 | 3 | 3/3 | 51,803 | 48,176 | 106,258 | 106,258 | — |
 | AXPress AXCloseButton (action) | 关闭窗口：close 的唯一路径 | 关闭按钮元素 | 10 | 10/10 | 5,814 | 1,031 | 18,312 | 18,312 | — |
+
+> **更正（2026-11-25）**：`AXPress AXMinimizeButton` 的 426 µs 是**对已最小化窗口的 no-op press**；对真实窗口 press 要等 Dock 动画，阻塞 **552–575 ms**，daemon 的 0.5 s 消息超时会让它返回 `kAXErrorCannotComplete`（-25204，动作仍已生效）。证据：`/tmp/minverify/REPORT.md`。任何把 `AXPress` 放同步路径的结论都必须以真实窗口为样本。
 
 ### 2.4 通知
 

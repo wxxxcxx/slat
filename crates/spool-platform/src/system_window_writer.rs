@@ -139,14 +139,13 @@ impl WindowWriting for SystemWindowWriter {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
-        // The title-bar button is the default path: its `AXPress` returns in
-        // microseconds, while writing `AXMinimized` blocks for the whole Dock
-        // animation. Some applications expose no usable button (or refuse
-        // `AXPress`), so the settable window attribute stays the best-effort
-        // fallback; when both fail the diagnostic names both attempts.
-        let attempt = super::accessibility::press_window_control(&element, "AXMinimizeButton");
-        let result = super::accessibility::finish_control_with_button(attempt, || {
-            super::accessibility::set_boolean(&element, "AXMinimized", true)
+        // Write first: the `AXMinimized` write is sub-millisecond, while
+        // pressing the title-bar button blocks for the whole Dock animation
+        // (552–575 ms measured on real windows). The button is offered only
+        // when the write is refused or the fact never arrives inside its
+        // bounded window.
+        let result = super::accessibility::minimize_window(&element, || {
+            super::accessibility::window_is_minimized(&element) == Some(true)
         });
         Self::invalidate_snapshot();
         result
@@ -160,8 +159,18 @@ impl WindowWriting for SystemWindowWriter {
     }
 
     fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        let element = self.element(window_id)?;
-        let result = super::accessibility::enter_fullscreen(&element);
+        let pid = Self::window_pid(window_id)?;
+        let element = Self::element_for_pid(pid, window_id)?;
+        // Entering full screen changes the window element's identity (the old
+        // element starts answering `kAXErrorInvalidUIElement`), so the
+        // confirmation locates the window again instead of reading the element
+        // the write was issued on.
+        let result = super::accessibility::enter_fullscreen(&element, || {
+            Self::element_for_pid(pid, window_id)
+                .ok()
+                .and_then(|element| super::accessibility::window_is_full_screen(&element))
+                == Some(true)
+        });
         Self::invalidate_snapshot();
         result
     }
