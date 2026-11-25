@@ -128,6 +128,17 @@ struct TestWorld {
     snapshot_commits: usize,
     /// WindowServer bounds readbacks, served without an AX snapshot.
     bounds_reads: usize,
+    /// Models a window the WindowServer lists but Accessibility cannot
+    /// describe because its Space is not active: `live_window` reports no
+    /// frame and an immovable window.
+    ax_frames_unreadable: BTreeSet<WindowId>,
+    /// WindowServer bounds override, for a frame that disagrees with the AX
+    /// frame. Unset windows answer from `frames`, which every write updates.
+    window_server_frames: HashMap<WindowId, Rect>,
+    /// A write that returns success without changing the frame, the way an
+    /// application accepts AXSize/AXPosition while a native full-screen
+    /// transition owns its geometry.
+    ignore_writes: bool,
     /// Injected Accessibility control capabilities per real window.
     control_capabilities: HashMap<WindowId, StandInControlCapabilities>,
     control_capability_reads: usize,
@@ -201,6 +212,9 @@ impl Default for TestWorld {
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
+            ax_frames_unreadable: BTreeSet::new(),
+            window_server_frames: HashMap::new(),
+            ignore_writes: false,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
@@ -306,8 +320,23 @@ impl WindowReading for TestDesktop {
             .cloned()
             .map(|mut live| {
                 live.frame = frames.get(&window_id).copied();
+                if world.ax_frames_unreadable.contains(&window_id) {
+                    live.frame = None;
+                    live.is_movable = false;
+                }
                 live
             }))
+    }
+
+    /// The WindowServer's frame: every write updates `frames`, and a test can
+    /// inject a frame that disagrees with what Accessibility reports.
+    fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
+        let world = self.0.borrow();
+        world
+            .window_server_frames
+            .get(&window_id)
+            .copied()
+            .or_else(|| world.frames.get(&window_id).copied())
     }
 
     fn prepare_window_snapshot(&self) -> bool {
@@ -619,8 +648,10 @@ impl WindowWriting for TestWriter {
         if world.reject_writes_for == Some(window_id) {
             return Err(WindowWriteError::Platform("synthetic refusal".into()));
         }
-        let stored_frame = world.clamp_frames_to.unwrap_or(frame);
-        world.frames.insert(window_id, stored_frame);
+        if !world.ignore_writes {
+            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
+            world.frames.insert(window_id, stored_frame);
+        }
         if world.fail_live_after_write_for == Some(window_id) {
             world.fail_live_window_for = Some(window_id);
         }
@@ -1348,6 +1379,9 @@ fn host_with_state_and_config(
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
+        ax_frames_unreadable: BTreeSet::new(),
+        window_server_frames: HashMap::new(),
+        ignore_writes: false,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
@@ -2405,6 +2439,9 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
+            ax_frames_unreadable: BTreeSet::new(),
+            window_server_frames: HashMap::new(),
+            ignore_writes: false,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
@@ -2930,6 +2967,9 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
+            ax_frames_unreadable: BTreeSet::new(),
+            window_server_frames: HashMap::new(),
+            ignore_writes: false,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
@@ -3639,6 +3679,9 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
+        ax_frames_unreadable: BTreeSet::new(),
+        window_server_frames: HashMap::new(),
+        ignore_writes: false,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
@@ -7984,6 +8027,9 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
+        ax_frames_unreadable: BTreeSet::new(),
+        window_server_frames: HashMap::new(),
+        ignore_writes: false,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
@@ -8120,6 +8166,9 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
+        ax_frames_unreadable: BTreeSet::new(),
+        window_server_frames: HashMap::new(),
+        ignore_writes: false,
         control_capabilities: HashMap::new(),
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
@@ -8322,6 +8371,9 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
+            ax_frames_unreadable: BTreeSet::new(),
+            window_server_frames: HashMap::new(),
+            ignore_writes: false,
             control_capabilities: HashMap::new(),
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
@@ -8534,6 +8586,116 @@ fn graceful_restore_observes_the_writes_it_made_through_a_pinned_snapshot() {
         diagnostics.0.borrow().len(),
         before,
         "a restored window must not be reported as unrestored"
+    );
+}
+
+/// A parked window can be absent from `AXWindows` (its Space is not active)
+/// while the WindowServer still reports its frame. Landing must come from the
+/// WindowServer: waiting for an AX snapshot that can never describe the window
+/// would report every restored window as unrestored.
+#[test]
+fn graceful_restore_lands_a_parked_window_without_a_readable_ax_frame() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    assert_eq!(
+        host.engine.parked_window_ids(),
+        vec![WindowId(1)],
+        "the oversized window is parked behind a stand-in"
+    );
+    // A window in a Space that is not active is outside `AXWindows`: the
+    // WindowServer still reports its frame, Accessibility describes nothing.
+    world.borrow_mut().ax_frames_unreadable.insert(WindowId(1));
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(host.graceful_restore(), 0);
+
+    let display = host.target_display().unwrap().visible_frame;
+    let frame = world.borrow().frames[&WindowId(1)];
+    assert!(
+        frame_is_visible(frame, &[display]),
+        "the parked window is back on screen: {frame:?}"
+    );
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "a restored window must not be reported as unrestored"
+    );
+}
+
+/// An application can accept a geometry write without updating its
+/// Accessibility frame — a native full-screen transition owns the window while
+/// the WindowServer already shows it on screen. Restore must judge the
+/// user-visible WindowServer frame, not only the application's claim.
+#[test]
+fn graceful_restore_accepts_a_window_server_frame_the_application_did_not_report() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let on_screen = Rect::new(100.0, 100.0, 700.0, 500.0);
+    {
+        let mut world = world.borrow_mut();
+        let parked = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+        world.frames.insert(WindowId(1), parked);
+        let window = world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap();
+        window.frame = Some(parked);
+        window.window.cg_bounds = Some(parked);
+        world.ignore_writes = true;
+        world.window_server_frames.insert(WindowId(1), on_screen);
+    }
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(host.graceful_restore(), 0);
+
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "a window the WindowServer shows on screen must not be reported as unrestored"
+    );
+}
+
+/// A parked window in a Space that is not active is outside `AXWindows`:
+/// Accessibility reports no frame and an immovable window while the
+/// WindowServer still knows it exists. Restore must attempt it and report the
+/// failure instead of dropping it silently and exiting with a clean status.
+#[test]
+fn graceful_restore_reports_a_parked_window_accessibility_cannot_describe() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    assert_eq!(
+        host.engine.parked_window_ids(),
+        vec![WindowId(1)],
+        "the oversized window is parked behind a stand-in"
+    );
+    {
+        let mut world = world.borrow_mut();
+        let parked = world.frames[&WindowId(1)];
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap()
+            .window
+            .cg_bounds = Some(parked);
+        world.ax_frames_unreadable.insert(WindowId(1));
+        world.ignore_writes = true;
+    }
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(host.graceful_restore(), 1);
+
+    assert!(
+        diagnostics.0.borrow().iter().skip(before).any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.fields.get("window") == Some(&"1".to_string())
+        }),
+        "a parked window Accessibility cannot describe must be reported, not skipped"
     );
 }
 

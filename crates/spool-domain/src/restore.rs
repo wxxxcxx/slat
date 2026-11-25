@@ -280,15 +280,22 @@ impl<'a> RestoreService<'a> {
 
         let mut unrestored = 0;
         for window_id in candidates {
+            let is_parked = parked.contains(&window_id);
             let live = self.fresh_live_window(window_id).ok().flatten();
-            if !live.as_ref().is_some_and(is_worth_restoring)
-                && live.is_none()
-                && !parked.contains(&window_id)
-            {
-                continue;
-            }
-            if live.as_ref().is_some_and(|live| !is_worth_restoring(live)) {
-                continue;
+            match live.as_ref() {
+                // A window the application itself is keeping out of the way is
+                // not ours to move.
+                Some(window) if must_leave_alone(window) => continue,
+                Some(window) if !is_parked && !is_worth_restoring(window) => continue,
+                // A parked window is this engine's own offscreen placement. It
+                // must be attempted even when Accessibility cannot describe it:
+                // a window in a Space that is not active is outside `AXWindows`,
+                // so `live_window` answers `frame: None` and is_movable false.
+                // Skipping it left an invisible window behind while `unrestored`
+                // stayed 0, and `spool quit` printed a clean exit.
+                Some(_) => {}
+                None if is_parked => {}
+                None => continue,
             }
             let title = live.and_then(|window| window.title);
             if !self.place(window_id, restore_rect, &screens, title.as_deref()) {
@@ -364,10 +371,14 @@ impl<'a> RestoreService<'a> {
             );
         } else {
             let actual = self
-                .fresh_live_window(window_id)
-                .ok()
-                .flatten()
-                .and_then(|window| window.frame)
+                .desktop
+                .window_server_frame(window_id)
+                .or_else(|| {
+                    self.fresh_live_window(window_id)
+                        .ok()
+                        .flatten()
+                        .and_then(|window| window.frame)
+                })
                 .map(describe_rect)
                 .unwrap_or_else(|| "unreadable".into());
             report_window_error(
@@ -382,6 +393,13 @@ impl<'a> RestoreService<'a> {
     }
 
     fn window_landed(&self, window_id: WindowId, screens: &[Rect]) -> bool {
+        // The WindowServer's frame is the user-visible truth. It covers a
+        // window in another Space that Accessibility cannot enumerate, and it
+        // is readable while the AX snapshot generation is invalid. Only when
+        // the adapter cannot answer does the application's AX frame stand in.
+        if let Some(frame) = self.desktop.window_server_frame(window_id) {
+            return frame_is_visible(frame, screens);
+        }
         self.fresh_live_window(window_id)
             .ok()
             .flatten()
@@ -400,7 +418,7 @@ impl<'a> RestoreService<'a> {
         self.desktop.commit_window_snapshot();
     }
 
-    /// One live read that has to observe the frames rescue or restore wrote.
+    /// One live AX read for a window rescue or restore is about to write.
     ///
     /// The window writes preceding this read invalidate the shared snapshot,
     /// and [`WindowReading::ensure_window_snapshot`] answers the reads that
@@ -410,6 +428,10 @@ impl<'a> RestoreService<'a> {
     /// parked frame, so every restored window was counted and logged as
     /// unrestored. Waiting for a generation captured after the write and
     /// releasing the pin immediately keeps the readback truthful.
+    ///
+    /// This is the *application's* statement about the window. Landing is
+    /// judged by [`WindowReading::window_server_frame`] instead, because AX can
+    /// lag or disagree and cannot describe a window in another Space.
     fn fresh_live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
         self.desktop.ensure_window_snapshot();
         let live = self.desktop.live_window(window_id);
@@ -420,6 +442,12 @@ impl<'a> RestoreService<'a> {
 
 fn is_worth_restoring(window: &crate::LiveWindow) -> bool {
     !window.is_minimized && !window.is_full_screen && window.is_movable && !window.is_hidden
+}
+
+/// States in which the application itself is keeping the window out of the
+/// user's way. Moving it would fight that choice, so restore leaves it alone.
+fn must_leave_alone(window: &crate::LiveWindow) -> bool {
+    window.is_minimized || window.is_full_screen || window.is_hidden
 }
 
 fn report_global_error(diagnostics: &dyn DiagnosticsReporting, message: &str, error: ReadError) {

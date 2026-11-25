@@ -408,6 +408,17 @@ impl WindowReading for SystemDesktop {
         self.snapshots.ensure_ready();
     }
 
+    /// The compositor's frame, read straight from CoreGraphics. Deliberately
+    /// independent of the AX snapshot generation: restore needs this right
+    /// after a write, when that generation is invalid, and it needs it for a
+    /// window in another Space that AX cannot enumerate.
+    fn window_server_frame(&self, window_id: WindowId) -> Option<spool_domain::Rect> {
+        super::cg::window_by_id(window_id)
+            .ok()
+            .flatten()
+            .and_then(|window| window.cg_bounds)
+    }
+
     fn commit_window_snapshot(&self) {
         self.snapshots.commit();
     }

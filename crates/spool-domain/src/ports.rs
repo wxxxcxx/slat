@@ -235,6 +235,19 @@ pub trait WindowReading {
     /// synchronous command or restore path.
     fn ensure_window_snapshot(&self) {}
 
+    /// The WindowServer's frame for one window, including windows that are
+    /// off screen or on another Space.
+    ///
+    /// Restore judges landing against this rather than the application's
+    /// Accessibility frame: the WindowServer is the compositor's truth, it
+    /// covers the off-screen window a Space-scoped `AXWindows` read cannot even
+    /// describe, and reading it does not need an AX snapshot generation. The
+    /// default reports that the adapter cannot answer; callers fall back to
+    /// [`Self::live_window`].
+    fn window_server_frame(&self, _window_id: WindowId) -> Option<Rect> {
+        None
+    }
+
     /// Acknowledge that the snapshot returned by the last successful prepare
     /// was consumed by a reconcile.
     fn commit_window_snapshot(&self) {}
