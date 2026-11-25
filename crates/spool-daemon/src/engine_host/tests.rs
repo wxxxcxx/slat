@@ -132,6 +132,14 @@ struct TestWorld {
     /// describe because its Space is not active: `live_window` reports no
     /// frame and an immovable window.
     ax_frames_unreadable: BTreeSet<WindowId>,
+    /// Windows whose element `AXWindows` cannot enumerate even though the
+    /// window exists: `place` answers `WindowNotFound` and only the bounded
+    /// off-Space locator can write them.
+    unlisted_windows: BTreeSet<WindowId>,
+    /// Windows the off-Space locator cannot find either.
+    unlocatable_windows: BTreeSet<WindowId>,
+    /// Every off-Space write the restore path issued, in order.
+    off_space_writes: Vec<WindowId>,
     /// WindowServer bounds override, for a frame that disagrees with the AX
     /// frame. Unset windows answer from `frames`, which every write updates.
     window_server_frames: HashMap<WindowId, Rect>,
@@ -214,6 +222,9 @@ impl Default for TestWorld {
             pinned_frames: None,
             bounds_reads: 0,
             ax_frames_unreadable: BTreeSet::new(),
+            unlisted_windows: BTreeSet::new(),
+            unlocatable_windows: BTreeSet::new(),
+            off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),
@@ -664,6 +675,47 @@ impl WindowWriting for TestWriter {
             .events
             .borrow_mut()
             .push(format!("write:{}", window_id.0));
+        // `AXWindows` is scoped to the Space a display currently shows, so a
+        // window on a background Space is absent from the ordinary locator.
+        if world.unlisted_windows.contains(&window_id) {
+            return Err(WindowWriteError::WindowNotFound(window_id));
+        }
+        if world.reject_writes_for == Some(window_id) {
+            return Err(WindowWriteError::Platform("synthetic refusal".into()));
+        }
+        if !world.ignore_writes {
+            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
+            world.frames.insert(window_id, stored_frame);
+        }
+        if world.fail_live_after_write_for == Some(window_id) {
+            world.fail_live_window_for = Some(window_id);
+        }
+        Ok(())
+    }
+
+    /// The bounded off-Space locator. It is the only path that can write a
+    /// window `AXWindows` does not enumerate; a window it cannot find either
+    /// answers a platform failure, never `WindowNotFound` (the window may
+    /// still exist).
+    fn place_off_space(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        _clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.writes += 1;
+        world.off_space_writes.push(window_id);
+        world
+            .events
+            .borrow_mut()
+            .push(format!("off-space-write:{}", window_id.0));
+        if world.unlocatable_windows.contains(&window_id) {
+            return Err(WindowWriteError::Platform(format!(
+                "window #{0} could not be located through AXWindows or the off-Space AX token",
+                window_id.0
+            )));
+        }
         if world.reject_writes_for == Some(window_id) {
             return Err(WindowWriteError::Platform("synthetic refusal".into()));
         }
@@ -1422,6 +1474,9 @@ fn host_with_state_and_config(
         pinned_frames: None,
         bounds_reads: 0,
         ax_frames_unreadable: BTreeSet::new(),
+        unlisted_windows: BTreeSet::new(),
+        unlocatable_windows: BTreeSet::new(),
+        off_space_writes: Vec::new(),
         window_server_frames: HashMap::new(),
         ignore_writes: false,
         control_capabilities: HashMap::new(),
@@ -2482,6 +2537,9 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             pinned_frames: None,
             bounds_reads: 0,
             ax_frames_unreadable: BTreeSet::new(),
+            unlisted_windows: BTreeSet::new(),
+            unlocatable_windows: BTreeSet::new(),
+            off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),
@@ -3010,6 +3068,9 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             pinned_frames: None,
             bounds_reads: 0,
             ax_frames_unreadable: BTreeSet::new(),
+            unlisted_windows: BTreeSet::new(),
+            unlocatable_windows: BTreeSet::new(),
+            off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),
@@ -3722,6 +3783,9 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         pinned_frames: None,
         bounds_reads: 0,
         ax_frames_unreadable: BTreeSet::new(),
+        unlisted_windows: BTreeSet::new(),
+        unlocatable_windows: BTreeSet::new(),
+        off_space_writes: Vec::new(),
         window_server_frames: HashMap::new(),
         ignore_writes: false,
         control_capabilities: HashMap::new(),
@@ -8101,6 +8165,9 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         pinned_frames: None,
         bounds_reads: 0,
         ax_frames_unreadable: BTreeSet::new(),
+        unlisted_windows: BTreeSet::new(),
+        unlocatable_windows: BTreeSet::new(),
+        off_space_writes: Vec::new(),
         window_server_frames: HashMap::new(),
         ignore_writes: false,
         control_capabilities: HashMap::new(),
@@ -8240,6 +8307,9 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         pinned_frames: None,
         bounds_reads: 0,
         ax_frames_unreadable: BTreeSet::new(),
+        unlisted_windows: BTreeSet::new(),
+        unlocatable_windows: BTreeSet::new(),
+        off_space_writes: Vec::new(),
         window_server_frames: HashMap::new(),
         ignore_writes: false,
         control_capabilities: HashMap::new(),
@@ -8445,6 +8515,9 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             pinned_frames: None,
             bounds_reads: 0,
             ax_frames_unreadable: BTreeSet::new(),
+            unlisted_windows: BTreeSet::new(),
+            unlocatable_windows: BTreeSet::new(),
+            off_space_writes: Vec::new(),
             window_server_frames: HashMap::new(),
             ignore_writes: false,
             control_capabilities: HashMap::new(),
@@ -8952,20 +9025,18 @@ fn rescue_skips_a_parked_window_that_belongs_to_a_background_known_space() {
     }));
 }
 
-/// Restore is scoped to the Spaces the user can currently see. This test used
-/// to pin the opposite expectation ("restore every Known Space"): a parked
-/// window of a background Known Space was dragged back on screen at quit. That
-/// is exactly the cross-Space move the Space-scope ticket forbids — a write the
-/// system may one day accept would migrate another Space's window into the
-/// visible one. Windows of an invisible Space stay where that Space left them
-/// and are not counted as unrestored.
+/// A parked window of a background Known Space is restored at quit, through
+/// the adapter's off-Space locator. `AXWindows` cannot enumerate it (the window
+/// is on a Space no display shows), so the ordinary write answers
+/// `WindowNotFound`; the bounded locator finds the element and the frame write
+/// is accepted without switching Spaces. Space membership is a read fact here:
+/// the write must leave it exactly as it was.
 #[test]
-fn graceful_restore_leaves_parked_windows_of_a_background_space_alone() {
-    let (mut host, world, _) = host_with_state();
+fn graceful_restore_restores_a_parked_window_of_a_background_space() {
+    let (mut host, world, diagnostics) = host_with_state();
     world.borrow_mut().windows.truncate(1);
     park_too_large(WindowId(1), &world);
     host.start();
-    let parked_frame = world.borrow().frames[&WindowId(1)];
 
     switch_to_an_empty_background_space(&mut host, &world);
     assert_eq!(
@@ -8973,23 +9044,174 @@ fn graceful_restore_leaves_parked_windows_of_a_background_space_alone() {
         vec![WindowId(1)],
         "the parked window still belongs to the background Known Space"
     );
-    let writes = world.borrow().writes;
+    // Model the production locators: AXWindows misses the window, the bounded
+    // off-Space locator reaches it.
+    world.borrow_mut().unlisted_windows.insert(WindowId(1));
+    let before = diagnostics.0.borrow().len();
 
     assert_eq!(
         host.graceful_restore(),
         0,
-        "a window outside every visible Space is neither moved nor counted"
+        "a background-Space parked window is restored, not silently skipped"
     );
+
+    assert_eq!(
+        world.borrow().off_space_writes,
+        vec![WindowId(1)],
+        "the window was written through the off-Space locator"
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        frame_is_visible(world.borrow().frames[&WindowId(1)], &[display]),
+        "the parked window is back on screen"
+    );
+    assert_eq!(
+        world.borrow().spaces[&WindowId(1)],
+        vec![SpaceId(7)],
+        "a frame write must not change the window's Space membership"
+    );
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "a restored window must not be reported as unrestored"
+    );
+}
+
+/// `AXWindows` can miss a window that is on the visible Space too (a
+/// multi-window application, a stale snapshot). The ordinary write answers
+/// `WindowNotFound`; restore must ask the off-Space locator before counting the
+/// window as unrestored.
+#[test]
+fn graceful_restore_uses_the_off_space_locator_when_axwindows_misses_a_visible_window() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    world.borrow_mut().unlisted_windows.insert(WindowId(1));
+    let writes = world.borrow().writes;
+
+    assert_eq!(host.graceful_restore(), 0);
+
+    assert_eq!(
+        world.borrow().off_space_writes,
+        vec![WindowId(1)],
+        "the locator must be the path that wrote the window"
+    );
+    assert!(
+        world.borrow().writes > writes,
+        "the ordinary attempt is made first and then falls back"
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(frame_is_visible(
+        world.borrow().frames[&WindowId(1)],
+        &[display]
+    ));
+}
+
+/// When neither locator can find the window, the restore is not a clean exit:
+/// it counts as unrestored and the diagnostic names both the window and the
+/// Space it belongs to. Reporting `WindowNotFound` here would claim the window
+/// is gone, which the WindowServer frame contradicts.
+#[test]
+fn graceful_restore_counts_a_window_neither_locator_can_find() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    switch_to_an_empty_background_space(&mut host, &world);
+    {
+        let mut world = world.borrow_mut();
+        world.unlisted_windows.insert(WindowId(1));
+        world.unlocatable_windows.insert(WindowId(1));
+    }
+    let parked = world.borrow().frames[&WindowId(1)];
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(
+        host.graceful_restore(),
+        1,
+        "a window no locator can reach is unrestored, not a clean quit"
+    );
+
     assert_eq!(
         world.borrow().frames[&WindowId(1)],
-        parked_frame,
-        "a parked window of a background Space is not dragged into the visible one"
+        parked,
+        "a failed lookup must not move the window"
     );
+    let reported = diagnostics.0.borrow().iter().skip(before).any(|event| {
+        event.level == spool_domain::DiagnosticLevel::Error
+            && event.message == "window write refused"
+            && event.fields.get("window") == Some(&"1".to_string())
+            && event.fields.get("spaces") == Some(&"7".to_string())
+            && event
+                .fields
+                .get("reason")
+                .is_some_and(|reason| reason.contains("off-Space AX token"))
+    });
+    assert!(
+        reported,
+        "the diagnostic must name the window, its Space and the failed locator"
+    );
+}
+
+/// The restore target belongs to the display that owns the window's Space, not
+/// to the active display. Centring a background-Space window on the wrong
+/// display would leave it invisible the next time the user visits that Space.
+#[test]
+fn graceful_restore_centers_a_background_space_window_on_its_own_display() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    let active = Rect::new(0.0, 25.0, 1000.0, 750.0);
+    let other = Rect::new(1000.0, 25.0, 800.0, 575.0);
+    {
+        let mut world = world.borrow_mut();
+        world.displays = vec![
+            DisplayInfo {
+                id: DisplayId("active".into()),
+                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                visible_frame: active,
+                menu_bar_height: 25.0,
+                spaces: Some(vec![SpaceInfo {
+                    id: SpaceId(7),
+                    kind: SpaceType::UserDesktop,
+                }]),
+                current_space: Some(SpaceId(7)),
+                name: "Active".into(),
+                is_active: true,
+            },
+            DisplayInfo {
+                id: DisplayId("other".into()),
+                frame: Rect::new(1000.0, 0.0, 800.0, 600.0),
+                visible_frame: other,
+                menu_bar_height: 25.0,
+                spaces: Some(vec![SpaceInfo {
+                    id: SpaceId(9),
+                    kind: SpaceType::UserDesktop,
+                }]),
+                current_space: Some(SpaceId(9)),
+                name: "Other".into(),
+                is_active: false,
+            },
+        ];
+        // The window lives on the other display's Space.
+        world.spaces.insert(WindowId(1), vec![SpaceId(9)]);
+        world.unlisted_windows.insert(WindowId(1));
+    }
+
+    assert_eq!(host.graceful_restore(), 0);
+
+    let expected = spool_domain::centered(spool_domain::RESTORE_SIZE, other);
     assert_eq!(
-        world.borrow().writes,
-        writes,
-        "restore must not write a window that belongs to another Space"
+        world.borrow().frames[&WindowId(1)],
+        expected,
+        "the window is centred on the display that owns its Space"
     );
+    assert!(!spool_domain::frame_is_visible(
+        world.borrow().frames[&WindowId(1)],
+        &[active]
+    ));
 }
 
 /// ADR-0032: a failed Space read is a missing fact, not "the window belongs
@@ -9037,10 +9259,12 @@ fn graceful_restore_leaves_a_window_alone_when_its_space_is_unreadable() {
     );
 }
 
-/// The same scope rule guards orphan rescue: an unmanaged window parked
-/// offscreen by another Space is not rescued into the visible one.
+/// Orphan rescue handles a genuine orphan parked offscreen on a background
+/// Space the same way restore does: the frame is put back on the display that
+/// owns that Space, through the bounded off-Space locator, and the Space
+/// membership is untouched.
 #[test]
-fn rescue_leaves_a_genuine_orphan_parked_in_a_background_space_alone() {
+fn rescue_restores_an_orphan_parked_in_a_background_space() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().windows.truncate(1);
     park_too_large(WindowId(1), &world);
@@ -9051,20 +9275,66 @@ fn rescue_leaves_a_genuine_orphan_parked_in_a_background_space_alone() {
         world.windows.push(live_window(WindowId(9)));
         world.frames.insert(WindowId(9), orphan_frame);
         world.spaces.insert(WindowId(9), vec![SpaceId(8)]);
+        world.unlisted_windows.insert(WindowId(9));
     }
 
     let outcome = host.rescue();
 
     assert_eq!(
         outcome,
-        RescueOutcome::new(2, 2, 0, 0),
-        "the background-Space orphan is scanned and readable but never written"
+        RescueOutcome::new(2, 2, 1, 1),
+        "the background-Space orphan is readable and is written through the off-Space locator"
     );
+    assert_eq!(
+        world.borrow().off_space_writes,
+        vec![WindowId(9)],
+        "the orphan is reached through the off-Space locator, not the ordinary one"
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    assert!(
+        !is_offscreen(world.borrow().frames[&WindowId(9)], &[display]),
+        "the orphan is back inside the display"
+    );
+    assert_eq!(
+        world.borrow().spaces[&WindowId(9)],
+        vec![SpaceId(8)],
+        "rescue must not change the orphan's Space membership"
+    );
+}
+
+/// A background-Space orphan neither locator can find is not silently
+/// dropped: it stays put, the write counts as attempted-and-refused, and the
+/// diagnostic names the window and its Space.
+#[test]
+fn rescue_counts_an_orphan_neither_locator_can_find() {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().windows.truncate(1);
+    park_too_large(WindowId(1), &world);
+    host.start();
+    let orphan_frame = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        world.windows.push(live_window(WindowId(9)));
+        world.frames.insert(WindowId(9), orphan_frame);
+        world.spaces.insert(WindowId(9), vec![SpaceId(8)]);
+        world.unlisted_windows.insert(WindowId(9));
+        world.unlocatable_windows.insert(WindowId(9));
+    }
+
+    let outcome = host.rescue();
+
+    assert_eq!(outcome, RescueOutcome::new(2, 2, 1, 0));
     assert_eq!(
         world.borrow().frames[&WindowId(9)],
         orphan_frame,
-        "rescue must not pull another Space's window onto the visible screen"
+        "a failed lookup must not move the orphan"
     );
+    assert!(diagnostics.0.borrow().iter().any(|event| {
+        event.level == spool_domain::DiagnosticLevel::Error
+            && event.message == "window write refused"
+            && event.fields.get("window") == Some(&"9".to_string())
+            && event.fields.get("spaces") == Some(&"8".to_string())
+    }));
 }
 
 #[test]

@@ -421,6 +421,27 @@ pub trait WindowWriting {
         frame: Rect,
         clamping: bool,
     ) -> Result<(), WindowWriteError>;
+    /// Place a window that ordinary AX enumeration cannot locate.
+    ///
+    /// [`Self::place`] finds the element through `AXWindows`, which lists only
+    /// the windows of the Space each display currently shows. A window that
+    /// belongs to a background Space is absent from that list even though the
+    /// window still exists and accepts a frame write. Restore uses this method
+    /// to move such a window back onto its display without changing its Space
+    /// membership (measured on macOS 27: CG bounds change, the application's
+    /// `NSWindow` follows, Space membership is unchanged, no Space switch).
+    ///
+    /// The default is ordinary [`Self::place`]: an adapter without a second
+    /// locator answers the same way, so a caller never mistakes "not supported"
+    /// for a successful write.
+    fn place_off_space(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.place(window_id, frame, clamping)
+    }
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         self.place(window_id, frame, false)
     }

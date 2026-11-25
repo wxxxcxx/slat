@@ -26,9 +26,40 @@ impl SystemWindowWriter {
         objc2_core_foundation::CFRetained<objc2_application_services::AXUIElement>,
         WindowWriteError,
     > {
-        super::accessibility::locate_window(pid, window_id)
+        Self::element_for_pid_anywhere(pid, window_id, false)
+    }
+
+    /// `AXWindows` is the current Space's on-screen subset, so a window on a
+    /// background Space answers `WindowNotFound` there even though it exists.
+    /// [`Self::element_for_pid_anywhere`] can instead fall through to the
+    /// bounded remote-token scan, which locates an off-Space element without
+    /// switching Spaces.
+    fn element_for_pid_anywhere(
+        pid: spool_domain::ProcessId,
+        window_id: WindowId,
+        allow_off_space: bool,
+    ) -> Result<
+        objc2_core_foundation::CFRetained<objc2_application_services::AXUIElement>,
+        WindowWriteError,
+    > {
+        match super::accessibility::locate_window(pid, window_id) {
+            Ok(Some(element)) => Ok(element),
+            Ok(None) if allow_off_space => super::accessibility::locate_window_remotely(
+                pid, window_id,
+            )
             .map_err(map_read_error)?
-            .ok_or(WindowWriteError::WindowNotFound(window_id))
+            .ok_or_else(|| {
+                // Not `WindowNotFound`: the window may still exist, we just
+                // could not reach it through either locator. Reporting "gone"
+                // here would hide a failed restore behind a false fact.
+                WindowWriteError::Platform(format!(
+                    "window #{} could not be located through AXWindows or the off-Space AX token",
+                    window_id.0
+                ))
+            }),
+            Ok(None) => Err(WindowWriteError::WindowNotFound(window_id)),
+            Err(error) => Err(map_read_error(error)),
+        }
     }
 
     fn element(
@@ -56,21 +87,16 @@ impl SystemWindowWriter {
     fn invalidate_snapshot() {
         super::window_snapshot::WindowSnapshotCache::shared().invalidate();
     }
-}
 
-impl WindowWriting for SystemWindowWriter {
-    /// Issue the write request and return. The application decides when (and
-    /// whether) the frame lands, so this reports only that the request was made.
-    /// A frame the application ignores is found by the next layout pass, which
-    /// compares the live frame against the recorded effect (ADR-0014 §4).
-    fn place(
+    fn place_frame(
         &self,
         window_id: WindowId,
         frame: Rect,
         clamping: bool,
+        allow_off_space: bool,
     ) -> Result<(), WindowWriteError> {
         let pid = Self::window_pid(window_id)?;
-        let element = Self::element_for_pid(pid, window_id)?;
+        let element = Self::element_for_pid_anywhere(pid, window_id, allow_off_space)?;
         let target = if clamping {
             let limits = SystemDesktop::new()
                 .size_limits(window_id)
@@ -90,6 +116,36 @@ impl WindowWriting for SystemWindowWriter {
         });
         Self::invalidate_snapshot();
         result
+    }
+}
+
+impl WindowWriting for SystemWindowWriter {
+    /// Issue the write request and return. The application decides when (and
+    /// whether) the frame lands, so this reports only that the request was made.
+    /// A frame the application ignores is found by the next layout pass, which
+    /// compares the live frame against the recorded effect (ADR-0014 §4).
+    fn place(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.place_frame(window_id, frame, clamping, false)
+    }
+
+    /// Restore's off-Space path. The ordinary lookup runs first; only when
+    /// `AXWindows` cannot name the window does the bounded remote-token scan
+    /// run. This is deliberately not part of [`Self::place`] or
+    /// [`Self::place_interactive`]: the scan costs 40–60 ms on a hit and up to
+    /// [`super::accessibility::REMOTE_SCAN_BUDGET`] on a miss, which the layout
+    /// and pointer paths must not pay.
+    fn place_off_space(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.place_frame(window_id, frame, clamping, true)
     }
 
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {

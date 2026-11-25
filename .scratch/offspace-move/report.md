@@ -364,3 +364,84 @@ echo '{"version":1,"space":3987,"windows":[<WID>]}' \
 | 扫描成本与 Ghostty 三窗口批量 | `evidence/15-scan-cost-and-batch.txt` |
 | helper 自己的事件日志（didMove/didResize/onActiveSpace） | `evidence/16-helper-events.log` |
 | primary source 调研 | `primary-sources.md` |
+
+## 11. 实现状态（2026-11-25，分支 `wxxxcxx/restore-offspace`）
+
+本节记录 §6 建议 1、2、3 落地后的实际形态。基准 `ce27c64c`。
+
+### 11.1 平台定位能力
+
+- `crates/spool-platform/src/accessibility.rs:450` `locate_window_remotely(pid, window_id)`：
+  用 `_AXUIElementCreateWithRemoteToken`（`dlsym(RTLD_DEFAULT)`，同 §4.2 的 20 字节 token：
+  pid@0 / `0x636f636f`@8 / element id@0x0c）扫描 element id，`_AXUIElementGetWindow` 匹配身份，
+  命中后再用 `AXRole == AXWindow` 校验。
+- 边界（`accessibility.rs:380`）：每窗口 250 ms 时间预算 + element id ≤ `0x7ffe`；超时返回
+  `ReadError::Timeout`，扫完没有返回 `Ok(None)`。命中过的 `(pid, wid) → element id` 缓存
+  （`accessibility.rs:402`，上限 256 条），重试时只复核一个 id，缓存项每次都用
+  `_AXUIElementGetWindow` 重新证明身份。
+- 私有符号缺失时返回 `Ok(None)`，不改变旧行为；`system_window_writer.rs:37`
+  `element_for_pid_anywhere(pid, wid, allow_off_space)` 先走 `locate_window`，仅在允许时
+  才回退到 remote token。两种定位都失败时返回 `WindowWriteError::Platform`（不是
+  `WindowNotFound`）——不能把“定位不到”写成“窗口已消失”。
+- 端口（`crates/spool-domain/src/ports.rs:437`）：`WindowWriting::place_off_space`，默认实现
+  就是 `place`；`SystemWindowWriter` 在 `system_window_writer.rs:91` 实现，普通 `place` 与
+  `place_interactive` **不**启用扫描（布局/指针路径不付这个代价）。
+
+### 11.2 restore 的改变
+
+- `space_scope`（`crates/spool-domain/src/restore.rs:509`）把 `Visible`/`Elsewhere` 合并为
+  “可读的成员事实”：`Readable { spaces, visible }`。可读就搬；只有真正读不到 Space 才保守
+  （`Unreadable` 仍诊断并按 `unrestored` 计）。这取代了 `9321b491` 的“别的 Space 直接跳过”：
+  §4 已证明 AX frame 写入不改变 `SLSCopySpacesForWindows` 的归属，所以不会把窗口迁移进当前 Space。
+- `write_frame`（`restore.rs:597`）：背景 Space 的窗口直接走 `place_off_space`；可见 Space 的窗口
+  先走普通 `place`，仅当它回答 `WindowNotFound`（`AXWindows` 枚举不到，例如多窗口应用或快照过期）
+  才回退到同一个定位器。这样“枚举不到但能定位”不再被算成 `unrestored`。
+- 恢复目标 rect 按窗口所属 Space 的显示器计算（`restore.rs:68` `target_for`），不再一律用活动
+  显示器；多屏时窗口会落在它自己的 Space 所在的那块屏上。
+- 重试的“窗口是否还在”判定改成 WindowServer 与 AX 同时为缺席（`restore.rs:620`
+  `window_disappeared`）：背景 Space 的窗口本来就不在 `AXWindows` 里，只看 AX 会错误地终止重试。
+- 失败诊断（`restore.rs:709` `report_window_failure`）在原有 `window` + `reason` 上增加
+  `spaces` 字段（逗号分隔的 SpaceID），满足“窗口 id + Space”的如实报告；`4c5de3a0` 的
+  WindowServer-frame landing 判定不变。
+
+### 11.3 代价与风险
+
+- 每窗口 40–60 ms（命中）/ ≤250 ms（未命中）；退出路径对每个候选最多重试 3 次，因此最坏
+  单窗口约 0.75 s 定位 + 写。quit RPC 的 30 s timeout 足够，但候选很多时仍应关注总时长。
+- 私有 API：符号缺失或 macOS 行为变化 → 退回旧行为（背景 Space 窗口写失败并计入 `unrestored`，
+  或旧版静默跳过），不会误报成功。
+- 未覆盖：目标显示器读不到 `spaces` 时 `target_for` 退回活动显示器；最小化/隐藏窗口仍
+  `must_leave_alone`；无 AX 元素的应用（如 `-25211 apiDisabled`）仍然定位不到。
+
+### 11.4 确定性测试（本次运行）
+
+- `graceful_restore_restores_a_parked_window_of_a_background_space`：背景 Space + `AXWindows`
+  枚举不到 + 定位成功 → 搬回、`unrestored: 0`、Space 归属不变。
+- `graceful_restore_uses_the_off_space_locator_when_axwindows_misses_a_visible_window`：
+  可见 Space 但枚举不到 → 回退定位并搬回。
+- `graceful_restore_counts_a_window_neither_locator_can_find`：两个定位器都失败 →
+  `unrestored: 1`，诊断含 `window`/`spaces`/`reason`，窗口不动。
+- `graceful_restore_centers_a_background_space_window_on_its_own_display`：双显示器时目标
+  rect 落在拥有该 Space 的显示器。
+- `graceful_restore_leaves_a_window_alone_when_its_space_is_unreadable`：Space 读不到仍保守。
+- `rescue_restores_an_orphan_parked_in_a_background_space` /
+  `rescue_counts_an_orphan_neither_locator_can_find`：rescue 同样语义。
+- 平台侧 `the_remote_token_carries_pid_marker_and_element_id`、
+  `the_off_space_scan_is_bounded`。
+- 运行范围：`cargo test -p spool-daemon --lib`（419 passed）、
+  `cargo test -p spool-domain -p spool-platform -p spool-testkit`（234 + 149 + 72 + 2 passed）。
+  未跑真机、未跑全量 suite/护栏。
+
+### 11.5 真机复验要看什么
+
+1. 把窗口停在非当前 Space（用产品自己的 bridge 或手动切 Space 后 park），`spool quit` 后
+   用 `CGWindowListCopyWindowInfo(.optionAll)` 读回该窗口 bounds，确认已回到它所属 Space 的
+   显示器内；**不要**信 AX 返回码。
+2. 同时用 `SLSCopySpacesForWindows` 确认归属 Space 没有变化，且当前 Space 在 quit 前后不变。
+3. 观察 daemon 日志 `subsystem == "com.spool"`：成功时不应有 `window write refused`；
+   失败时该事件必须带 `window` 与 `spaces`，且 `reason` 指向 off-Space token。
+4. 计时：quit RPC 总时长、单窗口定位耗时（命中约 40–60 ms；未命中应在 250 ms 量级，
+   而不是旧报告的 0.5–1.8 s）。
+5. 多显示器：把窗口所属 Space 放到另一块屏，确认恢复后落在该屏的 `visibleFrame` 内。
+6. 回归：可见 Space 的普通 parked 窗口仍按 `4c5de3a0` 的 WindowServer-frame 判据恢复；
+   Space 读不到时仍不写、计入 `unrestored`。
