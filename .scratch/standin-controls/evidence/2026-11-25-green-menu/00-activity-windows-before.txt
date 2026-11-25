@@ -1,0 +1,6 @@
+id=187401 pid=1023 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=Activity Monitor name=
+id=187388 pid=1023 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=Activity Monitor name=
+id=187386 pid=1023 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=Activity Monitor name=
+id=187399 pid=1023 layer=0 alpha=1.0 onscreen=false bounds=0.0,0.0 1920.0x30.0 owner=Activity Monitor name=
+id=98 pid=1023 layer=0 alpha=1.0 onscreen=true bounds=1919.0,1028.0 1253.0x384.0 owner=Activity Monitor name=Activity Monitor
+id=6094 pid=1023 layer=0 alpha=1.0 onscreen=false bounds=0.0,580.0 64.0x64.0 owner=Activity Monitor name=

@@ -1,0 +1,10 @@
+window=98 title=Activity Monitor – All Processes
+  AXCloseButton:       element actions=["AXPress"] enabled=1
+  AXMinimizeButton:    element actions=["AXPress"] enabled=1
+  AXFullScreenButton:  missing
+  AXZoomButton:        element actions=["AXPress", "AXShowMenu"] enabled=1
+  AXFullScreen:        0
+  AXFullScreen settable=false AXMinimized settable=true
+  AXMinimized:         0
+  AXPosition:          <AXValue 0x763d010000> {value = x:1919.000000 y:1028.000000 type = kAXValueCGPointType}
+  AXSize:              <AXValue 0x763d010000> {value = w:1253.000000 h:384.000000 type = kAXValueCGSizeType}

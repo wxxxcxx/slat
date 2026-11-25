@@ -1,0 +1,26 @@
+========================================
+  Spool System & Daemon Status          
+========================================
+Accessibility Permission:    ✅ Granted
+Screen Recording Permission: ✅ Granted
+Daemon State (via Local IPC):      🟢 Active (/tmp/spool.sock)
+  - Version:         0.3.0
+  - Schema:          spool-rpc-v1
+  - User Tiling:     Enabled
+  - Effective Tiling: Enabled
+  - Pause Reason:    none
+  - Managed Windows: 7
+  - Focused Window:  #98
+  - Engine Loop:       60.0 Hz target / 58.6 Hz actual
+  - Loop Overruns:     1216
+  - Max Loop Time:     234.02 ms (daemon lifetime)
+  - Completed Reconciles: 20
+
+Displays and Spaces:
+  - Mi Monitor active [E92F715F-CCDC-44E8-9CFF-F80F7B16005A] 1920x1080 at (0, 0)
+    Spaces: [1, 3987, 3794] | Current: #1
+
+Active System Windows:
+  (Window list unavailable: AX window snapshot is warming is unavailable)
+========================================
+

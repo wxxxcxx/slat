@@ -1,0 +1,2 @@
+shot1 start=0.105 end=0.218 -> /Users/W/.orca/workspaces/spool/green-menu-verify/.scratch/standin-controls/evidence/2026-11-25-green-menu/14-dwell-1-early.png
+shot2 start=0.450 end=0.527 -> /Users/W/.orca/workspaces/spool/green-menu-verify/.scratch/standin-controls/evidence/2026-11-25-green-menu/14-dwell-2-late.png

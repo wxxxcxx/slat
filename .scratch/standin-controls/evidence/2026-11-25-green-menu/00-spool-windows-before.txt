@@ -1,0 +1,8 @@
+id=191571 pid=60766 layer=0 alpha=1.0 onscreen=false bounds=917.0,777.0 180.0x24.0 owner=spool name=
+id=191566 pid=60766 layer=-1 alpha=1.0 onscreen=true bounds=856.0,744.0 654.0x331.0 owner=spool name=
+id=191564 pid=60766 layer=3 alpha=1.0 onscreen=true bounds=0.0,0.0 1920.0x1080.0 owner=spool name=
+id=191563 pid=60766 layer=0 alpha=1.0 onscreen=true bounds=1515.0,948.0 393.0x121.0 owner=spool name=
+id=191561 pid=60766 layer=0 alpha=1.0 onscreen=true bounds=862.0,750.0 642.0x319.0 owner=spool name=
+id=191559 pid=60766 layer=3 alpha=1.0 onscreen=false bounds=1888.0,1060.0 8.0x8.0 owner=spool name=
+id=191562 pid=60766 layer=0 alpha=1.0 onscreen=true bounds=1515.0,749.0 393.0x187.0 owner=spool name=
+id=191565 pid=60766 layer=-1 alpha=1.0 onscreen=false bounds=1509.0,942.0 405.0x133.0 owner=spool name=

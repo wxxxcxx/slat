@@ -1,0 +1,10 @@
+window=2776 title=FlClash
+  AXCloseButton:       element actions=["AXPress"] enabled=1
+  AXMinimizeButton:    element actions=["AXPress"] enabled=0
+  AXFullScreenButton:  element actions=["AXPress", "AXShowMenu"] enabled=1
+  AXZoomButton:        element actions=["AXPress", "AXShowMenu"] enabled=1
+  AXFullScreen:        1
+  AXFullScreen settable=true AXMinimized settable=true
+  AXMinimized:         0
+  AXPosition:          <AXValue 0x7bf1010000> {value = x:0.000000 y:30.000000 type = kAXValueCGPointType}
+  AXSize:              <AXValue 0x7bf1010000> {value = w:1920.000000 h:1050.000000 type = kAXValueCGSizeType}

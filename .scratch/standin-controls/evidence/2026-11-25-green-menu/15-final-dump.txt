@@ -1,0 +1,23 @@
+Dump (schema spool-rpc-v1)
+Display E92F715F-CCDC-44E8-9CFF-F80F7B16005A "Mi Monitor"  frame=0,0 1920x1080  active=yes  main=yes
+  Space #1   display=E92F715F-CCDC-44E8-9CFF-F80F7B16005A current=yes
+    0         tiling    -          #182650  Terminal          Terminal — -zsh — 91×54                                      layout=12,43 838.1447812499997x1025                                              real=12,43 839x1020                                                              parked=no       no
+      pid=53953  onscreen=yes  visible=yes  space=#1  standin-real=-  parked-at=-  slot-profile=[0.45, 0.68, 0.62, 0.60, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62]  ignored=-
+    1         tiling    -          #156772  Google Chrome     leviathan - Proxmox Virtual Environment - Google Chrome - W  layout=862.1447812499997,43 1045.8552187500002x694.6064575892859                 real=862,43 1046x695                                                             parked=no       no
+      pid=86264  onscreen=yes  visible=yes  space=#1  standin-real=-  parked-at=-  slot-profile=[0.45, 0.68, 0.62, 0.60, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62]  ignored=-
+    2         tiling    yes>#74    #74      Telegram          Telegram @ W ϟ                                               layout=862.1447812499997,749.6064575892859 641.7904803639552x318.39354241071413  real=1919,1079 1177.1772684041011x584                                            parked=yes      yes
+      pid=1019  onscreen=yes  visible=yes  space=#1  standin-real=#74  parked-at=1919,1079 1177.1772684041011x584  slot-profile=[0.45, 0.68, 0.62, 0.60, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62]  ignored=-
+    3         tiling    yes>#2776  #2776    FlClash           FlClash                                                      layout=1515.935261613955,749.6064575892859 392.064738386045x186.23612544642845   real=1919,1079 842.0809602781904x400                                             parked=yes      no
+      pid=37879  onscreen=yes  visible=yes  space=#1  standin-real=#2776  parked-at=1919,1079 842.0809602781904x400  slot-profile=[0.45, 0.68, 0.62, 0.60, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62]  ignored=-
+    4         tiling    yes>#98    #98      Activity Monitor  Activity Monitor – All Processes                             layout=1515.935261613955,947.8425830357144 392.064738386045x120.15741696428567   real=1919,1079 1252.963515227612x384                                             parked=yes      no
+      pid=1023  onscreen=yes  visible=yes  space=#1  standin-real=#98  parked-at=1919,1079 1252.963515227612x384  slot-profile=[0.45, 0.68, 0.62, 0.60, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62]  ignored=-
+    floating  floating  -          #189081  微信                微信                                                           layout=-                                                                         real=819,365 280x380                                                             parked=no       no
+      pid=26141  onscreen=yes  visible=yes  space=#1  standin-real=-  parked-at=-  slot-profile=[0.45, 0.68, 0.62, 0.60, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62]  ignored=-
+    floating  floating  -          #189083  -                 -                                                            layout=-                                                                         real=819,469 280x171                                                             parked=no       no
+      pid=-  onscreen=no  visible=no  space=#1  standin-real=-  parked-at=-  slot-profile=[0.45, 0.68, 0.62, 0.60, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62, 0.62]  ignored=-
+  Space #3794 display=E92F715F-CCDC-44E8-9CFF-F80F7B16005A current=no
+    (no managed windows)
+  Space #3987 display=E92F715F-CCDC-44E8-9CFF-F80F7B16005A current=no
+    (no managed windows)
+  Space #5073 display=E92F715F-CCDC-44E8-9CFF-F80F7B16005A current=no
+    (no managed windows)

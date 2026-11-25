@@ -1,0 +1,15 @@
+Space #1 on E92F715F-CCDC-44E8-9CFF-F80F7B16005A (current)
+  t:281474976710656 split horizontal ratios=[0.8036494656183305,1.0]
+    t:1 window=182650
+    t:281474976710657 split vertical ratios=[2.138681199497838,1.0]
+      t:2 window=156772
+      t:281474976710658 split horizontal ratios=[1.6180339887498951,1.0]
+        t:3 window=74
+        t:281474976710659 split vertical ratios=[1.4999999999999991,1.0]
+          t:4 window=2776
+          t:5 window=98 (focused)
+  Floating:
+    f:189083 window=189083
+    f:189081 window=189081
+Space #5073 on 
+  (no tiling containers)
