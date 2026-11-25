@@ -158,7 +158,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 | `BLOCKED` | 必需权限、硬件、Space、应用或 fixture 不可用 | 否 |
 | `SKIPPED` | 可选用例因已记录原因未执行 | 否；整体为 `INCOMPLETE` |
 | `NOT OBSERVED` | 工具运行了，但没有构造出要观察的条件 | 否；整体为 `INCOMPLETE` |
-| `UNVERIFIED` | case 有文档契约，但尚无可靠执行 fixture 或人类证据 | 否；整体为 `INCOMPLETE` |
+| `UNVERIFIED` | case 有文档契约，但尚无可靠执行 fixture、人类证据，或本次运行中某个唯一来源的事实（如 AX 快照代次）始终没有发布；缺口必须连同原因与缺失事实一起记录 | 否；整体为 `INCOMPLETE` |
 
 不得把 `test-system` 的绿色退出码、条件 skip、fake 测试或历史 run 当作当前 commit 的 `PASS`。
 
@@ -197,8 +197,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、skylight
 - Capability：Desktop reads: windows, constraints, displays, and Spaces
 
-- Method：枚举 on-screen 窗口，读取 helper frame/title/层序/约束，再读取 display visible frame、managed Space、active Space 和窗口 Space membership。
-- Pass：helper 出现在枚举和层序中；约束为 320x200 到 900x700；active Space 属于当前显示器且窗口归属一致；pointer location 为有限值。
+- Method：枚举 on-screen 窗口（WindowServer 记录直接证明 helper 的 owner pid、normal 层与 on-screen 身份），读取 helper frame/title/层序/约束，再读取 display visible frame、managed Space、active Space 和窗口 Space membership。title 与约束按 helper 的 `(pid, CGWindowID)` 走 live AX/SkyLight 读取（一次应用往返，不等待全量快照代次；本机一次全量 capture 为 1.1–1.9s，且 capture 期间任何窗口通知都会丢弃该代），只对有界重试 3×100ms；仍读不到时记录 `UNVERIFIED` 与缺失事实/原因，不把快照代次未发布当作 case 失败。
+- Pass：helper 出现在枚举和层序中且 CG 记录的 owner pid 等于 helper pid；约束为 320x200 到 900x700；active Space 属于当前显示器且窗口归属一致；pointer location 为有限值。title 或约束读不到时，WindowServer/SkyLight 那一半仍然有效，但整体是 `UNVERIFIED`，不是 `PASS`；读到的 title 与 helper marker 不符则是 `FAIL`。
 
 ### RM-WRITE-001 — Geometry writes, readback, clamps, and three-state selection
 

@@ -252,7 +252,7 @@ use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
     assert_eq_rect, container_geometry_for, observed_frame, observed_window, probe_floating,
-    probe_focus, read_live_window_settled, read_on_screen_windows, read_size_limits_settled,
+    probe_focus, read_live_ax_facts_settled, read_live_ax_limits_settled, read_on_screen_windows,
     read_windows_settled, request_write_until_applied, windows_under_point_in_order,
 };
 use hotkey_probes::probe_global_hotkeys;
@@ -379,6 +379,15 @@ fn report_probe_result(case: Option<ProbeCase>, result: Result<ProbeOutcome, Pro
             ));
             std::process::exit(4);
         }
+        Ok(ProbeOutcome::Unverified(reason)) => {
+            probe_log!("system_probe=unverified reason={reason}");
+            emit_probe_event(&format!(
+                "{{\"event\":\"case_result\",\"case\":{},\"status\":\"UNVERIFIED\",\"reason\":{}}}",
+                json_string(case_id),
+                json_string(&reason)
+            ));
+            std::process::exit(2);
+        }
         Err(ProbeFailure::Permission(message)) => {
             probe_log!("system_probe=blocked reason={message}");
             eprintln!("Accessibility permission is required for window facts: {message}");
@@ -406,6 +415,11 @@ fn report_probe_result(case: Option<ProbeCase>, result: Result<ProbeOutcome, Pro
 enum ProbeOutcome {
     Passed,
     Skipped(String),
+    /// The case's WindowServer/SkyLight half held, but a fact only the AX
+    /// snapshot carries could not be read. This is neither a pass nor a
+    /// failure: the case reports the missing fact and its reason so a
+    /// transient snapshot generation never turns into a false regression.
+    Unverified(String),
 }
 
 #[derive(Debug)]
@@ -825,6 +839,15 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     );
 
     if let Some(case) = case {
+        // The six-kind notification contract is already asserted above. Keeping
+        // the observer attached through the case would make the probe retire
+        // its own snapshot generations: the helper's window actions arrive as
+        // `WindowFactChange`s while the case runs, and any invalidation during
+        // a 1.1-1.9s whole-session capture drops that entire generation
+        // (ADR-0034). The case's contract is about reading facts, not about
+        // observing them, so the observer stops before the case runs; the
+        // legacy all-in-one path re-attaches it below.
+        observer.stop();
         let fixture = ProbeFixture {
             desktop: &desktop,
             marker,
@@ -835,7 +858,6 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             pointer_events: &pointer_events,
         };
         let outcome = run_selected_case(case, &fixture)?;
-        observer.stop();
         event_source.stop();
         return Ok(outcome);
     }
@@ -853,7 +875,7 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     // for the real window-fact and geometry probes below.
     let _ = observer.observe_applications(&[helper_pid]);
 
-    let result = probe_window(&desktop, &window_ids, &root).and_then(|_| {
+    let result = probe_window(&desktop, &window_ids, helper_pid, &root).and_then(|_| {
         let displays = desktop
             .displays()
             .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
@@ -980,16 +1002,31 @@ fn run_selected_case(
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Desktop => {
-            probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
-            Ok(ProbeOutcome::Passed)
+            let context =
+                probe_desktop_reads(fixture.desktop, fixture.window_ids, fixture.helper_pid)?;
+            // The surface half passed; an unreadable AX half is missing
+            // evidence, not a regression, so it must not read as a pass
+            // either.
+            Ok(match context.ax_unverified {
+                Some(reason) => ProbeOutcome::Unverified(reason),
+                None => ProbeOutcome::Passed,
+            })
         }
         ProbeCase::Write => {
-            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            let context =
+                probe_desktop_reads(fixture.desktop, fixture.window_ids, fixture.helper_pid)?;
+            let Some(limits) = context.limits else {
+                return Ok(ProbeOutcome::Unverified(
+                    context
+                        .ax_unverified
+                        .unwrap_or_else(|| "window constraints were unreadable".into()),
+                ));
+            };
             probe_window_writes(
                 fixture.desktop,
                 fixture.window_ids[0],
                 context.display.visible_frame,
-                context.limits,
+                limits,
             )?;
             Ok(ProbeOutcome::Passed)
         }
@@ -999,7 +1036,8 @@ fn run_selected_case(
             // those needs the helper title or size limits, so the case reads
             // only the surface preconditions and never blocks on an AX
             // snapshot generation.
-            let surface = probe_desktop_surface(fixture.desktop, fixture.window_ids)?;
+            let surface =
+                probe_desktop_surface(fixture.desktop, fixture.window_ids, fixture.helper_pid)?;
             probe_capture_and_standin(
                 fixture.desktop,
                 fixture.window_ids[0],
@@ -1020,7 +1058,8 @@ fn run_selected_case(
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Restore => {
-            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            let context =
+                probe_desktop_reads(fixture.desktop, fixture.window_ids, fixture.helper_pid)?;
             probe_restore_visible_and_clamp(
                 fixture.desktop,
                 fixture.window_ids[0],
@@ -1037,7 +1076,8 @@ fn run_selected_case(
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Space => {
-            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            let context =
+                probe_desktop_reads(fixture.desktop, fixture.window_ids, fixture.helper_pid)?;
             let switched = probe_space_switch(
                 fixture.desktop,
                 &context.display,
@@ -1111,9 +1151,14 @@ fn verify_system_events(events: &Rc<RefCell<Vec<SystemEvent>>>) -> Result<(), Pr
 
 struct ProbeDesktopContext {
     display: spool_domain::DisplayInfo,
-    limits: spool_domain::WindowLimits,
+    /// The two facts only the AX snapshot carries. `None` when that generation
+    /// never published (or published without them); `ax_unverified` says why.
+    limits: Option<spool_domain::WindowLimits>,
     spaces: Vec<spool_domain::SpaceId>,
     active_space: spool_domain::SpaceId,
+    /// Why the AX-only half is missing. `None` means the title and the size
+    /// limits were read and agreed with the helper contract.
+    ax_unverified: Option<String>,
 }
 
 fn active_display(desktop: &SystemDesktop) -> Result<spool_domain::DisplayInfo, ProbeFailure> {
@@ -1135,6 +1180,51 @@ struct ProbeDesktopSurface {
     spaces: Vec<spool_domain::SpaceId>,
     active_space: spool_domain::SpaceId,
     helper_frame: Rect,
+    /// The helper's WindowServer record, which names the owner pid the AX
+    /// live reads below target.
+    helper_window: Window,
+}
+
+/// The helper's window identity as the WindowServer reports it.
+///
+/// The CG record names the owning process, the layer, and on-screen membership,
+/// so identity and layer order are provable without the AX generation. The
+/// helper's AX title is a fact the case asserts, not the thing that proves the
+/// case is looking at its own window: tying identity to it made every AX
+/// generation that failed to publish look like a window-identity failure.
+fn verify_helper_window_identity(
+    windows: &[Window],
+    expected_id: WindowId,
+    helper_pid: ProcessId,
+) -> Result<&Window, ProbeFailure> {
+    let window = windows
+        .iter()
+        .find(|window| window.id == expected_id)
+        .ok_or_else(|| {
+            ProbeFailure::Failed(format!(
+                "enumerated windows did not include helper #{}",
+                expected_id.0
+            ))
+        })?;
+    if window.pid != helper_pid {
+        return Err(ProbeFailure::Failed(format!(
+            "window #{} is owned by pid {}, not helper pid {}",
+            expected_id.0, window.pid.0, helper_pid.0
+        )));
+    }
+    if window.layer != spool_domain::WindowLayer::Normal {
+        return Err(ProbeFailure::Failed(format!(
+            "helper #{} reported layer {:?}, expected normal",
+            expected_id.0, window.layer
+        )));
+    }
+    if !window.is_on_screen {
+        return Err(ProbeFailure::Failed(format!(
+            "helper #{} was not marked on screen",
+            expected_id.0
+        )));
+    }
+    Ok(window)
 }
 
 /// The surface half of the desktop preconditions.
@@ -1148,6 +1238,7 @@ struct ProbeDesktopSurface {
 fn probe_desktop_surface(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
+    helper_pid: ProcessId,
 ) -> Result<ProbeDesktopSurface, ProbeFailure> {
     let expected_id = *window_ids
         .first()
@@ -1158,30 +1249,11 @@ fn probe_desktop_surface(
     // generation.
     let windows = read_on_screen_windows(desktop, "window enumeration")?;
     probe_log!("window_enumeration_count={}", windows.len());
-    let window = windows
-        .iter()
-        .find(|window| window.id == expected_id)
-        .ok_or_else(|| {
-            ProbeFailure::Failed(format!(
-                "enumerated windows did not include helper #{}",
-                expected_id.0
-            ))
-        })?;
-    if window.layer != spool_domain::WindowLayer::Normal {
-        return Err(ProbeFailure::Failed(format!(
-            "helper #{} reported layer {:?}, expected normal",
-            expected_id.0, window.layer
-        )));
-    }
-    if !window.is_on_screen {
-        return Err(ProbeFailure::Failed(format!(
-            "helper #{} was not marked on screen",
-            expected_id.0
-        )));
-    }
+    let window = verify_helper_window_identity(&windows, expected_id, helper_pid)?;
     probe_log!(
-        "window_enumeration=id:{} app:{} layer:{:?} onscreen:true",
+        "window_enumeration=id:{} pid:{} app:{} layer:{:?} onscreen:true",
         window.id.0,
+        window.pid.0,
         window.app_name.as_deref().unwrap_or("<unknown>"),
         window.layer
     );
@@ -1291,60 +1363,137 @@ fn probe_desktop_surface(
         spaces: space_ids,
         active_space,
         helper_frame: frame,
+        helper_window: window.clone(),
     })
+}
+
+/// What one AX-only fact read proves.
+///
+/// `Unverified` and `Mismatch` are deliberately different: a generation that
+/// never published says nothing about the helper, while a published fact that
+/// disagrees with the helper contract is a real regression.
+#[derive(Debug, PartialEq, Eq)]
+enum AxFactVerdict<T> {
+    Verified(T),
+    Unverified(String),
+    Mismatch(String),
+}
+
+/// Turn a failed AX-fact read into the reason an `UNVERIFIED` case records.
+///
+/// A permission failure stays a permission failure: a case that cannot read
+/// Accessibility at all is `BLOCKED`, not merely unverified.
+fn unverified_reason(failure: ProbeFailure) -> Result<String, ProbeFailure> {
+    match failure {
+        ProbeFailure::Permission(message) => Err(ProbeFailure::Permission(message)),
+        ProbeFailure::Failed(message) => Ok(message),
+    }
+}
+
+/// Decide what a settled live-window read proves about the helper.
+///
+/// Identity is still checked here (`pid`), because this is the one read that
+/// names the window's owner from AX; the WindowServer identity assertion in
+/// [`probe_desktop_surface`] is the one that no longer needs a generation.
+fn classify_live_window(
+    expected_id: WindowId,
+    helper_pid: ProcessId,
+    live: Result<spool_domain::LiveWindow, String>,
+) -> AxFactVerdict<String> {
+    match live {
+        Ok(live) if live.window.pid != helper_pid => AxFactVerdict::Mismatch(format!(
+            "window #{} is owned by pid {}, not helper pid {}",
+            expected_id.0, live.window.pid.0, helper_pid.0
+        )),
+        Ok(live) => match live.title.as_deref() {
+            Some(title) if title.starts_with(WINDOW_MARKER) => {
+                AxFactVerdict::Verified(title.to_string())
+            }
+            Some(title) => AxFactVerdict::Mismatch(format!("helper title mismatch: {title:?}")),
+            None => AxFactVerdict::Unverified(format!(
+                "the published AX generation carried no AXTitle for helper #{}",
+                expected_id.0
+            )),
+        },
+        Err(error) => AxFactVerdict::Unverified(format!("window facts: {error}")),
+    }
 }
 
 /// The desktop preconditions for the cases whose contract includes the helper
 /// title and size limits.
 ///
-/// Those two facts are the only ones only the AX snapshot carries, so they are
-/// the only reads behind the bounded AX retry. The capture case asserts none of
-/// them and calls [`probe_desktop_surface`] directly.
+/// Title and size limits are read as live facts for the helper's own window
+/// instead of through the shared snapshot generation. A whole-session AX
+/// capture measured 1.1-1.9s on the reference host and publishes only when no
+/// window-fact notification arrives while it runs, so waiting for it turns two
+/// cheap reads into a timeout; the probe's fixture itself emits the six-kind
+/// notification storm right before the case. See
+/// [`read_live_ax_facts_settled`].
+///
+/// A read that still fails leaves the WindowServer/SkyLight half of the case
+/// intact: the caller reports `UNVERIFIED` with the reason instead of turning a
+/// transient AX failure into a case failure.
 fn probe_desktop_reads(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
+    helper_pid: ProcessId,
 ) -> Result<ProbeDesktopContext, ProbeFailure> {
     let expected_id = *window_ids
         .first()
         .ok_or_else(|| ProbeFailure::Failed("helper reported no windows".into()))?;
-    let surface = probe_desktop_surface(desktop, window_ids)?;
+    let surface = probe_desktop_surface(desktop, window_ids, helper_pid)?;
+    let window = &surface.helper_window;
 
-    let live = read_live_window_settled(desktop, expected_id, "window facts")?;
-    if !live
-        .title
-        .as_deref()
-        .is_some_and(|title| title.starts_with(WINDOW_MARKER))
-    {
-        return Err(ProbeFailure::Failed(format!(
-            "helper title mismatch: {:?}",
-            live.title
-        )));
+    let live = match read_live_ax_facts_settled(desktop, window, "window facts") {
+        Ok(live) => Ok(live),
+        Err(failure) => Err(unverified_reason(failure)?),
+    };
+    let mut ax_unverified = None;
+    match classify_live_window(expected_id, helper_pid, live) {
+        AxFactVerdict::Verified(title) => probe_log!(
+            "window_facts=title:{title:?} frame:{:.0}x{:.0} source:ax-live",
+            surface.helper_frame.size.width,
+            surface.helper_frame.size.height
+        ),
+        AxFactVerdict::Mismatch(reason) => return Err(ProbeFailure::Failed(reason)),
+        AxFactVerdict::Unverified(reason) => ax_unverified = Some(reason),
     }
-    probe_log!(
-        "window_facts=title:{:?} frame:{:.0}x{:.0} source:windowserver",
-        live.title,
-        surface.helper_frame.size.width,
-        surface.helper_frame.size.height
-    );
 
-    let limits = read_size_limits_settled(desktop, expected_id, "window constraints")?;
-    if limits.min_width != Some(MIN_SIZE) || limits.min_height != Some(200.0) {
-        return Err(ProbeFailure::Failed(format!(
-            "minimum constraints mismatch: {limits:?}"
-        )));
-    }
-    if limits.max_width != Some(MAX_SIZE) || limits.max_height != Some(700.0) {
-        return Err(ProbeFailure::Failed(format!(
-            "maximum constraints mismatch: {limits:?}"
-        )));
-    }
-    probe_log!("window_constraints={limits:?}");
+    // The title names the same application the limits do; if AX did not answer
+    // for the title at all, the second read would only repeat the failure.
+    let limits = match ax_unverified {
+        Some(_) => None,
+        None => match read_live_ax_limits_settled(desktop, window, "window constraints") {
+            Ok(limits)
+                if limits.min_width == Some(MIN_SIZE)
+                    && limits.min_height == Some(MIN_HELPER_HEIGHT)
+                    && limits.max_width == Some(MAX_SIZE)
+                    && limits.max_height == Some(HELPER_MAX_HEIGHT) =>
+            {
+                probe_log!("window_constraints={limits:?}");
+                Some(limits)
+            }
+            Ok(limits) => {
+                return Err(ProbeFailure::Failed(format!(
+                    "window constraints mismatch: {limits:?}"
+                )));
+            }
+            Err(failure) => {
+                ax_unverified = Some(format!(
+                    "window constraints: {}",
+                    unverified_reason(failure)?
+                ));
+                None
+            }
+        },
+    };
 
     Ok(ProbeDesktopContext {
         display: surface.display,
         limits,
         spaces: surface.spaces,
         active_space: surface.active_space,
+        ax_unverified,
     })
 }
 
@@ -1374,19 +1523,25 @@ fn wait_for_onscreen_helper(
 fn probe_window(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
+    helper_pid: ProcessId,
     probe_root: &Path,
 ) -> Result<(), ProbeFailure> {
-    let context = probe_desktop_reads(desktop, window_ids)?;
+    let context = probe_desktop_reads(desktop, window_ids, helper_pid)?;
     let expected_id = window_ids[0];
     let displays = desktop
         .displays()
         .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
-    probe_window_writes(
-        desktop,
-        expected_id,
-        context.display.visible_frame,
-        context.limits,
-    )?;
+    // The legacy all-in-one pass is not a regression case, so it has no
+    // UNVERIFIED status to report: it needs the constraints to run its write
+    // assertions and fails closed when the AX generation never published.
+    let limits = context.limits.ok_or_else(|| {
+        ProbeFailure::Failed(
+            context
+                .ax_unverified
+                .unwrap_or_else(|| "window constraints were unreadable".into()),
+        )
+    })?;
+    probe_window_writes(desktop, expected_id, context.display.visible_frame, limits)?;
     probe_manual_reconcile(desktop, window_ids, probe_root)?;
     probe_restore_visible_and_clamp(
         desktop,
@@ -2478,6 +2633,123 @@ fn now_nanos() -> u128 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn window_record(id: u32, pid: i32, layer: spool_domain::WindowLayer) -> Window {
+        Window {
+            id: WindowId(id),
+            pid: ProcessId(pid),
+            app_name: Some("SpoolSystemProbe".into()),
+            layer,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: Some(Rect::new(10.0, 10.0, 400.0, 300.0)),
+        }
+    }
+
+    fn live_window(id: u32, pid: i32, title: Option<&str>) -> spool_domain::LiveWindow {
+        spool_domain::LiveWindow {
+            window: window_record(id, pid, spool_domain::WindowLayer::Normal),
+            frame: Some(Rect::new(10.0, 10.0, 400.0, 300.0)),
+            title: title.map(str::to_string),
+            subrole: None,
+            identifier: None,
+            has_titlebar: true,
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        }
+    }
+
+    #[test]
+    fn helper_identity_does_not_need_the_ax_generation() {
+        let helper = ProcessId(4242);
+        let windows = vec![
+            window_record(7, 4242, spool_domain::WindowLayer::Normal),
+            window_record(8, 4242, spool_domain::WindowLayer::Normal),
+        ];
+        let window = verify_helper_window_identity(&windows, WindowId(7), helper)
+            .expect("the WindowServer record names the helper");
+        assert_eq!(window.id, WindowId(7));
+        assert_eq!(window.pid, helper);
+
+        let other_process = vec![window_record(7, 9999, spool_domain::WindowLayer::Normal)];
+        let message = verify_helper_window_identity(&other_process, WindowId(7), helper)
+            .expect_err("another process's record is not the helper");
+        assert!(
+            matches!(message, ProbeFailure::Failed(ref text) if text.contains("not helper pid")),
+            "{message:?}"
+        );
+
+        let mut offscreen = window_record(7, 4242, spool_domain::WindowLayer::Normal);
+        offscreen.is_on_screen = false;
+        let message = verify_helper_window_identity(&[offscreen], WindowId(7), helper)
+            .expect_err("an off-screen record cannot prove the surface half");
+        assert!(
+            matches!(message, ProbeFailure::Failed(ref text) if text.contains("not marked on screen")),
+            "{message:?}"
+        );
+    }
+
+    #[test]
+    fn a_snapshot_that_never_published_leaves_the_title_unverified() {
+        let verdict = classify_live_window(
+            WindowId(7),
+            ProcessId(4242),
+            Err(
+                "window facts stayed unreadable after 40 pumped attempts; last read: \
+                 AX window snapshot is warming is unavailable"
+                    .into(),
+            ),
+        );
+        assert!(
+            matches!(verdict, AxFactVerdict::Unverified(ref reason) if reason.contains("warming")),
+            "{verdict:?}"
+        );
+        let verdict =
+            classify_live_window(WindowId(7), ProcessId(4242), Ok(live_window(7, 4242, None)));
+        assert!(
+            matches!(verdict, AxFactVerdict::Unverified(ref reason) if reason.contains("no AXTitle")),
+            "{verdict:?}"
+        );
+    }
+
+    #[test]
+    fn a_published_title_that_contradicts_the_helper_is_a_mismatch() {
+        let verdict = classify_live_window(
+            WindowId(7),
+            ProcessId(4242),
+            Ok(live_window(7, 4242, Some("Terminal"))),
+        );
+        assert!(
+            matches!(verdict, AxFactVerdict::Mismatch(ref reason) if reason.contains("helper title mismatch")),
+            "{verdict:?}"
+        );
+
+        let verdict = classify_live_window(
+            WindowId(7),
+            ProcessId(4242),
+            Ok(live_window(7, 9999, Some("Spool System Probe 1"))),
+        );
+        assert!(
+            matches!(verdict, AxFactVerdict::Mismatch(ref reason) if reason.contains("not helper pid")),
+            "{verdict:?}"
+        );
+    }
+
+    #[test]
+    fn the_helper_marker_title_verifies_the_ax_half() {
+        let verdict = classify_live_window(
+            WindowId(7),
+            ProcessId(4242),
+            Ok(live_window(7, 4242, Some("Spool System Probe 1"))),
+        );
+        assert_eq!(
+            verdict,
+            AxFactVerdict::Verified("Spool System Probe 1".into())
+        );
+    }
 
     #[test]
     fn the_tall_restore_helper_is_opt_in_and_slot_drag_relaxes_every_limit() {

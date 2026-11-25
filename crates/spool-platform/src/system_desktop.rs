@@ -168,6 +168,82 @@ impl SystemDesktop {
     pub fn window_bounds_inventory(&self) -> Result<Vec<Window>, ReadError> {
         super::cg::enumerate_all()
     }
+
+    /// One window's Accessibility facts, read directly for a window the caller
+    /// already named.
+    ///
+    /// [`WindowReading::live_window`] answers from the shared snapshot
+    /// generation, and that generation only publishes when no window-fact
+    /// notification arrives while a whole-session AX capture runs (ADR-0034).
+    /// A full capture measured 1.1-1.9s on the reference host, so a caller that
+    /// already knows `(pid, WindowId)` -- a probe that just proved identity
+    /// from the WindowServer record -- can be starved of every generation it
+    /// did not need. This reads only the named application's `AXWindow`.
+    ///
+    /// This is a Live Fact read in the ADR-0032 sense: it names its target, it
+    /// is never cached, and a failure is reported as a failure. It is not an
+    /// inventory substitute: an application absent from the active Space's
+    /// `AXWindows` publishes no element here except through the focused/main
+    /// window fallback.
+    pub fn live_window_facts(&self, window: &Window) -> Result<LiveWindow, ReadError> {
+        let Some(element) = super::accessibility::locate_window(window.pid, window.id)? else {
+            return Err(ReadError::Platform(format!(
+                "application {} published no AXWindow for #{}",
+                window.pid.0, window.id.0
+            )));
+        };
+        let facts = super::accessibility::read_facts(&element)?;
+        let hidden = super::appkit::app_is_hidden(window.pid.0);
+        Ok(super::accessibility::live_window(
+            window.clone(),
+            Some(&facts),
+            hidden,
+        ))
+    }
+
+    /// The WindowServer's own minimum/maximum size for one window, with the
+    /// application's AX attribute limits filling only what SkyLight leaves
+    /// unknown.
+    ///
+    /// Generation-free for the same reason as [`Self::live_window_facts`]:
+    /// SkyLight answers per `CGWindowID`, and the AX fill is one window's read
+    /// rather than a whole-session capture.
+    pub fn live_window_limits(&self, window: &Window) -> Result<WindowLimits, ReadError> {
+        let mut limits = match super::skylight::constraints(window.id) {
+            Ok(limits) => limits,
+            Err(error) => {
+                // Without Accessibility there is no second source to fall
+                // back on, and the caller should see the real reason.
+                if !super::accessibility::accessibility_granted() {
+                    return Err(error);
+                }
+                WindowLimits::unknown()
+            }
+        };
+        if limits.all_known() {
+            return Ok(limits);
+        }
+        let Some(element) = super::accessibility::locate_window(window.pid, window.id)? else {
+            return if limits.any_known() {
+                Ok(limits)
+            } else {
+                Err(ReadError::Platform(format!(
+                    "no size constraints for #{}: WindowServer reported none and application {} published no AXWindow",
+                    window.id.0, window.pid.0
+                )))
+            };
+        };
+        let facts = super::accessibility::read_facts(&element)?;
+        super::accessibility::apply_attribute_limits(&mut limits, &facts);
+        if limits.any_known() {
+            Ok(limits)
+        } else {
+            Err(ReadError::Platform(format!(
+                "no size constraints for #{}",
+                window.id.0
+            )))
+        }
+    }
 }
 
 impl SystemDesktop {

@@ -102,8 +102,8 @@ CASES: Tuple[RegressionCase, ...] = (
         "probe",
         ("macos-27", "accessibility", "skylight"),
         "Read the window, layer order, constraints, display, pointer, active Space, and window Space membership facts used by layout.",
-        ("Enumerate on-screen windows.", "Read helper frame, title, layer order, and constraints.", "Read display visible frame, managed Spaces, active Space, and window membership."),
-        ("The helper is present in enumeration and layer order.", "Constraints are 320x200 minimum and 900x700 maximum.", "The active Space belongs to the active display and contains the helper."),
+        ("Enumerate on-screen windows and prove the helper's identity from the WindowServer record.", "Read helper frame, title, layer order, and constraints, with the title and limits read live for the helper's own window.", "Read display visible frame, managed Spaces, active Space, and window membership."),
+        ("The helper is present in enumeration and layer order, owned by the helper pid.", "Constraints are 320x200 minimum and 900x700 maximum.", "The active Space belongs to the active display and contains the helper.", "A title or constraint that cannot be read is reported as UNVERIFIED with the missing fact, never as PASS."),
         ("Kill the helper and verify no orphan remains.",),
     ),
     RegressionCase(

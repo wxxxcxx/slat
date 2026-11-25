@@ -150,93 +150,99 @@ pub(super) fn observed_frame(
     observed_window(desktop, window_id, label).map(|(_, frame)| frame)
 }
 
-/// Retry budget for the window facts only the AX snapshot carries.
+/// The one-window AX facts a case needs, without the shared snapshot.
 ///
-/// Title and constraints cannot be answered by the WindowServer inventory, and
-/// this probe's own observer retires a snapshot generation on every fact change
-/// it delivers. A full AX capture on this host outlasts the 750ms warm wait, so
-/// a single read lands on `warming` / `invalidated` often enough that the probe
-/// would fail before reaching the assertion it came to make. Twenty pumped
-/// turns of 100ms bound the wait; a generation that never publishes still
-/// reports the last state the read observed.
-const AX_FACT_ATTEMPTS: usize = 20;
-const AX_FACT_INTERVAL: Duration = Duration::from_millis(100);
-
-/// One live window read with a bounded retry over transient AX generations.
-///
-/// Only the identity, frame, title, and subrole come from this read; callers
-/// that need a frame alone should use [`observed_window`], which prefers the
-/// WindowServer inventory.
-pub(super) fn read_live_window_settled(
-    desktop: &impl WindowReading,
-    window_id: WindowId,
-    label: &str,
-) -> Result<spool_domain::LiveWindow, ProbeFailure> {
-    read_live_window_with(desktop, window_id, label, || {
-        pump_main_loop(AX_FACT_INTERVAL);
-    })
+/// `SystemDesktop` answers these as live facts for a window the caller already
+/// identified in the WindowServer record. The probe keeps them behind a trait
+/// so the bounded-retry policy stays testable with a scripted reader.
+pub(super) trait LiveAxReading {
+    fn live_ax_facts(&self, window: &Window) -> Result<spool_domain::LiveWindow, ReadError>;
+    fn live_ax_limits(&self, window: &Window) -> Result<spool_domain::WindowLimits, ReadError>;
 }
 
-/// The retry policy of [`read_live_window_settled`], with the wait split out so
-/// the transient-versus-permanent decision is testable without a run loop.
-fn read_live_window_with(
-    desktop: &impl WindowReading,
-    window_id: WindowId,
-    label: &str,
-    mut wait: impl FnMut(),
-) -> Result<spool_domain::LiveWindow, ProbeFailure> {
-    let mut last_status = String::from("no read completed");
-    let settled = retry_settled(
-        AX_FACT_ATTEMPTS,
-        || match desktop.live_window(window_id) {
-            Ok(Some(live)) => Some(Ok(live)),
-            // The published generation does not carry the window yet: still a
-            // generation that has not caught up, not evidence it vanished.
-            Ok(None) => {
-                last_status = "window was absent from the published AX generation".into();
-                None
-            }
-            Err(error) if read_is_retryable(&error) => {
-                last_status = error.to_string();
-                None
-            }
-            Err(error) => Some(Err(error.to_string())),
-        },
-        &mut wait,
-    );
-    match settled {
-        Some(Ok(live)) => Ok(live),
-        Some(Err(error)) => Err(ProbeFailure::Failed(format!("{label}: {error}"))),
-        None => Err(ProbeFailure::Failed(format!(
-            "{label} stayed unreadable after {AX_FACT_ATTEMPTS} pumped attempts; last read: {last_status}"
-        ))),
+impl LiveAxReading for SystemDesktop {
+    fn live_ax_facts(&self, window: &Window) -> Result<spool_domain::LiveWindow, ReadError> {
+        SystemDesktop::live_window_facts(self, window)
+    }
+
+    fn live_ax_limits(&self, window: &Window) -> Result<spool_domain::WindowLimits, ReadError> {
+        SystemDesktop::live_window_limits(self, window)
     }
 }
 
-/// Constraints read through [`read_live_window_settled`]'s budget: the size
-/// limits need the same snapshot generation the title does.
-pub(super) fn read_size_limits_settled(
-    desktop: &impl WindowReading,
-    window_id: WindowId,
+/// Retry budget for a direct, generation-free AX fact read.
+///
+/// One window's read is a single application round trip (about 2-20ms for the
+/// probe helper), so three pumped turns only cover a transient `cannotComplete`
+/// against a busy application. The case deliberately does not wait for the
+/// shared snapshot here: a whole-session capture measured 1.1-1.9s on the
+/// reference host and publishes only when no window-fact notification arrives
+/// meanwhile (ADR-0034), so waiting for it turned a readable fact into a
+/// timeout.
+const DIRECT_AX_ATTEMPTS: usize = 3;
+const DIRECT_AX_INTERVAL: Duration = Duration::from_millis(100);
+
+/// A `cannotComplete` from one application is transient; everything else is
+/// permanent for this read.
+fn direct_ax_is_retryable(error: &ReadError) -> bool {
+    matches!(error, ReadError::Timeout(_) | ReadError::Unavailable(_))
+}
+
+/// The helper's own AX facts, read for the window the WindowServer already
+/// identified.
+pub(super) fn read_live_ax_facts_settled(
+    desktop: &impl LiveAxReading,
+    window: &Window,
     label: &str,
-) -> Result<spool_domain::WindowLimits, ProbeFailure> {
-    read_size_limits_with(desktop, window_id, label, || {
-        pump_main_loop(AX_FACT_INTERVAL);
+) -> Result<spool_domain::LiveWindow, ProbeFailure> {
+    read_live_ax_facts_with(desktop, window, label, || {
+        pump_main_loop(DIRECT_AX_INTERVAL);
     })
 }
 
-fn read_size_limits_with(
-    desktop: &impl WindowReading,
-    window_id: WindowId,
+/// The retry policy of [`read_live_ax_facts_settled`], with the wait split out
+/// so the transient-versus-permanent decision stays testable without a run
+/// loop.
+fn read_live_ax_facts_with(
+    desktop: &impl LiveAxReading,
+    window: &Window,
+    label: &str,
+    mut wait: impl FnMut(),
+) -> Result<spool_domain::LiveWindow, ProbeFailure> {
+    read_direct_ax_with(label, || desktop.live_ax_facts(window), &mut wait)
+}
+
+/// The helper's size limits, read from SkyLight with one window's AX fill.
+pub(super) fn read_live_ax_limits_settled(
+    desktop: &impl LiveAxReading,
+    window: &Window,
+    label: &str,
+) -> Result<spool_domain::WindowLimits, ProbeFailure> {
+    read_live_ax_limits_with(desktop, window, label, || {
+        pump_main_loop(DIRECT_AX_INTERVAL);
+    })
+}
+
+fn read_live_ax_limits_with(
+    desktop: &impl LiveAxReading,
+    window: &Window,
     label: &str,
     mut wait: impl FnMut(),
 ) -> Result<spool_domain::WindowLimits, ProbeFailure> {
+    read_direct_ax_with(label, || desktop.live_ax_limits(window), &mut wait)
+}
+
+fn read_direct_ax_with<T>(
+    label: &str,
+    mut read: impl FnMut() -> Result<T, ReadError>,
+    mut wait: impl FnMut(),
+) -> Result<T, ProbeFailure> {
     let mut last_status = String::from("no read completed");
     let settled = retry_settled(
-        AX_FACT_ATTEMPTS,
-        || match desktop.size_limits(window_id) {
-            Ok(limits) => Some(Ok(limits)),
-            Err(error) if read_is_retryable(&error) => {
+        DIRECT_AX_ATTEMPTS,
+        || match read() {
+            Ok(value) => Some(Ok(value)),
+            Err(error) if direct_ax_is_retryable(&error) => {
                 last_status = error.to_string();
                 None
             }
@@ -245,10 +251,10 @@ fn read_size_limits_with(
         &mut wait,
     );
     match settled {
-        Some(Ok(limits)) => Ok(limits),
+        Some(Ok(value)) => Ok(value),
         Some(Err(error)) => Err(ProbeFailure::Failed(format!("{label}: {error}"))),
         None => Err(ProbeFailure::Failed(format!(
-            "{label} stayed unreadable after {AX_FACT_ATTEMPTS} pumped attempts; last read: {last_status}"
+            "{label} stayed unreadable after {DIRECT_AX_ATTEMPTS} pumped attempts; last read: {last_status}"
         ))),
     }
 }
@@ -983,9 +989,9 @@ fn present_and_verify_bubble(
 #[cfg(test)]
 mod tests {
     use super::{
-        AX_FACT_ATTEMPTS, ENUMERATION_ATTEMPTS, frame_from_window_server, observed_window,
-        read_is_retryable, read_live_window_with, read_on_screen_windows, read_size_limits_with,
-        read_windows_settled, windows_under_point_in_order,
+        DIRECT_AX_ATTEMPTS, ENUMERATION_ATTEMPTS, LiveAxReading, frame_from_window_server,
+        observed_window, read_is_retryable, read_live_ax_facts_with, read_live_ax_limits_with,
+        read_on_screen_windows, read_windows_settled, windows_under_point_in_order,
     };
     use spool_domain::{
         DisplayId, LiveWindow, Point, ProcessId, ReadError, Rect, Window, WindowFilterOptions,
@@ -1299,70 +1305,98 @@ mod tests {
         assert!(!read_is_retryable(&ReadError::Platform("boom".into())));
     }
 
-    #[test]
-    fn a_warming_ax_generation_is_retried_for_the_window_title() {
-        let live = live_window(2, 22, Rect::new(0.0, 0.0, 320.0, 200.0));
-        let mut desktop = FakeDesktop::new(Vec::new(), Some(live.clone()));
-        desktop.live_error = Some(ReadError::Unavailable(
-            "AX window snapshot is warming".into(),
-        ));
-        desktop.live_failures_before_success = Some(2);
+    /// A direct (generation-free) AX reader whose failures are scripted.
+    struct FakeLiveAx {
+        facts: LiveWindow,
+        facts_error: Option<ReadError>,
+        facts_failures_before_success: Option<usize>,
+        facts_attempts: Cell<usize>,
+        limits: WindowLimits,
+        limits_error: Option<ReadError>,
+        limits_attempts: Cell<usize>,
+    }
 
-        assert_eq!(
-            read_live_window_with(&desktop, WindowId(2), "title", || {}).unwrap(),
-            live
-        );
-        assert_eq!(desktop.live_attempts.get(), 3);
+    impl FakeLiveAx {
+        fn new() -> Self {
+            Self {
+                facts: live_window(2, 22, Rect::new(0.0, 0.0, 320.0, 200.0)),
+                facts_error: None,
+                facts_failures_before_success: None,
+                facts_attempts: Cell::new(0),
+                limits: WindowLimits::unconstrained(),
+                limits_error: None,
+                limits_attempts: Cell::new(0),
+            }
+        }
+    }
+
+    impl LiveAxReading for FakeLiveAx {
+        fn live_ax_facts(&self, _window: &Window) -> Result<LiveWindow, ReadError> {
+            read_attempt(
+                &self.facts_attempts,
+                &self.facts_error,
+                self.facts_failures_before_success,
+                &self.facts,
+            )
+        }
+
+        fn live_ax_limits(&self, _window: &Window) -> Result<WindowLimits, ReadError> {
+            self.limits_attempts.set(self.limits_attempts.get() + 1);
+            match &self.limits_error {
+                Some(error) => Err(error.clone()),
+                None => Ok(self.limits),
+            }
+        }
     }
 
     #[test]
-    fn a_window_absent_from_the_published_generation_is_transient() {
-        let mut desktop = FakeDesktop::new(Vec::new(), None);
-        desktop.live_error = None;
+    fn a_transient_ax_timeout_is_retried_for_the_helper_facts() {
+        let mut desktop = FakeLiveAx::new();
+        desktop.facts_error = Some(ReadError::Timeout("AX messaging timed out".into()));
+        desktop.facts_failures_before_success = Some(2);
+        let window = window(2, 22, None);
 
-        let error = read_live_window_with(&desktop, WindowId(2), "title", || {}).unwrap_err();
+        assert_eq!(
+            read_live_ax_facts_with(&desktop, &window, "facts", || {}).unwrap(),
+            desktop.facts
+        );
+        assert_eq!(desktop.facts_attempts.get(), 3);
+    }
+
+    #[test]
+    fn a_permanent_direct_ax_failure_is_not_retried() {
+        let mut desktop = FakeLiveAx::new();
+        desktop.facts_error = Some(ReadError::AccessibilityDenied);
+        let window = window(2, 22, None);
+
+        assert!(read_live_ax_facts_with(&desktop, &window, "facts", || {}).is_err());
+        assert_eq!(desktop.facts_attempts.get(), 1);
+    }
+
+    #[test]
+    fn a_direct_ax_read_that_never_settles_reports_the_last_status() {
+        let mut desktop = FakeLiveAx::new();
+        desktop.facts_error = Some(ReadError::Timeout("AX messaging timed out".into()));
+        let window = window(2, 22, None);
+
+        let error = read_live_ax_facts_with(&desktop, &window, "facts", || {}).unwrap_err();
         let message = format!("{error:?}");
+        assert!(message.contains("AX messaging timed out"), "{message}");
+        assert_eq!(desktop.facts_attempts.get(), DIRECT_AX_ATTEMPTS);
+    }
+
+    #[test]
+    fn direct_constraint_reads_use_the_same_bounded_budget() {
+        let mut desktop = FakeLiveAx::new();
+        desktop.limits_error = Some(ReadError::Timeout("SLS constraint query".into()));
+        let window = window(2, 22, None);
+
+        let error = read_live_ax_limits_with(&desktop, &window, "constraints", || {}).unwrap_err();
         assert!(
-            message.contains("absent from the published AX generation"),
-            "{message}"
+            format!("{error:?}").contains("stayed unreadable"),
+            "{error:?}"
         );
-        assert_eq!(desktop.live_attempts.get(), AX_FACT_ATTEMPTS);
-    }
-
-    #[test]
-    fn a_permanent_ax_failure_is_not_retried_for_the_window_title() {
-        let mut desktop = FakeDesktop::new(Vec::new(), None);
-        desktop.live_error = Some(ReadError::AccessibilityDenied);
-
-        assert!(read_live_window_with(&desktop, WindowId(2), "title", || {}).is_err());
-        assert_eq!(desktop.live_attempts.get(), 1);
-    }
-
-    #[test]
-    fn constraints_are_retried_across_a_warming_generation() {
-        let mut desktop = FakeDesktop::new(Vec::new(), None);
-        desktop.limits_error = Some(ReadError::Unavailable(
-            "AX window snapshot was invalidated".into(),
-        ));
-        desktop.limits_failures_before_success = Some(1);
-
-        assert_eq!(
-            read_size_limits_with(&desktop, WindowId(2), "constraints", || {}).unwrap(),
-            WindowLimits::unconstrained()
-        );
-        assert_eq!(desktop.limits_attempts.get(), 2);
-    }
-
-    #[test]
-    fn constraints_that_never_settle_fail_after_the_ax_budget() {
-        let mut desktop = FakeDesktop::new(Vec::new(), None);
-        desktop.limits_error = Some(ReadError::Unavailable(
-            "AX window snapshot is warming".into(),
-        ));
-
-        let error = read_size_limits_with(&desktop, WindowId(2), "constraints", || {}).unwrap_err();
-        assert!(format!("{error:?}").contains("warming"), "{error:?}");
-        assert_eq!(desktop.limits_attempts.get(), AX_FACT_ATTEMPTS);
+        assert_eq!(desktop.limits_attempts.get(), DIRECT_AX_ATTEMPTS);
     }
 
     #[test]
