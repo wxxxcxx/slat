@@ -1,0 +1,6 @@
+hover fade-in, Telegram stand-in, pointer enters at t=0
+frame  capture window (s)   opacity at close-button centre
+00     0.000 - 0.094        rgb(222,85,78)  -> 85.5% of full #FF5F57 over #1C1C1E
+01     0.094 - 0.200        rgb(255,94,87)  -> 100%
+02..09 0.200 - 0.776        rgb(255,94,87)  -> 100%
+spec: hover_fade_in_seconds = 0.12
