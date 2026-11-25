@@ -18021,7 +18021,7 @@ fn a_minimize_write_returns_without_activating_or_pressing() {
     assert_eq!(world.borrow().minimize_attempts, vec![WindowId(1)]);
     assert!(
         world.borrow().activated.is_empty(),
-        "minimize never activates the window; AXRaise on a minimized window is what restores it"
+        "minimize never activates the window; a raise on a minimized window is what restores it"
     );
     assert!(
         !world
