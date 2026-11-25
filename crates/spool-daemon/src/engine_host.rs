@@ -2416,6 +2416,10 @@ where
             parked: memory.parks_real_window(window_id),
             standin,
             onscreen,
+            facts_age: cached.as_ref().map(|snapshot| spool_ipc::DumpFactAge {
+                generation: snapshot.facts_age.generation(),
+                retained: snapshot.facts_age.is_retained(),
+            }),
             visible,
             focused,
             slot_ratios: slot_profile,

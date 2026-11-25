@@ -271,6 +271,17 @@ impl DumpRect {
     }
 }
 
+/// Which snapshot generation read a window's Accessibility facts.
+///
+/// `retained` means the newest generation did not enumerate the window, so the
+/// title/frame/minimized values come from an older generation. Inventory facts
+/// (`onscreen`, `pid`, `visible`) are always current.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DumpFactAge {
+    pub generation: u64,
+    pub retained: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DumpWindow {
     pub window_id: u32,
@@ -287,10 +298,15 @@ pub struct DumpWindow {
     pub parked: bool,
     pub standin: bool,
     /// WindowServer's on-screen fact (plus AX minimized/hidden and Spool's own
-    /// park state). This is `kCGWindowIsOnscreen` shaped: it is **not** scoped
-    /// to the Space a display is currently showing, so a window on another
-    /// Space can still report `onscreen = true`.
+    /// park state). Read from the newest snapshot generation every time, so a
+    /// window that moved to another Space reports `onscreen = false` on the
+    /// next generation instead of repeating the value from when its facts were
+    /// read.
     pub onscreen: bool,
+    /// Which generation read this window's AX facts; `None` when there are no
+    /// AX facts to show. `retained` marks a title/frame that the newest
+    /// generation did not re-read.
+    pub facts_age: Option<DumpFactAge>,
     /// Whether the window belongs to a Visible Space (see `onscreen` for the
     /// Space-independent fact). `true` requires both a Visible Space membership
     /// and an on-screen window; `null` means the Space membership or the
@@ -345,6 +361,7 @@ mod dump_tests {
             parked: false,
             standin: false,
             onscreen: true,
+            facts_age: None,
             visible: Some(true),
             focused: false,
             slot_ratios: Vec::new(),

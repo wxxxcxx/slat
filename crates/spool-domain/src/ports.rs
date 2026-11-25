@@ -18,9 +18,44 @@ pub struct WindowFact {
     pub is_full_screen: bool,
 }
 
+/// Which snapshot generation read one window's Accessibility facts.
+///
+/// A generation is the snapshot's own monotonic publish sequence
+/// (`WindowSnapshot::request_id`). `Current` means this generation re-read the
+/// facts; `Retained` means `AXWindows` did not enumerate the window this
+/// generation, so the facts come from an older one. Accessibility only
+/// enumerates windows WindowServer reports on-screen on the displayed Spaces,
+/// so a window on another Space, minimized or hidden keeps its last facts —
+/// and must say how old they are instead of passing them off as current.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowFactAge {
+    Current { generation: u64 },
+    Retained { generation: u64 },
+}
+
+impl WindowFactAge {
+    /// The generation the facts were read in, current or retained.
+    pub const fn generation(self) -> u64 {
+        match self {
+            Self::Current { generation } | Self::Retained { generation } => generation,
+        }
+    }
+
+    /// Whether this generation did not re-read the facts.
+    pub const fn is_retained(self) -> bool {
+        matches!(self, Self::Retained { .. })
+    }
+}
+
 /// Last published facts about a window, retained independently of the full
 /// snapshot generation. Read-only diagnostics use this instead of a live AX
 /// read, so it can answer while a newer snapshot is still pending.
+///
+/// The first four fields come from the current WindowServer inventory and
+/// AppKit and are refreshed every generation; the last three are Accessibility
+/// facts and may be retained, which `facts_age` states. `is_on_screen` is
+/// never retained: it is the field that made `dump` report a window on another
+/// Space as on-screen.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RecentWindowSnapshot {
     pub pid: ProcessId,
@@ -30,6 +65,7 @@ pub struct RecentWindowSnapshot {
     pub is_on_screen: bool,
     pub is_minimized: bool,
     pub is_hidden: bool,
+    pub facts_age: WindowFactAge,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -193,16 +229,24 @@ pub trait WindowReading {
         ))
     }
 
+    /// One window's current facts. Only Accessibility facts read in the newest
+    /// accepted generation appear here; a window this generation did not
+    /// enumerate degrades to the missing-fact shape instead of reusing older
+    /// values. Retained facts belong to [`Self::recent_window_snapshot`].
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError>;
 
     /// Latest background-maintained per-window fact. Unlike the full snapshot
-    /// this remains readable when a newer snapshot is still pending.
+    /// this remains readable when a newer snapshot is still pending, so it may
+    /// be retained.
     fn latest_window_fact(&self, _window_id: WindowId) -> Option<WindowFact> {
         None
     }
 
-    /// Last published identifying and geometry facts for one window. Unlike
-    /// [`Self::live_window`] this never performs a synchronous AX read.
+    /// Last published identifying and geometry facts for one window, possibly
+    /// retained. Unlike [`Self::live_window`] this never performs a synchronous
+    /// AX read and is never a source of layout/geometry decisions: a retained
+    /// frame must not resize a real window. `facts_age` says which generation
+    /// read the Accessibility fields.
     fn recent_window_snapshot(&self, _window_id: WindowId) -> Option<RecentWindowSnapshot> {
         None
     }

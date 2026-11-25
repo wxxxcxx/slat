@@ -98,7 +98,7 @@ pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
     DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
-    ReadError, RecentWindowSnapshot, SpaceSwitching, WindowFact, WindowReading,
+    ReadError, RecentWindowSnapshot, SpaceSwitching, WindowFact, WindowFactAge, WindowReading,
     WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 pub use presentation::{

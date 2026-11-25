@@ -423,3 +423,13 @@ pub struct DumpFactAge {
 - 全局时间戳/统一时钟；代次仍以快照发布序号为准（ADR-0032 已否决全局时钟）。
 - observer 重注册（`ca361e3f` 已完成）。
 - 替身截图的 Space 归属与重建（ADR-0024/0028 不变）。
+
+## 10. 实现状态（ADR-0034 落地）
+
+按 §8 的顺序 1、2 已实现，3 实现但默认关闭，4（可选 C）未实现。
+
+- **账本与投影**：`RecentWindowSnapshot.facts_age: WindowFactAge`；`SnapshotCacheState.retained_window_facts` 是唯一账本（`pid` + `AXWindowFacts` + `read_generation`），只在被接受的代上更新；`WindowSnapshot.facts_age_by_window` 由 `publish()` 与事实一起原子发布。`is_on_screen` / `is_hidden` / `pid` / `app_name` 每代从 inventory 与 AppKit 刷新，`title` / `frame` / `is_minimized` 可 retained。整代 `capture_error` 不修剪账本；成功 inventory 的缺席才删除；同一 WindowID 换了 pid 按复用删除。
+- **布局边界**：`live_window` / `live_windows` / `windows` 只读 `facts_by_window`（current）；retained 只出现在 `recent_window_snapshot`、`latest_window_fact` 与 `dump`。
+- **缺口与降噪**：`EnumerationGapReason` 三态（`NoOnScreenWindow` / `EmptyOnScreenEnumeration` / `PartialEnumeration`）；诊断改为每代一条汇总 `Notice`（`count` + `pids`）+ 每应用一条 `Debug`。**owner 复核项**：§3.3 的另一半「只对拥有 Managed Window 的应用发 `Notice`」需要引擎把纳管集合传给 reporter，本次未做；若 owner 要逐应用 `Notice`，改 reporter 的级别与筛选即可，语义不变。
+- **AX 预过滤**：`SKIP_OFFSCREEN_AX_ENUMERATION = false`。启用条件即 §6：先做跨 Space / 双屏真机对照，确认 CG `kCGWindowIsOnscreen` 与 `AXWindows` 范围一致且无反例；它可单独回退，不影响账本语义。
+- **多显示器**：仍未验证（§6）。合同在不验证时也安全：不猜 Space、不删事实、非焦点屏窗口标 retained；表现是持续缺口与一次切换后的延迟分类。

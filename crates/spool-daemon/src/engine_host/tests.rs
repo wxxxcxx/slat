@@ -460,6 +460,9 @@ impl WindowReading for TestDesktop {
             is_on_screen: live.window.is_on_screen,
             is_minimized: live.is_minimized,
             is_hidden: live.is_hidden,
+            // The fake serves one synchronous world, so every fact it answers
+            // with is as current as the read that produced it.
+            facts_age: spool_domain::WindowFactAge::Current { generation: 0 },
         })
     }
 

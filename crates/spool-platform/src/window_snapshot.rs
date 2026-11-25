@@ -2,7 +2,9 @@
 
 use crate::accessibility::{self, AXWindowFacts};
 use crate::cg;
-use spool_domain::{LiveWindow, ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
+use spool_domain::{
+    LiveWindow, ProcessId, ReadError, RecentWindowSnapshot, Window, WindowFactAge, WindowId,
+};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
@@ -32,10 +34,40 @@ pub(crate) struct FocusedWindowSnapshot {
     pub(crate) facts: AXWindowFacts,
 }
 
+/// Why one application's `AXWindows` read did not cover its on-screen windows.
+///
+/// `AXWindows` only lists windows WindowServer reports on-screen on the
+/// displayed Spaces, so a missing window is never evidence that it is gone.
+/// The reason only explains where the retained facts came from; no reason
+/// deletes facts or guesses a Space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum EnumerationGapReason {
+    /// The application owns real windows but none of them is on-screen this
+    /// generation: they are on another Space, minimized, or hidden.
+    NoOnScreenWindow,
+    /// The application has on-screen windows and `AXWindows` succeeded with an
+    /// empty array: the enumeration has not caught up with the Space yet.
+    EmptyOnScreenEnumeration,
+    /// `AXWindows` enumerated some, but fewer than the on-screen real windows
+    /// the inventory reports. The count is a heuristic (Accessibility can list
+    /// panels that are not real windows), so it is only a diagnostic signal.
+    PartialEnumeration,
+}
+
+impl EnumerationGapReason {
+    pub(crate) const fn as_str(self) -> &'static str {
+        match self {
+            Self::NoOnScreenWindow => "no_on_screen_window",
+            Self::EmptyOnScreenEnumeration => "empty_on_screen_enumeration",
+            Self::PartialEnumeration => "partial_enumeration",
+        }
+    }
+}
+
 /// One application `AXWindows` did not enumerate even though it owns windows.
 ///
 /// Accessibility filters `AXWindows` to the windows WindowServer reports
-/// on-screen on the *active* Space. An application whose windows are all on
+/// on-screen on the *displayed* Spaces. An application whose windows are all on
 /// another Space (or minimized) answers with an empty array and no error, so an
 /// empty read is "not enumerated this generation", never "owns no window".
 /// Keeping that apart from `errors_by_pid` preserves ADR-0032's rule that a
@@ -44,8 +76,35 @@ pub(crate) struct FocusedWindowSnapshot {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WindowEnumerationGap {
     pub(crate) pid: ProcessId,
-    /// Real windows the WindowServer still reports for this application.
+    /// Real windows the WindowServer still reports for this application across
+    /// every Space.
     pub(crate) real_windows: usize,
+    /// Real windows the WindowServer reports on-screen this generation.
+    pub(crate) on_screen_windows: usize,
+    /// Window elements the successful `AXWindows` read returned.
+    pub(crate) enumerated_windows: usize,
+    pub(crate) reason: EnumerationGapReason,
+}
+
+/// Skip `AXWindows` for applications the inventory proves have no on-screen
+/// window.
+///
+/// Disabled until a real-machine comparison confirms CoreGraphics'
+/// `kCGWindowIsOnscreen` agrees with what `AXWindows` would return (spec §6):
+/// there is one contrary record from a CLI process, so the skip must stay an
+/// independently revertible optimisation, never a correctness premise. Turn it
+/// on only after the dual-display and cross-Space probe shows no counterexample.
+/// Skipping does not change semantics: the skipped windows are not on-screen,
+/// so they are never layout-writable, and their facts are retained either way.
+const SKIP_OFFSCREEN_AX_ENUMERATION: bool = false;
+
+/// Whether this application's `AXWindows` read is structurally guaranteed to be
+/// empty and may be skipped.
+///
+/// Takes the gate as an argument so the disabled default can be tested without
+/// turning it on.
+fn skips_ax_enumeration(prefilter_enabled: bool, on_screen_windows: usize) -> bool {
+    prefilter_enabled && on_screen_windows == 0
 }
 
 #[derive(Debug)]
@@ -57,6 +116,11 @@ pub(crate) struct WindowSnapshot {
     pub(crate) windows: Vec<Window>,
     pub(crate) windows_by_id: HashMap<WindowId, Window>,
     pub(crate) facts_by_window: HashMap<WindowId, AXWindowFacts>,
+    /// Age of every inventory window's facts. Filled by `publish`, not by
+    /// `capture`: only the publisher knows the generation and the ledger.
+    /// Current facts are in `facts_by_window`; retained ones are not, and must
+    /// not reach layout.
+    pub(crate) facts_age_by_window: HashMap<WindowId, WindowFactAge>,
     pub(crate) errors_by_window: HashMap<WindowId, ReadError>,
     pub(crate) errors_by_pid: HashMap<ProcessId, ReadError>,
     /// Applications `AXWindows` returned empty for while the WindowServer
@@ -136,6 +200,7 @@ impl WindowSnapshot {
             windows: Vec::new(),
             windows_by_id: HashMap::new(),
             facts_by_window: HashMap::new(),
+            facts_age_by_window: HashMap::new(),
             errors_by_window: HashMap::new(),
             errors_by_pid: HashMap::new(),
             enumeration_gaps: Vec::new(),
@@ -167,9 +232,26 @@ pub(crate) struct RecentWindowFact {
     pub(crate) snapshot: RecentWindowSnapshot,
 }
 
+/// One window's Accessibility facts and the generation that read them.
+///
+/// This is the ledger ADR-0034 makes the only per-WindowID record of retained
+/// facts: it advances only on an accepted generation, never on a failed one,
+/// and its `pid` lets the publisher recognise a WindowID the system reused.
+#[derive(Debug, Clone)]
+struct RetainedWindowFacts {
+    pid: ProcessId,
+    facts: AXWindowFacts,
+    read_generation: u64,
+}
+
 #[derive(Debug, Default)]
 struct SnapshotCacheState {
     snapshot: Option<Arc<WindowSnapshot>>,
+    /// Retained-fact ledger, keyed by WindowID.
+    retained_window_facts: HashMap<WindowId, RetainedWindowFacts>,
+    /// Projection of the ledger refreshed from the newest accepted
+    /// generation's inventory. Kept separately so a failed generation, whose
+    /// inventory is empty, cannot erase facts the user can still see.
     recent_window_facts: HashMap<WindowId, RecentWindowFact>,
     recent_focused: Option<RecentFocusedWindow>,
     /// Sequence of the newest focus read whose result was adopted. Sequences
@@ -297,38 +379,22 @@ impl SnapshotCacheState {
         }
     }
 
+    /// Publish one generation and advance the retained-fact ledger.
+    ///
+    /// Returns `false` when the generation is older than the newest
+    /// invalidation; that case leaves the ledger, ages and projection untouched
+    /// (ADR-0034). A failed generation (`capture_error`) is still published so
+    /// `current()` can report the error, but its empty inventory never prunes
+    /// the ledger: an unreadable inventory is not proof that every window is
+    /// gone.
     fn publish(&mut self, request: RefreshRequest, mut snapshot: WindowSnapshot) -> bool {
         if request.invalidation_epoch < self.latest_invalidation {
             return false;
         }
         snapshot.request_id = request.id;
         snapshot.invalidation_epoch = request.invalidation_epoch;
-        for window in &snapshot.windows {
-            let Some(facts) = snapshot.facts_by_window.get(&window.id) else {
-                continue;
-            };
-            let hidden = snapshot
-                .hidden_by_pid
-                .get(&window.pid)
-                .copied()
-                .unwrap_or(false);
-            let snapshot_fact = RecentWindowSnapshot {
-                pid: window.pid,
-                app_name: window.app_name.clone(),
-                title: facts.title.clone(),
-                frame: facts.frame,
-                is_on_screen: window.is_on_screen,
-                is_minimized: facts.is_minimized,
-                is_hidden: hidden,
-            };
-            self.recent_window_facts.insert(
-                window.id,
-                RecentWindowFact {
-                    frame: facts.frame,
-                    is_full_screen: facts.is_full_screen,
-                    snapshot: snapshot_fact,
-                },
-            );
+        if snapshot.capture_error.is_none() {
+            self.refresh_retained_facts(request.id, &mut snapshot);
         }
         if let Ok(Some(focused)) = &snapshot.focused {
             let window = snapshot
@@ -361,6 +427,87 @@ impl SnapshotCacheState {
         self.completed_invalidation = request.invalidation_epoch;
         self.in_flight = None;
         true
+    }
+
+    /// Advance the ledger, age every inventory window and rebuild the
+    /// diagnostic projection for one accepted generation.
+    ///
+    /// The inventory read succeeded, so its absences are facts: a WindowID no
+    /// longer in the inventory is deleted, and a WindowID now owned by another
+    /// PID is treated as reuse and dropped rather than inheriting the previous
+    /// window's title and frame. Everything this generation did not re-read is
+    /// retained at its recorded generation.
+    fn refresh_retained_facts(&mut self, generation: u64, snapshot: &mut WindowSnapshot) {
+        let inventory: HashMap<WindowId, ProcessId> = snapshot
+            .windows
+            .iter()
+            .map(|window| (window.id, window.pid))
+            .collect();
+
+        let mut ledger = HashMap::with_capacity(inventory.len());
+        for (window_id, pid) in &inventory {
+            if let Some(facts) = snapshot.facts_by_window.get(window_id) {
+                ledger.insert(
+                    *window_id,
+                    RetainedWindowFacts {
+                        pid: *pid,
+                        facts: facts.clone(),
+                        read_generation: generation,
+                    },
+                );
+            } else if let Some(previous) = self.retained_window_facts.get(window_id) {
+                // Same WindowID, same owner: the generation simply did not
+                // enumerate it. A different owner means the system reused the
+                // ID, which is not the same window.
+                if previous.pid == *pid {
+                    ledger.insert(*window_id, previous.clone());
+                }
+            }
+        }
+        // Replacing wholesale is what prunes: anything absent from the ledger
+        // is absent from the successful inventory.
+        self.retained_window_facts = ledger;
+
+        snapshot.facts_age_by_window.clear();
+        let mut projection = HashMap::with_capacity(self.retained_window_facts.len());
+        for window in &snapshot.windows {
+            let Some(retained) = self.retained_window_facts.get(&window.id) else {
+                continue;
+            };
+            let facts_age = if snapshot.facts_by_window.contains_key(&window.id) {
+                WindowFactAge::Current { generation }
+            } else {
+                WindowFactAge::Retained {
+                    generation: retained.read_generation,
+                }
+            };
+            snapshot.facts_age_by_window.insert(window.id, facts_age);
+            let hidden = snapshot
+                .hidden_by_pid
+                .get(&window.pid)
+                .copied()
+                .unwrap_or(false);
+            projection.insert(
+                window.id,
+                RecentWindowFact {
+                    frame: retained.facts.frame,
+                    is_full_screen: retained.facts.is_full_screen,
+                    snapshot: RecentWindowSnapshot {
+                        // Inventory and AppKit fields are refreshed from this
+                        // generation; only the Accessibility fields can be old.
+                        pid: window.pid,
+                        app_name: window.app_name.clone(),
+                        title: retained.facts.title.clone(),
+                        frame: retained.facts.frame,
+                        is_on_screen: window.is_on_screen,
+                        is_minimized: retained.facts.is_minimized,
+                        is_hidden: hidden,
+                        facts_age,
+                    },
+                },
+            );
+        }
+        self.recent_window_facts = projection;
     }
 
     fn abandon_stale_refresh(&mut self) {
@@ -616,6 +763,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
     let windows = cg::enumerate_all()?;
     let own_pid = ProcessId(std::process::id() as i32);
     let real_window_counts = real_window_counts(&windows, own_pid);
+    let on_screen_window_counts = on_screen_window_counts(&windows, own_pid);
     let mut pids = windows
         .iter()
         .map(|window| window.pid)
@@ -633,6 +781,17 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
             super::appkit::app_is_hidden(pid.0)
                 || accessibility::application_is_hidden(pid).unwrap_or(false),
         );
+        let real_windows = real_window_counts.get(&pid).copied().unwrap_or(0);
+        let on_screen_windows = on_screen_window_counts.get(&pid).copied().unwrap_or(0);
+        if skips_ax_enumeration(SKIP_OFFSCREEN_AX_ENUMERATION, on_screen_windows) {
+            // The read would be structurally empty. These windows are on
+            // another Space (or off-screen), so they are not layout-writable
+            // and their facts stay retained either way.
+            if let Some(gap) = enumeration_gap(pid, real_windows, on_screen_windows, 0) {
+                enumeration_gaps.push(gap);
+            }
+            continue;
+        }
         let elements = match accessibility::window_elements(pid) {
             Ok(elements) => elements,
             Err(error) => {
@@ -640,11 +799,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
                 continue;
             }
         };
-        if let Some(gap) = enumeration_gap(
-            pid,
-            real_window_counts.get(&pid).copied().unwrap_or(0),
-            elements.len(),
-        ) {
+        if let Some(gap) = enumeration_gap(pid, real_windows, on_screen_windows, elements.len()) {
             enumeration_gaps.push(gap);
         }
         for element in elements {
@@ -677,6 +832,7 @@ fn capture() -> Result<WindowSnapshot, ReadError> {
         windows,
         windows_by_id,
         facts_by_window,
+        facts_age_by_window: HashMap::new(),
         errors_by_window,
         errors_by_pid,
         enumeration_gaps,
@@ -704,6 +860,25 @@ fn real_window_counts(windows: &[Window], own_process: ProcessId) -> HashMap<Pro
     counts
 }
 
+/// Real windows the WindowServer reports on-screen right now.
+///
+/// `AXWindows` only covers this set; an application absent from it has no
+/// layout-writable window this generation. Only `is_on_screen` is used, never a
+/// Space attribution: which Space a window is on stays a live read.
+fn on_screen_window_counts(
+    windows: &[Window],
+    own_process: ProcessId,
+) -> HashMap<ProcessId, usize> {
+    let mut counts = HashMap::new();
+    for window in windows {
+        if window.pid == own_process || !window.is_on_screen || !is_real_window(window) {
+            continue;
+        }
+        *counts.entry(window.pid).or_insert(0) += 1;
+    }
+    counts
+}
+
 fn is_real_window(window: &Window) -> bool {
     window.layer == spool_domain::WindowLayer::Normal
         && window.cg_bounds.is_some_and(|bounds| {
@@ -712,18 +887,42 @@ fn is_real_window(window: &Window) -> bool {
         })
 }
 
-/// Whether one application's successful `AXWindows` read was an empty subset.
+/// Whether one application's successful `AXWindows` read covered fewer windows
+/// than the inventory reports on-screen.
 ///
-/// An empty array is only a gap when the WindowServer still reports real
-/// windows for the application; otherwise the application really has none and
-/// recording it would bury the signal under menubar agents.
+/// A gap is only recorded when the WindowServer still reports real windows for
+/// the application; otherwise the application really has none and recording it
+/// would bury the signal under menubar agents. The enumeration count is a
+/// heuristic: `AXWindows` can list panels that are not real windows, so
+/// [`EnumerationGapReason::PartialEnumeration`] is diagnostic only and never
+/// deletes or downgrades a fact.
 fn enumeration_gap(
     pid: ProcessId,
     real_windows: usize,
+    on_screen_windows: usize,
     enumerated_windows: usize,
 ) -> Option<WindowEnumerationGap> {
-    (real_windows > 0 && enumerated_windows == 0)
-        .then_some(WindowEnumerationGap { pid, real_windows })
+    if real_windows == 0 {
+        return None;
+    }
+    let reason = if enumerated_windows == 0 {
+        if on_screen_windows == 0 {
+            EnumerationGapReason::NoOnScreenWindow
+        } else {
+            EnumerationGapReason::EmptyOnScreenEnumeration
+        }
+    } else if enumerated_windows < on_screen_windows {
+        EnumerationGapReason::PartialEnumeration
+    } else {
+        return None;
+    };
+    Some(WindowEnumerationGap {
+        pid,
+        real_windows,
+        on_screen_windows,
+        enumerated_windows,
+        reason,
+    })
 }
 
 fn capture_focused() -> Result<Option<FocusedWindowSnapshot>, ReadError> {
@@ -758,11 +957,13 @@ fn focused_snapshot(
 #[cfg(test)]
 mod tests {
     use super::{
-        FocusedWindowSnapshot, RecentFocusedWindow, RecentWindowFact, SnapshotCacheState,
-        WindowEnumerationGap, WindowSnapshot, enumeration_gap, focused_snapshot,
-        real_window_counts,
+        EnumerationGapReason, FocusedWindowSnapshot, RecentFocusedWindow, RecentWindowFact,
+        SnapshotCacheState, WindowEnumerationGap, WindowSnapshot, enumeration_gap,
+        focused_snapshot, on_screen_window_counts, real_window_counts, skips_ax_enumeration,
     };
-    use spool_domain::{ProcessId, ReadError, RecentWindowSnapshot, Window, WindowId};
+    use spool_domain::{
+        ProcessId, ReadError, RecentWindowSnapshot, Window, WindowFactAge, WindowId,
+    };
 
     /// The window identity and its AX facts are separate reads. A host whose
     /// AX can name the focused window but not read one of its attributes must
@@ -790,6 +991,7 @@ mod tests {
             windows: Vec::new(),
             windows_by_id: Default::default(),
             facts_by_window: Default::default(),
+            facts_age_by_window: Default::default(),
             errors_by_window: Default::default(),
             errors_by_pid: Default::default(),
             enumeration_gaps: Vec::new(),
@@ -1018,6 +1220,9 @@ mod tests {
                     is_on_screen: true,
                     is_minimized: false,
                     is_hidden: false,
+                    facts_age: WindowFactAge::Current {
+                        generation: request.id,
+                    },
                 },
             }),
             "the last known per-window fact must remain readable after invalidation"
@@ -1062,6 +1267,9 @@ mod tests {
                     is_on_screen: true,
                     is_minimized: false,
                     is_hidden: false,
+                    facts_age: WindowFactAge::Current {
+                        generation: second.id,
+                    },
                 },
             }),
             "a newer published generation must replace the remembered fact"
@@ -1072,6 +1280,281 @@ mod tests {
     fn recent_window_fact_is_unknown_before_any_snapshot() {
         let state = SnapshotCacheState::default();
         assert_eq!(state.recent_window_fact(WindowId(7)), None);
+    }
+
+    fn inventory_window(window_id: WindowId, pid: ProcessId, is_on_screen: bool) -> Window {
+        Window {
+            id: window_id,
+            pid,
+            app_name: Some("Terminal".into()),
+            layer: spool_domain::WindowLayer::Normal,
+            is_on_screen,
+            snapshot: None,
+            cg_bounds: None,
+        }
+    }
+
+    /// One generation whose inventory contains exactly these windows; only the
+    /// windows in `enumerated` also carry facts, like a Space-scoped
+    /// `AXWindows` read.
+    fn generation_snapshot(
+        windows: Vec<Window>,
+        enumerated: &[(WindowId, spool_domain::Rect)],
+        hidden: &[ProcessId],
+    ) -> WindowSnapshot {
+        let mut snapshot = snapshot();
+        snapshot.windows_by_id = windows
+            .iter()
+            .cloned()
+            .map(|window| (window.id, window))
+            .collect();
+        snapshot.windows = windows;
+        for (window_id, frame) in enumerated {
+            snapshot.facts_by_window.insert(
+                *window_id,
+                crate::accessibility::AXWindowFacts {
+                    title: Some(format!("title {}", window_id.0)),
+                    frame: Some(*frame),
+                    is_minimized: true,
+                    ..Default::default()
+                },
+            );
+        }
+        snapshot.hidden_by_pid = hidden.iter().map(|pid| (*pid, true)).collect();
+        snapshot
+    }
+
+    /// Publish one generation the way the worker loop does: prepare, take the
+    /// request, publish, consume.
+    fn publish_generation(
+        state: &mut SnapshotCacheState,
+        snapshot: WindowSnapshot,
+    ) -> super::RefreshRequest {
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        assert!(state.publish(request, snapshot));
+        state.consume();
+        request
+    }
+
+    /// ADR-0034: a window this generation did not enumerate keeps its
+    /// Accessibility facts but every inventory/AppKit field is refreshed, so
+    /// `dump` can no longer report a window on another Space as on-screen.
+    #[test]
+    fn a_retained_fact_refreshes_on_screen_and_hidden_from_the_current_generation() {
+        let mut state = SnapshotCacheState::default();
+        let rect = spool_domain::Rect::new(10.0, 20.0, 300.0, 400.0);
+        let first = publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[(WindowId(7), rect)],
+                &[],
+            ),
+        );
+        let fact = state.recent_window_fact(WindowId(7)).expect("current fact");
+        assert_eq!(
+            fact.snapshot.facts_age,
+            WindowFactAge::Current {
+                generation: first.id
+            }
+        );
+        assert!(fact.snapshot.is_on_screen);
+        assert!(!fact.snapshot.is_hidden);
+
+        let second = publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), false)],
+                &[],
+                &[ProcessId(1)],
+            ),
+        );
+        assert!(second.id > first.id);
+        let fact = state
+            .recent_window_fact(WindowId(7))
+            .expect("retained fact");
+        assert_eq!(
+            fact.snapshot.facts_age,
+            WindowFactAge::Retained {
+                generation: first.id
+            },
+            "the generation that actually read the AX facts is the one reported"
+        );
+        assert!(
+            !fact.snapshot.is_on_screen,
+            "on-screen must follow this generation's inventory, never the retained read"
+        );
+        assert!(
+            fact.snapshot.is_hidden,
+            "hidden is an AppKit fact refreshed every generation"
+        );
+        assert_eq!(fact.snapshot.title.as_deref(), Some("title 7"));
+        assert_eq!(fact.snapshot.frame, Some(rect));
+    }
+
+    /// Only a successful inventory read may delete a retained fact.
+    #[test]
+    fn a_window_absent_from_a_successful_inventory_is_pruned() {
+        let mut state = SnapshotCacheState::default();
+        publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[(WindowId(7), spool_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+                &[],
+            ),
+        );
+        publish_generation(&mut state, generation_snapshot(Vec::new(), &[], &[]));
+        assert_eq!(
+            state.recent_window_fact(WindowId(7)),
+            None,
+            "a window the WindowServer no longer lists anywhere must not keep its facts"
+        );
+        assert!(!state.retained_window_facts.contains_key(&WindowId(7)));
+    }
+
+    /// A failed generation is a missing read, not an empty world.
+    #[test]
+    fn a_failed_generation_neither_prunes_nor_ages_the_ledger() {
+        let mut state = SnapshotCacheState::default();
+        let rect = spool_domain::Rect::new(0.0, 0.0, 40.0, 50.0);
+        let first = publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[(WindowId(7), rect)],
+                &[],
+            ),
+        );
+
+        assert!(state.prepare().is_none());
+        let request = state.next_refresh().expect("refresh is in flight");
+        assert!(state.publish(
+            request,
+            WindowSnapshot::failed(ReadError::AccessibilityDenied)
+        ));
+        state.consume();
+        assert!(
+            state.recent_window_fact(WindowId(7)).is_some(),
+            "losing Accessibility must not erase facts the user could still be looking at"
+        );
+
+        let recovered = publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[],
+                &[],
+            ),
+        );
+        assert!(recovered.id > request.id);
+        assert_eq!(
+            state
+                .recent_window_fact(WindowId(7))
+                .expect("retained fact")
+                .snapshot
+                .facts_age,
+            WindowFactAge::Retained {
+                generation: first.id
+            },
+            "the first recovered generation still reports the old read generation"
+        );
+    }
+
+    /// A WindowID the system reused belongs to a different window; inheriting
+    /// the previous title/frame would describe a window that no longer exists.
+    #[test]
+    fn a_reused_window_id_does_not_inherit_retained_facts() {
+        let mut state = SnapshotCacheState::default();
+        publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[(WindowId(7), spool_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+                &[],
+            ),
+        );
+        publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(2), true)],
+                &[],
+                &[],
+            ),
+        );
+        assert_eq!(
+            state.recent_window_fact(WindowId(7)),
+            None,
+            "the same id under a new owner is a different window"
+        );
+    }
+
+    /// Retained facts are diagnostic only: the snapshot's current-fact map must
+    /// not grow an entry, because `live_window`/layout read exactly that map.
+    #[test]
+    fn retained_facts_never_enter_the_current_fact_map() {
+        let mut state = SnapshotCacheState::default();
+        publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[(WindowId(7), spool_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+                &[],
+            ),
+        );
+        publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[],
+                &[],
+            ),
+        );
+
+        let snapshot = state.current().expect("published snapshot");
+        assert!(
+            !snapshot.facts_by_window.contains_key(&WindowId(7)),
+            "a retained fact is not a current fact"
+        );
+        assert_eq!(
+            snapshot.facts_age_by_window.get(&WindowId(7)),
+            Some(&WindowFactAge::Retained { generation: 1 }),
+            "the age map names the generation that read it"
+        );
+        assert!(state.recent_window_fact(WindowId(7)).is_some());
+    }
+
+    /// An older generation whose publish is rejected must not advance ages or
+    /// prune: the newer invalidation already owns the ledger.
+    #[test]
+    fn a_rejected_older_generation_leaves_the_ledger_untouched() {
+        let mut state = SnapshotCacheState::default();
+        let first = publish_generation(
+            &mut state,
+            generation_snapshot(
+                vec![inventory_window(WindowId(7), ProcessId(1), true)],
+                &[(WindowId(7), spool_domain::Rect::new(0.0, 0.0, 10.0, 10.0))],
+                &[],
+            ),
+        );
+        let before = state.recent_window_fact(WindowId(7));
+
+        // A refresh captured before the invalidation finishes afterwards with
+        // an empty inventory; it must be discarded, not prune the window.
+        assert!(state.prepare().is_none());
+        let stale = state.next_refresh().expect("refresh is in flight");
+        state.invalidate();
+        assert!(!state.publish(stale, generation_snapshot(Vec::new(), &[], &[])));
+
+        assert_eq!(state.recent_window_fact(WindowId(7)), before);
+        assert_eq!(
+            state
+                .retained_window_facts
+                .get(&WindowId(7))
+                .map(|f| f.read_generation),
+            Some(first.id)
+        );
     }
 
     #[test]
@@ -1263,13 +1746,15 @@ mod tests {
     /// agent would be reported on every snapshot.
     #[test]
     fn an_empty_enumeration_over_real_windows_is_recorded_as_unenumerated() {
+        let mut on_screen = cg_window(
+            1,
+            7,
+            spool_domain::WindowLayer::Normal,
+            spool_domain::Rect::new(0.0, 0.0, 900.0, 600.0),
+        );
+        on_screen.is_on_screen = true;
         let windows = [
-            cg_window(
-                1,
-                7,
-                spool_domain::WindowLayer::Normal,
-                spool_domain::Rect::new(0.0, 0.0, 900.0, 600.0),
-            ),
+            on_screen,
             // A per-application helper strip, not a window the user sees.
             cg_window(
                 2,
@@ -1306,23 +1791,77 @@ mod tests {
             "Spool's own windows are excluded like everywhere else in the capture"
         );
 
+        let on_screen = on_screen_window_counts(&windows, ProcessId(999));
+        assert_eq!(on_screen.get(&ProcessId(7)), Some(&1));
+        assert!(
+            !on_screen.contains_key(&ProcessId(8)),
+            "a helper strip is never an on-screen real window"
+        );
+
         assert_eq!(
-            enumeration_gap(ProcessId(7), 1, 0),
+            enumeration_gap(ProcessId(7), 1, 1, 0),
             Some(WindowEnumerationGap {
                 pid: ProcessId(7),
                 real_windows: 1,
+                on_screen_windows: 1,
+                enumerated_windows: 0,
+                reason: EnumerationGapReason::EmptyOnScreenEnumeration,
             }),
-            "an empty AXWindows over a real window is a gap, not a windowless application"
+            "an empty AXWindows over an on-screen window is a gap, not a windowless application"
         );
         assert_eq!(
-            enumeration_gap(ProcessId(7), 1, 1),
+            enumeration_gap(ProcessId(7), 1, 1, 1),
             None,
-            "enumerating any window proves the application was enumerated"
+            "enumerating every on-screen window proves the application was enumerated"
         );
         assert_eq!(
-            enumeration_gap(ProcessId(8), 0, 0),
+            enumeration_gap(ProcessId(8), 0, 0, 0),
             None,
             "an application the WindowServer gives no real window is genuinely windowless"
+        );
+    }
+
+    #[test]
+    fn gap_reasons_distinguish_off_screen_from_not_yet_enumerated() {
+        assert_eq!(
+            enumeration_gap(ProcessId(3), 2, 0, 0).map(|gap| gap.reason),
+            Some(EnumerationGapReason::NoOnScreenWindow),
+            "real windows but none on-screen means another Space (or minimized/hidden)"
+        );
+        assert_eq!(
+            enumeration_gap(ProcessId(3), 2, 2, 0).map(|gap| gap.reason),
+            Some(EnumerationGapReason::EmptyOnScreenEnumeration),
+            "on-screen windows the enumeration has not caught up with are a different gap"
+        );
+        assert_eq!(
+            enumeration_gap(ProcessId(3), 3, 3, 1).map(|gap| gap.reason),
+            Some(EnumerationGapReason::PartialEnumeration),
+            "fewer enumerated than on-screen is a partial enumeration signal"
+        );
+        assert_eq!(
+            enumeration_gap(ProcessId(3), 3, 1, 1),
+            None,
+            "enumerating every on-screen window is not a gap even when the application owns more"
+        );
+    }
+
+    #[test]
+    fn offscreen_prefilter_is_disabled_until_real_machine_evidence() {
+        assert!(
+            !skips_ax_enumeration(super::SKIP_OFFSCREEN_AX_ENUMERATION, 0),
+            "the prefilter stays off until a real-machine comparison confirms kCGWindowIsOnscreen"
+        );
+        assert!(
+            !skips_ax_enumeration(super::SKIP_OFFSCREEN_AX_ENUMERATION, 2),
+            "an application with on-screen windows is always read"
+        );
+        assert!(
+            skips_ax_enumeration(true, 0),
+            "when enabled, a pid without on-screen windows is skipped"
+        );
+        assert!(
+            !skips_ax_enumeration(true, 1),
+            "when enabled, one on-screen window still needs the AX read"
         );
     }
 }

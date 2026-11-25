@@ -107,9 +107,10 @@ fn write_window(output: &mut String, window: &DumpWindow, widths: &WindowWidths)
     .unwrap();
     writeln!(
         output,
-        "{DETAIL_INDENT}pid={}  onscreen={}  visible={}  space=#{}  standin-real={}  parked-at={}  slot-profile={}  ignored={}",
+        "{DETAIL_INDENT}pid={}  onscreen={}  {}  visible={}  space=#{}  standin-real={}  parked-at={}  slot-profile={}  ignored={}",
         optional_number(window.pid),
         yes_no(window.onscreen),
+        facts_label(window),
         visibility_label(window.visible),
         window.space_id,
         window
@@ -174,8 +175,25 @@ fn app_label(window: &DumpWindow) -> String {
     window.app_name.clone().unwrap_or_else(|| "-".into())
 }
 
+/// A retained title is marked with `~`: it comes from an older generation and
+/// must not be read as what the window shows right now.
 fn title_label(window: &DumpWindow) -> String {
-    window.title.clone().unwrap_or_else(|| "-".into())
+    let title = window.title.clone().unwrap_or_else(|| "-".into());
+    if window.facts_age.is_some_and(|age| age.retained) {
+        format!("{title}~")
+    } else {
+        title
+    }
+}
+
+/// `facts@N` is the generation that read the AX facts; `~` marks a retained
+/// read, and `-` means there are no AX facts to show.
+fn facts_label(window: &DumpWindow) -> String {
+    match window.facts_age {
+        Some(age) if age.retained => format!("facts@{}~", age.generation),
+        Some(age) => format!("facts@{}", age.generation),
+        None => "facts=-".into(),
+    }
 }
 
 fn optional_number(value: Option<i32>) -> String {
@@ -259,6 +277,7 @@ mod tests {
             parked: false,
             standin: false,
             onscreen: true,
+            facts_age: None,
             visible: Some(true),
             focused,
             slot_ratios: vec![0.618],
@@ -282,6 +301,7 @@ mod tests {
             parked: false,
             standin: false,
             onscreen: true,
+            facts_age: None,
             visible: Some(true),
             focused: false,
             slot_ratios: vec![0.618],
@@ -398,7 +418,10 @@ mod tests {
         assert!(output.contains("parked=yes"), "{output}");
         assert!(output.contains("real=1919,1079 960x1055"), "{output}");
         assert!(output.contains("parked-at=1919,1079 960x1055"), "{output}");
-        assert!(output.contains("onscreen=no  visible=no"), "{output}");
+        assert!(
+            output.contains("onscreen=no  facts=-  visible=no"),
+            "{output}"
+        );
     }
 
     /// `onscreen` keeps the WindowServer fact while `visible` answers the
@@ -414,12 +437,37 @@ mod tests {
 
         let output = render_dump(&single_space(vec![elsewhere, unreadable]));
         assert!(
-            output.contains("onscreen=yes  visible=no"),
+            output.contains("onscreen=yes  facts=-  visible=no"),
             "another Space's on-screen window is not visible here:\n{output}"
         );
         assert!(
-            output.contains("onscreen=no  visible=unknown"),
+            output.contains("onscreen=no  facts=-  visible=unknown"),
             "an unreadable Space membership is unknown, not a default:\n{output}"
+        );
+    }
+
+    /// A retained fact prints the generation that read it and marks the title,
+    /// so nobody reads an old title as what the window shows now.
+    #[test]
+    fn retained_facts_print_their_generation_and_mark_the_title() {
+        let mut retained = tiling_window(3, 0, false);
+        retained.title = Some("old title".into());
+        retained.facts_age = Some(spool_ipc::DumpFactAge {
+            generation: 7,
+            retained: true,
+        });
+        let mut current = floating_window(8);
+        current.facts_age = Some(spool_ipc::DumpFactAge {
+            generation: 9,
+            retained: false,
+        });
+
+        let output = render_dump(&single_space(vec![retained, current]));
+        assert!(output.contains("old title~"), "{output}");
+        assert!(output.contains("facts@7~"), "{output}");
+        assert!(
+            output.contains("facts@9  "),
+            "current facts carry no tilde: {output}"
         );
     }
 

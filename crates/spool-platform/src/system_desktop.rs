@@ -46,6 +46,15 @@ impl EnumerationGapReporter {
         }
     }
 
+    /// One aggregated `Notice` per generation, plus one `Debug` line per
+    /// application that generation has not reported yet.
+    ///
+    /// Generations are event-driven (activation, launch, quit, hide, Space
+    /// change, write invalidation), so staying on one Space used to repeat the
+    /// same per-application `Notice` for every generation. The gap still
+    /// explains where retained facts come from, but its value is the state
+    /// change, not the repetition: the summary carries the count and PIDs, and
+    /// per-application detail stays at `Debug`.
     fn report(
         &self,
         snapshot_generation: u64,
@@ -61,16 +70,41 @@ impl EnumerationGapReporter {
         // Only the newest generation can still be read; older entries can
         // never suppress a later report, so drop them instead of growing.
         reported.retain(|(generation, _)| *generation == snapshot_generation);
-        for gap in gaps {
-            if !reported.insert((snapshot_generation, gap.pid)) {
-                continue;
-            }
+        let fresh = gaps
+            .iter()
+            .filter(|gap| reported.insert((snapshot_generation, gap.pid)))
+            .collect::<Vec<_>>();
+        if fresh.is_empty() {
+            return;
+        }
+
+        let mut summary = BTreeMap::new();
+        summary.insert("count".into(), fresh.len().to_string());
+        summary.insert(
+            "pids".into(),
+            fresh
+                .iter()
+                .map(|gap| gap.pid.0.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        self.diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            "AXWindows left windows unenumerated: they are on another Space or the enumeration has not caught up",
+            summary,
+            BTreeMap::new(),
+        ));
+
+        for gap in fresh {
             let mut fields = BTreeMap::new();
             fields.insert("pid".into(), gap.pid.0.to_string());
             fields.insert("windows".into(), gap.real_windows.to_string());
+            fields.insert("on_screen".into(), gap.on_screen_windows.to_string());
+            fields.insert("enumerated".into(), gap.enumerated_windows.to_string());
+            fields.insert("reason".into(), gap.reason.as_str().into());
             self.diagnostics.report(DiagnosticEvent::new(
-                DiagnosticLevel::Notice,
-                "AXWindows enumerated no window: the application has no on-screen window on the active Space",
+                DiagnosticLevel::Debug,
+                "AXWindows did not enumerate every on-screen window of this application",
                 fields,
                 BTreeMap::new(),
             ));
@@ -687,7 +721,7 @@ fn rects_intersect(display: spool_domain::Rect, window: Option<spool_domain::Rec
 mod tests {
     use super::{EnumerationGapReporter, select_standard_windows};
     use crate::accessibility::AXWindowFacts;
-    use crate::window_snapshot::{WindowEnumerationGap, WindowSnapshot};
+    use crate::window_snapshot::{EnumerationGapReason, WindowEnumerationGap, WindowSnapshot};
     use spool_domain::{
         DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProcessId, ReadError, Rect, Window,
         WindowFilterOptions, WindowId, WindowLayer,
@@ -733,6 +767,7 @@ mod tests {
             windows,
             windows_by_id,
             facts_by_window,
+            facts_age_by_window: HashMap::new(),
             errors_by_window,
             errors_by_pid,
             enumeration_gaps: Vec::new(),
@@ -846,44 +881,49 @@ mod tests {
         }
     }
 
-    /// One snapshot generation is read once per visible display, so a gap must
-    /// produce one line per application per snapshot — not one per read.
+    fn gap(pid: i32, real: usize, on_screen: usize, enumerated: usize) -> WindowEnumerationGap {
+        WindowEnumerationGap {
+            pid: ProcessId(pid),
+            real_windows: real,
+            on_screen_windows: on_screen,
+            enumerated_windows: enumerated,
+            reason: EnumerationGapReason::NoOnScreenWindow,
+        }
+    }
+
+    /// Generations are event-driven and one generation is read once per
+    /// visible display, so the diagnostics must not repeat per read or per
+    /// application: one aggregated `Notice` plus one `Debug` per application
+    /// per generation.
     #[test]
-    fn an_enumeration_gap_is_reported_once_per_application_per_snapshot() {
+    fn an_enumeration_gap_is_summarized_once_per_generation() {
         let recorded = Recorded::default();
         let events = Arc::clone(&recorded.0);
         let reporter = EnumerationGapReporter::new(Arc::new(recorded));
-        let gaps = [
-            WindowEnumerationGap {
-                pid: ProcessId(7),
-                real_windows: 3,
-            },
-            WindowEnumerationGap {
-                pid: ProcessId(8),
-                real_windows: 1,
-            },
-        ];
+        let gaps = [gap(7, 3, 0, 0), gap(8, 1, 0, 0)];
 
         reporter.report(4, &gaps);
         reporter.report(4, &gaps);
-        assert_eq!(
-            events.lock().expect("events").len(),
-            2,
-            "a repeated read of the same generation must not repeat its diagnostics"
-        );
         {
             let events = events.lock().expect("events");
-            assert_eq!(events[0].level, DiagnosticLevel::Notice);
-            assert!(
-                events[0]
-                    .message
-                    .contains("no on-screen window on the active Space"),
-                "the diagnostic must say why AXWindows was empty: {}",
-                events[0].message
-            );
-            assert_eq!(events[0].fields.get("pid").map(String::as_str), Some("7"));
             assert_eq!(
-                events[0].fields.get("windows").map(String::as_str),
+                events.len(),
+                3,
+                "one summary Notice plus one Debug line per application, once per generation"
+            );
+            assert_eq!(events[0].level, DiagnosticLevel::Notice);
+            assert_eq!(events[0].fields.get("count").map(String::as_str), Some("2"));
+            assert_eq!(
+                events[0].fields.get("pids").map(String::as_str),
+                Some("7,8")
+            );
+            assert_eq!(events[1].level, DiagnosticLevel::Debug);
+            assert_eq!(
+                events[1].fields.get("reason").map(String::as_str),
+                Some("no_on_screen_window")
+            );
+            assert_eq!(
+                events[1].fields.get("windows").map(String::as_str),
                 Some("3")
             );
         }
@@ -891,7 +931,7 @@ mod tests {
         reporter.report(5, &gaps);
         assert_eq!(
             events.lock().expect("events").len(),
-            4,
+            6,
             "a later generation is a new fact and is reported again"
         );
     }
