@@ -2,7 +2,7 @@
 
 use crate::{
     DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, SpaceSwitchOutcome,
-    Window, WindowFilterOptions, WindowId, WindowLimits,
+    Window, WindowFilterOptions, WindowId, WindowLimits, WindowLimitsAvailability,
 };
 use std::collections::BTreeMap;
 
@@ -253,6 +253,17 @@ pub trait WindowReading {
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError>;
+
+    /// Which source can answer size limits on this host.
+    ///
+    /// Used only to record one diagnostic when Accessibility cannot report
+    /// `AXMinSize` / `AXMaxSize`; layout keeps reading [`Self::size_limits`]
+    /// and its existing unknown-constraint fallback. The default is
+    /// [`WindowLimitsAvailability::Unknown`] so fakes never claim a source
+    /// they did not probe.
+    fn window_limits_availability(&self) -> WindowLimitsAvailability {
+        WindowLimitsAvailability::Unknown
+    }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError>;
 

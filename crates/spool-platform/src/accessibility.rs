@@ -3,13 +3,137 @@ use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
 use objc2_foundation::{NSPoint, NSSize};
 use spool_domain::{
     ControlAvailability, LiveWindow, ProcessId, ReadError, Rect, StandInControlCapabilities,
-    Window, WindowId, WindowLimits, WindowWriteError,
+    Window, WindowId, WindowLimits, WindowLimitsAvailability, WindowWriteError,
 };
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;
 static ENHANCED_UI_WRITE_LOCK: Mutex<()> = Mutex::new(());
+
+const AVAILABILITY_UNKNOWN: u8 = 0;
+const AVAILABILITY_AVAILABLE: u8 = 1;
+const AVAILABILITY_UNSUPPORTED: u8 = 2;
+
+/// Process-wide memory of whether one optional AX attribute can answer.
+///
+/// `AXMinSize` / `AXMaxSize` are absent from every macOS 27 window element the
+/// AX survey probed (five applications, ten reads per attribute wherever a
+/// window was reachable, none among the 28–29 advertised attribute names; see
+/// `.scratch/ax-api-survey/ax-limits-availability.md`). Accessibility reports
+/// that as `kAXErrorAttributeUnsupported` (-25205), a property of the element
+/// type rather than of one window: no later window can answer either. Paying
+/// that discovery once per process instead of once per window per snapshot
+/// generation is the whole point of this cache.
+///
+/// Only an explicit `AttributeUnsupported` answer is remembered as
+/// unsupported. A timeout or a permission denial leaves the attribute unknown
+/// so the next read retries, and any answered read records `Available`; every
+/// later window is still read because the value is per-window.
+#[derive(Debug)]
+pub(crate) struct AttributeAvailabilityCache {
+    state: AtomicU8,
+}
+
+impl AttributeAvailabilityCache {
+    pub(crate) const fn new() -> Self {
+        Self {
+            state: AtomicU8::new(AVAILABILITY_UNKNOWN),
+        }
+    }
+
+    pub(crate) fn state(&self) -> AttributeAvailability {
+        match self.state.load(Ordering::Relaxed) {
+            AVAILABILITY_AVAILABLE => AttributeAvailability::Available,
+            AVAILABILITY_UNSUPPORTED => AttributeAvailability::Unsupported,
+            _ => AttributeAvailability::Unknown,
+        }
+    }
+
+    /// Read through the cache.
+    ///
+    /// While support is unknown this runs `read` once and remembers the
+    /// conclusion; afterwards an unsupported attribute costs no AX round trip
+    /// at all. Two threads racing the first probe can both read, but the
+    /// conclusion they store is the same, so the cost is bounded and the state
+    /// never regresses.
+    fn read<T>(&self, read: &mut impl FnMut() -> AttributeRead<T>) -> Result<Option<T>, ReadError> {
+        match self.state() {
+            AttributeAvailability::Unsupported => Ok(None),
+            AttributeAvailability::Available => apply_attribute_read(read()),
+            AttributeAvailability::Unknown => {
+                let outcome = read();
+                match &outcome {
+                    AttributeRead::Read(_) => {
+                        self.state.store(AVAILABILITY_AVAILABLE, Ordering::Relaxed)
+                    }
+                    AttributeRead::Unsupported => self
+                        .state
+                        .store(AVAILABILITY_UNSUPPORTED, Ordering::Relaxed),
+                    // An unreadable attempt says nothing about support, so the
+                    // next read probes again instead of skipping forever.
+                    AttributeRead::Failed(_) => {}
+                }
+                apply_attribute_read(outcome)
+            }
+        }
+    }
+}
+
+/// A process-wide cache shared by every window and every `SystemDesktop`.
+static MIN_SIZE_AVAILABILITY: AttributeAvailabilityCache = AttributeAvailabilityCache::new();
+static MAX_SIZE_AVAILABILITY: AttributeAvailabilityCache = AttributeAvailabilityCache::new();
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum AttributeAvailability {
+    Unknown,
+    Available,
+    Unsupported,
+}
+
+/// One attempt to read an optional AX attribute.
+#[derive(Debug)]
+enum AttributeRead<T> {
+    /// Accessibility answered. `None` is a legitimate `kAXErrorNoValue`.
+    Read(Option<T>),
+    /// `kAXErrorAttributeUnsupported`: this element type does not have it.
+    Unsupported,
+    /// The read failed for a reason that may clear; retry on a later read.
+    Failed(ReadError),
+}
+
+fn apply_attribute_read<T>(outcome: AttributeRead<T>) -> Result<Option<T>, ReadError> {
+    match outcome {
+        AttributeRead::Read(value) => Ok(value),
+        AttributeRead::Unsupported => Ok(None),
+        AttributeRead::Failed(error) => Err(error),
+    }
+}
+
+/// Whether Accessibility can report window size limits at all on this host.
+///
+/// Both attributes must have concluded `Unsupported` before the answer is
+/// [`WindowLimitsAvailability::WindowServerOnly`]; one supported attribute still
+/// makes Accessibility a source.
+pub(crate) fn window_limits_availability() -> WindowLimitsAvailability {
+    combine_window_limits_availability(MIN_SIZE_AVAILABILITY.state(), MAX_SIZE_AVAILABILITY.state())
+}
+
+fn combine_window_limits_availability(
+    min: AttributeAvailability,
+    max: AttributeAvailability,
+) -> WindowLimitsAvailability {
+    match (min, max) {
+        (AttributeAvailability::Unsupported, AttributeAvailability::Unsupported) => {
+            WindowLimitsAvailability::WindowServerOnly
+        }
+        (AttributeAvailability::Available, _) | (_, AttributeAvailability::Available) => {
+            WindowLimitsAvailability::Accessibility
+        }
+        _ => WindowLimitsAvailability::Unknown,
+    }
+}
 
 unsafe extern "C" {
     fn _AXUIElementGetWindow(element: &AXUIElement, window_id: *mut u32) -> AXError;
@@ -234,8 +358,17 @@ fn first_matching_candidate<T>(
 }
 
 pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadError> {
-    let min_size = size_attribute(element, "AXMinSize")?;
-    let max_size = size_attribute(element, "AXMaxSize")?;
+    // `AXMinSize` / `AXMaxSize` are unsupported on macOS 27 (see
+    // `MIN_SIZE_AVAILABILITY`), so these two reads cost one probe per process
+    // and then nothing. `AXIdentifier` deliberately stays a plain read:
+    // `kAXErrorNoValue` (-25212) is a legitimate per-window answer, and some
+    // applications (Ghostty, Terminal) do expose a value while others do not,
+    // so caching a "no identifier" conclusion would break auxiliary-panel
+    // detection for every other application.
+    let min_size =
+        MIN_SIZE_AVAILABILITY.read(&mut || size_attribute_outcome(element, "AXMinSize"))?;
+    let max_size =
+        MAX_SIZE_AVAILABILITY.read(&mut || size_attribute_outcome(element, "AXMaxSize"))?;
     Ok(AXWindowFacts {
         frame: frame(element),
         title: string_attribute(element, "AXTitle")?.filter(|title| !title.is_empty()),
@@ -787,10 +920,23 @@ pub(crate) fn copy_attribute(
     element: &AXUIElement,
     name: &str,
 ) -> Result<Option<CFRetained<CFType>>, ReadError> {
+    copy_attribute_with_error(element, name).1
+}
+
+/// [`copy_attribute`] with the raw AX error retained.
+///
+/// The cache that keeps `AXMinSize` / `AXMaxSize` from being read on every
+/// snapshot must tell `kAXErrorAttributeUnsupported` (the attribute does not
+/// exist on this element type) apart from `kAXErrorNoValue` (the attribute
+/// exists and legitimately has no value).
+fn copy_attribute_with_error(
+    element: &AXUIElement,
+    name: &str,
+) -> (AXError, Result<Option<CFRetained<CFType>>, ReadError>) {
     let attribute = CFString::from_str(name);
     let mut raw: *const CFType = ptr::null();
     let error = unsafe { element.copy_attribute_value(&attribute, NonNull::from(&mut raw)) };
-    match error {
+    let result = match error {
         AXError::Success => NonNull::new(raw as *mut CFType)
             .map(|pointer| unsafe { CFRetained::from_raw(pointer) })
             .map(Some)
@@ -799,6 +945,36 @@ pub(crate) fn copy_attribute(
         AXError::APIDisabled => Err(ReadError::AccessibilityDenied),
         AXError::CannotComplete => Err(ReadError::Timeout(format!("AX attribute {name}"))),
         other => Err(ax_error(other, name)),
+    };
+    (error, result)
+}
+
+/// Read an optional size attribute, keeping "unsupported" distinct.
+fn size_attribute_outcome(element: &AXUIElement, name: &str) -> AttributeRead<spool_domain::Size> {
+    let (error, result) = copy_attribute_with_error(element, name);
+    if error == AXError::AttributeUnsupported {
+        return AttributeRead::Unsupported;
+    }
+    let value = match result {
+        Ok(Some(value)) => value,
+        Ok(None) => return AttributeRead::Read(None),
+        Err(error) => return AttributeRead::Failed(error),
+    };
+    let value = match value.downcast::<AXValue>() {
+        Ok(value) => value,
+        Err(_) => {
+            return AttributeRead::Failed(ReadError::Platform(format!(
+                "AX attribute {name} was not an AXValue"
+            )));
+        }
+    };
+    let mut size = NSSize::new(0.0, 0.0);
+    if unsafe { value.value(AXValueType::CGSize, NonNull::from(&mut size).cast()) } {
+        AttributeRead::Read(Some(spool_domain::Size::new(size.width, size.height)))
+    } else {
+        AttributeRead::Failed(ReadError::Platform(format!(
+            "AX attribute {name} could not decode a size"
+        )))
     }
 }
 
@@ -816,20 +992,9 @@ fn size_attribute(
     element: &AXUIElement,
     name: &str,
 ) -> Result<Option<spool_domain::Size>, ReadError> {
-    let Some(value) = copy_attribute(element, name)? else {
-        return Ok(None);
-    };
-    let value = value
-        .downcast::<AXValue>()
-        .map_err(|_| ReadError::Platform(format!("AX attribute {name} was not an AXValue")))?;
-    let mut size = NSSize::new(0.0, 0.0);
-    if unsafe { value.value(AXValueType::CGSize, NonNull::from(&mut size).cast()) } {
-        Ok(Some(spool_domain::Size::new(size.width, size.height)))
-    } else {
-        Err(ReadError::Platform(format!(
-            "AX attribute {name} could not decode a size"
-        )))
-    }
+    // The frame reads `AXSize`, which is supported everywhere; mapping an
+    // unsupported answer to `None` keeps its historical shape.
+    apply_attribute_read(size_attribute_outcome(element, name))
 }
 
 fn frame(element: &AXUIElement) -> Option<Rect> {
@@ -880,12 +1045,13 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ControlAvailability, ControlButtonAttempt, FocusSource, MESSAGING_TIMEOUT_SECONDS,
-        StandInControlCapabilities, ax_error, finish_control_with_button, first_matching_candidate,
-        focus_sources, merge_attempt_error, resolve_button_attempt, resolve_control_capabilities,
+        AXWindowFacts, ControlAvailability, ControlButtonAttempt, FocusSource,
+        MESSAGING_TIMEOUT_SECONDS, StandInControlCapabilities, apply_attribute_limits, ax_error,
+        finish_control_with_button, first_matching_candidate, focus_sources, merge_attempt_error,
+        resolve_button_attempt, resolve_control_capabilities,
     };
     use objc2_application_services::AXError;
-    use spool_domain::{ProcessId, ReadError, WindowId, WindowWriteError};
+    use spool_domain::{ProcessId, ReadError, WindowId, WindowLimits, WindowWriteError};
     use std::cell::Cell;
 
     /// `-25204` (`kAXErrorCannotComplete`) from the system-wide element must
@@ -1199,6 +1365,144 @@ mod tests {
                 WindowId(1),
             ),
             Ok(None)
+        );
+    }
+
+    // -----------------------------------------------------------------------
+    // Size-limit attribute availability
+    // -----------------------------------------------------------------------
+
+    use super::{
+        AttributeAvailability, AttributeAvailabilityCache, AttributeRead,
+        combine_window_limits_availability,
+    };
+
+    /// `AXMinSize` / `AXMaxSize` answer -25205 on every macOS 27 window, so the
+    /// process must pay for that discovery once, not once per window per
+    /// snapshot generation.
+    #[test]
+    fn an_unsupported_size_attribute_is_probed_once_per_process() {
+        let cache = AttributeAvailabilityCache::new();
+        let probes = Cell::new(0);
+        let mut read = || -> AttributeRead<f64> {
+            probes.set(probes.get() + 1);
+            AttributeRead::Unsupported
+        };
+
+        for _ in 0..8 {
+            assert_eq!(cache.read(&mut read), Ok(None));
+        }
+
+        assert_eq!(
+            probes.get(),
+            1,
+            "only the first read may reach Accessibility"
+        );
+        assert_eq!(cache.state(), AttributeAvailability::Unsupported);
+    }
+
+    /// -25212 (`kAXErrorNoValue`) means the attribute exists and has no value
+    /// on this window. It must not disable later windows: `AXIdentifier` is
+    /// exactly this case, where some applications answer and some do not.
+    #[test]
+    fn a_no_value_answer_keeps_the_attribute_available_for_later_windows() {
+        let cache = AttributeAvailabilityCache::new();
+        let probes = Cell::new(0);
+        let values = [None, Some("TerminalWindowRestoration")];
+        let mut read = || {
+            let value = values[probes.get().min(values.len() - 1)];
+            probes.set(probes.get() + 1);
+            AttributeRead::Read(value.map(str::to_string))
+        };
+
+        assert_eq!(cache.read(&mut read), Ok(None));
+        assert_eq!(
+            cache.read(&mut read),
+            Ok(Some("TerminalWindowRestoration".into()))
+        );
+
+        assert_eq!(
+            probes.get(),
+            2,
+            "a no-value answer is not a missing attribute"
+        );
+        assert_eq!(cache.state(), AttributeAvailability::Available);
+    }
+
+    /// A timeout or a denied read says nothing about support; the next read
+    /// must probe again instead of silently returning `None` forever.
+    #[test]
+    fn an_unreadable_probe_leaves_the_attribute_unknown() {
+        let cache = AttributeAvailabilityCache::new();
+        let probes = Cell::new(0);
+        let mut read = || {
+            probes.set(probes.get() + 1);
+            if probes.get() == 1 {
+                AttributeRead::Failed(ReadError::Timeout("AXMinSize".into()))
+            } else {
+                AttributeRead::Read(Some(320.0))
+            }
+        };
+
+        assert_eq!(
+            cache.read(&mut read),
+            Err(ReadError::Timeout("AXMinSize".into()))
+        );
+        assert_eq!(cache.state(), AttributeAvailability::Unknown);
+        assert_eq!(cache.read(&mut read), Ok(Some(320.0)));
+        assert_eq!(probes.get(), 2, "the retry must reach Accessibility");
+    }
+
+    /// Facts read from a window that cannot answer keep `WindowLimits` fully
+    /// unknown; no panic and no invented bound. SkyLight-supplied limits keep
+    /// their values through the conservative merge.
+    #[test]
+    fn unreadable_size_facts_leave_limits_unknown_without_panicking() {
+        let facts = AXWindowFacts::default();
+        let mut limits = WindowLimits::unknown();
+        apply_attribute_limits(&mut limits, &facts);
+        assert_eq!(limits, WindowLimits::unknown());
+        assert!(limits.any_unknown());
+
+        let skylight = WindowLimits::from_sizes(
+            Some(spool_domain::Size::new(320.0, 200.0)),
+            Some(spool_domain::Size::new(5_000.0, 4_000.0)),
+        );
+        let mut merged = skylight;
+        apply_attribute_limits(&mut merged, &facts);
+        assert_eq!(
+            merged, skylight,
+            "an absent AX attribute must not erase the WindowServer bound"
+        );
+    }
+
+    /// Both attributes have to conclude unsupported before the source is
+    /// SkyLight-only; one supported attribute still makes Accessibility a
+    /// source, and one pending probe leaves the answer unknown.
+    #[test]
+    fn window_limits_availability_needs_both_attributes_to_conclude() {
+        use AttributeAvailability::{Available, Unknown, Unsupported};
+        use spool_domain::WindowLimitsAvailability::{Accessibility, WindowServerOnly};
+
+        assert_eq!(
+            combine_window_limits_availability(Unsupported, Unsupported),
+            WindowServerOnly
+        );
+        assert_eq!(
+            combine_window_limits_availability(Unsupported, Available),
+            Accessibility
+        );
+        assert_eq!(
+            combine_window_limits_availability(Available, Available),
+            Accessibility
+        );
+        assert_eq!(
+            combine_window_limits_availability(Unsupported, Unknown),
+            spool_domain::WindowLimitsAvailability::Unknown
+        );
+        assert_eq!(
+            combine_window_limits_availability(Unknown, Unknown),
+            spool_domain::WindowLimitsAvailability::Unknown
         );
     }
 }

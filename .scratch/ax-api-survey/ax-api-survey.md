@@ -10,6 +10,10 @@
 1. **单次 AX 读的中位数是 8–30 µs，唯一例外是 `AXWindows`（75 µs 中位、均值 111 µs、最大 6 ms）。** `AXPosition` 17 µs、`AXSize` 15 µs、`AXTitle` 13 µs、`_AXUIElementGetWindow` 8.6 µs、`AXUIElementGetPid` 与 `AXValueGetValue` 是 0 µs（本地调用，不过 AX 服务器）。这些都是同步跨进程往返，所以"快"只是相对 500 ms 超时而言，**不等于可以每帧调用**。
 2. **一个快照代的 AX 部分是 24.9 ms 均值 / 22.7 ms 中位 / 33.2 ms p95**（12 个在屏 pid、25 个窗口、每个窗口 12 次读）。成本不由单次调用的中位数决定，而由长尾决定：个别应用单次 `AXWindows` 能到 6 ms，`control_capabilities` 能到 5.8 ms。
 3. **`AXMinSize` / `AXMaxSize` 在本机对每一个被查的应用都返回 `-25205`（attributeUnsupported），而且根本不在 `AXUIElementCopyAttributeNames` 的 28–29 个属性里。** 每个窗口每个快照为这两个"永远读不到"的属性花掉约 25 µs 和两次失败往返；尺寸限制实际来自 SkyLight。这两个读要么删掉，要么改成"探测一次即记住不支持"。
+   **后续（2026-11-25，已落地）：** 见 [`ax-limits-availability.md`](ax-limits-availability.md)。
+   五个应用各 10 次复核确认这是 macOS 27 窗口元素的普遍缺失，生产代码已改为进程级
+   "探测一次即缓存不支持"；`AXIdentifier` 的 `-25212` 经复核是合法的 noValue（部分应用有值），
+   因此仍按窗口读取。
 4. **系统级 `AXFocusedApplication` 在这台机器上 200/200 全部 `-25204`（cannotComplete），耗时 0.25 µs —— 它立即失败，不是超时。** 这与 `accessibility::focus_sources` 注释里 2026-11-24 的记录一致：系统级焦点查询在本机不可用，AppKit 的 frontmost 才是唯一可用源。回退分支只为"AppKit 说不出前台应用"的机器保留，在本机是纯损失（一次失败调用，0.25 µs，可忽略，但不要指望它兜底）。
 5. **焦点快路径（AppKit frontmost → `AXFocusedWindow` → `_AXUIElementGetWindow` → `AXUIElementGetPid`）实测 53.8 µs 均值 / 36 µs 中位。** 事件路径可以同步读，前提是前台应用健康；`AXFocusedWindow` 返回 `-25212`（noValue，"这个应用没有焦点窗口"）时它是可读的答案，不是失败。
 6. **写路径分三档**：`AXPosition` 36 µs、`AXRaise` 40 µs、`AXFocused` 41 µs、`AXMain` 110 µs 属于"可以同步发"；`AXSize` 357 µs、`place` 协议（position+size+position）265 µs 属于"每趟布局一次可以，交互每帧不行"；`AXMinimized` **279 ms**（中位 289 ms，25 次全部如此）、全屏按钮 52 ms、关闭 5.8 ms 属于"只能异步发，绝不等待"。`AXMinimized` 的写入会阻塞到 Dock 动画结束。

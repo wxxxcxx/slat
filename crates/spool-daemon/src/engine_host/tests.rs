@@ -1,6 +1,7 @@
 use super::{
     EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
     INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho,
+    WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
@@ -38,6 +39,9 @@ struct TestDesktop(Rc<RefCell<TestWorld>>);
 struct TestWorld {
     windows: Vec<LiveWindow>,
     limits: HashMap<WindowId, WindowLimits>,
+    /// What the fake adapter reports for its size-limit source. `Unknown` by
+    /// default so the diagnostic stays off unless a test asks for it.
+    window_limits_availability: spool_domain::WindowLimitsAvailability,
     frames: HashMap<WindowId, Rect>,
     /// Frames of the last pinned snapshot generation. While a generation is
     /// pinned, live reads answer from these frames instead of `frames`, the
@@ -142,6 +146,7 @@ impl Default for TestWorld {
         Self {
             windows: Vec::new(),
             limits: HashMap::new(),
+            window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             frames: HashMap::new(),
             spaces: HashMap::new(),
             space: SpaceId(0),
@@ -347,6 +352,10 @@ impl WindowReading for TestDesktop {
             .get(&window_id)
             .copied()
             .unwrap_or(WindowLimits::unconstrained()))
+    }
+
+    fn window_limits_availability(&self) -> spool_domain::WindowLimitsAvailability {
+        self.0.borrow().window_limits_availability
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
@@ -1281,6 +1290,7 @@ fn host_with_state_and_config(
             (WindowId(1), WindowLimits::unconstrained()),
             (WindowId(2), WindowLimits::unconstrained()),
         ]),
+        window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
         frames: HashMap::new(),
         spaces: HashMap::from([
             (WindowId(1), vec![SpaceId(7)]),
@@ -2332,6 +2342,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
     let (mut host, world, events) = {
         let world = TestWorld {
             windows: vec![live_window(WindowId(1))],
+            window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
                 WindowId(1),
                 WindowLimits {
@@ -2856,6 +2867,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
     let (mut host, world, events) = {
         let world = TestWorld {
             windows: vec![live_window(WindowId(1))],
+            window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
                 WindowId(1),
                 WindowLimits {
@@ -3565,6 +3577,7 @@ fn graceful_restore_moves_a_window_parked_by_maximize_back_on_screen() {
 fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows() {
     let world = Rc::new(RefCell::new(TestWorld {
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
+        window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
         limits: HashMap::from([
             (WindowId(1), WindowLimits::unconstrained()),
             (WindowId(2), WindowLimits::unconstrained()),
@@ -7898,6 +7911,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
     let second = WindowId(2);
     let world = TestWorld {
         windows: vec![live_window(first), live_window(second)],
+        window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
         limits: HashMap::from([
             (
                 first,
@@ -8033,6 +8047,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
     let second = WindowId(2);
     let world = TestWorld {
         windows: vec![live_window(first), live_window(second)],
+        window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
         limits: HashMap::from([
             (
                 first,
@@ -8244,6 +8259,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
         let first = WindowId(1);
         let world = TestWorld {
             windows: vec![live_window(first)],
+            window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
             limits: HashMap::from([(
                 first,
                 WindowLimits {
@@ -16010,6 +16026,67 @@ fn repeated_ax_focus_in_the_same_invisible_space_is_diagnosed_once() {
         count(&diagnostics),
         1,
         "the same (focused_space, current_space) pair is diagnosed only once"
+    );
+}
+
+/// macOS 27 cannot answer `AXMinSize` / `AXMaxSize`, so every layout pass
+/// would otherwise re-learn the same missing source. The platform adapter
+/// probes once; the engine records that conclusion once, not once per
+/// reconcile.
+#[test]
+fn a_missing_accessibility_size_limit_source_is_diagnosed_once() {
+    let (mut host, world, diagnostics) = host_with_ax_focus_in_a_hidden_space();
+    world.borrow_mut().window_limits_availability =
+        spool_domain::WindowLimitsAvailability::WindowServerOnly;
+    let count = |diagnostics: &TestDiagnostics| {
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == WINDOW_LIMITS_UNAVAILABLE_MESSAGE)
+            .count()
+    };
+
+    host.sync_windows();
+    assert_eq!(count(&diagnostics), 1, "the missing AX source is diagnosed");
+
+    host.sync_windows();
+    assert_eq!(
+        count(&diagnostics),
+        1,
+        "later reconciles must not repeat the one-time capability line"
+    );
+}
+
+/// A fake adapter that has not probed must not claim a source, and a host
+/// where Accessibility does answer keeps the diagnostic off.
+#[test]
+fn an_unprobed_or_answering_accessibility_source_is_not_diagnosed() {
+    let (mut host, world, diagnostics) = host_with_ax_focus_in_a_hidden_space();
+    let count = |diagnostics: &TestDiagnostics| {
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == WINDOW_LIMITS_UNAVAILABLE_MESSAGE)
+            .count()
+    };
+
+    world.borrow_mut().window_limits_availability = spool_domain::WindowLimitsAvailability::Unknown;
+    host.sync_windows();
+    assert_eq!(
+        count(&diagnostics),
+        0,
+        "an unprobed source is not a finding"
+    );
+
+    world.borrow_mut().window_limits_availability =
+        spool_domain::WindowLimitsAvailability::Accessibility;
+    host.sync_windows();
+    assert_eq!(
+        count(&diagnostics),
+        0,
+        "an answering Accessibility source leaves the WindowServer as the secondary source"
     );
 }
 

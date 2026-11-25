@@ -128,5 +128,6 @@ pub use standin_controls::{
 };
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{
-    LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot, contains_point,
+    LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
+    WindowSnapshot, contains_point,
 };

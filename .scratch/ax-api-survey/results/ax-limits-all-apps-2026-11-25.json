@@ -1,0 +1,2419 @@
+{
+  "apps" : [
+    {
+      "app" : "Window Server",
+      "elements" : [
+        {
+          "attributeNames" : [
+            "AXRole",
+            "AXSize",
+            "AXEnabled",
+            "AXChildren",
+            "AXTopLevelUIElement",
+            "AXVisibleChildren",
+            "AXFrame",
+            "AXSelectedChildren",
+            "AXTitleUIElement",
+            "AXParent",
+            "AXPosition",
+            "AXIdentifier"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "AXMaxSize" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ],
+            "AXMinSize" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ]
+          },
+          "elementRole" : "AXMenuBar",
+          "presentInNames" : {
+            "AXIdentifier" : true,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25212,
+              "microseconds" : 31.1669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 20.2919921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 20.0419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 17.5419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 19.2080078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 16.833984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 17.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 20,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 17.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 16.1669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 14.583984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.4169921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 13,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.8330078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 14.666015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.7080078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.666015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 15.3330078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 19.7080078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 14.6669921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.666015625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.2919921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.583984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.25,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.333984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.041015625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 16,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "successes" : {
+            "AXIdentifier" : 10,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "valueStrings" : {
+            "AXIdentifier" : "_NS:405"
+          },
+          "windowID" : 0
+        }
+      ],
+      "note" : "AXWindows returned no elements; probed the element at the CG window centre instead (role is not a window)",
+      "onScreenWindows" : 1,
+      "pid" : 419,
+      "windowCount" : 0,
+      "windowsCode" : -25204
+    },
+    {
+      "app" : "spool",
+      "elements" : [
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : false,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 22.7080078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 16.458984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 17.7919921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.9169921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.291015625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 18.625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.9580078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.7919921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.9169921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.6669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 15.333984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.291015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.208984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.0830078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.7080078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.916015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.416015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.4580078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 13.1669921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.0419921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.0830078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.5830078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.916015625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.2080078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.6669921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.7080078125,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXSystemDialog",
+          "successes" : {
+            "AXIdentifier" : 0,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "",
+          "valueStrings" : {
+
+          },
+          "windowID" : 193327
+        },
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : false,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 14.083984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 16.375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.833984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.5419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 15.625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.25,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.541015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.2919921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.25,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.166015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.541015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.25,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 13.2080078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.9580078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.75,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.7080078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.5419921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.5830078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 12.2919921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.5,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 11.3330078125,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "successes" : {
+            "AXIdentifier" : 0,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "",
+          "valueStrings" : {
+
+          },
+          "windowID" : 193329
+        }
+      ],
+      "onScreenWindows" : 2,
+      "pid" : 76323,
+      "windowCount" : 2,
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Ghostty",
+      "elements" : [
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton",
+            "AXIdentifier"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : true,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 40.6669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.7080078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.9580078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.041015625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 33.291015625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.8330078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.166015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.3330078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 43.2919921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 43.583984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 36.125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.791015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.583984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 38.2080078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 36.2919921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 36.25,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 41.25,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 36.7919921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 34,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 48.708984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 48.0830078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 38.0830078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 36.5419921875,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "successes" : {
+            "AXIdentifier" : 10,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "~",
+          "valueStrings" : {
+            "AXIdentifier" : "TerminalWindowRestoration"
+          },
+          "windowID" : 183472
+        },
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton",
+            "AXIdentifier"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : true,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 34,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.9580078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.833984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.916015625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 43,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.083984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.4580078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 43.9169921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.8330078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.166015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.9580078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.5830078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.25,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 43.0419921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.7080078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.833984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.041015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 38.166015625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 41.5,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 41.6669921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 41.4580078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 37.375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 41.833984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 36,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 30.5,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 30.375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 35.75,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "successes" : {
+            "AXIdentifier" : 10,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "~",
+          "valueStrings" : {
+            "AXIdentifier" : "TerminalWindowRestoration"
+          },
+          "windowID" : 186123
+        },
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton",
+            "AXIdentifier"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : true,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 43.6669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.25,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 54.0419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 22.0830078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 24.0830078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 19.8330078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 19.4580078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 15.7919921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 15.25,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.9169921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 15.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.25,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.4580078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.75,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.25,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.4169921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.2919921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 14.625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 15.833984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 14.375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 14.375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 14.041015625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 17.0830078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.791015625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.916015625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "microseconds" : 13.625,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "successes" : {
+            "AXIdentifier" : 10,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "~",
+          "valueStrings" : {
+            "AXIdentifier" : "TerminalWindowRestoration"
+          },
+          "windowID" : 182429
+        }
+      ],
+      "onScreenWindows" : 3,
+      "pid" : 1021,
+      "windowCount" : 3,
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Notification Center",
+      "elements" : [
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : false,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 43.875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.4169921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.0419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.0830078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.708984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.3330078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.1669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.291015625,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.416015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.708984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.5830078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.916015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.958984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.4580078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.958984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.666015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.041015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 34,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 40,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 33.3330078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.75,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.7919921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.3330078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.0830078125,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "successes" : {
+            "AXIdentifier" : 0,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "小鲸卡流量",
+          "valueStrings" : {
+
+          },
+          "windowID" : 65
+        },
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : false,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 42.208984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.1669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.083984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.5419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.7919921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.9580078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.8330078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 43.9580078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.75,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 48.25,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.2080078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.9169921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.5419921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.5419921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.75,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.75,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 32.9580078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.6669921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 35.625,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.0830078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 32.708984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 32.708984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.5419921875,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "successes" : {
+            "AXIdentifier" : 0,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "Date",
+          "valueStrings" : {
+
+          },
+          "windowID" : 64
+        },
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : false,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 42.2080078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.75,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.9169921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 42.125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.25,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.5,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.2080078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.4580078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.8330078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.416015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.6669921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.4580078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.458984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.833984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 40.9169921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.916015625,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.0830078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.2919921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 33.5419921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 33.3330078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 62.708984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 44.1669921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.5419921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.0419921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 37.5,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 29.708984375,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 43,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "successes" : {
+            "AXIdentifier" : 0,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "Status",
+          "valueStrings" : {
+
+          },
+          "windowID" : 63
+        },
+        {
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "codes" : {
+            "AXIdentifier" : [
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212,
+              -25212
+            ],
+            "AXMaxSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ],
+            "AXMinSize" : [
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205,
+              -25205
+            ]
+          },
+          "elementRole" : "AXWindow",
+          "presentInNames" : {
+            "AXIdentifier" : false,
+            "AXMaxSize" : false,
+            "AXMinSize" : false
+          },
+          "samples" : [
+            {
+              "code" : -25205,
+              "microseconds" : 38.125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 34.5419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.5419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.6669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 33.5830078125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.6669921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.5419921875,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 44.708984375,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.25,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 41.125,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 34.7919921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.3330078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.2080078125,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 34.5,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 39.2919921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 38.6669921875,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25205,
+              "microseconds" : 37.958984375,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 31.4169921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 44,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 39.4580078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 50.3330078125,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 38.0419921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 30.0419921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 31.1669921875,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 31.75,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 29.25,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "microseconds" : 31.25,
+              "name" : "AXIdentifier"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "successes" : {
+            "AXIdentifier" : 0,
+            "AXMaxSize" : 0,
+            "AXMinSize" : 0
+          },
+          "title" : "Forecast",
+          "valueStrings" : {
+
+          },
+          "windowID" : 62
+        }
+      ],
+      "onScreenWindows" : 4,
+      "pid" : 1077,
+      "windowCount" : 4,
+      "windowsCode" : 0
+    }
+  ],
+  "date" : "2026-11-25T06:13:47Z",
+  "macOS" : "Version 27.0.1 (Build 26A434)",
+  "repeats" : 10
+}

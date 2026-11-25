@@ -3043,4 +3043,78 @@ mod tests {
             Rect::new(10.0, 20.0, 300.0, 402.5)
         ));
     }
+
+    /// macOS 27 never reports `AXMinSize` / `AXMaxSize`, so most windows carry
+    /// unknown constraints. This locks the fallback this crate already had and
+    /// that the probe-once change deliberately does not alter:
+    ///
+    /// - an unknown minimum projects from the live frame, so a container
+    ///   smaller than the window still becomes a Snapshot Proxy (the window is
+    ///   not assumed to shrink);
+    /// - an unknown maximum is unbounded for this pass only, so a large
+    ///   container keeps the real window.
+    #[test]
+    fn unknown_limits_keep_the_live_frame_projection_and_stay_unbounded() {
+        use super::evaluate_window_state_with_frame;
+        use crate::{Size, WindowLimits};
+
+        let config = LayoutConfig::default();
+        let screen = Rect::new(0.0, 0.0, 1920.0, 1080.0);
+
+        // Unknown minimum, live frame wider than the slot: the window would
+        // have to shrink below its current size, so it is parked as a proxy.
+        let parked = evaluate_window_state_with_frame(
+            WindowLimits::unknown(),
+            Some(Rect::new(0.0, 0.0, 900.0, 600.0)),
+            Rect::new(0.0, 0.0, 400.0, 600.0),
+            screen,
+            &config,
+        );
+        assert!(
+            matches!(parked, WindowTileState::SnapshotProxy { .. }),
+            "an unknown minimum must not assume the window can shrink: {parked:?}"
+        );
+
+        // Unknown minimum, live frame fits: nothing is parked.
+        let normal = evaluate_window_state_with_frame(
+            WindowLimits::unknown(),
+            Some(Rect::new(0.0, 0.0, 400.0, 600.0)),
+            Rect::new(0.0, 0.0, 400.0, 600.0),
+            screen,
+            &config,
+        );
+        assert!(matches!(normal, WindowTileState::Normal { .. }));
+
+        // Unknown maximum: a container larger than any plausible bound is not
+        // rejected, because the pass treats the maximum as unbounded.
+        let unbounded = evaluate_window_state_with_frame(
+            WindowLimits {
+                min_width: None,
+                min_height: None,
+                max_width: None,
+                max_height: None,
+                min_width_known: true,
+                min_height_known: true,
+                max_width_known: false,
+                max_height_known: false,
+            },
+            Some(Rect::new(0.0, 0.0, 400.0, 600.0)),
+            Rect::new(0.0, 0.0, 1900.0, 1000.0),
+            screen,
+            &config,
+        );
+        assert!(
+            matches!(unbounded, WindowTileState::Normal { .. }),
+            "an unknown maximum is unbounded for this pass: {unbounded:?}"
+        );
+
+        // Sanity: a known finite maximum still clamps.
+        let clamped = evaluate_window_state(
+            WindowLimits::from_sizes(None, Some(Size::new(800.0, 600.0))),
+            Rect::new(0.0, 0.0, 1900.0, 1000.0),
+            screen,
+            &config,
+        );
+        assert!(!matches!(clamped, WindowTileState::Normal { .. }));
+    }
 }

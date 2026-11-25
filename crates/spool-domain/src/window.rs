@@ -110,6 +110,30 @@ impl LiveWindow {
     }
 }
 
+/// Which source can answer a window's size limits on this host.
+///
+/// `AXMinSize` / `AXMaxSize` are absent from every macOS 27 window element the
+/// AX survey probed (five applications, ten reads per attribute wherever a
+/// window was reachable, none among the 28–29 attribute names). Accessibility
+/// answers `kAXErrorAttributeUnsupported` (-25205), so the platform adapter
+/// learns once per process that those attributes cannot answer, and the
+/// WindowServer's own constraint query remains the only source.
+///
+/// This is a capability fact for diagnostics only. Layout decisions keep using
+/// [`WindowLimits`] with its existing `*_known` semantics: an unknown minimum
+/// falls back to the live frame as the projection (which can produce a
+/// Snapshot Proxy), and an unknown maximum is unbounded for that pass only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WindowLimitsAvailability {
+    /// No probe has run yet, or the probe could not conclude.
+    #[default]
+    Unknown,
+    /// Accessibility answered at least one of `AXMinSize` / `AXMaxSize`.
+    Accessibility,
+    /// Neither attribute is supported; the WindowServer is the only source.
+    WindowServerOnly,
+}
+
 /// Per-dimension constraint fact.
 ///
 /// `None` is not enough to distinguish "WindowServer has not produced a

@@ -2,8 +2,8 @@ use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
     DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
     ProcessId, ReadError, SpaceId, SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, Window,
-    WindowFact, WindowFilterOptions, WindowId, WindowLimits, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving,
+    WindowFact, WindowFilterOptions, WindowId, WindowLimits, WindowLimitsAvailability,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -426,6 +426,14 @@ impl WindowReading for SystemDesktop {
             return Ok(None);
         };
         super::accessibility::control_capabilities(pid, window_id)
+    }
+
+    /// The size-limit source is a property of the AX attribute set, not of a
+    /// snapshot, so it answers even before the first window is read. The
+    /// answer starts `Unknown` and becomes `WindowServerOnly` once the first
+    /// per-process probe has seen `kAXErrorAttributeUnsupported`.
+    fn window_limits_availability(&self) -> WindowLimitsAvailability {
+        super::accessibility::window_limits_availability()
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {

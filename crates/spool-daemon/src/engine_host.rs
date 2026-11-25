@@ -45,6 +45,12 @@ const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 /// currently showing. Reported once per `(focused_space, current_space)` pair.
 const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Space ignored";
 
+/// Diagnosed once per daemon when the platform reports that Accessibility
+/// cannot answer `AXMinSize` / `AXMaxSize` at all (macOS 27). `WindowLimits`
+/// then comes only from the WindowServer's own constraint query.
+const WINDOW_LIMITS_UNAVAILABLE_MESSAGE: &str =
+    "AX window size limits unavailable; WindowServer constraints are the only source";
+
 /// How many extra reconciles an unreadable focus fact may schedule before the
 /// engine stops retrying and waits for the next system event. Each retry costs
 /// one fresh snapshot generation, so this is a small budget, not a timer.
@@ -252,6 +258,10 @@ where
     /// The last `(focused_space, current_space)` pair whose AX focus was
     /// ignored because the focused Space is not visible.
     last_reported_invisible_focus: Option<(SpaceId, Option<SpaceId>)>,
+    /// Whether the one-per-process "Accessibility cannot answer size limits"
+    /// diagnostic has been written. The probe conclusion itself lives in the
+    /// platform adapter; this only keeps the log to one line.
+    window_limits_availability_reported: bool,
     /// How many extra reconciles the current unreadable-focus episode has
     /// scheduled. Reset by a readable fact; see `retry_unreadable_focus`.
     focus_read_retries: u8,
@@ -413,6 +423,7 @@ where
             focus_display_id: None,
             suppressed_system_focus: None,
             last_reported_invisible_focus: None,
+            window_limits_availability_reported: false,
             focus_read_retries: 0,
             last_reported_focus_failure: None,
             desktop,
@@ -2672,7 +2683,38 @@ where
         self.desktop.ensure_window_snapshot();
         let sync = self.sync_visible_spaces_with_snapshot(apply_layout);
         self.desktop.commit_window_snapshot();
+        self.report_window_limits_availability();
         Some(sync)
+    }
+
+    /// Record once per daemon that Accessibility cannot answer a window's size
+    /// limits, so every `WindowLimits` on this host comes from the
+    /// WindowServer's own constraint query.
+    ///
+    /// The layout fallback does not change: an unknown minimum still projects
+    /// from the live frame (which can park the window as a Snapshot Proxy),
+    /// and an unknown maximum is unbounded for that pass only. This line just
+    /// makes the missing source visible when a window appears unresizable or
+    /// degrades to a proxy.
+    fn report_window_limits_availability(&mut self) {
+        if self.window_limits_availability_reported
+            || self.desktop.window_limits_availability()
+                != spool_domain::WindowLimitsAvailability::WindowServerOnly
+        {
+            return;
+        }
+        self.window_limits_availability_reported = true;
+        let mut fields = BTreeMap::new();
+        // Attribute names stay inside spool-platform; the daemon records only
+        // the capability fact.
+        fields.insert("missing".into(), "accessibility window size limits".into());
+        fields.insert("source".into(), "WindowServer window constraints".into());
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
     fn sync_visible_spaces_with_snapshot(&mut self, apply_layout: bool) -> VisibleSpaceSync {
