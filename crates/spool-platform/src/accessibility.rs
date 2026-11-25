@@ -3,12 +3,11 @@ use objc2_core_foundation::{CFArray, CFBoolean, CFRetained, CFString, CFType};
 use objc2_foundation::{NSPoint, NSSize};
 use spool_domain::{
     ControlAvailability, LiveWindow, ProcessId, ReadError, Rect, StandInControlCapabilities,
-    Window, WindowId, WindowLimits, WindowLimitsAvailability, WindowWriteError,
+    Window, WindowControlState, WindowId, WindowLimits, WindowLimitsAvailability, WindowWriteError,
 };
 use std::ptr::{self, NonNull};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::time::{Duration, Instant};
 
 const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;
 
@@ -21,18 +20,6 @@ const MESSAGING_TIMEOUT_SECONDS: f32 = 0.5;
 /// fallback press from freezing the caller for half a second; a timeout is
 /// reported as an ineffective control and is never retried.
 const CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS: f32 = 0.075;
-
-/// How long a minimize write may take to appear in `AXMinimized` before the
-/// title-bar button is offered. The write itself is sub-millisecond; the fact
-/// is what can lag, so this bounds the wait rather than guessing it.
-const MINIMIZE_CONFIRM_TIMEOUT: Duration = Duration::from_millis(200);
-
-/// Full screen runs a system transition, so its fact gets a longer window. It
-/// is still bounded: the confirmation never waits on the animation itself.
-const FULLSCREEN_CONFIRM_TIMEOUT: Duration = Duration::from_millis(500);
-
-/// How often a bounded confirmation window re-reads its fact.
-const CONTROL_CONFIRM_POLL_INTERVAL: Duration = Duration::from_millis(5);
 
 static ENHANCED_UI_WRITE_LOCK: Mutex<()> = Mutex::new(());
 
@@ -782,209 +769,87 @@ fn unavailable_control_reason(attribute: &str, availability: ControlAvailability
     }
 }
 
-/// The bounded window a write's fact has to arrive inside.
-///
-/// Production uses [`PollingWindow`]. Deterministic tests substitute a
-/// scripted implementation, so the decision runs without sleeping.
-trait ConfirmationWindow {
-    /// Whether the window has elapsed.
-    fn expired(&self) -> bool;
-    /// Wait one poll interval before the next fact read.
-    fn wait(&mut self);
-}
-
-/// A real confirmation window: [`CONTROL_CONFIRM_POLL_INTERVAL`] between reads
-/// until the timeout, never a single long sleep.
-struct PollingWindow {
-    deadline: Instant,
-}
-
-impl PollingWindow {
-    fn after(timeout: Duration) -> Self {
-        Self {
-            deadline: Instant::now() + timeout,
-        }
-    }
-}
-
-impl ConfirmationWindow for PollingWindow {
-    fn expired(&self) -> bool {
-        Instant::now() >= self.deadline
-    }
-
-    fn wait(&mut self) {
-        std::thread::sleep(CONTROL_CONFIRM_POLL_INTERVAL);
-    }
-}
-
-/// Read the fact once, then once per poll interval until the window elapses.
-///
-/// The first read is unconditional: a write the system reflected synchronously
-/// costs no sleep at all, which is what keeps the common dispatch sub-20 ms.
-/// The window bounds only the case where the fact never arrives.
-fn await_fact(window: &mut impl ConfirmationWindow, mut confirm: impl FnMut() -> bool) -> bool {
-    loop {
-        if confirm() {
-            return true;
-        }
-        if window.expired() {
-            return false;
-        }
-        window.wait();
-    }
-}
-
-/// Why the write side did not settle the control.
-///
-/// Kept apart so the fallback diagnostic can say whether the write was refused
-/// or accepted-but-never-reflected, the two failure classes a single
-/// `Result` would collapse.
-enum ControlWriteOutcome {
-    /// The write was accepted but the fact never arrived inside its window.
-    Unconfirmed,
-    /// The write was refused outright.
-    Rejected(WindowWriteError),
-}
-
-/// The one order both controls share: write first, confirm inside a bounded
-/// window, and only then offer the title-bar button.
-///
-/// `press` is the bounded fallback, so it runs at most once and never on a
-/// confirmed write. Every terminal failure names the stage that failed: a
-/// refused write keeps its variant, an accepted-but-unconfirmed write names
-/// the missing fact, and the button's own reason is appended.
-fn finish_control_write_first(
-    write: impl FnOnce() -> Result<(), WindowWriteError>,
-    confirm: impl FnMut() -> bool,
-    window: &mut impl ConfirmationWindow,
-    press: impl FnOnce() -> ControlButtonAttempt,
-    unconfirmed: &str,
-) -> Result<(), WindowWriteError> {
-    let outcome = match write() {
-        Ok(()) if await_fact(window, confirm) => return Ok(()),
-        Ok(()) => ControlWriteOutcome::Unconfirmed,
-        Err(error) => ControlWriteOutcome::Rejected(error),
-    };
-    let attempt = press();
-    match outcome {
-        ControlWriteOutcome::Rejected(primary) => merge_rejected_write(primary, attempt),
-        ControlWriteOutcome::Unconfirmed => merge_unconfirmed_write(unconfirmed, attempt),
-    }
-}
-
-/// Merge a refused write with the button fallback, keeping the write's variant
-/// primary (a denied Accessibility request must stay denied).
-fn merge_rejected_write(
-    primary: WindowWriteError,
-    attempt: ControlButtonAttempt,
-) -> Result<(), WindowWriteError> {
-    match attempt {
-        ControlButtonAttempt::Pressed => Ok(()),
-        ControlButtonAttempt::Unavailable(reason) => Err(merge_platform_error(primary, reason)),
-        ControlButtonAttempt::Refused(button) => {
-            Err(merge_platform_error(primary, button.to_string()))
-        }
-    }
-}
-
-/// Merge an accepted-but-unconfirmed write with the button fallback. The
-/// unconfirmed reason is the primary diagnostic here.
-fn merge_unconfirmed_write(
-    unconfirmed: &str,
-    attempt: ControlButtonAttempt,
-) -> Result<(), WindowWriteError> {
-    match attempt {
-        ControlButtonAttempt::Pressed => Ok(()),
-        ControlButtonAttempt::Unavailable(reason) => Err(WindowWriteError::Platform(format!(
-            "{unconfirmed}; {reason}"
-        ))),
-        ControlButtonAttempt::Refused(button) => Err(WindowWriteError::Platform(format!(
-            "{unconfirmed}; {button}"
-        ))),
-    }
-}
-
 /// Bound every Accessibility call a control makes on a window element.
 ///
 /// Elements are created per call, so this ceiling does not leak into later
-/// readers. It is what keeps the confirmation window meaningful: one stalled
-/// read can cost at most the control ceiling instead of the ordinary 500 ms
-/// read timeout.
+/// readers. It keeps a control write or confirmation from inheriting the
+/// ordinary 500 ms read timeout.
 fn bound_control_messaging_timeout(element: &AXUIElement) {
     unsafe {
         let _ = element.set_messaging_timeout(CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS);
     }
 }
 
-/// Minimize through the settable `AXMinimized` attribute, confirming the fact
-/// inside a bounded window before offering the title-bar button.
-pub(crate) fn minimize_window(
+/// Issue the minimize request.
+///
+/// This does not wait for the Dock animation or read the fact back: the engine
+/// confirms on a later generation and presses the button only if the fact
+/// never arrives. Waiting here is what froze the pointer path for 200 ms and
+/// then misread the in-flight animation as a failure.
+pub(crate) fn write_minimize(window: &AXUIElement) -> Result<(), WindowWriteError> {
+    bound_control_messaging_timeout(window);
+    set_boolean(window, "AXMinimized", true)
+}
+
+/// Issue the native full-screen request.
+///
+/// Like [`write_minimize`], success only means the write was accepted; the
+/// system transition and its fact are confirmed by the caller on a later
+/// engine-loop generation.
+pub(crate) fn write_fullscreen(window: &AXUIElement) -> Result<(), WindowWriteError> {
+    bound_control_messaging_timeout(window);
+    match is_attribute_settable(window, "AXFullScreen") {
+        Ok(true) => set_boolean(window, "AXFullScreen", true),
+        Ok(false) => Err(WindowWriteError::Platform(
+            "AXFullScreen is not settable".into(),
+        )),
+        Err(error) => Err(map_read_error(error)),
+    }
+}
+
+/// Press a control's title-bar button and flatten the attempt into the
+/// `Result` the writer port reports, so the engine can diagnose which stage
+/// failed.
+pub(crate) fn press_control_result(
     window: &AXUIElement,
-    confirm: impl FnMut() -> bool,
+    attribute: &str,
 ) -> Result<(), WindowWriteError> {
-    bound_control_messaging_timeout(window);
-    finish_control_write_first(
-        || set_boolean(window, "AXMinimized", true),
-        confirm,
-        &mut PollingWindow::after(MINIMIZE_CONFIRM_TIMEOUT),
-        || press_window_control(window, "AXMinimizeButton"),
-        "AXMinimized did not take effect",
-    )
+    control_attempt_result(press_window_control(window, attribute))
 }
 
-/// Enter native full screen through the settable `AXFullScreen` attribute,
-/// confirming inside a longer bounded window before offering the title-bar
-/// button. It is never written when the attribute is not settable; a button-only
-/// window goes straight to the bounded press.
-pub(crate) fn enter_fullscreen(
-    window: &AXUIElement,
-    confirm: impl FnMut() -> bool,
-) -> Result<(), WindowWriteError> {
-    bound_control_messaging_timeout(window);
-    let settable = is_attribute_settable(window, "AXFullScreen");
-    finish_control_write_first(
-        || match settable {
-            Ok(true) => set_boolean(window, "AXFullScreen", true),
-            Ok(false) => Err(WindowWriteError::Platform(
-                "AXFullScreen is not settable".into(),
-            )),
-            Err(error) => Err(map_read_error(error)),
-        },
-        confirm,
-        &mut PollingWindow::after(FULLSCREEN_CONFIRM_TIMEOUT),
-        || press_window_control(window, "AXFullScreenButton"),
-        "AXFullScreen did not take effect",
-    )
+/// Pure half of [`press_control_result`].
+fn control_attempt_result(attempt: ControlButtonAttempt) -> Result<(), WindowWriteError> {
+    match attempt {
+        ControlButtonAttempt::Pressed => Ok(()),
+        ControlButtonAttempt::Unavailable(reason) => Err(WindowWriteError::Platform(reason)),
+        ControlButtonAttempt::Refused(error) => Err(error),
+    }
 }
 
-/// The window's current minimized fact, or `None` when it cannot be read.
-pub(crate) fn window_is_minimized(window: &AXUIElement) -> Option<bool> {
-    bound_control_messaging_timeout(window);
-    boolean_attribute(window, "AXMinimized").ok().flatten()
-}
-
-/// The window's current full-screen fact, or `None` when it cannot be read.
-pub(crate) fn window_is_full_screen(window: &AXUIElement) -> Option<bool> {
-    bound_control_messaging_timeout(window);
-    boolean_attribute(window, "AXFullScreen").ok().flatten()
+/// The window's current minimized / full-screen facts for confirming a
+/// dispatched control action.
+///
+/// The element is located fresh: entering full screen changes its identity,
+/// and the write that started the action is what invalidated the snapshot, so
+/// a retained fact would be the wrong source.
+pub(crate) fn control_state(
+    pid: ProcessId,
+    window_id: WindowId,
+) -> Result<Option<WindowControlState>, ReadError> {
+    let Some(window) = locate_window(pid, window_id)? else {
+        return Ok(None);
+    };
+    bound_control_messaging_timeout(&window);
+    Ok(Some(WindowControlState {
+        is_minimized: boolean_attribute(&window, "AXMinimized")?.unwrap_or(false),
+        is_full_screen: boolean_attribute(&window, "AXFullScreen")?.unwrap_or(false),
+    }))
 }
 
 fn map_read_error(error: ReadError) -> WindowWriteError {
     match error {
         ReadError::AccessibilityDenied => WindowWriteError::AccessibilityDenied,
         other => WindowWriteError::Platform(other.to_string()),
-    }
-}
-
-/// Keep the primary failure's variant (a denied Accessibility request stays
-/// denied, a vanished window stays not-found) and append the fallback reason
-/// so the diagnostic still names both attempts.
-fn merge_platform_error(primary: WindowWriteError, fallback: String) -> WindowWriteError {
-    match primary {
-        WindowWriteError::Platform(reason) => {
-            WindowWriteError::Platform(format!("{reason}; {fallback}"))
-        }
-        other => other,
     }
 }
 
@@ -1236,17 +1101,14 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
 #[cfg(test)]
 mod tests {
     use super::{
-        AXWindowFacts, CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS, CONTROL_CONFIRM_POLL_INTERVAL,
-        ConfirmationWindow, ControlAvailability, ControlButtonAttempt, FULLSCREEN_CONFIRM_TIMEOUT,
-        FocusSource, MESSAGING_TIMEOUT_SECONDS, MINIMIZE_CONFIRM_TIMEOUT,
-        StandInControlCapabilities, apply_attribute_limits, await_fact, ax_error,
-        finish_control_write_first, first_matching_candidate, focus_sources, merge_rejected_write,
-        merge_unconfirmed_write, resolve_button_attempt, resolve_control_capabilities,
+        AXWindowFacts, CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS, ControlAvailability,
+        ControlButtonAttempt, FocusSource, MESSAGING_TIMEOUT_SECONDS, StandInControlCapabilities,
+        apply_attribute_limits, ax_error, control_attempt_result, first_matching_candidate,
+        focus_sources, resolve_button_attempt, resolve_control_capabilities,
     };
     use objc2_application_services::AXError;
     use spool_domain::{ProcessId, ReadError, WindowId, WindowLimits, WindowWriteError};
     use std::cell::Cell;
-    use std::time::Duration;
 
     /// `-25204` (`kAXErrorCannotComplete`) from the system-wide element must
     /// not be the only way to name the focused window: AppKit's frontmost
@@ -1340,177 +1202,40 @@ mod tests {
         );
     }
 
-    /// A scripted confirmation window: it allows `waits` poll intervals before
-    /// it elapses, so the decision under test never sleeps.
-    struct ScriptedWindow {
-        waits: usize,
-    }
-
-    impl ConfirmationWindow for ScriptedWindow {
-        fn expired(&self) -> bool {
-            self.waits == 0
-        }
-
-        fn wait(&mut self) {
-            self.waits -= 1;
-        }
-    }
-
-    /// The write is the default path: a write whose fact arrives must never
-    /// press the title-bar button.
+    /// The button attempt flattens into the writer port's `Result` without
+    /// losing which side failed: a press succeeds, an unusable button carries
+    /// its reason, a refused press keeps its own variant.
     #[test]
-    fn a_confirmed_write_never_presses_the_button() {
-        let presses = Cell::new(0);
-        let result = finish_control_write_first(
-            || Ok(()),
-            || true,
-            &mut ScriptedWindow { waits: 0 },
-            || {
-                presses.set(presses.get() + 1);
-                ControlButtonAttempt::Pressed
-            },
-            "AXMinimized did not take effect",
-        );
-
-        assert!(result.is_ok());
-        assert_eq!(presses.get(), 0, "a confirmed write must not press");
-    }
-
-    /// A write accepted but never reflected inside its bounded window is the
-    /// one case the button fallback exists for: it is pressed exactly once.
-    #[test]
-    fn an_unconfirmed_write_presses_the_button_once() {
-        let presses = Cell::new(0);
-        let result = finish_control_write_first(
-            || Ok(()),
-            || false,
-            &mut ScriptedWindow { waits: 1 },
-            || {
-                presses.set(presses.get() + 1);
-                ControlButtonAttempt::Pressed
-            },
-            "AXMinimized did not take effect",
-        );
-
-        assert!(result.is_ok());
-        assert_eq!(presses.get(), 1);
-    }
-
-    /// A refused write still offers the button; a working button makes the
-    /// control succeed, and the refused write is not the reported failure.
-    #[test]
-    fn a_rejected_write_falls_back_to_the_button() {
-        let result = finish_control_write_first(
-            || Err(WindowWriteError::Platform("AXMinimized failed".into())),
-            || panic!("a refused write has no fact to confirm"),
-            &mut ScriptedWindow { waits: 0 },
-            || ControlButtonAttempt::Pressed,
-            "AXMinimized did not take effect",
-        );
-
-        assert!(result.is_ok());
-    }
-
-    /// A button that times out is the terminal failure: it is pressed once,
-    /// its reason is reported, and no further attempt is made.
-    #[test]
-    fn a_timed_out_button_is_reported_without_retrying() {
-        let presses = Cell::new(0);
-        let error = finish_control_write_first(
-            || Ok(()),
-            || false,
-            &mut ScriptedWindow { waits: 0 },
-            || {
-                presses.set(presses.get() + 1);
-                ControlButtonAttempt::Refused(WindowWriteError::Platform(
-                    "AXPress timed out".into(),
-                ))
-            },
-            "AXMinimized did not take effect",
-        )
-        .unwrap_err();
-
-        assert_eq!(presses.get(), 1);
+    fn a_control_press_attempt_maps_to_the_writer_result() {
         assert_eq!(
-            error,
-            WindowWriteError::Platform("AXMinimized did not take effect; AXPress timed out".into())
-        );
-    }
-
-    /// The three failure classes stay distinguishable: a refused write and an
-    /// accepted-but-unconfirmed write each keep their own stage in the message
-    /// when the button is unusable.
-    #[test]
-    fn a_failed_button_keeps_the_write_stage_in_the_diagnostic() {
-        assert_eq!(
-            merge_rejected_write(
-                WindowWriteError::Platform("AXMinimized failed".into()),
-                ControlButtonAttempt::Unavailable("AXMinimizeButton is disabled".into()),
-            )
-            .unwrap_err(),
-            WindowWriteError::Platform("AXMinimized failed; AXMinimizeButton is disabled".into())
+            control_attempt_result(ControlButtonAttempt::Pressed),
+            Ok(())
         );
         assert_eq!(
-            merge_unconfirmed_write(
-                "AXFullScreen did not take effect",
-                ControlButtonAttempt::Unavailable(
-                    "window exposes no pressable AXFullScreenButton".into()
-                ),
-            )
-            .unwrap_err(),
-            WindowWriteError::Platform(
-                "AXFullScreen did not take effect; window exposes no pressable AXFullScreenButton"
-                    .into()
-            )
+            control_attempt_result(ControlButtonAttempt::Unavailable(
+                "AXMinimizeButton is disabled".into()
+            )),
+            Err(WindowWriteError::Platform(
+                "AXMinimizeButton is disabled".into()
+            ))
+        );
+        assert_eq!(
+            control_attempt_result(ControlButtonAttempt::Refused(WindowWriteError::Platform(
+                "AXPress timed out".into()
+            ))),
+            Err(WindowWriteError::Platform("AXPress timed out".into()))
+        );
+        assert_eq!(
+            control_attempt_result(ControlButtonAttempt::Refused(
+                WindowWriteError::AccessibilityDenied
+            )),
+            Err(WindowWriteError::AccessibilityDenied)
         );
     }
 
-    /// A denied write keeps its variant even when the button also fails: a
-    /// permission denial must never be flattened into a platform message.
+    /// The control ceiling is 75 ms while ordinary reads keep 500 ms.
     #[test]
-    fn a_denied_write_keeps_its_variant() {
-        let error = finish_control_write_first(
-            || Err(WindowWriteError::AccessibilityDenied),
-            || false,
-            &mut ScriptedWindow { waits: 0 },
-            || ControlButtonAttempt::Refused(WindowWriteError::AccessibilityDenied),
-            "AXMinimized did not take effect",
-        )
-        .unwrap_err();
-
-        assert_eq!(error, WindowWriteError::AccessibilityDenied);
-    }
-
-    /// The confirmation reads once immediately and once per poll interval; it
-    /// stops as soon as the fact arrives and never runs past the window.
-    #[test]
-    fn the_confirmation_window_is_bounded_and_stops_on_the_fact() {
-        let reads = Cell::new(0);
-        let mut late = ScriptedWindow { waits: 2 };
-        assert!(!await_fact(&mut late, || {
-            reads.set(reads.get() + 1);
-            false
-        }));
-        assert_eq!(reads.get(), 3, "one read plus one per wait, then stop");
-
-        let reads = Cell::new(0);
-        let mut arrives = ScriptedWindow { waits: 5 };
-        assert!(await_fact(&mut arrives, || {
-            reads.set(reads.get() + 1);
-            reads.get() == 2
-        }));
-        assert_eq!(reads.get(), 2, "the fact stops the window immediately");
-    }
-
-    /// The bounds themselves are the contract: the minimize window is 200 ms,
-    /// full screen is longer, and the button press uses 75 ms rather than the
-    /// ordinary 500 ms read ceiling.
-    #[test]
-    fn control_confirmation_windows_and_button_timeout_are_bounded() {
-        assert_eq!(MINIMIZE_CONFIRM_TIMEOUT, Duration::from_millis(200));
-        assert_eq!(FULLSCREEN_CONFIRM_TIMEOUT, Duration::from_millis(500));
-        assert!(FULLSCREEN_CONFIRM_TIMEOUT > MINIMIZE_CONFIRM_TIMEOUT);
-        assert_eq!(CONTROL_CONFIRM_POLL_INTERVAL, Duration::from_millis(5));
+    fn the_button_timeout_is_short_and_reads_keep_500ms() {
         assert_eq!(CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS, 0.075);
         assert_eq!(MESSAGING_TIMEOUT_SECONDS, 0.5);
     }
@@ -1555,28 +1280,6 @@ mod tests {
             ),
             other => panic!("expected an unavailable button, got {other:?}"),
         }
-    }
-
-    /// A missing full-screen button with an unsettable attribute must report
-    /// both facts rather than a bare press error.
-    #[test]
-    fn a_missing_fullscreen_button_and_an_unsettable_attribute_name_both() {
-        let attempt = resolve_button_attempt(
-            "AXFullScreenButton",
-            Ok(ControlAvailability::missing()),
-            || panic!("a missing button must not be pressed"),
-        );
-        assert_eq!(
-            merge_rejected_write(
-                WindowWriteError::Platform("AXFullScreen is not settable".into()),
-                attempt,
-            )
-            .unwrap_err(),
-            WindowWriteError::Platform(
-                "AXFullScreen is not settable; window exposes no pressable AXFullScreenButton"
-                    .into()
-            )
-        );
     }
 
     /// The single-window fallback only answers for the requested window, and

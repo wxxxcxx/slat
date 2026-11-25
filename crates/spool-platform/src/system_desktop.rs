@@ -473,6 +473,19 @@ impl WindowReading for SystemDesktop {
         super::accessibility::control_capabilities(pid, window_id)
     }
 
+    fn control_state(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<spool_domain::WindowControlState>, ReadError> {
+        let Some(pid) = super::cg::window_by_id(window_id)
+            .map_err(|error| ReadError::Platform(error.to_string()))?
+            .map(|window| window.pid)
+        else {
+            return Ok(None);
+        };
+        super::accessibility::control_state(pid, window_id)
+    }
+
     /// The size-limit source is a property of the AX attribute set, not of a
     /// snapshot, so it answers even before the first window is read. The
     /// answer starts `Unknown` and becomes `WindowServerOnly` once the first

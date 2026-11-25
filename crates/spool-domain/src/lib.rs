@@ -98,8 +98,8 @@ pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
     DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
-    ReadError, RecentWindowSnapshot, SpaceSwitching, WindowFact, WindowFactAge, WindowReading,
-    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    ReadError, RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BAND_VEIL_PLATEAU_TRANSITION, BackdropColor, BackdropOverlayPaint,

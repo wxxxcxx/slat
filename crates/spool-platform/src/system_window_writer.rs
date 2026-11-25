@@ -139,14 +139,19 @@ impl WindowWriting for SystemWindowWriter {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         let element = self.element(window_id)?;
-        // Write first: the `AXMinimized` write is sub-millisecond, while
-        // pressing the title-bar button blocks for the whole Dock animation
-        // (552–575 ms measured on real windows). The button is offered only
-        // when the write is refused or the fact never arrives inside its
-        // bounded window.
-        let result = super::accessibility::minimize_window(&element, || {
-            super::accessibility::window_is_minimized(&element) == Some(true)
-        });
+        // Issue the request and return. The `AXMinimized` write is
+        // sub-millisecond; the Dock animation and the fact it eventually
+        // produces are confirmed by the engine loop, not here. Pressing the
+        // title-bar button from this path is what froze the pointer for
+        // 552–575 ms and then misread the in-flight animation as a failure.
+        let result = super::accessibility::write_minimize(&element);
+        Self::invalidate_snapshot();
+        result
+    }
+
+    fn press_minimize_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let element = self.element(window_id)?;
+        let result = super::accessibility::press_control_result(&element, "AXMinimizeButton");
         Self::invalidate_snapshot();
         result
     }
@@ -159,18 +164,17 @@ impl WindowWriting for SystemWindowWriter {
     }
 
     fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
-        let pid = Self::window_pid(window_id)?;
-        let element = Self::element_for_pid(pid, window_id)?;
-        // Entering full screen changes the window element's identity (the old
-        // element starts answering `kAXErrorInvalidUIElement`), so the
-        // confirmation locates the window again instead of reading the element
-        // the write was issued on.
-        let result = super::accessibility::enter_fullscreen(&element, || {
-            Self::element_for_pid(pid, window_id)
-                .ok()
-                .and_then(|element| super::accessibility::window_is_full_screen(&element))
-                == Some(true)
-        });
+        let element = self.element(window_id)?;
+        // Write request only; the system transition's fact is confirmed by the
+        // engine loop, which also owns the bounded button fallback.
+        let result = super::accessibility::write_fullscreen(&element);
+        Self::invalidate_snapshot();
+        result
+    }
+
+    fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let element = self.element(window_id)?;
+        let result = super::accessibility::press_control_result(&element, "AXFullScreenButton");
         Self::invalidate_snapshot();
         result
     }

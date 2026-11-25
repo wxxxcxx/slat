@@ -18,6 +18,19 @@ pub struct WindowFact {
     pub is_full_screen: bool,
 }
 
+/// The two Accessibility facts a dispatched minimize or fullscreen action
+/// confirms against.
+///
+/// This is deliberately smaller than [`crate::LiveWindow`]: the action only
+/// needs the end state, and reading it must be cheap enough for the engine
+/// loop to take it once after a bounded delay rather than waiting on the
+/// write's own path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowControlState {
+    pub is_minimized: bool,
+    pub is_full_screen: bool,
+}
+
 /// Which snapshot generation read one window's Accessibility facts.
 ///
 /// A generation is the snapshot's own monotonic publish sequence
@@ -309,6 +322,19 @@ pub trait WindowReading {
         Ok(None)
     }
 
+    /// One window's minimize / fullscreen facts for confirming a dispatched
+    /// control action.
+    ///
+    /// Unlike [`Self::live_window`] this must be a direct Accessibility read:
+    /// the write that started the action is what invalidates the snapshot, so
+    /// waiting for a fresh generation would report the very lag the engine is
+    /// trying to bound. `Ok(None)` means the window cannot be read right now
+    /// (another Space, mid-transition, gone); the caller treats that as
+    /// "not confirmed" rather than as a failure.
+    fn control_state(&self, _window_id: WindowId) -> Result<Option<WindowControlState>, ReadError> {
+        Ok(None)
+    }
+
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError>;
 
     /// Which source can answer size limits on this host.
@@ -406,19 +432,41 @@ pub trait WindowWriting {
     }
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
     fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
+    /// Issue the minimize request through the settable window attribute.
+    ///
+    /// This is a request, not a confirmation: the write is sub-millisecond and
+    /// returns without waiting for the Dock animation or even for the attribute
+    /// to reflect it. The caller confirms with [`WindowReading::control_state`]
+    /// on a later engine-loop generation and falls back to
+    /// [`Self::press_minimize_button`] only when the fact is still missing.
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError>;
+    /// Press the title-bar minimize button, bounded by the adapter's short
+    /// control messaging timeout. The engine calls this from its loop, never
+    /// from the pointer path.
+    fn press_minimize_button(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Err(WindowWriteError::Platform(
+            "this writer cannot press the minimize button".into(),
+        ))
+    }
     /// Close the real window through its title-bar close button.
     fn close(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
         Err(WindowWriteError::Platform(
             "this writer cannot close windows".into(),
         ))
     }
-    /// Ask the real window to enter native full screen. The application owns
-    /// the animation and the new FullscreenApp Space, so success only means the
-    /// request was made; the fullscreen fact confirms it.
+    /// Issue the native full-screen request through the settable window
+    /// attribute. Like [`Self::minimize`] this does not wait for the system
+    /// transition; the caller confirms later and falls back to
+    /// [`Self::press_fullscreen_button`].
     fn enter_fullscreen(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
         Err(WindowWriteError::Platform(
             "this writer cannot enter full screen".into(),
+        ))
+    }
+    /// Press the title-bar full-screen button with the short control timeout.
+    fn press_fullscreen_button(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Err(WindowWriteError::Platform(
+            "this writer cannot press the fullscreen button".into(),
         ))
     }
 }

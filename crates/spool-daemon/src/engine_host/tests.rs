@@ -146,8 +146,9 @@ struct TestWorld {
     minimize_attempts: Vec<WindowId>,
     /// Every `enter_fullscreen` write the engine issued.
     fullscreen_attempts: Vec<WindowId>,
-    /// Models an application that refuses `AXMinimized` until it is active.
-    minimize_fails_until_activated: bool,
+    /// Makes the title-bar button fallback fail (its bounded messaging timeout
+    /// expired) without failing the attribute write.
+    reject_presses_for: Option<WindowId>,
     closed: Vec<WindowId>,
     events: Rc<RefCell<Vec<String>>>,
 }
@@ -219,7 +220,7 @@ impl Default for TestWorld {
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
             fullscreen_attempts: Vec::new(),
-            minimize_fails_until_activated: false,
+            reject_presses_for: None,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         }
@@ -371,6 +372,21 @@ impl WindowReading for TestDesktop {
         let mut world = self.0.borrow_mut();
         world.control_capability_reads += 1;
         Ok(world.control_capabilities.get(&window_id).copied())
+    }
+
+    fn control_state(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<spool_domain::WindowControlState>, ReadError> {
+        let world = self.0.borrow();
+        Ok(world
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .map(|live| spool_domain::WindowControlState {
+                is_minimized: live.is_minimized,
+                is_full_screen: live.is_full_screen,
+            }))
     }
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError> {
@@ -710,11 +726,6 @@ impl WindowWriting for TestWriter {
                 "synthetic minimize refusal".into(),
             ));
         }
-        if world.minimize_fails_until_activated && !world.activated.contains(&window_id) {
-            return Err(WindowWriteError::Platform(
-                "the application is not active".into(),
-            ));
-        }
         world
             .events
             .borrow_mut()
@@ -742,6 +753,34 @@ impl WindowWriting for TestWriter {
         if world.reject_writes_for == Some(window_id) {
             return Err(WindowWriteError::Platform(
                 "synthetic fullscreen refusal".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn press_minimize_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let world = self.0.borrow();
+        world
+            .events
+            .borrow_mut()
+            .push(format!("press-minimize:{}", window_id.0));
+        if world.reject_presses_for == Some(window_id) {
+            return Err(WindowWriteError::Platform(
+                "synthetic minimize button timed out".into(),
+            ));
+        }
+        Ok(())
+    }
+
+    fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        let world = self.0.borrow();
+        world
+            .events
+            .borrow_mut()
+            .push(format!("press-fullscreen:{}", window_id.0));
+        if world.reject_presses_for == Some(window_id) {
+            return Err(WindowWriteError::Platform(
+                "synthetic fullscreen button timed out".into(),
             ));
         }
         Ok(())
@@ -1389,7 +1428,7 @@ fn host_with_state_and_config(
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
         fullscreen_attempts: Vec::new(),
-        minimize_fails_until_activated: false,
+        reject_presses_for: None,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
@@ -2449,7 +2488,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
             fullscreen_attempts: Vec::new(),
-            minimize_fails_until_activated: false,
+            reject_presses_for: None,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
@@ -2977,7 +3016,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
             fullscreen_attempts: Vec::new(),
-            minimize_fails_until_activated: false,
+            reject_presses_for: None,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
@@ -3689,7 +3728,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
         fullscreen_attempts: Vec::new(),
-        minimize_fails_until_activated: false,
+        reject_presses_for: None,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     }));
@@ -8037,7 +8076,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
         fullscreen_attempts: Vec::new(),
-        minimize_fails_until_activated: false,
+        reject_presses_for: None,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
@@ -8176,7 +8215,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         control_capability_reads: 0,
         minimize_attempts: Vec::new(),
         fullscreen_attempts: Vec::new(),
-        minimize_fails_until_activated: false,
+        reject_presses_for: None,
         closed: Vec::new(),
         events: Rc::new(RefCell::new(Vec::new())),
     };
@@ -8381,7 +8420,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             control_capability_reads: 0,
             minimize_attempts: Vec::new(),
             fullscreen_attempts: Vec::new(),
-            minimize_fails_until_activated: false,
+            reject_presses_for: None,
             closed: Vec::new(),
             events: Rc::new(RefCell::new(Vec::new())),
         };
@@ -17971,41 +18010,8 @@ fn a_disabled_or_missing_minimize_button_never_dispatches() {
 }
 
 #[test]
-fn a_refused_minimize_activates_the_window_and_retries_once() {
+fn a_minimize_write_returns_without_activating_or_pressing() {
     let (mut host, world, _standins, _diagnostics) = control_host();
-    world.borrow_mut().minimize_fails_until_activated = true;
-    host.refresh_standin_control_capabilities();
-    host.update_standin_control_hover(minimize_control_center());
-
-    assert!(host.begin_standin_control_press(minimize_control_center()));
-    assert!(host.finish_standin_control_press(minimize_control_center()));
-
-    assert_eq!(
-        world.borrow().minimize_attempts,
-        vec![WindowId(1), WindowId(1)],
-        "a refused minimize is retried exactly once"
-    );
-    assert_eq!(
-        world.borrow().activated,
-        vec![WindowId(1)],
-        "the retry activates the application without revealing the window"
-    );
-    assert_eq!(
-        world.borrow().interactive_writes,
-        0,
-        "activation is not a reveal: the window keeps its parked frame"
-    );
-    assert!(host.controls_are_pending_for(WindowId(1)));
-}
-
-#[test]
-fn a_minimize_that_stays_refused_is_diagnosed() {
-    let (mut host, world, _standins, diagnostics) = control_host();
-    {
-        let mut world = world.borrow_mut();
-        world.minimize_fails_until_activated = true;
-        world.reject_activation_for = Some(WindowId(1));
-    }
     host.refresh_standin_control_capabilities();
     host.update_standin_control_hover(minimize_control_center());
 
@@ -18014,14 +18020,175 @@ fn a_minimize_that_stays_refused_is_diagnosed() {
 
     assert_eq!(world.borrow().minimize_attempts, vec![WindowId(1)]);
     assert!(
+        world.borrow().activated.is_empty(),
+        "minimize never activates the window; AXRaise on a minimized window is what restores it"
+    );
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("press-minimize:")),
+        "the pointer path must not press the title-bar button"
+    );
+    assert!(host.controls_are_pending_for(WindowId(1)));
+}
+
+#[test]
+fn a_refused_minimize_write_presses_the_button_from_the_engine_loop() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    world.borrow_mut().reject_writes_for = Some(WindowId(1));
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "stand-in control write failed"
+                && event.fields.get("action").map(String::as_str) == Some("write")
+        }),
+        "the refused write is its own diagnostic, not an activation retry"
+    );
+    assert!(
+        world.borrow().activated.is_empty(),
+        "a refused write never activates the window"
+    );
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("press-minimize:")),
+        "the press belongs to the engine loop, never the pointer path"
+    );
+
+    host.confirm_pending_control_actions();
+    host.confirm_pending_control_actions();
+    assert_eq!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .filter(|event| event.starts_with("press-minimize:"))
+            .count(),
+        1,
+        "the button fallback runs exactly once"
+    );
+}
+
+#[test]
+fn a_late_minimize_fact_confirms_without_pressing() {
+    let (mut host, world, _standins, _diagnostics) = control_host();
+    world.borrow_mut().windows.push(live_window(WindowId(1)));
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+
+    // The end state is already there even though its event never reached the
+    // engine before the fallback deadline.
+    world.borrow_mut().windows[0].is_minimized = true;
+    host.set_standin_control_fallback_deadline(WindowId(1), Instant::now());
+    host.confirm_pending_control_actions();
+
+    assert!(
+        !host.controls_are_pending_for(WindowId(1)),
+        "the direct state read confirms the action"
+    );
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("press-minimize:")),
+        "a confirmed write never presses"
+    );
+}
+
+#[test]
+fn an_absent_minimize_fact_presses_once_and_is_diagnosed() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    world.borrow_mut().windows.push(live_window(WindowId(1)));
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+
+    host.set_standin_control_fallback_deadline(WindowId(1), Instant::now());
+    host.confirm_pending_control_actions();
+    host.confirm_pending_control_actions();
+
+    assert_eq!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .filter(|event| event.starts_with("press-minimize:"))
+            .count(),
+        1,
+        "the button fallback runs at most once"
+    );
+    assert!(
         diagnostics.0.borrow().iter().any(|event| {
             event.message == "standin control action"
                 && event.fields.get("control").map(String::as_str) == Some("minimize")
-                && event.fields.get("action").map(String::as_str) == Some("activate")
-                && event.fields.get("outcome").map(String::as_str) == Some("refused")
-                && event.level == spool_domain::DiagnosticLevel::Error
+                && event.fields.get("action").map(String::as_str) == Some("write")
+                && event.fields.get("outcome").map(String::as_str) == Some("unconfirmed")
         }),
-        "the failure is reported instead of silently leaving the window as it was"
+        "a write accepted but never reflected is its own diagnostic"
+    );
+    assert_eq!(
+        world.borrow().minimize_attempts,
+        vec![WindowId(1)],
+        "the fallback presses the button instead of rewriting the attribute"
+    );
+}
+
+#[test]
+fn a_timed_out_button_is_diagnosed_once_and_does_not_block() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    {
+        let mut world = world.borrow_mut();
+        world.windows.push(live_window(WindowId(1)));
+        world.reject_presses_for = Some(WindowId(1));
+    }
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(minimize_control_center());
+    assert!(host.begin_standin_control_press(minimize_control_center()));
+    assert!(host.finish_standin_control_press(minimize_control_center()));
+
+    host.set_standin_control_fallback_deadline(WindowId(1), Instant::now());
+    host.confirm_pending_control_actions();
+    host.confirm_pending_control_actions();
+
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "stand-in control write failed"
+                && event.fields.get("action").map(String::as_str) == Some("press")
+                && event
+                    .fields
+                    .get("reason")
+                    .is_some_and(|reason| reason.contains("timed out"))
+        }),
+        "the bounded button timeout is reported as a failure, not hidden"
+    );
+    assert_eq!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .filter(|event| event.starts_with("press-minimize:"))
+            .count(),
+        1,
+        "a timed-out press is never retried"
     );
 }
 
@@ -18281,6 +18448,53 @@ fn an_unconfirmed_fullscreen_clears_on_timeout_and_is_an_error() {
                 && event.level == spool_domain::DiagnosticLevel::Error
         }),
         "a fullscreen no fact confirmed is an Error, unlike close or minimize"
+    );
+}
+
+#[test]
+fn an_absent_fullscreen_fact_presses_the_button_from_the_engine_loop() {
+    let (mut host, world, _standins, diagnostics) = control_host();
+    world.borrow_mut().windows.push(live_window(WindowId(1)));
+    host.refresh_standin_control_capabilities();
+    host.update_standin_control_hover(fullscreen_control_center());
+    assert!(host.begin_standin_control_press(fullscreen_control_center()));
+    assert!(host.finish_standin_control_press(fullscreen_control_center()));
+
+    // Reveal, activate and the attribute write happen on the input path; the
+    // button press must not.
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("press-fullscreen:")),
+        "the button fallback belongs to the engine loop"
+    );
+
+    host.set_standin_control_fallback_deadline(WindowId(1), Instant::now());
+    host.confirm_pending_control_actions();
+    host.confirm_pending_control_actions();
+
+    assert_eq!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .filter(|event| event.starts_with("press-fullscreen:"))
+            .count(),
+        1,
+        "the full-screen button fallback runs at most once"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "standin control action"
+                && event.fields.get("control").map(String::as_str) == Some("fullscreen")
+                && event.fields.get("action").map(String::as_str) == Some("write")
+                && event.fields.get("outcome").map(String::as_str) == Some("unconfirmed")
+        }),
+        "the missing full-screen fact is diagnosed before the press"
     );
 }
 

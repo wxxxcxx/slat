@@ -223,6 +223,11 @@ where
         // Maximize pass would leave the cover above the real window for as long
         // as the AX snapshot stays invalidated.
         self.dismiss_pending_maximize_standin();
+        // Confirmation and the bounded button fallback for a dispatched control
+        // action ride the engine loop, never the pointer path. Run before the
+        // grace expiry so a due fallback is pressed while its action still owns
+        // the window.
+        self.confirm_pending_control_actions();
         self.expire_standin_control_actions();
         // The menu dwell rides this boundary instead of adding a timer. It
         // reads displays only, never Accessibility, so it is safe off the

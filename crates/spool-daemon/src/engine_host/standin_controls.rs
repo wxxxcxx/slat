@@ -5,14 +5,15 @@
 //! dispatched. The platform only draws and animates. No pointer path reads AX:
 //! capabilities are probed at engine-loop boundaries and cached per window.
 
-use super::{ActivationSpaceOrigin, EngineHost};
+use super::EngineHost;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, DirtyReason, Point, ReadError, Rect, SpaceId,
     StandInControl, StandInControlAction, StandInControlCapabilities, StandInControlMenuAction,
     StandInControlMenuItem, StandInControlMenuLayout, StandInControlMenuPresentation,
     StandInControlMenuPresentationItem, StandInControlState, StandInControlsPresentation,
-    StandInControlsPresentationSpec, Window, WindowFactChange, WindowId, WindowWriteError,
-    WindowWriting, contains_point, standin_control_cluster, standin_control_menu_layout,
+    StandInControlsPresentationSpec, Window, WindowControlState, WindowFactChange, WindowId,
+    WindowWriteError, WindowWriting, contains_point, standin_control_cluster,
+    standin_control_menu_layout,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -36,16 +37,58 @@ fn control_grace_timeout(action: StandInControlAction) -> Duration {
     }
 }
 
+/// How long a control write gets to show up as a fact before the engine
+/// presses the title-bar button from its loop.
+///
+/// The write is sub-millisecond; this is the fact's window, not the write's.
+/// A minimize's `WindowMinimized` fact normally arrives well before this, and
+/// the direct `control_state` read at the deadline is the second confirmation.
+/// Full screen owns a Space transition, so its window is longer. Both are
+/// shorter than their grace so the button result is known before the grace
+/// expires.
+#[cfg(test)]
+fn control_fallback_delay(_action: StandInControlAction) -> Duration {
+    // Tests pin the fallback explicitly so an unrelated engine tick never
+    // presses a button behind their back.
+    Duration::from_secs(3_600)
+}
+
+#[cfg(not(test))]
+fn control_fallback_delay(action: StandInControlAction) -> Duration {
+    match action {
+        StandInControlAction::Minimize => Duration::from_millis(800),
+        StandInControlAction::Fullscreen => Duration::from_secs(2),
+        StandInControlAction::Close => Duration::from_secs(3_600),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PressedControl {
     window: WindowId,
     control: StandInControl,
 }
 
+/// The engine-side confirmation of one control write and, when needed, its
+/// bounded button fallback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ControlFallback {
+    /// Whether the attribute write was accepted. A refused write presses the
+    /// button without waiting for a fact.
+    pub(super) write_accepted: bool,
+    /// The first engine-loop tick at or after this instant may confirm and
+    /// press.
+    pub(super) at: Instant,
+    /// The button fallback already ran; it runs at most once.
+    pub(super) attempted: bool,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct PendingControlAction {
     action: StandInControlAction,
     deadline: Instant,
+    /// `None` for actions with no button fallback (close). Set right after the
+    /// write so the fallback knows whether the write was accepted.
+    fallback: Option<ControlFallback>,
 }
 
 /// How many Accessibility capability reads one reconcile boundary may take.
@@ -1138,6 +1181,98 @@ where
         }
     }
 
+    /// Pin the fallback deadline of a pending action so a test can reach the
+    /// engine-side confirmation without waiting the production delay.
+    #[cfg(test)]
+    pub(super) fn set_standin_control_fallback_deadline(&mut self, window: WindowId, at: Instant) {
+        if let Some(fallback) = self
+            .controls
+            .pending
+            .get_mut(&window)
+            .and_then(|pending| pending.fallback.as_mut())
+        {
+            fallback.at = at;
+        }
+    }
+
+    /// Confirm writes whose fact has not arrived yet, and press the title-bar
+    /// button once when it is still missing.
+    ///
+    /// This is the asynchronous half of a control action: it runs on the
+    /// engine loop, never on the pointer path, so a slow Dock animation or a
+    /// stalled button cannot freeze input. The confirming window fact normally
+    /// clears the pending first; this is the bounded second look. A refused
+    /// write has nothing to confirm and presses on its next tick.
+    pub(super) fn confirm_pending_control_actions(&mut self) {
+        let now = Instant::now();
+        let due = self
+            .controls
+            .pending
+            .iter()
+            .filter_map(|(window, pending)| {
+                let fallback = pending.fallback?;
+                (!fallback.attempted && now >= fallback.at).then_some((
+                    *window,
+                    pending.action,
+                    fallback,
+                ))
+            })
+            .collect::<Vec<_>>();
+        for (window, action, fallback) in due {
+            let control = action.control();
+            if fallback.write_accepted {
+                match self.desktop.control_state(window) {
+                    Ok(Some(state)) if control_is_settled(action, state) => {
+                        // The end state is already there even though its event
+                        // did not reach the engine; nothing left to confirm.
+                        self.clear_control_grace(window);
+                        continue;
+                    }
+                    Ok(_) => self.report_control_action(
+                        spool_domain::DiagnosticLevel::Notice,
+                        window,
+                        control,
+                        "write",
+                        "unconfirmed",
+                        "no matching window fact arrived inside the fallback window",
+                    ),
+                    Err(error) => self.report_control_action(
+                        spool_domain::DiagnosticLevel::Notice,
+                        window,
+                        control,
+                        "write",
+                        "unreadable",
+                        &error.to_string(),
+                    ),
+                }
+            }
+            let result = match action {
+                StandInControlAction::Minimize => self.writer.press_minimize_button(window),
+                StandInControlAction::Fullscreen => self.writer.press_fullscreen_button(window),
+                StandInControlAction::Close => unreachable!("close has no button fallback"),
+            };
+            match result {
+                Ok(()) => self.report_control_action(
+                    spool_domain::DiagnosticLevel::Notice,
+                    window,
+                    control,
+                    "press",
+                    "sent",
+                    "",
+                ),
+                Err(error) => self.report_control_write_error(window, control, "press", &error),
+            }
+            if let Some(fallback) = self
+                .controls
+                .pending
+                .get_mut(&window)
+                .and_then(|pending| pending.fallback.as_mut())
+            {
+                fallback.attempted = true;
+            }
+        }
+    }
+
     /// Expire grace periods that no fact confirmed. Called once per engine
     /// loop; this is not an extra timer, it rides the existing tick.
     pub(super) fn expire_standin_control_actions(&mut self) {
@@ -1229,6 +1364,8 @@ where
             PendingControlAction {
                 action,
                 deadline: Instant::now() + control_grace_timeout(action),
+                // Set by the dispatch below, once the write outcome is known.
+                fallback: None,
             },
         );
         self.sync_control_grace();
@@ -1276,49 +1413,83 @@ where
             // The application owns the animation into its FullscreenApp Space.
             // The stand-in stays presented until a fact confirms the move, so
             // the cover never disappears before the real window is visible.
+            // The write only issues the request; the confirmation and the
+            // bounded button fallback ride later engine-loop ticks.
             StandInControl::Fullscreen => match self.writer.enter_fullscreen(window) {
-                Ok(()) => self.report_control_press(window, control),
-                Err(error) => self.report_control_write_error(window, control, "press", &error),
+                Ok(()) => {
+                    self.schedule_control_fallback(window, true);
+                    self.report_control_action(
+                        spool_domain::DiagnosticLevel::Notice,
+                        window,
+                        control,
+                        "write",
+                        "sent",
+                        "",
+                    );
+                }
+                Err(error) => {
+                    self.schedule_control_fallback(window, false);
+                    self.report_control_write_error(window, control, "write", &error);
+                }
             },
             StandInControl::Minimize => unreachable!("minimize is dispatched above"),
         }
     }
 
-    /// Minimize the real window without revealing it. Some applications refuse
-    /// `AXMinimized` until their application is active, so a refused write
-    /// activates the window (no reveal, no place) through the shared Visible
-    /// Space guard and retries exactly once.
+    /// Minimize the real window without revealing it.
+    ///
+    /// This only issues the `AXMinimized` write and returns. The write is
+    /// sub-millisecond; the Dock animation and its fact are confirmed on a
+    /// later engine loop, which is also where the title-bar button is pressed
+    /// if the fact never arrives. The window is never activated: activation is
+    /// not part of minimizing and AXRaise/AXMain on a minimized window is what
+    /// used to restore it again.
     fn dispatch_minimize(&mut self, window: WindowId) {
         let control = StandInControl::Minimize;
-        let result = match self.writer.minimize(window) {
-            Ok(()) => Ok(()),
-            // A platform refusal is the only failure worth an activation
-            // retry; a vanished window or a denied Accessibility request
-            // cannot be fixed by focusing it.
-            Err(WindowWriteError::Platform(_)) => {
-                if !self.activate_in_visible_space(window, ActivationSpaceOrigin::Pointer) {
-                    self.report_control_action(
-                        spool_domain::DiagnosticLevel::Error,
-                        window,
-                        control,
-                        "activate",
-                        "refused",
-                        "the retrying activation was refused",
-                    );
-                    return;
-                }
-                self.writer
-                    .minimize(window)
-                    .map_err(|error| ("press", error))
+        match self.writer.minimize(window) {
+            Ok(()) => {
+                self.schedule_control_fallback(window, true);
+                self.report_control_action(
+                    spool_domain::DiagnosticLevel::Notice,
+                    window,
+                    control,
+                    "write",
+                    "sent",
+                    "",
+                );
             }
-            Err(error) => Err(("press", error)),
-        };
-        match result {
-            Ok(()) => self.report_control_press(window, control),
-            Err((action, error)) => {
-                self.report_control_write_error(window, control, action, &error)
+            Err(error) => {
+                // A refused write is still worth the bounded button fallback,
+                // but the refusal itself is reported so the two stages stay
+                // distinguishable.
+                self.schedule_control_fallback(window, false);
+                self.report_control_write_error(window, control, "write", &error);
             }
         }
+    }
+
+    /// Arm the engine-side confirmation for a pending control action.
+    ///
+    /// `write_accepted` decides whether the engine waits for the fact before
+    /// pressing. A refused write has nothing to wait for, so its fallback is
+    /// due on the next tick.
+    fn schedule_control_fallback(&mut self, window: WindowId, write_accepted: bool) {
+        let Some(pending) = self.controls.pending.get_mut(&window) else {
+            return;
+        };
+        if pending.action == StandInControlAction::Close {
+            return;
+        }
+        let delay = if write_accepted {
+            control_fallback_delay(pending.action)
+        } else {
+            Duration::ZERO
+        };
+        pending.fallback = Some(ControlFallback {
+            write_accepted,
+            at: Instant::now() + delay,
+            attempted: false,
+        });
     }
 
     fn report_control_press(&self, window: WindowId, control: StandInControl) {
@@ -1376,6 +1547,20 @@ where
             fields,
             BTreeMap::new(),
         ));
+    }
+}
+
+/// Whether one control action's target fact is already true.
+///
+/// This is the engine-side confirmation: the window fact stream is the first
+/// source, and a direct [`spool_domain::WindowReading::control_state`] read at
+/// the fallback deadline is the second. Close has no button fallback, so it
+/// never reaches here.
+fn control_is_settled(action: StandInControlAction, state: WindowControlState) -> bool {
+    match action {
+        StandInControlAction::Minimize => state.is_minimized,
+        StandInControlAction::Fullscreen => state.is_full_screen,
+        StandInControlAction::Close => false,
     }
 }
 
@@ -1456,6 +1641,14 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.inner.minimize(window_id)
+    }
+
+    fn press_minimize_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.inner.press_minimize_button(window_id)
+    }
+
+    fn press_fullscreen_button(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.inner.press_fullscreen_button(window_id)
     }
 
     fn close(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
@@ -1572,6 +1765,7 @@ mod tests {
             PendingControlAction {
                 action: StandInControlAction::Close,
                 deadline: Instant::now() + Duration::from_secs(1),
+                fallback: None,
             },
         )]);
         let grace = ControlGraceWriter::new(&writer, &pending);
