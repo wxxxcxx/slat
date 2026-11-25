@@ -86,6 +86,11 @@ struct LayoutGeometryEcho {
     suppress_until: Instant,
     expects_moved: bool,
     expects_resized: bool,
+    /// One absorbed fact per window per suppression round is reported; the
+    /// rest of that round's echoes are folded into the same line. A layout
+    /// pass can write many windows, and each write can echo back both a
+    /// `Moved` and a `Resized`, so per-fact logging would flood the file.
+    diagnosed: bool,
 }
 
 struct DumpWindowPlacement<'a> {
@@ -119,6 +124,7 @@ impl LayoutGeometryEcho {
             suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
             expects_moved: moved,
             expects_resized: resized,
+            diagnosed: false,
         };
         (moved || resized).then_some(echo)
     }
@@ -136,6 +142,7 @@ impl LayoutGeometryEcho {
             suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
             expects_moved: true,
             expects_resized: true,
+            diagnosed: false,
         }
     }
 }
@@ -3874,6 +3881,35 @@ where
         self.desktop_diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Notice,
             message,
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// A Layout Geometry Echo was absorbed (ADR-0014 §4), so this fact never
+    /// became a Dirty Mark. Reported at `Info` rather than `Notice`: layout
+    /// passes routinely produce these, so they are diagnostic detail, but the
+    /// file sink keeps everything above `Debug`, which leaves the line
+    /// available when a write the application did not honor has to be traced
+    /// back. At most one line per window per suppression round; `fact` names
+    /// the first absorbed kind and `suppression_remaining_ms` the round's
+    /// leftover budget.
+    fn report_layout_echo_absorbed(
+        &self,
+        window: WindowId,
+        fact: &'static str,
+        remaining: Duration,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), window.0.to_string());
+        fields.insert("fact".into(), fact.into());
+        fields.insert(
+            "suppression_remaining_ms".into(),
+            remaining.as_millis().to_string(),
+        );
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Info,
+            "layout geometry echo absorbed",
             fields,
             BTreeMap::new(),
         ));

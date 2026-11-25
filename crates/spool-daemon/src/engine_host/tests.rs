@@ -10266,6 +10266,134 @@ fn a_geometry_echo_expectation_expires_with_the_burst_window() {
     );
 }
 
+fn absorbed_echo_diagnostics(diagnostics: &TestDiagnostics, skip: usize) -> Vec<DiagnosticEvent> {
+    diagnostics
+        .0
+        .borrow()
+        .iter()
+        .skip(skip)
+        .filter(|event| event.message == "layout geometry echo absorbed")
+        .cloned()
+        .collect()
+}
+
+fn move_and_resize_echo() -> LayoutGeometryEcho {
+    LayoutGeometryEcho::for_transition(
+        Instant::now(),
+        spool_domain::FrameTransition {
+            from: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+            to: Rect::new(20.0, 0.0, 140.0, 100.0),
+            kind: spool_domain::TransitionKind::Instant,
+        },
+    )
+    .expect("a move and a resize arm both echo kinds")
+}
+
+#[test]
+fn an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round() {
+    let (mut host, _world, diagnostics) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    let before = diagnostics.0.borrow().len();
+
+    host.layout_geometry_echoes
+        .insert(WindowId(1), move_and_resize_echo());
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+
+    let first_round = absorbed_echo_diagnostics(&diagnostics, before);
+    assert_eq!(
+        first_round.len(),
+        1,
+        "one line per window per suppression round folds the round's other echoes into the first"
+    );
+    assert_eq!(first_round[0].level, spool_domain::DiagnosticLevel::Info);
+    assert_eq!(
+        first_round[0].fields.get("window").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        first_round[0].fields.get("fact").map(String::as_str),
+        Some("moved")
+    );
+    let remaining: u64 = first_round[0]
+        .fields
+        .get("suppression_remaining_ms")
+        .expect("the line names the round's remaining budget")
+        .parse()
+        .expect("the remaining budget is whole milliseconds");
+    assert!(
+        remaining <= LAYOUT_GEOMETRY_ECHO_BURST.as_millis() as u64,
+        "the remaining budget is bounded by the burst window"
+    );
+
+    // A later layout write re-arms the same window with a new round, which
+    // gets its own line instead of staying silent for the rest of the epoch.
+    host.layout_geometry_echoes
+        .insert(WindowId(1), move_and_resize_echo());
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    let both_rounds = absorbed_echo_diagnostics(&diagnostics, before);
+    assert_eq!(both_rounds.len(), 2);
+    assert_eq!(
+        both_rounds[1].fields.get("fact").map(String::as_str),
+        Some("resized")
+    );
+}
+
+#[test]
+fn facts_that_are_not_absorbed_leave_no_echo_diagnostic() {
+    let (mut host, _world, diagnostics) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    let before = diagnostics.0.borrow().len();
+
+    host.layout_geometry_echoes.insert(
+        WindowId(1),
+        LayoutGeometryEcho::for_transition(
+            Instant::now(),
+            spool_domain::FrameTransition {
+                from: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+                to: Rect::new(20.0, 0.0, 100.0, 100.0),
+                kind: spool_domain::TransitionKind::Instant,
+            },
+        )
+        .expect("a move arms a move echo"),
+    );
+
+    // A different fact kind is never absorbed.
+    host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
+    // A fact kind this round does not expect is a genuine change and clears
+    // the echo instead of being absorbed.
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    // Another window's move belongs to no echo round.
+    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "unabsorbed facts must not leave an absorption line"
+    );
+
+    // An expired round absorbs nothing, so it leaves no line either.
+    host.layout_geometry_echoes
+        .insert(WindowId(1), move_and_resize_echo());
+    std::thread::sleep(LAYOUT_GEOMETRY_ECHO_BURST + Duration::from_millis(1));
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "an expired echo is not absorbed and is not diagnosed"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+        "the expired echo's move stays a genuine Dirty Mark"
+    );
+}
+
 #[test]
 fn a_rejected_layout_write_does_not_seed_geometry_echo() {
     let (mut host, world, _) = host_with_state();

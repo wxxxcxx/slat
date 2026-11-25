@@ -37,11 +37,27 @@ where
         ) {
             let now = std::time::Instant::now();
             let window_id = change.window_id();
+            // The first absorbed fact of a suppression round is reported with
+            // the time the round has left; later facts in the same round are
+            // folded into that line so one layout pass cannot flood the log.
+            let mut absorbed_notice = None;
             let suppress = self
                 .layout_geometry_echoes
                 .get_mut(&window_id)
-                .is_some_and(|echo| now <= echo.suppress_until && echo.absorb(change));
+                .is_some_and(|echo| {
+                    if now > echo.suppress_until || !echo.absorb(change) {
+                        return false;
+                    }
+                    if !echo.diagnosed {
+                        echo.diagnosed = true;
+                        absorbed_notice = Some(echo.suppress_until.saturating_duration_since(now));
+                    }
+                    true
+                });
             if suppress {
+                if let Some(remaining) = absorbed_notice {
+                    self.report_layout_echo_absorbed(window_id, fact_kind(change), remaining);
+                }
                 return;
             }
             self.layout_geometry_echoes.remove(&window_id);
@@ -378,5 +394,19 @@ where
             .reported_failures
             .retain(|space| pending.contains(space));
         self.maximize_exits.pending_spaces = pending;
+    }
+}
+
+/// The fact kind that was absorbed, written to the diagnostic as-is. The echo
+/// suppressor only matches `moved` and `resized` today; the other arms keep the
+/// log honest if a future absorption rule widens.
+fn fact_kind(change: WindowFactChange) -> &'static str {
+    match change {
+        WindowFactChange::Appeared(_) => "appeared",
+        WindowFactChange::Moved(_) => "moved",
+        WindowFactChange::Resized(_) => "resized",
+        WindowFactChange::Minimized(_) => "minimized",
+        WindowFactChange::Restored(_) => "restored",
+        WindowFactChange::Vanished(_) => "vanished",
     }
 }

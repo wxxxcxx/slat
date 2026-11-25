@@ -48,7 +48,7 @@ Spool 自身 settled layout 或 interactive commit 产生的短时 `WindowMoved`
 
 回声的匹配条件只有窗口与事实类型，不比较真实 frame（`LayoutGeometryEcho::absorb`）。因此它也会吞掉「应用没有照办写入」的唯一信号：应用把写入夹到最小/最大尺寸或比例锁定的 frame，或用户在写入后 100ms 内自己挪动窗口时，这些 `WindowMoved` / `WindowResized` 被吸收，不产生 Dirty Mark，布局趟仍把这次写入记为已应用。状态一致性审计把这一点列为 V3（`.scratch/state-ordering/audit.md`），并建议在回声窗结束后对写过的窗口补一次 WindowServer bounds 读回。owner 裁决不补：应用没照办时用户看得见窗口没动，可以再操作一次；下一次用户操作或后续对账会带来新事实并据此纠正，属于 ADR-0032「失败留给下一次用户或程序处理」的合法情形。为这一个罕见失败在每次布局写入后追加一次读回，不值得牺牲这条路径换来的输入延迟。
 
-**残余风险。** 写入被拒绝后，引擎内部的布局认知（`LayoutMemory` 记录的已应用 frame）可能与真实 frame 不一致，直到下一次事实变化把它标脏。这段窗口期内没有独立诊断指出这次不一致——回声事实被 `absorb` 后直接返回——因此不能把「写入已记录」当作「写入已落地」；纠正只来自下一次无关事实、Manual Reconcile 或用户再次操作时读回的真实 frame。
+**残余风险与诊断。** 写入被拒绝后，引擎内部的布局认知（`LayoutMemory` 记录的已应用 frame）可能与真实 frame 不一致，直到下一次事实变化把它标脏。回声事实被 `absorb` 时现在会留下一条 `Info` 诊断 `layout geometry echo absorbed`，字段为窗口、被吸收的事实类型（`fact`）与抑制窗口剩余时间（`suppression_remaining_ms`），同一窗口同一轮抑制最多一条，因此「某个几何事实被当作回声吞掉」可以从日志查出来。这条诊断不比较真实 frame，只证明事实被吸收，所以仍然不能把「写入已记录」当作「写入已落地」；纠正只来自下一次无关事实、Manual Reconcile 或用户再次操作时读回的真实 frame。
 
 **重新考虑的触发条件。** 出现用户报告「窗口停住不动，但 Spool 认为写入成功」的高频案例，或真机证据显示被夹取的 frame 在没有任何后续事实时长期停在错位状态。届时先按 V3 的建议在回声窗结束后做一次 bounds 读回并报诊断，再决定是否置脏。
 

@@ -131,14 +131,19 @@ Manual Reconcile 保证"以换取输入延迟；ADR-0006 修订五/七则假设�
 **裁决（2026-11-25）：维持现状，不补延迟验证。** 记录位置：ADR-0014 §4「已裁决」。理由：应用
 没照办时用户看得见窗口没动，可以再操作一次；下一次用户操作或后续对账会带来新事实并纠正，
 属于 ADR-0032 第 3 条允许的"失败留给下一次用户或程序处理"。残余风险：写入被拒绝后，引擎内部
-布局认知可能与真实 frame 不一致，直到下一次事实变化把它标脏；期间没有独立诊断，不能把写入记录
-当作已落地。重新考虑的触发条件：出现"窗口停住不动但 Spool 认为成功"的高频用户报告，或真机
-证据显示被夹取的 frame 长期无人纠正。
+布局认知可能与真实 frame 不一致，直到下一次事实变化把它标脏；期间原先没有独立诊断指出这次
+不一致，现已补上：被 `absorb` 的回声会留下 `Info` 诊断 `layout geometry echo absorbed`（字段为
+窗口、事实类型与剩余抑制毫秒，每窗口每轮抑制至多一条），但该诊断不比较真实 frame，只证明事实
+被吸收，因此仍不能把写入记录当作已落地。重新考虑的触发条件：出现"窗口停住不动但 Spool 认为
+成功"的高频用户报告，或真机证据显示被夹取的 frame 长期无人纠正。
 
 **已有测试。** `scripted_reconcile_writes_only_an_externally_displaced_window_and_absorbs_the_echo`
 （`tests.rs:6037`）、`directional_hotkey_floating_move_absorbs_its_echo_but_an_unrelated_move_stays_dirty`
 （`:8732`）、`floating_move_echo_suppression_stays_window_scoped_typed_and_time_bounded`
-（`:9078`）都钉住当前行为。
+（`:9078`）都钉住当前行为。回声诊断由
+`an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round` 与
+`facts_that_are_not_absorbed_leave_no_echo_diagnostic` 钉住（每窗口每轮一条、未被吸收与过期
+不产生诊断）。
 
 ---
 
