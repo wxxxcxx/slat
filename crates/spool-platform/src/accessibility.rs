@@ -473,28 +473,120 @@ pub(crate) fn press_window_button(
     perform_action(&button, "AXPress")
 }
 
+/// The outcome of offering a control's title-bar button before its settable
+/// window attribute.
+#[derive(Debug)]
+pub(crate) enum ControlButtonAttempt {
+    /// The button was present, enabled, and accepted `AXPress`.
+    Pressed,
+    /// The button was never pressed because it is missing, disabled, or does
+    /// not expose `AXPress`. The reason is kept for the fallback diagnostic.
+    Unavailable(String),
+    /// The button was pressed into a platform refusal.
+    Refused(WindowWriteError),
+}
+
+/// Press a standard title-bar button when the window exposes it enabled.
+///
+/// Pressing is the fast path for minimize: it returns in microseconds, while
+/// the `AXMinimized` write blocks for the whole Dock animation. A missing,
+/// disabled, or non-pressable button is reported as unavailable so the caller
+/// can fall back to the window attribute.
+pub(crate) fn press_window_control(window: &AXUIElement, attribute: &str) -> ControlButtonAttempt {
+    resolve_button_attempt(
+        attribute,
+        button_availability(window, attribute).map_err(|error| error.to_string()),
+        || press_window_button(window, attribute),
+    )
+}
+
+/// Pure half of [`press_window_control`]: decide from the read availability
+/// whether the button may be pressed at all.
+fn resolve_button_attempt(
+    attribute: &str,
+    availability: Result<ControlAvailability, String>,
+    press: impl FnOnce() -> Result<(), WindowWriteError>,
+) -> ControlButtonAttempt {
+    match availability {
+        Ok(availability) if availability.is_actionable() => match press() {
+            Ok(()) => ControlButtonAttempt::Pressed,
+            Err(error) => ControlButtonAttempt::Refused(error),
+        },
+        Ok(availability) => {
+            ControlButtonAttempt::Unavailable(unavailable_control_reason(attribute, availability))
+        }
+        Err(reason) => {
+            ControlButtonAttempt::Unavailable(format!("{attribute} could not be read: {reason}"))
+        }
+    }
+}
+
+fn unavailable_control_reason(attribute: &str, availability: ControlAvailability) -> String {
+    if availability.available {
+        format!("{attribute} is disabled")
+    } else {
+        format!("window exposes no pressable {attribute}")
+    }
+}
+
+/// Resolve a button attempt against the window attribute it fronts.
+///
+/// A pressed button wins and the attribute write is never called. An
+/// unavailable or refused button falls back to the write; when both fail the
+/// diagnostic names both attempts, keeping a denied/not-found primary variant.
+pub(crate) fn finish_control_with_button(
+    attempt: ControlButtonAttempt,
+    write_attribute: impl FnOnce() -> Result<(), WindowWriteError>,
+) -> Result<(), WindowWriteError> {
+    match attempt {
+        ControlButtonAttempt::Pressed => Ok(()),
+        ControlButtonAttempt::Unavailable(reason) => match write_attribute() {
+            Ok(()) => Ok(()),
+            Err(error) => Err(merge_platform_error(error, reason)),
+        },
+        ControlButtonAttempt::Refused(primary) => match write_attribute() {
+            Ok(()) => Ok(()),
+            Err(error) => Err(merge_platform_error(primary, error.to_string())),
+        },
+    }
+}
+
+/// Report a control that cannot be attempted at all, naming the button side
+/// and the reason the attribute path was skipped.
+fn merge_attempt_error(attempt: ControlButtonAttempt, detail: String) -> WindowWriteError {
+    match attempt {
+        ControlButtonAttempt::Pressed => WindowWriteError::Platform(detail),
+        ControlButtonAttempt::Unavailable(reason) => {
+            WindowWriteError::Platform(format!("{reason}; {detail}"))
+        }
+        ControlButtonAttempt::Refused(primary) => merge_platform_error(primary, detail),
+    }
+}
+
 /// Enter native full screen.
 ///
-/// `AXFullScreenButton` is the documented path and is tried first. Some
-/// applications expose only a settable `AXFullScreen` window attribute, so
-/// that write is the best-effort fallback; it is never attempted when the
-/// attribute is not settable. When both fail, the button's error stays primary
-/// and the attribute's error is appended, the same shape `minimize` uses.
+/// `AXFullScreenButton` is the documented fast path and is pressed first when
+/// it is present and enabled; the press only dispatches, so the system's
+/// full-screen transition is not part of the call. Some applications expose
+/// only a settable `AXFullScreen` window attribute, so that write is the
+/// best-effort fallback; it is never attempted when the attribute is not
+/// settable. When both fail, the diagnostic names both attempts.
 pub(crate) fn enter_fullscreen(window: &AXUIElement) -> Result<(), WindowWriteError> {
-    let Err(primary) = press_window_button(window, "AXFullScreenButton") else {
+    let attempt = press_window_control(window, "AXFullScreenButton");
+    if matches!(attempt, ControlButtonAttempt::Pressed) {
         return Ok(());
-    };
+    }
     let settable = match is_attribute_settable(window, "AXFullScreen") {
         Ok(settable) => settable,
-        Err(error) => return Err(merge_platform_error(primary, error.to_string())),
+        Err(error) => return Err(merge_attempt_error(attempt, error.to_string())),
     };
     if !settable {
-        return Err(primary);
+        return Err(merge_attempt_error(
+            attempt,
+            "AXFullScreen is not settable".into(),
+        ));
     }
-    match set_boolean(window, "AXFullScreen", true) {
-        Ok(()) => Ok(()),
-        Err(fallback) => Err(merge_platform_error(primary, fallback.to_string())),
-    }
+    finish_control_with_button(attempt, || set_boolean(window, "AXFullScreen", true))
 }
 
 /// Keep the primary failure's variant (a denied Accessibility request stays
@@ -725,11 +817,13 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
 #[cfg(test)]
 mod tests {
     use super::{
-        ControlAvailability, FocusSource, MESSAGING_TIMEOUT_SECONDS, StandInControlCapabilities,
-        ax_error, focus_sources, resolve_control_capabilities,
+        ControlAvailability, ControlButtonAttempt, FocusSource, MESSAGING_TIMEOUT_SECONDS,
+        StandInControlCapabilities, ax_error, finish_control_with_button, focus_sources,
+        merge_attempt_error, resolve_button_attempt, resolve_control_capabilities,
     };
     use objc2_application_services::AXError;
-    use spool_domain::{ProcessId, ReadError};
+    use spool_domain::{ProcessId, ReadError, WindowWriteError};
+    use std::cell::Cell;
 
     /// `-25204` (`kAXErrorCannotComplete`) from the system-wide element must
     /// not be the only way to name the focused window: AppKit's frontmost
@@ -820,6 +914,155 @@ mod tests {
                 "AXWindows failed with AXError({})",
                 AXError::Failure.0
             ))
+        );
+    }
+
+    /// The button is the default minimize path: an enabled button must be the
+    /// only call, and `AXMinimized` must not be written at all.
+    #[test]
+    fn an_enabled_button_is_the_only_control_path() {
+        let presses = Cell::new(0);
+        let writes = Cell::new(0);
+        let attempt = resolve_button_attempt(
+            "AXMinimizeButton",
+            Ok(ControlAvailability::available()),
+            || {
+                presses.set(presses.get() + 1);
+                Ok(())
+            },
+        );
+        let result = finish_control_with_button(attempt, || {
+            writes.set(writes.get() + 1);
+            Ok(())
+        });
+
+        assert!(result.is_ok());
+        assert_eq!(presses.get(), 1);
+        assert_eq!(writes.get(), 0, "a pressed button must not also write");
+    }
+
+    /// A disabled or absent button is never pressed; the settable window
+    /// attribute carries the request instead.
+    #[test]
+    fn an_unusable_button_falls_back_to_the_window_attribute() {
+        for availability in [
+            ControlAvailability::disabled(),
+            ControlAvailability::missing(),
+        ] {
+            let expected = if availability.available {
+                "AXMinimizeButton is disabled"
+            } else {
+                "window exposes no pressable AXMinimizeButton"
+            };
+            let presses = Cell::new(0);
+            let writes = Cell::new(0);
+            let attempt = resolve_button_attempt("AXMinimizeButton", Ok(availability), || {
+                presses.set(presses.get() + 1);
+                Ok(())
+            });
+            match &attempt {
+                ControlButtonAttempt::Unavailable(reason) => assert_eq!(reason, expected),
+                other => panic!("expected an unavailable button, got {other:?}"),
+            }
+
+            let result = finish_control_with_button(attempt, || {
+                writes.set(writes.get() + 1);
+                Ok(())
+            });
+            assert!(result.is_ok());
+            assert_eq!(presses.get(), 0, "an unusable button must not be pressed");
+            assert_eq!(writes.get(), 1);
+        }
+    }
+
+    /// An unreadable button probe is treated as unavailable, not fatal: the
+    /// attribute write still gets its chance.
+    #[test]
+    fn an_unreadable_button_probe_falls_back_to_the_window_attribute() {
+        let attempt = resolve_button_attempt(
+            "AXMinimizeButton",
+            Err("AX button actions timed out".into()),
+            || panic!("an unreadable button must not be pressed"),
+        );
+        match &attempt {
+            ControlButtonAttempt::Unavailable(reason) => assert_eq!(
+                reason,
+                "AXMinimizeButton could not be read: AX button actions timed out"
+            ),
+            other => panic!("expected an unavailable button, got {other:?}"),
+        }
+        assert!(
+            finish_control_with_button(attempt, || Ok(())).is_ok(),
+            "the attribute write remains the fallback"
+        );
+    }
+
+    /// When the press itself is refused, the attribute write still runs; a
+    /// successful write makes the control succeed.
+    #[test]
+    fn a_refused_press_falls_back_to_the_window_attribute() {
+        let attempt = resolve_button_attempt(
+            "AXMinimizeButton",
+            Ok(ControlAvailability::available()),
+            || Err(WindowWriteError::Platform("AXPress refused".into())),
+        );
+        let result = finish_control_with_button(attempt, || Ok(()));
+        assert!(result.is_ok());
+    }
+
+    /// Both paths failing must name both, keeping the button refusal primary.
+    #[test]
+    fn both_control_paths_failing_name_both_attempts() {
+        let attempt = resolve_button_attempt(
+            "AXMinimizeButton",
+            Ok(ControlAvailability::available()),
+            || Err(WindowWriteError::Platform("AXPress failed".into())),
+        );
+        let error = finish_control_with_button(attempt, || {
+            Err(WindowWriteError::Platform("AXMinimized failed".into()))
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            WindowWriteError::Platform("AXPress failed; AXMinimized failed".into())
+        );
+    }
+
+    /// An unavailable button plus a refused write must distinguish the two:
+    /// the write failure stays the primary error and the button reason is
+    /// appended.
+    #[test]
+    fn an_unavailable_button_and_a_refused_write_name_both() {
+        let attempt = resolve_button_attempt(
+            "AXMinimizeButton",
+            Ok(ControlAvailability::disabled()),
+            || panic!("a disabled button must not be pressed"),
+        );
+        let error = finish_control_with_button(attempt, || {
+            Err(WindowWriteError::Platform("AXMinimized failed".into()))
+        })
+        .unwrap_err();
+        assert_eq!(
+            error,
+            WindowWriteError::Platform("AXMinimized failed; AXMinimizeButton is disabled".into())
+        );
+    }
+
+    /// A missing full-screen button with an unsettable attribute must report
+    /// both facts rather than a bare press error.
+    #[test]
+    fn a_missing_fullscreen_button_and_an_unsettable_attribute_name_both() {
+        let attempt = resolve_button_attempt(
+            "AXFullScreenButton",
+            Ok(ControlAvailability::missing()),
+            || panic!("a missing button must not be pressed"),
+        );
+        assert_eq!(
+            merge_attempt_error(attempt, "AXFullScreen is not settable".into()),
+            WindowWriteError::Platform(
+                "window exposes no pressable AXFullScreenButton; AXFullScreen is not settable"
+                    .into()
+            )
         );
     }
 }
