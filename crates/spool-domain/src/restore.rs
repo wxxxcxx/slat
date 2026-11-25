@@ -354,7 +354,7 @@ impl<'a> RestoreService<'a> {
         let Some(plan) = self.core.plan(managed, &parked, &areas, self.diagnostics) else {
             return self
                 .core
-                .restore_without_inventory(&parked, &areas, self.diagnostics);
+                .restore_without_inventory(&parked, &areas, self.diagnostics, None);
         };
         let mut unrestored = 0;
         for window_id in plan.candidates {
@@ -379,6 +379,61 @@ struct RestorePlan {
     /// inventory missed has no entry and is restored without an application
     /// group.
     pid_of: BTreeMap<WindowId, ProcessId>,
+}
+
+/// The wall-clock budget one parallel restore pass was given.
+///
+/// The budget bounds *starting* new per-window work. A group already inside an
+/// Accessibility call cannot be interrupted from safe Rust; that call returns
+/// on the adapter's own bound (`MESSAGING_TIMEOUT_SECONDS` / the bounded
+/// off-Space scan), so a hung application can overrun the deadline by at most
+/// one such call per worker while every other group keeps running. Every
+/// window the spent budget leaves unattempted is counted as unrestored and
+/// recorded once per group.
+#[derive(Clone, Copy)]
+struct RestoreDeadline {
+    at: Instant,
+    started: Instant,
+    budget: Duration,
+}
+
+impl RestoreDeadline {
+    fn new(started: Instant, budget: Duration) -> Self {
+        Self {
+            at: started + budget,
+            started,
+            budget,
+        }
+    }
+
+    fn spent(self) -> bool {
+        Instant::now() >= self.at
+    }
+
+    /// One record for the windows a spent budget leaves unattempted.
+    fn report(
+        self,
+        diagnostics: &dyn DiagnosticsReporting,
+        pid: Option<ProcessId>,
+        remaining: usize,
+    ) {
+        let mut fields = BTreeMap::new();
+        if let Some(pid) = pid {
+            fields.insert("pid".into(), pid.0.to_string());
+        }
+        fields.insert("remaining_windows".into(), remaining.to_string());
+        fields.insert("deadline_ms".into(), self.budget.as_millis().to_string());
+        fields.insert(
+            "elapsed_ms".into(),
+            self.started.elapsed().as_millis().to_string(),
+        );
+        diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Error,
+            "restore deadline exceeded",
+            fields,
+            BTreeMap::new(),
+        ));
+    }
 }
 
 /// The per-window work shared by [`RestoreService`] and
@@ -488,15 +543,31 @@ impl<'a> RestoreCore<'a> {
     /// unreadable. Identity and Space membership are still live facts, so the
     /// windows this engine parked offscreen must be attempted; every failure
     /// is counted so the caller cannot report a clean quit.
+    ///
+    /// `deadline` is the parallel pass's wall-clock budget. The fallback runs
+    /// on the calling thread, so without it the no-inventory path would be the
+    /// one place a shutdown could still run past the pass deadline. The
+    /// sequential service passes `None`: its historical behavior has no
+    /// deadline.
     fn restore_without_inventory(
         &self,
         parked: &BTreeSet<WindowId>,
         areas: &ScreenAreas,
         diagnostics: &dyn DiagnosticsReporting,
+        deadline: Option<RestoreDeadline>,
     ) -> usize {
+        let windows = parked.iter().copied().collect::<Vec<_>>();
         let mut unrestored = 0;
-        for window_id in parked.iter().copied() {
-            if self.restore_window(window_id, true, areas, diagnostics) {
+        for (position, window_id) in windows.iter().enumerate() {
+            if deadline.is_some_and(|deadline| deadline.spent()) {
+                let remaining = windows.len() - position;
+                if let Some(deadline) = deadline {
+                    deadline.report(diagnostics, None, remaining);
+                }
+                unrestored += remaining;
+                break;
+            }
+            if self.restore_window(*window_id, true, areas, diagnostics) {
                 unrestored += 1;
             }
         }
@@ -908,15 +979,21 @@ impl<'a> ParallelRestoreService<'a> {
         let core = self.core();
         let areas = core.screen_areas(self.diagnostics);
         let parked = parked.iter().copied().collect::<BTreeSet<_>>();
+        let deadline = RestoreDeadline::new(started, self.deadline);
         let Some(plan) = core.plan(managed, &parked, &areas, self.diagnostics) else {
-            return core.restore_without_inventory(&parked, &areas, self.diagnostics);
+            return core.restore_without_inventory(
+                &parked,
+                &areas,
+                self.diagnostics,
+                Some(deadline),
+            );
         };
         let groups = group_windows_by_pid(
             plan.candidates
                 .iter()
                 .map(|window_id| (*window_id, plan.pid_of.get(window_id).copied())),
         );
-        let outcomes = self.run_groups(&groups, &parked, &areas, started);
+        let outcomes = self.run_groups(&groups, &parked, &areas, deadline);
         let mut unrestored = 0;
         for outcome in outcomes {
             for event in outcome.events {
@@ -957,7 +1034,7 @@ impl<'a> ParallelRestoreService<'a> {
         groups: &[RestoreGroup],
         parked: &BTreeSet<WindowId>,
         areas: &ScreenAreas,
-        started: Instant,
+        deadline: RestoreDeadline,
     ) -> Vec<GroupRestore> {
         if groups.is_empty() {
             return Vec::new();
@@ -978,7 +1055,7 @@ impl<'a> ParallelRestoreService<'a> {
                         };
                         let diagnostics = CollectingDiagnostics::new(self.diagnostics);
                         let unrestored =
-                            self.restore_group(group, parked, areas, started, &diagnostics);
+                            self.restore_group(group, parked, areas, deadline, &diagnostics);
                         outcomes
                             .lock()
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -1003,31 +1080,15 @@ impl<'a> ParallelRestoreService<'a> {
         group: &RestoreGroup,
         parked: &BTreeSet<WindowId>,
         areas: &ScreenAreas,
-        started: Instant,
+        deadline: RestoreDeadline,
         diagnostics: &CollectingDiagnostics<'_>,
     ) -> usize {
         let core = self.core();
-        let deadline = started + self.deadline;
         let mut unrestored = 0;
         for (position, window_id) in group.windows.iter().enumerate() {
-            if Instant::now() >= deadline {
+            if deadline.spent() {
                 let remaining = group.windows.len() - position;
-                let mut fields = BTreeMap::new();
-                if let Some(pid) = group.pid {
-                    fields.insert("pid".into(), pid.0.to_string());
-                }
-                fields.insert("remaining_windows".into(), remaining.to_string());
-                fields.insert("deadline_ms".into(), self.deadline.as_millis().to_string());
-                fields.insert(
-                    "elapsed_ms".into(),
-                    started.elapsed().as_millis().to_string(),
-                );
-                diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Error,
-                    "restore deadline exceeded",
-                    fields,
-                    BTreeMap::new(),
-                ));
+                deadline.report(diagnostics, group.pid, remaining);
                 unrestored += remaining;
                 break;
             }
@@ -1290,6 +1351,8 @@ mod tests {
         active_total: usize,
         same_app_overlaps: usize,
         cross_app_overlaps: usize,
+        /// Windows whose write call models a slow application.
+        slow: BTreeMap<WindowId, Duration>,
     }
 
     fn pid_of(world: &FakeWorld, window_id: WindowId) -> ProcessId {
@@ -1533,6 +1596,13 @@ mod tests {
             frame: Rect,
             _clamping: bool,
         ) -> Result<(), WindowWriteError> {
+            let slow = self.world.lock().unwrap().slow.get(&window_id).copied();
+            if let Some(duration) = slow {
+                // Models an application whose main thread takes this long to
+                // answer. The lock is released first, exactly like a real AX
+                // call: other applications must keep running.
+                thread::sleep(duration);
+            }
             let pid = {
                 let mut world = self.world.lock().unwrap();
                 // A write counts as in flight from the moment it enters the
@@ -1818,5 +1888,108 @@ mod tests {
             desktop.0.lock().unwrap().frames[&WindowId(10)],
             &[VISIBLE]
         ));
+    }
+
+    #[test]
+    fn a_slow_application_does_not_hold_up_other_groups_and_loses_only_its_remaining_windows() {
+        let windows = [(10, 1), (11, 1), (20, 2)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
+        desktop
+            .0
+            .lock()
+            .unwrap()
+            .slow
+            .insert(WindowId(10), Duration::from_millis(900));
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let started = std::time::Instant::now();
+        let unrestored = ParallelRestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .with_deadline(Duration::from_millis(300))
+            .graceful_restore(&managed, &parked);
+        let elapsed = started.elapsed();
+
+        assert_eq!(
+            unrestored, 1,
+            "only the window the spent budget left unattempted is counted"
+        );
+        assert!(
+            elapsed < Duration::from_secs(3),
+            "the pass waits for the slow call, not for the group"
+        );
+        let world = desktop.0.lock().unwrap();
+        assert!(
+            super::frame_is_visible(world.frames[&WindowId(20)], &[VISIBLE]),
+            "the other application finished while the slow one was in flight"
+        );
+        assert!(
+            super::frame_is_visible(world.frames[&WindowId(10)], &[VISIBLE]),
+            "the slow write that was already in flight still lands"
+        );
+        assert_eq!(
+            world.frames[&WindowId(11)],
+            OFFSCREEN,
+            "no new window starts after the deadline"
+        );
+        assert!(
+            !world
+                .writes
+                .iter()
+                .any(|write| write.window == WindowId(11)),
+            "the unattempted window has no write"
+        );
+        drop(world);
+
+        let deadline_events = diagnostics
+            .events()
+            .into_iter()
+            .filter(|event| event.message == "restore deadline exceeded")
+            .collect::<Vec<_>>();
+        assert_eq!(deadline_events.len(), 1, "one record for the slow group");
+        assert_eq!(
+            deadline_events[0]
+                .fields
+                .get("remaining_windows")
+                .map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            deadline_events[0].fields.get("pid").map(String::as_str),
+            Some("1")
+        );
+    }
+
+    #[test]
+    fn an_unreadable_inventory_stops_at_the_pass_deadline_too() {
+        let windows = [(10, 1), (20, 2)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 10, 1);
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = ParallelRestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .with_deadline(Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(
+            unrestored, 2,
+            "the no-inventory fallback counts what the deadline left unattempted"
+        );
+        assert!(
+            desktop.0.lock().unwrap().writes.is_empty(),
+            "the fallback starts no work after the deadline"
+        );
+        let events = diagnostics.events();
+        let deadline = events
+            .iter()
+            .find(|event| event.message == "restore deadline exceeded")
+            .expect("the fallback reports the spent budget");
+        assert_eq!(
+            deadline.fields.get("remaining_windows").map(String::as_str),
+            Some("2")
+        );
+        assert!(
+            !deadline.fields.contains_key("pid"),
+            "the no-inventory path cannot name an application group"
+        );
     }
 }

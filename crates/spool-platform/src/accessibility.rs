@@ -1361,6 +1361,7 @@ fn ax_error(error: AXError, operation: &str) -> ReadError {
 
 #[cfg(test)]
 mod tests {
+    use super::enhanced_ui_write_lock;
     use super::{
         AXWindowFacts, CONTROL_BUTTON_MESSAGING_TIMEOUT_SECONDS, ControlAvailability,
         ControlButtonAttempt, FocusSource, MESSAGING_TIMEOUT_SECONDS,
@@ -1372,6 +1373,9 @@ mod tests {
     use objc2_application_services::AXError;
     use spool_domain::{ProcessId, ReadError, WindowId, WindowLimits, WindowWriteError};
     use std::cell::Cell;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc;
     use std::time::Duration;
 
     /// The private entry point reads a fixed 20-byte token: pid at 0, an unused
@@ -1785,5 +1789,72 @@ mod tests {
             combine_window_limits_availability(Unknown, Unknown),
             spool_domain::WindowLimitsAvailability::Unknown
         );
+    }
+
+    /// `AXEnhancedUserInterface` is a property of one application element, so
+    /// two applications must not share a write lock. The registry hands the
+    /// same lock back for the same pid, which is what keeps one application's
+    /// frame protocol serial.
+    #[test]
+    fn enhanced_ui_write_locks_are_per_application() {
+        let first = enhanced_ui_write_lock(ProcessId(48_001));
+        let same = enhanced_ui_write_lock(ProcessId(48_001));
+        let other = enhanced_ui_write_lock(ProcessId(48_002));
+        assert!(
+            Arc::ptr_eq(&first, &same),
+            "one application keeps one write lock"
+        );
+        assert!(
+            !Arc::ptr_eq(&first, &other),
+            "different applications write under different locks"
+        );
+    }
+
+    /// The guard is RAII: dropping it (including on an early return) releases
+    /// the application's lock, so a settled restore cannot block the next one.
+    #[test]
+    fn dropping_the_write_guard_releases_the_application_lock() {
+        let lock = enhanced_ui_write_lock(ProcessId(48_003));
+        let guard = lock.lock().unwrap();
+        let acquired = Arc::new(AtomicBool::new(false));
+        let (attempting, observed) = mpsc::channel();
+        let waiter = {
+            let lock = Arc::clone(&lock);
+            let acquired = Arc::clone(&acquired);
+            std::thread::spawn(move || {
+                attempting.send(()).unwrap();
+                let _guard = lock.lock().unwrap();
+                acquired.store(true, Ordering::SeqCst);
+            })
+        };
+        observed.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(
+            !acquired.load(Ordering::SeqCst),
+            "the same application stays serialized while the guard is held"
+        );
+        drop(guard);
+        waiter.join().unwrap();
+        assert!(
+            acquired.load(Ordering::SeqCst),
+            "dropping the guard releases the application's lock"
+        );
+    }
+
+    /// A panic inside a frame protocol must not leak the application's lock.
+    /// The mutex becomes poisoned, and the same recovery the writer uses
+    /// (`into_inner`) still acquires it, so later restores of that application
+    /// are not deadlocked behind a panicking worker.
+    #[test]
+    fn a_panicking_protocol_releases_the_application_lock() {
+        let lock = enhanced_ui_write_lock(ProcessId(48_004));
+        let panicking = Arc::clone(&lock);
+        let outcome = std::thread::spawn(move || {
+            let _guard = panicking.lock().unwrap();
+            panic!("synthetic panic while holding the write lock");
+        })
+        .join();
+        assert!(outcome.is_err(), "the worker panicked as scripted");
+        let _guard = lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     }
 }
