@@ -7204,6 +7204,37 @@ fn manual_reconcile_rereads_membership_inside_the_request() {
     );
 }
 
+/// A Manual Reconcile whose first pass reads every fact it needs must stop
+/// there: the bounded re-read exists only for an unfinished pass, so a healthy
+/// request pays for exactly one snapshot generation.
+#[test]
+fn manual_reconcile_that_finishes_first_time_reads_one_snapshot_generation() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    let ensures_before = world.borrow().snapshot_ensures;
+    let commits_before = world.borrow().snapshot_commits;
+    let reconciles_before = host.completed_reconciles;
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        ensures_before + 1,
+        "a completed first pass must not spend a second bounded snapshot wait"
+    );
+    assert_eq!(
+        world.borrow().snapshot_commits,
+        commits_before + 1,
+        "the request releases the one generation it read"
+    );
+    assert_eq!(host.completed_reconciles, reconciles_before + 1);
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a completed manual reconcile leaves no retry mark"
+    );
+}
+
 #[test]
 fn manual_reconcile_keeps_layout_facts_of_an_unrelated_known_space() {
     let (mut host, world, _) = host_with_state();
