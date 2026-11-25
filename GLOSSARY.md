@@ -569,6 +569,24 @@ port 与产品策略属引擎层；`spool-platform` 的 AppKit adapter 只执行
 CG inventory 来源的字段（存在性、bounds、`is_on_screen`）每代刷新，不适用 AX 事实代次。
 见 ADR-0034。_避免_：stale fact（暗示一定错误）、timestamp（快照没有统一时钟）
 
+### 窗口规则（Window Rules）
+
+**Window Rule（窗口规则）**：
+一条纯数据的 `match` 加 `action` 声明：在窗口第一次被观察到时决定它的 Space、Slot、浮动资格或是否纳管。它不是脚本片段，不包含函数、闭包或条件表达式。
+_避免_：window hook、rule script、for_window 回调（它们暗示可执行代码）
+
+**Rule Match（规则匹配）**：
+Window Rule 的纯数据谓词；同一 `match` 内的字段取 AND，多个规则之间按列表顺序取首个命中。
+_避免_：rule filter、query（前者容易与窗口过滤混淆，后者暗示持续求值）
+
+**Rule Action（规则动作）**：
+Window Rule 命中后要求的一次结果：指定 Space、指定 Slot、强制 Floating、或 Ignore。一个动作原子生效，不与其它命中规则逐字段合并。
+_避免_：rule effect、layout patch（前者与 Layout Effect 混淆，后者暗示逐字段覆盖）
+
+**Rule Decision（规则裁决）**：
+引擎对某个窗口评估规则后记录的会话内结果：命中的规则序号与动作，或“未命中”，以及该动作的应用状态。每个窗口只裁决一次，用户后续操作优先；窗口消失或 daemon 重启后失效。
+_避免_：rule match cache、applied rule（前者暗示事实缓存，后者漏掉未命中、延迟与失败）
+
 ### 配置（Configuration）
 
 **init.lua（用户配置）**：
@@ -588,3 +606,11 @@ CG inventory 来源的字段（存在性、bounds、`is_on_screen`）每代刷�
 
 **KeyBinding（键位绑定）**：
 一个 KeyChord 加一个 action 名。全部来自 `init.lua` 的 `keys` 表。
+
+**Canonical Config Document（规范配置文档）**：
+JSON、TOML、YAML 或 Lua 前端解析后得到的同一个纯数据结构；它是唯一校验器的输入，也是“同一份配置可用任意格式表达”的契约。
+_避免_：config schema、raw config（前者是类型定义，后者没有说明已归一）
+
+**Config Front-end（配置前端）**：
+把一种文件格式（JSON/TOML/YAML/Lua）解析成规范配置文档的适配层；它只负责解析，不做语义校验。
+_避免_：config parser、config loader（两者容易被误读为包含校验与回退）
