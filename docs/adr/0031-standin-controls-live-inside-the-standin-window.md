@@ -32,3 +32,7 @@ Snapshot Proxy 替身是真实窗口被 park 到屏幕外之后的唯一可见�
 - `WindowReading` 增加按需能力读取；`WindowWriting` 增加 close / enter_fullscreen。能力探测只在 reconcile 边界，pointer 路径保持零 AX 读。
 - 全屏继续沿用「窗口离开布局、替身 dismiss、退出后成员对账重新加入」的既有语义；Spool 不管理 FullscreenApp Space。
 - 真机验收必须覆盖第三方 app（Chrome / Telegram / Notes）与带未保存改动的关闭；原型只覆盖 Spool 自己的 AppKit 进程。
+
+## 后续修订
+
+- 2026-11-25：真机实测 0.85 在控件簇区域仍留约 15% 残差（聚焦窗口彩灯仍可辨认），平台期（控件簇命中包络）改为**完全不透明 α = 1.0**，作为固定规格；`band_veil_alpha`（默认 0.85）只控制平台期外的 fade。第 2 条中的「簇处 α≈0.8」是当时的原型取值，保留为历史记录。

@@ -92,11 +92,14 @@ impl Default for StandInPresentationSpec {
 }
 
 /// Fraction of each band axis spent handing the band ramp over from its
-/// full-alpha plateau to the exponential fade.
+/// opaque plateau to the exponential fade.
 ///
-/// The hand-off is a smoothstep, whose slope is zero at both ends, so the
-/// plateau and the fade meet without a visible edge. The plateau itself covers
-/// the drawn control cluster (`standin_control_plateau_size`).
+/// The plateau over the drawn control cluster is fully opaque: the snapshot's
+/// baked-in traffic lights must not show through it at all. Beyond the plateau
+/// the ramp eases down onto `band_veil_alpha * (1 - progress)^exponent`. The
+/// hand-off is a smoothstep, whose slope is zero at both ends, so the plateau
+/// and the fade meet without a visible edge. The plateau itself covers the
+/// drawn control cluster (`standin_control_plateau_size`).
 pub const BAND_VEIL_PLATEAU_TRANSITION: f64 = 0.12;
 
 /// Product visual values for the stand-in controls drawn inside a Snapshot
@@ -120,6 +123,9 @@ pub struct StandInControlsPresentationSpec {
     pub band_width: f64,
     pub band_height: f64,
     pub band_corner_radius: f64,
+    /// Veil strength *outside* the opaque plateau. The plateau over the control
+    /// cluster is a fixed product visual (fully opaque) and does not follow
+    /// this value; only the fade past it does.
     pub band_veil_alpha: f64,
     pub band_fade_exponent: f64,
     pub band_blur_downscale: f64,

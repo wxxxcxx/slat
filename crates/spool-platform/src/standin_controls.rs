@@ -411,12 +411,14 @@ fn smoothstep(value: f64) -> f64 {
     value * value * (3.0 - 2.0 * value)
 }
 
-/// One axis of the veil ramp: full strength through the plateau, then the
+/// One axis of the fade curve: full strength through the plateau, then the
 /// existing exponential fade re-anchored after it.
 ///
 /// The first `BAND_VEIL_PLATEAU_TRANSITION` of the fade is eased in with a
-/// smoothstep so the plateau hands off with matching value and zero slope; the
-/// remaining span is the plain `(1 - progress)^exponent` curve.
+/// smoothstep so the fade hands off with matching value and zero slope; the
+/// remaining span is the plain `(1 - progress)^exponent` curve. This is the
+/// shape the veil takes *underneath* the opaque plateau; the plateau itself is
+/// raised to full opacity by [`plateau_coverage`].
 fn veil_axis_attenuation(value: f64, plateau: f64, exponent: f64) -> f64 {
     let value = value.clamp(0.0, 1.0);
     let plateau = plateau.clamp(0.0, 1.0);
@@ -454,21 +456,45 @@ fn veil_alpha(
     )
 }
 
+/// How much of one axis still sits inside the opaque plateau.
+///
+/// `1.0` through the plateau and across the whole `value <= plateau` span;
+/// beyond the plateau edge it eases to `0.0` over
+/// [`BAND_VEIL_PLATEAU_TRANSITION`], shortened when the plateau ends close to
+/// the band edge so the ramp still reaches zero at the edge. The smoothstep
+/// has zero slope at both ends, so the opaque plateau and the fade join each
+/// other with matching value *and* matching slope.
+fn plateau_coverage(value: f64, plateau: f64) -> f64 {
+    let value = value.clamp(0.0, 1.0);
+    let plateau = plateau.clamp(0.0, 1.0);
+    if value <= plateau {
+        return 1.0;
+    }
+    let span = (1.0 - plateau).max(f64::EPSILON);
+    let width = BAND_VEIL_PLATEAU_TRANSITION.min(span);
+    let progress = ((value - plateau) / width).clamp(0.0, 1.0);
+    1.0 - smoothstep(progress)
+}
+
 /// Alpha at a normalized point in the band.
 ///
 /// `x` and `y` are fractions of the band width/height in `0.0..=1.0`.
-/// `alpha(x, y) = base * a(x) * a(y)`, where each axis is full through the
-/// plateau and then follows the existing exponential curve:
 ///
 /// ```text
-/// a(u) = 1                                        u <= p
-///      = 1 - smoothstep((u - p) / t) * (1 - e(u))  p < u < p + t
-///      = e(u) = (1 - (u - p) / (1 - p))^exponent   u >= p + t
+/// fade(x, y)     = base * a(x) * a(y)
+/// coverage(x, y) = c(x) * c(y)
+/// alpha(x, y)    = fade + (1 - fade) * coverage
 /// ```
 ///
-/// `t` is [`BAND_VEIL_PLATEAU_TRANSITION`]. The smoothstep's slope is zero at
-/// both ends, so the axis function is continuous with zero slope at the
-/// plateau edge, and the product stays monotone.
+/// `a` is [`veil_axis_attenuation`] and `c` is [`plateau_coverage`]. Inside the
+/// plateau `coverage` is `1`, so the band is fully opaque there regardless of
+/// `base`; the cluster's baked-in traffic lights cannot show through. Beyond
+/// the plateau the coverage eases to zero over `t` and the veil falls back
+/// exactly onto the original `base * a(x) * a(y)` fade, whose strength
+/// `base` (the configured `band_veil_alpha`) still controls. Both hand-overs
+/// are smoothsteps with zero slope, so `alpha` is continuous with zero slope at
+/// the plateau edge and continuous with the fade's own slope at the transition's
+/// end.
 pub(crate) fn veil_alpha_at(
     x: f64,
     y: f64,
@@ -478,7 +504,9 @@ pub(crate) fn veil_alpha_at(
     plateau_y: f64,
 ) -> f64 {
     let ramp = |value: f64, plateau: f64| veil_axis_attenuation(value, plateau, exponent);
-    (base * ramp(x, plateau_x) * ramp(y, plateau_y)).clamp(0.0, 1.0)
+    let fade = base * ramp(x, plateau_x) * ramp(y, plateau_y);
+    let coverage = plateau_coverage(x, plateau_x) * plateau_coverage(y, plateau_y);
+    (fade + (1.0 - fade) * coverage).clamp(0.0, 1.0)
 }
 
 /// The 2D alpha ramp shared by the band mask and the veil bitmap.
@@ -791,9 +819,8 @@ mod tests {
     }
 
     #[test]
-    fn veil_holds_full_alpha_across_the_control_cluster() {
+    fn veil_is_fully_opaque_across_the_control_cluster() {
         let spec = default_spec();
-        let base = spec.band_veil_alpha;
         let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
         // The plateau is the cluster hit envelope: 73 x 27 points, i.e. the
         // three buttons plus their outer hit padding.
@@ -807,9 +834,10 @@ mod tests {
             (plateau_x, plateau_y),
             (plateau_x * 0.5, plateau_y * 0.5),
         ] {
-            assert!(
-                (veil_alpha(&spec, default_band(), x, y, 1.0) - base).abs() < 1e-9,
-                "({x}, {y}) must stay at the full veil alpha"
+            assert_eq!(
+                veil_alpha(&spec, default_band(), x, y, 1.0),
+                1.0,
+                "({x}, {y}) must be fully opaque, not {plateau_x}-scaled"
             );
         }
 
@@ -822,17 +850,26 @@ mod tests {
             (0.0, lights_bottom),
             (lights_right, lights_bottom),
         ] {
-            assert!((veil_alpha(&spec, default_band(), x, y, 1.0) - base).abs() < 1e-9);
+            assert_eq!(veil_alpha(&spec, default_band(), x, y, 1.0), 1.0);
         }
+
+        // The veil still eases back to a translucent fade past the plateau.
+        assert!(
+            veil_alpha(&spec, default_band(), 0.9, plateau_y * 0.5, 1.0) < 1.0,
+            "the fade must not stay opaque"
+        );
     }
 
     #[test]
     fn veil_decays_monotonically_outside_the_plateau() {
         let spec = default_spec();
-        let base = spec.band_veil_alpha;
         let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
+        assert_eq!(
+            veil_alpha(&spec, default_band(), plateau_x, plateau_y, 1.0),
+            1.0
+        );
 
-        let mut previous = base;
+        let mut previous = 1.0;
         for step in 0..=400 {
             let x = f64::from(step) / 400.0;
             let alpha = veil_alpha(&spec, default_band(), x, plateau_y * 0.5, 1.0);
@@ -847,7 +884,7 @@ mod tests {
             0.0
         );
 
-        let mut previous = base;
+        let mut previous = 1.0;
         for step in 0..=400 {
             let y = f64::from(step) / 400.0;
             let alpha = veil_alpha(&spec, default_band(), plateau_x * 0.5, y, 1.0);
@@ -867,7 +904,6 @@ mod tests {
     #[test]
     fn veil_hands_off_from_the_plateau_without_an_edge() {
         let spec = default_spec();
-        let base = spec.band_veil_alpha;
         let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
         let y = plateau_y * 0.5;
         let epsilon = 1e-4;
@@ -876,11 +912,42 @@ mod tests {
         let at = veil_alpha(&spec, default_band(), plateau_x, y, 1.0);
         let after = veil_alpha(&spec, default_band(), plateau_x + epsilon, y, 1.0);
         assert!((before - at).abs() < 1e-9);
-        assert!((at - base).abs() < 1e-9);
+        assert_eq!(at, 1.0, "the plateau edge is fully opaque");
         assert!(
             (after - at).abs() < 1e-4,
             "the fade starts with zero slope, got {at} -> {after}"
         );
+
+        // The hand-off is continuous for any configured fade strength: the
+        // plateau stays opaque and only the curve past it moves.
+        for veil in [0.5, 0.85, 0.95] {
+            let spec = StandInControlsPresentationSpec {
+                band_veil_alpha: veil,
+                ..default_spec()
+            };
+            let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, default_band());
+            let y = plateau_y * 0.5;
+            let at = veil_alpha(&spec, default_band(), plateau_x, y, 1.0);
+            let after = veil_alpha(&spec, default_band(), plateau_x + epsilon, y, 1.0);
+            assert_eq!(at, 1.0, "the plateau ignores band_veil_alpha={veil}");
+            assert!(
+                (after - at).abs() < 1e-4,
+                "veil {veil}: the plateau edge jumps {at} -> {after}"
+            );
+
+            // Dense sampling across the whole axis: the opaque plateau, the
+            // hand-off, and the fade never step.
+            let mut previous = 1.0;
+            for step in 1..=2000 {
+                let x = f64::from(step) / 2000.0;
+                let alpha = veil_alpha(&spec, default_band(), x, y, 1.0);
+                assert!(
+                    (previous - alpha).abs() < 0.02,
+                    "veil {veil}: jump at {x}: {previous} -> {alpha}"
+                );
+                previous = alpha;
+            }
+        }
 
         // No hard edge anywhere along the axis: a 1/1000 step never jumps.
         let mut previous = veil_alpha(&spec, default_band(), 0.0, y, 1.0);
@@ -898,7 +965,6 @@ mod tests {
     #[test]
     fn a_clamped_band_keeps_the_plateau_over_the_cluster() {
         let spec = default_spec();
-        let base = spec.band_veil_alpha;
 
         // A stand-in between the 84pt minimum and the 120pt design band gets a
         // clamped band whose ramp is stretched to its real width, so the
@@ -907,9 +973,10 @@ mod tests {
         let (plateau_x, plateau_y) = veil_plateau_fractions(&spec, narrow);
         assert!((plateau_x * narrow.width - 73.0).abs() < 1e-9);
         assert!((plateau_y * narrow.height - 27.0).abs() < 1e-9);
-        assert!(
-            (veil_alpha(&spec, narrow, 69.0 / 84.0, 23.0 / 36.0, 1.0) - base).abs() < 1e-9,
-            "the baked lights still sit inside the plateau after clamping"
+        assert_eq!(
+            veil_alpha(&spec, narrow, 69.0 / 84.0, 23.0 / 36.0, 1.0),
+            1.0,
+            "the baked lights still sit inside the opaque plateau after clamping"
         );
 
         // A band smaller than the cluster in either axis holds full alpha on
@@ -930,32 +997,34 @@ mod tests {
     }
 
     #[test]
-    fn veil_alpha_stays_configurable() {
+    fn the_plateau_is_opaque_while_the_fade_stays_configurable() {
         let soft = StandInControlsPresentationSpec {
             band_veil_alpha: 0.5,
             ..default_spec()
         };
         let (plateau_x, plateau_y) = veil_plateau_fractions(&soft, default_band());
-        assert!(
-            (veil_alpha(&soft, default_band(), plateau_x * 0.5, plateau_y * 0.5, 1.0) - 0.5).abs()
-                < 1e-9
+        assert_eq!(
+            veil_alpha(&soft, default_band(), plateau_x * 0.5, plateau_y * 0.5, 1.0),
+            1.0,
+            "the plateau over the cluster is a spec, not a configurable strength"
         );
 
-        let strong = StandInControlsPresentationSpec {
-            band_veil_alpha: 0.95,
-            ..default_spec()
-        };
-        assert!(
-            (veil_alpha(
-                &strong,
-                default_band(),
-                plateau_x * 0.5,
-                plateau_y * 0.5,
-                1.0
-            ) - 0.95)
-                .abs()
-                < 1e-9
-        );
+        // Past the plateau (and its hand-off) the configured alpha still sets
+        // the fade strength: alpha scales linearly with band_veil_alpha.
+        let (fade_x, fade_y) = (0.8, 0.8);
+        let default_alpha = veil_alpha(&default_spec(), default_band(), fade_x, fade_y, 1.0);
+        for (veil, expected_ratio) in [(0.5, 0.5 / 0.85), (0.95, 0.95 / 0.85)] {
+            let spec = StandInControlsPresentationSpec {
+                band_veil_alpha: veil,
+                ..default_spec()
+            };
+            let alpha = veil_alpha(&spec, default_band(), fade_x, fade_y, 1.0);
+            assert!(alpha < 1.0, "veil {veil}: the fade is not opaque");
+            assert!(
+                (alpha - default_alpha * expected_ratio).abs() < 1e-9,
+                "veil {veil}: {alpha} should be {expected_ratio} of {default_alpha}"
+            );
+        }
 
         // The exponent still shapes the falloff once the plateau ends.
         let steep = StandInControlsPresentationSpec {
@@ -971,6 +1040,7 @@ mod tests {
         // `veil_alpha_at` keeps its axis semantics for direct callers.
         assert_eq!(veil_alpha_at(1.0, 0.0, 0.85, 1.2, 0.0, 0.0), 0.0);
         assert_eq!(veil_alpha_at(0.0, 1.0, 0.85, 1.2, 0.0, 0.0), 0.0);
+        assert_eq!(veil_alpha_at(0.5, 0.5, 0.85, 1.2, 0.75, 0.75), 1.0);
     }
 
     #[test]
