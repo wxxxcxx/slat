@@ -1337,7 +1337,7 @@ fn overlay_read_settled(
 
 /// Poll until `poll` reports a settled observation, calling `wait` between
 /// attempts. Returns `None` when the bounded budget runs out.
-fn retry_settled<T>(
+pub(super) fn retry_settled<T>(
     attempts: usize,
     mut poll: impl FnMut() -> Option<T>,
     mut wait: impl FnMut(),

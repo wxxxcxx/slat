@@ -252,13 +252,14 @@ use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
     assert_eq_rect, container_geometry_for, observed_frame, observed_window, probe_floating,
-    probe_focus, read_on_screen_windows, read_windows_settled, request_write_until_applied,
+    probe_focus, read_live_window_settled, read_on_screen_windows, read_size_limits_settled,
+    read_windows_settled, request_write_until_applied, windows_under_point_in_order,
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
     center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
     probe_native_input_pass_through, probe_slot_drag_swap, probe_split_handle_profile_lifecycle,
-    pump_main_loop,
+    pump_main_loop, retry_settled,
 };
 use reconcile::probe_manual_reconcile;
 use restore_probes::{
@@ -993,12 +994,17 @@ fn run_selected_case(
             Ok(ProbeOutcome::Passed)
         }
         ProbeCase::Capture => {
-            let context = probe_desktop_reads(fixture.desktop, fixture.window_ids)?;
+            // The capture contract is the ScreenCaptureKit image and the
+            // stand-in's AppKit attributes plus Space membership. None of
+            // those needs the helper title or size limits, so the case reads
+            // only the surface preconditions and never blocks on an AX
+            // snapshot generation.
+            let surface = probe_desktop_surface(fixture.desktop, fixture.window_ids)?;
             probe_capture_and_standin(
                 fixture.desktop,
                 fixture.window_ids[0],
-                context.display.visible_frame,
-                context.active_space,
+                surface.display.visible_frame,
+                surface.active_space,
                 fixture.root,
             )?;
             Ok(ProbeOutcome::Passed)
@@ -1122,10 +1128,27 @@ fn active_display(desktop: &SystemDesktop) -> Result<spool_domain::DisplayInfo, 
         .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))
 }
 
-fn probe_desktop_reads(
+/// Facts the WindowServer, SkyLight, and AppKit answer without an AX snapshot
+/// generation.
+struct ProbeDesktopSurface {
+    display: spool_domain::DisplayInfo,
+    spaces: Vec<spool_domain::SpaceId>,
+    active_space: spool_domain::SpaceId,
+    helper_frame: Rect,
+}
+
+/// The surface half of the desktop preconditions.
+///
+/// Every read here is generation-independent on purpose: the WindowServer
+/// inventory answers enumeration and bounds, SkyLight answers Spaces, and
+/// AppKit answers the pointer. The probe's own AX observer retires the shared
+/// snapshot on each fact change it delivers, and a full AX capture on this host
+/// outlasts the warm wait, so a case that only needs surface facts (the capture
+/// case) must not be able to block on that generation.
+fn probe_desktop_surface(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
-) -> Result<ProbeDesktopContext, ProbeFailure> {
+) -> Result<ProbeDesktopSurface, ProbeFailure> {
     let expected_id = *window_ids
         .first()
         .ok_or_else(|| ProbeFailure::Failed("helper reported no windows".into()))?;
@@ -1163,42 +1186,26 @@ fn probe_desktop_reads(
         window.layer
     );
 
-    let live = desktop
-        .live_window(expected_id)
-        .map_err(|error| ProbeFailure::Failed(format!("window facts: {error}")))?
-        .ok_or_else(|| ProbeFailure::Failed("helper window disappeared during live read".into()))?;
-    let frame = live
-        .frame
-        .ok_or_else(|| ProbeFailure::Failed("helper AX frame was unavailable".into()))?;
+    // A frame assertion only needs origin and size, and the WindowServer
+    // reports both for the same `CGWindowID` without a snapshot generation.
+    let (_, frame) = observed_window(desktop, expected_id, "helper window")?;
     if frame.size.width <= 0.0 || frame.size.height <= 0.0 {
         return Err(ProbeFailure::Failed(format!(
             "helper frame was not measurable: {frame:?}"
         )));
     }
-    if !live
-        .title
-        .as_deref()
-        .is_some_and(|title| title.starts_with(WINDOW_MARKER))
-    {
-        return Err(ProbeFailure::Failed(format!(
-            "helper title mismatch: {:?}",
-            live.title
-        )));
-    }
-    probe_log!(
-        "window_facts=title:{:?} frame:{:.0}x{:.0}",
-        live.title,
-        frame.size.width,
-        frame.size.height
-    );
 
     let center = Point::new(
         frame.origin.x + frame.size.width / 2.0,
         frame.origin.y + frame.size.height / 2.0,
     );
+    // Read the WindowServer's own front-to-back order instead of filtering the
+    // AX snapshot by bounds: `OptionOnScreenOnly` is the list whose order is
+    // the stacking order, and it needs no snapshot generation.
     let layer_order = desktop
-        .window_ids_at(center)
+        .window_hit_test_order()
         .map_err(|error| ProbeFailure::Failed(format!("pointer layer order: {error}")))?;
+    let layer_order = windows_under_point_in_order(&layer_order, center);
     if !layer_order.contains(&expected_id) {
         return Err(ProbeFailure::Failed(format!(
             "helper #{} missing from front-to-back layer order at {:?}: {:?}",
@@ -1212,21 +1219,6 @@ fn probe_desktop_reads(
             .map(|window_id| window_id.0)
             .collect::<Vec<_>>()
     );
-
-    let limits = desktop
-        .size_limits(expected_id)
-        .map_err(|error| ProbeFailure::Failed(format!("window constraints: {error}")))?;
-    if limits.min_width != Some(MIN_SIZE) || limits.min_height != Some(200.0) {
-        return Err(ProbeFailure::Failed(format!(
-            "minimum constraints mismatch: {limits:?}"
-        )));
-    }
-    if limits.max_width != Some(MAX_SIZE) || limits.max_height != Some(700.0) {
-        return Err(ProbeFailure::Failed(format!(
-            "maximum constraints mismatch: {limits:?}"
-        )));
-    }
-    probe_log!("window_constraints={limits:?}");
 
     let display = active_display(desktop)?;
     if display.visible_frame.size.width <= 0.0 || display.visible_frame.size.height <= 0.0 {
@@ -1294,11 +1286,65 @@ fn probe_desktop_reads(
     }
     probe_log!("pointer_location={:.0},{:.0}", pointer.x, pointer.y);
 
-    Ok(ProbeDesktopContext {
+    Ok(ProbeDesktopSurface {
         display,
-        limits,
         spaces: space_ids,
         active_space,
+        helper_frame: frame,
+    })
+}
+
+/// The desktop preconditions for the cases whose contract includes the helper
+/// title and size limits.
+///
+/// Those two facts are the only ones only the AX snapshot carries, so they are
+/// the only reads behind the bounded AX retry. The capture case asserts none of
+/// them and calls [`probe_desktop_surface`] directly.
+fn probe_desktop_reads(
+    desktop: &SystemDesktop,
+    window_ids: &[WindowId],
+) -> Result<ProbeDesktopContext, ProbeFailure> {
+    let expected_id = *window_ids
+        .first()
+        .ok_or_else(|| ProbeFailure::Failed("helper reported no windows".into()))?;
+    let surface = probe_desktop_surface(desktop, window_ids)?;
+
+    let live = read_live_window_settled(desktop, expected_id, "window facts")?;
+    if !live
+        .title
+        .as_deref()
+        .is_some_and(|title| title.starts_with(WINDOW_MARKER))
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "helper title mismatch: {:?}",
+            live.title
+        )));
+    }
+    probe_log!(
+        "window_facts=title:{:?} frame:{:.0}x{:.0} source:windowserver",
+        live.title,
+        surface.helper_frame.size.width,
+        surface.helper_frame.size.height
+    );
+
+    let limits = read_size_limits_settled(desktop, expected_id, "window constraints")?;
+    if limits.min_width != Some(MIN_SIZE) || limits.min_height != Some(200.0) {
+        return Err(ProbeFailure::Failed(format!(
+            "minimum constraints mismatch: {limits:?}"
+        )));
+    }
+    if limits.max_width != Some(MAX_SIZE) || limits.max_height != Some(700.0) {
+        return Err(ProbeFailure::Failed(format!(
+            "maximum constraints mismatch: {limits:?}"
+        )));
+    }
+    probe_log!("window_constraints={limits:?}");
+
+    Ok(ProbeDesktopContext {
+        display: surface.display,
+        limits,
+        spaces: surface.spaces,
+        active_space: surface.active_space,
     })
 }
 
@@ -1838,6 +1884,11 @@ fn probe_capture_and_standin(
         standin_rect,
         StandInContent::Snapshot(Some(screenshot.clone())),
     );
+    // These fields are read from the live NSWindow this process presented, not
+    // from the AX snapshot, so the collection-behavior contract is verifiable
+    // even while a snapshot generation is warming. Do not move this assertion
+    // onto `live_window` / `size_limits`: those are AX reads and would turn an
+    // evidence-source stall into a false product failure.
     if attributes.level != 0
         || !attributes.transient
         || attributes.managed
@@ -1852,6 +1903,16 @@ fn probe_capture_and_standin(
     let standin_spaces = desktop
         .spaces_of_window(attributes.window_id)
         .map_err(|error| format!("stand-in Space membership: {error}"))?;
+    // A transient window that SkyLight reports in no Space says nothing about
+    // the contract; `transient: true` and `can_join_all_spaces: false` above
+    // are the asserted facts. Record the skip instead of letting the empty
+    // list read like a membership that was checked.
+    if standin_spaces.as_ref().is_none_or(Vec::is_empty) {
+        probe_log!(
+            "standin_space_membership=unverified reason:skylight-reported-no-space window:{}",
+            attributes.window_id.0
+        );
+    }
     if let Some(membership) = &standin_spaces
         && !membership.is_empty()
         && !membership.contains(&active_space)
