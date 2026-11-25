@@ -207,6 +207,11 @@ finish() {
 
 REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 SPOOL_BIN="${SPOOL_BIN:-$REPO_ROOT/.build/product/spool}"
+# Spool 的诊断由 daemon 自己写成文件日志（JSON 行，subsystem 恒为 com.spool），
+# 不经过 os_log：log show 一条都抓不到。路径来自 daemon 的 SPOOL_DAEMON_LOG，
+# 默认 /tmp/spool-daemon.log（App 拉起的 daemon 也用这个默认值）。
+DAEMON_LOG="${SPOOL_DAEMON_LOG:-/tmp/spool-daemon.log}"
+LOG_OFFSET=0
 RM_RUNNER="$REPO_ROOT/scripts/real-machine-regression"
 RUN_TS=$(date +%Y%m%dT%H%M%S)
 EVIDENCE_DIR="${EVIDENCE_DIR:-$REPO_ROOT/.build/manual-acceptance-$RUN_TS}"
@@ -239,11 +244,24 @@ snapshot() { # snapshot NAME — capture daemon status/tree next to the evidence
   fi
 }
 
-capture_log() { # capture_log NAME PREDICATE
-  local name="$1" predicate="$2"
-  /usr/bin/log show --last 6m --style compact --predicate "$predicate" \
-    > "$EVIDENCE_DIR/${name}.log" 2>/dev/null || true
-  say "已保存 ${name}.log 到 $EVIDENCE_DIR"
+log_mark() { # log_mark — 记下 daemon 文件日志的当前字节位置；之后 capture_log 只取这之后的行
+  LOG_OFFSET=$(/usr/bin/stat -f%z "$DAEMON_LOG" 2>/dev/null || echo 0)
+  say "日志标记：$DAEMON_LOG @ ${LOG_OFFSET}B（只有这之后的诊断算本项证据）"
+}
+
+capture_log() { # capture_log NAME CATEGORY [CATEGORY...] — 抓 log_mark 之后的文件日志行
+  local name="$1" out="$EVIDENCE_DIR/$1.log" pattern="" category
+  shift
+  for category in "$@"; do
+    pattern+="${pattern:+|}\"category\":\"$category\""
+  done
+  if [[ ! -f "$DAEMON_LOG" ]]; then
+    warn "找不到 daemon 文件日志 $DAEMON_LOG；用 SPOOL_DAEMON_LOG=<路径> 重跑本向导"
+    : > "$out"
+  else
+    tail -c +$((LOG_OFFSET + 1)) "$DAEMON_LOG" | grep -E "$pattern" > "$out" || true
+  fi
+  say "已保存 ${name}.log（$(wc -l < "$out" | tr -d ' ') 行）到 $EVIDENCE_DIR"
 }
 
 record_case() { # record_case CASE_ID "判定标准"
@@ -292,10 +310,15 @@ stage "环境、权限与基线"
 say "本向导带着你逐项完成 owner 手工验收；每一步只显示当前这一屏。"
 say "截图/录像请存到：$EVIDENCE_DIR"
 note "本向导里的 spool 都指：$SPOOL_BIN（可直接复制该路径运行）"
+note "合成键盘事件（脚本模拟热键）要求：down/up 间隔至少 40ms；测完必须逐个发 key-up 清空修饰键：58 61 55 54 56 60 59 62。"
+note "orca computer hotkey 不经过全局事件 tap，不能用来验证 Spool 的全局热键（它只能测到 App/AX 层）。"
 step "确认 Spool daemon 正在运行（本向导不会启动或停止它）。"
 if [[ -x "$SPOOL_BIN" ]]; then
   "$SPOOL_BIN" status 2>&1 | sed 's/^/    /' || true
 fi
+note "Spool 诊断是 daemon 自己写的文件日志（JSON 行），log show 抓不到；本向导直接从文件读。"
+printf '  %sdaemon 文件日志路径 [%s] %s' "$BOLD" "$DAEMON_LOG" "$RESET"; read -r LOG_INPUT || true
+if [[ -n "${LOG_INPUT:-}" ]]; then DAEMON_LOG="$LOG_INPUT"; fi
 say "看什么：Daemon State、Accessibility、Screen Recording、Managed Windows、Spaces。"
 say "判定标准：两项权限都是 granted，daemon 为 Active。任一不满足就记 BLOCKED，不要继续。"
 note "daemon 未运行时：请你自己用 .build/product/spool run 启动，或让 App 拉起。"
@@ -375,20 +398,38 @@ else
 fi
 
 # ── 7 ─────────────────────────────────────────────────────────────────────
-stage "standin-space/03 · 错位替身的销毁与重建（带日志）"
+stage "standin-space/03 · 错位替身的销毁与重建（注入式 fixture + 文件日志）"
 if ! multispace_ready; then
   warn "没有两个普通 Space；本项记 BLOCKED。"
   record_case "standin-space/03" "需要两个普通 Space"
 else
-  step "在 Space A 让一个 Chrome 窗口进入替身态，记录 spool status/tree 里的窗口与替身。"
-  step "双击标题栏把该窗口最大化，再切到 Space B（这会触发全局 maximize 退出）；没有 maximize 入口就跳过并写入备注。"
-  step "确认 Space B 不出现该替身。"
-  step "切回 Space A，确认替身重建一次且只一次。"
-  say "看什么：spool tree 中窗口仍属 Space A；替身 level 0、transient、非 managed、非 all-Spaces；日志里的 window/expectedSpace/actualSpaces/standinWindow/rebuildCount/abandoned。"
-  say "判定标准：B 无替身；A 重建一次；rebuildCount 只 +1；重建路径没有真实窗口 frame 写入。"
-  capture_log "standin-space" 'subsystem == "com.spool" AND category == "standin-space"'
+  say "本构建切 Space 不再触发全局 maximize 退出：普通 Space 和原生全屏 Space 都不触发，"
+  say "所以「最大化后切走」这条自然触发方式已经作废，不能再用来制造错位替身。"
+  say "本项改用一次性注入式 fixture：用产品自己的 WindowServer worker，把已经呈现的替身移入另一个 Space，"
+  say "制造与线上事故相同的条件——替身实际所在 Space ≠ engine 记录的 window_space。"
+  warn "worker（__spool-window-space-worker-v1）是产品内部的私有 wire 契约，不是支持的 API；只在验收时手工用一次。"
+  step "在 Space A 让一个受管平铺窗口进入替身态（把容器缩小到装不下真实窗口），确认替身可见；用 spool dump 找到它，记下真实窗口号（standin=yes>#N）。"
+  step "确认当前 Space 是 Space A；Space B 的 ID 用第 2 阶段记下的那个。"
+  log_mark
+  step "在另一个终端粘贴下面的片段，把 SPACE_B 换成 Space B 的 ID。"
+  note "片段列出属于 daemon（pgrep -x spool）的可见 layer-0 窗口——也就是已呈现的替身——把它们的窗口号拼成请求，交给 worker 移入 Space B。"
+  note "替身没有 CLI 暴露的窗口号，所以这里按「daemon 拥有的可见 layer-0 窗口」整体取；若同时有其他替身，它们会一起被移动和重建，判定只看你记录的那个窗口。"
+  note "  DAEMON_PID=\$(pgrep -x spool | head -1)"
+  note "  swift -e 'import CoreGraphics; import Foundation; let pid = Int(CommandLine.arguments[1])!; let space = CommandLine.arguments[2]; let ids = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] ?? []).filter { (\$0[kCGWindowOwnerPID as String] as? Int) == pid && (\$0[kCGWindowLayer as String] as? Int) == 0 && (\$0[kCGWindowIsOnscreen as String] as? Bool) == true }.compactMap { \$0[kCGWindowNumber as String] as? Int }; print(\"{\\\"version\\\":1,\\\"space\\\":\\(space),\\\"windows\\\":\\(ids)}\")' \"\$DAEMON_PID\" SPACE_B \\"
+  note "    | $SPOOL_BIN __spool-window-space-worker-v1"
+  note "第一次跑 swift 要几秒编译。成功的回执只有两行事件：{\"version\":1,\"event\":\"started\"} 与 {\"version\":1,\"event\":\"dispatched\"}；窗口列表为空（当前 Space 没有已呈现的替身）时 worker 会回 failed: window batch is empty。"
+  step "切到 Space B，确认该替身出现在 B（截图），然后执行一次 spool reconcile。"
+  step "在另一个终端确认日志里出现 detected 和 dismissed 两条 Notice，字段含 window/expectedSpace/actualSpaces/standinWindow/rebuildCount/abandoned："
+  note "  grep '\"category\":\"standin-space\"' $DAEMON_LOG | tail -n 6"
+  step "在 Space B 停留 6 秒并再执行一次 spool reconcile：不应出现重建（日志无 rebuilt，B 也没有新替身）。"
+  step "切回 Space A：应只重建一次（rebuildCount 只 +1），spool tree 里该窗口仍属 Space A。"
+  pause "确认日志里已经出现 detected / dismissed / rebuilt 三条 Notice 后按 Enter（向导随后抓日志）"
+  say "看什么：日志里 window/expectedSpace/actualSpaces/standinWindow/rebuildCount/abandoned；替身 level 0、非 all-Spaces；tree 的 Space 归属。"
+  say "判定标准：detected + dismissed 两条 Notice 字段齐全；B 停留期间不重建；回 A 只重建一次、rebuildCount 只 +1；重建路径没有真实窗口 frame 写入。"
+  say "已知偏差：B 全程不出现替身这一子项在注入式 fixture 下不成立（替身先被移进 B，再被对账销毁）；该项只能记 SKIPPED，不能写成 PASS。"
+  capture_log "standin-space" standin-space
   snapshot "04-standin-space"
-  record_case "standin-space/03" "B 无替身；A 只重建一次；collection behavior 不回归"
+  record_case "standin-space/03" "错位被检测并销毁；回 A 只重建一次；B 无替身子项 SKIPPED"
 fi
 
 # ── 8 ─────────────────────────────────────────────────────────────────────
@@ -399,13 +440,13 @@ if ! multispace_ready; then
 else
   step "起点：spool tree 显示 Space A 有受管窗口；spool status 显示当前在 Space A。"
   step "手动切到 Space B（或一个全屏 Space），在 B 的 App 窗口里点一下。"
-  step "路径 A：用状态栏菜单或终端执行一次 spool focus left / spool focus right。"
-  step "回到 Space B，在屏幕任意位置点击 5 次（包括覆盖过 Space A 替身矩形的坐标）。"
-  step "路径 A 重复 5 次；每次记录 spool status 的 Current。"
-  say "看什么：是否出现“先跳 Space A、再自己切回、再被弹走”的 2–10 秒往返；点击是否把用户弹到 A。"
-  say "判定标准：目标在 Space A 时只显式切一次；目标在当前 Space 时不切换；点击不切换 Space、不激活 A 的替身；同 Space focus 仍即时。"
+  step "路径 A（方向导航）：在 Space B 上执行 5 次 spool focus left，再执行 5 次 spool focus right；每次记录 spool status 的 Current。"
+  step "路径 B（点击）：在 Space B 屏幕任意位置点击 5 次（包括覆盖过 Space A 替身矩形的坐标）。"
+  step "显式切换对照：执行一次 spool space switch <Space A 的 ID>，确认只有这条命令会切 Space；再手动切回 B。"
+  say "看什么：是否出现“先跳 Space A、再自己切回、再被弹走”的 2–10 秒往返；方向导航在 B 的链内是否原地移动焦点；点击是否把用户弹到 A。"
+  say "判定标准：方向导航永不切 Space——目标在当前 Space 时只在当前 Space 链内移动焦点；目标在别的 Space 时视为找不到窗口（no-op，不切也不激活）；点击不切换 Space、不激活 A 的替身；只有显式 spool space switch <id> 才允许切 Space；同 Space focus 仍即时。"
   snapshot "05-space-activation"
-  record_case "space-activation/05" "跨 Space focus 只切一次；点击不弹回；同 Space 行为不回退"
+  record_case "space-activation/05" "方向导航永不切 Space；点击不弹回；只有显式 space switch 才切；同 Space 不回退"
 fi
 
 # ── 9 ─────────────────────────────────────────────────────────────────────
@@ -427,6 +468,7 @@ fi
 
 # ── 10 ────────────────────────────────────────────────────────────────────
 stage "engine-loop/04 · 关闭带保存面板的窗口"
+log_mark
 step "准备三个受管平铺窗口（Chrome/TextEdit 等）。"
 step "打开 TextEdit 新建未命名文档（Cmd+N），输入一点内容。"
 step "按 Cmd+S 或 Cmd+W 打开保存面板（sheet），停留 2 秒后点 Cancel；再关掉 TextEdit 主窗口。"
@@ -434,7 +476,7 @@ step "立刻观察其他两个窗口是否连续移动/换位。"
 step "在终端连续运行 spool reconcile 两次，记录每次之后 spool status 的 completedReconciles。"
 say "看什么：关闭 sheet/主窗口时其他窗口是否重复移动；reconcile 次数是否只增加成员收敛所需的一次；第二次 reconcile 是否零写入。"
 say "判定标准：关闭动作只造成一次成员收敛；未关闭窗口不重复写入；第二次 Manual Reconcile 零写入且 Window Chain/Slot Profile/Focus 不变。"
-capture_log "engine-loop" 'subsystem == "com.spool" AND (category == "engine" OR category == "desktop")'
+capture_log "engine-loop" engine desktop
 snapshot "07-engine-loop"
 record_case "engine-loop/04" "一次成员收敛；无重复写入；第二次 reconcile 零写入且状态不变"
 
@@ -480,13 +522,14 @@ if ! confirm "确认现在可以临时修改系统权限？"; then
   say "已跳过 RM-FAIL-001。"
   record_case "RM-FAIL-001" "需要人工修改 TCC"
 else
+  log_mark
   step "打开 System Settings → 隐私与安全性 → 辅助功能。"
   step "只撤销 Spool（或探针所用 App）的 Accessibility，其他保持不变。"
   step "回到 Spool，执行一次 spool status 和一次 spool reconcile，记录返回与日志。"
   step "恢复 Accessibility；再对 Screen Recording 重复一次（撤销 → spool status → 恢复）。"
   say "看什么：能力是否返回 BLOCKED/文档化的降级结果；是否把空快照当成全部窗口消失；恢复权限后是否自动恢复。"
   say "判定标准：只降级对应能力；不误删窗口；恢复后工作正常。"
-  capture_log "fail-001" 'subsystem == "com.spool"'
+  capture_log "fail-001" engine desktop capture ipc diagnostics
   record_case "RM-FAIL-001" "权限缺失时降级正确；无空快照误删；恢复后正常"
 fi
 
