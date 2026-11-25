@@ -667,7 +667,7 @@ where
     /// The activation Space rule applied to a control action. Reads the display
     /// inventory (never Accessibility) and reports the existing activation
     /// refusal when the stand-in is outside the pointer's Visible Space.
-    fn standin_control_space_allows(&self, window: WindowId, point: Point) -> bool {
+    fn standin_control_space_allows(&mut self, window: WindowId, point: Point) -> bool {
         let Ok(displays) = self.desktop.displays() else {
             return false;
         };

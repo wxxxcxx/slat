@@ -12865,10 +12865,24 @@ fn host_with_stand_in_click_target(
     EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
     Rc<RefCell<TestWorld>>,
 ) {
+    let (host, world, _) = host_with_stand_in_click_target_and_diagnostics(rect, displays_override);
+    (host, world)
+}
+
+/// Same host as [`host_with_stand_in_click_target`], keeping the engine
+/// diagnostic sink so a test can pin the refusal's level and aggregation.
+fn host_with_stand_in_click_target_and_diagnostics(
+    rect: Rect,
+    displays_override: Option<Vec<DisplayInfo>>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
     let standins = TestStandIns {
         stand_in: Some((WindowId(1), rect)),
     };
-    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(standins));
+    let (mut host, world, diagnostics) = host_with_state_and_stand_ins(Box::new(standins));
     if let Some(displays) = displays_override {
         world.borrow_mut().displays = displays;
     }
@@ -12887,7 +12901,7 @@ fn host_with_stand_in_click_target(
         world.backdrop.clear();
     }
     let _ = host.scheduler.take_for_tick();
-    (host, world)
+    (host, world, diagnostics)
 }
 
 fn click_pointer_at(
@@ -13059,6 +13073,146 @@ fn clicking_a_stand_in_on_a_display_without_a_current_space_uses_the_active_spac
         vec![WindowId(1)],
         "a display without a current Space falls back to the active Space"
     );
+}
+
+/// Repeated clicks the Space guard refuses because the hit stand-in belongs to
+/// another Space are ordinary use, not failures. One pointer-Space episode
+/// produces one aggregated `Notice` carrying the count; the episode ends when
+/// the pointer's Space changes, so a new Space entry starts a new line.
+#[test]
+fn repeated_pointer_space_refusals_collapse_into_one_notice_per_space_entry() {
+    let (mut host, world, diagnostics) =
+        host_with_stand_in_click_target_and_diagnostics(Rect::new(0.0, 25.0, 500.0, 750.0), None);
+    // The visible Space (#7) is not where the stand-in's window lives.
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(1), vec![SpaceId(8)]);
+    let baseline = diagnostics.0.borrow().len();
+
+    for _ in 0..3 {
+        click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+    }
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        baseline,
+        "three refusals in one Space entry must not write three lines: {:?}",
+        &diagnostics.0.borrow()[baseline..]
+    );
+
+    // Leaving the pointer's Space ends the episode.
+    world.borrow_mut().space = SpaceId(0);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    let events = diagnostics.0.borrow()[baseline..].to_vec();
+    let refusals = events
+        .iter()
+        .filter(|event| event.message == "pointer click refused across a Space boundary")
+        .collect::<Vec<_>>();
+    assert_eq!(refusals.len(), 1, "{events:?}");
+    assert_eq!(refusals[0].level, spool_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        refusals[0].fields.get("window").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        refusals[0].fields.get("pointerSpace").map(String::as_str),
+        Some("7"),
+        "the line names the Space the click happened in"
+    );
+    assert_eq!(
+        refusals[0].fields.get("count").map(String::as_str),
+        Some("3"),
+        "the single line carries how many refusals it absorbed"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.level == spool_domain::DiagnosticLevel::Error
+                && event.message.contains("Space boundary")),
+        "an expected cross-Space click is never an Error: {events:?}"
+    );
+
+    // A new Space entry starts a new episode rather than reviving the old one.
+    let baseline = diagnostics.0.borrow().len();
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+    world.borrow_mut().space = SpaceId(7);
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+
+    let refusals = diagnostics.0.borrow()[baseline..]
+        .iter()
+        .filter(|event| event.message == "pointer click refused across a Space boundary")
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(
+        refusals[0].fields.get("pointerSpace").map(String::as_str),
+        Some("0")
+    );
+    assert_eq!(
+        refusals[0].fields.get("count").map(String::as_str),
+        Some("1")
+    );
+}
+
+/// A guard that cannot read the Space cannot decide the click is expected, so
+/// that case stays an `Error`: it is the anomaly the aggregation must not hide.
+#[test]
+fn an_unreadable_pointer_space_guard_still_reports_an_error() {
+    let (mut host, world, diagnostics) =
+        host_with_stand_in_click_target_and_diagnostics(Rect::new(0.0, 25.0, 500.0, 750.0), None);
+    world.borrow_mut().fail_spaces_for = Some(WindowId(1));
+
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+
+    assert_click_was_not_a_spool_interaction(&host, &world);
+    let events = diagnostics.0.borrow().clone();
+    let refusals = events
+        .iter()
+        .filter(|event| event.message == "activation refused across a Space boundary")
+        .collect::<Vec<_>>();
+    assert_eq!(refusals.len(), 1, "{events:?}");
+    assert_eq!(refusals[0].level, spool_domain::DiagnosticLevel::Error);
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.message == "pointer click refused across a Space boundary"),
+        "an unreadable membership is not the expected cross-Space click: {events:?}"
+    );
+}
+
+/// The same rule when no Space is readable at all: still unreadable, still an
+/// `Error`.
+#[test]
+fn an_unreadable_pointer_space_still_reports_an_error() {
+    let display = DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: None,
+        current_space: None,
+        name: "Main".into(),
+        is_active: true,
+    };
+    let (mut host, world, diagnostics) = host_with_stand_in_click_target_and_diagnostics(
+        Rect::new(0.0, 25.0, 500.0, 750.0),
+        Some(vec![display]),
+    );
+    world.borrow_mut().fail_active_space = true;
+
+    click_pointer_at(&mut host, &world, Point::new(250.0, 400.0));
+
+    assert_click_was_not_a_spool_interaction(&host, &world);
+    let events = diagnostics.0.borrow().clone();
+    let refusals = events
+        .iter()
+        .filter(|event| event.message == "activation refused across a Space boundary")
+        .collect::<Vec<_>>();
+    assert_eq!(refusals.len(), 1, "{events:?}");
+    assert_eq!(refusals[0].level, spool_domain::DiagnosticLevel::Error);
 }
 
 #[test]
@@ -15597,16 +15751,93 @@ fn an_unreadable_or_empty_space_membership_never_destroys_the_standin() {
     let readable = standin_space_events(&diagnostics);
     let unreadable = readable
         .iter()
-        .filter(|event| event.message == "stand-in Space membership unreadable")
+        .filter(|event| {
+            event
+                .message
+                .starts_with("stand-in Space membership unreadable")
+        })
         .collect::<Vec<_>>();
     assert_eq!(unreadable.len(), 2, "{readable:?}");
     assert!(
         unreadable
             .iter()
-            .all(|event| event.level == spool_domain::DiagnosticLevel::Info)
+            .all(|event| event.level == spool_domain::DiagnosticLevel::Notice),
+        "a newly presented stand-in whose Space is not listed yet is expected, not an Error"
+    );
+    assert!(
+        unreadable
+            .iter()
+            .all(|event| event.message.contains("fail-closed")),
+        "the wording names the fail-closed transient"
+    );
+    assert_eq!(
+        unreadable[0]
+            .fields
+            .get("consecutiveFailures")
+            .map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        unreadable[1]
+            .fields
+            .get("consecutiveFailures")
+            .map(String::as_str),
+        Some("2")
     );
     assert!(unreadable[0].fields.contains_key("reason"));
     assert!(unreadable[1].fields.contains_key("reason"));
+}
+
+#[test]
+fn a_persistently_unreadable_standin_space_escalates_to_one_error() {
+    let standins = RecordingEngineStandIns::default();
+    let (mut host, world, diagnostics) =
+        host_with_standin_space_probe(proxied_window_world(SpaceId(7)), standins);
+    host.start();
+    world.borrow_mut().fail_spaces_for = Some(standin_window_number(WindowId(1)));
+
+    // One reconcile per generation, six generations of an unreadable member.
+    for _ in 0..6 {
+        host.on_system_event(SystemEvent::SpaceChanged);
+        host.on_tick();
+    }
+
+    let events = standin_space_events(&diagnostics);
+    let transient = events
+        .iter()
+        .filter(|event| {
+            event
+                .message
+                .starts_with("stand-in Space membership unreadable")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        transient.len(),
+        3,
+        "the transient is bounded to its threshold: {events:?}"
+    );
+    assert!(
+        transient
+            .iter()
+            .all(|event| event.level == spool_domain::DiagnosticLevel::Notice)
+    );
+    let persistent = events
+        .iter()
+        .filter(|event| event.message == "stand-in Space membership persistently unreadable")
+        .collect::<Vec<_>>();
+    assert_eq!(persistent.len(), 1, "{events:?}");
+    assert_eq!(
+        persistent[0].level,
+        spool_domain::DiagnosticLevel::Error,
+        "a Space that stays unreadable past the transient bound is a real anomaly"
+    );
+    assert_eq!(
+        persistent[0]
+            .fields
+            .get("consecutiveFailures")
+            .map(String::as_str),
+        Some("4")
+    );
 }
 
 #[test]
@@ -18927,12 +19158,31 @@ fn a_control_action_outside_the_pointer_space_is_refused() {
     assert!(world.borrow().activated.is_empty());
     assert_eq!(world.borrow().interactive_writes, 0);
     assert!(
-        diagnostics
+        !diagnostics
             .0
             .borrow()
             .iter()
-            .any(|event| event.message.contains("activation refused")),
-        "the refusal reuses the existing activation diagnostic"
+            .any(|event| event.message.contains("refused across a Space boundary")),
+        "the refusal is aggregated, not written per click"
+    );
+
+    // Leaving the pointer's Space ends the episode and writes its one line.
+    world.borrow_mut().space = SpaceId(8);
+    if let Some(display) = world.borrow_mut().displays.first_mut() {
+        display.current_space = Some(SpaceId(8));
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    host.on_tick();
+    let events = diagnostics.0.borrow().clone();
+    let refusals = events
+        .iter()
+        .filter(|event| event.message == "pointer click refused across a Space boundary")
+        .collect::<Vec<_>>();
+    assert_eq!(refusals.len(), 1, "{events:?}");
+    assert_eq!(refusals[0].level, spool_domain::DiagnosticLevel::Notice);
+    assert_eq!(
+        refusals[0].fields.get("window").map(String::as_str),
+        Some("1")
     );
 }
 

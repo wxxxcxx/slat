@@ -19,6 +19,11 @@ use std::collections::{BTreeMap, BTreeSet};
 const MAX_REBUILDS_PER_RECONCILE: usize = 2;
 /// Consecutive failed rebuilds before this window is abandoned for the round.
 const MAX_REBUILD_FAILURES: u32 = 3;
+/// Reconciles a presented stand-in's Space membership may stay unreadable
+/// before the state stops being the expected post-present transient. A newly
+/// presented Spool-owned window may not be listed on the first read; past this
+/// bound the read is failing for a real reason and is reported as an `Error`.
+const MAX_TRANSIENT_SPACE_READ_FAILURES: u32 = 3;
 
 #[derive(Debug, Clone)]
 struct PendingRebuild {
@@ -106,12 +111,19 @@ pub(crate) struct StandInSpaceReconciler {
     /// The 3-strike rebuild failure counter still bounds a window that stays
     /// clamped after every rebuild.
     rect_deviations: BTreeMap<WindowId, u32>,
+    /// Consecutive reconciles that could not read a presented stand-in's Space,
+    /// keyed by the real window. The first read after a present regularly
+    /// misses because the platform has not listed the Spool-owned window yet,
+    /// so a few generations are expected and only bound the escalation; a
+    /// readable membership resets the count.
+    space_read_failures: BTreeMap<WindowId, u32>,
 }
 
 impl StandInSpaceReconciler {
     fn clear(&mut self) {
         self.pending.clear();
         self.rect_deviations.clear();
+        self.space_read_failures.clear();
     }
 }
 
@@ -169,6 +181,15 @@ where
                 .iter()
                 .any(|(presented_id, _)| presented_id == window_id)
         });
+        // Same rule for the Space-read episode: a window whose stand-in is no
+        // longer presented starts from zero when one is presented again.
+        self.standin_space
+            .space_read_failures
+            .retain(|window_id, _| {
+                presented
+                    .iter()
+                    .any(|(presented_id, _)| presented_id == window_id)
+            });
 
         // Entries whose window left the tiling set were pruned above, so
         // every rebuild attempted here is still for a tiled window.
@@ -187,7 +208,12 @@ where
             return;
         };
         let actual_spaces = match self.desktop.spaces_of_window(standin_window) {
-            Ok(Some(spaces)) if !spaces.is_empty() => spaces,
+            Ok(Some(spaces)) if !spaces.is_empty() => {
+                // A readable membership ends any transient read-failure
+                // episode for this window.
+                self.standin_space.space_read_failures.remove(&window_id);
+                spaces
+            }
             Ok(_) => {
                 self.report_standin_space_read_failure(
                     window_id,
@@ -362,6 +388,9 @@ where
         self.standins.dismiss(window_id);
         // The destroyed platform window ended this rect observation round.
         self.standin_space.rect_deviations.remove(&window_id);
+        // The rebuild presents a new platform window, so its Space-read
+        // episode also starts from zero.
+        self.standin_space.space_read_failures.remove(&window_id);
 
         let (detected_message, dismissed_message) = mismatch.messages();
         self.report_standin_space(
@@ -571,21 +600,50 @@ where
         );
     }
 
+    /// A presented stand-in whose Space membership could not be read.
+    ///
+    /// The read is fail-closed: nothing is dismissed, rewritten, or rebuilt on
+    /// an unreadable fact, so the stand-in stays untouched until a readable
+    /// membership arrives. A stand-in presented in this generation may not be
+    /// listed by the platform yet, so the first few generations are `Notice`
+    /// and the wording says the transient is expected. Crossing the bound means
+    /// the read keeps failing for a real reason: one `Error` is written for the
+    /// episode, and later failures stay silent until a read succeeds and resets
+    /// the count.
     fn report_standin_space_read_failure(
-        &self,
+        &mut self,
         window_id: WindowId,
         standin_window: WindowId,
         expected_space: SpaceId,
         reason: &str,
     ) {
+        let failures = {
+            let count = self
+                .standin_space
+                .space_read_failures
+                .entry(window_id)
+                .or_insert(0);
+            *count += 1;
+            *count
+        };
+        let message = if failures <= MAX_TRANSIENT_SPACE_READ_FAILURES {
+            "stand-in Space membership unreadable; expected transient after present (fail-closed, retried next reconcile)"
+        } else if failures == MAX_TRANSIENT_SPACE_READ_FAILURES + 1 {
+            "stand-in Space membership persistently unreadable"
+        } else {
+            // This episode already escalated; do not repeat the Error.
+            return;
+        };
+        let level = if failures <= MAX_TRANSIENT_SPACE_READ_FAILURES {
+            DiagnosticLevel::Notice
+        } else {
+            DiagnosticLevel::Error
+        };
         let mut fields =
             self.standin_space_fields(window_id, expected_space, &[], standin_window, 0, false);
         fields.insert("reason".into(), reason.to_string());
-        self.report_standin_space(
-            DiagnosticLevel::Info,
-            "stand-in Space membership unreadable",
-            fields,
-        );
+        fields.insert("consecutiveFailures".into(), failures.to_string());
+        self.report_standin_space(level, message, fields);
     }
 
     fn standin_space_fields(

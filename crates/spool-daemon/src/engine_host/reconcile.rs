@@ -146,6 +146,11 @@ where
                 self.clear_standin_controls();
             }
             SystemEvent::SpaceChanged => {
+                // A Space the user left ends any refused-click episode that
+                // happened while looking at it: write the one aggregated
+                // `Notice` now instead of waiting for another click in a new
+                // Space.
+                self.flush_pointer_space_refusals();
                 // `AXWindows` only enumerates the active Space, so an
                 // application first observed while its windows were elsewhere
                 // has no window notifications. Now that its windows can be

@@ -327,6 +327,11 @@ where
     /// The last `(focused_space, current_space)` pair whose AX focus was
     /// ignored because the focused Space is not visible.
     last_reported_invisible_focus: Option<(SpaceId, Option<SpaceId>)>,
+    /// Pointer clicks the Space guard refused because the stand-in under the
+    /// pointer belongs to another Space. That is ordinary use, not a failure,
+    /// so repeated refusals inside one pointer-Space episode are folded into a
+    /// single bounded `Notice`; see `note_pointer_space_refusal`.
+    pointer_space_refusals: BTreeMap<WindowId, PointerSpaceRefusal>,
     /// Whether the one-per-process "Accessibility cannot answer size limits"
     /// diagnostic has been written. The probe conclusion itself lives in the
     /// platform adapter; this only keeps the log to one line.
@@ -383,6 +388,18 @@ where
     maximize_exits: MaximizeExitTriggers,
     standin_space: StandInSpaceReconciler,
     controls: StandInControlsState,
+}
+
+/// One pointer-Space episode of refused stand-in clicks for a window.
+#[derive(Debug, Clone)]
+struct PointerSpaceRefusal {
+    /// The Visible Space under the pointer when the clicks happened.
+    space: SpaceId,
+    /// How many clicks this episode absorbed.
+    count: u32,
+    /// The most recent refusal reason, so the one aggregated line reports the
+    /// last observed membership rather than the first.
+    reason: String,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -496,6 +513,7 @@ where
             focus_display_id: None,
             suppressed_system_focus: None,
             last_reported_invisible_focus: None,
+            pointer_space_refusals: BTreeMap::new(),
             window_limits_availability_reported: false,
             focus_read_retries: 0,
             last_reported_focus_failure: None,
@@ -1700,7 +1718,16 @@ where
                 "window is outside every Visible Space {visible:?}; this activation never switches Spaces"
             ),
         };
-        self.report_activation_space_refusal(window_id, reason);
+        match (origin, self.engine.current_space()) {
+            // A pointer click operates on what is already visible, so a hit on
+            // a stand-in of another Space is expected during ordinary use. It
+            // is aggregated per window and pointer Space instead of one Error
+            // per click.
+            (ActivationSpaceOrigin::Pointer, Some(pointer_space)) => {
+                self.note_pointer_space_refusal(window_id, pointer_space, reason);
+            }
+            _ => self.report_activation_space_refusal(window_id, reason),
+        }
         false
     }
 
@@ -1762,6 +1789,69 @@ where
         self.diagnostics.report(DiagnosticEvent::new(
             level,
             message,
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// Record a pointer click the Space guard refused because the stand-in
+    /// under the pointer belongs to another Space.
+    ///
+    /// This is ordinary use: the pointer's Space shows a different set of
+    /// windows, and the click landed on a rectangle a stand-in of another
+    /// Space still covers. Spool deliberately does not switch Spaces for it,
+    /// so the click is refused. One episode is one window in one pointer
+    /// Space; repeated refusals are counted and written once, as a `Notice`,
+    /// when the episode ends: the Space changes, the same window is next
+    /// refused in a different Space, or the host stops.
+    fn note_pointer_space_refusal(&mut self, window_id: WindowId, space: SpaceId, reason: String) {
+        let same_episode = self
+            .pointer_space_refusals
+            .get(&window_id)
+            .is_some_and(|entry| entry.space == space);
+        if same_episode {
+            if let Some(entry) = self.pointer_space_refusals.get_mut(&window_id) {
+                entry.count += 1;
+                entry.reason = reason;
+            }
+            return;
+        }
+        if let Some(previous) = self.pointer_space_refusals.remove(&window_id) {
+            self.report_pointer_space_refusal_episode(window_id, &previous);
+        }
+        self.pointer_space_refusals.insert(
+            window_id,
+            PointerSpaceRefusal {
+                space,
+                count: 1,
+                reason,
+            },
+        );
+    }
+
+    /// End every open episode and write its one aggregated line. Called when
+    /// the user's Space changes and when the host stops; an episode also ends
+    /// lazily when the same window is next refused in a different Space.
+    fn flush_pointer_space_refusals(&mut self) {
+        let ended = std::mem::take(&mut self.pointer_space_refusals);
+        for (window_id, entry) in ended {
+            self.report_pointer_space_refusal_episode(window_id, &entry);
+        }
+    }
+
+    fn report_pointer_space_refusal_episode(
+        &self,
+        window_id: WindowId,
+        entry: &PointerSpaceRefusal,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), window_id.0.to_string());
+        fields.insert("pointerSpace".into(), entry.space.0.to_string());
+        fields.insert("count".into(), entry.count.to_string());
+        fields.insert("reason".into(), entry.reason.clone());
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "pointer click refused across a Space boundary",
             fields,
             BTreeMap::new(),
         ));

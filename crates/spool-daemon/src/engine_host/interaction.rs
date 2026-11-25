@@ -211,8 +211,13 @@ where
     /// pointer sits on no display, or that display reports no Space, the
     /// system active Space stands in. An unreadable Space, or unreadable
     /// membership, fails closed: the click is not a Spool interaction.
+    ///
+    /// A *decidable* refusal -- the membership was read and does not contain
+    /// the pointer's Space -- is expected during ordinary use and goes to the
+    /// bounded per-window, per-Space aggregation as a `Notice`. Only the
+    /// unreadable cases, where the guard cannot decide at all, stay `Error`.
     pub(super) fn stand_in_is_in_pointer_space(
-        &self,
+        &mut self,
         window_id: spool_domain::WindowId,
         point: spool_domain::Point,
         displays: &[spool_domain::DisplayInfo],
@@ -227,8 +232,9 @@ where
         match self.desktop.spaces_of_window(window_id) {
             Ok(Some(spaces)) if spaces.contains(&space) => true,
             Ok(Some(spaces)) => {
-                self.report_activation_space_refusal(
+                self.note_pointer_space_refusal(
                     window_id,
+                    space,
                     format!(
                         "stand-in is not in the pointer's Space #{}: live {spaces:?}",
                         space.0
