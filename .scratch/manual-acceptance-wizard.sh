@@ -202,7 +202,8 @@ finish() {
 # ──────────────────────────────────────────────────────────────────────────
 # STAGES: Spool manual acceptance — multi-Space / Chrome / dual-display.
 # Owner-driven. This wizard never starts or stops the owner's daemon and never
-# writes to ~/.config/spool. Evidence and results stay under .build/.
+# writes to ~/.config/spool. Screenshots/logs stay under .build/ (gitignored);
+# the results Markdown goes to the tracked .scratch/manual-acceptance/.
 # ──────────────────────────────────────────────────────────────────────────
 
 REPO_ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
@@ -215,7 +216,7 @@ LOG_OFFSET=0
 RM_RUNNER="$REPO_ROOT/scripts/real-machine-regression"
 RUN_TS=$(date +%Y%m%dT%H%M%S)
 EVIDENCE_DIR="${EVIDENCE_DIR:-$REPO_ROOT/.build/manual-acceptance-$RUN_TS}"
-RESULTS_FILE="${RESULTS_FILE:-$REPO_ROOT/.build/manual-acceptance-$RUN_TS/results.md}"
+RESULTS_FILE="${RESULTS_FILE:-$REPO_ROOT/.scratch/manual-acceptance/$RUN_TS-results.md}"
 
 ensure_tools() {
   if [[ ! -x "$SPOOL_BIN" ]]; then
@@ -223,13 +224,13 @@ ensure_tools() {
     say "请先在仓库根目录运行：./scripts/build"
     pause "构建完成后按 Enter 继续（或 Ctrl-C 退出）"
   fi
-  mkdir -p "$EVIDENCE_DIR"
+  mkdir -p "$EVIDENCE_DIR" "$(dirname -- "$RESULTS_FILE")"
   if [[ ! -f "$RESULTS_FILE" ]]; then
     {
       printf '# Spool manual acceptance — %s\n\n' "$(date '+%Y-%m-%d %H:%M:%S %Z')"
       printf -- '- repo: `%s`\n' "$REPO_ROOT"
       printf -- '- commit: `%s`\n' "$(git -C "$REPO_ROOT" rev-parse HEAD 2>/dev/null || echo unknown)"
-      printf -- '- evidence dir: `%s`\n\n' "$EVIDENCE_DIR"
+      printf -- '- evidence dir: `%s` (gitignored; not committed)\n\n' "$EVIDENCE_DIR"
       printf '| case | result | evidence | notes |\n| --- | --- | --- | --- |\n'
     } > "$RESULTS_FILE"
   fi
@@ -539,8 +540,8 @@ fi
 # ── 收尾 ──────────────────────────────────────────────────────────────────
 _clear
 printf '\n%s%s  ✓ 手工验收记录完成%s\n' "$BOLD" "$GREEN" "$RESET"
-note "结果文件：$RESULTS_FILE"
-note "证据目录：$EVIDENCE_DIR"
+note "结果文件：$RESULTS_FILE（.scratch/ 下，可入库）"
+note "证据目录：$EVIDENCE_DIR（.build/ 下，gitignore，不入库）"
 if [[ -f "$RESULTS_FILE" ]]; then
   printf '\n'
   sed 's/^/  /' "$RESULTS_FILE"
