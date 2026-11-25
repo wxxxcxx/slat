@@ -321,15 +321,15 @@ impl StandInControlLayers {
             return;
         }
         self.ramp_band = Some(band);
-        if let Some(layer) = &self.veil {
-            if let Some(image) = ramp_image(&self.spec, band, 1.0) {
-                unsafe { layer.setContents(Some(image_contents(&image))) };
-            }
+        if let Some(layer) = &self.veil
+            && let Some(image) = ramp_image(&self.spec, band, 1.0)
+        {
+            unsafe { layer.setContents(Some(image_contents(&image))) };
         }
-        if let Some(layer) = &self.band_mask {
-            if let Some(image) = ramp_image(&self.spec, band, 1.0) {
-                unsafe { layer.setContents(Some(image_contents(&image))) };
-            }
+        if let Some(layer) = &self.band_mask
+            && let Some(image) = ramp_image(&self.spec, band, 1.0)
+        {
+            unsafe { layer.setContents(Some(image_contents(&image))) };
         }
     }
 
