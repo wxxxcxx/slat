@@ -16,7 +16,7 @@
 
 配置改成一段 Lua 脚本 `~/.config/spool/init.lua`，字段直接写成全局变量。
 
-- **一份默认文件是唯一真值源。** 随包提供 `default.lua`；首次启动时复制成用户配置。44 条默认快捷键只存在于这个文件里，Swift 侧的内置默认是空列表。
+- **一份默认文件是唯一真值源。** 随包提供 `default.lua`；首次启动时复制成用户配置。50 条默认快捷键只存在于这个文件里，Swift 侧的内置默认是空列表。
 - **沙箱化求值。** 清掉 `coroutine` / `pcall` / `xpcall` / `error`，再加 instruction 与墙钟双预算。
 - **整份回退。** 配置任何一处非法都放弃整份配置、用内置默认继续启动，并在 stderr 打一行带行列号的错误。
 - **四个 CLI 子命令**满足"看路径、验证、重置、看默认"。
@@ -155,7 +155,7 @@
 
 **§7.8 命中即返回 `nil` 吞掉事件。** 事件回调在命中绑定后必须返回 `nil`，阻止同一组合继续派发给系统。判据：`⌥⌘H` 是 macOS 的「隐藏其他应用」，不吞掉的话用户按「向左选择窗口」会顺带把其他应用藏起来。
 
-**§7.9 默认快捷键表。** 空列表是 fail-safe（见 §2.2），下表是内置 `default.lua` 当前写出的 44 条，只作行为参照，**不是 Swift 里的兜底值**：
+**§7.9 默认快捷键表。** 空列表是 fail-safe（见 §2.2），下表是内置 `default.lua` 当前写出的 50 条，只作行为参照，**不是 Swift 里的兜底值**：
 
 | 组合 | 动作 | 说明 |
 | :--- | :--- | :--- |
@@ -178,12 +178,12 @@
 | `⌥⇧J` | Swap Down | 与下方链内相邻窗口交换内容 |
 | `⌥⇧Home` | Insert First | 把焦点窗口移到链首 |
 | `⌥⇧End` | Insert Last | 把焦点窗口移到链尾 |
-| `⌥[` | Switch Space Prev | Focus Display 切换到上一个普通 Space |
-| `⌥]` | Switch Space Next | Focus Display 切换到下一个普通 Space |
+| `⌥[` | Switch Space Prev | Focus Display 切换到 Space 顺序里的上一个 Space（含全屏 Space） |
+| `⌥]` | Switch Space Next | Focus Display 切换到 Space 顺序里的下一个 Space（含全屏 Space） |
 | `⌥⇧[` | Move Container Space Prev | 容器移到上一个 Space，不跟随 |
 | `⌥⇧]` | Move Container Space Next | 容器移到下一个 Space，不跟随 |
-| `⌥1`…`⌥6` | Switch Space 1…6 | 切换到指定普通 Space |
-| `⌥⇧1`…`⌥⇧6` | Move Container Space 1…6 | 容器移到指定 Space，不跟随 |
+| `⌥1`…`⌥9` | Switch Space 1…9 | 切换到指定 Space ID |
+| `⌥⇧1`…`⌥⇧9` | Move Container Space 1…9 | 容器移到指定 Space，不跟随 |
 | `⌃⌥H` | Focus Display Left | 焦点切到左侧显示器 |
 | `⌃⌥L` | Focus Display Right | 焦点切到右侧显示器 |
 | `⌃⌥K` | Focus Display Up | 焦点切到上方显示器 |

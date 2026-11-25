@@ -709,6 +709,24 @@ mod tests {
             );
         }
         assert_eq!(config.key_bindings[0].command, HotkeyCommand::Reconcile);
+        // The bracket shortcuts are physical key codes, so Option+[ / Option+]
+        // still match even though the typed characters become “ and ‘.
+        for (chord, key_code, step) in [
+            ("alt+leftbracket", 33u16, SpaceStep::Prev),
+            ("alt+rightbracket", 30u16, SpaceStep::Next),
+        ] {
+            let binding = config
+                .key_bindings
+                .iter()
+                .find(|binding| binding.chord.to_string() == chord)
+                .unwrap_or_else(|| panic!("{chord} binding"));
+            assert_eq!(binding.chord.key_code, key_code, "{chord}");
+            assert_eq!(
+                binding.command,
+                HotkeyCommand::SwitchSpace(SpaceTarget::Step(step)),
+                "{chord}"
+            );
+        }
     }
 
     #[test]

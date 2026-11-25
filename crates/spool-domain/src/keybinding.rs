@@ -888,7 +888,7 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
 mod tests {
     use super::{
         FocusCommand, HotkeyAction, HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord,
-        KeyChordError, KeyModifiers,
+        KeyChordError, KeyModifiers, SpaceStep, SpaceTarget,
     };
 
     #[test]
@@ -1123,6 +1123,45 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn option_chords_match_symbol_keys_by_physical_key_code() {
+        // On a US layout macOS rewrites the *characters* produced by Option+[
+        // and Option+] to “ and ‘. Matching must use the physical key code, so
+        // both symbol keys still resolve their bindings with Option held.
+        let table = KeyBindingTable::new([
+            KeyBinding {
+                chord: KeyChord::parse("alt+[").unwrap(),
+                command: HotkeyCommand::SwitchSpace(SpaceTarget::Step(SpaceStep::Prev)),
+            },
+            KeyBinding {
+                chord: KeyChord::parse("alt+]").unwrap(),
+                command: HotkeyCommand::SwitchSpace(SpaceTarget::Step(SpaceStep::Next)),
+            },
+        ]);
+
+        assert_eq!(
+            table
+                .command(KeyModifiers::OPTION, 33)
+                .map(|binding| binding.command),
+            Some(HotkeyCommand::SwitchSpace(SpaceTarget::Step(
+                SpaceStep::Prev
+            )))
+        );
+        assert_eq!(
+            table
+                .command(KeyModifiers::OPTION, 30)
+                .map(|binding| binding.command),
+            Some(HotkeyCommand::SwitchSpace(SpaceTarget::Step(
+                SpaceStep::Next
+            )))
+        );
+        // The symbol keys are Space switches only with Option held.
+        assert_eq!(table.command(KeyModifiers::empty(), 33), None);
+        assert_eq!(table.command(KeyModifiers::empty(), 30), None);
+        // A neighbouring key code does not stand in for the bracket.
+        assert_eq!(table.command(KeyModifiers::OPTION, 34), None);
     }
 
     #[test]

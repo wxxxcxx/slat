@@ -13772,7 +13772,7 @@ fn tree_payload_marks_only_the_active_floating_container_when_focus_leaves_the_t
 }
 
 #[test]
-fn relative_space_switch_without_another_user_space_is_a_noop() {
+fn relative_space_switch_steps_onto_a_fullscreen_neighbour() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![DisplayInfo {
         id: DisplayId("main".into()),
@@ -13795,15 +13795,18 @@ fn relative_space_switch_without_another_user_space_is_a_noop() {
     }];
     host.start();
 
-    let activated_before = world.borrow().activated.clone();
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Step(
             spool_domain::SpaceStep::Next
         )),
-        SpaceSwitchCommandOutcome::Noop
+        SpaceSwitchCommandOutcome::Switched
     );
-    assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
-    assert_eq!(world.borrow().activated, activated_before);
+    assert_eq!(host.engine.current_space(), Some(SpaceId(456)));
+    assert_eq!(
+        world.borrow().space_switch_requests,
+        vec![(SpaceId(456), DisplayId("main".into()))],
+        "a fullscreen Space is a real step, not a skipped entry"
+    );
 }
 
 #[test]

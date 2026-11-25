@@ -83,8 +83,8 @@ pub use layout::{
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
-    SpaceTarget, active_display, adjacent_display, display_for_space, focus_display,
-    presentation_owner_display, resolve_display_target, resolve_space_target, user_space_neighbour,
+    SpaceTarget, active_display, adjacent_display, adjacent_space, display_for_space,
+    focus_display, presentation_owner_display, resolve_display_target, resolve_space_target,
 };
 pub use observation::{
     PointerEventObserving, StageManagerObservation, StageManagerObserving, SystemEvent,

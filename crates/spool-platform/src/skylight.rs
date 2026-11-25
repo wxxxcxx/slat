@@ -748,8 +748,66 @@ mod tests {
         native_space_gesture_delta, raw_iohid_payload, readback_settled, space_shortcut,
     };
     use objc2_core_graphics::CGEventFlags;
-    use spool_domain::{DisplayId, SpaceId, SpaceType};
+    use spool_domain::{
+        DisplayId, DisplayInfo, Rect, SpaceId, SpaceInfo, SpaceStep, SpaceTarget, SpaceType,
+        resolve_space_target,
+    };
     use std::collections::BTreeSet;
+
+    /// The neighbour `resolve_space_target` picks and the gesture step count
+    /// must describe the same move, including wrapping across the strip
+    /// boundary. macOS 27 reported `[1, 3987, 3794]` where 3794 is a
+    /// fullscreen Space.
+    #[test]
+    fn relative_space_target_and_gesture_delta_agree_on_the_reported_layout() {
+        let order = [SpaceId(1), SpaceId(3987), SpaceId(3794)];
+        let display = DisplayInfo {
+            id: DisplayId("main".into()),
+            frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            visible_frame: Rect::new(0.0, 25.0, 1920.0, 1055.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(1),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(3987),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(3794),
+                    kind: SpaceType::FullscreenApp,
+                },
+            ]),
+            current_space: Some(SpaceId(1)),
+            name: "main".into(),
+            is_active: true,
+        };
+        for (current, step, expected, expected_delta) in [
+            (SpaceId(1), SpaceStep::Next, SpaceId(3987), 1),
+            (SpaceId(3987), SpaceStep::Next, SpaceId(3794), 1),
+            (SpaceId(3794), SpaceStep::Next, SpaceId(1), -2),
+            (SpaceId(3794), SpaceStep::Prev, SpaceId(3987), -1),
+            (SpaceId(3987), SpaceStep::Prev, SpaceId(1), -1),
+            (SpaceId(1), SpaceStep::Prev, SpaceId(3794), 2),
+        ] {
+            let mut display = display.clone();
+            display.current_space = Some(current);
+            let resolved = resolve_space_target(
+                &[display],
+                &DisplayId("main".into()),
+                &SpaceTarget::Step(step),
+            )
+            .unwrap();
+            assert_eq!(resolved.space, expected, "{step:?} from {current:?}");
+            assert_eq!(
+                native_space_gesture_delta(&order, current, resolved.space),
+                Some(expected_delta),
+                "delta for {step:?} from {current:?}"
+            );
+        }
+    }
 
     #[test]
     fn gesture_delta_follows_the_displays_own_space_order() {

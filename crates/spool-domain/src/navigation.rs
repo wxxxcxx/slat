@@ -1,6 +1,6 @@
 //! Pure Space and display target resolution shared by daemon commands.
 
-use crate::{DisplayId, DisplayInfo, FocusDirection, SpaceId, SpaceType};
+use crate::{DisplayId, DisplayInfo, FocusDirection, SpaceId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SpaceStep {
@@ -154,7 +154,7 @@ pub fn resolve_space_target(
                 .find(|display| &display.id == focus_display_id)
                 .or_else(|| active_display(displays))?;
             let current = display.current_space?;
-            let space = user_space_neighbour(display, current, *step).unwrap_or(current);
+            let space = adjacent_space(display, current, *step).unwrap_or(current);
             Some(ResolvedSpaceTarget {
                 display: display.clone(),
                 space,
@@ -186,11 +186,14 @@ pub fn resolve_display_target(
     }
 }
 
-pub fn user_space_neighbour(
-    display: &DisplayInfo,
-    current: SpaceId,
-    step: SpaceStep,
-) -> Option<SpaceId> {
+/// The Space one step away from `current` in this display's own Space order.
+///
+/// Every Space the display reports is a step: user desktops and fullscreen
+/// Spaces interleave in the same strip, exactly like the system's own
+/// "move left/right a space" shortcut. Stepping must therefore use the raw
+/// order, including wrapping across the strip boundary. A display that lists
+/// only the current Space has no neighbour.
+pub fn adjacent_space(display: &DisplayInfo, current: SpaceId, step: SpaceStep) -> Option<SpaceId> {
     let spaces = display.spaces.as_ref()?;
     let current_index = spaces.iter().position(|space| space.id == current)?;
     for offset in 1..=spaces.len() {
@@ -201,7 +204,7 @@ pub fn user_space_neighbour(
             }
         };
         let candidate = spaces[index];
-        if candidate.kind == SpaceType::UserDesktop && candidate.id != current {
+        if candidate.id != current {
             return Some(candidate.id);
         }
     }
@@ -270,8 +273,8 @@ fn directional_gap(
 mod tests {
     use super::{
         ContainerMoveOutcome, DisplayTarget, SpaceStep, SpaceTarget, adjacent_display,
-        display_for_space, focus_display, presentation_owner_display, resolve_display_target,
-        resolve_space_target, user_space_neighbour,
+        adjacent_space, display_for_space, focus_display, presentation_owner_display,
+        resolve_display_target, resolve_space_target,
     };
     use crate::{DisplayId, DisplayInfo, FocusDirection, Rect, SpaceId, SpaceInfo, SpaceType};
 
@@ -367,34 +370,99 @@ mod tests {
     }
 
     #[test]
-    fn relative_space_skips_non_user_spaces_and_wraps() {
-        let display = display(
+    fn relative_space_steps_through_every_entry_in_the_display_order() {
+        // macOS 27 reported [1, 3987, 3794] with 3794 a fullscreen Space.
+        // next/prev must step to the adjacent entry and wrap at the strip
+        // boundary; skipping the fullscreen Space sent both directions to the
+        // same neighbour.
+        let mut display = display(
+            "main",
+            0.0,
+            1000.0,
+            vec![
+                space(1, SpaceType::UserDesktop),
+                space(3987, SpaceType::UserDesktop),
+                space(3794, SpaceType::FullscreenApp),
+            ],
+        );
+        for (current, expected_next, expected_prev) in [
+            (SpaceId(1), SpaceId(3987), SpaceId(3794)),
+            (SpaceId(3987), SpaceId(3794), SpaceId(1)),
+            (SpaceId(3794), SpaceId(1), SpaceId(3987)),
+        ] {
+            display.current_space = Some(current);
+            assert_eq!(
+                adjacent_space(&display, current, SpaceStep::Next),
+                Some(expected_next),
+                "next from {current:?}"
+            );
+            assert_eq!(
+                adjacent_space(&display, current, SpaceStep::Prev),
+                Some(expected_prev),
+                "prev from {current:?}"
+            );
+            assert_eq!(
+                resolve_space_target(
+                    &[display.clone()],
+                    &DisplayId("main".into()),
+                    &SpaceTarget::Step(SpaceStep::Next)
+                )
+                .map(|resolved| resolved.space),
+                Some(expected_next),
+                "resolved next from {current:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn relative_space_wraps_across_two_spaces() {
+        let mut display = display(
             "main",
             0.0,
             1000.0,
             vec![
                 space(1, SpaceType::UserDesktop),
                 space(2, SpaceType::FullscreenApp),
-                space(3, SpaceType::Other(6)),
-                space(4, SpaceType::UserDesktop),
             ],
         );
+        display.current_space = Some(SpaceId(1));
         assert_eq!(
-            user_space_neighbour(&display, SpaceId(1), SpaceStep::Next),
-            Some(SpaceId(4))
+            adjacent_space(&display, SpaceId(1), SpaceStep::Next),
+            Some(SpaceId(2))
         );
         assert_eq!(
-            user_space_neighbour(&display, SpaceId(1), SpaceStep::Prev),
-            Some(SpaceId(4))
+            adjacent_space(&display, SpaceId(1), SpaceStep::Prev),
+            Some(SpaceId(2))
+        );
+        display.current_space = Some(SpaceId(2));
+        assert_eq!(
+            adjacent_space(&display, SpaceId(2), SpaceStep::Next),
+            Some(SpaceId(1))
         );
         assert_eq!(
-            user_space_neighbour(&display, SpaceId(4), SpaceStep::Next),
+            adjacent_space(&display, SpaceId(2), SpaceStep::Prev),
             Some(SpaceId(1))
         );
     }
 
     #[test]
-    fn relative_space_target_stays_on_current_space_when_no_other_user_space_exists() {
+    fn relative_space_has_no_neighbour_when_the_target_is_not_in_the_order() {
+        let display = display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]);
+        assert_eq!(adjacent_space(&display, SpaceId(1), SpaceStep::Next), None);
+        assert_eq!(adjacent_space(&display, SpaceId(99), SpaceStep::Next), None);
+        let resolved = resolve_space_target(
+            &[display],
+            &DisplayId("main".into()),
+            &SpaceTarget::Step(SpaceStep::Next),
+        )
+        .unwrap();
+        assert_eq!(resolved.space, SpaceId(1));
+    }
+
+    #[test]
+    fn relative_space_target_reaches_a_lone_fullscreen_neighbour() {
+        // A fullscreen Space is a real step even when no other user desktop
+        // follows it; the old type filter made this a silent no-op.
         let displays = vec![display(
             "main",
             0.0,
@@ -410,7 +478,7 @@ mod tests {
             &SpaceTarget::Step(SpaceStep::Next),
         )
         .unwrap();
-        assert_eq!(resolved.space, SpaceId(1));
+        assert_eq!(resolved.space, SpaceId(2));
     }
 
     #[test]
