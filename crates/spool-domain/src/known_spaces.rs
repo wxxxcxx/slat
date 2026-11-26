@@ -848,15 +848,6 @@ impl KnownSpaces {
             .any(|state| state.floating_layer.contains(window_id))
     }
 
-    pub fn container_space(&self, container_id: ContainerId) -> Option<SpaceId> {
-        self.spaces.iter().find_map(|(space, state)| {
-            state
-                .container_window_ids(container_id, &self.config)
-                .is_some()
-                .then_some(*space)
-        })
-    }
-
     pub fn container_window_ids(
         &self,
         space: SpaceId,
@@ -1579,7 +1570,16 @@ impl KnownSpaces {
             );
         }
         let Some(windows) = source.container_window_ids(container_id, &self.config) else {
-            let rejection = if self.container_space(container_id).is_some() {
+            // Tiling ContainerIDs repeat across Spaces, so the source Space is
+            // the only authority on whether *this* Space holds the container.
+            // A match in some other Space means the caller named a container
+            // from a different tree; anything else is simply not found.
+            let rejection = if self.spaces.iter().any(|(space, state)| {
+                *space != source_space
+                    && state
+                        .container_window_ids(container_id, &self.config)
+                        .is_some()
+            }) {
                 ContainerSpaceMoveRejection::CrossTree
             } else {
                 ContainerSpaceMoveRejection::NotFound
@@ -2106,9 +2106,10 @@ mod tests {
         WindowInsertError,
     };
     use crate::{
-        ContainerId, ContainerSwapOutcome, ContainerSwapRejection, FocusCommand, FocusDirection,
-        FocusOwner, FocusWrapping, LayoutConfig, LiveWindow, ProcessId, RATIO_SHARE_MAX,
-        RATIO_SHARE_MIN, Rect, SpaceId, Window, WindowClass, WindowId, WindowLayer,
+        ContainerId, ContainerSpaceMoveOutcome, ContainerSwapOutcome, ContainerSwapRejection,
+        FocusCommand, FocusDirection, FocusOwner, FocusWrapping, LayoutConfig, LiveWindow, NodeId,
+        ProcessId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect, SpaceId, Window, WindowClass, WindowId,
+        WindowLayer,
     };
 
     fn slot(value: usize) -> std::num::NonZeroUsize {
@@ -2529,6 +2530,64 @@ mod tests {
             Some((SpaceId(1), ContainerId::floating(WindowId(9))))
         );
         assert_eq!(spaces.window_container_id(WindowId(77)), None);
+    }
+
+    /// RM-SPACE-002 premise: a Tiling ContainerID is a Spine leaf id keyed by
+    /// slot, so it repeats in every Space that has a window in that slot. The
+    /// id alone cannot name a Space; only the container's window can.
+    #[test]
+    fn a_slot_leaf_id_repeats_across_spaces_so_the_container_window_names_its_space() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true)], Rect::default());
+        spaces.ensure_space(SpaceId(3987));
+        assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default()));
+
+        let low = spaces
+            .tree_for_space(SpaceId(1))
+            .unwrap()
+            .find_leaf(WindowId(1))
+            .unwrap()
+            .0;
+        let high = spaces
+            .tree_for_space(SpaceId(3987))
+            .unwrap()
+            .find_leaf(WindowId(2))
+            .unwrap()
+            .0;
+        assert_eq!(low, high, "slot 0 has the same leaf id in both Spaces");
+        assert_eq!(low, NodeId(1));
+
+        assert_eq!(
+            spaces.window_container_id(WindowId(2)),
+            Some((SpaceId(3987), ContainerId::tiling(high))),
+            "the high Space is the window's actual Space, not the lowest known one"
+        );
+    }
+
+    #[test]
+    fn a_container_moves_between_space_one_and_a_high_space_in_both_directions() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true)], Rect::default());
+        spaces.ensure_space(SpaceId(3987));
+        assert!(spaces.insert_into_space(SpaceId(3987), WindowId(2), Rect::default()));
+        let frame = Rect::default();
+
+        let (source, container) = spaces.window_container_id(WindowId(2)).unwrap();
+        assert_eq!(
+            spaces.move_container_to_space(source, SpaceId(1), container, frame, false),
+            ContainerSpaceMoveOutcome::Moved,
+            "high to low"
+        );
+        assert_eq!(spaces.window_space(WindowId(2)), Some(SpaceId(1)));
+
+        let (source, container) = spaces.window_container_id(WindowId(2)).unwrap();
+        assert_eq!(source, SpaceId(1));
+        assert_eq!(
+            spaces.move_container_to_space(source, SpaceId(3987), container, frame, false),
+            ContainerSpaceMoveOutcome::Moved,
+            "low to high"
+        );
+        assert_eq!(spaces.window_space(WindowId(2)), Some(SpaceId(3987)));
     }
 
     #[test]
