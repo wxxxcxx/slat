@@ -1835,8 +1835,14 @@ def config_surface(binary: Path, root: Path) -> None:
         return result
 
     path_result = check(["config", "path"], 0)
-    if path_result[1].strip() != str(config_path):
+    # `config path` names the selected file and, since the TOML/YAML front-ends
+    # landed, the format it was selected as. The file line stays the first one
+    # so scripts that read it with `head -1` keep working.
+    path_lines = path_result[1].strip().splitlines()
+    if not path_lines or path_lines[0] != str(config_path):
         raise AssertionError(f"config path mismatch: {path_result!r}")
+    if path_lines[1:] != ["format: lua"]:
+        raise AssertionError(f"config path format line mismatch: {path_result!r}")
     missing_check = check(["config", "check"], 1)
     if "no config file" not in missing_check[2]:
         raise AssertionError(f"config check missing-file diagnostic mismatch: {missing_check!r}")
