@@ -331,6 +331,33 @@ impl EngineState {
             .unwrap_or(WindowClass::Ignored)
     }
 
+    /// Classify and insert one window into the named Space without making it
+    /// current. The appeared-window fast path passes the Space a live
+    /// membership read names, which may be another display's Visible Space.
+    pub fn reconcile_live_window_in_space(
+        &mut self,
+        space: SpaceId,
+        live: &LiveWindow,
+        screen_bounds: Rect,
+    ) -> Option<WindowClass> {
+        self.spaces
+            .reconcile_live_window_in_space(space, live, screen_bounds)
+    }
+
+    /// The single write a settled pass would owe one window; see
+    /// [`KnownSpaces::planned_window_write`].
+    pub fn planned_window_write(
+        &self,
+        space: SpaceId,
+        window_id: WindowId,
+        limits: crate::WindowLimits,
+        live_frame: Option<Rect>,
+        screen_bounds: Rect,
+    ) -> Option<crate::PlannedWindowWrite> {
+        self.spaces
+            .planned_window_write(space, window_id, limits, live_frame, screen_bounds)
+    }
+
     pub fn reconcile_live_windows(
         &mut self,
         live_windows: &[LiveWindow],

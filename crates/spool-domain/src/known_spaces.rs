@@ -5,8 +5,8 @@ use crate::{
     DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, FocusWrapping,
     LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, RATIO_SHARE_MAX,
     RATIO_SHARE_MIN, Rect, Size, SlotProfile, SpaceId, StandInPresenter, WindowChain,
-    WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowReading, WindowWriting,
-    spine_leaf_id, spine_slot_for_split_id, spine_tree,
+    WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowLimits, WindowReading,
+    WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_tree,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1130,14 +1130,49 @@ impl KnownSpaces {
     }
 
     fn reconcile_live_window_outcome(&mut self, live: &LiveWindow) -> LiveWindowReconcileOutcome {
+        let Some(space) = self.current_space else {
+            return LiveWindowReconcileOutcome {
+                window_id: live.id(),
+                class: None,
+                restored_slot: None,
+            };
+        };
+        self.reconcile_live_window_in_space_outcome(space, live)
+    }
+
+    /// Classify and insert one window into `space`, whether or not that Space
+    /// is the current one.
+    ///
+    /// The appeared-window fast path writes into the Space a live membership
+    /// read names, which on a multi-display desk is often not the Space the
+    /// engine currently models. Going through the same per-window decision as
+    /// a reconcile pass keeps classification, first-seen ordering and departure
+    /// slot restoration identical; only the traversal that surrounds it is
+    /// skipped.
+    pub fn reconcile_live_window_in_space(
+        &mut self,
+        space: SpaceId,
+        live: &LiveWindow,
+        _screen_bounds: Rect,
+    ) -> Option<WindowClass> {
+        self.reconcile_live_window_in_space_outcome(space, live)
+            .class
+    }
+
+    fn reconcile_live_window_in_space_outcome(
+        &mut self,
+        space: SpaceId,
+        live: &LiveWindow,
+    ) -> LiveWindowReconcileOutcome {
         let window_id = live.id();
         let tiling_eligible = live.is_tiling_eligible();
         let already_in_chain = self
-            .current_state()
+            .spaces
+            .get(&space)
             .is_some_and(|state| state.window_chain.contains(window_id));
         let sequence = (!already_in_chain).then(|| self.assign_first_seen(window_id));
         let rule_override = self.rule_class_overrides.get(&window_id).copied();
-        let Some(state) = self.current_state_mut() else {
+        let Some(state) = self.spaces.get_mut(&space) else {
             return LiveWindowReconcileOutcome {
                 window_id,
                 class: None,
@@ -1220,6 +1255,34 @@ impl KnownSpaces {
             class: Some(class),
             restored_slot,
         }
+    }
+
+    /// The one write a settled layout pass would owe `window_id` in `space`.
+    ///
+    /// `limits` and `live_frame` come from a direct read of that window, so
+    /// this answers while the whole-session snapshot generation is still
+    /// invalidated. The target is the same `compute_layout` /
+    /// `evaluate_window_state_with_frame` decision a reconcile makes; the
+    /// "already in place" test is the same tolerance rule, which is what makes
+    /// the following settled pass skip the write instead of repeating it.
+    pub fn planned_window_write(
+        &self,
+        space: SpaceId,
+        window_id: WindowId,
+        limits: WindowLimits,
+        live_frame: Option<Rect>,
+        screen_bounds: Rect,
+    ) -> Option<crate::PlannedWindowWrite> {
+        let tree = self.spaces.get(&space)?.spine_tree(&self.config);
+        let (node_id, _) = tree.find_leaf(window_id)?;
+        let container_rect = *tree.compute_layout(screen_bounds).get(&node_id)?;
+        crate::planned_window_write(
+            limits,
+            live_frame,
+            container_rect,
+            screen_bounds,
+            &self.config,
+        )
     }
 
     pub fn touch_floating_recency(&mut self, window_id: WindowId) {

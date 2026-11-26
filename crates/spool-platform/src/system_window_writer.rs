@@ -101,6 +101,22 @@ impl SystemWindowWriter {
         allow_off_space: bool,
     ) -> Result<(), WindowWriteError> {
         let pid = Self::window_pid(window_id)?;
+        Self::place_frame_for_pid(pid, window_id, frame, clamping, allow_off_space)
+    }
+
+    /// [`Self::place_frame`] with the owning process already known.
+    ///
+    /// `window_pid` answers from `CGWindowListCopyWindowInfo(OptionAll)`, a
+    /// whole-session enumeration that costs 10-30 ms on the reference host.
+    /// A caller that just read the window from that same list would otherwise
+    /// pay for it twice.
+    fn place_frame_for_pid(
+        pid: spool_domain::ProcessId,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+        allow_off_space: bool,
+    ) -> Result<(), WindowWriteError> {
         let element = Self::element_for_pid_anywhere(pid, window_id, allow_off_space)?;
         let target = if clamping {
             let limits = SystemDesktop::new()
@@ -136,6 +152,16 @@ impl WindowWriting for SystemWindowWriter {
         clamping: bool,
     ) -> Result<(), WindowWriteError> {
         self.place_frame(window_id, frame, clamping, false)
+    }
+
+    fn place_for_pid(
+        &self,
+        pid: spool_domain::ProcessId,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        Self::place_frame_for_pid(pid, window_id, frame, clamping, false)
     }
 
     /// Restore's off-Space path. The ordinary lookup runs first; only when

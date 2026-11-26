@@ -60,6 +60,34 @@ pub(crate) fn window_by_id(id: WindowId) -> Result<Option<Window>, ReadError> {
     Ok(enumerate_all()?.into_iter().find(|window| window.id == id))
 }
 
+/// One window's WindowServer record, without enumerating the session.
+///
+/// [`window_by_id`] filters a whole `OptionAll` list, which costs 10-30 ms on
+/// the reference host. `OptionIncludingWindow` asks for the one record
+/// directly. Callers on a latency-critical path (the appeared-window fast
+/// path) use this; everything else keeps the simple scan.
+pub(crate) fn window_record(id: WindowId) -> Result<Option<Window>, ReadError> {
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id.0)
+        .ok_or_else(|| ReadError::Unavailable("CoreGraphics window list".into()))?;
+    let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(list) };
+    for index in 0..array.len() {
+        let Some(entry) = array.get(index) else {
+            continue;
+        };
+        let Ok(dictionary) = entry.downcast::<CFDictionary>() else {
+            continue;
+        };
+        let dictionary =
+            unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(dictionary) };
+        if let Some(window) = decode_window(&dictionary)
+            && window.id == id
+        {
+            return Ok(Some(window));
+        }
+    }
+    Ok(None)
+}
+
 fn decode_window(dictionary: &CFDictionary<CFString, CFType>) -> Option<Window> {
     let id = number(dictionary, unsafe { kCGWindowNumber })? as i64;
     let pid = number(dictionary, unsafe { kCGWindowOwnerPID }).unwrap_or(0.0) as i32;

@@ -482,6 +482,45 @@ impl WindowReading for SystemDesktop {
         )))
     }
 
+    /// The appeared-window fast path's read: identify the window from the
+    /// WindowServer's own record, then read only that application's
+    /// `AXWindow`.
+    ///
+    /// Deliberately independent of the shared snapshot generation. The
+    /// `AXWindowCreated` notification that triggers this read invalidates that
+    /// generation, and republishing it costs a whole-session `AXWindows`
+    /// capture -- measured at 1.1-1.9s when one system XPC service stops
+    /// answering. Waiting for it here would reproduce the very lag the fast
+    /// path removes.
+    ///
+    /// The geometry the target is judged against is the WindowServer's bounds,
+    /// not the Accessibility frame. Accessibility answers a write with the
+    /// requested value before the compositor has committed it, so a frame read
+    /// from it can claim a window is already in place while it is still
+    /// visible where the application put it. ADR-0032 already sets this
+    /// precedence for window size; the compositor is the truth for a decision
+    /// whose whole purpose is to avoid a redundant or a missing write.
+    fn live_window_read_now(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<spool_domain::LiveWindowRead>, ReadError> {
+        let Some(window) = super::cg::window_record(window_id)
+            .map_err(|error| ReadError::Platform(error.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let mut live = SystemDesktop::live_window_facts(self, &window)?;
+        if let Some(bounds) = window.cg_bounds {
+            live.frame = Some(bounds);
+        }
+        // Layout falls back to unconstrained limits for an unreadable limit
+        // read, so the fast path must compute the same target instead of
+        // refusing to run.
+        let limits = SystemDesktop::live_window_limits(self, &window)
+            .unwrap_or_else(|_| WindowLimits::unconstrained());
+        Ok(Some(spool_domain::LiveWindowRead { live, limits }))
+    }
+
     fn latest_window_fact(&self, window_id: WindowId) -> Option<WindowFact> {
         self.snapshots
             .recent_window_fact(window_id)

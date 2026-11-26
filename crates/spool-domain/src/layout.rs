@@ -1603,6 +1603,100 @@ fn in_place(effect: LayoutEffect, live_frame: Option<Rect>) -> bool {
     rectangles_within_tolerance(expected, live)
 }
 
+/// The one presentation a settled layout pass would owe one window right now.
+///
+/// `None` means the pass agrees the window is already where it belongs, so a
+/// write issued from here would only echo. This is the same
+/// `evaluate_window_state_with_frame` plus `in_place` decision `LayoutPass`
+/// makes, exposed so a caller holding one window's freshly read facts can act
+/// on it without running the whole pass.
+///
+/// The variants mirror the two shapes `LayoutEffect` can take for one window,
+/// so a caller can run the same cover-then-park order the pass does.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum PlannedWindowWrite {
+    /// Put the real window at this frame; any stand-in is dismissed.
+    Place(Rect),
+    /// Cover the Slot with a stand-in, then park the real window offscreen.
+    Cover {
+        proxy: Rect,
+        park_at: Rect,
+        target: crate::SnapshotTarget,
+    },
+}
+
+impl PlannedWindowWrite {
+    /// The frame the real window is written to, used to judge its echo.
+    pub const fn frame(self) -> Rect {
+        match self {
+            Self::Place(frame) => frame,
+            Self::Cover { park_at, .. } => park_at,
+        }
+    }
+
+    /// The stand-in this presentation covers the Slot with, if any.
+    pub const fn cover(self) -> Option<(Rect, crate::SnapshotTarget)> {
+        match self {
+            Self::Place(_) => None,
+            Self::Cover { proxy, target, .. } => Some((proxy, target)),
+        }
+    }
+}
+
+/// The write a settled pass would owe one window, from that window's own
+/// limits and live frame.
+///
+/// `live_frame` is the frame being judged: the WindowServer's when it can
+/// answer, the Accessibility frame otherwise. Judging the target against the
+/// frame the write is about to replace is what makes the following settled
+/// pass skip the write instead of repeating it.
+pub fn planned_window_write(
+    limits: WindowLimits,
+    live_frame: Option<Rect>,
+    container_rect: Rect,
+    screen_bounds: Rect,
+    config: &LayoutConfig,
+) -> Option<PlannedWindowWrite> {
+    let state =
+        evaluate_window_state_with_frame(limits, live_frame, container_rect, screen_bounds, config);
+    let effect = LayoutEffect::from_state(&state);
+    if in_place(effect, live_frame) {
+        return None;
+    }
+    Some(match effect {
+        LayoutEffect::PlaceRealWindow(frame) => PlannedWindowWrite::Place(frame),
+        LayoutEffect::SnapshotProxy {
+            proxy_rect,
+            offscreen_rect,
+            target_aspect_ratio,
+            best_capture_size,
+        } => PlannedWindowWrite::Cover {
+            proxy: proxy_rect,
+            park_at: offscreen_rect,
+            target: crate::SnapshotTarget {
+                target_aspect_ratio,
+                best_capture_size,
+            },
+        },
+        // `from_state` never yields this shape: the settled pass parks only
+        // through `SnapshotProxy`, and `ParkedRealWindow` belongs to Maximize.
+        // Keep the arm explicit so that stays true, and cover the Slot with
+        // the container the write was planned for.
+        LayoutEffect::ParkedRealWindow { offscreen_rect } => PlannedWindowWrite::Cover {
+            proxy: container_rect,
+            park_at: offscreen_rect,
+            target: crate::SnapshotTarget {
+                target_aspect_ratio: if container_rect.size.height > 0.0 {
+                    container_rect.size.width / container_rect.size.height
+                } else {
+                    1.0
+                },
+                best_capture_size: container_rect.size,
+            },
+        },
+    })
+}
+
 /// Whether two rectangles agree within the layout tolerances: 1pt on each
 /// origin coordinate and 2pt on each size dimension. A difference exactly at
 /// the tolerance counts as equal.

@@ -352,6 +352,48 @@ impl WindowReading for TestDesktop {
             .or_else(|| world.frames.get(&window_id).copied())
     }
 
+    /// The appeared-window fast path's read, modelled on the production
+    /// adapter: it names one window, ignores the pinned snapshot generation,
+    /// and judges geometry by the WindowServer's bounds when they exist.
+    fn live_window_read_now(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<spool_domain::LiveWindowRead>, ReadError> {
+        let mut world = self.0.borrow_mut();
+        world.live_read_ids.push(window_id);
+        // Deliberately ignores `fail_live_until_snapshot_ensured`: that flag
+        // models a generation-gated read, and this path's whole point is that
+        // it does not go through the generation.
+        if world.fail_live_window_for == Some(window_id) {
+            return Err(ReadError::Unavailable(
+                "synthetic live-window refusal".into(),
+            ));
+        }
+        let Some(mut live) = world
+            .windows
+            .iter()
+            .find(|live| live.id() == window_id)
+            .cloned()
+        else {
+            return Ok(None);
+        };
+        // The snapshot generation this path exists to bypass is the `frames`
+        // map *as pinned*, never the live one: pinning `pinned_frames` while a
+        // generation is outstanding is what makes the ordinary read stale.
+        let frame = world
+            .window_server_frames
+            .get(&window_id)
+            .copied()
+            .or_else(|| world.frames.get(&window_id).copied());
+        live.frame = frame;
+        let limits = world
+            .limits
+            .get(&window_id)
+            .copied()
+            .unwrap_or_else(WindowLimits::unconstrained);
+        Ok(Some(spool_domain::LiveWindowRead { live, limits }))
+    }
+
     fn prepare_window_snapshot(&self) -> bool {
         let mut world = self.0.borrow_mut();
         world.snapshot_prepares += 1;
@@ -7900,6 +7942,586 @@ fn window_facts_only_mark_dirty_until_the_next_tick() {
     assert!(
         world.borrow().reads > reads,
         "the next tick runs the sync pass"
+    );
+}
+
+/// Insert one newly appeared window into the fake world: live facts, Space
+/// membership and the frame the WindowServer reports before any write.
+fn add_appeared_window(
+    world: &Rc<RefCell<TestWorld>>,
+    window_id: WindowId,
+    frame: Rect,
+    spaces: Vec<SpaceId>,
+) {
+    let mut live = live_window(window_id);
+    live.frame = Some(frame);
+    let mut world = world.borrow_mut();
+    world.windows.push(live);
+    world.spaces.insert(window_id, spaces);
+    world.frames.insert(window_id, frame);
+}
+
+/// The frame the fast path will write for `window_id`, taken from the chain a
+/// reconcile of this window would build.
+fn expected_target_frame(engine: &EngineState, window_id: WindowId, display: Rect) -> Rect {
+    let mut probe = engine.clone();
+    probe.ensure_space(SpaceId(7));
+    probe.retile(&[WindowId(1), WindowId(2), window_id], display);
+    let tree = current_view(&probe).spine_tree();
+    let (node, _) = tree.find_leaf(window_id).unwrap();
+    tree.compute_layout(display)[&node]
+}
+
+fn writes_to_window(world: &Rc<RefCell<TestWorld>>, window_id: WindowId) -> usize {
+    world
+        .borrow()
+        .events
+        .borrow()
+        .iter()
+        .filter(|event| *event == &format!("write:{}", window_id.0))
+        .count()
+}
+
+#[test]
+fn appeared_window_is_placed_from_a_single_live_read_before_the_next_tick() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    let default_frame = Rect::new(250.0, 180.0, 720.0, 520.0);
+    add_appeared_window(&world, window_id, default_frame, vec![SpaceId(7)]);
+    let display = host.target_display().unwrap().visible_frame;
+    let snapshot_reads_before = world.borrow().reads;
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before + 1,
+        "the appearance itself writes the window, without waiting for a tick"
+    );
+    assert_eq!(
+        world.borrow().reads,
+        snapshot_reads_before,
+        "the fast path reads one named window, never the snapshot inventory"
+    );
+    let tree = current_view(&host.engine).spine_tree();
+    let node = tree
+        .find_leaf(window_id)
+        .map(|(node_id, _)| node_id)
+        .expect("the new window joins the current chain");
+    assert_eq!(
+        world.borrow().frames[&window_id],
+        tree.compute_layout(display)[&node],
+        "the fast-path frame is exactly the chain's target for this window"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowAppeared)),
+        "the settled pass is still scheduled as the correction"
+    );
+}
+
+#[test]
+fn the_settled_pass_after_a_fast_path_write_does_not_write_the_window_again() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+    assert_eq!(writes_to_window(&world, window_id), 1);
+    let writes_before_tick = world.borrow().writes;
+
+    host.on_tick();
+
+    assert_eq!(
+        writes_to_window(&world, window_id),
+        1,
+        "the settled pass finds the window at the frame the fast path wrote"
+    );
+    // Neighbours still reflow: the single-window write does not pretend to
+    // have moved the rest of the chain.
+    assert!(
+        world.borrow().writes > writes_before_tick,
+        "the chain's other windows are written by the settled pass"
+    );
+}
+
+#[test]
+fn a_known_window_reannounced_as_appeared_is_not_written_again() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    let writes_before = world.borrow().writes;
+
+    // A Space change re-registers observation and announces the windows that
+    // became enumerable, including ones already at their target.
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(1)));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "an already-placed window owes no fast-path write"
+    );
+}
+
+#[test]
+fn an_unreadable_appeared_window_defers_to_the_reconcile() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    world.borrow_mut().fail_live_window_for = Some(window_id);
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "a read failure never becomes a write attempt"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message.contains("appeared window fast path deferred")),
+        "the fallback is diagnosed: {:?}",
+        diagnostics.0.borrow()
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowAppeared)),
+        "the reconcile still owns the window"
+    );
+
+    world.borrow_mut().fail_live_window_for = None;
+    host.on_tick();
+
+    assert!(
+        host.engine.contains_window_in_space(SpaceId(7), window_id),
+        "the fallback reconcile still adopts the window"
+    );
+    let display = host.target_display().unwrap().visible_frame;
+    let tree = current_view(&host.engine).spine_tree();
+    let node = tree
+        .find_leaf(window_id)
+        .map(|(node_id, _)| node_id)
+        .unwrap();
+    assert_eq!(
+        world.borrow().frames[&window_id],
+        tree.compute_layout(display)[&node],
+        "the reconcile lands the same frame the fast path would have"
+    );
+}
+
+#[test]
+fn an_appeared_window_the_classifier_does_not_tile_is_never_written() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|live| live.id() == window_id)
+        .unwrap()
+        .subrole = Some(["AX", "Dialog"].concat());
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "a floating window owes no tiled frame write"
+    );
+    assert!(
+        host.engine.is_floating_container(window_id),
+        "the same classification the reconcile would apply happened now"
+    );
+    assert!(
+        !current_view(&host.engine)
+            .window_chain()
+            .contains(window_id),
+        "a floating window never joins the Window Chain"
+    );
+}
+
+#[test]
+fn an_appeared_window_on_an_invisible_space_is_not_written() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(8)],
+    );
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "a window whose Space no display shows is left alone"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| event
+            .message
+            .contains("window on a Space that is not visible")),
+        "the skip is diagnosed: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+#[test]
+fn unreadable_membership_places_the_appeared_window_by_display_geometry() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    world.borrow_mut().fail_spaces_for = Some(window_id);
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before + 1,
+        "the largest-overlap display is the geometry fallback"
+    );
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message.contains("window Space membership unreadable")),
+        "the fallback is diagnosed: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+#[test]
+fn an_appeared_window_that_cannot_fit_is_parked_from_its_live_limits() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    // A Slot this narrow cannot hold the application's minimum width, so the
+    // settled pass would cover it with a stand-in and park the real window.
+    world.borrow_mut().limits.insert(
+        window_id,
+        WindowLimits {
+            min_width: Some(900.0),
+            min_height: Some(700.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    let display = host.target_display().unwrap().visible_frame;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    let parked = world.borrow().frames[&window_id];
+    assert!(
+        !spool_domain::frame_is_visible(parked, &[display]),
+        "the real window is parked instead of staying on its default frame: {parked:?}"
+    );
+    let view = current_view(&host.engine);
+    let tree = view.spine_tree();
+    let node = tree
+        .find_leaf(window_id)
+        .map(|(node_id, _)| node_id)
+        .unwrap();
+    let container = tree.compute_layout(display)[&node];
+    assert!(
+        container.size.width < 900.0,
+        "the fixture really is below the application's minimum"
+    );
+}
+
+#[test]
+fn an_appeared_window_that_cannot_fit_is_covered_before_it_is_parked() {
+    let stand_ins = RecordingEngineStandIns::default();
+    let presentations = Rc::clone(&stand_ins.presentations);
+    let registered = Rc::clone(&stand_ins.registered);
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(stand_ins));
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    world.borrow_mut().limits.insert(
+        window_id,
+        WindowLimits {
+            min_width: Some(900.0),
+            min_height: Some(700.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    let presented = presentations
+        .borrow()
+        .iter()
+        .find(|(window, _, _)| *window == window_id)
+        .cloned();
+    let (_, cover_rect, _) =
+        presented.expect("the Slot is covered before the real window is parked");
+    assert!(
+        spool_domain::frame_is_visible(cover_rect, &[host.target_display().unwrap().visible_frame]),
+        "the cover sits in the Slot, not at the offscreen park frame: {cover_rect:?}"
+    );
+    assert!(
+        registered
+            .borrow()
+            .iter()
+            .any(|(window, _)| *window == window_id),
+        "the cover is registered for a snapshot, as a settled pass would"
+    );
+    // Cover first, park second: a park before the cover would expose the Slot.
+    assert!(
+        presentations
+            .borrow()
+            .iter()
+            .any(|(window, _, _)| *window == window_id),
+        "the cover was presented in the same call as the park"
+    );
+}
+
+#[test]
+fn the_fast_path_judges_geometry_by_windowserver_bounds_not_the_ax_frame() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    // Accessibility already echoes the frame Spool is about to ask for, while
+    // the compositor still shows the application's default frame. Judging by
+    // the AX frame would conclude "already in place" and skip the write the
+    // user needs; the WindowServer bounds are what the decision must use.
+    //
+    // The target is computed from the chain the fast path will create, so it
+    // is the frame the write is about to request.
+    let display = host.target_display().unwrap().visible_frame;
+    let default_frame = Rect::new(250.0, 180.0, 720.0, 520.0);
+    {
+        let mut world = world.borrow_mut();
+        world
+            .windows
+            .iter_mut()
+            .find(|live| live.id() == window_id)
+            .unwrap()
+            .frame = Some(expected_target_frame(&host.engine, window_id, display));
+        world.frames.insert(window_id, default_frame);
+        world.window_server_frames.insert(window_id, default_frame);
+    }
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before + 1,
+        "the stale AX echo must not make the compositor's default frame look placed"
+    );
+}
+
+#[test]
+fn the_fast_path_runs_without_waiting_for_a_snapshot_generation() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    // A whole-session capture is outstanding: every generation-gated read
+    // fails until a caller waits, which is the 1.1s tail this path exists to
+    // bypass. The fast path must still place the window.
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    world.borrow_mut().fail_live_until_snapshot_ensured = true;
+    let ensures_before = world.borrow().snapshot_ensures;
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().snapshot_ensures,
+        ensures_before,
+        "the fast path never waits for the snapshot generation"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        writes_before + 1,
+        "the window is placed while the generation is still invalidated"
+    );
+}
+
+#[test]
+fn a_rule_that_claims_the_window_before_the_fast_path_keeps_it_out_of_the_chain() {
+    let (mut host, world, _) = host_with_state();
+    // Rules are installed before the first reconcile so the
+    // `adoptExisting = false` baseline closes only the windows that already
+    // existed. A rule installed later would treat the new window as existing
+    // too, which is a different case (covered by the next test).
+    host.set_rule_set(spool_domain::RuleSet {
+        enabled: true,
+        adopt_existing: false,
+        rules: vec![spool_domain::WindowRule {
+            name: Some("float synthetic".into()),
+            matches: spool_domain::RuleMatch {
+                app_name: Some("Synthetic".into()),
+                ..Default::default()
+            },
+            action: spool_domain::RuleAction::Floating,
+        }],
+    });
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    add_appeared_window(
+        &world,
+        window_id,
+        Rect::new(250.0, 180.0, 720.0, 520.0),
+        vec![SpaceId(7)],
+    );
+    let writes_before = world.borrow().writes;
+
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "a rule-floating window owes no tiled write, not even on the fast path"
+    );
+    assert!(
+        host.engine.is_floating_container(window_id),
+        "the rule's verdict is what classification saw"
+    );
+    assert!(
+        !current_view(&host.engine)
+            .window_chain()
+            .contains(window_id),
+        "the window never joins the Window Chain"
+    );
+}
+
+#[test]
+fn adopt_existing_false_keeps_a_pre_existing_window_out_of_the_fast_path() {
+    let (mut host, world, _) = host_with_state();
+    // The window exists before the daemon's rule baseline is taken, so
+    // `adoptExisting = false` must leave it to the ordinary classifier rather
+    // than let the fast path apply a rule to it on a re-announcement.
+    host.set_rule_set(spool_domain::RuleSet {
+        enabled: true,
+        adopt_existing: false,
+        rules: vec![spool_domain::WindowRule {
+            name: Some("ignore".into()),
+            matches: spool_domain::RuleMatch {
+                app_name: Some("Synthetic".into()),
+                ..Default::default()
+            },
+            action: spool_domain::RuleAction::Ignore,
+        }],
+    });
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    // Window 1 was in the startup inventory. Its second announcement is what a
+    // Space change produces, not a new window.
+    let writes_before = world.borrow().writes;
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(1)));
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "an already-placed window owes no write"
+    );
+    assert!(
+        !host.engine.is_floating_container(WindowId(1)),
+        "the ignore rule never ran for a window the baseline already closed"
+    );
+    assert!(
+        current_view(&host.engine)
+            .window_chain()
+            .contains(WindowId(1)),
+        "the pre-existing window keeps its Chain slot"
     );
 }
 

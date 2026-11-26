@@ -13,6 +13,31 @@ use std::time::{Duration, Instant};
 
 const INITIAL_SNAPSHOT_WAIT: Duration = Duration::from_millis(750);
 
+/// Debug-only system-probe seam: hold every snapshot generation for this long
+/// before it publishes.
+///
+/// The appeared-window fast path exists because one unresponsive application
+/// can make a whole-session capture take over a second, during which the
+/// reconcile gate stays shut. That state is not reproducible on demand -- it
+/// needs a system process that stops answering Accessibility -- so the
+/// real-machine check injects the same stall instead of waiting for it.
+/// Compiled out of release builds; bounded so a typo cannot wedge a debug
+/// daemon for a minute.
+#[cfg(debug_assertions)]
+const CAPTURE_STALL_ENV: &str = "SPOOL_SYSTEM_PROBE_SNAPSHOT_CAPTURE_STALL_MS";
+
+#[cfg(debug_assertions)]
+fn system_probe_capture_stall() -> Option<Duration> {
+    let milliseconds = std::env::var(CAPTURE_STALL_ENV)
+        .ok()?
+        .trim()
+        .parse::<u64>()
+        .ok()?;
+    (1..=5_000)
+        .contains(&milliseconds)
+        .then(|| Duration::from_millis(milliseconds))
+}
+
 /// Shortest extent that still describes a real application window.
 ///
 /// The WindowServer inventory also carries per-application helper windows
@@ -1224,6 +1249,13 @@ fn capture(
     responsiveness: &mut ApplicationResponsiveness,
     resume_at: &mut Option<ProcessId>,
 ) -> Result<WindowSnapshot, ReadError> {
+    // Debug-only system-probe injection: emulate the generation whose
+    // `AXWindows` read is stuck on an unresponsive process. The check is
+    // compiled out of release builds.
+    #[cfg(debug_assertions)]
+    if let Some(stall) = system_probe_capture_stall() {
+        thread::sleep(stall);
+    }
     if !accessibility::accessibility_granted() {
         return Err(ReadError::AccessibilityDenied);
     }
@@ -1679,6 +1711,37 @@ mod tests {
         WindowSnapshot, capture_generation, capture_with, enumeration_gap, focused_snapshot,
         on_screen_window_counts, real_window_counts, skips_ax_enumeration,
     };
+    #[cfg(debug_assertions)]
+    use super::{CAPTURE_STALL_ENV, system_probe_capture_stall};
+
+    /// The real-machine stuck-snapshot case has no on-demand reproduction, so
+    /// the probe needs this seam. It must stay bounded: a debug daemon that
+    /// wedges on a mistyped value would look like the bug it measures.
+    #[cfg(debug_assertions)]
+    #[test]
+    fn the_capture_stall_seam_is_explicit_and_bounded() {
+        // SAFETY: this test only writes the one variable it reads, and no other
+        // test in this binary reads it.
+        unsafe {
+            std::env::set_var(CAPTURE_STALL_ENV, "1200");
+        }
+        assert_eq!(
+            system_probe_capture_stall(),
+            Some(std::time::Duration::from_millis(1200))
+        );
+        for invalid in ["", "0", "5001", "-5", "1.5", "soon"] {
+            // SAFETY: see above.
+            unsafe {
+                std::env::set_var(CAPTURE_STALL_ENV, invalid);
+            }
+            assert_eq!(system_probe_capture_stall(), None, "{invalid:?}");
+        }
+        // SAFETY: see above.
+        unsafe {
+            std::env::remove_var(CAPTURE_STALL_ENV);
+        }
+        assert_eq!(system_probe_capture_stall(), None);
+    }
     use spool_domain::{
         ProcessId, ReadError, RecentWindowSnapshot, Window, WindowFactAge, WindowId,
     };

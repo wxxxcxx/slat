@@ -81,10 +81,11 @@ pub use known_spaces::{
 pub use layout::{
     FrameTransition, InstantTransition, LayoutMemory, LayoutPass, LayoutPassReport,
     LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
-    MaximizeLayoutContext, ORIGIN_TOLERANCE, SIZE_TOLERANCE, TransitionKind, TransitionPolicy,
-    WindowTileState, apply_interactive_layout, apply_interactive_layout_with_policy, apply_layout,
-    apply_maximize_exit_placements, apply_maximize_layout, apply_window_state,
-    evaluate_window_state, evaluate_window_state_with_frame, rectangles_within_tolerance,
+    MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, TransitionKind,
+    TransitionPolicy, WindowTileState, apply_interactive_layout,
+    apply_interactive_layout_with_policy, apply_layout, apply_maximize_exit_placements,
+    apply_maximize_layout, apply_window_state, evaluate_window_state,
+    evaluate_window_state_with_frame, planned_window_write, rectangles_within_tolerance,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
@@ -102,9 +103,10 @@ pub use overlay::{
 pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
-    ReadError, RecentWindowSnapshot, SpaceSwitching, WindowControlState, WindowFact, WindowFactAge,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    DisplayAndSpaceReading, LiveWindowRead, PermissionReading, PermissionStatus, PointerReading,
+    PointerWriting, ReadError, RecentWindowSnapshot, SpaceSwitching, WindowControlState,
+    WindowFact, WindowFactAge, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    WindowWriteError, WindowWriting,
 };
 pub use presentation::{
     BACKDROP_BACKGROUND_ALPHA, BAND_VEIL_PLATEAU_TRANSITION, BackdropColor, BackdropOverlayPaint,

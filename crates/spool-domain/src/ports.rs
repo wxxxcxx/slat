@@ -31,6 +31,14 @@ pub struct WindowControlState {
     pub is_full_screen: bool,
 }
 
+/// One named window's facts and size limits, read directly rather than from a
+/// snapshot generation. See [`WindowReading::live_window_read_now`].
+#[derive(Debug, Clone, PartialEq)]
+pub struct LiveWindowRead {
+    pub live: LiveWindow,
+    pub limits: WindowLimits,
+}
+
 /// Which snapshot generation read one window's Accessibility facts.
 ///
 /// A generation is the snapshot's own monotonic publish sequence
@@ -248,6 +256,36 @@ pub trait WindowReading {
     /// values. Retained facts belong to [`Self::recent_window_snapshot`].
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError>;
 
+    /// One window's facts and size limits, read directly by identity.
+    ///
+    /// [`Self::live_window`] answers from the shared snapshot generation, and
+    /// that generation is invalidated by the very `AXWindowCreated`
+    /// notification this read serves: a whole-session `AXWindows` capture must
+    /// publish before the snapshot can answer again, and one unresponsive
+    /// application can hold that capture for over a second. A caller that
+    /// already knows which window it needs (the appeared-window fast path)
+    /// must use this read instead, or it inherits exactly the lag it exists to
+    /// remove.
+    ///
+    /// This is a Live Fact read in the ADR-0032 sense: it names its target, it
+    /// is never cached, and a failure is reported as a failure. An adapter
+    /// without a generation-free source may fall back to the snapshot read;
+    /// `Ok(None)` still means the window cannot be read as an open window.
+    fn live_window_read_now(
+        &self,
+        window_id: WindowId,
+    ) -> Result<Option<LiveWindowRead>, ReadError> {
+        let Some(live) = self.live_window(window_id)? else {
+            return Ok(None);
+        };
+        // Layout treats an unreadable limit as unconstrained, so the fast path
+        // must compute the same target instead of refusing to run.
+        let limits = self
+            .size_limits(window_id)
+            .unwrap_or_else(|_| WindowLimits::unconstrained());
+        Ok(Some(LiveWindowRead { live, limits }))
+    }
+
     /// Latest background-maintained per-window fact. Unlike the full snapshot
     /// this remains readable when a newer snapshot is still pending, so it may
     /// be retained.
@@ -452,6 +490,25 @@ pub trait WindowWriting {
     /// for a successful write.
     fn place_off_space(
         &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.place(window_id, frame, clamping)
+    }
+    /// Place a window whose owning process the caller already knows.
+    ///
+    /// [`Self::place`] has to ask the WindowServer which process owns the
+    /// window, and on this platform that question is answered by enumerating
+    /// the whole session's window list. A caller that just read the same
+    /// window from the WindowServer already has the answer; passing it removes
+    /// a redundant full-session enumeration from the latency-critical path.
+    ///
+    /// The default ignores `pid` and defers to [`Self::place`], so an adapter
+    /// without a cheaper lookup changes no behaviour.
+    fn place_for_pid(
+        &self,
+        _pid: ProcessId,
         window_id: WindowId,
         frame: Rect,
         clamping: bool,
