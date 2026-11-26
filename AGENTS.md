@@ -74,6 +74,14 @@ swift test --package-path .
 
 覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录。当前账本 `phase = "complete"`，49 个 suite 全部 terminal；删除、合并或改名测试时，必须在同一提交更新账本并写明可执行替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
 
+## Engineering rules
+
+1. 探针与测试的配置走临时目录或显式传入路径，不依赖 `~/.config/spool/profiles.json`、`init.lua`。配置永不自动创建，依赖真实用户目录的测试在干净机器上必红（`RM-INPUT-001`）。
+2. 单窗断言读 WindowServer bounds 与 live facts，不等共享快照发布。读不到记 `UNVERIFIED`（exit 2），不假 FAIL 也不静默通过；共享快照会因通知风暴整代丢弃（`warming`），拿它当单窗事实来源必然抖动。
+3. 提交前 `cargo fmt --all`；票内提交只跑相关 crate，可用 `--no-verify`。本条收窄 `## Verification` 的提交门禁：全量（workspace / swift / `./scripts/check`）只在 spec 收尾提交时跑一次——护栏在合并点跑一次就够，票内全量既慢又贵。
+4. 合并前 agent 自己 `git rebase main` 并重跑相关 crate 测试，把 rebase 结果与测试计数写进汇报；合入 main 由编排者做——冲突由写代码的人解决最便宜。
+5. 失败必须可见：任何 `return` 掉未完成工作的路径要么重试、要么计入失败计数、要么给明确诊断；不静默跳过，也不把“没做到”报成成功。反例：`graceful_restore` 枚举失败时 `return 0`，quit 于是打印干净退出。
+
 ## Build
 
 `swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SpoolApp` 与 Rust `spool`，并把最终一对外置于 `.build/product/`。`./scripts/test` 聚合 `test-fast`、`test-contract` 与 `test-e2e`；完整提交前验证以 Verification 节列出的不带真机的命令为准，真机系统 probes 使用 `./scripts/test-system`。
