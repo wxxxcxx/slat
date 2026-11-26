@@ -138,7 +138,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use capture::{Capture, CaptureFailure, WindowScreenshot};",
         "pub use chain::{",
         "pub use config::{",
-        "pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};",
+        "pub use display::{",
         "pub use engine::{",
         "pub use floating::{",
         "pub use floating_geometry::{",
