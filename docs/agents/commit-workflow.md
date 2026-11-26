@@ -30,7 +30,7 @@ Use `git status` and compare the current evidence SHA with `HEAD`.
    - Run the required real-machine cases against that clean commit.
    - Follow it with an evidence-only closeout commit.
 
-Never use `--no-verify`. Never hand-edit a run ID that was not produced by a manifest.
+Do not use `--no-verify` by default. Ticket WIP and final commits may skip the hook; the orchestrator runs the guard at the merge point. Never hand-edit a run ID that was not produced by a manifest.
 
 ## Full-suite output handling
 
@@ -48,10 +48,12 @@ Before committing, report which suites ran and which produced truncated or unrea
 
 ## Before committing
 
+Before committing, run `cargo fmt --all` and confirm the diff is clean:
+
 ```shell
+cargo fmt --all
 git status --short
 git diff --check
-./.githooks/pre-commit
 ```
 
-The pre-commit hook runs `scripts/check`; full deterministic and real-machine gates remain in `AGENTS.md`.
+Ticket WIP and final commits may pass `--no-verify`; the orchestrator runs `./scripts/check` at the merge point. The hook is workspace-wide — clippy across all targets plus workspace, ledger, IPC, and doc contracts — so running it inside every ticket is slow and expensive. Full deterministic and real-machine gates remain in `AGENTS.md`.
