@@ -783,7 +783,8 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             observer.observed_application_count()
         )));
     }
-    let failures = observer.observe_applications(&[helper_pid]);
+    let registered_at = Instant::now();
+    let failures = observer.observe_application_event(helper_pid);
     if let Some(failure) = failures.iter().find(|failure| failure.pid == helper_pid) {
         return Err(ProbeFailure::Failed(format!(
             "could not observe helper pid {}: {}",
@@ -795,6 +796,44 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             "window observer did not retain the helper application".into(),
         ));
     }
+    // A launch event can arrive after the application's first window already
+    // exists, and AX never replays `AXWindowCreated` for it. Registration must
+    // report the windows it enumerates as `Appeared`; measure that round trip
+    // on this machine, then clear the facts so the six-kind sequence below
+    // still proves that later `AXWindowCreated` notifications arrive.
+    let existing = &window_ids[..window_ids.len().min(3)];
+    let existing_deadline = Instant::now() + Duration::from_secs(3);
+    while Instant::now() < existing_deadline
+        && !existing.iter().all(|window_id| {
+            facts
+                .borrow()
+                .iter()
+                .any(|fact| matches!(fact, WindowFactChange::Appeared(id) if id == window_id))
+        })
+    {
+        CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.02, false);
+    }
+    let missed = existing
+        .iter()
+        .filter(|window_id| {
+            !facts
+                .borrow()
+                .iter()
+                .any(|fact| matches!(fact, WindowFactChange::Appeared(id) if id == *window_id))
+        })
+        .copied()
+        .collect::<Vec<_>>();
+    if !missed.is_empty() {
+        return Err(ProbeFailure::Failed(format!(
+            "launch registration did not report existing windows as appeared: missing {missed:?}"
+        )));
+    }
+    probe_log!(
+        "launch_observation=appeared:{} elapsed_ms:{:.1}",
+        existing.len(),
+        registered_at.elapsed().as_secs_f64() * 1000.0
+    );
+    facts.borrow_mut().clear();
     // The helper's window fact sequence is relative to this gate, not to helper
     // launch: AX never replays `AXWindowCreated` for windows that already exist
     // when the observer attaches, so the second window must be created after
@@ -824,7 +863,10 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         ]
         .into_iter()
         .all(|kind| seen.contains(kind))
-            && events.borrow().contains(&SystemEvent::ApplicationActivated)
+            && events
+                .borrow()
+                .iter()
+                .any(|event| matches!(event, SystemEvent::ApplicationActivated(_)))
         {
             break;
         }
@@ -1137,7 +1179,11 @@ fn run_selected_case(
 }
 
 fn verify_system_events(events: &Rc<RefCell<Vec<SystemEvent>>>) -> Result<(), ProbeFailure> {
-    if !events.borrow().contains(&SystemEvent::ApplicationActivated) {
+    if !events
+        .borrow()
+        .iter()
+        .any(|event| matches!(event, SystemEvent::ApplicationActivated(_)))
+    {
         return Err(ProbeFailure::Failed(format!(
             "system event source did not report application activation; got {:?}",
             events.borrow()
@@ -1152,7 +1198,6 @@ fn verify_system_events(events: &Rc<RefCell<Vec<SystemEvent>>>) -> Result<(), Pr
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.1, false);
     }
     for event in [
-        SystemEvent::ApplicationActivated,
         SystemEvent::ApplicationHidden,
         SystemEvent::ApplicationUnhidden,
     ] {

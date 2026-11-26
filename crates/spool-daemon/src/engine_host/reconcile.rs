@@ -433,8 +433,16 @@ where
             // background thread and may lag by over a second. Sample the two
             // cheap AX facts straight away so the backdrop and the Maximize
             // target follow the click; the dirty mark below still schedules
-            // the full reconcile as the correction.
-            SystemEvent::ApplicationActivated => self.adopt_focus_from_live_system_fact(),
+            // the full reconcile as the correction. Activation is also the
+            // retry point for an application whose launch registration failed.
+            SystemEvent::ApplicationActivated(pid) => {
+                self.observe_application_event(pid);
+                self.adopt_focus_from_live_system_fact();
+            }
+            // Attach the AX observer in the same batch that marks the launch
+            // dirty: `AXWindowCreated` is what lets the first window use the
+            // appeared fast path instead of waiting for the snapshot poll.
+            SystemEvent::ApplicationLaunched(pid) => self.observe_application_event(pid),
             // The layout gate is intentionally closed during a split-handle
             // drag, so do not wait for the next reconcile to discover that the
             // drag's own Space disappeared. Read only the current display/Space

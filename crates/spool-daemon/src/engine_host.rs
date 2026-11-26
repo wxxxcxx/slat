@@ -3781,6 +3781,21 @@ where
         }
     }
 
+    /// Cover an application the system just launched or activated.
+    ///
+    /// A newly launched application is not managed yet, so the reconcile's
+    /// `observe_managed_applications` cannot see it: its first window would
+    /// only be discovered by the one-second Session Window Set poll. Attaching
+    /// the observer here means `AXWindowCreated` arrives while that first
+    /// window is still being created, and the appeared fast path can place it
+    /// from one live read. Registration failures are diagnosed with their
+    /// polling fallback instead of silently degrading.
+    fn observe_application_event(&mut self, pid: ProcessId) {
+        for failure in self.observer.observe_application_event(pid) {
+            self.report_observation_failure(&failure);
+        }
+    }
+
     /// Evaluate window rules before the classifier sees this display's windows.
     ///
     /// Rules act only on windows with no decision yet; a `Deferred` decision is
@@ -4609,6 +4624,10 @@ where
 
     fn poll_session_window_set_if_due(&mut self) {
         let now = Instant::now();
+        // ADR-0011 fixes this fallback at one second. It is not the discovery
+        // path for applications the daemon observes: their `AXWindowCreated`
+        // attaches in the launch/activation batch. It only bounds how long an
+        // unobserved or failed-to-observe application can go unnoticed.
         let due = self
             .last_session_poll
             .is_none_or(|last| now.duration_since(last) >= Duration::from_secs(1));
@@ -4668,6 +4687,18 @@ where
         let mut fields = BTreeMap::new();
         fields.insert("pid".into(), failure.pid.0.to_string());
         fields.insert("reason".into(), failure.reason.clone());
+        // ADR-0032: an unreadable AX fact is not an absent window. The window
+        // stays a fact through the Session Window Set poll; name that fallback
+        // so the degradation is visible in the log instead of only in behavior.
+        fields.insert("fallback".into(), "sessionWindowSetPoll".into());
+        // A just-launched application often answers `AXErrorCannotComplete`
+        // while it is still starting up. The next activation event (and every
+        // reconcile for a managed application) retries registration, so the
+        // polling fallback usually lasts milliseconds, not until discovery.
+        fields.insert(
+            "retry".into(),
+            "nextApplicationEventOrManagedReconcile".into(),
+        );
         self.desktop_diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Error,
             "window observation could not be established",

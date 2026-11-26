@@ -3,7 +3,7 @@
 use crate::accessibility;
 use crate::window_snapshot::WindowSnapshotCache;
 use objc2::msg_send;
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
+use objc2_app_kit::{NSApplicationActivationPolicy, NSRunningApplication, NSWorkspace};
 use objc2_application_services::{AXError, AXObserver, AXUIElement};
 use objc2_core_foundation::{
     CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, CFString, kCFRunLoopCommonModes,
@@ -29,6 +29,97 @@ const WINDOW_MINIATURIZED: &str = "AXWindowMiniaturized";
 const WINDOW_DEMINIATURIZED: &str = "AXWindowDeminiaturized";
 const WINDOW_DESTROYED: &str = "AXUIElementDestroyed";
 const FOCUSED_WINDOW_CHANGED: &str = "AXFocusedWindowChanged";
+
+/// Upper bound on applications the daemon observes *in anticipation* of a
+/// window: everything running at startup plus applications reported by launch
+/// and activation events.
+///
+/// Applications that already own a managed window bypass this budget because
+/// dropping their observation would lose the facts the engine renders. The
+/// bound only limits speculative coverage; past it, a new application keeps
+/// working through the one-second Session Window Set poll.
+pub(crate) const MAX_PROACTIVE_APPLICATIONS: usize = 64;
+
+/// The part of AppKit's activation policy that decides observation scope.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ApplicationRole {
+    /// A foreground application with a Dock entry and a menu bar.
+    Regular,
+    /// A menu-bar-only application that can still own real windows.
+    Accessory,
+    /// A background agent or XPC service; AX observers for these mostly fail
+    /// and their transient windows are not user layout targets.
+    Prohibited,
+}
+
+impl ApplicationRole {
+    fn from_policy(policy: NSApplicationActivationPolicy) -> Self {
+        if policy == NSApplicationActivationPolicy::Regular {
+            Self::Regular
+        } else if policy == NSApplicationActivationPolicy::Accessory {
+            Self::Accessory
+        } else {
+            Self::Prohibited
+        }
+    }
+
+    /// The startup sweep only covers Dock applications.
+    ///
+    /// Reading `AXWindows` for every accessory and background process at
+    /// startup is the expensive part -- an unresponsive helper costs the full
+    /// messaging timeout -- and the one-second poll still covers their windows.
+    const fn observed_at_startup(self) -> bool {
+        matches!(self, Self::Regular)
+    }
+
+    /// A launch or activation event is the moment a user-facing window can
+    /// appear, including from a menu-bar application, so only background-only
+    /// processes stay out of scope.
+    const fn observed_on_event(self) -> bool {
+        !matches!(self, Self::Prohibited)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ObservationTrigger {
+    Startup,
+    LaunchOrActivation,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProactiveAdmission {
+    Observe,
+    AlreadyTracked,
+    OutOfScope,
+    LimitReached,
+}
+
+/// Decide whether one application may be observed before it owns a window.
+///
+/// Kept as a pure function so the scope and budget rules are deterministic and
+/// testable without starting the AX worker.
+fn admit_proactive(
+    trigger: ObservationTrigger,
+    role: ApplicationRole,
+    already_tracked: bool,
+    observed: usize,
+    limit: usize,
+) -> ProactiveAdmission {
+    if already_tracked {
+        return ProactiveAdmission::AlreadyTracked;
+    }
+    let in_scope = match trigger {
+        ObservationTrigger::Startup => role.observed_at_startup(),
+        ObservationTrigger::LaunchOrActivation => role.observed_on_event(),
+    };
+    if !in_scope {
+        return ProactiveAdmission::OutOfScope;
+    }
+    if observed >= limit {
+        return ProactiveAdmission::LimitReached;
+    }
+    ProactiveAdmission::Observe
+}
 
 static NEXT_OBSERVER_ID: AtomicU64 = AtomicU64::new(1);
 
@@ -83,6 +174,11 @@ enum ObserverCommand {
     Observe {
         generation: u64,
         pids: Vec<ProcessId>,
+        /// Report windows that already exist when the observer attaches as
+        /// `Appeared`. Only launch/activation registrations want that: a
+        /// window can be created before the launch notification is delivered,
+        /// and no `AXWindowCreated` will ever arrive for it.
+        emit_existing: bool,
     },
     /// Re-enumerate the windows of applications already observed.
     ///
@@ -258,7 +354,7 @@ impl ObserverWorker {
         state.pending_failures.push((pid, reason));
     }
 
-    fn observe_one(&mut self, pid: ProcessId) -> Result<(), String> {
+    fn observe_one(&mut self, pid: ProcessId, emit_existing: bool) -> Result<(), String> {
         if self.observations.contains_key(&pid) {
             return Ok(());
         }
@@ -307,7 +403,17 @@ impl ObserverWorker {
             observation.context_pointer,
         );
         self.observations.insert(pid, observation);
-        self.register_windows(pid).map(|_| ())
+        let appeared = self.register_windows(pid)?;
+        if emit_existing {
+            // AX never replays `AXWindowCreated` for a window that existed
+            // before the observer attached. A launch notification can arrive
+            // after the application's first window, so report what the
+            // enumeration found instead of waiting for the one-second poll.
+            for window_id in appeared {
+                self.emit(WindowFactChange::Appeared(window_id));
+            }
+        }
+        Ok(())
     }
 
     fn register_windows(&mut self, pid: ProcessId) -> Result<Vec<WindowId>, String> {
@@ -388,7 +494,11 @@ impl ObserverWorker {
 
         for command in commands {
             match command {
-                ObserverCommand::Observe { generation, pids } => {
+                ObserverCommand::Observe {
+                    generation,
+                    pids,
+                    emit_existing,
+                } => {
                     if generation != current_generation {
                         continue;
                     }
@@ -396,7 +506,10 @@ impl ObserverWorker {
                         if self.observations.contains_key(&pid) {
                             continue;
                         }
-                        if let Err(reason) = self.observe_one(pid) {
+                        if let Err(reason) = self.observe_one(pid, emit_existing) {
+                            // Drop the half-built observation so a later
+                            // launch/activation retry can create it again.
+                            self.observations.remove(&pid);
                             self.record_failure(pid, reason);
                         }
                     }
@@ -666,22 +779,30 @@ impl SystemWindowObserver {
         Ok(accessibility::locate_window(pid, window_id)?.is_some())
     }
 
-    fn running_application_pids() -> Result<Vec<ProcessId>, String> {
+    fn running_applications() -> Result<Vec<(ProcessId, ApplicationRole)>, String> {
         let workspace = NSWorkspace::sharedWorkspace();
         let applications: objc2::rc::Retained<NSArray<NSRunningApplication>> =
             unsafe { msg_send![&*workspace, runningApplications] };
-        let mut pids = Vec::with_capacity(applications.count());
+        let mut applications_out = Vec::with_capacity(applications.count());
         for index in 0..applications.count() {
             let application = applications.objectAtIndex(index);
             let pid = application.processIdentifier();
-            if should_observe_application(pid) {
-                let pid = ProcessId(pid);
-                if !pids.contains(&pid) {
-                    pids.push(pid);
-                }
+            if !should_observe_application(pid) {
+                continue;
             }
+            let pid = ProcessId(pid);
+            if applications_out.iter().any(|(seen, _)| *seen == pid) {
+                continue;
+            }
+            let role = ApplicationRole::from_policy(application.activationPolicy());
+            applications_out.push((pid, role));
         }
-        Ok(pids)
+        Ok(applications_out)
+    }
+
+    fn running_application_role(pid: ProcessId) -> Option<ApplicationRole> {
+        let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid.0)?;
+        Some(ApplicationRole::from_policy(application.activationPolicy()))
     }
 
     fn drain_background_failures(&mut self) -> Vec<WindowObservationFailure> {
@@ -732,7 +853,75 @@ impl SystemWindowObserver {
             self.shared.enqueue(ObserverCommand::Observe {
                 generation: self.generation,
                 pids: new_pids,
+                emit_existing: false,
             });
+        }
+        failures
+    }
+
+    /// Queue observation for applications that do not own a managed window yet.
+    ///
+    /// The scope and budget rules are decided synchronously so a refused
+    /// application is diagnosed on this call instead of disappearing into the
+    /// worker queue. `emit_existing` tells the worker to report windows the
+    /// application already had when the observer attached.
+    fn queue_proactive(
+        &mut self,
+        candidates: &[(ProcessId, ApplicationRole)],
+        trigger: ObservationTrigger,
+        emit_existing: bool,
+    ) -> Vec<WindowObservationFailure> {
+        let mut failures = self.drain_background_failures();
+        let granted = accessibility::accessibility_granted();
+        let mut observed = self.tracked_pids.len();
+        let mut new_pids = Vec::new();
+        let mut limited = None;
+        for (pid, role) in candidates {
+            match admit_proactive(
+                trigger,
+                *role,
+                self.tracked_pids.contains(pid),
+                observed,
+                MAX_PROACTIVE_APPLICATIONS,
+            ) {
+                ProactiveAdmission::Observe => {
+                    if !granted {
+                        if self.reported_failures.insert(*pid) {
+                            failures.push(WindowObservationFailure::new(
+                                *pid,
+                                "Accessibility permission is not granted",
+                            ));
+                        }
+                        continue;
+                    }
+                    self.tracked_pids.insert(*pid);
+                    self.reported_failures.remove(pid);
+                    new_pids.push(*pid);
+                    observed += 1;
+                }
+                ProactiveAdmission::AlreadyTracked | ProactiveAdmission::OutOfScope => {}
+                ProactiveAdmission::LimitReached => {
+                    limited.get_or_insert(*pid);
+                }
+            }
+        }
+        if !new_pids.is_empty() {
+            self.shared.enqueue(ObserverCommand::Observe {
+                generation: self.generation,
+                pids: new_pids,
+                emit_existing,
+            });
+        }
+        if let Some(pid) = limited
+            && self.reported_failures.insert(pid)
+        {
+            failures.push(WindowObservationFailure::new(
+                pid,
+                format!(
+                    "AX window observation is capped at {MAX_PROACTIVE_APPLICATIONS} applications; \
+                     this application falls back to the session window set poll"
+                ),
+            ));
         }
         failures
     }
@@ -748,8 +937,10 @@ impl WindowObserving for SystemWindowObserver {
     }
 
     fn start(&mut self) -> Vec<WindowObservationFailure> {
-        match Self::running_application_pids() {
-            Ok(pids) => self.queue_observe(&pids),
+        match Self::running_applications() {
+            Ok(applications) => {
+                self.queue_proactive(&applications, ObservationTrigger::Startup, false)
+            }
             Err(reason) => vec![WindowObservationFailure::new(ProcessId(-1), reason)],
         }
     }
@@ -777,6 +968,16 @@ impl WindowObserving for SystemWindowObserver {
 
     fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure> {
         self.queue_observe(pids)
+    }
+
+    fn observe_application_event(&mut self, pid: ProcessId) -> Vec<WindowObservationFailure> {
+        // A PID named by a launch notification usually resolves to its
+        // `NSRunningApplication` immediately. When it does not, observing is
+        // still the right guess: AX reports the real failure and the engine
+        // diagnoses the polling fallback, whereas skipping the attempt would
+        // silently lose the first-window fast path.
+        let role = Self::running_application_role(pid).unwrap_or(ApplicationRole::Regular);
+        self.queue_proactive(&[(pid, role)], ObservationTrigger::LaunchOrActivation, true)
     }
 
     fn reregister_windows(&mut self) {
@@ -999,5 +1200,127 @@ mod tests {
         let mut state = ObserverCommandState::default();
         enqueue_reregister(&mut state, 0, Vec::new());
         assert!(state.commands.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod proactive_scope_tests {
+    use super::{
+        ApplicationRole, MAX_PROACTIVE_APPLICATIONS, ObservationTrigger, ProactiveAdmission,
+        SystemWindowObserver, admit_proactive,
+    };
+    use spool_domain::{ProcessId, WindowObserving};
+
+    #[test]
+    fn startup_scope_covers_foreground_applications_only() {
+        for (role, expected) in [
+            (ApplicationRole::Regular, ProactiveAdmission::Observe),
+            (ApplicationRole::Accessory, ProactiveAdmission::OutOfScope),
+            (ApplicationRole::Prohibited, ProactiveAdmission::OutOfScope),
+        ] {
+            assert_eq!(
+                admit_proactive(ObservationTrigger::Startup, role, false, 0, 64),
+                expected,
+                "startup role {role:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn launch_and_activation_cover_menu_bar_apps_but_not_background_services() {
+        for (role, expected) in [
+            (ApplicationRole::Regular, ProactiveAdmission::Observe),
+            (ApplicationRole::Accessory, ProactiveAdmission::Observe),
+            (ApplicationRole::Prohibited, ProactiveAdmission::OutOfScope),
+        ] {
+            assert_eq!(
+                admit_proactive(ObservationTrigger::LaunchOrActivation, role, false, 0, 64),
+                expected,
+                "event role {role:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn proactive_observation_is_capped_and_tracked_apps_do_not_consume_budget() {
+        let limit = MAX_PROACTIVE_APPLICATIONS;
+        assert_eq!(
+            admit_proactive(
+                ObservationTrigger::Startup,
+                ApplicationRole::Regular,
+                false,
+                limit - 1,
+                limit
+            ),
+            ProactiveAdmission::Observe
+        );
+        assert_eq!(
+            admit_proactive(
+                ObservationTrigger::Startup,
+                ApplicationRole::Regular,
+                false,
+                limit,
+                limit
+            ),
+            ProactiveAdmission::LimitReached
+        );
+        assert_eq!(
+            admit_proactive(
+                ObservationTrigger::Startup,
+                ApplicationRole::Regular,
+                true,
+                limit,
+                limit
+            ),
+            ProactiveAdmission::AlreadyTracked,
+            "re-observing a tracked application must not hit the cap"
+        );
+        assert_eq!(
+            admit_proactive(
+                ObservationTrigger::Startup,
+                ApplicationRole::Accessory,
+                false,
+                limit,
+                limit
+            ),
+            ProactiveAdmission::OutOfScope,
+            "an out-of-scope application must not be reported as capped"
+        );
+    }
+
+    #[test]
+    fn an_application_past_the_cap_is_diagnosed_and_not_queued() {
+        let mut observer = SystemWindowObserver::new();
+        observer.tracked_pids = (1..=MAX_PROACTIVE_APPLICATIONS as i32)
+            .map(ProcessId)
+            .collect();
+
+        let failures = observer.observe_application_event(ProcessId(9000));
+
+        assert_eq!(
+            observer.observed_application_count(),
+            MAX_PROACTIVE_APPLICATIONS,
+            "the proactive budget must not grow past its cap"
+        );
+        assert!(
+            failures
+                .iter()
+                .any(|failure| failure.pid == ProcessId(9000) && failure.reason.contains("capped")),
+            "the refused application must surface the polling fallback: {failures:?}"
+        );
+        let queued = observer
+            .shared
+            .state
+            .lock()
+            .expect("observer state")
+            .commands
+            .iter()
+            .any(|command| {
+                matches!(
+                    command,
+                    super::ObserverCommand::Observe { pids, .. } if pids.contains(&ProcessId(9000))
+                )
+            });
+        assert!(!queued, "a capped application must not enter the AX queue");
     }
 }

@@ -1084,6 +1084,8 @@ struct TestObserver {
     starts: Rc<RefCell<usize>>,
     stops: Rc<RefCell<usize>>,
     reregisters: Rc<RefCell<usize>>,
+    event_calls: Rc<RefCell<Vec<ProcessId>>>,
+    event_failures: Rc<RefCell<BTreeMap<ProcessId, String>>>,
 }
 
 impl WindowObserving for TestObserver {
@@ -1101,6 +1103,15 @@ impl WindowObserving for TestObserver {
     fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure> {
         self.calls.borrow_mut().push(pids.to_vec());
         Vec::new()
+    }
+
+    fn observe_application_event(&mut self, pid: ProcessId) -> Vec<WindowObservationFailure> {
+        self.event_calls.borrow_mut().push(pid);
+        self.event_failures
+            .borrow()
+            .get(&pid)
+            .map(|reason| vec![WindowObservationFailure::new(pid, reason.clone())])
+            .unwrap_or_default()
     }
 
     fn remove_application(&mut self, _pid: ProcessId) {}
@@ -1452,6 +1463,28 @@ fn host_with_state_and_config(
     Rc<RefCell<TestWorld>>,
     TestDiagnostics,
 ) {
+    let (host, world, diagnostics, _) = host_with_state_and_config_and_observer(
+        config,
+        stand_ins,
+        interaction,
+        stage_manager,
+        TestObserver::default(),
+    );
+    (host, world, diagnostics)
+}
+
+fn host_with_state_and_config_and_observer(
+    config: LayoutConfig,
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+    stage_manager: Box<dyn StageManagerObserving>,
+    observer: TestObserver,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+    TestObserver,
+) {
     let world = TestWorld {
         windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
         limits: HashMap::from([
@@ -1532,6 +1565,7 @@ fn host_with_state_and_config(
     };
     let state = Rc::new(RefCell::new(world));
     let diagnostics = TestDiagnostics::default();
+    let observer_handle = observer.clone();
     let host = EngineHost::new(
         config,
         EngineHostDependencies {
@@ -1540,7 +1574,7 @@ fn host_with_state_and_config(
             diagnostics: diagnostics.clone(),
             desktop_diagnostics: diagnostics.clone(),
             standin_diagnostics: diagnostics.clone(),
-            observer: Box::new(TestObserver::default()),
+            observer: Box::new(observer),
             events: Box::new(FakeSystemEvents::default()),
             pointer: Box::new(FakePointerInput::default()),
             stage_manager,
@@ -1552,7 +1586,7 @@ fn host_with_state_and_config(
             profile_store: crate::profile_store::SlotProfileStore::default(),
         },
     );
-    (host, state, diagnostics)
+    (host, state, diagnostics, observer_handle)
 }
 
 fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
@@ -4259,7 +4293,7 @@ fn display_change_exit_retries_after_the_display_inventory_becomes_readable() {
     );
 
     world.borrow_mut().fail_displays = false;
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert!(
@@ -4299,7 +4333,7 @@ fn display_change_without_a_maximize_does_not_cancel_one_entered_later() {
     // Maximize activates its target, and later window facts mark the
     // reconcile dirty. Neither tick may apply the older topology change to
     // the Maximize the user entered after it.
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     host.on_window_fact(WindowFactChange::Appeared(WindowId(2)));
     host.on_tick();
@@ -4344,7 +4378,7 @@ fn display_change_exit_does_not_touch_a_maximize_entered_after_it() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     host.on_window_fact(WindowFactChange::Appeared(WindowId(2)));
     host.on_tick();
@@ -4438,7 +4472,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
     );
 
     // The next readable pass retries only the Space that still owes an exit.
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     assert!(
         host.engine.maximize_for_space(SpaceId(7)).is_none(),
@@ -4460,7 +4494,7 @@ fn display_change_exit_keeps_a_space_whose_display_read_failed() {
             outcome: spool_domain::MaximizeOutcome::Entered,
         }
     );
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     host.on_window_fact(WindowFactChange::Appeared(WindowId(4)));
     host.on_tick();
@@ -6971,7 +7005,7 @@ fn focus_change_within_a_visible_space_does_not_cancel_its_split_handle_drag() {
     });
     world.borrow_mut().focused_window = Some(WindowId(2));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert!(
@@ -10959,7 +10993,7 @@ fn system_activation_adopts_background_focus_while_snapshot_is_pending() {
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(
@@ -10993,7 +11027,7 @@ fn application_activation_adopts_the_live_focus_without_waiting_for_a_tick() {
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().backdrop.clear();
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
 
     assert_eq!(
         host.focused_window_id(),
@@ -11026,7 +11060,7 @@ fn a_live_focus_adoption_is_not_undone_by_a_stale_background_fact() {
     world.borrow_mut().focused_now = Some(WindowId(2));
     world.borrow_mut().snapshot_pending = true;
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
 
     for _ in 0..3 {
@@ -11099,7 +11133,7 @@ fn an_unreadable_live_focus_read_keeps_the_previous_owner_until_reconcile() {
     world.borrow_mut().fail_focused_now = true;
     world.borrow_mut().focused_window = Some(WindowId(2));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
 
     assert_eq!(
         host.focused_window_id(),
@@ -11124,7 +11158,7 @@ fn system_activation_without_a_background_focus_fact_keeps_the_previous_owner() 
     world.borrow_mut().snapshot_pending = true;
     world.borrow_mut().fail_focused_window = true;
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(
@@ -11145,7 +11179,7 @@ fn system_activation_fast_path_still_requeues_the_full_reconcile() {
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
     assert_eq!(
@@ -11188,7 +11222,7 @@ fn background_focus_adoption_respects_maximize_target() {
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(
@@ -11210,7 +11244,7 @@ fn background_focus_adoption_follows_a_changed_focused_window() {
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(1));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(
@@ -11240,7 +11274,7 @@ fn background_focus_adoption_raises_the_floating_layer_like_the_slow_path() {
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(floating);
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(host.focused_window_id(), Some(floating));
@@ -11263,7 +11297,7 @@ fn background_focus_adoption_ignores_suppressed_system_focus_until_the_pointer_m
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(
@@ -11286,7 +11320,7 @@ fn background_focus_adoption_clears_suppression_when_a_new_focus_wins() {
     world.borrow_mut().fail_focused_window = true;
     world.borrow_mut().latest_focused = Some(WindowId(2));
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
@@ -11312,7 +11346,7 @@ fn unreadable_focus_is_retried_a_bounded_number_of_times_and_reported_once() {
     host.engine.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().fail_focused_window = true;
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     for _ in 0..12 {
         host.on_tick();
     }
@@ -11357,7 +11391,7 @@ fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() 
     // Window 1 is too large for its slot, so the layout holds a stand-in for
     // it; the system still reports it as the focused window.
     world.borrow_mut().focused_window = Some(WindowId(1));
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
     assert_eq!(
         host.focused_window_id(),
@@ -11367,7 +11401,7 @@ fn focus_moves_from_a_parked_standin_to_a_visible_window_and_maximize_follows() 
 
     // The user clicks the normal, visible window.
     world.borrow_mut().focused_window = Some(WindowId(2));
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
@@ -18245,7 +18279,7 @@ fn background_focus_in_an_invisible_space_cannot_move_the_current_space() {
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();
 
-    host.on_system_event(SystemEvent::ApplicationActivated);
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
     host.on_tick();
 
     assert_eq!(
@@ -21564,4 +21598,80 @@ fn a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writab
         Some(RuleApplication::Applied)
     );
     assert_eq!(rule_diagnostics(&diagnostics).len(), 2);
+}
+
+#[test]
+fn application_launch_attaches_observation_in_the_launch_batch() {
+    let (mut host, _world, _diagnostics, observer) = host_with_state_and_config_and_observer(
+        LayoutConfig::default(),
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+        TestObserver::default(),
+    );
+
+    host.on_system_event(SystemEvent::ApplicationLaunched(ProcessId(4242)));
+
+    assert_eq!(
+        *observer.event_calls.borrow(),
+        vec![ProcessId(4242)],
+        "a launch must attach the observer before the first window exists"
+    );
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("the launch still schedules the settled reconcile");
+    assert!(
+        mark.contains(spool_domain::DirtyReason::ApplicationLaunched),
+        "registration must not replace the launch dirty mark"
+    );
+}
+
+#[test]
+fn application_activation_retries_observation() {
+    let (mut host, _world, _diagnostics, observer) = host_with_state_and_config_and_observer(
+        LayoutConfig::default(),
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+        TestObserver::default(),
+    );
+
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(4343)));
+
+    assert_eq!(
+        *observer.event_calls.borrow(),
+        vec![ProcessId(4343)],
+        "activation is the retry point for a failed launch registration"
+    );
+}
+
+#[test]
+fn failed_application_observation_is_diagnosed_with_its_polling_fallback() {
+    let observer = TestObserver::default();
+    observer
+        .event_failures
+        .borrow_mut()
+        .insert(ProcessId(4242), "AXObserverCreate failed".into());
+    let (mut host, _world, diagnostics, _observer) = host_with_state_and_config_and_observer(
+        LayoutConfig::default(),
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+        observer,
+    );
+
+    host.on_system_event(SystemEvent::ApplicationLaunched(ProcessId(4242)));
+
+    let events = diagnostics.0.borrow();
+    let failure = events
+        .iter()
+        .find(|event| event.message == "window observation could not be established")
+        .expect("a failed registration must be diagnosed");
+    assert_eq!(failure.fields.get("pid").map(String::as_str), Some("4242"));
+    assert_eq!(
+        failure.fields.get("fallback").map(String::as_str),
+        Some("sessionWindowSetPoll"),
+        "the diagnostic must name how the application is still covered"
+    );
 }

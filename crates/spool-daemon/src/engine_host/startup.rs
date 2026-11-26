@@ -1,5 +1,9 @@
 use super::{EngineHost, GracefulRestoreRunner, restore_settle_delay};
-use spool_domain::{DiagnosticsReporting, RescueOutcome, RestoreService, WindowWriting};
+use spool_domain::{
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, RescueOutcome, RestoreService,
+    WindowWriting,
+};
+use std::collections::BTreeMap;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -14,9 +18,29 @@ where
             self.report_error("system event observation unavailable", error);
         }
         self.pointer.start();
-        for failure in self.observer.start() {
-            self.report_observation_failure(&failure);
+        let queued_at = std::time::Instant::now();
+        let failures = self.observer.start();
+        let observed = self.observer.observed_application_count();
+        for failure in &failures {
+            self.report_observation_failure(failure);
         }
+        // Startup registration is queued to the AX worker, so this records the
+        // synchronous scope decision (foreground applications only, capped)
+        // rather than per-application AX latency. Failures arrive later
+        // through the same observation-failure diagnostic.
+        let mut fields = BTreeMap::new();
+        fields.insert("observed".into(), observed.to_string());
+        fields.insert("failures".into(), failures.len().to_string());
+        fields.insert(
+            "queueMicros".into(),
+            queued_at.elapsed().as_micros().to_string(),
+        );
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            "window observation scope",
+            fields,
+            BTreeMap::new(),
+        ));
         if self.engine.effective_tiling_enabled() {
             let _ = self.rescue();
             self.retile_and_apply();
