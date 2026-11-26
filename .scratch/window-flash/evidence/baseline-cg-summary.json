@@ -1,0 +1,378 @@
+{
+ "trials": [
+  {
+   "wid": 200798,
+   "ax_ms": 18.1,
+   "visible_ms": 68.9,
+   "app_anim_end_ms": 234.3,
+   "first_move_ms": 245.8,
+   "default_visible_ms": 176.9,
+   "first_reconcile_ms": 124.0,
+   "reconcile_reasons": "WindowAppeared,WindowMoved",
+   "default_frame": [
+    255,
+    352,
+    710,
+    544
+   ],
+   "destination": [
+    1918,
+    1048,
+    1058,
+    552
+   ]
+  },
+  {
+   "wid": 200802,
+   "ax_ms": 0.5,
+   "visible_ms": 16.5,
+   "app_anim_end_ms": 207.6,
+   "first_move_ms": 209.3,
+   "default_visible_ms": 192.8,
+   "first_reconcile_ms": 87.7,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    257,
+    353,
+    706,
+    542
+   ],
+   "destination": [
+    1918,
+    1047,
+    1058,
+    554
+   ]
+  },
+  {
+   "wid": 200806,
+   "ax_ms": 5.2,
+   "visible_ms": 13.3,
+   "app_anim_end_ms": 260.3,
+   "first_move_ms": 269.0,
+   "default_visible_ms": 255.7,
+   "first_reconcile_ms": 164.2,
+   "reconcile_reasons": "WindowAppeared,WindowVanished",
+   "default_frame": [
+    257,
+    353,
+    706,
+    542
+   ],
+   "destination": [
+    250,
+    348,
+    1056,
+    552
+   ]
+  },
+  {
+   "wid": 200812,
+   "ax_ms": 4.8,
+   "visible_ms": 20.0,
+   "app_anim_end_ms": 145.1,
+   "first_move_ms": 151.2,
+   "default_visible_ms": 131.2,
+   "first_reconcile_ms": 55.9,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    257,
+    353,
+    706,
+    542
+   ],
+   "destination": [
+    250,
+    348,
+    1056,
+    552
+   ]
+  },
+  {
+   "wid": 200816,
+   "ax_ms": 5.0,
+   "visible_ms": 16.6,
+   "app_anim_end_ms": 138.6,
+   "first_move_ms": 140.3,
+   "default_visible_ms": 123.7,
+   "first_reconcile_ms": 63.0,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    257,
+    353,
+    706,
+    542
+   ],
+   "destination": [
+    250,
+    348,
+    1056,
+    552
+   ]
+  },
+  {
+   "wid": 200820,
+   "ax_ms": 5.1,
+   "visible_ms": 20.8,
+   "app_anim_end_ms": 150.2,
+   "first_move_ms": 152.1,
+   "default_visible_ms": 131.3,
+   "first_reconcile_ms": 67.6,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    256,
+    353,
+    708,
+    542
+   ],
+   "destination": [
+    249,
+    348,
+    1058,
+    552
+   ]
+  },
+  {
+   "wid": 200824,
+   "ax_ms": 5.6,
+   "visible_ms": 26.5,
+   "app_anim_end_ms": 160.7,
+   "first_move_ms": 169.2,
+   "default_visible_ms": 142.7,
+   "first_reconcile_ms": 72.8,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    256,
+    352,
+    708,
+    544
+   ],
+   "destination": [
+    1918,
+    1047,
+    1058,
+    554
+   ]
+  },
+  {
+   "wid": 200828,
+   "ax_ms": 5.1,
+   "visible_ms": 23.2,
+   "app_anim_end_ms": 159.4,
+   "first_move_ms": 161.3,
+   "default_visible_ms": 138.1,
+   "first_reconcile_ms": 60.2,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    256,
+    353,
+    708,
+    542
+   ],
+   "destination": [
+    249,
+    348,
+    1058,
+    552
+   ]
+  },
+  {
+   "wid": 200832,
+   "ax_ms": 5.5,
+   "visible_ms": 15.8,
+   "app_anim_end_ms": 145.9,
+   "first_move_ms": 150.6,
+   "default_visible_ms": 134.8,
+   "first_reconcile_ms": 53.7,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    257,
+    353,
+    706,
+    542
+   ],
+   "destination": [
+    1918,
+    1048,
+    1058,
+    552
+   ]
+  },
+  {
+   "wid": 200836,
+   "ax_ms": 5.7,
+   "visible_ms": 15.2,
+   "app_anim_end_ms": 143.7,
+   "first_move_ms": 149.3,
+   "default_visible_ms": 134.1,
+   "first_reconcile_ms": 50.7,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    256,
+    353,
+    708,
+    542
+   ],
+   "destination": [
+    249,
+    348,
+    1058,
+    552
+   ]
+  },
+  {
+   "wid": 200840,
+   "ax_ms": 8.5,
+   "visible_ms": 21.0,
+   "app_anim_end_ms": 174.3,
+   "first_move_ms": 183.0,
+   "default_visible_ms": 162.0,
+   "first_reconcile_ms": 75.5,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    256,
+    353,
+    708,
+    542
+   ],
+   "destination": [
+    1918,
+    1047,
+    1058,
+    554
+   ]
+  },
+  {
+   "wid": 200844,
+   "ax_ms": 5.7,
+   "visible_ms": 32.1,
+   "app_anim_end_ms": 172.6,
+   "first_move_ms": 177.4,
+   "default_visible_ms": 145.4,
+   "first_reconcile_ms": 83.2,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    256,
+    352,
+    708,
+    544
+   ],
+   "destination": [
+    249,
+    347,
+    1058,
+    554
+   ]
+  },
+  {
+   "wid": 200848,
+   "ax_ms": 4.4,
+   "visible_ms": 22.7,
+   "app_anim_end_ms": 171.5,
+   "first_move_ms": 175.4,
+   "default_visible_ms": 152.7,
+   "first_reconcile_ms": 65.6,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    257,
+    353,
+    706,
+    542
+   ],
+   "destination": [
+    249,
+    347,
+    1058,
+    554
+   ]
+  },
+  {
+   "wid": 200852,
+   "ax_ms": 12.5,
+   "visible_ms": 38.0,
+   "app_anim_end_ms": 222.1,
+   "first_move_ms": 230.5,
+   "default_visible_ms": 192.6,
+   "first_reconcile_ms": 96.6,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    255,
+    352,
+    710,
+    544
+   ],
+   "destination": [
+    249,
+    347,
+    1058,
+    554
+   ]
+  },
+  {
+   "wid": 200856,
+   "ax_ms": 7.6,
+   "visible_ms": 29.0,
+   "app_anim_end_ms": 164.0,
+   "first_move_ms": 178.0,
+   "default_visible_ms": 149.0,
+   "first_reconcile_ms": 72.4,
+   "reconcile_reasons": "WindowAppeared",
+   "default_frame": [
+    256,
+    352,
+    708,
+    544
+   ],
+   "destination": [
+    1918,
+    1047,
+    1058,
+    554
+   ]
+  }
+ ],
+ "stats": {
+  "ax_ms": {
+   "n": 15,
+   "median": 5.5,
+   "p95": 12.5,
+   "min": 0.5,
+   "max": 18.1
+  },
+  "visible_ms": {
+   "n": 15,
+   "median": 21.0,
+   "p95": 38.0,
+   "min": 13.3,
+   "max": 68.9
+  },
+  "app_anim_end_ms": {
+   "n": 15,
+   "median": 164.0,
+   "p95": 234.3,
+   "min": 138.6,
+   "max": 260.3
+  },
+  "first_move_ms": {
+   "n": 15,
+   "median": 175.4,
+   "p95": 245.8,
+   "min": 140.3,
+   "max": 269.0
+  },
+  "default_visible_ms": {
+   "n": 15,
+   "median": 145.4,
+   "p95": 192.8,
+   "min": 123.7,
+   "max": 255.7
+  },
+  "first_reconcile_ms": {
+   "n": 15,
+   "median": 72.4,
+   "p95": 124.0,
+   "min": 50.7,
+   "max": 164.2
+  }
+ }
+}

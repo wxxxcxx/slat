@@ -1,0 +1,32 @@
+[
+ {
+  "trial": 1,
+  "frames": 84,
+  "default_frames": 1,
+  "target_frames": 33
+ },
+ {
+  "trial": 2,
+  "frames": 74,
+  "default_frames": 1,
+  "target_frames": 32
+ },
+ {
+  "trial": 3,
+  "frames": 95,
+  "default_frames": 0,
+  "target_frames": 41
+ },
+ {
+  "trial": 4,
+  "frames": 82,
+  "default_frames": 1,
+  "target_frames": 34
+ },
+ {
+  "trial": 5,
+  "frames": 88,
+  "default_frames": 0,
+  "target_frames": 33
+ }
+]

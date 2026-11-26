@@ -1,0 +1,11 @@
+Negative test: SLSOrderWindow on a window owned by another process (macOS 27).
+
+Host window: CGWindowID 200908, bounds (960,31,960,1049).
+
+before [(200908, 1, 1, (960.0, 31.0, 960.0, 1049.0))]
+order out 200908 -> 1000; now [(200908, 1, 1, (960.0, 31.0, 960.0, 1049.0))]
+order in 200908 -> 1000; now [(200908, 1, 1, (960.0, 31.0, 960.0, 1049.0))]
+
+Tuple is (wid, kCGWindowIsOnscreen, kCGWindowAlpha, bounds). SLSOrderWindow returns
+1000 and the window stays on screen. Driver: /tmp/wf/ordertest.swift (copied next to
+this file).
