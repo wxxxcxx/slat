@@ -41,7 +41,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command};
+use std::process::{Child, Command, Stdio};
 use std::ptr::NonNull;
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -127,6 +127,7 @@ enum ProbeCase {
     Reconcile,
     Restore,
     Space,
+    SpaceAnimation,
     WindowSpace,
     Display,
     DisplayMove,
@@ -140,7 +141,7 @@ enum ProbeCase {
 }
 
 impl ProbeCase {
-    const ALL: [Self; 25] = [
+    const ALL: [Self; 26] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -156,6 +157,7 @@ impl ProbeCase {
         Self::Reconcile,
         Self::Restore,
         Self::Space,
+        Self::SpaceAnimation,
         Self::WindowSpace,
         Self::Display,
         Self::DisplayMove,
@@ -185,6 +187,7 @@ impl ProbeCase {
             Self::Reconcile => "RM-RECON-001",
             Self::Restore => "RM-RESTORE-001",
             Self::Space => "RM-SPACE-001",
+            Self::SpaceAnimation => "RM-SPACE-003",
             Self::WindowSpace => "RM-SPACE-002",
             Self::Display => "RM-DISPLAY-001",
             Self::DisplayMove => "RM-DISPLAY-003",
@@ -330,6 +333,8 @@ mod reconcile;
 mod restore_probes;
 #[path = "spool_system_probe/rules.rs"]
 mod rules;
+#[path = "spool_system_probe/space_animation.rs"]
+mod space_animation_probes;
 #[path = "spool_system_probe/split_space_move.rs"]
 mod split_space_move_probes;
 
@@ -1508,6 +1513,45 @@ fn run_selected_case(
             } else {
                 ProbeOutcome::Skipped("Space switching requires another managed Space".into())
             })
+        }
+        ProbeCase::SpaceAnimation => {
+            let desktop = fixture.desktop;
+            let displays = desktop
+                .displays()
+                .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+            let display = displays
+                .iter()
+                .find(|display| display.is_active)
+                .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
+            let inventory = display
+                .spaces
+                .as_ref()
+                .ok_or_else(|| ProbeFailure::Failed("Space inventory is unreadable".into()))?;
+            // The ticket's stop condition: a machine with one ordinary user
+            // Space cannot host this case. A fullscreen application Space is
+            // not a stand-in, even though SkyLight lists it as managed.
+            let user_spaces = inventory
+                .iter()
+                .filter(|space| space.kind == spool_domain::SpaceType::UserDesktop)
+                .map(|space| space.id)
+                .collect::<Vec<_>>();
+            if user_spaces.len() < 2 {
+                return Ok(ProbeOutcome::Skipped(format!(
+                    "RM-SPACE-003 requires two ordinary user Spaces; found {}",
+                    user_spaces.len()
+                )));
+            }
+            let spaces = inventory.iter().map(|info| info.id).collect::<Vec<_>>();
+            let source = display.current_space.ok_or_else(|| {
+                ProbeFailure::Failed("active display has no current Space".into())
+            })?;
+            space_animation_probes::probe_space_animation_modes(
+                desktop,
+                display,
+                source,
+                &spaces,
+                fixture.root,
+            )
         }
         ProbeCase::WindowSpace => {
             probe_window_chain_space_move(fixture.desktop, fixture.window_ids, fixture.root)

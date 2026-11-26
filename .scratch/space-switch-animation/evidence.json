@@ -1,0 +1,66 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "BLOCKED",
+  "runtime_commit": "1eaf19501e243ed4aa02c7657e33ac0c15bccaa4",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "gui-session": "PASS",
+    "multi-space": "BLOCKED",
+    "skylight": "UNVERIFIED"
+  },
+  "commands": [
+    {"command": "cargo test -p spool-platform --bin spool-system-probe", "status": "PASS"},
+    {"command": "./scripts/check", "status": "PASS"},
+    {"command": "./scripts/real-machine-regression check --json", "status": "PASS"},
+    {"command": "./scripts/build", "status": "PASS"}
+  ],
+  "real_machine_attempts": {
+    "commit": "1eaf19501e243ed4aa02c7657e33ac0c15bccaa4",
+    "host": {"macos_version": "27.0.1", "macos_build": "26A434", "architecture": "arm64"},
+    "environment": {
+      "display_count": 1,
+      "display_id": "E92F715F-CCDC-44E8-9CFF-F80F7B16005A",
+      "spaces": [
+        {"id": 1, "kind": "user"},
+        {"id": 6627, "kind": "fullscreen"},
+        {"id": 8241, "kind": "fullscreen"}
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "runs": [
+      {
+        "run_id": "20261127T044712-61323",
+        "status": "FAIL",
+        "reason": "temp daemon socket path exceeded macOS UDS sun_path limit; no frames collected",
+        "dirty": true
+      },
+      {
+        "run_id": "20261127T045237-63448",
+        "status": "FAIL",
+        "reason": "same socket bind failure after config-path fix; no frames collected",
+        "dirty": true
+      },
+      {
+        "run_id": "20261127T051103-73074",
+        "status": "BLOCKED",
+        "reason": "RM-SPACE-003 requires two ordinary user Spaces; found 1",
+        "dirty": true,
+        "manifest": ".build/real-machine-regression/20261127T051103-73074/manifest.json",
+        "space": {"start": 8241, "prepared": 1, "end": 8241, "restored": true},
+        "cleanupWarnings": [],
+        "externalDaemon": null
+      }
+    ],
+    "note": "Ticket stop condition met: host has only one ordinary user Space. No mode animation demo was recorded; system/stretch/instant remain 待人工验收. UDS path-length and readback assertion fixes are in the probe source but have never been exercised against two ordinary Spaces."
+  },
+  "pending_manual": [
+    "system 默认系统过渡动画的中间帧与 landing（需两个普通 Space）",
+    "stretch T=120/250/400 与 delta=±1、T=250/delta=2 三次重复的连续中间帧与时长差异",
+    "instant 仅瞬态单帧、读回 69–79 ms",
+    "改键场景与关闭自然滚动的 stretch 方向",
+    "spaceStretchDurationMs=1000 上界"
+  ]
+}

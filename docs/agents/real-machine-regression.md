@@ -372,6 +372,20 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：切换到一个不同的 managed Space，读回 current/active Space，再切回原 Space。
 - Pass：目标 Space 成为 current 与 active；原 Space 恢复。单 Space profile 是 `BLOCKED`。
 
+### RM-SPACE-003 — Space animation modes and intermediate frames
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、multi-space、skylight
+- Capability：Space animation modes and intermediate frames
+- Granularity：All modes and durations share one fixture and one observable transition: the menu-bar frame series, readback and composite verdict must be read together to tell a system transition, a stretched swipe and an instant switch apart; separate daemons per scenario would not prove the same configured-mode boundary.
+- Spec basis：`.scratch/space-switch-animation/issues/04-real-machine-three-mode-evidence.md` 与 `.scratch/space-switch-animation/prototype.md`（采样方法、基线与判定边界）；ADR-0033 的两条读回判据。
+
+- Method：每个场景用临时目录里的独立配置与 socket 启一个临时 daemon（`CFFIXED_USER_HOME` 指向 probe 自建目录，不读写用户配置），记 `spool config effective`；采样线程每 ~16 ms 读 layer=24 的 `Window Server` 菜单栏 x、当前 Space id64 与菜单栏 Space 归属；通过 `SystemDesktop::switch_space` 传模式与时长切到另一个 managed Space，覆盖 `system`（默认不写配置）、`stretch` T=120/250/400（正负 delta）、`stretch` T=250/delta=2 三次重复、`instant`。
+- Pass：所有场景的 production outcome 为 `Switched`，current/active 都到达目标，落地后无双菜单栏；`system` 与 `stretch` 有连续中间帧，`instant` 没有；`spool config effective` 与观测模式/时长一致；三个 delta=2 重复场景落地耗时不按 delta 翻倍。场景矩阵与原始帧写入 `space-animation-frames.json`；distinctX/帧数/跨度是观测基线，不作为新判据。
+- Evidence boundary：显式 `system` 改键场景、自然滚动关闭机器上的 stretch 方向、`1000ms` 时长上界未测，保持 `待人工验收`；只有一个普通 Space、无 Accessibility、Socket 外部 daemon 占用或 Space 清单不可读时为 `BLOCKED`，不以帧数冒充通过。
+
+- Cleanup：通过 Local IPC 退出每个临时 daemon，恢复起跑 Space，确认无 helper/socket 残留。
+
 ### RM-SPACE-002 — Window Chain Space move and restore
 
 - Class：desktop-disruptive

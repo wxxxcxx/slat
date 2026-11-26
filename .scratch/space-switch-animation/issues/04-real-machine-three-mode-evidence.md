@@ -3,6 +3,7 @@
 Status: ready-for-agent
 Blocked by: 03（默认走系统过渡动画，三模式端到端可用并落地 ADR；01 与 02 经它传递阻塞）
 Requires: macos-27, accessibility, gui-session, multi-space, skylight
+Evidence: ../evidence.json
 
 **用户可见结果：** 有一份可复现的真机证据，证明默认 `system` 有 macOS 系统过渡动画、`stretch` 按时长播放连续动画、`instant` 无刻意动画；每种模式读回都到达目标且落地后不出现两个 Space 的菜单栏。改键与自然滚动关闭等本轮未测场景被明确登记为待人工验收，不写成 PASS。
 
