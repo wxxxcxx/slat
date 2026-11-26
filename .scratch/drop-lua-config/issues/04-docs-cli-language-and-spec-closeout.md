@@ -34,3 +34,10 @@ Requires: none
 - 提交范围：仅 `README.md`、`GLOSSARY.md`、`AGENTS.md`、`docs/adr/0007-*`、`docs/adr/0036-*`、`docs/agents/command-flow.md`、`docs/agents/real-machine-regression.md`（`1c6ee2dc`）与 `scripts/test-e2e.py`（`f1a98454`）；票面 `## Answer`（本提交）；临时日志在 `/tmp`，未入提交。未合入 main。
 
 结论：配置口径现已做到文档、CLI usage 与代码一致；陌生 worker 可按 README 的四步把旧 `init.lua` 手动迁到 `config.toml` 并用 `config check` / `config effective` 验证。按 `w-writing-for-agents` 将上下文指针收敛到 README/ADR-0037/spec 三处单一真相源；按 `w-implement` 在最终树跑完七套确定性套件并分别提交文档与 harness 修复。
+## Answer
+
+四张票全部合入 main。最终代码树（`bb5ddbbc`）七个确定性套件全 PASS：`cargo test --workspace` 1270 测试 0 失败、`swift test` 15、`./scripts/check`、`test-fast`、`test-contract`、`test-e2e`（21 checkpoints）、`./scripts/build`。
+
+e2e 首次红是票 03 的诊断把真实 HOME 的 `init.lua` 泄漏进 `cli_surface`；协调者授权最小 harness 隔离（`isolated_home_env`，统一覆盖 HOME/CFFIXED_USER_HOME），断言未改，红→绿已证明（提交 `f1a98454`）。
+
+inventory：4 行「删」+ 25 行「改」已确认落地；4 行「留」有理由（`docs/reference/` 的 Hammerspoon Lua、第三方许可证、历史 ADR/.scratch 记录）。未跑真机，未新增 `待人工验收`。
