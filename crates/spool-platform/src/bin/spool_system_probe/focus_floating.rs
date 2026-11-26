@@ -26,7 +26,7 @@ pub(super) fn active_display_space(
         .ok_or_else(|| "no display reported".to_string())?;
     display
         .current_space
-        .ok_or_else(|| format!("display #{} reported no current Space", display.id.0))
+        .ok_or_else(|| format!("display {} reported no current Space", display.id.0))
 }
 
 /// A probe engine that owns one current Known Space.

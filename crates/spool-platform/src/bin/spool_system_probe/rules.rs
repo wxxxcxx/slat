@@ -90,6 +90,10 @@ pub(super) fn prepare_probe_space(
     let landed = desktop.current_space(&display.id).ok().flatten() == Some(prepared)
         && desktop.active_space().ok().flatten() == Some(prepared);
     if !landed {
+        // A switch can land on the display without becoming the active Space.
+        // Put the user back before reporting BLOCKED instead of leaving the
+        // desktop on a Space the case never ran from.
+        restore_probe_space(desktop, original);
         return Ok(ProbeSpacePrep::Skip(format!(
             "space-prep: could not switch from Space #{} to canonical user Space #{} (switch {outcome:?})",
             original.0, prepared.0
