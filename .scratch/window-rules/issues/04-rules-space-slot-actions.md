@@ -27,15 +27,15 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 ## 验收
 
-- [ ] `space = { id = "3987" }` 让新窗口落到该 Space；`space = { index = 2 }` 复用多屏票 01/02 的 Owner Display 与窗口归属，按窗口所属显示器的第 2 个 Space 落位；规则层没有第二套 window→display 推导。
-- [ ] `index` 越界时明确失败并诊断，不落到近似 Space；不切用户当前 Space（`follow = false`）。
-- [ ] `slot = 1` 插到链首；超出链长时夹到链尾；`slot` + `floating`/`ignore` 是配置错误。
-- [ ] 读回未确认时引擎 membership 不变；读回确认后才提交（用 fake 制造一次未确认）。
-- [ ] 窗口最小化/全屏时动作 Deferred；恢复可写后只重试一次并落地；不强制退出全屏。
-- [ ] `slot` 作用于非 tiling-eligible 窗口时整条动作失败并诊断，不塞进槽位。
-- [ ] 用户在一次 Pending 期间手动移走窗口 → 规则动作放弃，不把窗口拉回。
-- [ ] 有 Rule 移动的窗口若正有 Snapshot Proxy，替身在目标可见 Space 重建。
-- [ ] `cargo test -p spool-domain`、`-p spool-daemon`、`-p spool-config` 通过；`cargo fmt --all` 已运行。
+- [x] `space = { id = "3987" }` 让新窗口落到该 Space；`space = { index = 2 }` 复用多屏票 01/02 的 Owner Display 与窗口归属，按窗口所属显示器的第 2 个 Space 落位；规则层没有第二套 window→display 推导。
+- [x] `index` 越界时明确失败并诊断，不落到近似 Space；不切用户当前 Space（`follow = false`）。
+- [x] `slot = 1` 插到链首；超出链长时夹到链尾；`slot` + `floating`/`ignore` 是配置错误。
+- [x] 读回未确认时引擎 membership 不变；读回确认后才提交（用 fake 制造一次未确认）。
+- [x] 窗口最小化/全屏时动作 Deferred；恢复可写后只重试一次并落地；不强制退出全屏。
+- [x] `slot` 作用于非 tiling-eligible 窗口时整条动作失败并诊断，不塞进槽位。
+- [x] 用户在一次 Pending 期间手动移走窗口 → 规则动作放弃，不把窗口拉回。
+- [x] 有 Rule 移动的窗口若正有 Snapshot Proxy，替身在目标可见 Space 重建。
+- [x] `cargo test -p spool-domain`、`-p spool-daemon`、`-p spool-config` 通过；`cargo fmt --all` 已运行。
 
 ## 测试范围
 
@@ -46,5 +46,48 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 ## 真机项
 
-- [ ] `RM-RULES-001`（真实应用的新窗口按规则落到指定 Space/Slot）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
-- [ ] 一个失败 case（目标 Space 不存在 / membership 未确认），证明窗口留在原地并留下诊断。
+- [ ] `RM-RULES-001`（真实应用的新窗口按规则落到指定 Space/Slot） `待人工验收`— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
+- [ ] 一个失败 case（目标 Space 不存在 / membership 未确认），证明窗口留在原地并留下诊断。 `待人工验收`
+
+## Answer
+
+**动作与类型。** `RuleAction` 现在只有可执行的形状：`Floating`、`Ignore`、
+`Space { target, follow, floating }`、`SpaceAtSlot { target, slot, follow }`、
+`Slot { index }`。`slot` 是 `NonZeroUsize`，`slot + floating` 与无 `space` 的 `follow`
+在类型上不可表达；`spool-config` 负责报错，`KnownSpaces::insert_window_at_slot` 不再靠
+`slot.max(1)` 掩盖 0。`space.index` 用 `owner_display_for_any` + `space_at_index`
+（多屏票 01/02 的 seam），没有第二套 window→display 推导；跨屏目标明确 `Failed` 并带
+`TODO(multi-display ticket 05)`。
+
+**提交与重试。** 规则在分类前裁决；移动动作记 `Pending`，分类后由
+`apply_pending_rule_actions` 处理。平台派发 → `spaces_of_window` 读回 → 确认后才
+`ensure_space` + 提交 engine membership（ADR-0013，复用命令路径的
+`commit_confirmed_container_move` / `switch_display_to_space`）。**每个没有进展的 tick
+都花掉一次 attempt**：窗口事实不可读（已 dispatch 时）、没有容器身份、显示器不可读、
+读回未确认、读回为空，达到 3 个 reconcile tick 即 `Failed` 并把原因写进 Decision
+detail；未 dispatch 前的不可写与「目标 Space 清单不可读」按 ADR-0032 保持可重试的
+`Deferred`，不冒充失败。目标 Space 在 dispatch 时固定进 attempt，之后 Space 重排不会
+改变读回比对。
+
+**用户优先与回滚。** 记录 Deferred/派发时的来源 Space 与容器层；窗口被用户移走或切层
+（含 Deferred 阶段）→ `UserOverridden`，规则不拉回、不重派发。`space + floating` 在
+取消/失败时清除 Floating class override，不留下部分应用。`follow` 失败会报告平台切换
+失败；确认后的移动保持 `Applied`（移动本身已成立），不把用户切走。
+
+**可观测性。** `DumpWindow` 增加 `rule_detail`，`spool status --windows` 渲染为
+`ruleResult=<state> (<reason>)`；`spool rules list` 渲染 `space id=… |
+space index=… slot=N follow=true | slot=N`。规则候选枚举改用
+`WindowFilterOptions::anywhere_any_window()`，最小化窗口现在可匹配并在恢复可写后应用
+（Q16）；完整 `dismiss` + 目标可见 Space 重建由既有 stand-in Space 对账承担（ADR-0024），
+新增测试覆盖。
+
+**确定性证据。** `cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli`
+（285 / 85 / 498 / 38 全绿）、`cargo check --workspace --all-targets`、`./scripts/check`、
+`cargo fmt --all`。新增测试覆盖：`space.id` 成功路径、Owner Display index、显示器不可读回退
+焦点显示器并保持 Deferred、可读但不存在才 `Failed`、读回前三分支各自 3 tick 到 `Failed`、
+平台 `Failed`/`Unsupported`/`Indeterminate`、平台自行应用 membership、`space + floating`
+失败回滚、Deferred 阶段用户移走、最小化延后、浮动容器迁移、Snapshot Proxy 在目标可见
+Space 重建、follow 被拒不动用户 Space。
+
+**真机边界。** `RM-RULES-001` 与一个失败 case 需要 `macos-27, accessibility, gui-session,
+active_multi_space, window_space_write`；真机跑通并附 Evidence 前本票不置 `resolved`。

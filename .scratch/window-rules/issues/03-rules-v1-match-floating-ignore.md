@@ -65,5 +65,5 @@ bundle id，`Err` 与 `Ok(None)` 分开；`spool-daemon` 在分类前裁决、�
 `the_first_matching_rule_wins_and_later_rules_do_not_apply`、
 `an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass`、
 `a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writable` 等覆盖了
-时序与用户覆盖。两条真机项按 `AGENTS.md` 保持未勾选并标记 `待人工验收`；状态在 2026-11-26
-owner 裁决后更正为 `resolved`。
+时序与用户覆盖。两条真机项按 `AGENTS.md` 保持未勾选并标记 `待人工验收`；确定性实现已交付，
+但本票保持 `ready-for-human`，真机项通过并附 Evidence 后再置 `resolved`。
