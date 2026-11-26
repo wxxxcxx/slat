@@ -348,6 +348,28 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Pass：daemon 记录该窗口的 `action=ignore`、`result=applied` 裁决；窗口在轮询期间从未出现在 `dump` 的受管窗口里；窗口的 live facts 仍可读（没有消失）。bundle id 读取失败会让规则 unresolved、裁决不出现，从而判为 FAIL。
 - Evidence boundary：缺少 accessibility、helper 无法创建窗口、外部 daemon 占用 socket/热键、或 live facts 始终读不到时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
 
+### RM-RULES-003 — Window rules undo returns a rule-moved window
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、gui-session、multi-space
+- Capability：Window rules undo returns a rule-moved window
+
+- Method：写一份临时 `init.lua`，规则按窗口标题匹配，把 helper 窗口以 `space = { index = N }, slot = 1` 移到活动显示器上第一个非当前 user Space（N 是该显示器自己的序号）。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建窗口，轮询 `dump` 直到 `ruleApplication=applied` 且 `spaceId` 是目标 Space；随后发送 `rulesUndo { windowId }`，用 `spaces_of_window` 读真实窗口的 live Space 归属，并检查 `dump` 行的 `space_id`、`rule` 与 `ruleApplication`，以及活动 Space。
+- Pass：规则先把窗口移到目标 Space；`rulesUndo` 返回 `outcome=moved`、`target_space` 等于源可见 Space、`clearedDecision=true`；窗口 live membership 只含源 Space（不含目标 Space），dump 行回到源 Space 且不再带 `rule`/`ruleApplication`，活动 Space 未改变。显示器没有第二个 user Space 时是 `BLOCKED`，不是 `PASS`。
+- Evidence boundary：缺少 accessibility、没有至少两个 managed Space、helper 窗口无法创建、外部 daemon 占用 socket/热键、或 `dump` 始终读不到窗口时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
+- Cleanup：通过 Local IPC 退出临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。
+
+### RM-RULES-004 — Window rules stay disabled across a restart
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、gui-session
+- Capability：Window rules stay disabled across a restart
+
+- Method：写一份临时 `init.lua`，`windowRules.enabled = false`，并保留两条按标题匹配的 `ignore` 规则。启动一个临时 daemon 并在 baseline reconcile 之后创建第一个 helper 窗口；轮询 `dump` 确认它成为受管行，再检查 daemon 日志没有该窗口的规则裁决。随后通过 Local IPC 退出 daemon，用同一份配置重启一个新 daemon，创建第二个 helper 窗口并重复同样的检查。
+- Pass：两次运行中，新窗口都成为受管 `dump` 行（若 `ignore` 规则生效则会消失），且各自的 daemon 日志没有对应窗口的规则裁决；真实窗口仍然存在。缺少 accessibility、helper 无法创建窗口、或外部 daemon 占用 socket/热键时为 `BLOCKED`/`UNVERIFIED`，不是 `PASS`。
+- Evidence boundary：本 case 只证明开关关闭时新窗口不经过规则；规则开启后的行为由 `RM-RULES-002` 与 deterministic 测试证明。不得把 deterministic 测试当作本 case 的 `PASS`。
+- Cleanup：通过 Local IPC 退出两个临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。
+
 ### RM-DISPLAY-001 — Multi-display restore ownership
 
 - Class：desktop-disruptive

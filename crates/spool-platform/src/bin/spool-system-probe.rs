@@ -134,10 +134,12 @@ enum ProbeCase {
     FocusDisplay,
     Rules,
     RulesIgnore,
+    RulesUndo,
+    RulesDisabled,
 }
 
 impl ProbeCase {
-    const ALL: [Self; 22] = [
+    const ALL: [Self; 24] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -160,6 +162,8 @@ impl ProbeCase {
         Self::FocusDisplay,
         Self::Rules,
         Self::RulesIgnore,
+        Self::RulesUndo,
+        Self::RulesDisabled,
     ];
 
     fn id(self) -> &'static str {
@@ -186,6 +190,8 @@ impl ProbeCase {
             Self::FocusDisplay => "RM-FOCUS-002",
             Self::Rules => "RM-RULES-001",
             Self::RulesIgnore => "RM-RULES-002",
+            Self::RulesUndo => "RM-RULES-003",
+            Self::RulesDisabled => "RM-RULES-004",
         }
     }
 
@@ -276,8 +282,8 @@ use restore_probes::{
     ProbeDiagnostics, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
 };
 use rules::{
-    RuleSpacePrep, prepare_rule_space, probe_window_rule_ignore, probe_window_rules,
-    restore_rule_space,
+    RuleSpacePrep, prepare_rule_space, probe_window_rule_disabled, probe_window_rule_ignore,
+    probe_window_rule_undo, probe_window_rules, restore_rule_space,
 };
 use split_space_move_probes::probe_window_chain_space_move;
 
@@ -663,8 +669,12 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     // A fullscreen Space makes AXWindows list only that Space; a rule case
     // must run from a user Space before the helper windows are created.
     let rule_original_space = match case {
-        Some(ProbeCase::Rules) | Some(ProbeCase::RulesIgnore) => {
-            match prepare_rule_space(&desktop, case == Some(ProbeCase::Rules))? {
+        Some(ProbeCase::Rules)
+        | Some(ProbeCase::RulesIgnore)
+        | Some(ProbeCase::RulesUndo)
+        | Some(ProbeCase::RulesDisabled) => {
+            let require_target = matches!(case, Some(ProbeCase::Rules | ProbeCase::RulesUndo));
+            match prepare_rule_space(&desktop, require_target)? {
                 RuleSpacePrep::Ready { original } => Some(original),
                 RuleSpacePrep::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
             }
@@ -755,7 +765,15 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     if case == Some(ProbeCase::InputSlotDrag) {
         open.arg("--slot-drag-fixture");
     }
-    if matches!(case, Some(ProbeCase::Rules | ProbeCase::RulesIgnore)) {
+    if matches!(
+        case,
+        Some(
+            ProbeCase::Rules
+                | ProbeCase::RulesIgnore
+                | ProbeCase::RulesUndo
+                | ProbeCase::RulesDisabled
+        )
+    ) {
         open.arg("--rule-fixture")
             .arg(root.join("rule-create-window"))
             .arg(root.join("rule-new-window-id"));
@@ -1247,6 +1265,18 @@ fn run_selected_case(
             fixture.root,
         ),
         ProbeCase::RulesIgnore => probe_window_rule_ignore(
+            fixture.desktop,
+            fixture.window_ids,
+            fixture.helper_pid,
+            fixture.root,
+        ),
+        ProbeCase::RulesUndo => probe_window_rule_undo(
+            fixture.desktop,
+            fixture.window_ids,
+            fixture.helper_pid,
+            fixture.root,
+        ),
+        ProbeCase::RulesDisabled => probe_window_rule_disabled(
             fixture.desktop,
             fixture.window_ids,
             fixture.helper_pid,
