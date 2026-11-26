@@ -198,12 +198,40 @@ pub(crate) fn accessibility_granted() -> bool {
     unsafe { AXIsProcessTrusted() }
 }
 
+/// One window's Accessibility handle, as the snapshot reads it.
+pub(crate) type WindowElement = CFRetained<AXUIElement>;
+
+/// The default Accessibility messaging ceiling for one read.
+pub(crate) fn default_messaging_timeout() -> Duration {
+    Duration::from_secs_f32(MESSAGING_TIMEOUT_SECONDS)
+}
+
 pub(crate) fn application_element(pid: ProcessId) -> CFRetained<AXUIElement> {
+    application_element_with_timeout(pid, MESSAGING_TIMEOUT_SECONDS)
+}
+
+/// [`application_element`] with an explicit messaging ceiling.
+///
+/// The snapshot generation passes its remaining budget so one application that
+/// never answers cannot hold a whole generation for the default 500 ms. The
+/// ceiling never exceeds [`MESSAGING_TIMEOUT_SECONDS`]: a budget is a cap, not
+/// a reason to wait longer than the normal path would.
+pub(crate) fn application_element_with_timeout(
+    pid: ProcessId,
+    timeout: f32,
+) -> CFRetained<AXUIElement> {
     let element = unsafe { AXUIElement::new_application(pid.0) };
     unsafe {
-        let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+        let _ = element.set_messaging_timeout(timeout.clamp(0.001, MESSAGING_TIMEOUT_SECONDS));
     }
     element
+}
+
+/// Turn a capture budget into an Accessibility messaging ceiling.
+fn bounded_messaging_timeout(timeout: Duration) -> f32 {
+    timeout
+        .as_secs_f32()
+        .clamp(0.001, MESSAGING_TIMEOUT_SECONDS)
 }
 
 /// Temporarily disables the undocumented enhanced-UI attribute around one
@@ -261,14 +289,33 @@ pub(crate) fn set_application_hidden(pid: ProcessId, hidden: bool) -> Result<(),
     set_boolean(&application, "AXHidden", hidden).map_err(|error| error.to_string())
 }
 
-pub(crate) fn application_is_hidden(pid: ProcessId) -> Option<bool> {
-    boolean_attribute(&application_element(pid), "AXHidden")
-        .ok()
-        .flatten()
+/// `AXHidden` within a capture budget.
+///
+/// `AXHidden` is an optional attribute: a timeout leaves the fact unknown and
+/// the caller falls back to the AppKit answer instead of failing the read.
+pub(crate) fn application_is_hidden_within(pid: ProcessId, timeout: Duration) -> Option<bool> {
+    boolean_attribute(
+        &application_element_with_timeout(pid, bounded_messaging_timeout(timeout)),
+        "AXHidden",
+    )
+    .ok()
+    .flatten()
 }
 
 pub(crate) fn window_elements(pid: ProcessId) -> Result<Vec<CFRetained<AXUIElement>>, ReadError> {
-    let application = application_element(pid);
+    window_elements_within(pid, Duration::from_secs_f32(MESSAGING_TIMEOUT_SECONDS))
+}
+
+/// [`window_elements`] within a capture budget.
+///
+/// The application element and every window element carry the same ceiling, so
+/// the window-id and fact reads that follow are bounded too.
+pub(crate) fn window_elements_within(
+    pid: ProcessId,
+    timeout: Duration,
+) -> Result<Vec<CFRetained<AXUIElement>>, ReadError> {
+    let timeout = bounded_messaging_timeout(timeout);
+    let application = application_element_with_timeout(pid, timeout);
     let Some(windows) = copy_attribute(&application, "AXWindows")? else {
         return Ok(Vec::new());
     };
@@ -285,7 +332,7 @@ pub(crate) fn window_elements(pid: ProcessId) -> Result<Vec<CFRetained<AXUIEleme
             continue;
         };
         unsafe {
-            let _ = element.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+            let _ = element.set_messaging_timeout(timeout);
         }
         output.push(element);
     }
@@ -671,6 +718,22 @@ pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadErr
     })
 }
 
+/// [`read_facts`] within a capture budget.
+///
+/// The ceiling is installed before the first attribute read. `read_facts`
+/// propagates the first unreadable attribute, so an element that does not
+/// answer costs at most two budget-sized calls instead of the default 500 ms
+/// each.
+pub(crate) fn read_facts_within(
+    element: &AXUIElement,
+    timeout: Duration,
+) -> Result<AXWindowFacts, ReadError> {
+    unsafe {
+        let _ = element.set_messaging_timeout(bounded_messaging_timeout(timeout));
+    }
+    read_facts(element)
+}
+
 /// Where [`focused_window`] looks, in order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FocusSource {
@@ -833,16 +896,31 @@ fn button_supports_press(button: &AXUIElement) -> Result<bool, ReadError> {
 /// an answer, not a failure: the next source would name the same application.
 pub(crate) fn focused_window()
 -> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
+    focused_window_within(Duration::from_secs_f32(MESSAGING_TIMEOUT_SECONDS))
+}
+
+/// [`focused_window`] within a capture budget.
+///
+/// Focus is one user-facing application, so it normally answers at once. The
+/// ceiling exists so a hung frontmost application cannot outlive the capture
+/// generation: when it does time out, the publisher keeps the previous focus
+/// fact instead of adopting an unknown one.
+pub(crate) fn focused_window_within(
+    timeout: Duration,
+) -> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
     if !accessibility_granted() {
         return Err(ReadError::AccessibilityDenied);
     }
+    let timeout = bounded_messaging_timeout(timeout);
     let own_process = ProcessId(std::process::id() as i32);
     let frontmost = crate::appkit::frontmost_application_pid().map(ProcessId);
     let mut first_error = None;
     for source in focus_sources(frontmost, own_process) {
         let result = match source {
-            FocusSource::FrontmostApplication(pid) => focused_window_of(&application_element(pid)),
-            FocusSource::SystemWideApplication => system_wide_focused_window(),
+            FocusSource::FrontmostApplication(pid) => {
+                focused_window_of(&application_element_with_timeout(pid, timeout), timeout)
+            }
+            FocusSource::SystemWideApplication => system_wide_focused_window(timeout),
         };
         match result {
             Ok(Some(focused)) => return Ok(Some(focused)),
@@ -857,11 +935,12 @@ pub(crate) fn focused_window()
     }))
 }
 
-fn system_wide_focused_window()
--> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
+fn system_wide_focused_window(
+    timeout: f32,
+) -> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
     let system = unsafe { AXUIElement::new_system_wide() };
     unsafe {
-        let _ = system.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+        let _ = system.set_messaging_timeout(timeout);
     }
     let Some(application) = copy_attribute(&system, "AXFocusedApplication")? else {
         return Ok(None);
@@ -872,13 +951,14 @@ fn system_wide_focused_window()
         ));
     };
     unsafe {
-        let _ = application.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+        let _ = application.set_messaging_timeout(timeout);
     }
-    focused_window_of(&application)
+    focused_window_of(&application, timeout)
 }
 
 fn focused_window_of(
     application: &AXUIElement,
+    timeout: f32,
 ) -> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
     let Some(window) = copy_attribute(application, "AXFocusedWindow")? else {
         return Ok(None);
@@ -889,7 +969,7 @@ fn focused_window_of(
         ));
     };
     unsafe {
-        let _ = window.set_messaging_timeout(MESSAGING_TIMEOUT_SECONDS);
+        let _ = window.set_messaging_timeout(timeout);
     }
     let Some(window_id) = window_id_of(&window)? else {
         return Ok(None);
@@ -1353,6 +1433,17 @@ pub(crate) fn window_id_of(element: &AXUIElement) -> Result<Option<WindowId>, Re
         AXError::CannotComplete => Err(ReadError::Timeout("AX window identifier".into())),
         other => Err(ax_error(other, "AX window identifier")),
     }
+}
+
+/// [`window_id_of`] within a capture budget.
+pub(crate) fn window_id_within(
+    element: &AXUIElement,
+    timeout: Duration,
+) -> Result<Option<WindowId>, ReadError> {
+    unsafe {
+        let _ = element.set_messaging_timeout(bounded_messaging_timeout(timeout));
+    }
+    window_id_of(element)
 }
 
 fn ax_error(error: AXError, operation: &str) -> ReadError {

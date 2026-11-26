@@ -282,6 +282,66 @@ const UNRESPONSIVE_MAX_COOLDOWN: Duration = Duration::from_secs(60);
 /// for the read that consumes a real share of the 500 ms messaging timeout.
 const UNRESPONSIVE_SLOW_READ: Duration = Duration::from_millis(250);
 
+/// Total Accessibility time one capture generation may spend.
+///
+/// Every application is read in turn on the snapshot worker, so one process
+/// that never answers `AXWindows` holds the whole generation — and with it the
+/// reconcile gate — for its messaging timeout. Real-machine measurement on
+/// 2026-11-25: `CursorUIViewService` (251 WindowServer windows, none on-screen)
+/// made every generation take 1.1 s while the other 48 applications together
+/// took ~35 ms. The budget bounds that generation instead of letting one
+/// application decide how long the gate stays closed.
+const SNAPSHOT_GENERATION_BUDGET: Duration = Duration::from_millis(250);
+
+/// Longest one application's own Accessibility reads may run.
+///
+/// Well above the sub-millisecond a responsive application needs (48
+/// applications share ~35 ms), so a slow application alone cannot exhaust the
+/// generation budget and starve the rest. The read that hits this ceiling is
+/// the evidence the unresponsive backoff runs on.
+const SNAPSHOT_PID_BUDGET: Duration = Duration::from_millis(100);
+
+/// Where a generation's remaining time is measured from.
+#[derive(Debug, Clone, Copy)]
+struct GenerationBudget {
+    deadline: Instant,
+}
+
+impl GenerationBudget {
+    fn new(now: Instant) -> Self {
+        Self {
+            deadline: now + SNAPSHOT_GENERATION_BUDGET,
+        }
+    }
+
+    fn remaining(&self, now: Instant) -> Duration {
+        self.deadline.saturating_duration_since(now)
+    }
+
+    fn expired(&self, now: Instant) -> bool {
+        now >= self.deadline
+    }
+}
+
+/// Total Accessibility time one application may spend inside a generation.
+///
+/// The per-application slice and the generation's remaining time both cap the
+/// read, so a late application never pushes the generation past its deadline.
+fn pid_read_timeout(budget: GenerationBudget, now: Instant) -> Duration {
+    budget.remaining(now).min(SNAPSHOT_PID_BUDGET)
+}
+
+/// A timed-out read only counts as "unresponsive" when it actually waited most
+/// of the slice it was given.
+///
+/// Accessibility reports `kAXErrorCannotComplete` almost immediately for some
+/// processes; those are retried every generation as before. The cooldown is
+/// for the read that consumes the slice, and the threshold tracks the slice
+/// rather than the old fixed 500 ms ceiling.
+fn slow_read_threshold() -> Duration {
+    SNAPSHOT_PID_BUDGET.min(UNRESPONSIVE_SLOW_READ)
+}
+
 /// Slow `AXWindows` timeouts in a row before an application is left alone.
 ///
 /// One missed read is not evidence of an unresponsive process: an application
@@ -306,6 +366,11 @@ fn unresponsive_cooldown(consecutive_timeouts: u32) -> Duration {
 struct ResponsivenessEntry {
     consecutive_timeouts: u32,
     probe_after: Instant,
+    /// Whether any `AXWindows` read of this application ever returned a window
+    /// element in this session.
+    ever_enumerated: bool,
+    /// Skipped without a read until one of its real windows is on-screen.
+    dormant: bool,
 }
 
 /// Applications whose Accessibility reads timed out recently.
@@ -314,6 +379,14 @@ struct ResponsivenessEntry {
 /// worth its messaging timeout. A skipped application keeps its retained facts
 /// and is reported as an enumeration gap, so a reader still learns that its
 /// facts are old (ADR-0032's "a failed read is a missing fact").
+///
+/// It also remembers the applications that are not worth reading at all: a
+/// process that has never answered `AXWindows`, has never enumerated a window
+/// element, and whose WindowServer windows are all off-screen. `AXWindows`
+/// only lists windows on the displayed Spaces, so such a read cannot return a
+/// layout-writable window. The application becomes *dormant*: skipped without
+/// an Accessibility round trip until the inventory shows one of its real
+/// windows on-screen, which is the only event that makes the read meaningful.
 #[derive(Debug, Default)]
 struct ApplicationResponsiveness {
     entries: HashMap<ProcessId, ResponsivenessEntry>,
@@ -326,12 +399,43 @@ impl ApplicationResponsiveness {
             .is_none_or(|entry| entry.probe_after <= now)
     }
 
-    fn record_timeout(&mut self, pid: ProcessId, now: Instant) {
+    fn is_dormant(&self, pid: ProcessId) -> bool {
+        self.entries
+            .get(&pid)
+            .is_some_and(|entry| entry.dormant)
+    }
+
+    /// Wake a dormant application when one of its windows becomes on-screen.
+    ///
+    /// The wake is also an immediate probe: the cooldown's only justification
+    /// was that reading the application was structurally useless, and that
+    /// premise just changed.
+    fn wake_if_visible(&mut self, pid: ProcessId, on_screen_windows: usize, now: Instant) {
+        if on_screen_windows == 0 {
+            return;
+        }
+        if let Some(entry) = self.entries.get_mut(&pid) {
+            if entry.dormant {
+                entry.dormant = false;
+                entry.probe_after = now;
+            }
+        }
+    }
+
+    fn record_timeout(&mut self, pid: ProcessId, now: Instant, on_screen_windows: usize) {
         let entry = self.entries.entry(pid).or_insert(ResponsivenessEntry {
             consecutive_timeouts: 0,
             probe_after: now,
+            ever_enumerated: false,
+            dormant: false,
         });
         entry.consecutive_timeouts = entry.consecutive_timeouts.saturating_add(1);
+        // A process that has never yielded a window element while none of its
+        // real windows is on-screen has nothing this read could return. Only
+        // Accessibility could prove otherwise, and it just timed out.
+        if on_screen_windows == 0 && !entry.ever_enumerated {
+            entry.dormant = true;
+        }
         if entry.consecutive_timeouts >= UNRESPONSIVE_TIMEOUT_STREAK {
             // The first strike only makes the next attempt happen now.
             entry.probe_after = now
@@ -341,8 +445,21 @@ impl ApplicationResponsiveness {
         }
     }
 
-    fn record_success(&mut self, pid: ProcessId) {
-        self.entries.remove(&pid);
+    /// Remember that a read answered, and how many window elements it returned.
+    ///
+    /// The entry is kept rather than removed so a later timeout still knows
+    /// whether the application has ever enumerated a window.
+    fn record_success(&mut self, pid: ProcessId, enumerated_windows: usize, now: Instant) {
+        let entry = self.entries.entry(pid).or_insert(ResponsivenessEntry {
+            consecutive_timeouts: 0,
+            probe_after: now,
+            ever_enumerated: false,
+            dormant: false,
+        });
+        entry.consecutive_timeouts = 0;
+        entry.dormant = false;
+        entry.probe_after = now;
+        entry.ever_enumerated |= enumerated_windows > 0;
     }
 
     /// Forget applications that left the session so the map cannot grow.
@@ -884,7 +1001,7 @@ impl WindowSnapshotCache {
 
     fn refresh_focused(&self) {
         let seq = self.reserve_focus_read_seq();
-        let focused = capture_focused();
+        let focused = capture_focused_within(accessibility::default_messaging_timeout());
         let mut state = self
             .shared
             .state
@@ -978,6 +1095,84 @@ impl WindowSnapshotCache {
     }
 }
 
+/// The Accessibility and AppKit reads one capture generation makes.
+///
+/// Behind a port so the generation's time budget and the dormancy policy can
+/// be exercised deterministically: a fake can make one application time out
+/// without a real Accessibility round trip or a real wall-clock wait, and the
+/// injected clock makes the elapsed generation time an assertion rather than a
+/// measurement.
+trait GenerationReads {
+    type Window;
+
+    fn app_is_hidden(&mut self, pid: ProcessId) -> bool;
+    fn bundle_identifier(&mut self, pid: ProcessId) -> Result<Option<String>, ReadError>;
+    fn application_is_hidden(&mut self, pid: ProcessId, timeout: Duration) -> Option<bool>;
+    fn window_elements(
+        &mut self,
+        pid: ProcessId,
+        timeout: Duration,
+    ) -> Result<Vec<Self::Window>, ReadError>;
+    fn window_id(
+        &mut self,
+        window: &Self::Window,
+        timeout: Duration,
+    ) -> Result<Option<WindowId>, ReadError>;
+    fn read_facts(
+        &mut self,
+        window: &Self::Window,
+        timeout: Duration,
+    ) -> Result<AXWindowFacts, ReadError>;
+    fn focused(&mut self, timeout: Duration) -> Result<Option<FocusedWindowSnapshot>, ReadError>;
+}
+
+/// The real Accessibility and AppKit reads.
+struct SystemReads;
+
+impl GenerationReads for SystemReads {
+    type Window = accessibility::WindowElement;
+
+    fn app_is_hidden(&mut self, pid: ProcessId) -> bool {
+        super::appkit::app_is_hidden(pid.0)
+    }
+
+    fn bundle_identifier(&mut self, pid: ProcessId) -> Result<Option<String>, ReadError> {
+        super::appkit::bundle_identifier(pid.0).map_err(ReadError::Platform)
+    }
+
+    fn application_is_hidden(&mut self, pid: ProcessId, timeout: Duration) -> Option<bool> {
+        accessibility::application_is_hidden_within(pid, timeout)
+    }
+
+    fn window_elements(
+        &mut self,
+        pid: ProcessId,
+        timeout: Duration,
+    ) -> Result<Vec<Self::Window>, ReadError> {
+        accessibility::window_elements_within(pid, timeout)
+    }
+
+    fn window_id(
+        &mut self,
+        window: &Self::Window,
+        timeout: Duration,
+    ) -> Result<Option<WindowId>, ReadError> {
+        accessibility::window_id_within(window, timeout)
+    }
+
+    fn read_facts(
+        &mut self,
+        window: &Self::Window,
+        timeout: Duration,
+    ) -> Result<AXWindowFacts, ReadError> {
+        accessibility::read_facts_within(window, timeout)
+    }
+
+    fn focused(&mut self, timeout: Duration) -> Result<Option<FocusedWindowSnapshot>, ReadError> {
+        capture_focused_within(timeout)
+    }
+}
+
 fn capture(
     current_invalidation_seq: &dyn Fn() -> u64,
     responsiveness: &mut ApplicationResponsiveness,
@@ -986,10 +1181,37 @@ fn capture(
         return Err(ReadError::AccessibilityDenied);
     }
     let windows = cg::enumerate_all()?;
+    capture_generation(
+        windows,
+        &mut SystemReads,
+        &|| Instant::now(),
+        current_invalidation_seq,
+        responsiveness,
+    )
+}
+
+/// Read one generation's facts within [`SNAPSHOT_GENERATION_BUDGET`].
+///
+/// Applications are read in PID order so a generation's outcome is
+/// reproducible. Each application's reads are bounded by
+/// [`SNAPSHOT_PID_BUDGET`] and by the generation's remaining time, so one
+/// unresponsive process can neither hold the generation nor starve every
+/// application behind it. An application whose read is abandoned keeps its
+/// retained facts and is reported as an [`EnumerationGapReason::UnresponsiveRead`]
+/// gap; its window facts stay in the ledger at their previous generation
+/// (ADR-0032/ADR-0034).
+fn capture_generation<W>(
+    windows: Vec<Window>,
+    reads: &mut impl GenerationReads<Window = W>,
+    clock: &dyn Fn() -> Instant,
+    current_invalidation_seq: &dyn Fn() -> u64,
+    responsiveness: &mut ApplicationResponsiveness,
+) -> Result<WindowSnapshot, ReadError> {
+    let budget = GenerationBudget::new(clock());
     let own_pid = ProcessId(std::process::id() as i32);
     let real_window_counts = real_window_counts(&windows, own_pid);
     let on_screen_window_counts = on_screen_window_counts(&windows, own_pid);
-    let mut pids = windows
+    let pids = windows
         .iter()
         .map(|window| window.pid)
         .filter(|pid| *pid != own_pid && pid.0 > 0)
@@ -1002,21 +1224,20 @@ fn capture(
     let mut hidden_by_pid = HashMap::new();
     let mut bundle_ids_by_pid = HashMap::new();
     responsiveness.retain(&pids);
+    let mut pids = pids.into_iter().collect::<Vec<_>>();
+    pids.sort();
 
-    for pid in pids.drain() {
+    for pid in pids {
         // Taken before the first read so any invalidation that lands while
         // this application is being read retires its facts at publish.
         let read_seq = current_invalidation_seq();
         let real_windows = real_window_counts.get(&pid).copied().unwrap_or(0);
         let on_screen_windows = on_screen_window_counts.get(&pid).copied().unwrap_or(0);
-        let appkit_hidden = super::appkit::app_is_hidden(pid.0);
+        let appkit_hidden = reads.app_is_hidden(pid);
         // One AppKit read per pid per generation. This is the shared per-pid
         // application fact cache; rules and multi-display ownership both read
         // it through the `WindowReading` port (no second read path).
-        bundle_ids_by_pid.insert(
-            pid,
-            super::appkit::bundle_identifier(pid.0).map_err(ReadError::Platform),
-        );
+        bundle_ids_by_pid.insert(pid, reads.bundle_identifier(pid));
 
         // An application with no Normal-layer window of real extent anywhere
         // in the session has no layout-writable window, so per-window facts
@@ -1027,13 +1248,32 @@ fn capture(
         // `AXWindows` round trip in every generation (21 of 49 applications on
         // the 2026-11-25 measurement host). `CursorUIViewService` does *not*
         // hit it — the inventory reports real windows for it — so it relies on
-        // the unresponsive backoff below.
+        // the dormancy rule below.
         if real_windows == 0 {
             hidden_by_pid.insert(pid, appkit_hidden);
             continue;
         }
 
-        if !responsiveness.may_read(pid, Instant::now()) {
+        // One of its real windows is on-screen again, so the read that was
+        // structurally pointless is worth another attempt.
+        responsiveness.wake_if_visible(pid, on_screen_windows, clock());
+
+        if responsiveness.is_dormant(pid) {
+            // It has never yielded a window element and none of its real
+            // windows is on-screen: `AXWindows` cannot return a layout-writable
+            // window. Reading it would only spend the generation's budget.
+            hidden_by_pid.insert(pid, appkit_hidden);
+            enumeration_gaps.push(WindowEnumerationGap {
+                pid,
+                real_windows,
+                on_screen_windows,
+                enumerated_windows: 0,
+                reason: EnumerationGapReason::UnresponsiveRead,
+            });
+            continue;
+        }
+
+        if !responsiveness.may_read(pid, clock()) {
             // A recent read burned its messaging timeout. Paying another one
             // in every generation is what let one unresponsive process
             // dominate the capture; its facts stay retained instead.
@@ -1047,13 +1287,25 @@ fn capture(
             });
             continue;
         }
+
+        // The generation is spent. An unread application is not unresponsive,
+        // so it gets no gap: its facts simply stay retained for the next
+        // generation, which starts as soon as this one publishes.
+        if budget.expired(clock()) {
+            break;
+        }
+
+        let pid_start = clock();
         // A slow `AXHidden` is not enough to call the application unresponsive:
         // it is one attribute, and an application that is busy minimizing may
         // miss it while still enumerating its windows fine. The AppKit value is
         // the fallback the old code OR-ed in anyway.
         hidden_by_pid.insert(
             pid,
-            appkit_hidden || accessibility::application_is_hidden(pid).unwrap_or(false),
+            appkit_hidden
+                || reads
+                    .application_is_hidden(pid, pid_read_timeout(budget, clock()))
+                    .unwrap_or(false),
         );
         if skips_ax_enumeration(SKIP_OFFSCREEN_AX_ENUMERATION, on_screen_windows) {
             // The read would be structurally empty. These windows are on
@@ -1064,21 +1316,34 @@ fn capture(
             }
             continue;
         }
-        let ax_start = Instant::now();
-        let elements = match accessibility::window_elements(pid) {
+        let elements_timeout = pid_read_timeout(budget, clock());
+        if elements_timeout.is_zero() {
+            break;
+        }
+        let elements = match reads.window_elements(pid, elements_timeout) {
             Ok(elements) => {
-                responsiveness.record_success(pid);
+                responsiveness.record_success(pid, elements.len(), clock());
                 elements
             }
             Err(error) => {
-                let ax_elapsed = ax_start.elapsed();
                 // `AXWindows` is the read that produces the facts. Only a read
-                // that actually sat on the messaging timeout makes the
-                // application unresponsive; `kAXErrorCannotComplete` comes back
-                // in well under a millisecond and stays on the normal retry
-                // path.
-                if matches!(error, ReadError::Timeout(_)) && ax_elapsed >= UNRESPONSIVE_SLOW_READ {
-                    responsiveness.record_timeout(pid, Instant::now());
+                // that actually sat on its slice makes the application
+                // unresponsive; `kAXErrorCannotComplete` comes back in well
+                // under a millisecond and stays on the normal retry path.
+                let pid_elapsed = clock().saturating_duration_since(pid_start);
+                if matches!(error, ReadError::Timeout(_)) && pid_elapsed >= slow_read_threshold() {
+                    responsiveness.record_timeout(pid, clock(), on_screen_windows);
+                    // The read was abandoned, so this generation has no fact
+                    // for it. Say so once, with the same shape a skipped
+                    // application gets, instead of leaving readers to infer it
+                    // from a missing key.
+                    enumeration_gaps.push(WindowEnumerationGap {
+                        pid,
+                        real_windows,
+                        on_screen_windows,
+                        enumerated_windows: 0,
+                        reason: EnumerationGapReason::UnresponsiveRead,
+                    });
                 }
                 errors_by_pid.insert(pid, error);
                 continue;
@@ -1088,30 +1353,46 @@ fn capture(
             enumeration_gaps.push(gap);
         }
         for element in elements {
-            let fact_result = accessibility::window_id_of(&element).and_then(|window_id| {
-                let Some(window_id) = window_id else {
-                    return Ok(None);
-                };
-                accessibility::read_facts(&element).map(|facts| Some((window_id, facts)))
-            });
-            match fact_result {
-                Ok(Some((window_id, facts))) => {
-                    facts_by_window.insert(window_id, facts);
-                    facts_read_seq.insert(window_id, read_seq);
-                }
-                Ok(None) => {}
-                Err(error) => {
-                    let window_id = accessibility::window_id_of(&element).ok().flatten();
-                    if let Some(window_id) = window_id {
+            // The budget can run out between two windows of the same
+            // application (an unresponsive window is expensive even when the
+            // application element answered). Stop rather than overrun.
+            if budget.expired(clock()) {
+                break;
+            }
+            let facts_timeout = pid_read_timeout(budget, clock());
+            if facts_timeout.is_zero() {
+                break;
+            }
+            match reads.window_id(&element, facts_timeout) {
+                Ok(Some(window_id)) => match reads.read_facts(&element, facts_timeout) {
+                    Ok(facts) => {
+                        facts_by_window.insert(window_id, facts);
+                        facts_read_seq.insert(window_id, read_seq);
+                    }
+                    Err(error) => {
                         errors_by_window.insert(window_id, error);
                     }
-                }
+                },
+                Ok(None) => {}
+                // Without a window id the fact cannot be keyed; the read is
+                // simply missing this generation.
+                Err(_) => {}
             }
         }
     }
     enumeration_gaps.sort_by_key(|gap| gap.pid);
 
-    let focused = capture_focused();
+    // Focus is one user-facing application and normally answers at once. It is
+    // still bounded: if the generation has no time left, report a timeout so
+    // the publisher keeps the previous focus fact instead of adopting an
+    // unknown one.
+    let focused = if budget.expired(clock()) {
+        Err(ReadError::Timeout(
+            "AX focus read after the capture generation budget".into(),
+        ))
+    } else {
+        reads.focused(pid_read_timeout(budget, clock()))
+    };
     let windows_by_id = windows
         .iter()
         .cloned()
@@ -1119,7 +1400,7 @@ fn capture(
         .collect();
 
     Ok(WindowSnapshot {
-        captured_at: Instant::now(),
+        captured_at: clock(),
         request_id: 0,
         invalidation_epoch: 0,
         windows,
@@ -1220,14 +1501,16 @@ fn enumeration_gap(
     })
 }
 
-fn capture_focused() -> Result<Option<FocusedWindowSnapshot>, ReadError> {
-    let Some((window_id, pid, element)) = accessibility::focused_window()? else {
+fn capture_focused_within(
+    timeout: Duration,
+) -> Result<Option<FocusedWindowSnapshot>, ReadError> {
+    let Some((window_id, pid, element)) = accessibility::focused_window_within(timeout)? else {
         return Ok(None);
     };
     Ok(Some(focused_snapshot(
         window_id,
         pid,
-        accessibility::read_facts(&element),
+        accessibility::read_facts_within(&element, timeout),
     )))
 }
 
@@ -1252,13 +1535,19 @@ fn focused_snapshot(
 #[cfg(test)]
 mod tests {
     use super::{
-        EnumerationGapReason, FocusedWindowSnapshot, RecentFocusedWindow, RecentWindowFact,
-        SnapshotCacheState, WindowEnumerationGap, WindowSnapshot, enumeration_gap,
-        focused_snapshot, on_screen_window_counts, real_window_counts, skips_ax_enumeration,
+        AXWindowFacts, ApplicationResponsiveness, EnumerationGapReason, FocusedWindowSnapshot,
+        GenerationReads, RecentFocusedWindow, RecentWindowFact, SNAPSHOT_GENERATION_BUDGET,
+        SNAPSHOT_PID_BUDGET, SnapshotCacheState, WindowEnumerationGap, WindowSnapshot,
+        capture_generation, enumeration_gap, focused_snapshot, on_screen_window_counts,
+        real_window_counts, skips_ax_enumeration,
     };
     use spool_domain::{
         ProcessId, ReadError, RecentWindowSnapshot, Window, WindowFactAge, WindowId,
     };
+    use std::cell::Cell;
+    use std::collections::{HashMap, HashSet};
+    use std::rc::Rc;
+    use std::time::{Duration, Instant};
 
     /// The window identity and its AX facts are separate reads. A host whose
     /// AX can name the focused window but not read one of its attributes must
@@ -2116,19 +2405,19 @@ mod tests {
         let mut responsiveness = ApplicationResponsiveness::default();
         let now = std::time::Instant::now();
         assert!(responsiveness.may_read(ProcessId(1), now));
-        responsiveness.record_timeout(ProcessId(1), now);
+        responsiveness.record_timeout(ProcessId(1), now, 1);
         assert!(
             responsiveness.may_read(ProcessId(1), now),
             "a busy application is retried on the next generation"
         );
-        responsiveness.record_timeout(ProcessId(1), now);
+        responsiveness.record_timeout(ProcessId(1), now, 1);
         assert!(
             !responsiveness.may_read(ProcessId(1), now),
             "a second consecutive timeout starts the cooldown"
         );
         let after_cooldown = now + std::time::Duration::from_secs(2);
         assert!(responsiveness.may_read(ProcessId(1), after_cooldown));
-        responsiveness.record_timeout(ProcessId(1), after_cooldown);
+        responsiveness.record_timeout(ProcessId(1), after_cooldown, 1);
         assert!(
             !responsiveness.may_read(ProcessId(1), after_cooldown),
             "a third timeout backs off further"
@@ -2137,7 +2426,7 @@ mod tests {
             ProcessId(1),
             after_cooldown + std::time::Duration::from_secs(3)
         ));
-        responsiveness.record_success(ProcessId(1));
+        responsiveness.record_success(ProcessId(1), 1, now);
         assert!(responsiveness.may_read(ProcessId(1), now));
     }
 
@@ -2335,5 +2624,327 @@ mod tests {
             !skips_ax_enumeration(true, 1),
             "when enabled, one on-screen window still needs the AX read"
         );
+    }
+
+    /// A window element the fake reads back without Accessibility.
+    #[derive(Clone)]
+    struct FakeElement {
+        window_id: WindowId,
+        facts: AXWindowFacts,
+    }
+
+    /// Deterministic stand-in for the real Accessibility reads.
+    ///
+    /// A PID in `unresponsive` burns exactly the budget it is handed and times
+    /// out, which is what the real long tail costs; the clock advances by the
+    /// simulated read instead of sleeping, so a 1.1 s generation is proven in
+    /// microseconds and the elapsed generation time is an assertion.
+    struct FakeReads {
+        clock: Rc<Cell<Instant>>,
+        unresponsive: HashSet<ProcessId>,
+        elements: HashMap<ProcessId, Vec<FakeElement>>,
+        window_reads: HashMap<ProcessId, usize>,
+    }
+
+    impl FakeReads {
+        fn new(clock: Rc<Cell<Instant>>) -> Self {
+            Self {
+                clock,
+                unresponsive: HashSet::new(),
+                elements: HashMap::new(),
+                window_reads: HashMap::new(),
+            }
+        }
+
+        fn advance(&self, duration: Duration) {
+            self.clock.set(self.clock.get() + duration);
+        }
+    }
+
+    impl GenerationReads for FakeReads {
+        type Window = FakeElement;
+
+        fn app_is_hidden(&mut self, _pid: ProcessId) -> bool {
+            false
+        }
+
+        fn bundle_identifier(&mut self, _pid: ProcessId) -> Result<Option<String>, ReadError> {
+            Ok(None)
+        }
+
+        fn application_is_hidden(
+            &mut self,
+            pid: ProcessId,
+            timeout: Duration,
+        ) -> Option<bool> {
+            if self.unresponsive.contains(&pid) {
+                self.advance(timeout);
+                None
+            } else {
+                self.advance(Duration::from_micros(100));
+                Some(false)
+            }
+        }
+
+        fn window_elements(
+            &mut self,
+            pid: ProcessId,
+            timeout: Duration,
+        ) -> Result<Vec<Self::Window>, ReadError> {
+            *self.window_reads.entry(pid).or_default() += 1;
+            if self.unresponsive.contains(&pid) {
+                self.advance(timeout);
+                return Err(ReadError::Timeout("AXWindows".into()));
+            }
+            self.advance(Duration::from_micros(300));
+            Ok(self.elements.get(&pid).cloned().unwrap_or_default())
+        }
+
+        fn window_id(
+            &mut self,
+            window: &Self::Window,
+            _timeout: Duration,
+        ) -> Result<Option<WindowId>, ReadError> {
+            self.advance(Duration::from_micros(100));
+            Ok(Some(window.window_id))
+        }
+
+        fn read_facts(
+            &mut self,
+            window: &Self::Window,
+            _timeout: Duration,
+        ) -> Result<AXWindowFacts, ReadError> {
+            self.advance(Duration::from_micros(300));
+            Ok(window.facts.clone())
+        }
+
+        fn focused(
+            &mut self,
+            _timeout: Duration,
+        ) -> Result<Option<FocusedWindowSnapshot>, ReadError> {
+            self.advance(Duration::from_micros(100));
+            Ok(None)
+        }
+    }
+
+    /// One inventory window with the Normal layer and real extent the capture
+    /// counts as layout-writable.
+    fn real_inventory_window(
+        window_id: WindowId,
+        pid: ProcessId,
+        is_on_screen: bool,
+    ) -> Window {
+        Window {
+            id: window_id,
+            pid,
+            app_name: Some("App".into()),
+            layer: spool_domain::WindowLayer::Normal,
+            is_on_screen,
+            snapshot: None,
+            cg_bounds: Some(spool_domain::Rect::new(0.0, 0.0, 300.0, 200.0)),
+        }
+    }
+
+    fn fake_element(window_id: WindowId) -> FakeElement {
+        FakeElement {
+            window_id,
+            facts: AXWindowFacts::default(),
+        }
+    }
+
+    fn run_generation(
+        reads: &mut FakeReads,
+        responsiveness: &mut ApplicationResponsiveness,
+        windows: Vec<Window>,
+    ) -> WindowSnapshot {
+        let clock = Rc::clone(&reads.clock);
+        let now = move || clock.get();
+        let seq = || 0_u64;
+        capture_generation(windows, reads, &now, &seq, responsiveness)
+            .expect("the fake reads never fail the whole generation")
+    }
+
+    /// The real-machine long tail: one application that never answers
+    /// `AXHidden`/`AXWindows`. Before the budget it paid a full messaging
+    /// timeout per read and the whole generation — and the reconcile gate —
+    /// waited on it. Now it is cut at its own slice, the generation still
+    /// publishes every other application's facts, and the gap is reported once.
+    #[test]
+    fn an_unresponsive_application_cannot_hold_the_generation() {
+        let start = Instant::now();
+        let clock = Rc::new(Cell::new(start));
+        let (good, bad) = (ProcessId(101), ProcessId(202));
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        reads.unresponsive.insert(bad);
+        reads.elements.insert(good, vec![fake_element(WindowId(10))]);
+        let windows = vec![
+            real_inventory_window(WindowId(10), good, true),
+            real_inventory_window(WindowId(20), bad, false),
+        ];
+        let mut responsiveness = ApplicationResponsiveness::default();
+
+        let snapshot = run_generation(&mut reads, &mut responsiveness, windows);
+
+        let elapsed = clock.get().saturating_duration_since(start);
+        assert!(
+            elapsed <= SNAPSHOT_GENERATION_BUDGET,
+            "one unresponsive application must not outlive the generation budget: {elapsed:?}"
+        );
+        assert!(
+            elapsed >= SNAPSHOT_PID_BUDGET,
+            "the slow application was cut at its slice, not answered for free: {elapsed:?}"
+        );
+        assert!(
+            snapshot.facts_by_window.contains_key(&WindowId(10)),
+            "the responsive application's facts still made it into the generation"
+        );
+        let gaps = snapshot
+            .enumeration_gaps
+            .iter()
+            .filter(|gap| gap.pid == bad)
+            .collect::<Vec<_>>();
+        assert_eq!(gaps.len(), 1, "one gap per application, not one per read");
+        assert_eq!(gaps[0].reason, EnumerationGapReason::UnresponsiveRead);
+    }
+
+    /// The bounded generation still becomes the published one: readers see the
+    /// responsive application's facts instead of waiting for the slow one.
+    #[test]
+    fn a_generation_with_an_unresponsive_application_still_publishes() {
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let (good, bad) = (ProcessId(101), ProcessId(202));
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        reads.unresponsive.insert(bad);
+        reads.elements.insert(good, vec![fake_element(WindowId(10))]);
+        let windows = vec![
+            real_inventory_window(WindowId(10), good, true),
+            real_inventory_window(WindowId(20), bad, false),
+        ];
+        let mut responsiveness = ApplicationResponsiveness::default();
+        let snapshot = run_generation(&mut reads, &mut responsiveness, windows);
+
+        let mut state = SnapshotCacheState::default();
+        state.schedule_refresh();
+        let request = state.next_refresh().expect("a refresh is in flight");
+        assert!(state.publish(request, snapshot), "the generation publishes");
+
+        let published = state
+            .current()
+            .expect("the bounded generation is readable");
+        assert!(published.facts_by_window.contains_key(&WindowId(10)));
+    }
+
+    /// Recovery: an application that answers again replaces its missing facts
+    /// on the next generation instead of staying stale.
+    #[test]
+    fn a_recovered_application_replaces_its_facts_next_generation() {
+        let start = Instant::now();
+        let clock = Rc::new(Cell::new(start));
+        let (good, bad) = (ProcessId(101), ProcessId(202));
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        reads.unresponsive.insert(bad);
+        reads.elements.insert(good, vec![fake_element(WindowId(10))]);
+        // Both windows are on-screen, so the dormancy rule never applies.
+        let windows = vec![
+            real_inventory_window(WindowId(10), good, true),
+            real_inventory_window(WindowId(20), bad, true),
+        ];
+        let mut responsiveness = ApplicationResponsiveness::default();
+        let mut state = SnapshotCacheState::default();
+
+        state.schedule_refresh();
+        let first = state.next_refresh().expect("first refresh is in flight");
+        let first_snapshot = run_generation(&mut reads, &mut responsiveness, windows.clone());
+        assert!(!first_snapshot.facts_by_window.contains_key(&WindowId(20)));
+        assert!(state.publish(first, first_snapshot));
+
+        // The application answers again, and enough time passed for the
+        // cooldown to expire.
+        clock.set(clock.get() + Duration::from_secs(2));
+        reads.unresponsive.clear();
+        reads.elements.insert(bad, vec![fake_element(WindowId(20))]);
+        state.schedule_refresh();
+        let second = state.next_refresh().expect("second refresh is in flight");
+        let second_snapshot = run_generation(&mut reads, &mut responsiveness, windows);
+        assert!(second_snapshot.facts_by_window.contains_key(&WindowId(20)));
+        assert!(state.publish(second, second_snapshot));
+
+        let published = state.current().expect("second generation is readable");
+        assert!(
+            published.facts_by_window.contains_key(&WindowId(20)),
+            "the recovered application's facts are current again"
+        );
+        assert!(matches!(
+            published.facts_age_by_window.get(&WindowId(20)),
+            Some(WindowFactAge::Current { .. })
+        ));
+    }
+
+    /// An application with no on-screen window that has never yielded a window
+    /// element is not worth an Accessibility round trip: `AXWindows` could not
+    /// return a layout-writable window. It goes dormant after the first timeout
+    /// and is read again only once one of its windows becomes on-screen.
+    #[test]
+    fn an_off_screen_application_that_never_enumerates_goes_dormant() {
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let bad = ProcessId(202);
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        reads.unresponsive.insert(bad);
+        let off_screen = vec![real_inventory_window(WindowId(20), bad, false)];
+        let mut responsiveness = ApplicationResponsiveness::default();
+
+        // First probe: it times out, which is the only evidence available.
+        let first = run_generation(&mut reads, &mut responsiveness, off_screen.clone());
+        assert_eq!(reads.window_reads.get(&bad), Some(&1));
+        assert_eq!(
+            first.enumeration_gaps.first().map(|gap| gap.reason),
+            Some(EnumerationGapReason::UnresponsiveRead)
+        );
+
+        // Second generation: no Accessibility round trip at all.
+        clock.set(clock.get() + Duration::from_secs(2));
+        let second = run_generation(&mut reads, &mut responsiveness, off_screen);
+        assert_eq!(
+            reads.window_reads.get(&bad),
+            Some(&1),
+            "a dormant application is not read"
+        );
+        assert_eq!(
+            second.enumeration_gaps.first().map(|gap| gap.reason),
+            Some(EnumerationGapReason::UnresponsiveRead),
+            "the reader still learns its facts are stale"
+        );
+
+        // One of its windows becomes on-screen: the read is meaningful again.
+        clock.set(clock.get() + Duration::from_secs(2));
+        let on_screen = vec![real_inventory_window(WindowId(20), bad, true)];
+        run_generation(&mut reads, &mut responsiveness, on_screen);
+        assert_eq!(
+            reads.window_reads.get(&bad),
+            Some(&2),
+            "an on-screen window wakes the application for a new probe"
+        );
+    }
+
+    /// The conservative half of the rule: an application with an on-screen
+    /// window is never made dormant, however many reads it misses.
+    #[test]
+    fn an_on_screen_application_that_times_out_is_never_dormant() {
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let bad = ProcessId(202);
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        reads.unresponsive.insert(bad);
+        let windows = vec![real_inventory_window(WindowId(20), bad, true)];
+        let mut responsiveness = ApplicationResponsiveness::default();
+
+        run_generation(&mut reads, &mut responsiveness, windows.clone());
+        clock.set(clock.get() + Duration::from_secs(2));
+        run_generation(&mut reads, &mut responsiveness, windows);
+        assert_eq!(
+            reads.window_reads.get(&bad),
+            Some(&2),
+            "an on-screen application is retried, never skipped permanently"
+        );
+        assert!(!responsiveness.is_dormant(bad));
     }
 }
