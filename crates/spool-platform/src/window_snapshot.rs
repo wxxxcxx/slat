@@ -400,9 +400,7 @@ impl ApplicationResponsiveness {
     }
 
     fn is_dormant(&self, pid: ProcessId) -> bool {
-        self.entries
-            .get(&pid)
-            .is_some_and(|entry| entry.dormant)
+        self.entries.get(&pid).is_some_and(|entry| entry.dormant)
     }
 
     /// Wake a dormant application when one of its windows becomes on-screen.
@@ -1501,9 +1499,7 @@ fn enumeration_gap(
     })
 }
 
-fn capture_focused_within(
-    timeout: Duration,
-) -> Result<Option<FocusedWindowSnapshot>, ReadError> {
+fn capture_focused_within(timeout: Duration) -> Result<Option<FocusedWindowSnapshot>, ReadError> {
     let Some((window_id, pid, element)) = accessibility::focused_window_within(timeout)? else {
         return Ok(None);
     };
@@ -2672,11 +2668,7 @@ mod tests {
             Ok(None)
         }
 
-        fn application_is_hidden(
-            &mut self,
-            pid: ProcessId,
-            timeout: Duration,
-        ) -> Option<bool> {
+        fn application_is_hidden(&mut self, pid: ProcessId, timeout: Duration) -> Option<bool> {
             if self.unresponsive.contains(&pid) {
                 self.advance(timeout);
                 None
@@ -2729,11 +2721,7 @@ mod tests {
 
     /// One inventory window with the Normal layer and real extent the capture
     /// counts as layout-writable.
-    fn real_inventory_window(
-        window_id: WindowId,
-        pid: ProcessId,
-        is_on_screen: bool,
-    ) -> Window {
+    fn real_inventory_window(window_id: WindowId, pid: ProcessId, is_on_screen: bool) -> Window {
         Window {
             id: window_id,
             pid,
@@ -2776,7 +2764,9 @@ mod tests {
         let (good, bad) = (ProcessId(101), ProcessId(202));
         let mut reads = FakeReads::new(Rc::clone(&clock));
         reads.unresponsive.insert(bad);
-        reads.elements.insert(good, vec![fake_element(WindowId(10))]);
+        reads
+            .elements
+            .insert(good, vec![fake_element(WindowId(10))]);
         let windows = vec![
             real_inventory_window(WindowId(10), good, true),
             real_inventory_window(WindowId(20), bad, false),
@@ -2815,7 +2805,9 @@ mod tests {
         let (good, bad) = (ProcessId(101), ProcessId(202));
         let mut reads = FakeReads::new(Rc::clone(&clock));
         reads.unresponsive.insert(bad);
-        reads.elements.insert(good, vec![fake_element(WindowId(10))]);
+        reads
+            .elements
+            .insert(good, vec![fake_element(WindowId(10))]);
         let windows = vec![
             real_inventory_window(WindowId(10), good, true),
             real_inventory_window(WindowId(20), bad, false),
@@ -2828,9 +2820,7 @@ mod tests {
         let request = state.next_refresh().expect("a refresh is in flight");
         assert!(state.publish(request, snapshot), "the generation publishes");
 
-        let published = state
-            .current()
-            .expect("the bounded generation is readable");
+        let published = state.current().expect("the bounded generation is readable");
         assert!(published.facts_by_window.contains_key(&WindowId(10)));
     }
 
@@ -2843,7 +2833,9 @@ mod tests {
         let (good, bad) = (ProcessId(101), ProcessId(202));
         let mut reads = FakeReads::new(Rc::clone(&clock));
         reads.unresponsive.insert(bad);
-        reads.elements.insert(good, vec![fake_element(WindowId(10))]);
+        reads
+            .elements
+            .insert(good, vec![fake_element(WindowId(10))]);
         // Both windows are on-screen, so the dormancy rule never applies.
         let windows = vec![
             real_inventory_window(WindowId(10), good, true),
@@ -2946,5 +2938,34 @@ mod tests {
             "an on-screen application is retried, never skipped permanently"
         );
         assert!(!responsiveness.is_dormant(bad));
+    }
+
+    /// The other conservative half: an application that has already answered
+    /// `AXWindows` with a window element stays readable even once its windows
+    /// are off-screen. The earlier enumeration is proof the read can return
+    /// something, so a later timeout is not evidence the application is
+    /// structurally useless.
+    #[test]
+    fn an_application_that_enumerated_before_is_never_dormant() {
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let pid = ProcessId(202);
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        reads.elements.insert(pid, vec![fake_element(WindowId(20))]);
+        let mut responsiveness = ApplicationResponsiveness::default();
+
+        let on_screen = vec![real_inventory_window(WindowId(20), pid, true)];
+        run_generation(&mut reads, &mut responsiveness, on_screen);
+        assert!(!responsiveness.is_dormant(pid));
+
+        // It stops answering while off-screen; the earlier success must keep
+        // it on the regular read schedule.
+        reads.unresponsive.insert(pid);
+        let off_screen = vec![real_inventory_window(WindowId(20), pid, false)];
+        clock.set(clock.get() + Duration::from_secs(2));
+        run_generation(&mut reads, &mut responsiveness, off_screen);
+        assert!(
+            !responsiveness.is_dormant(pid),
+            "an application that enumerated once is never assumed useless"
+        );
     }
 }
