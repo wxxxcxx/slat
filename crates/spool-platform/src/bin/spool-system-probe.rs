@@ -215,15 +215,29 @@ impl ProbeCase {
     }
 }
 
+/// Read-only or write Space topology requests used by the runner's preflight.
+///
+/// `State` is the runner preflight's evidence read. `Switch` is a manual test
+/// setup utility only: fixture cases switch through `prepare_probe_space`, and
+/// the runner never invokes it, so a run cannot switch Space twice.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum SpaceRequest {
+    State,
+    Switch { space: SpaceId, display: String },
+}
+
 #[derive(Debug, Default)]
 struct ProbeOptions {
     case: Option<ProbeCase>,
     json: bool,
     list: bool,
+    space: Option<SpaceRequest>,
 }
 
 fn parse_probe_options(args: &[String]) -> Result<ProbeOptions, String> {
     let mut options = ProbeOptions::default();
+    let mut switch_space: Option<u64> = None;
+    let mut space_display: Option<String> = None;
     let mut index = 1;
     while index < args.len() {
         match args[index].as_str() {
@@ -239,9 +253,52 @@ fn parse_probe_options(args: &[String]) -> Result<ProbeOptions, String> {
                 );
                 index += 1;
             }
+            "--space-state" => {
+                if options.space.is_some() {
+                    return Err("choose one of --space-state and --manual-switch-space".into());
+                }
+                options.space = Some(SpaceRequest::State);
+            }
+            "--manual-switch-space" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "--manual-switch-space requires a Space ID".to_string())?;
+                switch_space = Some(value.parse::<u64>().map_err(|_| {
+                    format!("--manual-switch-space expects a numeric Space ID, got {value}")
+                })?);
+                index += 1;
+            }
+            "--manual-space-display" => {
+                let value = args
+                    .get(index + 1)
+                    .ok_or_else(|| "--manual-space-display requires a display ID".to_string())?;
+                space_display = Some(value.clone());
+                index += 1;
+            }
             argument => return Err(format!("unknown system-probe argument: {argument}")),
         }
         index += 1;
+    }
+    match (switch_space, space_display) {
+        (Some(space), Some(display)) => {
+            if options.space.is_some() {
+                return Err("choose one of --space-state and --manual-switch-space".into());
+            }
+            options.space = Some(SpaceRequest::Switch {
+                space: SpaceId(space),
+                display,
+            });
+        }
+        (Some(_), None) => {
+            return Err("--manual-switch-space requires --manual-space-display".into());
+        }
+        (None, Some(_)) => {
+            return Err("--manual-space-display requires --manual-switch-space".into());
+        }
+        (None, None) => {}
+    }
+    if options.space.is_some() && options.case.is_some() {
+        return Err("Space requests cannot be combined with --case".into());
     }
     Ok(options)
 }
@@ -326,6 +383,14 @@ fn main() {
         print_probe_case_list();
         return;
     }
+    let marker = MainThreadMarker::new().expect("system probe must run on the main thread");
+    let application = NSApplication::sharedApplication(marker);
+    let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    application.finishLaunching();
+    if let Some(request) = options.space.clone() {
+        JSON_OUTPUT.store(options.json, Ordering::Relaxed);
+        run_space_request(request);
+    }
     JSON_OUTPUT.store(options.json, Ordering::Relaxed);
     if options.json {
         emit_probe_event(&format!(
@@ -338,10 +403,6 @@ fn main() {
             })
         ));
     }
-    let marker = MainThreadMarker::new().expect("system probe must run on the main thread");
-    let application = NSApplication::sharedApplication(marker);
-    let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
-    application.finishLaunching();
     let case = options.case;
     // Run the probe from a run-loop timer rather than a main-queue block. While
     // a main-queue block is on the stack, libdispatch defers nested main-queue
@@ -393,6 +454,174 @@ fn schedule_probe_on_run_loop(case: Option<ProbeCase>) {
     run_loop.add_timer(Some(&timer), unsafe { kCFRunLoopDefaultMode });
     // The run loop retains the timer; the process exits from its callback.
     std::mem::forget(timer);
+}
+
+fn space_kind_label(kind: SpaceType) -> &'static str {
+    match kind {
+        SpaceType::UserDesktop => "user",
+        SpaceType::FullscreenApp => "fullscreen",
+        SpaceType::Other(_) => "other",
+    }
+}
+
+fn space_kind_for(displays: &[spool_domain::DisplayInfo], space: SpaceId) -> Option<SpaceType> {
+    displays.iter().find_map(|display| {
+        display
+            .spaces
+            .as_ref()?
+            .iter()
+            .find(|info| info.id == space)
+            .map(|info| info.kind)
+    })
+}
+
+fn optional_json_string(value: Option<&str>) -> String {
+    value.map(json_string).unwrap_or_else(|| "null".into())
+}
+
+fn render_space_state(
+    display_list: &[spool_domain::DisplayInfo],
+    active_space: Option<SpaceId>,
+) -> String {
+    let displays = display_list
+        .iter()
+        .map(|display| {
+            let spaces = match display.spaces.as_ref() {
+                Some(spaces) => format!(
+                    "[{}]",
+                    spaces
+                        .iter()
+                        .map(|info| format!(
+                            "{{\"id\":{},\"kind\":{},\"kind_raw\":{}}}",
+                            info.id.0,
+                            json_string(space_kind_label(info.kind)),
+                            info.kind.raw()
+                        ))
+                        .collect::<Vec<_>>()
+                        .join(",")
+                ),
+                None => "null".to_string(),
+            };
+            format!(
+                "{{\"id\":{},\"name\":{},\"active\":{},\"current_space\":{},\"spaces\":{}}}",
+                json_string(&display.id.0),
+                json_string(&display.name),
+                display.is_active,
+                display
+                    .current_space
+                    .map(|space| space.0.to_string())
+                    .unwrap_or_else(|| "null".into()),
+                spaces
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let active_kind = active_space.and_then(|space| space_kind_for(display_list, space));
+    format!(
+        "{{\"active_space\":{},\"active_kind\":{},\"active_kind_raw\":{},\"displays\":[{}]}}",
+        active_space
+            .map(|space| space.0.to_string())
+            .unwrap_or_else(|| "null".into()),
+        active_kind
+            .map(|kind| json_string(space_kind_label(kind)))
+            .unwrap_or_else(|| "null".into()),
+        active_kind
+            .map(|kind| kind.raw().to_string())
+            .unwrap_or_else(|| "null".into()),
+        displays
+    )
+}
+
+fn read_space_state(
+    desktop: &SystemDesktop,
+) -> Result<(Vec<spool_domain::DisplayInfo>, Option<SpaceId>), String> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| format!("display enumeration: {error}"))?;
+    let active_space = desktop
+        .active_space()
+        .map_err(|error| format!("active Space: {error}"))?;
+    Ok((displays, active_space))
+}
+
+/// Report the live Space topology, and optionally perform one explicit switch.
+///
+/// The runner decides which ordinary user Space to normalize to; this entry
+/// point only reads and writes through the production adapter, so the switch
+/// behaves exactly like a daemon-driven one (ADR-0033's system gesture).
+fn run_space_request(request: SpaceRequest) -> ! {
+    let desktop = SystemDesktop::new();
+    let read = read_space_state(&desktop);
+    let (before_displays, before_active, read_error) = match read {
+        Ok((displays, active)) => (displays, active, None),
+        Err(error) => (Vec::new(), None, Some(error)),
+    };
+    match request {
+        SpaceRequest::State => {
+            let status = if read_error.is_some() {
+                "BLOCKED"
+            } else {
+                "PASS"
+            };
+            emit_probe_event(&format!(
+                "{{\"event\":\"space_state\",\"status\":{},\"reason\":{},\"state\":{}}}",
+                json_string(status),
+                optional_json_string(read_error.as_deref()),
+                render_space_state(&before_displays, before_active)
+            ));
+            std::process::exit(if status == "BLOCKED" { 3 } else { 0 });
+        }
+        SpaceRequest::Switch { space, display } => {
+            if let Some(error) = read_error {
+                emit_probe_event(&format!(
+                    "{{\"event\":\"space_switch\",\"status\":\"BLOCKED\",\"reason\":{},\"outcome\":null,\"target_space\":{},\"target_display\":{},\"verified\":false,\"before\":{},\"after\":{}}}",
+                    json_string(&error),
+                    space.0,
+                    json_string(&display),
+                    render_space_state(&before_displays, before_active),
+                    render_space_state(&before_displays, before_active)
+                ));
+                std::process::exit(3);
+            }
+            let display_id = DisplayId(display.clone());
+            let outcome = desktop.switch_space(space, &display_id);
+            let (after_displays, after_active, after_error) = match read_space_state(&desktop) {
+                Ok((displays, active)) => (displays, active, None),
+                Err(error) => (Vec::new(), None, Some(error)),
+            };
+            let after_kind = space_kind_for(&after_displays, space);
+            let verified = after_error.is_none()
+                && after_active == Some(space)
+                && after_kind == Some(SpaceType::UserDesktop);
+            let status = if verified { "PASS" } else { "BLOCKED" };
+            let reason = if verified {
+                None
+            } else {
+                Some(after_error.unwrap_or_else(|| {
+                    format!(
+                        "switch_space({}) on {} returned {} but the readback is active Space {:?} ({:?})",
+                        space.0,
+                        display_id.0,
+                        outcome.as_str(),
+                        after_active.map(|space| space.0),
+                        after_kind.map(space_kind_label)
+                    )
+                }))
+            };
+            emit_probe_event(&format!(
+                "{{\"event\":\"space_switch\",\"status\":{},\"reason\":{},\"outcome\":{},\"target_space\":{},\"target_display\":{},\"verified\":{},\"before\":{},\"after\":{}}}",
+                json_string(status),
+                optional_json_string(reason.as_deref()),
+                json_string(outcome.as_str()),
+                space.0,
+                json_string(&display_id.0),
+                verified,
+                render_space_state(&before_displays, before_active),
+                render_space_state(&after_displays, after_active)
+            ));
+            std::process::exit(if status == "BLOCKED" { 3 } else { 0 });
+        }
+    }
 }
 
 fn report_probe_result(case: Option<ProbeCase>, result: Result<ProbeOutcome, ProbeFailure>) -> ! {

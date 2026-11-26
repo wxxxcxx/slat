@@ -86,7 +86,7 @@
 ./scripts/real-machine-regression preflight --json
 ```
 
-完成标准：`check` 为 `PASS`，preflight 记录 commit、OS build、架构、Accessibility/Screen Recording 状态、显示器数量、活动 Space 与 Space 数。活动 Space 只是起始状态的事实记录；fixture case 会自行切到规范 user Space（见“前置桌面状态”），结果不依赖它。Accessibility 缺失时自动 case 为 `BLOCKED`；Screen Recording 缺失时 `RM-CAPTURE-001` 为 `BLOCKED`，其他不依赖截图权限的 case 仍可执行。
+完成标准：`check` 为 `PASS`，preflight 记录 commit、OS build、架构、Accessibility/Screen Recording 状态、显示器数量、活动 Space 与 Space 数，并执行起跑前置检查（见下文）：外部 daemon 占用 socket 时整轮 `BLOCKED`；起始 Space 只记录、不切换——fixture case 自己切到规范 user Space（见“前置桌面状态”），因此 core 结果不依赖起始 Space。Accessibility 缺失时自动 case 为 `BLOCKED`；Screen Recording 缺失时 `RM-CAPTURE-001` 为 `BLOCKED`，其他不依赖截图权限的 case 仍可执行。
 
 ### 2. 运行自动 case
 
@@ -102,7 +102,15 @@
 ./scripts/real-machine-regression run --case RM-AX-001 --json
 ```
 
-定向 case 会先隐式运行 `RM-ENV-001` preflight；preflight 失败时，请求的 case 写为 `BLOCKED`，不会继续扰动桌面。
+按改动选择 case（默认对比 `main`）：
+
+```sh
+./scripts/real-machine-regression run --changed --json
+./scripts/real-machine-regression run --changed origin/main --json
+./scripts/real-machine-regression run --dry-run --changed --json
+```
+
+`run` 在真正执行任何 case 前先做 preflight：外部 daemon 检查与起始 Space 归一。外部 daemon 存在时**整轮**（包括 `RM-ENV-001`）写为 `BLOCKED`，不会只 warn 后继续跑；Space 切不动也整轮 `BLOCKED`。之后才会隐式运行 `RM-ENV-001`（当它不在选中集合内）；环境 preflight 失败时，请求的 probe/local-cleanup case 写为 `BLOCKED`，不会继续扰动桌面。
 
 `run` 会把原始 stdout/stderr 和证据写到：
 
@@ -151,6 +159,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 ./scripts/real-machine-regression preflight [--json]
 ./scripts/real-machine-regression run --suite core|full [--json]
 ./scripts/real-machine-regression run --case <RM-ID> [--json]
+./scripts/real-machine-regression run --changed [<base-ref>] [--dry-run] [--json]
 ./scripts/real-machine-regression prepare <human RM-ID> [--json]
 ./scripts/real-machine-regression verify <human RM-ID> --result pass|fail|blocked --evidence <path...> [--json]
 ./scripts/real-machine-regression cleanup [--json]
@@ -172,6 +181,43 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 | `UNVERIFIED` | case 有文档契约，但尚无可靠执行 fixture、人类证据，或本次运行中某个唯一来源的事实（如 AX 快照代次）始终没有发布；缺口必须连同原因与缺失事实一起记录 | 否；整体为 `INCOMPLETE` |
 
 不得把 `test-system` 的绿色退出码、条件 skip、fake 测试或历史 run 当作当前 commit 的 `PASS`。
+
+## 起跑前置检查（preflight）
+
+`run` 与 `preflight` 在接触任何 case 之前都执行同一套检查。结果写入每轮 `manifest.json` 的 `preflight` 字段（`run --json` 的 `run_result.preflight` 也带摘要），既有字段保持不变，新增字段如下：
+
+- `preflight.ran`：本轮是否执行过前置检查（固定为 `true`）。
+- `preflight.socket`：检查的 socket，默认 `/tmp/spool.sock`，可用 `SPOOL_SOCKET_PATH` 覆盖。
+- `preflight.externalDaemon`：活跃的外部 daemon（`socket`、`pid`、`processes`、`suggestion`），没有则为 `null`。
+- `preflight.space`：起始 Space 证据，含 `before`/`after` 的完整显示器与 Space 拓扑、`startSpace`、`endSpace`、`canonicalSpace`、`casePreparation`、`switched`（runner 恒为 `false`）与 `switchOwner`（`probe`）。
+- `preflight.startSpace`：一眼可读的起始 Space `{id, kind}`。
+- `preflight.space.canonicalSpace`：探针 fixture case 会切到的规范 user Space（活动显示器 managed 顺序里的第一个 `UserDesktop`），没有则为 `null`。
+- `preflight.space.casePreparation`：`{owner: "probe", prepared, required, restoresStartSpace}`；`required` 表示起始 Space 与 `canonicalSpace` 不同，case 开始时探针会切一次。
+
+判定顺序与整轮阻断条件：
+
+1. **外部 daemon**：若配置的 socket 有进程 accept 连接（不是只看文件是否存在），说明有 daemon 不是本次 runner 拉起的。整轮直接 `BLOCKED`，退出码 `3`；每个选中 case 都写 `BLOCKED`，理由带 pid、socket 与 `spool quit` 建议。runner **不会**自动杀别人的 daemon。
+2. **起始 Space：只检查与记录，不切换**。读取活动显示器与 Space 清单，记录 `startSpace` 与探针会使用的 `canonicalSpace`。切换 Space 只有一层：探针的 `prepare_probe_space` 在创建 helper 前把 fixture case 移到规范 user Space，并在 case 结束后还原（见“前置桌面状态”）。runner 若也切一次，case 就会切两次、并在两次切换之间暴露中间状态；因此 runner 的 `switched` 恒为 `false`。拓扑完全读不到才整轮 `BLOCKED`（证据无法成立）；没有 user Space 时记录 `canonicalSpace=null`，由 case 的 `space-prep:` 理由记 `BLOCKED`。
+3. 外部 daemon 阻断时仍会只读记录 Space 拓扑，但不切换桌面。
+4. 只有以上两项通过后，才执行原有的 `RM-ENV-001` 权限/环境 preflight。
+
+验收判据（真机对照时直接照判）：
+
+- **runner 不切**：无论起始 Space 是 user、3987 还是 fullscreen，都判 `preflight.space.switched == false`、`switchOwner == "probe"`、`run_result.preflight.spaceNormalized == false`；`startSpace` 如实记录。
+- **case 层该切**：起始 Space 与 `canonicalSpace` 不同（例如 3987→1 或 fullscreen→1）时，fixture case 的记录必须有 `spacePreparation.switched == true`、`prepared == canonicalSpace`、`original == startSpace.id`；read-only 的 `RM-ENV-001`、`RM-AX-001`、`RM-DESKTOP-001` 没有 `spacePreparation`。case 结束后桌面回到起始 Space。
+- **不能切时**：`canonicalSpace == null` 或切换 readback 不一致时，fixture case 以 `space-prep:` 开头的 reason 记 `BLOCKED`，绝不记 `PASS`。
+- **整轮阻断**：外部 daemon 占用 socket。判退出码 `3`、所有选中 case 为 `BLOCKED`、`preflight.externalDaemon` 带 pid 与 socket、reason 含 `spool quit`，并且 `manifest.json`、`cases.jsonl`、`stdout.log` 与 `preflight` 命令的 `preflight.json` 都已落盘。`BLOCKED` 不允许只留在终端里。
+
+## 按改动选择 case（`--changed`）
+
+`--changed [<base-ref>]`（默认 `main`）用 `git diff --name-only <base>...HEAD` 取本分支的改动，只跑受影响的 case。`--dry-run` 只打印选中的 case 与理由，不构建 probe、不取 run lock、不碰桌面。
+
+- 每个 `RegressionCase` 用显式 `areas` 字段声明覆盖领域；领域词表由 `AREAS` 固定。
+- `PATH_AREA_RULES` 是手写的「仓库路径前缀 → 领域」表，按最长前缀匹配；没有文件名子串猜测。`crates/spool-platform/src/window_snapshot.rs` 这类多领域共用模块会显式列出全部消费者领域。
+- 未在表里出现的路径视为「领域不明」，映射到**全部**领域：漏跑比多跑危险，宁可多选。
+- 明确非 runtime 的目录（`docs/`、`.scratch/`、`fixtures/`、`scripts/` 中未被单独列出的部分等）映射为空领域，不会选中任何 case。
+- 选不中任何 case 时打印 `no regression cases cover the changed paths since <base>`，状态 `NO_CASES`，退出码 `2`（什么都没跑，不是 `PASS`）。
+- `run --json` 的 `run_result.mode` 为 `changed`，manifest 的 `selection` 记录每个路径命中哪条前缀、哪些领域、以及每个 case 被选中的理由。
 
 ## Core Cases
 
