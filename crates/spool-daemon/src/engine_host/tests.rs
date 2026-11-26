@@ -22264,6 +22264,47 @@ fn a_user_move_during_a_pending_rule_move_wins_and_the_rule_gives_up() {
 }
 
 #[test]
+fn a_layer_switch_during_a_pending_move_wins_and_the_rule_gives_up() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert!(managed_layers(&host, WindowId(2)).0);
+
+    // The user switches the window to floating while the rule waits for
+    // readback. The container the move started from no longer exists.
+    host.engine
+        .set_rule_class_override(WindowId(2), WindowClass::Floating);
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::UserOverridden)
+    );
+    assert_eq!(
+        desktop.state().borrow().space_moves.len(),
+        1,
+        "the rule neither re-dispatches nor forces the window back to tiling"
+    );
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+}
+
+#[test]
 fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();

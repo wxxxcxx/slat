@@ -463,11 +463,28 @@ const RULE_MOVE_MAX_ATTEMPTS: u8 = 3;
 struct RuleMoveAttempt {
     /// The engine Space the window was classified into when the move started.
     source_space: SpaceId,
+    /// The container the window occupied when the move started. A different
+    /// container means the user switched its layer or reordered the chain, so
+    /// the rule gives up instead of overriding that (ADR-0032).
+    container: ContainerId,
     /// Readback ticks spent waiting for the platform confirmation.
     attempts: u8,
     /// Whether `move_windows_to_space` was already dispatched. Retries only
     /// read membership; they never re-send the write.
     dispatched: bool,
+}
+
+/// Whether two container identities describe the same layer membership.
+///
+/// A Tiling node id is derived from its slot, so another window leaving the
+/// same chain legitimately changes it; only the layer matters there. A
+/// Floating container is identified by its window.
+fn same_container_kind(left: ContainerId, right: ContainerId) -> bool {
+    match (left, right) {
+        (ContainerId::Tiling(_), ContainerId::Tiling(_)) => true,
+        (ContainerId::Floating(a), ContainerId::Floating(b)) => a == b,
+        _ => false,
+    }
 }
 
 /// Why a rule's Space target has no answer yet.
@@ -4215,16 +4232,22 @@ where
         }
 
         let attempt = match self.rule_move_attempts.get(&window_id).copied() {
-            Some(attempt) if attempt.source_space == source_space => attempt,
+            Some(attempt)
+                if attempt.source_space == source_space
+                    && same_container_kind(attempt.container, container) =>
+            {
+                attempt
+            }
             Some(_) => {
-                // The engine now holds the window in another Space than the
-                // one this move started from: the user moved it.
+                // The window is no longer in the Space or container this move
+                // started from: the user moved it or switched its layer.
                 self.rule_decisions.mark_user_overridden(window_id);
                 self.rule_move_attempts.remove(&window_id);
                 return None;
             }
             None => RuleMoveAttempt {
                 source_space,
+                container,
                 attempts: 0,
                 dispatched: false,
             },
