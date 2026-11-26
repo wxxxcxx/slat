@@ -512,6 +512,22 @@ impl EngineState {
             .insert_into_space(space, window_id, screen_bounds)
     }
 
+    /// Moves a chain member to a 1-based slot; see
+    /// [`KnownSpaces::insert_window_at_slot`].
+    pub fn insert_window_at_slot(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        slot: usize,
+    ) -> Option<usize> {
+        self.spaces.insert_window_at_slot(space, window_id, slot)
+    }
+
+    /// The container holding `window_id`, used by rule moves.
+    pub fn window_container_id(&self, window_id: WindowId) -> Option<(SpaceId, ContainerId)> {
+        self.spaces.window_container_id(window_id)
+    }
+
     pub fn container_window_ids(
         &self,
         space: SpaceId,

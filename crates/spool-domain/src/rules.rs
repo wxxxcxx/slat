@@ -4,7 +4,7 @@
 //! session; the daemon records the decision and never replays it. This module
 //! is pure: matching reads a [`RuleFacts`] value and never touches the system.
 
-use crate::{LiveWindow, WindowClass, WindowId};
+use crate::{LiveWindow, SpaceId, WindowClass, WindowId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
@@ -276,14 +276,52 @@ enum RuleMatchOutcome {
     Unresolved,
 }
 
-/// The v1 actions. Space/Slot actions arrive with a later slice; the config
-/// validator rejects them today rather than accepting a rule that does nothing.
+/// Where a `space` action sends a window.
+///
+/// `Id` is a macOS Space identifier and is stable across Space reordering.
+/// `Index` is the display's own Nth Space (1-based), resolved against the
+/// window's Owner Display — the same derivation the multi-display work owns
+/// (ADR-0035, multi-display ticket 01), never a rule-local window→display
+/// rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RuleSpaceTarget {
+    Id(SpaceId),
+    /// The Owner Display's Nth Space, 1-based.
+    Index(usize),
+}
+
+impl RuleSpaceTarget {
+    pub fn summary(self) -> String {
+        match self {
+            Self::Id(space) => format!("id={}", space.0),
+            Self::Index(index) => format!("index={index}"),
+        }
+    }
+}
+
+/// The v1 actions. An action applies atomically; there is no field merge with
+/// any other rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleAction {
     /// Force the window into the Floating Layer.
     Floating,
     /// Stop managing the window entirely.
     Ignore,
+    /// Move the window to another Space, optionally inserting it at a 1-based
+    /// slot in that Space's Window Chain. The window is first classified into
+    /// its current Space, then migrated, so a successful action leaves no
+    /// half container behind (spec §动作的应用路径).
+    Space {
+        target: RuleSpaceTarget,
+        /// 1-based Window Chain slot; `None` keeps the arrival order.
+        slot: Option<usize>,
+        follow: bool,
+        /// `floating: true` combined with `space`: keep the window in the
+        /// Floating Layer while migrating it.
+        floating: bool,
+    },
+    /// Insert the window at a 1-based slot in its current Space's chain.
+    Slot { index: usize },
 }
 
 impl RuleAction {
@@ -291,7 +329,54 @@ impl RuleAction {
         match self {
             Self::Floating => "floating",
             Self::Ignore => "ignore",
+            Self::Space { slot: None, .. } => "space",
+            Self::Space { slot: Some(_), .. } => "space+slot",
+            Self::Slot { .. } => "slot",
         }
+    }
+
+    /// The 1-based chain slot this action asks for, if any.
+    pub const fn slot(self) -> Option<usize> {
+        match self {
+            Self::Space { slot, .. } => slot,
+            Self::Slot { index } => Some(index),
+            Self::Floating | Self::Ignore => None,
+        }
+    }
+
+    /// A canonical rendering for `spool rules list` and diagnostics.
+    pub fn summary(self) -> String {
+        match self {
+            Self::Floating => "floating".into(),
+            Self::Ignore => "ignore".into(),
+            Self::Space {
+                target,
+                slot,
+                follow,
+                floating,
+            } => {
+                let mut summary = format!("space {}", target.summary());
+                if let Some(slot) = slot {
+                    summary.push_str(&format!(" slot={slot}"));
+                }
+                if follow {
+                    summary.push_str(" follow=true");
+                }
+                if floating {
+                    summary.push_str(" floating=true");
+                }
+                summary
+            }
+            Self::Slot { index } => format!("slot={index}"),
+        }
+    }
+
+    /// Whether the action needs the classification pass to run first.
+    ///
+    /// `floating`/`ignore` are class overrides the classifier reads; the move
+    /// actions act on the container identity classification establishes.
+    pub const fn is_move(self) -> bool {
+        matches!(self, Self::Space { .. } | Self::Slot { .. })
     }
 }
 
@@ -306,7 +391,7 @@ pub struct WindowRule {
 
 impl WindowRule {
     pub fn summary(&self) -> String {
-        format!("{} -> {}", self.matches.summary(), self.action.as_str())
+        format!("{} -> {}", self.matches.summary(), self.action.summary())
     }
 }
 
@@ -462,6 +547,13 @@ impl RuleDecision {
             ),
         }
     }
+
+    pub fn detail(&self) -> Option<&str> {
+        match self {
+            Self::NoMatch => None,
+            Self::Matched { detail, .. } => detail.as_deref(),
+        }
+    }
 }
 
 /// Session-level decision ledger: one decision per window, dropped when the
@@ -522,6 +614,33 @@ impl RuleDecisionLedger {
         {
             *application = RuleApplication::Applied;
             *detail = None;
+        }
+    }
+
+    /// Record that a move action was dispatched and awaits membership readback.
+    pub fn mark_pending(&mut self, window_id: WindowId, detail: Option<String>) {
+        if let Some(RuleDecision::Matched {
+            application,
+            detail: current,
+            ..
+        }) = self.decisions.get_mut(&window_id)
+        {
+            *application = RuleApplication::Pending;
+            *current = detail;
+        }
+    }
+
+    /// Terminal: bound retries ran out or the action cannot be applied. The
+    /// window stays wherever it is; the detail is the readable diagnostic.
+    pub fn mark_failed(&mut self, window_id: WindowId, detail: impl Into<String>) {
+        if let Some(RuleDecision::Matched {
+            application,
+            detail: current,
+            ..
+        }) = self.decisions.get_mut(&window_id)
+        {
+            *application = RuleApplication::Failed;
+            *current = Some(detail.into());
         }
     }
 
@@ -596,10 +715,18 @@ impl RuleFacts {
     }
 
     /// The class override a matched action requests, if any.
-    pub fn action_override(action: RuleAction) -> WindowClass {
+    ///
+    /// A `space` action may additionally ask to keep the window floating; a
+    /// pure move leaves the classifier in charge.
+    pub fn action_override(action: RuleAction) -> Option<WindowClass> {
         match action {
-            RuleAction::Floating => WindowClass::Floating,
-            RuleAction::Ignore => WindowClass::Ignored,
+            RuleAction::Floating => Some(WindowClass::Floating),
+            RuleAction::Ignore => Some(WindowClass::Ignored),
+            RuleAction::Space { floating: true, .. } => Some(WindowClass::Floating),
+            RuleAction::Space {
+                floating: false, ..
+            }
+            | RuleAction::Slot { .. } => None,
         }
     }
 }
@@ -947,11 +1074,107 @@ mod tests {
     fn actions_map_to_the_engine_class_override() {
         assert_eq!(
             RuleFacts::action_override(RuleAction::Floating),
-            WindowClass::Floating
+            Some(WindowClass::Floating)
         );
         assert_eq!(
             RuleFacts::action_override(RuleAction::Ignore),
-            WindowClass::Ignored
+            Some(WindowClass::Ignored)
+        );
+        assert_eq!(
+            RuleFacts::action_override(RuleAction::Slot { index: 1 }),
+            None,
+            "a slot action leaves the classifier in charge"
+        );
+        assert_eq!(
+            RuleFacts::action_override(RuleAction::Space {
+                target: super::RuleSpaceTarget::Id(crate::SpaceId(3)),
+                slot: None,
+                follow: false,
+                floating: false,
+            }),
+            None
+        );
+        assert_eq!(
+            RuleFacts::action_override(RuleAction::Space {
+                target: super::RuleSpaceTarget::Index(2),
+                slot: None,
+                follow: false,
+                floating: true,
+            }),
+            Some(WindowClass::Floating)
+        );
+    }
+
+    #[test]
+    fn move_actions_render_the_target_slot_and_follow_flag() {
+        assert_eq!(
+            RuleAction::Space {
+                target: super::RuleSpaceTarget::Id(crate::SpaceId(3987)),
+                slot: None,
+                follow: false,
+                floating: false,
+            }
+            .summary(),
+            "space id=3987"
+        );
+        assert_eq!(
+            RuleAction::Space {
+                target: super::RuleSpaceTarget::Index(2),
+                slot: Some(1),
+                follow: true,
+                floating: false,
+            }
+            .summary(),
+            "space index=2 slot=1 follow=true"
+        );
+        assert_eq!(RuleAction::Slot { index: 3 }.summary(), "slot=3");
+        assert_eq!(
+            RuleAction::Space {
+                target: super::RuleSpaceTarget::Index(2),
+                slot: Some(1),
+                follow: false,
+                floating: false,
+            }
+            .as_str(),
+            "space+slot"
+        );
+        assert_eq!(RuleAction::Slot { index: 3 }.as_str(), "slot");
+        assert_eq!(
+            RuleAction::Space {
+                target: super::RuleSpaceTarget::Index(2),
+                slot: Some(1),
+                follow: false,
+                floating: false,
+            }
+            .slot(),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn the_ledger_records_pending_and_failed_details_without_losing_the_rule() {
+        let mut ledger = RuleDecisionLedger::new();
+        ledger.insert(
+            WindowId(1),
+            RuleDecision::Matched {
+                rule: super::RuleRef {
+                    index: 1,
+                    name: None,
+                    action: RuleAction::Slot { index: 1 },
+                },
+                application: super::RuleApplication::Pending,
+                detail: None,
+            },
+        );
+        ledger.mark_failed(WindowId(1), "Space index out of range");
+        let decision = ledger.get(WindowId(1)).unwrap();
+        assert_eq!(decision.application(), Some(super::RuleApplication::Failed));
+        assert_eq!(decision.detail(), Some("Space index out of range"));
+        assert!(decision.is_terminal());
+        assert_eq!(
+            decision.matched_rule().map(|rule| rule.index),
+            Some(1),
+            "a failure keeps the rule that was applied"
         );
     }
 

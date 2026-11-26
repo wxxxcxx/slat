@@ -1618,6 +1618,44 @@ impl KnownSpaces {
         ContainerSpaceMoveOutcome::Moved
     }
 
+    /// Moves one window to a 1-based slot in `space`'s Window Chain.
+    ///
+    /// Slot 1 is the chain head and a slot past the chain end clamps to the
+    /// tail (spec Q4). The window must already be a chain member; a floating
+    /// or unknown window returns `None` so a rule never invents a slot for a
+    /// window that has no chain identity. Returns the resulting 0-based index.
+    pub fn insert_window_at_slot(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        slot: usize,
+    ) -> Option<usize> {
+        let state = self.spaces.get_mut(&space)?;
+        let entry = *state
+            .window_chain
+            .entries()
+            .iter()
+            .find(|entry| entry.window_id == window_id)?;
+        let index = state.window_chain.insert_at(entry, slot.max(1) - 1);
+        state.ensure_profile_for_chain();
+        Some(index)
+    }
+
+    /// The container that currently holds `window_id`, with its Space.
+    ///
+    /// Move paths need the engine's own container identity; deriving it here
+    /// keeps every caller on the Window Chain / Floating Layer truth instead
+    /// of guessing from a window id.
+    pub fn window_container_id(&self, window_id: WindowId) -> Option<(SpaceId, ContainerId)> {
+        let space = self.window_space(window_id)?;
+        let state = self.spaces.get(&space)?;
+        if state.floating_layer.contains(window_id) {
+            return Some((space, ContainerId::floating(window_id)));
+        }
+        let (node_id, _) = state.spine_tree(&self.config).find_leaf(window_id)?;
+        Some((space, ContainerId::tiling(node_id)))
+    }
+
     pub fn adjust_ratio(
         &mut self,
         split_id: NodeId,
@@ -2068,9 +2106,9 @@ mod tests {
         WindowInsertError,
     };
     use crate::{
-        ContainerSwapOutcome, ContainerSwapRejection, FocusCommand, FocusDirection, FocusOwner,
-        FocusWrapping, LayoutConfig, LiveWindow, ProcessId, RATIO_SHARE_MAX, RATIO_SHARE_MIN, Rect,
-        SpaceId, Window, WindowClass, WindowId, WindowLayer,
+        ContainerId, ContainerSwapOutcome, ContainerSwapRejection, FocusCommand, FocusDirection,
+        FocusOwner, FocusWrapping, LayoutConfig, LiveWindow, ProcessId, RATIO_SHARE_MAX,
+        RATIO_SHARE_MIN, Rect, SpaceId, Window, WindowClass, WindowId, WindowLayer,
     };
 
     fn state(space: SpaceId) -> KnownSpaces {
@@ -2427,6 +2465,66 @@ mod tests {
             spaces.current_view().unwrap().window_chain().window_ids(),
             vec![WindowId(2), WindowId(3), WindowId(1)]
         );
+    }
+
+    #[test]
+    fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(
+            &[live(1, true), live(2, true), live(3, true)],
+            Rect::default(),
+        );
+
+        assert_eq!(
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(3), 1),
+            Some(0)
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(3), WindowId(1), WindowId(2)]
+        );
+        assert_eq!(
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(3), 99),
+            Some(2),
+            "a slot past the chain end clamps to the tail"
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(3)]
+        );
+        assert_eq!(
+            spaces.current_view().unwrap().slot_profile().ratios().len(),
+            2,
+            "the slot profile gains a default ratio for the new slot"
+        );
+
+        assert_eq!(
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(99), 1),
+            None,
+            "only chain members can take a slot"
+        );
+        spaces.add_floating_window(WindowId(4));
+        assert_eq!(
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(4), 1),
+            None,
+            "a floating window has no chain slot"
+        );
+    }
+
+    #[test]
+    fn a_window_container_resolves_from_chain_or_floating_truth() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        spaces.add_floating_window(WindowId(9));
+
+        let (space, container) = spaces.window_container_id(WindowId(1)).unwrap();
+        assert_eq!(space, SpaceId(1));
+        assert!(matches!(container, ContainerId::Tiling(_)));
+        assert_eq!(
+            spaces.window_container_id(WindowId(9)),
+            Some((SpaceId(1), ContainerId::floating(WindowId(9))))
+        );
+        assert_eq!(spaces.window_container_id(WindowId(77)), None);
     }
 
     #[test]

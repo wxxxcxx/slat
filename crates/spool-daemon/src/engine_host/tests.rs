@@ -14,15 +14,15 @@ use spool_domain::{
     InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
     PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
     ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, RuleAction,
-    RuleApplication, RuleDecision, RuleMatch, RuleSet, SlotDragState, SnapshotTarget, SpaceId,
-    SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
-    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
-    StandInControl, StandInControlCapabilities, StandInControlMenuPresentation,
-    StandInControlState, StandInControlsPresentation, StandInPresenter, TitlePattern, Window,
-    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowRule, WindowScreenshot,
-    WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
-    frame_is_visible, is_offscreen,
+    RuleApplication, RuleDecision, RuleMatch, RuleSet, RuleSpaceTarget, SlotDragState,
+    SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
+    SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
+    StandIn, StandInContent, StandInControl, StandInControlCapabilities,
+    StandInControlMenuPresentation, StandInControlState, StandInControlsPresentation,
+    StandInPresenter, TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions,
+    WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowRule, WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    WindowWriteError, WindowWriting, frame_is_visible, is_offscreen,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -21750,6 +21750,772 @@ fn a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writab
         Some(RuleApplication::Applied)
     );
     assert_eq!(rule_diagnostics(&diagnostics).len(), 2);
+}
+
+// ---- Window rules: Space and Slot actions --------------------------------
+
+fn space_index_action(index: usize) -> RuleAction {
+    RuleAction::Space {
+        target: RuleSpaceTarget::Index(index),
+        slot: None,
+        follow: false,
+        floating: false,
+    }
+}
+
+fn rule_application(
+    host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    window_id: WindowId,
+) -> Option<RuleApplication> {
+    host.rule_decisions
+        .get(window_id)
+        .and_then(RuleDecision::application)
+}
+
+fn rule_diagnostic_reasons(diagnostics: &RecordingDiagnostics) -> Vec<String> {
+    rule_diagnostics(diagnostics)
+        .iter()
+        .filter_map(|event| event.fields.get("reason").cloned())
+        .collect()
+}
+
+#[test]
+fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "send-to-two",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    // The first pass classified the window into the visible Space and
+    // dispatched the platform move; nothing is committed before readback.
+    assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(2)], SpaceId(2))],
+        "one platform move for the window"
+    );
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Pending)
+    );
+    assert!(
+        rule_diagnostics(&diagnostics).is_empty(),
+        "an unconfirmed move is not a decision line yet"
+    );
+    assert_eq!(
+        desktop.state().borrow().current_space,
+        SpaceId(1),
+        "follow defaults to false; the user keeps their Space"
+    );
+
+    // The platform now reports the target Space. Engine membership may only
+    // commit from this confirmed fact.
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    host.sync_windows();
+
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    let decisions = rule_diagnostics(&diagnostics);
+    assert_eq!(decisions.len(), 1, "{decisions:?}");
+    assert_eq!(
+        decisions[0].fields.get("result").map(String::as_str),
+        Some("applied")
+    );
+    assert_eq!(
+        decisions[0].fields.get("action").map(String::as_str),
+        Some("space")
+    );
+    let dump = host.dump_snapshot();
+    let window = dump
+        .displays
+        .iter()
+        .flat_map(|display| &display.spaces)
+        .flat_map(|space| &space.windows)
+        .find(|window| window.window_id == 2)
+        .expect("the moved window is in the dump");
+    assert_eq!(window.rule_application.as_deref(), Some("applied"));
+    assert_eq!(window.space_id, 2);
+
+    // Later passes never replay the action.
+    host.sync_windows();
+    assert_eq!(desktop.state().borrow().space_moves.len(), 1);
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
+}
+
+#[test]
+fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_place() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "send-to-two",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Pending)
+    );
+
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Pending),
+        "a second unconfirmed readback is still pending"
+    );
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Failed),
+        "the bounded retry ends in a terminal failure"
+    );
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason.contains("3 reconcile ticks")),
+        "{:?}",
+        rule_diagnostic_reasons(&diagnostics)
+    );
+    // The window is not hidden, parked, or pulled around: it stays where the
+    // platform actually kept it.
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(1)),
+        "engine membership was never committed"
+    );
+    assert!(managed_layers(&host, WindowId(2)).0);
+    assert!(!host.engine.parked_window_ids().contains(&WindowId(2)));
+    assert_eq!(
+        desktop.state().borrow().space_moves.len(),
+        1,
+        "the write is dispatched once, only readback retries"
+    );
+
+    // Terminal: no further attempts.
+    host.sync_windows();
+    assert_eq!(desktop.state().borrow().space_moves.len(), 1);
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Failed)
+    );
+}
+
+#[test]
+fn a_space_index_out_of_range_fails_with_a_diagnostic_and_no_write() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(3),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Failed)
+    );
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason.contains("out of range")),
+        "{:?}",
+        rule_diagnostic_reasons(&diagnostics)
+    );
+    assert!(
+        desktop.state().borrow().space_moves.is_empty(),
+        "an out-of-range index is never approximated by a nearby Space"
+    );
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+}
+
+#[test]
+fn an_unreadable_display_space_inventory_defers_the_index_resolution() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    desktop.state().borrow_mut().displays[0].spaces = None;
+
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Deferred),
+        "an unreadable Space inventory is not an out-of-range index"
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason.contains("no readable Space inventory")),
+        "{:?}",
+        rule_diagnostic_reasons(&diagnostics)
+    );
+
+    // Once the inventory is readable the same decision applies.
+    desktop.state().borrow_mut().displays[0].spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(1),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(2),
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(2)], SpaceId(2))]
+    );
+}
+
+#[test]
+fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Slot { index: 1 },
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    let view = host.engine.current_space_view().unwrap();
+    assert_eq!(
+        view.window_chain().window_ids(),
+        vec![WindowId(2), WindowId(1)],
+        "slot = 1 is the chain head"
+    );
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    assert!(
+        desktop.state().borrow().space_moves.is_empty(),
+        "a slot in the current Space needs no platform Space move"
+    );
+
+    // The clamp is the same action path with an ordinal past the chain end.
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Slot { index: 99 },
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(
+        host.engine
+            .current_space_view()
+            .unwrap()
+            .window_chain()
+            .window_ids(),
+        vec![WindowId(1), WindowId(2)],
+        "a slot past the chain end clamps to the tail"
+    );
+}
+
+#[test]
+fn a_slot_action_on_a_non_tiling_window_fails_the_whole_action() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Slot { index: 1 },
+        )]),
+    );
+    host.start();
+    let mut dialog = scripted_window(2);
+    dialog.subrole = Some("AXDialog".into());
+    dialog.has_titlebar = false;
+    desktop.state().borrow_mut().windows.push(dialog);
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Failed)
+    );
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason.contains("tiling-eligible")),
+        "{:?}",
+        rule_diagnostic_reasons(&diagnostics)
+    );
+    let view = host.engine.current_space_view().unwrap();
+    assert!(
+        !view.window_chain().contains(WindowId(2)),
+        "a non-tiling window is never forced into a slot"
+    );
+    assert!(view.floating_layer().contains(WindowId(2)));
+}
+
+#[test]
+fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Space {
+                target: RuleSpaceTarget::Index(2),
+                slot: Some(1),
+                follow: false,
+                floating: false,
+            },
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(3));
+    host.sync_windows();
+    assert_eq!(desktop.state().borrow().space_moves.len(), 2);
+
+    // The platform reports the target Space; WindowServer also clears
+    // on-screen for windows it moved to a background Space. Readback is the
+    // only remaining fact, so the retry must not re-run the writability gate.
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(3), vec![SpaceId(2)]);
+    for window in &mut desktop.state().borrow_mut().windows {
+        window.window.is_on_screen = false;
+    }
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(
+        rule_application(&host, WindowId(3)),
+        Some(RuleApplication::Applied)
+    );
+    let tree = host
+        .engine
+        .tree_for_space(SpaceId(2))
+        .expect("the target Space is now known");
+    assert_eq!(
+        tree.all_window_ids(),
+        vec![WindowId(3), WindowId(2)],
+        "each confirmed move inserts at slot 1, so the later window is first"
+    );
+}
+
+#[test]
+fn a_user_move_during_a_pending_rule_move_wins_and_the_rule_gives_up() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Pending)
+    );
+
+    // The user drags the window to a Space neither the rule nor the source
+    // names while the rule is waiting for readback.
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(9)]);
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::UserOverridden)
+    );
+    assert_eq!(
+        desktop.state().borrow().space_moves.len(),
+        1,
+        "the rule never re-dispatches or pulls the window back"
+    );
+    assert!(rule_diagnostics(&diagnostics).is_empty());
+}
+
+#[test]
+fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Space {
+                target: RuleSpaceTarget::Index(2),
+                slot: None,
+                follow: true,
+                floating: false,
+            },
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().current_space,
+        SpaceId(1),
+        "follow waits for the confirmed move"
+    );
+
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    host.sync_windows();
+
+    assert_eq!(desktop.state().borrow().current_space, SpaceId(2));
+    assert_eq!(host.engine.current_space(), Some(SpaceId(2)));
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+}
+
+#[test]
+fn a_rule_space_id_that_no_display_lists_fails_instead_of_guessing() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Space {
+                target: RuleSpaceTarget::Id(SpaceId(9)),
+                slot: None,
+                follow: false,
+                floating: false,
+            },
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Failed)
+    );
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason.contains("does not exist")),
+        "{:?}",
+        rule_diagnostic_reasons(&diagnostics)
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+}
+
+#[test]
+fn a_cross_display_rule_move_fails_with_the_multi_display_ticket_reference() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Space {
+                target: RuleSpaceTarget::Id(SpaceId(9)),
+                slot: None,
+                follow: false,
+                floating: false,
+            },
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    desktop.state().borrow_mut().displays.push(DisplayInfo {
+        id: DisplayId("second".into()),
+        frame: Rect::new(1440.0, 0.0, 1440.0, 900.0),
+        visible_frame: Rect::new(1440.0, 25.0, 1440.0, 850.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(9),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(9)),
+        name: "Second".into(),
+        is_active: false,
+    });
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Failed)
+    );
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason.contains("ticket 05")),
+        "{:?}",
+        rule_diagnostic_reasons(&diagnostics)
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+}
+
+#[test]
+fn an_unreadable_readback_still_runs_out_the_bounded_retry() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    desktop
+        .state()
+        .borrow_mut()
+        .unreadable_window_spaces
+        .insert(WindowId(2));
+
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Pending)
+    );
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Failed),
+        "an unreadable readback still spends the bounded retry"
+    );
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason.contains("3 reconcile ticks")),
+        "{:?}",
+        rule_diagnostic_reasons(&diagnostics)
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(1)),
+        "the window stays in the Space the engine held"
+    );
+}
+
+#[test]
+fn an_unreadable_membership_readback_defers_instead_of_failing() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    desktop
+        .state()
+        .borrow_mut()
+        .unreadable_window_spaces
+        .insert(WindowId(2));
+
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Pending),
+        "an unreadable readback is not evidence the move failed"
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(1)),
+        "engine membership stays uncommitted"
+    );
+
+    desktop
+        .state()
+        .borrow_mut()
+        .unreadable_window_spaces
+        .clear();
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
 }
 
 #[test]

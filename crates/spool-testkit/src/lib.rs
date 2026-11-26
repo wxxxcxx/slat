@@ -25,6 +25,20 @@ pub struct ScriptedDesktopState {
     /// `Ok(None)`: the scripted application has no bundle identifier. Insert
     /// `Err` to script an unreadable fact (rules stay unresolved that pass).
     pub bundle_ids: BTreeMap<ProcessId, Result<Option<String>, ReadError>>,
+    /// One outcome per `move_windows_to_space` call, consumed in order; the
+    /// call after the script runs out answers `Dispatched`. With the default
+    /// empty script every move dispatches and no membership changes on its
+    /// own, so a test can read back "not yet confirmed" first and then set
+    /// `window_spaces` itself.
+    pub move_space_outcomes: std::collections::VecDeque<WindowSpaceMoveOutcome>,
+    /// Every Space move this desktop was asked to perform, in order.
+    pub space_moves: Vec<(Vec<WindowId>, SpaceId)>,
+    /// When true, a dispatched move immediately rewrites `window_spaces` to
+    /// the target, as the platform eventually would.
+    pub move_applies_membership: bool,
+    /// Windows whose live Space membership read fails, for the "readback
+    /// unreadable" branch.
+    pub unreadable_window_spaces: std::collections::BTreeSet<WindowId>,
     pub displays: Vec<DisplayInfo>,
     pub current_space: SpaceId,
     pub pointer: spool_domain::Point,
@@ -44,6 +58,10 @@ impl Default for ScriptedDesktopState {
             window_spaces: BTreeMap::new(),
             limits: BTreeMap::new(),
             bundle_ids: BTreeMap::new(),
+            move_space_outcomes: std::collections::VecDeque::new(),
+            space_moves: Vec::new(),
+            move_applies_membership: false,
+            unreadable_window_spaces: std::collections::BTreeSet::new(),
             displays: vec![DisplayInfo {
                 id: DisplayId("scripted-display".into()),
                 frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
@@ -185,10 +203,21 @@ impl SpaceSwitching for ScriptedDesktop {
 impl WindowSpaceMoving for ScriptedDesktop {
     fn move_windows_to_space(
         &self,
-        _window_ids: &[WindowId],
-        _space: SpaceId,
+        window_ids: &[WindowId],
+        space: SpaceId,
     ) -> WindowSpaceMoveOutcome {
-        WindowSpaceMoveOutcome::Dispatched
+        let mut state = self.0.borrow_mut();
+        state.space_moves.push((window_ids.to_vec(), space));
+        let outcome = state
+            .move_space_outcomes
+            .pop_front()
+            .unwrap_or(WindowSpaceMoveOutcome::Dispatched);
+        if outcome == WindowSpaceMoveOutcome::Dispatched && state.move_applies_membership {
+            for window_id in window_ids {
+                state.window_spaces.insert(*window_id, vec![space]);
+            }
+        }
+        outcome
     }
 }
 
@@ -238,6 +267,9 @@ impl DisplayAndSpaceReading for ScriptedDesktop {
 
     fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
         let state = self.0.borrow();
+        if state.unreadable_window_spaces.contains(&window_id) {
+            return Err(ReadError::Timeout("spaces_of_window".into()));
+        }
         Ok(Some(
             state
                 .window_spaces

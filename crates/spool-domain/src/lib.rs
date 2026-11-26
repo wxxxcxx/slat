@@ -90,7 +90,7 @@ pub use layout::{
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
     SpaceTarget, active_display, adjacent_display, adjacent_space, focus_display,
-    resolve_display_target, resolve_space_target,
+    resolve_display_target, resolve_space_target, space_at_index,
 };
 pub use observation::{
     PointerEventObserving, StageManagerObservation, StageManagerObserving, SystemEvent,
@@ -126,8 +126,8 @@ pub use restore::{
 };
 pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
-    RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, TitlePattern, TitlePatternError,
-    WindowRule,
+    RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, TitlePattern,
+    TitlePatternError, WindowRule,
 };
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
