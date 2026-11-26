@@ -34,7 +34,38 @@ pub struct DisplayInfo {
 /// grouping, restore targets and display-focus resolution — calls this
 /// function instead of deriving its own rule.
 pub fn owner_display(displays: &[DisplayInfo], space: SpaceId) -> Option<&DisplayInfo> {
-    owner_display_for_any(displays, std::slice::from_ref(&space))
+    owner_display_with_rule(displays, space).map(|owned| owned.display)
+}
+
+/// Which tier of the ownership rule named the display.
+///
+/// The `dump` reports this so a reader can tell a live "the display is showing
+/// this Space" answer from a weaker "no display shows it, so inventory order
+/// decides" one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerRule {
+    /// A display is showing the Space (or one of a window's Spaces), and no
+    /// active-display tie-break was needed.
+    Showing,
+    /// Several displays are showing the Space; the active one owns it.
+    ActiveShowing,
+    /// No display is showing the Space; the first display listing it owns it.
+    ListedOnly,
+}
+
+/// An owner display together with the rule tier that selected it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnedDisplay<'a> {
+    pub display: &'a DisplayInfo,
+    pub rule: OwnerRule,
+}
+
+/// [`owner_display`] with the rule tier it matched.
+pub fn owner_display_with_rule(
+    displays: &[DisplayInfo],
+    space: SpaceId,
+) -> Option<OwnedDisplay<'_>> {
+    owner_display_for_any_with_rule(displays, std::slice::from_ref(&space))
 }
 
 /// [`owner_display`] applied to a window's Space list: the same three tiers,
@@ -48,17 +79,43 @@ pub fn owner_display_for_any<'a>(
     displays: &'a [DisplayInfo],
     spaces: &[SpaceId],
 ) -> Option<&'a DisplayInfo> {
+    owner_display_for_any_with_rule(displays, spaces).map(|owned| owned.display)
+}
+
+/// [`owner_display_for_any`] with the rule tier it matched.
+pub fn owner_display_for_any_with_rule<'a>(
+    displays: &'a [DisplayInfo],
+    spaces: &[SpaceId],
+) -> Option<OwnedDisplay<'a>> {
+    let showing_count = displays
+        .iter()
+        .filter(|display| shows_any(display, spaces))
+        .count();
+    if showing_count > 0 {
+        let display = displays
+            .iter()
+            .find(|display| display.is_active && shows_any(display, spaces))
+            .or_else(|| displays.iter().find(|display| shows_any(display, spaces)))?;
+        return Some(OwnedDisplay {
+            display,
+            rule: if showing_count > 1 && display.is_active {
+                OwnerRule::ActiveShowing
+            } else {
+                OwnerRule::Showing
+            },
+        });
+    }
     displays
         .iter()
-        .find(|display| display.is_active && shows_any(display, spaces))
-        .or_else(|| displays.iter().find(|display| shows_any(display, spaces)))
-        .or_else(|| {
-            displays.iter().find(|display| {
-                display
-                    .spaces
-                    .as_ref()
-                    .is_some_and(|listed| listed.iter().any(|space| spaces.contains(&space.id)))
-            })
+        .find(|display| {
+            display
+                .spaces
+                .as_ref()
+                .is_some_and(|listed| listed.iter().any(|space| spaces.contains(&space.id)))
+        })
+        .map(|display| OwnedDisplay {
+            display,
+            rule: OwnerRule::ListedOnly,
         })
 }
 
@@ -366,6 +423,33 @@ mod tests {
         );
         let listed = display_named("listed", true, Some(1), &[1]);
         assert!(super::owner_display(&[listed], SpaceId(1)).is_some());
+    }
+
+    #[test]
+    fn owner_rule_reports_which_tier_named_the_display() {
+        let single = [display_named("only", true, Some(1), &[1, 2])];
+        assert_eq!(
+            super::owner_display_with_rule(&single, SpaceId(1)).map(|owned| owned.rule),
+            Some(super::OwnerRule::Showing)
+        );
+        assert_eq!(
+            super::owner_display_with_rule(&single, SpaceId(2)).map(|owned| owned.rule),
+            Some(super::OwnerRule::ListedOnly),
+            "a background Space is owned by inventory order, not by showing"
+        );
+
+        let shared = [
+            display_named("left", false, Some(1), &[1]),
+            display_named("right", true, Some(1), &[1]),
+        ];
+        assert_eq!(
+            super::owner_display_with_rule(&shared, SpaceId(1))
+                .map(|owned| (owned.display.id.0.as_str(), owned.rule)),
+            Some(("right", super::OwnerRule::ActiveShowing)),
+            "two displays show the Space, so the active one wins"
+        );
+
+        assert!(super::owner_display_with_rule(&[], SpaceId(1)).is_none());
     }
 
     #[test]

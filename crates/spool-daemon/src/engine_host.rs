@@ -136,6 +136,10 @@ struct DumpWindowPlacement<'a> {
     real_bounds: Option<Rect>,
     memory: &'a spool_domain::LayoutMemory,
     focus_owner: &'a FocusOwner,
+    /// The owning display of the Known Space, and the rule tier that named it.
+    /// Both are `None` for an unowned Space.
+    display_id: Option<&'a str>,
+    owner_rule: Option<spool_ipc::DumpOwnerRule>,
 }
 
 impl LayoutGeometryEcho {
@@ -2280,6 +2284,16 @@ where
         }
     }
 
+    /// The display `status` reports as the current focus display (spec §3.5).
+    ///
+    /// `None` only when the display inventory itself is unreadable; an
+    /// unreadable focus window resolves through the documented fallback chain
+    /// instead of being reported as a display it is not.
+    pub(crate) fn current_focus_display_id(&self) -> Option<DisplayId> {
+        let displays = self.desktop.displays().ok()?;
+        self.focus_display(&displays).map(|display| display.id)
+    }
+
     fn focus_display(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
         let focused_spaces = match self.engine.focus_owner() {
             FocusOwner::Floating(window_id) => {
@@ -2349,46 +2363,68 @@ where
     /// snapshot preparation/commit, and reconcile scheduling. A `dump` must
     /// never turn a diagnostics command into an AX read or a layout write.
     pub(crate) fn dump_snapshot(&self) -> spool_ipc::DumpSnapshot {
-        let displays = self.desktop.displays().unwrap_or_default();
-        let active_display = displays.iter().find(|display| display.is_active);
+        let (displays, displays_readable) = match self.desktop.displays() {
+            Ok(displays) => (displays, true),
+            Err(error) => {
+                self.report_error("dump display inventory unreadable", error.to_string());
+                (Vec::new(), false)
+            }
+        };
         let initialized_spaces = self.engine.initialized_spaces();
-        let mut spaces_by_display = BTreeMap::<String, Vec<SpaceId>>::new();
+        let mut spaces_by_display = BTreeMap::<
+            String,
+            Vec<(
+                SpaceId,
+                spool_domain::OwnerRule,
+                Option<spool_ipc::DumpSpaceKind>,
+            )>,
+        >::new();
+        let mut unowned_spaces = Vec::<SpaceId>::new();
+        let mut placed = BTreeSet::<SpaceId>::new();
 
         for display in &displays {
-            let Some(spaces) = &display.spaces else {
+            let Some(listed) = &display.spaces else {
                 continue;
             };
-            for space in spaces {
+            for space in listed {
+                if !placed.insert(space.id) {
+                    continue;
+                }
                 // A Space shared by several displays is grouped under the one
                 // that owns it, the same answer presentation and restore use
-                // (ADR-0035). The old "first display listing it" scan is gone.
-                let Some(owner) = spool_domain::owner_display(&displays, space.id) else {
-                    continue;
-                };
-                let entry = spaces_by_display.entry(owner.id.0.clone()).or_default();
-                if !entry.contains(&space.id) {
-                    entry.push(space.id);
+                // (ADR-0035). The rule tier travels with the group so the dump
+                // can say why this display was chosen.
+                match spool_domain::owner_display_with_rule(&displays, space.id) {
+                    Some(owned) => spaces_by_display
+                        .entry(owned.display.id.0.clone())
+                        .or_default()
+                        .push((space.id, owned.rule, Some(dump_space_kind(space.kind)))),
+                    None => unowned_spaces.push(space.id),
                 }
             }
         }
-        let fallback_display_id = active_display
-            .or_else(|| displays.first())
-            .map(|display| display.id.0.clone());
+        // A Known Space can outlive the display inventory that listed it (a
+        // full-screen Space exiting, an unreadable inventory). Group it by the
+        // same rule; when no display owns it, report it as unowned instead of
+        // silently attaching it to the active display.
         for space in &initialized_spaces {
-            if spool_domain::owner_display(&displays, *space).is_some() {
+            if !placed.insert(*space) {
                 continue;
             }
-            if let Some(display_id) = fallback_display_id.as_ref() {
-                spaces_by_display
-                    .entry(display_id.clone())
+            match spool_domain::owner_display_with_rule(&displays, *space) {
+                Some(owned) => spaces_by_display
+                    .entry(owned.display.id.0.clone())
                     .or_default()
-                    .push(*space);
+                    .push((*space, owned.rule, None)),
+                None => unowned_spaces.push(*space),
             }
         }
         for spaces in spaces_by_display.values_mut() {
-            spaces.sort_unstable();
-            spaces.dedup();
+            spaces.sort_by_key(|(space, _, _)| *space);
+            spaces.dedup_by_key(|(space, _, _)| *space);
         }
+        unowned_spaces.sort_unstable();
+        unowned_spaces.dedup();
 
         // The AX facts trail Spool's own window writes until the next snapshot
         // generation publishes. A dump is a diagnostic, so prefer the immediate
@@ -2427,11 +2463,12 @@ where
         let mut dump_displays = Vec::with_capacity(displays.len());
         for display in &displays {
             let mut dump_spaces = Vec::new();
-            if let Some(spaces) = spaces_by_display.get(&display.id.0) {
-                for space in spaces {
+            if let Some(spaces) = spaces_by_display.remove(&display.id.0) {
+                for (space, rule, kind) in spaces {
                     dump_spaces.push(self.dump_space(
-                        *space,
-                        display,
+                        space,
+                        Some((display, rule)),
+                        kind,
                         &window_bounds,
                         visible_spaces.as_ref(),
                         &mut unreadable_membership,
@@ -2444,8 +2481,20 @@ where
                 frame: dump_rect(display.frame),
                 active: display.is_active,
                 main: display.is_active,
+                spaces_readable: display.spaces.is_some(),
                 spaces: dump_spaces,
             });
+        }
+        let mut dump_unowned_spaces = Vec::with_capacity(unowned_spaces.len());
+        for space in unowned_spaces {
+            dump_unowned_spaces.push(self.dump_space(
+                space,
+                None,
+                None,
+                &window_bounds,
+                visible_spaces.as_ref(),
+                &mut unreadable_membership,
+            ));
         }
         if !unreadable_membership.is_empty() {
             self.report_error(
@@ -2456,25 +2505,39 @@ where
 
         spool_ipc::DumpSnapshot {
             schema: spool_ipc::RPC_SCHEMA.into(),
+            displays_readable,
             displays: dump_displays,
+            unowned_spaces: dump_unowned_spaces,
         }
     }
 
     fn dump_space(
         &self,
         space: SpaceId,
-        display: &DisplayInfo,
+        owner: Option<(&DisplayInfo, spool_domain::OwnerRule)>,
+        kind: Option<spool_ipc::DumpSpaceKind>,
         window_bounds: &HashMap<WindowId, Rect>,
         visible_spaces: Option<&BTreeSet<SpaceId>>,
         unreadable_membership: &mut Vec<WindowId>,
     ) -> spool_ipc::DumpSpace {
+        let (display_id, owner_rule, current) = match owner {
+            Some((display, rule)) => (
+                Some(display.id.0.clone()),
+                Some(dump_owner_rule(rule)),
+                display.current_space == Some(space),
+            ),
+            None => (None, None, false),
+        };
         let focus_owner = self.engine.focus_owner_for_space(space);
         let view = self.engine.view(space);
         let mut windows = Vec::new();
 
         if let Some(view) = view {
             let tree = view.spine_tree();
-            let layouts = tree.compute_layout(display.visible_frame);
+            // Layout is computed against the owning display's visible frame.
+            // An unowned Space has no display to clamp against, so it reports
+            // no computed layout rather than borrowing a guessed one.
+            let layouts = owner.map(|(display, _)| tree.compute_layout(display.visible_frame));
             let chain = view.window_chain();
             for (slot, entry) in chain.entries().iter().enumerate() {
                 let node_id = tree
@@ -2487,10 +2550,16 @@ where
                     DumpWindowPlacement {
                         slot: Some(slot),
                         layer: spool_ipc::DumpLayer::Tiling,
-                        layout: node_id.and_then(|node_id| layouts.get(&node_id).copied()),
+                        layout: node_id.and_then(|node_id| {
+                            layouts
+                                .as_ref()
+                                .and_then(|layouts| layouts.get(&node_id).copied())
+                        }),
                         real_bounds: window_bounds.get(&entry.window_id).copied(),
                         memory: view.layout_memory(),
                         focus_owner: &focus_owner,
+                        display_id: display_id.as_deref(),
+                        owner_rule,
                     },
                     visible_spaces,
                     unreadable_membership,
@@ -2519,6 +2588,8 @@ where
                             real_bounds: window_bounds.get(window_id).copied(),
                             memory: view.layout_memory(),
                             focus_owner: &focus_owner,
+                            display_id: display_id.as_deref(),
+                            owner_rule,
                         },
                         visible_spaces,
                         unreadable_membership,
@@ -2529,8 +2600,11 @@ where
 
         let mut dump_space = spool_ipc::DumpSpace {
             id: space.0,
-            current: self.engine.current_space() == Some(space),
-            display_id: display.id.0.clone(),
+            current,
+            engine_current: self.engine.current_space() == Some(space),
+            display_id,
+            kind,
+            owner_rule,
             windows,
         };
         dump_space.sort_windows();
@@ -2552,6 +2626,8 @@ where
             real_bounds,
             memory,
             focus_owner,
+            display_id,
+            owner_rule,
         } = placement;
         let cached = self.desktop.recent_window_snapshot(window_id);
         let parked_frame = memory.parked_frame(window_id);
@@ -2564,14 +2640,18 @@ where
             && cached.as_ref().is_some_and(|snapshot| {
                 snapshot.is_on_screen && !snapshot.is_minimized && !snapshot.is_hidden
             });
-        let space_scope = match self.desktop.spaces_of_window(window_id) {
-            Ok(Some(spaces)) => {
-                visible_spaces.map(|visible| spaces.iter().any(|space| visible.contains(space)))
-            }
-            Ok(None) => None,
+        // One read answers both the Space-scoped visibility and the live Space
+        // attribution. `null` is "unreadable"; an empty list is a readable
+        // "no Space claims this window".
+        let (space_scope, live_spaces) = match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) => (
+                visible_spaces.map(|visible| spaces.iter().any(|space| visible.contains(space))),
+                Some(spaces.into_iter().map(|space| space.0).collect::<Vec<_>>()),
+            ),
+            Ok(None) => (None, None),
             Err(_) => {
                 unreadable_membership.push(window_id);
-                None
+                (None, None)
             }
         };
         let visible = match space_scope {
@@ -2588,6 +2668,9 @@ where
         spool_ipc::DumpWindow {
             window_id: window_id.0,
             space_id: space.0,
+            display_id: display_id.map(str::to_owned),
+            owner_rule,
+            live_spaces,
             standin_real_window_id: standin.then_some(window_id.0),
             slot,
             layer,
@@ -4609,6 +4692,22 @@ pub(super) fn restore_settle_delay() -> std::time::Duration {
 #[cfg(not(test))]
 pub(super) fn restore_settle_delay() -> std::time::Duration {
     spool_domain::RESTORE_SETTLE
+}
+
+fn dump_space_kind(kind: spool_domain::SpaceType) -> spool_ipc::DumpSpaceKind {
+    match kind {
+        spool_domain::SpaceType::UserDesktop => spool_ipc::DumpSpaceKind::UserDesktop,
+        spool_domain::SpaceType::FullscreenApp => spool_ipc::DumpSpaceKind::FullscreenApp,
+        spool_domain::SpaceType::Other(_) => spool_ipc::DumpSpaceKind::Other,
+    }
+}
+
+fn dump_owner_rule(rule: spool_domain::OwnerRule) -> spool_ipc::DumpOwnerRule {
+    match rule {
+        spool_domain::OwnerRule::Showing => spool_ipc::DumpOwnerRule::Showing,
+        spool_domain::OwnerRule::ActiveShowing => spool_ipc::DumpOwnerRule::ActiveShowing,
+        spool_domain::OwnerRule::ListedOnly => spool_ipc::DumpOwnerRule::ListedOnly,
+    }
 }
 
 fn dump_rect(rect: Rect) -> spool_ipc::DumpRect {

@@ -734,6 +734,9 @@ struct DaemonStatusSnapshot {
     tiled_count: usize,
     floating_count: usize,
     focused_window_id: Option<spool_domain::WindowId>,
+    /// The display the engine currently treats as the focus display (§3.5).
+    /// `null` means the display inventory was unreadable, not "no display".
+    focus_display_id: Option<spool_domain::DisplayId>,
     engine_loop: EngineLoopStatus,
 }
 
@@ -746,6 +749,7 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
         tiled_count,
         floating_count,
         focused_window_id,
+        focus_display_id,
         engine_loop,
     } = snapshot;
     json!({
@@ -763,6 +767,7 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
         "focusedWindowID": focused_window_id
             .map(|window_id| window_id.0.to_string())
             .unwrap_or_else(|| "none".into()),
+        "focusDisplayID": focus_display_id.map(|display_id| display_id.0),
         "engineLoop": engine_loop,
     })
 }
@@ -822,6 +827,7 @@ fn dispatch_value(
                 tiled_count: engine.tiled_window_count(),
                 floating_count: engine.floating_window_count(),
                 focused_window_id: engine.focused_window_id(),
+                focus_display_id: engine.current_focus_display_id(),
                 engine_loop: engine.engine_loop_status(engine_loop.clone()),
             }),
         ),
@@ -1554,6 +1560,7 @@ mod tests {
             tiled_count: 3,
             floating_count: 1,
             focused_window_id: Some(spool_domain::WindowId(42)),
+            focus_display_id: Some(spool_domain::DisplayId("left".into())),
             engine_loop,
         });
 
@@ -1577,6 +1584,7 @@ mod tests {
         assert_eq!(payload["tilingEnabled"], true);
         assert_eq!(payload["effectiveTilingEnabled"], false);
         assert_eq!(payload["pauseReason"], "stageManager");
+        assert_eq!(payload["focusDisplayID"], "left");
     }
 
     #[test]

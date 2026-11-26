@@ -224,7 +224,15 @@ mod tests {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DumpSnapshot {
     pub schema: String,
+    /// `false` when the display inventory read failed. `displays` is then empty
+    /// because the fact is unreadable, not because the machine has no display.
+    #[serde(default = "default_true")]
+    pub displays_readable: bool,
     pub displays: Vec<DumpDisplay>,
+    /// Known Spaces no display lists. They are reported here with their
+    /// windows instead of being attached to a guessed display.
+    #[serde(default)]
+    pub unowned_spaces: Vec<DumpSpace>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -234,15 +242,53 @@ pub struct DumpDisplay {
     pub frame: DumpRect,
     pub active: bool,
     pub main: bool,
+    /// `false` when this display's Space inventory was unreadable, so an empty
+    /// `spaces` list means "unknown", not "this display lists no Space".
+    #[serde(default = "default_true")]
+    pub spaces_readable: bool,
     pub spaces: Vec<DumpSpace>,
+}
+
+fn default_true() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DumpSpace {
     pub id: u64,
+    /// Whether the display that owns this Space is currently showing it.
     pub current: bool,
-    pub display_id: String,
+    /// Whether the engine's own current Space is this one. Kept separate from
+    /// `current` because the engine can lag the display's live answer.
+    pub engine_current: bool,
+    /// The owning display; `null` when no display lists the Space.
+    pub display_id: Option<String>,
+    /// The Space kind from the owning display's inventory; `null` when the
+    /// inventory does not list the Space, so the kind is unknown.
+    pub kind: Option<DumpSpaceKind>,
+    /// Which tier of the ownership rule named the display.
+    pub owner_rule: Option<DumpOwnerRule>,
     pub windows: Vec<DumpWindow>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DumpSpaceKind {
+    UserDesktop,
+    FullscreenApp,
+    Other,
+}
+
+/// The ownership-rule tier that named a Space's display (ADR-0035).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DumpOwnerRule {
+    /// A display is showing the Space; no active-display tie-break was needed.
+    Showing,
+    /// Several displays are showing the Space; the active one owns it.
+    ActiveShowing,
+    /// No display is showing the Space; the first display listing it owns it.
+    ListedOnly,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -285,7 +331,16 @@ pub struct DumpFactAge {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DumpWindow {
     pub window_id: u32,
+    /// The Known Space this window is managed under; always the Space whose
+    /// `windows` list contains it.
     pub space_id: u64,
+    /// The display that owns `space_id`; `null` when the Space has no owner.
+    pub display_id: Option<String>,
+    /// The ownership-rule tier that named `display_id`.
+    pub owner_rule: Option<DumpOwnerRule>,
+    /// The window's live Space attribution. `null` means the platform could not
+    /// read it; an empty list is a readable "no Space claims it".
+    pub live_spaces: Option<Vec<u64>>,
     pub standin_real_window_id: Option<u32>,
     pub slot: Option<usize>,
     pub layer: DumpLayer,
@@ -349,6 +404,9 @@ mod dump_tests {
         DumpWindow {
             window_id,
             space_id: 1,
+            display_id: Some("main".into()),
+            owner_rule: Some(super::DumpOwnerRule::Showing),
+            live_spaces: Some(vec![1]),
             standin_real_window_id: None,
             slot,
             layer,
@@ -373,19 +431,25 @@ mod dump_tests {
     fn dump_json_is_snake_case_and_missing_fields_are_null() {
         let snapshot = DumpSnapshot {
             schema: "spool-rpc-v1".into(),
+            displays_readable: true,
             displays: vec![DumpDisplay {
                 display_id: "main".into(),
                 name: "Main".into(),
                 frame: DumpRect::new(0.0, 0.0, 1920.0, 1080.0),
                 active: true,
                 main: true,
+                spaces_readable: true,
                 spaces: vec![DumpSpace {
                     id: 1,
                     current: true,
-                    display_id: "main".into(),
+                    engine_current: true,
+                    display_id: Some("main".into()),
+                    kind: Some(super::DumpSpaceKind::UserDesktop),
+                    owner_rule: Some(super::DumpOwnerRule::Showing),
                     windows: vec![window(3, DumpLayer::Tiling, Some(0))],
                 }],
             }],
+            unowned_spaces: Vec::new(),
         };
         let value = serde_json::to_value(&snapshot).unwrap();
         assert!(value.get("display_id").is_none());
@@ -393,9 +457,15 @@ mod dump_tests {
         assert_eq!(display["display_id"], "main");
         let space = &display["spaces"][0];
         assert_eq!(space["display_id"], "main");
+        assert_eq!(space["engine_current"], true);
+        assert_eq!(space["kind"], "user_desktop");
+        assert_eq!(space["owner_rule"], "showing");
         let window = &space["windows"][0];
         assert_eq!(window["window_id"], 3);
         assert_eq!(window["space_id"], 1);
+        assert_eq!(window["display_id"], "main");
+        assert_eq!(window["owner_rule"], "showing");
+        assert_eq!(window["live_spaces"], serde_json::json!([1]));
         assert!(window["app_name"].is_null());
         assert!(window["title"].is_null());
         assert!(window["layout"].is_null());
@@ -411,7 +481,10 @@ mod dump_tests {
         let mut space = DumpSpace {
             id: 1,
             current: true,
-            display_id: "main".into(),
+            engine_current: true,
+            display_id: Some("main".into()),
+            kind: Some(super::DumpSpaceKind::UserDesktop),
+            owner_rule: Some(super::DumpOwnerRule::Showing),
             windows: vec![
                 window(9, DumpLayer::Floating, None),
                 window(2, DumpLayer::Tiling, Some(1)),

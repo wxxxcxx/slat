@@ -1,4 +1,7 @@
-use spool_ipc::{DumpDisplay, DumpLayer, DumpRect, DumpSnapshot, DumpWindow};
+use spool_ipc::{
+    DumpDisplay, DumpLayer, DumpOwnerRule, DumpRect, DumpSnapshot, DumpSpace, DumpSpaceKind,
+    DumpWindow,
+};
 use std::fmt::Write;
 
 const INDENT: &str = "  ";
@@ -8,11 +11,13 @@ const DETAIL_INDENT: &str = "      ";
 pub(crate) fn render_dump(snapshot: &DumpSnapshot) -> String {
     let mut output = String::new();
     writeln!(output, "Dump (schema {})", snapshot.schema).unwrap();
-    if snapshot.displays.is_empty() {
+    if !snapshot.displays_readable {
+        writeln!(output, "(display inventory unavailable)").unwrap();
+    } else if snapshot.displays.is_empty() && snapshot.unowned_spaces.is_empty() {
         writeln!(output, "(no displays)").unwrap();
         return output;
     }
-    let widths = window_widths(&snapshot.displays);
+    let widths = window_widths(&snapshot.displays, &snapshot.unowned_spaces);
     for display in &snapshot.displays {
         writeln!(
             output,
@@ -24,25 +29,45 @@ pub(crate) fn render_dump(snapshot: &DumpSnapshot) -> String {
             yes_no(display.main),
         )
         .unwrap();
+        if !display.spaces_readable {
+            writeln!(output, "{INDENT}(Space inventory unavailable)").unwrap();
+        } else if display.spaces.is_empty() {
+            writeln!(output, "{INDENT}(no Spaces listed)").unwrap();
+        }
         for space in &display.spaces {
-            writeln!(
-                output,
-                "{INDENT}Space #{:<3} display={} current={}",
-                space.id,
-                space.display_id,
-                yes_no(space.current)
-            )
-            .unwrap();
-            if space.windows.is_empty() {
-                writeln!(output, "{WINDOW_INDENT}(no managed windows)").unwrap();
-                continue;
-            }
-            for window in &space.windows {
-                write_window(&mut output, window, &widths);
-            }
+            write_space(&mut output, space, &widths);
+        }
+    }
+    // A Known Space whose display is unknown is reported, not dropped or
+    // guessed onto the active display.
+    if !snapshot.unowned_spaces.is_empty() {
+        writeln!(output, "Unowned Spaces (no display lists them)").unwrap();
+        for space in &snapshot.unowned_spaces {
+            write_space(&mut output, space, &widths);
         }
     }
     output
+}
+
+fn write_space(output: &mut String, space: &DumpSpace, widths: &WindowWidths) {
+    writeln!(
+        output,
+        "{INDENT}Space #{:<3} display={} current={} engine_current={} kind={} owner={}",
+        space.id,
+        space.display_id.as_deref().unwrap_or("-"),
+        yes_no(space.current),
+        yes_no(space.engine_current),
+        kind_label(space.kind),
+        owner_label(space.owner_rule),
+    )
+    .unwrap();
+    if space.windows.is_empty() {
+        writeln!(output, "{WINDOW_INDENT}(no managed windows)").unwrap();
+        return;
+    }
+    for window in &space.windows {
+        write_window(output, window, widths);
+    }
 }
 
 struct WindowWidths {
@@ -55,7 +80,7 @@ struct WindowWidths {
     layout: usize,
 }
 
-fn window_widths(displays: &[DumpDisplay]) -> WindowWidths {
+fn window_widths(displays: &[DumpDisplay], unowned: &[DumpSpace]) -> WindowWidths {
     let mut widths = WindowWidths {
         slot: "slot".len(),
         layer: "layer".len(),
@@ -65,19 +90,21 @@ fn window_widths(displays: &[DumpDisplay]) -> WindowWidths {
         title: "title".len(),
         layout: "layout".len(),
     };
-    for display in displays {
-        for space in &display.spaces {
-            for window in &space.windows {
-                widths.slot = widths.slot.max(slot_label(window).len());
-                widths.layer = widths.layer.max(layer_label(window.layer).len());
-                widths.standin = widths.standin.max(standin_label(window).len());
-                widths.window_id = widths.window_id.max(format!("#{}", window.window_id).len());
-                widths.app = widths.app.max(app_label(window).len());
-                widths.title = widths.title.max(title_label(window).len());
-                widths.layout = widths
-                    .layout
-                    .max(format!("layout={}", format_rect(window.layout)).len());
-            }
+    let spaces = displays
+        .iter()
+        .flat_map(|display| display.spaces.iter())
+        .chain(unowned.iter());
+    for space in spaces {
+        for window in &space.windows {
+            widths.slot = widths.slot.max(slot_label(window).len());
+            widths.layer = widths.layer.max(layer_label(window.layer).len());
+            widths.standin = widths.standin.max(standin_label(window).len());
+            widths.window_id = widths.window_id.max(format!("#{}", window.window_id).len());
+            widths.app = widths.app.max(app_label(window).len());
+            widths.title = widths.title.max(title_label(window).len());
+            widths.layout = widths
+                .layout
+                .max(format!("layout={}", format_rect(window.layout)).len());
         }
     }
     widths
@@ -107,12 +134,15 @@ fn write_window(output: &mut String, window: &DumpWindow, widths: &WindowWidths)
     .unwrap();
     writeln!(
         output,
-        "{DETAIL_INDENT}pid={}  onscreen={}  {}  visible={}  space=#{}  standin-real={}  parked-at={}  slot-profile={}  ignored={}",
+        "{DETAIL_INDENT}pid={}  onscreen={}  {}  visible={}  space=#{}  display={}  owner={}  live={}  standin-real={}  parked-at={}  slot-profile={}  ignored={}",
         optional_number(window.pid),
         yes_no(window.onscreen),
         facts_label(window),
         visibility_label(window.visible),
         window.space_id,
+        window.display_id.as_deref().unwrap_or("-"),
+        owner_label(window.owner_rule),
+        live_label(window.live_spaces.as_deref()),
         window
             .standin_real_window_id
             .map(|id| format!("#{id}"))
@@ -242,6 +272,42 @@ fn yes_no(value: bool) -> &'static str {
     if value { "yes" } else { "no" }
 }
 
+/// `unknown` is a missing fact (the owning display's inventory does not list
+/// the Space), not a fourth Space kind.
+fn kind_label(kind: Option<DumpSpaceKind>) -> &'static str {
+    match kind {
+        Some(DumpSpaceKind::UserDesktop) => "desktop",
+        Some(DumpSpaceKind::FullscreenApp) => "fullscreen",
+        Some(DumpSpaceKind::Other) => "other",
+        None => "unknown",
+    }
+}
+
+fn owner_label(rule: Option<DumpOwnerRule>) -> &'static str {
+    match rule {
+        Some(DumpOwnerRule::Showing) => "showing",
+        Some(DumpOwnerRule::ActiveShowing) => "active-showing",
+        Some(DumpOwnerRule::ListedOnly) => "listed-only",
+        None => "unknown",
+    }
+}
+
+/// `live` is the window's live Space attribution: `[..]` when readable, `[]`
+/// when readable and empty, `unknown` when the platform could not answer.
+fn live_label(spaces: Option<&[u64]>) -> String {
+    match spaces {
+        Some(spaces) => format!(
+            "[{}]",
+            spaces
+                .iter()
+                .map(u64::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
+        ),
+        None => "unknown".into(),
+    }
+}
+
 /// The Space-scoped `visible` field is a tri-state: `unknown` is a readable
 /// answer meaning the Space facts could not be read, not a missing value.
 fn visibility_label(value: Option<bool>) -> &'static str {
@@ -265,6 +331,9 @@ mod tests {
         DumpWindow {
             window_id,
             space_id: 1,
+            display_id: Some("main".into()),
+            owner_rule: Some(DumpOwnerRule::Showing),
+            live_spaces: Some(vec![1]),
             standin_real_window_id: None,
             slot: Some(slot),
             layer: DumpLayer::Tiling,
@@ -289,6 +358,9 @@ mod tests {
         DumpWindow {
             window_id,
             space_id: 1,
+            display_id: Some("main".into()),
+            owner_rule: Some(DumpOwnerRule::Showing),
+            live_spaces: Some(vec![1]),
             standin_real_window_id: None,
             slot: None,
             layer: DumpLayer::Floating,
@@ -313,20 +385,26 @@ mod tests {
         let mut space = DumpSpace {
             id: 1,
             current: true,
-            display_id: "main".into(),
+            engine_current: true,
+            display_id: Some("main".into()),
+            kind: Some(DumpSpaceKind::UserDesktop),
+            owner_rule: Some(DumpOwnerRule::Showing),
             windows,
         };
         space.sort_windows();
         DumpSnapshot {
             schema: "spool-rpc-v1".into(),
+            displays_readable: true,
             displays: vec![DumpDisplay {
                 display_id: "main".into(),
                 name: "Main".into(),
                 frame: rect(0.0, 0.0, 1920.0, 1080.0),
                 active: true,
                 main: true,
+                spaces_readable: true,
                 spaces: vec![space],
             }],
+            unowned_spaces: Vec::new(),
         }
     }
 
@@ -481,6 +559,194 @@ mod tests {
         let output = render_dump(&single_space(vec![standin]));
         assert!(output.contains("yes>#7"), "{output}");
         assert!(output.contains("standin-real=#7"), "{output}");
+    }
+
+    fn space(
+        id: u64,
+        display_id: Option<&str>,
+        current: bool,
+        kind: Option<DumpSpaceKind>,
+        rule: Option<DumpOwnerRule>,
+        windows: Vec<DumpWindow>,
+    ) -> DumpSpace {
+        let mut space = DumpSpace {
+            id,
+            current,
+            engine_current: current,
+            display_id: display_id.map(str::to_owned),
+            kind,
+            owner_rule: rule,
+            windows,
+        };
+        space.sort_windows();
+        space
+    }
+
+    fn display(
+        id: &str,
+        name: &str,
+        x: f64,
+        width: f64,
+        active: bool,
+        spaces: Vec<DumpSpace>,
+    ) -> DumpDisplay {
+        DumpDisplay {
+            display_id: id.into(),
+            name: name.into(),
+            frame: rect(x, 0.0, width, 1080.0),
+            active,
+            main: active,
+            spaces_readable: true,
+            spaces,
+        }
+    }
+
+    fn dual_display_snapshot() -> DumpSnapshot {
+        let mut left_window = tiling_window(4, 0, true);
+        left_window.space_id = 1;
+        left_window.display_id = Some("left".into());
+        let mut fullscreen_window = tiling_window(5, 0, false);
+        fullscreen_window.space_id = 3;
+        fullscreen_window.display_id = Some("left".into());
+        fullscreen_window.owner_rule = Some(DumpOwnerRule::ListedOnly);
+        fullscreen_window.live_spaces = None;
+        let mut right_window = floating_window(6);
+        right_window.space_id = 2;
+        right_window.display_id = Some("right".into());
+        let mut unowned_window = floating_window(7);
+        unowned_window.space_id = 9;
+        unowned_window.display_id = None;
+        unowned_window.owner_rule = None;
+        unowned_window.live_spaces = Some(vec![]);
+
+        DumpSnapshot {
+            schema: "spool-rpc-v1".into(),
+            displays_readable: true,
+            displays: vec![
+                display(
+                    "left",
+                    "Left",
+                    0.0,
+                    1000.0,
+                    true,
+                    vec![
+                        space(
+                            1,
+                            Some("left"),
+                            true,
+                            Some(DumpSpaceKind::UserDesktop),
+                            Some(DumpOwnerRule::Showing),
+                            vec![left_window],
+                        ),
+                        space(
+                            3,
+                            Some("left"),
+                            false,
+                            Some(DumpSpaceKind::FullscreenApp),
+                            Some(DumpOwnerRule::ListedOnly),
+                            vec![fullscreen_window],
+                        ),
+                    ],
+                ),
+                display(
+                    "right",
+                    "Right",
+                    1000.0,
+                    1200.0,
+                    false,
+                    vec![space(
+                        2,
+                        Some("right"),
+                        true,
+                        Some(DumpSpaceKind::UserDesktop),
+                        Some(DumpOwnerRule::Showing),
+                        vec![right_window],
+                    )],
+                ),
+            ],
+            unowned_spaces: vec![space(9, None, false, None, None, vec![unowned_window])],
+        }
+    }
+
+    /// The JSON and text projections must name the same display, Space, kind
+    /// and ownership tier for the same two fake displays.
+    #[test]
+    fn dual_display_json_and_text_agree_on_grouping_current_kind_and_owner() {
+        let snapshot = dual_display_snapshot();
+        let value = serde_json::to_value(&snapshot).unwrap();
+        assert_eq!(value["displays"][0]["display_id"], "left");
+        assert_eq!(value["displays"][0]["spaces"][0]["current"], true);
+        assert_eq!(value["displays"][0]["spaces"][0]["kind"], "user_desktop");
+        assert_eq!(value["displays"][0]["spaces"][0]["owner_rule"], "showing");
+        assert_eq!(value["displays"][0]["spaces"][1]["kind"], "fullscreen_app");
+        assert_eq!(
+            value["displays"][0]["spaces"][1]["owner_rule"],
+            "listed_only"
+        );
+        assert_eq!(value["displays"][1]["spaces"][0]["id"], 2);
+        assert_eq!(value["unowned_spaces"][0]["id"], 9);
+        assert!(value["unowned_spaces"][0]["display_id"].is_null());
+        assert!(value["unowned_spaces"][0]["owner_rule"].is_null());
+        assert!(
+            value["unowned_spaces"][0]["windows"][0]["live_spaces"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+
+        let output = render_dump(&snapshot);
+        assert!(output.contains("Display left \"Left\""), "{output}");
+        assert!(
+            output.contains("Space #1")
+                && output.contains(
+                    "display=left current=yes engine_current=yes kind=desktop owner=showing"
+                ),
+            "{output}"
+        );
+        assert!(
+            output.contains("Space #3")
+                && output.contains(
+                    "display=left current=no engine_current=no kind=fullscreen owner=listed-only"
+                ),
+            "a full-screen Space is recognizable at a glance:\n{output}"
+        );
+        assert!(output.contains("Display right \"Right\""), "{output}");
+        assert!(
+            output.contains("Unowned Spaces (no display lists them)"),
+            "{output}"
+        );
+        assert!(
+            output.contains("display=- current=no engine_current=no kind=unknown owner=unknown"),
+            "{output}"
+        );
+        assert!(
+            output.contains("live=unknown"),
+            "unreadable live Spaces are explicit:\n{output}"
+        );
+        assert!(
+            output.contains("live=[]"),
+            "a readable empty attribution prints []:\n{output}"
+        );
+    }
+
+    #[test]
+    fn unreadable_inventories_are_stated_instead_of_looking_empty() {
+        let mut snapshot = single_space(vec![tiling_window(4, 0, true)]);
+        snapshot.displays_readable = false;
+        snapshot.displays.clear();
+        snapshot.unowned_spaces.clear();
+        let output = render_dump(&snapshot);
+        assert!(
+            output.contains("(display inventory unavailable)"),
+            "{output}"
+        );
+        assert!(!output.contains("(no displays)"), "{output}");
+
+        let mut snapshot = single_space(vec![tiling_window(4, 0, true)]);
+        snapshot.displays[0].spaces_readable = false;
+        snapshot.displays[0].spaces.clear();
+        let output = render_dump(&snapshot);
+        assert!(output.contains("(Space inventory unavailable)"), "{output}");
     }
 
     #[test]
