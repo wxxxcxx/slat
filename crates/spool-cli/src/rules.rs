@@ -92,7 +92,7 @@ fn explain(raw_window: &str, socket: &Path) -> i32 {
         Ok(response) => response,
         Err(_) => {
             println!("{DAEMON_UNAVAILABLE}");
-            return 0;
+            return 1;
         }
     };
     if !response.success {
@@ -111,7 +111,9 @@ fn explain(raw_window: &str, socket: &Path) -> i32 {
         }
     };
     println!("{}", render_explain(&report));
-    if report.exists == Some(false) { 1 } else { 0 }
+    // Only a readable, existing window is a successful explanation. Not-found
+    // and unreadable facts are "did not do it", not success.
+    if report.exists == Some(true) { 0 } else { 1 }
 }
 
 fn undo(raw_window: &str, socket: &Path) -> i32 {
@@ -130,7 +132,7 @@ fn undo(raw_window: &str, socket: &Path) -> i32 {
         Ok(response) => response,
         Err(_) => {
             println!("{DAEMON_UNAVAILABLE}");
-            return 0;
+            return 1;
         }
     };
     if !response.success {
@@ -257,9 +259,17 @@ fn render_undo(report: &RuleUndoReport) -> String {
         ""
     };
     match report.outcome.as_str() {
-        "moved" => format!("✅ Window #{window} moved back to {target}{from}.{cleared}"),
+        "moved" => format!(
+            "✅ Window #{window} moved back to {target}{from}.{cleared}{}",
+            detail_suffix(report)
+        ),
+        "partial" => format!(
+            "⚠️ Window #{window} moved back to {target}{from}, but not everything succeeded.{} Rule state cleared.",
+            detail_suffix(report)
+        ),
         "alreadyVisible" => format!(
-            "Window #{window} is already in the visible {target}; no move was needed.{cleared}"
+            "Window #{window} is already in the visible {target}; no move was needed.{cleared}{}",
+            detail_suffix(report)
         ),
         "notFound" => format!(
             "❌ Window #{window} does not exist in the current window inventory; nothing was changed."
@@ -630,6 +640,25 @@ mod tests {
     }
 
     #[test]
+    fn undo_partial_success_is_not_rendered_as_a_clean_move() {
+        let mut partial = undo("partial");
+        partial.detail = Some(
+            "the window moved back, but the engine membership will be corrected by the next reconcile"
+                .into(),
+        );
+        let rendered = render_undo(&partial);
+        assert!(rendered.contains("⚠️"), "{rendered}");
+        assert!(
+            rendered.contains("but not everything succeeded"),
+            "{rendered}"
+        );
+        assert!(
+            rendered.contains("the window moved back, but the engine membership"),
+            "the daemon's detail must reach the user: {rendered}"
+        );
+    }
+
+    #[test]
     fn undo_failures_are_explicit_and_never_claim_success() {
         let not_found = render_undo(&undo("notFound"));
         assert!(not_found.contains("does not exist"), "{not_found}");
@@ -681,11 +710,11 @@ mod tests {
         let _ = std::fs::remove_file(&socket);
         assert_eq!(
             run_with_socket(&["explain".to_owned(), "7".to_owned()], socket.clone()),
-            0
+            1
         );
         assert_eq!(
             run_with_socket(&["undo".to_owned(), "7".to_owned()], socket),
-            0
+            1
         );
     }
 
@@ -736,6 +765,58 @@ mod tests {
             server
                 .serve_next(|request| {
                     assert_eq!(request.method, "rulesUndo");
+                    (
+                        RPCResponse::success(request.id, serde_json::to_value(&report).unwrap()),
+                        AfterResponse::Continue,
+                    )
+                })
+                .unwrap();
+        });
+        let code = run_with_socket(&["undo".to_owned(), "7".to_owned()], socket.clone());
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(&socket);
+        assert_eq!(code, 1);
+    }
+
+    #[test]
+    fn explain_returns_nonzero_when_the_window_facts_are_unreadable() {
+        let socket = temp_socket("explain-unreadable");
+        let server = RpcServer::bind(&socket).unwrap();
+        let mut unreadable = report(None);
+        unreadable.exists = None;
+        unreadable.facts = None;
+        unreadable.notes = vec!["window facts are unreadable: timeout".into()];
+        let handle = std::thread::spawn(move || {
+            server
+                .serve_next(|request| {
+                    (
+                        RPCResponse::success(
+                            request.id,
+                            serde_json::to_value(&unreadable).unwrap(),
+                        ),
+                        AfterResponse::Continue,
+                    )
+                })
+                .unwrap();
+        });
+        let code = run_with_socket(&["explain".to_owned(), "7".to_owned()], socket.clone());
+        handle.join().unwrap();
+        let _ = std::fs::remove_file(&socket);
+        assert_eq!(code, 1);
+    }
+
+    #[test]
+    fn undo_partial_returns_nonzero_and_prints_the_detail() {
+        let socket = temp_socket("undo-partial");
+        let server = RpcServer::bind(&socket).unwrap();
+        let mut report = undo("partial");
+        report.detail = Some(
+            "the window moved back, but the engine membership will be corrected by the next reconcile"
+                .into(),
+        );
+        let handle = std::thread::spawn(move || {
+            server
+                .serve_next(|request| {
                     (
                         RPCResponse::success(request.id, serde_json::to_value(&report).unwrap()),
                         AfterResponse::Continue,

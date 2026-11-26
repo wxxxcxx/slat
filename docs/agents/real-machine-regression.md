@@ -366,7 +366,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Capability：Window rules undo returns a rule-moved window
 
 - Method：写一份临时 `init.lua`，规则按窗口标题匹配，把 helper 窗口以 `space = { index = N }, slot = 1` 移到活动显示器上第一个非当前 user Space（N 是该显示器自己的序号）。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建窗口，轮询 `dump` 直到 `ruleApplication=applied` 且 `spaceId` 是目标 Space；随后发送 `rulesUndo { windowId }`，用 `spaces_of_window` 读真实窗口的 live Space 归属，并检查 `dump` 行的 `space_id`、`rule` 与 `ruleApplication`，以及活动 Space。
-- Pass：规则先把窗口移到目标 Space；`rulesUndo` 返回 `outcome=moved`、`target_space` 等于源可见 Space、`clearedDecision=true`；窗口 live membership 只含源 Space（不含目标 Space），dump 行回到源 Space 且不再带 `rule`/`ruleApplication`，活动 Space 未改变。显示器没有第二个 user Space 时是 `BLOCKED`，不是 `PASS`。
+- Pass：规则先把窗口移到目标 Space；`rulesUndo` 返回 `outcome=moved`、`target_space` 等于源可见 Space、`clearedDecision=true`；窗口 live membership 只含源 Space（不含目标 Space），dump 行回到源 Space 且 `ruleApplication=undone`、不再带 `rule`，活动 Space 未改变。显示器没有第二个 user Space 时是 `BLOCKED`，不是 `PASS`。
 - Evidence boundary：缺少 accessibility、没有至少两个 managed Space、helper 窗口无法创建、外部 daemon 占用 socket/热键、或 `dump` 始终读不到窗口时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
 - Cleanup：通过 Local IPC 退出临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。
 

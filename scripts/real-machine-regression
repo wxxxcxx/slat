@@ -337,7 +337,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("macos-27", "accessibility", "gui-session", "active_multi_space", "window_space_write"),
         "Prove `rules undo` returns a window a rule moved to another Space back to the visible Space and clears its Decision.",
         ("Write a temporary config whose rule sends a titled helper window to the second user Space.", "Start a temporary daemon that manages the fixture helper pid and create the window after startup.", "Call rulesUndo for the applied window and read back its live Space membership, dump state, Decision, and the active Space."),
-        ("The rule move applies to the target Space first.", "rulesUndo reports moved to the source visible Space and clearedDecision=true.", "The window's live membership is the source Space only, its dump row has no rule or ruleApplication, and the active Space is unchanged.", "A display without a second user Space is BLOCKED, not PASS."),
+        ("The rule move applies to the target Space first.", "rulesUndo reports moved to the source visible Space and clearedDecision=true.", "The window's live membership is the source Space only, its dump row reports ruleApplication=undone with no rule, and the active Space is unchanged.", "A display without a second user Space is BLOCKED, not PASS."),
         ("Quit the temporary daemon through Local IPC.", "Remove the temporary socket and config.", "Kill the helper app and run probe cleanup."),
         120,
     ),

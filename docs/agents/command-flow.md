@@ -157,16 +157,18 @@ spool rules undo <window-id>
      -> WindowSpaceMoving::move_windows_to_space
      -> live Space membership readback (ADR-0013)
      -> commit_confirmed_container_move (engine membership)
-     -> clear Decision + rule class override; add a session undo exclusion
+     -> replace the Decision with terminal `undone`, clear the class override
 ```
 
 `rules undo` is the recovery path for a window a rule moved to another Space.
 `spool rescue` is unchanged: it only recalls off-screen parked windows and must
 not be described as returning another Space's window. Undo depends on live
 window/Space facts, not on the session Decision ledger, so it still works after
-a daemon restart. The undo exclusion keeps a still-matching rule from moving the
-window straight back for the rest of the session (ADR-0032: the user's action
-wins).
+a daemon restart. The terminal `undone` Decision keeps a still-matching rule
+from moving the window straight back for the rest of the session (ADR-0032:
+the user's action wins). `status --windows` and `rules explain` read that same
+Decision, so baseline (`notAdopted`) and undone windows are not misreported as
+an evaluated `noMatch`.
 
 
 

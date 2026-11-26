@@ -584,11 +584,11 @@ Window Rule 命中后要求的一次结果：指定 Space、指定 Slot、强制
 _避免_：rule effect、layout patch（前者与 Layout Effect 混淆，后者暗示逐字段覆盖）
 
 **Rule Decision（规则裁决）**：
-引擎对某个窗口评估规则后记录的会话内结果：命中的规则序号与动作，或“未命中”，以及该动作的应用状态。每个窗口只裁决一次，用户后续操作优先；窗口消失或 daemon 重启后失效。
+引擎对某个窗口评估规则后记录的会话内结果：命中的规则序号与动作，或“未命中”，以及该动作的应用状态；另外两个终态是“未收编”（`notAdopted`，启动时已存在且 `adoptExisting=false`，规则从未评估）与“已撤销”（`undone`，用户执行了 `rules undo`）。每个窗口只裁决一次，用户后续操作优先；窗口消失或 daemon 重启后失效。
 _避免_：rule match cache、applied rule（前者暗示事实缓存，后者漏掉未命中、延迟与失败）
 
 **Rule Undo（规则撤销）**：
-`spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并清除该窗口的会话内 Rule Decision 与 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；撤销后本会话内规则不再评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue 只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来。
+`spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并把该窗口的会话内 Rule Decision 替换为终态 `undone`、清除 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；`undone` 在本会话内阻止规则再次评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue 只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来。
 _避免_：rescue（那只处理离屏停放）、rule rollback（暗示重放规则的其他动作）
 
 **Rule Diagnostics（规则诊断）**：

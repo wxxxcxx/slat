@@ -859,17 +859,18 @@ fn run_undo_phase(
         )));
     }
 
-    // The Decision is cleared: no rule, no application state, and the window
-    // is managed in the visible Space again.
+    // Undo is terminal in the Decision ledger: no rule is attached, the
+    // application state is `undone`, and the window is managed in the visible
+    // Space again. This is the same state `rules explain` reports.
     let window = wait_for_dump_window(socket, window_id)?;
     let space = window.get("space_id").and_then(|space| space.as_u64());
     let rule = window.get("rule").filter(|value| !value.is_null());
     let application = window
         .get("rule_application")
-        .filter(|value| !value.is_null());
-    if space != Some(source_space.0) || rule.is_some() || application.is_some() {
+        .and_then(|value| value.as_str());
+    if space != Some(source_space.0) || rule.is_some() || application != Some("undone") {
         return Err(ProbeFailure::Failed(format!(
-            "undo did not clear the dump state: space={space:?} rule={rule:?} application={application:?}"
+            "undo left the wrong dump state: space={space:?} rule={rule:?} application={application:?}"
         )));
     }
     probe_log!(

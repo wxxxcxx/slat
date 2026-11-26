@@ -540,8 +540,15 @@ impl RuleApplication {
 /// One window's session-level rule decision.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RuleDecision {
-    /// No rule matched; the classifier owns the window.
+    /// Rules were evaluated and none matched; the classifier owns the window.
     NoMatch,
+    /// The window already existed when the daemon started and
+    /// `adoptExisting = false`, so no rule was evaluated for it. Unlike
+    /// [`Self::NoMatch`] this is not a rule verdict.
+    NotAdopted,
+    /// The user returned the window with `spool rules undo`. Terminal for the
+    /// session: a still-matching rule must not move it back (ADR-0032).
+    Undone,
     Matched {
         rule: RuleRef,
         application: RuleApplication,
@@ -553,21 +560,21 @@ pub enum RuleDecision {
 impl RuleDecision {
     pub fn matched_rule(&self) -> Option<&RuleRef> {
         match self {
-            Self::NoMatch => None,
+            Self::NoMatch | Self::NotAdopted | Self::Undone => None,
             Self::Matched { rule, .. } => Some(rule),
         }
     }
 
     pub fn application(&self) -> Option<RuleApplication> {
         match self {
-            Self::NoMatch => None,
+            Self::NoMatch | Self::NotAdopted | Self::Undone => None,
             Self::Matched { application, .. } => Some(*application),
         }
     }
 
     pub fn is_terminal(&self) -> bool {
         match self {
-            Self::NoMatch => true,
+            Self::NoMatch | Self::NotAdopted | Self::Undone => true,
             Self::Matched { application, .. } => matches!(
                 application,
                 RuleApplication::Applied
@@ -579,7 +586,7 @@ impl RuleDecision {
 
     pub fn detail(&self) -> Option<&str> {
         match self {
-            Self::NoMatch => None,
+            Self::NoMatch | Self::NotAdopted | Self::Undone => None,
             Self::Matched { detail, .. } => detail.as_deref(),
         }
     }
@@ -1098,6 +1105,26 @@ mod tests {
         ledger.retain_open(&std::collections::BTreeSet::from([WindowId(1)]));
         assert_eq!(ledger.len(), 1);
         assert!(ledger.get(WindowId(2)).is_none());
+    }
+
+    #[test]
+    fn terminal_non_rule_variants_are_distinct_from_an_evaluated_no_match() {
+        for decision in [RuleDecision::NotAdopted, RuleDecision::Undone] {
+            assert!(decision.is_terminal());
+            assert!(decision.matched_rule().is_none());
+            assert!(decision.application().is_none());
+            assert!(decision.detail().is_none());
+            assert_ne!(decision, RuleDecision::NoMatch);
+        }
+        let mut ledger = RuleDecisionLedger::new();
+        ledger.insert(WindowId(3), RuleDecision::NotAdopted);
+        ledger.insert(WindowId(4), RuleDecision::Undone);
+        // The mark helpers only touch a matched action; terminal markers keep
+        // their state.
+        ledger.mark_applied(WindowId(3));
+        ledger.mark_failed(WindowId(4), "ignored");
+        assert_eq!(ledger.get(WindowId(3)), Some(&RuleDecision::NotAdopted));
+        assert_eq!(ledger.get(WindowId(4)), Some(&RuleDecision::Undone));
     }
 
     fn slot(value: usize) -> std::num::NonZeroUsize {

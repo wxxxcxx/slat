@@ -387,7 +387,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 - **静态校验**：`match`/`action` 的未知字段、互斥字段、非法正则、空动作、重复 `name` 都在加载时拒绝整份配置；`spool config check` 输出带文件/行列与字段路径的错误。一个拼错的规则不会「静默不生效」。
 - **诊断**：每次 Applied / Deferred / Failed 发一条诊断（subsystem `com.spool`，category `engine`），带规则序号与 `name`、窗口 id、动作、结果/失败原因；窗口标题等私有字段不进日志正文（沿用 GLOSSARY 的诊断约束）。
 - **查看**：`spool rules list` 显示生效顺序与规范化后的 `match`/`action`（不需要 daemon，读同一份配置）；`spool rules explain <window-id>` 显示该窗口的 facts、命中的规则、Decision 与应用状态、最后错误（需要 daemon）；`spool status --windows` 的窗口条目增加 `rule`/`ruleApplication` 字段。
-- **恢复**：`spool rules undo <window-id>` 把该窗口移回焦点/可见 Space 并清除其 Decision（需要 daemon）；即使 daemon 已重启、Decision 已丢失也能用。`spool rescue` 语义不变（只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来）。
+- **恢复**：`spool rules undo <window-id>` 把该窗口移回它所属显示器的可见 Space（Owner Display，见 ADR-0035）并清除其 Decision（需要 daemon）；即使 daemon 已重启、Decision 已丢失也能用。`spool rescue` 语义不变（只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来）。
 - **默认无规则**：随包默认 `windowRules.rules = []`，`enabled = true`，`adoptExisting = false`。升级不会移动任何现有窗口；用户必须显式写规则。
 
 ## 用户故事

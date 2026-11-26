@@ -453,15 +453,6 @@ where
     /// and whether the platform write already happened. Bounded retry turns a
     /// membership that never confirms into a terminal `Failed` (Q9).
     rule_move_attempts: BTreeMap<WindowId, RuleMoveAttempt>,
-    /// Windows the daemon left alone because they existed when it started and
-    /// `adoptExisting = false`. Kept apart from an evaluated `NoMatch` so
-    /// `rules explain` can say which one happened.
-    rule_baseline_windows: BTreeSet<WindowId>,
-    /// Windows the user explicitly returned with `spool rules undo`. The
-    /// session-level Decision is cleared, and this set is what keeps a still
-    /// matching rule from moving the window straight back (ADR-0032: the
-    /// user's action wins). It is pruned when the window disappears.
-    rule_undo_exclusions: BTreeSet<WindowId>,
 }
 
 /// How many reconcile ticks a dispatched rule move waits for membership
@@ -501,6 +492,20 @@ fn same_container_kind(left: ContainerId, right: ContainerId) -> bool {
         (ContainerId::Floating(a), ContainerId::Floating(b)) => a == b,
         _ => false,
     }
+}
+
+/// Result of dispatching a Space move and waiting for live membership.
+///
+/// One implementation serves the container command, the rule follow path and
+/// `rules undo`; the caller decides how a partial/timeout result is reported.
+#[derive(Debug, Clone, Copy)]
+struct SpaceMoveReadback {
+    dispatch: WindowSpaceMoveOutcome,
+    /// How many windows the live read placed in the target and no longer in the
+    /// source Space.
+    observed: usize,
+    /// Every window confirmed: target present, source absent.
+    confirmed: bool,
 }
 
 /// Everything a confirmed rule move needs for its engine commit.
@@ -728,8 +733,6 @@ where
             first_window_by_pid: BTreeMap::new(),
             rule_baseline_ready: false,
             rule_move_attempts: BTreeMap::new(),
-            rule_baseline_windows: BTreeSet::new(),
-            rule_undo_exclusions: BTreeSet::new(),
         }
     }
 
@@ -2264,15 +2267,93 @@ where
         if window_ids.is_empty() {
             return ContainerMoveOutcome::Failed;
         }
-        match self
-            .desktop
-            .move_windows_to_space(&window_ids, target.space)
-        {
+        let readback =
+            self.dispatch_space_move_and_readback(&window_ids, Some(source_space), target.space);
+        match readback.dispatch {
             WindowSpaceMoveOutcome::Unsupported => return ContainerMoveOutcome::Unsupported,
             WindowSpaceMoveOutcome::Failed => return ContainerMoveOutcome::Failed,
             WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {}
         }
+        if !readback.confirmed {
+            if readback.observed > 0 {
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                self.engine.ensure_space(target.space);
+                self.sync_visible_spaces(false);
+                return ContainerMoveOutcome::Partial;
+            }
+            return ContainerMoveOutcome::Failed;
+        }
+        if let Err(rejection) = self.commit_confirmed_container_move(
+            source_space,
+            target.space,
+            container_id,
+            &target.display,
+        ) {
+            self.report_error(
+                "container move commit failed",
+                format!(
+                    "confirmed platform membership did not match engine container: {rejection:?}"
+                ),
+            );
+            return ContainerMoveOutcome::Failed;
+        }
+        for window_id in &window_ids {
+            self.standins.dismiss(*window_id);
+        }
+        if follow {
+            if self
+                .switch_display_to_space(target.space, &target.display)
+                .is_err()
+            {
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                return ContainerMoveOutcome::MovedFollowFailed;
+            }
+            if !self.verify_window_in_confirmed_space(
+                moving_window_id,
+                target.space,
+                "followed container activation refused",
+            ) {
+                self.restore_follow_source(source_space, &source_display);
+                return ContainerMoveOutcome::MovedFollowFailed;
+            }
+            if let Err(error) = self.writer.activate(moving_window_id) {
+                self.report_window_error(
+                    "followed container activation refused",
+                    moving_window_id,
+                    error.to_string(),
+                );
+                self.restore_follow_source(source_space, &source_display);
+                return ContainerMoveOutcome::MovedFollowFailed;
+            }
+        }
+        self.sync_visible_spaces(true);
+        ContainerMoveOutcome::Moved
+    }
 
+    /// Dispatch one Space move and wait until the live read confirms it.
+    ///
+    /// The single settle/readback loop behind the container command, rule
+    /// follow and `rules undo` (ADR-0013). `source_space = None` only checks
+    /// that the target Space is present.
+    fn dispatch_space_move_and_readback(
+        &self,
+        window_ids: &[WindowId],
+        source_space: Option<spool_domain::SpaceId>,
+        target_space: spool_domain::SpaceId,
+    ) -> SpaceMoveReadback {
+        let dispatch = self.desktop.move_windows_to_space(window_ids, target_space);
+        if matches!(
+            dispatch,
+            WindowSpaceMoveOutcome::Unsupported | WindowSpaceMoveOutcome::Failed
+        ) {
+            return SpaceMoveReadback {
+                dispatch,
+                observed: 0,
+                confirmed: false,
+            };
+        }
         let deadline = Instant::now() + container_move_settle_timeout();
         loop {
             let observed = window_ids
@@ -2283,67 +2364,24 @@ where
                         .ok()
                         .flatten()
                         .is_some_and(|spaces| {
-                            spaces.contains(&target.space) && !spaces.contains(&source_space)
+                            spaces.contains(&target_space)
+                                && source_space.is_none_or(|source| !spaces.contains(&source))
                         })
                 })
                 .count();
             if observed == window_ids.len() {
-                if let Err(rejection) = self.commit_confirmed_container_move(
-                    source_space,
-                    target.space,
-                    container_id,
-                    &target.display,
-                ) {
-                    self.report_error(
-                        "container move commit failed",
-                        format!(
-                            "confirmed platform membership did not match engine container: {rejection:?}"
-                        ),
-                    );
-                    return ContainerMoveOutcome::Failed;
-                }
-                for window_id in &window_ids {
-                    self.standins.dismiss(*window_id);
-                }
-                if follow {
-                    if self
-                        .switch_display_to_space(target.space, &target.display)
-                        .is_err()
-                    {
-                        self.scheduler
-                            .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
-                        return ContainerMoveOutcome::MovedFollowFailed;
-                    }
-                    if !self.verify_window_in_confirmed_space(
-                        moving_window_id,
-                        target.space,
-                        "followed container activation refused",
-                    ) {
-                        self.restore_follow_source(source_space, &source_display);
-                        return ContainerMoveOutcome::MovedFollowFailed;
-                    }
-                    if let Err(error) = self.writer.activate(moving_window_id) {
-                        self.report_window_error(
-                            "followed container activation refused",
-                            moving_window_id,
-                            error.to_string(),
-                        );
-                        self.restore_follow_source(source_space, &source_display);
-                        return ContainerMoveOutcome::MovedFollowFailed;
-                    }
-                }
-                self.sync_visible_spaces(true);
-                return ContainerMoveOutcome::Moved;
+                return SpaceMoveReadback {
+                    dispatch,
+                    observed,
+                    confirmed: true,
+                };
             }
             if Instant::now() >= deadline {
-                if observed > 0 {
-                    self.scheduler
-                        .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
-                    self.engine.ensure_space(target.space);
-                    self.sync_visible_spaces(false);
-                    return ContainerMoveOutcome::Partial;
-                }
-                return ContainerMoveOutcome::Failed;
+                return SpaceMoveReadback {
+                    dispatch,
+                    observed,
+                    confirmed: false,
+                };
             }
             std::thread::sleep(std::time::Duration::from_millis(50));
         }
@@ -2797,6 +2835,8 @@ where
         let (rule, rule_application, rule_detail) = match self.rule_decisions.get(window_id) {
             None => (None, None, None),
             Some(RuleDecision::NoMatch) => (None, Some("noMatch".to_owned()), None),
+            Some(RuleDecision::NotAdopted) => (None, Some("notAdopted".to_owned()), None),
+            Some(RuleDecision::Undone) => (None, Some("undone".to_owned()), None),
             Some(RuleDecision::Matched {
                 rule,
                 application,
@@ -3880,10 +3920,6 @@ where
         self.rule_decisions.retain_open(&open);
         self.rule_move_attempts
             .retain(|window_id, _| open.contains(window_id));
-        self.rule_baseline_windows
-            .retain(|window_id| open.contains(window_id));
-        self.rule_undo_exclusions
-            .retain(|window_id| open.contains(window_id));
         self.engine.retain_rule_class_overrides(&open);
     }
 
@@ -3970,8 +4006,8 @@ where
             return false;
         };
         for window in windows {
-            self.rule_baseline_windows.insert(window.id);
-            self.rule_decisions.insert(window.id, RuleDecision::NoMatch);
+            self.rule_decisions
+                .insert(window.id, RuleDecision::NotAdopted);
         }
         self.rule_baseline_ready = true;
         true
@@ -4031,11 +4067,6 @@ where
         visible_space: Option<SpaceId>,
     ) {
         let window_id = live.id();
-        if self.rule_undo_exclusions.contains(&window_id) {
-            // `spool rules undo` is a user action: the rule must not move the
-            // window straight back (ADR-0032).
-            return;
-        }
         if let Some(decision) = self.rule_decisions.get(window_id).cloned() {
             self.retry_deferred_rule_action(window_id, &decision, live);
             return;
@@ -4710,13 +4741,32 @@ where
         window_id: WindowId,
         engine_space: SpaceId,
     ) -> Option<DisplayInfo> {
-        self.desktop
+        let live_spaces = self
+            .desktop
             .spaces_of_window(window_id)
             .ok()
             .flatten()
-            .filter(|spaces| !spaces.is_empty())
-            .and_then(|spaces| spool_domain::owner_display_for_any(displays, &spaces).cloned())
-            .or_else(|| spool_domain::owner_display(displays, engine_space).cloned())
+            .filter(|spaces| !spaces.is_empty());
+        self.rule_owner_display(displays, live_spaces.as_deref(), Some(engine_space))
+    }
+
+    /// The display that owns a window, in spec Q3 order: its live Spaces (the
+    /// multi-display Owner Display seam), the engine Space it is classified
+    /// into, then the focus display. One chain for rule moves, explain and
+    /// undo.
+    fn rule_owner_display(
+        &self,
+        displays: &[DisplayInfo],
+        live_spaces: Option<&[SpaceId]>,
+        engine_space: Option<SpaceId>,
+    ) -> Option<DisplayInfo> {
+        live_spaces
+            .and_then(|spaces| spool_domain::owner_display_for_any(displays, spaces).cloned())
+            .or_else(|| {
+                engine_space
+                    .and_then(|space| spool_domain::owner_display(displays, space))
+                    .cloned()
+            })
             .or_else(|| self.focus_display(displays))
     }
 
@@ -4848,11 +4898,11 @@ where
     /// clean "window does not exist" (ADR-0032).
     pub(crate) fn explain_rule_window(&self, window_id: WindowId) -> spool_ipc::RuleExplainReport {
         let mut notes = Vec::new();
-        let live = match self.desktop.live_window(window_id) {
-            Ok(live) => live,
+        let (live, read_failed) = match self.desktop.live_window(window_id) {
+            Ok(live) => (live, false),
             Err(error) => {
                 notes.push(format!("window facts are unreadable: {error}"));
-                None
+                (None, true)
             }
         };
         let managed = self.engine.window_container_id(window_id).is_some();
@@ -4863,8 +4913,8 @@ where
             Some(_) => Some(true),
             // An unreadable facts read leaves existence unknown; a readable
             // absence is "does not exist".
-            None if notes.is_empty() => Some(false),
-            None => None,
+            None if read_failed => None,
+            None => Some(false),
         };
         if exists == Some(false) {
             notes.push("no window with this id is in the current inventory".into());
@@ -4895,31 +4945,39 @@ where
             None => None,
         };
 
-        let decision = self
-            .rule_decisions
-            .get(window_id)
-            .map(|decision| match decision {
-                RuleDecision::NoMatch => spool_ipc::RuleDecisionReport {
-                    rule: None,
-                    application: None,
-                    detail: None,
-                },
-                RuleDecision::Matched {
-                    rule,
-                    application,
-                    detail,
-                } => spool_ipc::RuleDecisionReport {
-                    rule: Some(spool_ipc::DumpRule {
-                        index: rule.index,
-                        name: rule.name.clone(),
-                        action: rule.action.as_str().to_owned(),
-                    }),
-                    application: Some(application.as_str().to_owned()),
-                    detail: detail.clone(),
-                },
-            });
+        let raw_decision = self.rule_decisions.get(window_id);
+        let decision = raw_decision.map(|decision| match decision {
+            RuleDecision::NoMatch => spool_ipc::RuleDecisionReport {
+                rule: None,
+                application: None,
+                detail: None,
+            },
+            RuleDecision::NotAdopted => spool_ipc::RuleDecisionReport {
+                rule: None,
+                application: Some("notAdopted".into()),
+                detail: None,
+            },
+            RuleDecision::Undone => spool_ipc::RuleDecisionReport {
+                rule: None,
+                application: Some("undone".into()),
+                detail: None,
+            },
+            RuleDecision::Matched {
+                rule,
+                application,
+                detail,
+            } => spool_ipc::RuleDecisionReport {
+                rule: Some(spool_ipc::DumpRule {
+                    index: rule.index,
+                    name: rule.name.clone(),
+                    action: rule.action.as_str().to_owned(),
+                }),
+                application: Some(application.as_str().to_owned()),
+                detail: detail.clone(),
+            },
+        });
 
-        let undone = self.rule_undo_exclusions.contains(&window_id);
+        let undone = matches!(raw_decision, Some(RuleDecision::Undone));
         if !self.rule_set.enabled {
             notes.push("window rules are disabled (windowRules.enabled = false)".into());
         }
@@ -4929,14 +4987,10 @@ where
                     .into(),
             );
         }
-        if decision.is_none() && !undone && self.rule_set.enabled && exists != Some(false) {
+        if raw_decision.is_none() && self.rule_set.enabled && exists != Some(false) {
             notes.push("no rule decision recorded yet".into());
         }
-        if matches!(
-            decision,
-            Some(spool_ipc::RuleDecisionReport { rule: None, .. })
-        ) && self.rule_baseline_windows.contains(&window_id)
-        {
+        if matches!(raw_decision, Some(RuleDecision::NotAdopted)) {
             notes.push(
                 "the window existed when the daemon started; adoptExisting=false, so rules did not evaluate it"
                     .into(),
@@ -5017,20 +5071,15 @@ where
                 return report;
             }
         };
-        report.from_space = spaces.first().map(|space| space.0);
 
         // The visible Space the rule should return the window to: the Owner
         // Display of the window's live Spaces, then the engine's Space owner,
         // then the focus display.
-        let window_display = spool_domain::owner_display_for_any(&displays, &spaces)
-            .cloned()
-            .or_else(|| {
-                self.engine
-                    .window_space(window_id)
-                    .and_then(|space| spool_domain::owner_display(&displays, space))
-                    .cloned()
-            })
-            .or_else(|| self.focus_display(&displays));
+        let window_display = self.rule_owner_display(
+            &displays,
+            Some(&spaces),
+            self.engine.window_space(window_id),
+        );
         let Some(target_display) = window_display else {
             report.outcome = "unreadable".into();
             report.detail = Some("the window's display could not be resolved".into());
@@ -5047,24 +5096,40 @@ where
             return report;
         };
         report.target_space = Some(target_space.0);
+        // "Was" is a Space the window is leaving, never the target a
+        // transition already added.
+        let source_space = spaces.iter().copied().find(|space| *space != target_space);
+        report.from_space = source_space
+            .or_else(|| spaces.first().copied())
+            .map(|space| space.0);
 
-        if spaces.contains(&target_space) {
+        let already_visible =
+            !spaces.is_empty() && spaces.iter().all(|space| *space == target_space);
+        if already_visible {
             report.outcome = "alreadyVisible".into();
-            self.clear_rule_state(window_id, &mut report);
-            self.scheduler
-                .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
-            if self.desktop_io_enabled {
-                self.sync_visible_spaces(true);
+            // A visible window with no rule state needs no undo at all: do not
+            // silently remove it from future rule evaluation.
+            let has_rule_state = self
+                .rule_decisions
+                .get(window_id)
+                .is_some_and(|decision| !matches!(decision, RuleDecision::Undone))
+                || self.engine.rule_class_override(window_id).is_some();
+            if has_rule_state {
+                self.clear_rule_state(window_id, &mut report);
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                if self.desktop_io_enabled {
+                    self.sync_visible_spaces(true);
+                }
             }
             self.report_rule_undo(&report);
             return report;
         }
 
         let engine_source = self.engine.window_container_id(window_id);
-        match self
-            .desktop
-            .move_windows_to_space(&[window_id], target_space)
-        {
+        let readback =
+            self.dispatch_space_move_and_readback(&[window_id], source_space, target_space);
+        match readback.dispatch {
             WindowSpaceMoveOutcome::Unsupported => {
                 report.outcome = "unsupported".into();
                 report.detail = Some("the platform cannot move windows between Spaces".into());
@@ -5079,25 +5144,7 @@ where
             }
             WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {}
         }
-
-        let source_space = spaces.first().copied();
-        let deadline = Instant::now() + container_move_settle_timeout();
-        let landed = loop {
-            match self.desktop.spaces_of_window(window_id) {
-                Ok(Some(current))
-                    if current.contains(&target_space)
-                        && source_space.is_none_or(|source| !current.contains(&source)) =>
-                {
-                    break true;
-                }
-                Ok(Some(_)) | Ok(None) | Err(_) => {}
-            }
-            if Instant::now() >= deadline {
-                break false;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        };
-        if !landed {
+        if !readback.confirmed {
             report.outcome = "failed".into();
             report.detail = Some(format!(
                 "the platform did not confirm the window in Space #{} before the settle timeout",
@@ -5111,32 +5158,37 @@ where
             return report;
         }
 
-        if let Some((engine_source_space, container)) = engine_source
-            && let Err(rejection) = self.commit_confirmed_container_move(
+        let commit_failed = if let Some((engine_source_space, container)) = engine_source {
+            if let Err(rejection) = self.commit_confirmed_container_move(
                 engine_source_space,
                 target_space,
                 container,
                 &target_display,
-            )
-        {
-            // The user-visible move succeeded; the engine commit did not. Say
-            // so and let the reconcile own the correction (failure is visible,
-            // never silent).
-            self.scheduler
-                .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
-            self.report_error(
-                "window rule undo commit failed",
-                format!(
-                    "confirmed platform membership did not match the engine container: {rejection:?}"
-                ),
-            );
-            report.detail = Some(
-                "the window moved back, but the engine membership will be corrected by the next reconcile"
-                    .into(),
-            );
-        }
+            ) {
+                // The user-visible move succeeded; the engine commit did not.
+                // Report partial success with the reason instead of a clean
+                // "moved" (failure is visible, never silent).
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                self.report_error(
+                    "window rule undo commit failed",
+                    format!(
+                        "confirmed platform membership did not match the engine container: {rejection:?}"
+                    ),
+                );
+                report.detail = Some(
+                    "the window moved back, but the engine membership will be corrected by the next reconcile"
+                        .into(),
+                );
+                true
+            } else {
+                false
+            }
+        } else {
+            false
+        };
 
-        report.outcome = "moved".into();
+        report.outcome = if commit_failed { "partial" } else { "moved" }.into();
         self.clear_rule_state(window_id, &mut report);
         self.standins.dismiss(window_id);
         self.scheduler
@@ -5148,13 +5200,19 @@ where
         report
     }
 
-    /// Clear the session Decision and class override an undo owns, and keep
-    /// the window out of rule evaluation for the rest of the session.
+    /// Replace the session Decision with a terminal `Undone` marker and clear
+    /// the class override an undo owns.
+    ///
+    /// `Undone` is what keeps a still-matching rule from moving the window
+    /// straight back (ADR-0032); it lives in the Decision ledger so `explain`
+    /// and `status --windows` read the same state.
     fn clear_rule_state(&mut self, window_id: WindowId, report: &mut spool_ipc::RuleUndoReport) {
-        report.cleared_decision = self.rule_decisions.remove(window_id).is_some();
+        let previous = self.rule_decisions.get(window_id);
+        report.cleared_decision =
+            previous.is_some_and(|decision| !matches!(decision, RuleDecision::Undone));
         report.cleared_class_override = self.engine.clear_rule_class_override(window_id).is_some();
         self.rule_move_attempts.remove(&window_id);
-        self.rule_undo_exclusions.insert(window_id);
+        self.rule_decisions.insert(window_id, RuleDecision::Undone);
     }
 
     fn report_rule_undo(&self, report: &spool_ipc::RuleUndoReport) {
