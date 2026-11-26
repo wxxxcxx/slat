@@ -176,11 +176,11 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 ### RM-EVT-001 — AppKit event entry and pointer monitors
 
 - Class：desktop-disruptive
-- Profile：macos-27、gui-session、accessibility
+- Profile：macos-27、gui-session、accessibility、skylight
 - Capability：AppKit event entry and pointer monitors
 
-- Method：运行单 case，等待 application activated/hidden/unhidden，并接收 global/local mouse down/up。
-- Pass：global 和 local monitor 均安装；global mouse-down 保留 Option；三类 lifecycle event 均出现。
+- Method：运行单 case，等待 application activated/hidden/unhidden，并接收 global/local mouse down/up。断言 launch registration 前先确认 helper 的三个窗口都在当前活动 Space 中（`AXWindows` 只枚举活动 Space，ADR-0034）；不在时记录活动 Space 的类型与每个 helper 窗口的 Space 归属，并以 BLOCKED 结束。
+- Pass：global 和 local monitor 均安装；global mouse-down 保留 Option；三类 lifecycle event 均出现。helper 窗口在活动 Space 时，launch registration 必须把三个已存在窗口补发为 appeared；窗口在别的 Space 时整体 BLOCKED 并附 Space 证据，不记 FAIL，也不记 PASS。
 
 ### RM-AX-001 — AX and CG window identity plus window facts
 

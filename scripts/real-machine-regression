@@ -76,10 +76,10 @@ CASES: Tuple[RegressionCase, ...] = (
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "gui-session", "accessibility"),
+        ("macos-27", "gui-session", "accessibility", "skylight"),
         "Prove the real AppKit main loop, system event source, and local/global mouse monitors work together.",
-        ("Run the single case.", "Observe application activation, hide, and unhide facts.", "Exercise a global and a local mouse-down/up pair."),
-        ("Both pointer monitors are installed.", "Option modifiers survive global mouse-down.", "The system event source reports activation, hide, and unhide."),
+        ("Run the single case.", "Observe application activation, hide, and unhide facts.", "Exercise a global and a local mouse-down/up pair.", "Require the helper's windows on the active Space before asserting launch registration; otherwise record the active Space and each helper window's Spaces and stop as BLOCKED."),
+        ("Both pointer monitors are installed.", "Option modifiers survive global mouse-down.", "The system event source reports activation, hide, and unhide.", "Launch registration reports the three existing helper windows as appeared when they are on the active Space; a helper whose windows are on another Space is BLOCKED with its Space evidence, never FAIL and never PASS."),
         ("The probe kills its helper.", "Run cleanup check."),
     ),
     RegressionCase(

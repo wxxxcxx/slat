@@ -22,11 +22,11 @@ use spool_domain::{
     DisplayId, EngineCommand, EngineCommandResult, EngineState, FloatingGeometry, FocusDirection,
     FocusOwner, GeometryOutcome, HotkeyAction, KeyBinding, KeyChord, LayoutConfig, LayoutPadding,
     PermissionReading, Point, PointerEvent, PointerEventObserving, PointerOrigin, PointerReading,
-    ProcessId, ReadError, Rect, RestoreService, SpaceSwitchOutcome, SpaceSwitching, StandInContent,
-    StandInPresentationSpec, StandInPresenter, SystemEvent, SystemEventObserving, Window,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowObserving, WindowReading,
-    WindowSpaceMoving, WindowTileState, WindowWriting, evaluate_window_state, frame_is_visible,
-    is_offscreen,
+    ProcessId, ReadError, Rect, RestoreService, SpaceId, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceType, StandInContent, StandInPresentationSpec, StandInPresenter, SystemEvent,
+    SystemEventObserving, Window, WindowFactChange, WindowFilterOptions, WindowId, WindowObserving,
+    WindowReading, WindowSpaceMoving, WindowTileState, WindowWriting, evaluate_window_state,
+    frame_is_visible, is_offscreen,
 };
 use spool_platform::{
     GlobalHotkeyManager, ModifierSnapshot, SystemBackdrop, SystemCapture, SystemDesktop,
@@ -595,6 +595,14 @@ fn probe_environment(desktop: &SystemDesktop) -> Result<(), ProbeFailure> {
         space_count,
         ordinary_space_count
     );
+    if let Some(spaces) = active_display.spaces.as_ref() {
+        let described = spaces
+            .iter()
+            .map(|space| format!("{}:{:?}", space.id.0, space.kind))
+            .collect::<Vec<_>>()
+            .join(",");
+        probe_log!("environment_space_kinds={described}");
+    }
     emit_probe_event(&format!(
         "{{\"event\":\"environment\",\"display_count\":{},\"active_display\":{},\"active_space\":{},\"active_display_spaces\":{},\"active_ordinary_spaces\":{},\"displays\":[{}]}}",
         displays.len(),
@@ -783,6 +791,46 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             observer.observed_application_count()
         )));
     }
+    // A launch event can arrive after the application's first window already
+    // exists, and AX never replays `AXWindowCreated` for it. Registration must
+    // report the windows it enumerates as `Appeared`; measure that round trip
+    // on this machine, then clear the facts so the six-kind sequence below
+    // still proves that later `AXWindowCreated` notifications arrive.
+    //
+    // `AXWindows` only lists the active Space's windows (ADR-0034). A helper
+    // launched while a fullscreen application owns the active Space creates its
+    // windows on the user desktop that hosted it, so registration enumerates
+    // nothing — correctly. Establish that precondition first; otherwise this
+    // assertion reads a normal Space fact as a missed `Appeared`.
+    let existing = &window_ids[..window_ids.len().min(3)];
+    let scope =
+        await_launch_registration_scope(&desktop, existing, LAUNCH_REGISTRATION_SPACE_TIMEOUT)?;
+    let active_space = match scope {
+        LaunchRegistrationScope::Observable { active_space } => active_space,
+        LaunchRegistrationScope::Elsewhere {
+            active_space,
+            windows_elsewhere,
+        } => {
+            return Ok(ProbeOutcome::Skipped(format!(
+                "launch registration requires the helper windows on the active Space: active Space \
+                 #{} ({:?}) does not contain helper windows {}; `AXWindows` only lists the active \
+                 Space (ADR-0034). Run the case from a user desktop Space.",
+                active_space.0,
+                active_space_kind(&desktop, active_space),
+                describe_windows(&windows_elsewhere)
+            )));
+        }
+        LaunchRegistrationScope::Unreadable { reason } => {
+            return Ok(ProbeOutcome::Unverified(format!(
+                "launch registration scope could not be established: {reason}"
+            )));
+        }
+    };
+    probe_log!(
+        "launch_registration_space=active:{} kind:{:?}",
+        active_space.0,
+        active_space_kind(&desktop, active_space)
+    );
     let registered_at = Instant::now();
     let failures = observer.observe_application_event(helper_pid);
     if let Some(failure) = failures.iter().find(|failure| failure.pid == helper_pid) {
@@ -796,13 +844,7 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             "window observer did not retain the helper application".into(),
         ));
     }
-    // A launch event can arrive after the application's first window already
-    // exists, and AX never replays `AXWindowCreated` for it. Registration must
-    // report the windows it enumerates as `Appeared`; measure that round trip
-    // on this machine, then clear the facts so the six-kind sequence below
-    // still proves that later `AXWindowCreated` notifications arrive.
-    let existing = &window_ids[..window_ids.len().min(3)];
-    let existing_deadline = Instant::now() + Duration::from_secs(3);
+    let existing_deadline = Instant::now() + LAUNCH_REGISTRATION_TIMEOUT;
     while Instant::now() < existing_deadline
         && !existing.iter().all(|window_id| {
             facts
@@ -813,19 +855,33 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     {
         CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.02, false);
     }
+    let appeared = facts
+        .borrow()
+        .iter()
+        .filter_map(|fact| match fact {
+            WindowFactChange::Appeared(id) if existing.contains(id) => Some(*id),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
     let missed = existing
         .iter()
-        .filter(|window_id| {
-            !facts
-                .borrow()
-                .iter()
-                .any(|fact| matches!(fact, WindowFactChange::Appeared(id) if id == *window_id))
-        })
+        .filter(|window_id| !appeared.contains(window_id))
         .copied()
         .collect::<Vec<_>>();
     if !missed.is_empty() {
+        // Evidence the old message lacked: what the observer reported, what CG
+        // still sees, where the helper windows live, and which AX failures the
+        // worker recorded. Without these a miss is indistinguishable from an
+        // unreadable application or a wrong Space.
+        let memberships = describe_window_space_reads(&desktop, existing);
+        let cg_windows = helper_window_inventory_count(&desktop, helper_pid);
+        let worker_failures = observer.observe_applications(&[helper_pid]);
         return Err(ProbeFailure::Failed(format!(
-            "launch registration did not report existing windows as appeared: missing {missed:?}"
+            "launch registration did not report existing windows as appeared: missing {missed:?}; \
+             appeared {appeared:?} within {:?}; active Space #{}, helper window Spaces {memberships}; \
+             CG lists {cg_windows} helper window(s); observer failures {worker_failures:?}",
+            registered_at.elapsed(),
+            active_space.0,
         )));
     }
     probe_log!(
@@ -2668,6 +2724,167 @@ fn wait_for_ax_window_id(
     Ok(false)
 }
 
+/// How long launch registration gets to report the windows it enumerated.
+///
+/// Successful registrations measured 21-44 ms on this host; the budget only
+/// exists for a busy application, not an expected delay.
+const LAUNCH_REGISTRATION_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the desktop gets to settle on a Space that can show the helper.
+///
+/// Launching an application while a fullscreen application owns the active
+/// Space makes the system leave that Space; the switch completes on its own,
+/// so waiting keeps the case runnable instead of turning its Space fact into a
+/// failure.
+const LAUNCH_REGISTRATION_SPACE_TIMEOUT: Duration = Duration::from_secs(5);
+const LAUNCH_REGISTRATION_SPACE_POLL: Duration = Duration::from_millis(50);
+
+/// Whether `AXWindows` can list the helper's windows on the active Space.
+///
+/// `AXWindows` is scoped to the active Space (ADR-0034), so a window on another
+/// Space is not enumerable — that is a true fact, not a registration miss.
+#[derive(Debug, PartialEq, Eq)]
+enum LaunchRegistrationScope {
+    /// Every helper window is listed on the active Space.
+    Observable { active_space: SpaceId },
+    /// At least one helper window lives on another Space.
+    Elsewhere {
+        active_space: SpaceId,
+        windows_elsewhere: Vec<(WindowId, Vec<SpaceId>)>,
+    },
+    /// The Space facts the decision needs could not be read.
+    Unreadable { reason: String },
+}
+
+fn launch_registration_scope(
+    active_space: Option<SpaceId>,
+    windows: &[(WindowId, Option<Vec<SpaceId>>)],
+) -> LaunchRegistrationScope {
+    let Some(active_space) = active_space else {
+        return LaunchRegistrationScope::Unreadable {
+            reason: "SkyLight reported no active Space".into(),
+        };
+    };
+    let mut windows_elsewhere = Vec::new();
+    for (window_id, spaces) in windows {
+        let Some(spaces) = spaces else {
+            return LaunchRegistrationScope::Unreadable {
+                reason: format!(
+                    "Space membership for window #{} was unavailable",
+                    window_id.0
+                ),
+            };
+        };
+        // An empty membership list is not proof the window is elsewhere, the
+        // same rule the desktop readers apply; only a readable list without the
+        // active Space rules enumeration out.
+        if !spaces.is_empty() && !spaces.contains(&active_space) {
+            windows_elsewhere.push((*window_id, spaces.clone()));
+        }
+    }
+    if windows_elsewhere.is_empty() {
+        LaunchRegistrationScope::Observable { active_space }
+    } else {
+        LaunchRegistrationScope::Elsewhere {
+            active_space,
+            windows_elsewhere,
+        }
+    }
+}
+
+fn await_launch_registration_scope(
+    desktop: &SystemDesktop,
+    windows: &[WindowId],
+    timeout: Duration,
+) -> Result<LaunchRegistrationScope, ProbeFailure> {
+    let deadline = Instant::now() + timeout;
+    loop {
+        let active_space = desktop
+            .active_space()
+            .map_err(|error| ProbeFailure::Failed(format!("active Space: {error}")))?;
+        let memberships = windows
+            .iter()
+            .map(|window_id| {
+                desktop
+                    .spaces_of_window(*window_id)
+                    .map(|spaces| (*window_id, spaces))
+                    .map_err(|error| {
+                        ProbeFailure::Failed(format!(
+                            "Space membership for window #{}: {error}",
+                            window_id.0
+                        ))
+                    })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let scope = launch_registration_scope(active_space, &memberships);
+        if !matches!(scope, LaunchRegistrationScope::Elsewhere { .. }) || Instant::now() >= deadline
+        {
+            return Ok(scope);
+        }
+        CFRunLoop::run_in_mode(
+            unsafe { kCFRunLoopDefaultMode },
+            LAUNCH_REGISTRATION_SPACE_POLL.as_secs_f64(),
+            false,
+        );
+    }
+}
+
+fn active_space_kind(desktop: &SystemDesktop, space: SpaceId) -> Option<SpaceType> {
+    desktop
+        .displays()
+        .ok()?
+        .into_iter()
+        .find(|display| display.is_active)?
+        .spaces?
+        .into_iter()
+        .find(|info| info.id == space)
+        .map(|info| info.kind)
+}
+
+fn describe_windows(windows: &[(WindowId, Vec<SpaceId>)]) -> String {
+    windows
+        .iter()
+        .map(|(window_id, spaces)| {
+            let spaces = spaces
+                .iter()
+                .map(|space| space.0.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            format!("#{} in Spaces [{}]", window_id.0, spaces)
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn describe_window_space_reads(desktop: &SystemDesktop, windows: &[WindowId]) -> String {
+    windows
+        .iter()
+        .map(|window_id| match desktop.spaces_of_window(*window_id) {
+            Ok(Some(spaces)) => {
+                let spaces = spaces
+                    .iter()
+                    .map(|space| space.0.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",");
+                format!("#{} -> [{}]", window_id.0, spaces)
+            }
+            Ok(None) => format!("#{} -> unavailable", window_id.0),
+            Err(error) => format!("#{} -> unreadable({error})", window_id.0),
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+fn helper_window_inventory_count(desktop: &SystemDesktop, pid: ProcessId) -> String {
+    match desktop.window_bounds_inventory() {
+        Ok(windows) => windows
+            .iter()
+            .filter(|window| window.pid == pid)
+            .count()
+            .to_string(),
+        Err(error) => format!("unreadable({error})"),
+    }
+}
+
 fn wait_for_file_path(path: &Path, timeout: Duration) -> Result<(), ProbeFailure> {
     let deadline = Instant::now() + timeout;
     while Instant::now() < deadline {
@@ -2942,6 +3159,87 @@ mod tests {
             interaction_probes::daemon_overlays_at(&windows, daemon, Point::new(120.0, 120.0)),
             vec![WindowId(4)],
             "only a daemon-owned, on-screen, non-normal window containing the point is an overlay"
+        );
+    }
+
+    #[test]
+    fn launch_registration_scope_accepts_windows_listed_on_the_active_space() {
+        let scope = launch_registration_scope(
+            Some(SpaceId(1)),
+            &[
+                (WindowId(7), Some(vec![SpaceId(1)])),
+                (WindowId(8), Some(vec![SpaceId(1), SpaceId(2)])),
+            ],
+        );
+        assert_eq!(
+            scope,
+            LaunchRegistrationScope::Observable {
+                active_space: SpaceId(1)
+            }
+        );
+    }
+
+    #[test]
+    fn launch_registration_scope_names_windows_that_live_on_another_space() {
+        // The RM-EVT-001 failure: a helper launched while a fullscreen Space is
+        // active keeps its windows on the user desktop, and `AXWindows` only
+        // enumerates the active Space (ADR-0034).
+        let scope = launch_registration_scope(
+            Some(SpaceId(6162)),
+            &[
+                (WindowId(7), Some(vec![SpaceId(1)])),
+                (WindowId(8), Some(vec![SpaceId(1)])),
+            ],
+        );
+        assert_eq!(
+            scope,
+            LaunchRegistrationScope::Elsewhere {
+                active_space: SpaceId(6162),
+                windows_elsewhere: vec![
+                    (WindowId(7), vec![SpaceId(1)]),
+                    (WindowId(8), vec![SpaceId(1)]),
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn launch_registration_scope_does_not_read_empty_membership_as_elsewhere() {
+        // An empty list is not proof the window is elsewhere; the desktop
+        // readers apply the same rule before reporting a Space mismatch.
+        let scope = launch_registration_scope(Some(SpaceId(1)), &[(WindowId(7), Some(Vec::new()))]);
+        assert_eq!(
+            scope,
+            LaunchRegistrationScope::Observable {
+                active_space: SpaceId(1)
+            }
+        );
+    }
+
+    #[test]
+    fn launch_registration_scope_is_unreadable_without_the_facts_it_needs() {
+        assert_eq!(
+            launch_registration_scope(None, &[(WindowId(7), Some(vec![SpaceId(1)]))]),
+            LaunchRegistrationScope::Unreadable {
+                reason: "SkyLight reported no active Space".into()
+            }
+        );
+        match launch_registration_scope(Some(SpaceId(1)), &[(WindowId(7), None)]) {
+            LaunchRegistrationScope::Unreadable { reason } => {
+                assert!(reason.contains("#7"), "{reason}");
+            }
+            other => panic!("expected Unreadable, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn launch_registration_scope_message_lists_each_window_and_its_spaces() {
+        assert_eq!(
+            describe_windows(&[
+                (WindowId(7), vec![SpaceId(1)]),
+                (WindowId(8), vec![SpaceId(1), SpaceId(3987)]),
+            ]),
+            "#7 in Spaces [1], #8 in Spaces [1,3987]"
         );
     }
 }
