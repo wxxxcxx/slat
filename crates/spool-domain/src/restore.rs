@@ -1128,7 +1128,18 @@ impl DiagnosticsReporting for CollectingDiagnostics<'_> {
     }
 }
 fn is_worth_restoring(window: &crate::LiveWindow) -> bool {
-    !window.is_minimized && !window.is_full_screen && window.is_movable && !window.is_hidden
+    !window.is_minimized
+        && !window.is_full_screen
+        && !window.is_hidden
+        // `is_movable` is `facts.is_some_and(..)`, so a window the adapter
+        // could not describe reads as immovable. That is a missing fact, not
+        // the application refusing to move: treating it as a refusal skipped
+        // the write and reported `unrestored: 0` for a window the WindowServer
+        // showed offscreen (ADR-0032 — a skipped write is not a success).
+        // Attempt the write and count a real failure instead. A readable AX
+        // element that says `is_movable == false` still leaves the window to
+        // the application.
+        && (window.is_movable || !window.has_accessibility_facts())
 }
 
 /// States in which the application itself is keeping the window out of the

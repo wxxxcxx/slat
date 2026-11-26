@@ -130,9 +130,10 @@ struct TestWorld {
     /// WindowServer bounds readbacks, served without an AX snapshot.
     bounds_reads: usize,
     /// Models a window the WindowServer lists but Accessibility cannot
-    /// describe because its Space is not active: `live_window` reports no
-    /// frame and an immovable window.
-    ax_frames_unreadable: BTreeSet<WindowId>,
+    /// describe (`facts: None` from the adapter, e.g. because `AXWindows` only
+    /// enumerates the displayed Space's on-screen windows): every AX-derived
+    /// field is at its default, including `is_movable == false` and no frame.
+    ax_facts_missing: BTreeSet<WindowId>,
     /// Windows whose element `AXWindows` cannot enumerate even though the
     /// window exists: `place` answers `WindowNotFound` and only the bounded
     /// off-Space locator can write them.
@@ -222,7 +223,7 @@ impl Default for TestWorld {
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
-            ax_frames_unreadable: BTreeSet::new(),
+            ax_facts_missing: BTreeSet::new(),
             unlisted_windows: BTreeSet::new(),
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
@@ -333,9 +334,20 @@ impl WindowReading for TestDesktop {
             .cloned()
             .map(|mut live| {
                 live.frame = frames.get(&window_id).copied();
-                if world.ax_frames_unreadable.contains(&window_id) {
+                if world.ax_facts_missing.contains(&window_id) {
+                    // The adapter read no AX element for this window. Every
+                    // AX-derived field is a missing fact, not an application
+                    // answer: no frame, and `is_movable == false` only because
+                    // `facts.is_some_and(..)` saw `None`.
                     live.frame = None;
+                    live.title = None;
+                    live.subrole = None;
+                    live.identifier = None;
+                    live.has_titlebar = false;
                     live.is_movable = false;
+                    live.is_resizable = false;
+                    live.is_minimized = false;
+                    live.is_full_screen = false;
                 }
                 live
             }))
@@ -1549,7 +1561,7 @@ fn host_with_state_and_config_and_observer(
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
-        ax_frames_unreadable: BTreeSet::new(),
+        ax_facts_missing: BTreeSet::new(),
         unlisted_windows: BTreeSet::new(),
         unlocatable_windows: BTreeSet::new(),
         off_space_writes: Vec::new(),
@@ -2842,7 +2854,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
-            ax_frames_unreadable: BTreeSet::new(),
+            ax_facts_missing: BTreeSet::new(),
             unlisted_windows: BTreeSet::new(),
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
@@ -3373,7 +3385,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
-            ax_frames_unreadable: BTreeSet::new(),
+            ax_facts_missing: BTreeSet::new(),
             unlisted_windows: BTreeSet::new(),
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
@@ -4088,7 +4100,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
-        ax_frames_unreadable: BTreeSet::new(),
+        ax_facts_missing: BTreeSet::new(),
         unlisted_windows: BTreeSet::new(),
         unlocatable_windows: BTreeSet::new(),
         off_space_writes: Vec::new(),
@@ -9446,7 +9458,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
-        ax_frames_unreadable: BTreeSet::new(),
+        ax_facts_missing: BTreeSet::new(),
         unlisted_windows: BTreeSet::new(),
         unlocatable_windows: BTreeSet::new(),
         off_space_writes: Vec::new(),
@@ -9588,7 +9600,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         snapshot_commits: 0,
         pinned_frames: None,
         bounds_reads: 0,
-        ax_frames_unreadable: BTreeSet::new(),
+        ax_facts_missing: BTreeSet::new(),
         unlisted_windows: BTreeSet::new(),
         unlocatable_windows: BTreeSet::new(),
         off_space_writes: Vec::new(),
@@ -9796,7 +9808,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             snapshot_commits: 0,
             pinned_frames: None,
             bounds_reads: 0,
-            ax_frames_unreadable: BTreeSet::new(),
+            ax_facts_missing: BTreeSet::new(),
             unlisted_windows: BTreeSet::new(),
             unlocatable_windows: BTreeSet::new(),
             off_space_writes: Vec::new(),
@@ -10040,7 +10052,7 @@ fn graceful_restore_lands_a_parked_window_without_a_readable_ax_frame() {
     );
     // The WindowServer still reports the frame while Accessibility describes
     // nothing, even though restore's Space scope admits the window.
-    world.borrow_mut().ax_frames_unreadable.insert(WindowId(1));
+    world.borrow_mut().ax_facts_missing.insert(WindowId(1));
     let before = diagnostics.0.borrow().len();
 
     assert_eq!(host.graceful_restore(), 0);
@@ -10117,7 +10129,7 @@ fn graceful_restore_reports_a_parked_window_accessibility_cannot_describe() {
             .unwrap()
             .window
             .cg_bounds = Some(parked);
-        world.ax_frames_unreadable.insert(WindowId(1));
+        world.ax_facts_missing.insert(WindowId(1));
         world.ignore_writes = true;
     }
     let before = diagnostics.0.borrow().len();
@@ -10130,6 +10142,97 @@ fn graceful_restore_reports_a_parked_window_accessibility_cannot_describe() {
                 && event.fields.get("window") == Some(&"1".to_string())
         }),
         "a parked window Accessibility cannot describe must be reported, not skipped"
+    );
+}
+
+/// A managed window can be offscreen without this engine having parked it:
+/// the user or another process moved it there before the daemon adopted it.
+/// `plan` selects it from the WindowServer inventory, and restore must attempt
+/// the write even when Accessibility cannot describe the window. Reading the
+/// adapter's default `is_movable == false` as an application refusal skipped
+/// the window and reported `unrestored: 0` while it stayed offscreen
+/// (ADR-0032: a skipped write is not a success). RM-RESTORE-001 reproduces
+/// this on the real machine: the probe parks the helper before the daemon
+/// starts, `AXWindows` cannot enumerate the offscreen window, and `quit`
+/// printed a clean exit with the window still at the parked frame.
+#[test]
+fn graceful_restore_restores_a_managed_offscreen_window_without_ax_facts() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let parked = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        world.frames.insert(WindowId(1), parked);
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap()
+            .window
+            .cg_bounds = Some(parked);
+        world.ax_facts_missing.insert(WindowId(1));
+        // `AXWindows` cannot enumerate an offscreen window either: only the
+        // bounded off-Space locator can write it.
+        world.unlisted_windows.insert(WindowId(1));
+    }
+    assert!(
+        host.engine.parked_window_ids().is_empty(),
+        "the window is offscreen without this engine having parked it"
+    );
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(host.graceful_restore(), 0);
+
+    let display = host.target_display().unwrap().visible_frame;
+    let restored = world.borrow().frames[&WindowId(1)];
+    assert!(
+        frame_is_visible(restored, &[display]),
+        "the managed offscreen window is back on screen: {restored:?}"
+    );
+    assert_eq!(
+        world.borrow().off_space_writes,
+        vec![WindowId(1)],
+        "restore used the locator that can write an unenumerated window"
+    );
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "a restored window must not be reported as unrestored"
+    );
+}
+
+/// The same window with a write that is accepted but never lands. Restore must
+/// count it and report it, never exit cleanly as if the window came back.
+#[test]
+fn graceful_restore_counts_a_managed_offscreen_window_whose_write_does_not_land() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let parked = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        world.frames.insert(WindowId(1), parked);
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap()
+            .window
+            .cg_bounds = Some(parked);
+        world.ax_facts_missing.insert(WindowId(1));
+        world.unlisted_windows.insert(WindowId(1));
+        world.ignore_writes = true;
+    }
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(host.graceful_restore(), 1);
+
+    assert!(
+        diagnostics.0.borrow().iter().skip(before).any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message == "window did not come back on screen"
+                && event.fields.get("window") == Some(&"1".to_string())
+        }),
+        "a managed window that did not come back must be reported, not skipped"
     );
 }
 
