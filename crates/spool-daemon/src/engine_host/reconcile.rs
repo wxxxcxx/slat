@@ -238,6 +238,18 @@ where
         match result {
             Ok(()) => {
                 self.arm_appeared_window_echo(window_id, read.live.frame, planned.frame());
+                // The application's opening animation can still be running and
+                // may restore its default frame without posting a notification.
+                self.appeared_write_confirmations.insert(
+                    window_id,
+                    super::AppearedWriteConfirmation {
+                        pid,
+                        space,
+                        target: planned.frame(),
+                        due: std::time::Instant::now() + super::APPEARED_WRITE_CONFIRM_DELAY,
+                        remaining: super::APPEARED_WRITE_CONFIRM_ATTEMPTS,
+                    },
+                );
                 self.report_appeared_window_placed(window_id, space, &display, planned);
             }
             Err(error) => {
@@ -490,6 +502,124 @@ where
         self.scheduler.mark_dirty(event.dirty_reason());
     }
 
+    /// Re-assert an appeared fast-path write the application may have undone.
+    ///
+    /// A newly launched application runs its window-opening animation after
+    /// `AXWindowCreated`. AppKit restores the animation's final (default)
+    /// frame over a write issued during it, and no further AX notification
+    /// follows, so the window would otherwise sit on its default frame until
+    /// an unrelated event. Re-read the WindowServer frame (the compositor's
+    /// truth) after the animation and write the same target once more. This
+    /// never invents a new target: it only defends the one the settled pass
+    /// already decided, and gives up to the reconcile after its bounded
+    /// attempts.
+    pub(super) fn confirm_appeared_writes(&mut self, now: std::time::Instant) {
+        if !self.desktop_io_enabled
+            || !self.engine.effective_tiling_enabled()
+            || !self.scheduler.gates_open()
+        {
+            return;
+        }
+        let due = self
+            .appeared_write_confirmations
+            .iter()
+            .filter(|(_, confirmation)| now >= confirmation.due)
+            .map(|(window_id, _)| *window_id)
+            .collect::<Vec<_>>();
+        for window_id in due {
+            let Some(confirmation) = self.appeared_write_confirmations.get(&window_id).copied()
+            else {
+                continue;
+            };
+            // A floating toggle, rule decision or removal makes the stored
+            // tiled target stale; the reconcile owns the window from there.
+            if self
+                .engine
+                .tree_for_space(confirmation.space)
+                .is_none_or(|tree| tree.find_leaf(window_id).is_none())
+            {
+                self.appeared_write_confirmations.remove(&window_id);
+                continue;
+            }
+            let Some(observed) = self.desktop.window_server_frame(window_id) else {
+                // Unreadable or gone: let the settled pass read the inventory.
+                self.appeared_write_confirmations.remove(&window_id);
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::WindowAppeared);
+                continue;
+            };
+            if super::frames_close(observed, confirmation.target) {
+                self.appeared_write_confirmations.remove(&window_id);
+                continue;
+            }
+            if confirmation.remaining == 0 {
+                self.appeared_write_confirmations.remove(&window_id);
+                let detail = format!(
+                    "observed {:.1},{:.1} {:.1}x{:.1}",
+                    observed.origin.x, observed.origin.y, observed.size.width, observed.size.height
+                );
+                self.report_appeared_window_deferred(window_id, "frame not retained", detail);
+                self.scheduler
+                    .mark_dirty(spool_domain::DirtyReason::WindowAppeared);
+                continue;
+            }
+            match self
+                .writer
+                .place_for_pid(confirmation.pid, window_id, confirmation.target, false)
+            {
+                Ok(()) => {
+                    self.arm_appeared_window_echo(window_id, Some(observed), confirmation.target);
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), window_id.0.to_string());
+                    fields.insert(
+                        "observed".into(),
+                        format!(
+                            "{:.1},{:.1} {:.1}x{:.1}",
+                            observed.origin.x,
+                            observed.origin.y,
+                            observed.size.width,
+                            observed.size.height
+                        ),
+                    );
+                    fields.insert(
+                        "target".into(),
+                        format!(
+                            "{:.1},{:.1} {:.1}x{:.1}",
+                            confirmation.target.origin.x,
+                            confirmation.target.origin.y,
+                            confirmation.target.size.width,
+                            confirmation.target.size.height
+                        ),
+                    );
+                    fields.insert(
+                        "remaining".into(),
+                        confirmation.remaining.saturating_sub(1).to_string(),
+                    );
+                    self.desktop_diagnostics.report(DiagnosticEvent::new(
+                        DiagnosticLevel::Debug,
+                        "appeared window write re-asserted",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                    if let Some(pending) = self.appeared_write_confirmations.get_mut(&window_id) {
+                        pending.remaining -= 1;
+                        pending.due = now + super::APPEARED_WRITE_CONFIRM_DELAY;
+                    }
+                }
+                Err(error) => {
+                    self.appeared_write_confirmations.remove(&window_id);
+                    self.report_appeared_window_deferred(
+                        window_id,
+                        "confirmation write refused",
+                        error.to_string(),
+                    );
+                    self.scheduler
+                        .mark_dirty(spool_domain::DirtyReason::WindowAppeared);
+                }
+            }
+        }
+    }
+
     pub(crate) fn on_stage_manager_observation(
         &mut self,
         observation: spool_domain::StageManagerObservation,
@@ -536,6 +666,7 @@ where
         let now = std::time::Instant::now();
         self.layout_geometry_echoes
             .retain(|_, echo| now <= echo.suppress_until);
+        self.confirm_appeared_writes(now);
         self.poll_session_window_set_if_due();
         // A Maximize layout pass keeps the target's stand-in for one frame.
         // Dismiss it here, before the reconcile gate: waiting for another
@@ -554,6 +685,7 @@ where
         self.update_standin_control_menu();
         self.standins.drain_events();
         if !self.engine.effective_tiling_enabled() {
+            self.appeared_write_confirmations.clear();
             return;
         }
         // A hover reveal waits only on its window's capability read, never on

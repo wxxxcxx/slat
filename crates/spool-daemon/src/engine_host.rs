@@ -42,6 +42,34 @@ use std::time::{Duration, Instant};
 
 const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
 
+/// A newly launched application animates its first window into place. The
+/// appeared fast path can win that race by writing the tiled frame while the
+/// opening animation is still running, and AppKit then restores the window's
+/// default frame without posting another AX notification. Re-assert the same
+/// target once the animation must be over instead of leaving the window on its
+/// default frame until the next unrelated event.
+const APPEARED_WRITE_CONFIRM_DELAY: Duration = Duration::from_millis(250);
+const APPEARED_WRITE_CONFIRM_ATTEMPTS: u8 = 2;
+/// AppKit/AX may round or clamp a written frame by a few points. Only a frame
+/// that is clearly the application's default counts as a lost write.
+const APPEARED_WRITE_CONFIRM_TOLERANCE: f64 = 8.0;
+
+#[derive(Clone, Copy)]
+struct AppearedWriteConfirmation {
+    pid: ProcessId,
+    space: SpaceId,
+    target: Rect,
+    due: Instant,
+    remaining: u8,
+}
+
+fn frames_close(lhs: Rect, rhs: Rect) -> bool {
+    (lhs.origin.x - rhs.origin.x).abs() <= APPEARED_WRITE_CONFIRM_TOLERANCE
+        && (lhs.origin.y - rhs.origin.y).abs() <= APPEARED_WRITE_CONFIRM_TOLERANCE
+        && (lhs.size.width - rhs.size.width).abs() <= APPEARED_WRITE_CONFIRM_TOLERANCE
+        && (lhs.size.height - rhs.size.height).abs() <= APPEARED_WRITE_CONFIRM_TOLERANCE
+}
+
 /// Diagnosed when AX focus lands on a window whose Known Space no display is
 /// currently showing. Reported once per `(focused_space, current_space)` pair.
 const INVISIBLE_AX_FOCUS_MESSAGE: &str = "AX focus in an invisible Space ignored";
@@ -390,6 +418,7 @@ where
     session_window_set: Option<BTreeSet<(WindowId, bool)>>,
     last_session_poll: Option<Instant>,
     layout_geometry_echoes: BTreeMap<WindowId, LayoutGeometryEcho>,
+    appeared_write_confirmations: BTreeMap<WindowId, AppearedWriteConfirmation>,
     /// Source of the write generation stamped on each echo round. It names the
     /// write whose echo a diagnostic compared, so a window written several
     /// times in one Loop stays traceable across rounds.
@@ -575,6 +604,7 @@ where
             session_window_set: None,
             last_session_poll: None,
             layout_geometry_echoes: BTreeMap::new(),
+            appeared_write_confirmations: BTreeMap::new(),
             layout_echo_generation: 0,
             #[cfg(debug_assertions)]
             e2e_geometry_outcomes: VecDeque::new(),

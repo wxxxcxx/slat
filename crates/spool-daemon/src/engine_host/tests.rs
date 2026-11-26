@@ -21675,3 +21675,61 @@ fn failed_application_observation_is_diagnosed_with_its_polling_fallback() {
         "the diagnostic must name how the application is still covered"
     );
 }
+
+#[test]
+fn an_application_that_undoes_the_fast_path_write_is_reasserted_and_then_hands_off() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+
+    let window_id = WindowId(3);
+    let default_frame = Rect::new(250.0, 180.0, 720.0, 520.0);
+    add_appeared_window(&world, window_id, default_frame, vec![SpaceId(7)]);
+    let display = host.target_display().unwrap().visible_frame;
+    host.on_window_fact(WindowFactChange::Appeared(window_id));
+    let target = expected_target_frame(&host.engine, window_id, display);
+    assert_eq!(world.borrow().frames.get(&window_id), Some(&target));
+    let writes_after_fast_path = writes_to_window(&world, window_id);
+
+    // A newly launched application's opening animation restores its default
+    // frame after the fast-path write and posts no further notification.
+    world.borrow_mut().frames.insert(window_id, default_frame);
+    let mut clock = std::time::Instant::now();
+    let mut later = || {
+        clock += Duration::from_secs(1);
+        clock
+    };
+    host.confirm_appeared_writes(later());
+    assert_eq!(
+        writes_to_window(&world, window_id),
+        writes_after_fast_path + 1,
+        "the confirmation re-asserts the settled target"
+    );
+    assert_eq!(world.borrow().frames.get(&window_id), Some(&target));
+
+    // The first confirmation can still race the animation, so one more loss
+    // gets one more attempt.
+    world.borrow_mut().frames.insert(window_id, default_frame);
+    host.confirm_appeared_writes(later());
+    assert_eq!(
+        writes_to_window(&world, window_id),
+        writes_after_fast_path + 2
+    );
+
+    // A third loss is diagnosed and handed back to the reconcile instead of
+    // rewriting the frame forever.
+    world.borrow_mut().frames.insert(window_id, default_frame);
+    host.confirm_appeared_writes(later());
+    assert_eq!(
+        writes_to_window(&world, window_id),
+        writes_after_fast_path + 2,
+        "confirmation attempts are bounded"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.fields.get("reason").map(String::as_str) == Some("frame not retained")
+        }),
+        "an application that keeps rejecting its target must be diagnosed"
+    );
+}
