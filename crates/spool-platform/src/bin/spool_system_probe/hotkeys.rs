@@ -2,7 +2,9 @@ use super::*;
 use crate::restore_probes::{
     send_probe_rpc, wait_for_child_exit, wait_for_live_socket, wait_for_log_stage,
 };
-use spool_domain::{FocusCommand, HotkeyCommand};
+use spool_domain::{FocusCommand, FocusDirection, HotkeyCommand, SpaceStep, SpaceTarget};
+
+static ALL_HOTKEYS_PROBE_ACTIVE: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
     let reconcile_chord = KeyChord::parse("ctrl+alt+grave").unwrap();
@@ -26,7 +28,10 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
                 command: HotkeyCommand::ToggleTiling,
             },
         ],
-        move |binding| seen.borrow_mut().push(binding.command.action()),
+        move |binding| {
+            seen.borrow_mut().push(binding.command.action());
+            true
+        },
     );
     let report = manager.start();
     if !report.tap_created {
@@ -44,6 +49,11 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
 
     let (downstream_tap, downstream_source) = start_downstream_hotkey_tap()?;
     DOWNSTREAM_HOTKEY_KEY_DOWNS.store(0, Ordering::SeqCst);
+    // Let the session tap chain settle after the taps this probe just created
+    // and the synthetic pointer events that preceded it. A key-down posted in
+    // the same turn as tap creation is not guaranteed to reach the tail tap,
+    // which this case reads as "the miss escaped the consuming tap".
+    pump_main_loop(Duration::from_millis(300));
     let exact_modifiers = ModifierSnapshot(ModifierSnapshot::CONTROL | ModifierSnapshot::OPTION);
 
     post_probe_hotkey(reconcile_chord.key_code, exact_modifiers)?;
@@ -153,7 +163,154 @@ pub(super) fn probe_global_hotkeys(root: &Path) -> Result<(), ProbeFailure> {
     manager.stop();
     stop_downstream_hotkey_tap(downstream_tap, downstream_source);
 
+    probe_all_default_hotkeys()?;
+
     probe_daemon_only_hotkeys(root)
+}
+
+fn probe_all_default_hotkeys() -> Result<(), ProbeFailure> {
+    let bindings = expected_default_hotkey_oracle();
+    let expected = bindings
+        .iter()
+        .map(|binding| binding.command.action())
+        .collect::<Vec<_>>();
+    let actions = Rc::new(RefCell::new(Vec::<HotkeyAction>::new()));
+    let seen = Rc::clone(&actions);
+    let mut manager = GlobalHotkeyManager::new(bindings.clone(), move |binding| {
+        seen.borrow_mut().push(binding.command.action());
+        true
+    });
+    let report = manager.start();
+    if !report.tap_created {
+        return Err(ProbeFailure::Permission(format!(
+            "CGEventTap creation failed for default hotkeys: {:?}",
+            report.tap_error
+        )));
+    }
+
+    let (downstream_tap, downstream_source) = start_downstream_hotkey_tap()?;
+    DOWNSTREAM_HOTKEY_KEY_DOWNS.store(0, Ordering::SeqCst);
+    ALL_HOTKEYS_PROBE_ACTIVE.store(true, Ordering::SeqCst);
+    for binding in &bindings {
+        post_probe_hotkey(
+            binding.chord.key_code,
+            ModifierSnapshot::from_key_modifiers(binding.chord.modifiers),
+        )?;
+        pump_main_loop(Duration::from_millis(40));
+    }
+    ALL_HOTKEYS_PROBE_ACTIVE.store(false, Ordering::SeqCst);
+    pump_main_loop(Duration::from_millis(100));
+
+    let observed = actions.borrow().clone();
+    let downstream = DOWNSTREAM_HOTKEY_KEY_DOWNS.load(Ordering::SeqCst);
+    manager.stop();
+    stop_downstream_hotkey_tap(downstream_tap, downstream_source);
+    if observed != expected {
+        return Err(ProbeFailure::Failed(format!(
+            "default hotkey dispatch mismatch: expected {expected:?}, observed {observed:?}"
+        )));
+    }
+    if downstream != 0 {
+        return Err(ProbeFailure::Failed(format!(
+            "{downstream} matched default hotkey events escaped the consuming tap"
+        )));
+    }
+    probe_log!("global_hotkeys_default_47=dispatched_and_consumed");
+    Ok(())
+}
+
+/// Independent expected table for the real event-tap probe. The default-file
+/// contract test separately parses `bundled_default.lua` and proves the same
+/// 47 routes, so neither source can drift without failing one of the pair.
+fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
+    let mut bindings = Vec::with_capacity(47);
+    let mut bind = |chord: &str, command: HotkeyCommand| {
+        bindings.push(KeyBinding {
+            chord: KeyChord::parse(chord).unwrap(),
+            command,
+        });
+    };
+    bind("alt+r", HotkeyCommand::Reconcile);
+    bind("alt+h", HotkeyCommand::Focus(FocusCommand::Left));
+    bind("alt+l", HotkeyCommand::Focus(FocusCommand::Right));
+    bind("alt+k", HotkeyCommand::Focus(FocusCommand::Up));
+    bind("alt+j", HotkeyCommand::Focus(FocusCommand::Down));
+    bind("alt+home", HotkeyCommand::Focus(FocusCommand::First));
+    bind("alt+end", HotkeyCommand::Focus(FocusCommand::Last));
+    bind("alt+f", HotkeyCommand::ToggleWindowLayer);
+    bind("alt+g", HotkeyCommand::Focus(FocusCommand::ToggleLayer));
+    bind("alt+enter", HotkeyCommand::Maximize);
+    bind("alt+shift+h", HotkeyCommand::Swap(FocusDirection::Left));
+    bind("alt+shift+l", HotkeyCommand::Swap(FocusDirection::Right));
+    bind("alt+shift+k", HotkeyCommand::Swap(FocusDirection::Up));
+    bind("alt+shift+j", HotkeyCommand::Swap(FocusDirection::Down));
+    bind("alt+shift+home", HotkeyCommand::InsertFirst);
+    bind("alt+shift+end", HotkeyCommand::InsertLast);
+    bind(
+        "alt+[",
+        HotkeyCommand::SwitchSpace(SpaceTarget::Step(SpaceStep::Prev)),
+    );
+    bind(
+        "alt+]",
+        HotkeyCommand::SwitchSpace(SpaceTarget::Step(SpaceStep::Next)),
+    );
+    bind(
+        "alt+shift+[",
+        HotkeyCommand::MoveContainerToSpace {
+            target: SpaceTarget::Step(SpaceStep::Prev),
+            follow: false,
+        },
+    );
+    bind(
+        "alt+shift+]",
+        HotkeyCommand::MoveContainerToSpace {
+            target: SpaceTarget::Step(SpaceStep::Next),
+            follow: false,
+        },
+    );
+    for slot in 1..=9 {
+        bind(
+            &format!("alt+{slot}"),
+            HotkeyCommand::SwitchSpace(SpaceTarget::Id(spool_domain::SpaceId(slot))),
+        );
+    }
+    for slot in 1..=9 {
+        bind(
+            &format!("alt+shift+{slot}"),
+            HotkeyCommand::MoveContainerToSpace {
+                target: SpaceTarget::Id(spool_domain::SpaceId(slot)),
+                follow: false,
+            },
+        );
+    }
+    for (chord, direction) in [
+        ("ctrl+alt+h", FocusDirection::Left),
+        ("ctrl+alt+l", FocusDirection::Right),
+        ("ctrl+alt+k", FocusDirection::Up),
+        ("ctrl+alt+j", FocusDirection::Down),
+    ] {
+        bind(
+            chord,
+            HotkeyCommand::FocusDisplay(spool_domain::DisplayTarget::Direction(direction)),
+        );
+    }
+    for (chord, direction) in [
+        ("ctrl+alt+shift+h", FocusDirection::Left),
+        ("ctrl+alt+shift+l", FocusDirection::Right),
+        ("ctrl+alt+shift+k", FocusDirection::Up),
+        ("ctrl+alt+shift+j", FocusDirection::Down),
+    ] {
+        bind(
+            chord,
+            HotkeyCommand::MoveContainerToDisplay {
+                target: spool_domain::DisplayTarget::Direction(direction),
+                follow: false,
+            },
+        );
+    }
+    bind("ctrl+alt+shift+cmd+q", HotkeyCommand::Quit);
+    assert_eq!(bindings.len(), 47);
+    bindings
 }
 
 fn start_downstream_hotkey_tap()
@@ -199,7 +356,9 @@ unsafe extern "C-unwind" fn downstream_hotkey_callback(
             Some(unsafe { event.as_ref() }),
             CGEventField::KeyboardEventKeycode,
         );
-        if [50, 27, 24, 44, 30].contains(&key_code) {
+        if ALL_HOTKEYS_PROBE_ACTIVE.load(Ordering::SeqCst)
+            || [50, 27, 24, 44, 30].contains(&key_code)
+        {
             DOWNSTREAM_HOTKEY_KEY_DOWNS.fetch_add(1, Ordering::SeqCst);
         }
     }

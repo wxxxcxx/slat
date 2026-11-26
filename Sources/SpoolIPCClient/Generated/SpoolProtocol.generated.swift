@@ -4,6 +4,16 @@
 
 import Foundation
 
+public struct FloatingMove: Codable, Sendable {
+	public let dx: Double
+	public let dy: Double
+
+	public init(dx: Double, dy: Double) {
+		self.dx = dx
+		self.dy = dy
+	}
+}
+
 public struct RPCRequest: Codable, Sendable {
 	public let id: String
 	public let method: String
@@ -40,6 +50,7 @@ public enum RPCMethod: String, Codable, Sendable, CaseIterable {
 	case layout
 	case quit
 	case moveWindow
+	case floatingMove
 	case resizeWindow
 	case toggleFloating
 	case tree
@@ -47,4 +58,8 @@ public enum RPCMethod: String, Codable, Sendable, CaseIterable {
 	case moveContainerToSpace
 	case focusDisplay
 	case moveContainerToDisplay
+	case maximize
+	case dump
+	case rulesExplain
+	case rulesUndo
 }

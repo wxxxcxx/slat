@@ -12,7 +12,7 @@ Status: ready-for-human
 - [x] `RM-INPUT-001` 验证内容拖动不移动窗口、不改变树、不显示换位 UI，也不产生多余 settled reconcile。
 - [x] `RM-INPUT-001` 连续拖动同一 split handle 两次，第二次 handle 在 mouse-up 后 `500ms` 内可观察；双向 native drag-to-swap 在 mouse-up 后 `300ms` 内可观察。
 - [x] `RM-PERF-002` 只测 split-handle latency：连续拖动同一 handle 两次，第二次在 mouse-up 后 `500ms` 内可观察，交互前连续三次 `status` RPC 均不超过 `75ms`。
-- [ ] `RM-DRAG-001` 改为物理 Chrome 验收集：无修饰拖动 Chrome 标签可原生合并；普通窗口拖动只在 Drop Zone 内换位一次；Zone 外不换位；没有 stuck Drag Gate。
+- [ ] 物理 Chrome 验收集由 `RM-VISUAL-004` 承担：无修饰拖动 Chrome 标签可原生合并，全程无 Spool Slot Drag Handle/源高亮/目标轮廓；没有 stuck Drag Gate。Slot Drag 只在有效目标松手时换位一次、无效区域不换位的自动部分是 `RM-INPUT-002`（`RM-DRAG-001` 已从 runner/runbook 删除）。
 - [ ] 人类确认真实操作中 drag-to-swap 不激活目标应用、daemon 不执行 unhide 补偿；stand-in 点击仍可沿用既有源窗口聚焦，普通操作不产生被 Spool 隐藏的前台应用或 stuck Drag Gate。
 - [x] 所有仍把 `Option` 或 `Cmd+Alt` 描述为换位条件的 spec、command-flow、performance contract、GLOSSARY 引用和 real-machine case 已更新；新的术语与 ADR 保持一致。
 - [ ] 相关 deterministic gates、核心 real-machine suite 与 `human-required` prepare/verify 均按仓库契约运行并保存证据；人工结论没有由 agent 自动记为 `PASS`。
@@ -28,7 +28,7 @@ Status: ready-for-human
 ### 契约收口
 
 - 当前契约在 `GLOSSARY.md`、ADR 0014/0015、`docs/agents/command-flow.md`、`docs/agents/performance-profiling.md`、`docs/agents/real-machine-regression.md` 与 `scripts/real-machine-regression` 中统一为：普通无修饰原生拖动；真实窗口需同源窗口移动事实和严格超过 `8pt` 的 pointer threshold；固定名义 `320×200pt` 中央 Drop Zone，逐轴 clamp；只在 Zone 内松手换位；Zone 外由 reconcile 收回源槽位。
-- `RM-INPUT-001` 覆盖双向 native drag-to-swap `300ms` 与 same-handle `500ms` latency；`RM-PERF-002` 只覆盖 same-handle `500ms` latency 与 pre-measurement RPC budget，不再重复 drag-to-swap。`RM-DRAG-001` 保留 Chrome 与 no-unhide/Drag-Gate 人工验收。
+- `RM-INPUT-001` 覆盖双向 native drag-to-swap `300ms` 与 same-handle `500ms` latency；`RM-PERF-002` 只覆盖 same-handle `500ms` latency 与 pre-measurement RPC budget，不再重复 drag-to-swap。`RM-VISUAL-004` 保留 Chrome 标签转移与 no-unhide/Drag-Gate 人工验收；Slot Drag 的交换/隔离自动证据由 `RM-INPUT-002` 覆盖（`RM-DRAG-001` 已删除）。
 - 旧 closed 文档保留历史 `Option` / `Cmd+Alt` 事实，但已明确标注 `superseded`：layout-core、manual-reconcile、standin-spaces spec/tickets 07/08/12、rust-core-rewrite ticket 21、test-surface-deepening、private-windowserver 历史诊断与 `docs/reference/windowserver-ab.md` 的历史真机记录。测试账本中的旧 press-time modifier 映射已替换为 native-drag arming / fixed Drop Zone 契约。
 
 ### 自动真机结果
@@ -45,18 +45,19 @@ Status: ready-for-human
   - pre-measurement 三次 `status` RPC 最大 `42.243ms`（均 `<75ms`）。
 - 最终 full core：`14 PASS / 3 BLOCKED / 0 FAIL`。只有依赖第二显示器的 `RM-FOCUS-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003` 为 BLOCKED；单显示器环境不能替代这些证据。
 
-### `RM-DRAG-001` 人工准备
+### 人工验收集（`RM-VISUAL-004`，取代已删除的 `RM-DRAG-001`）
 
-- prepare run：`20261119T155909-4931`，manifest 状态 `PREPARED`，case 状态 `READY`。
-- Instructions：`.build/real-machine-regression/20261119T155909-4931/human-instructions.md`
-- Evidence dir：`.build/real-machine-regression/20261119T155909-4931/evidence/`
+- 历史 prepare run `20261119T155909-4931` 是针对当时仍存在的 `RM-DRAG-001`；该 case 已随 ADR-0017 删除，步骤中的固定 `320×200pt` Drop Zone 已 superseded，不能再照抄。
+- 2026-11-23 在当前 commit `4f644ac2` 上用 `RM-VISUAL-004` 重新 prepare：run `20261123T222544-81403`，manifest 状态 `PREPARED`。
+- Instructions：`.build/real-machine-regression/20261123T222544-81403/human-instructions.md`
+- Evidence dir：`.build/real-machine-regression/20261123T222544-81403/evidence/`
 - 待人类在 macOS 27 Chrome profile 中用物理 mouse 执行：
   1. 打开至少两个 Chrome 窗口和多个标签；
-  2. 无修饰拖动标签到另一 Chrome 窗口，确认 Chrome 原生合并；
-  3. 无修饰拖动 Chrome 标题栏到另一受管窗口完整 interaction rect，观察固定 `320×200pt` Drop Zone 与 active fill 后在其中松手；
-  4. 再次在目标 interaction rect 内、Drop Zone 外松手；
-  5. 保存截图或录像并运行：
-     `./scripts/real-machine-regression verify RM-DRAG-001 --result pass --evidence <path> --json`
+  2. 无修饰拖动标签到另一 Chrome 窗口，确认 Chrome 原生合并，且全程不出现 Spool Slot Drag Handle、源 Slot 高亮或目标轮廓；
+  3. 确认拖动标签期间 Spool 未隐藏前台应用、没有 stuck Drag Gate；
+  4. 保存截图或录像并运行：
+     `./scripts/real-machine-regression verify RM-VISUAL-004 --result pass --evidence <path> --json`
+- Slot Drag 的“有效目标松手交换一次、无效区域不交换”不再由人工 Chrome case 承担，自动证据是 `RM-INPUT-002`（当前被 AX 前置条件阻塞，见下）。
 - 未运行 verify，不声称 Chrome 标签合并、前台应用不隐藏/unhide 或 no stuck Drag Gate 的人工结论已通过。
 
 ### 确定性门禁
@@ -75,8 +76,9 @@ Status: ready-for-human
 
 ### 尚未完成
 
-- `RM-DRAG-001` 人类物理验收与 evidence verify。
-- 双显示器上的 `RM-FOCUS-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003`。
+- `RM-VISUAL-004` 人类物理验收与 evidence verify（prepare 已完成，人工未执行）。
+- `RM-INPUT-002` 自动换位/隔离：当前 commit `4f644ac2` 上与其余 probe case 一起失败于共享前置 `AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}`（core run `20261123T222558-81531`），记为 BLOCKED 而非 PASS。
+- 双显示器上的 `RM-FOCUS-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003`（单屏，`multi-display` BLOCKED）。
 - `./scripts/check` / `test-fast` 仍被历史 Current HEAD Evidence/runtime SHA gate 阻塞；当前 ticket 为 `ready-for-human`，不 resolved。
 
 最终确定性验证：`cargo test --workspace`、`swift test`、`./scripts/test-contract`、`./scripts/test-e2e`、`./scripts/test-system`、`./scripts/build` 均 PASS；full core 为 `14 PASS / 3 BLOCKED / 0 FAIL`。

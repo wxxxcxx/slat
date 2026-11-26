@@ -58,7 +58,41 @@ impl SystemEventSources {
         event: SystemEvent,
     ) {
         let callback = Rc::clone(&self.on_event);
-        let block = RcBlock::new(move |_notification: NonNull<NSNotification>| {
+        let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
+            let pid = application_pid(unsafe { notification.as_ref() });
+            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized(
+                invalidation_scope(event, pid),
+            );
+            if let Some(callback) = callback.borrow_mut().as_mut() {
+                callback(event);
+            }
+        });
+        let token = unsafe {
+            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &block)
+        };
+        self.registrations.push((center, token));
+    }
+
+    /// Register an event whose payload names the application it happened to.
+    ///
+    /// The daemon uses the PID to attach an AX observer before a newly
+    /// launched application creates its first window; a notification without
+    /// the application object cannot serve that purpose and is dropped.
+    fn register_application(
+        &mut self,
+        center: Retained<NSNotificationCenter>,
+        name: &'static objc2_foundation::NSNotificationName,
+        make: fn(ProcessId) -> SystemEvent,
+    ) {
+        let callback = Rc::clone(&self.on_event);
+        let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
+            let Some(pid) = application_pid(unsafe { notification.as_ref() }) else {
+                return;
+            };
+            let event = make(pid);
+            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized(
+                invalidation_scope(event, Some(pid)),
+            );
             if let Some(callback) = callback.borrow_mut().as_mut() {
                 callback(event);
             }
@@ -78,6 +112,9 @@ impl SystemEventSources {
             let Some(pid) = application_pid(unsafe { notification.as_ref() }) else {
                 return;
             };
+            crate::window_snapshot::WindowSnapshotCache::invalidate_if_initialized(
+                crate::window_snapshot::InvalidationScope::Inventory,
+            );
             if let Some(callback) = callback.borrow_mut().as_mut() {
                 callback(SystemEvent::ApplicationTerminated(pid));
             }
@@ -161,12 +198,12 @@ impl SystemEventObserving for SystemEventSources {
             return Ok(());
         }
         let workspace = NSWorkspace::sharedWorkspace().notificationCenter();
-        self.register(
+        self.register_application(
             workspace.clone(),
             unsafe { NSWorkspaceDidActivateApplicationNotification },
             SystemEvent::ApplicationActivated,
         );
-        self.register(
+        self.register_application(
             workspace.clone(),
             unsafe { NSWorkspaceDidLaunchApplicationNotification },
             SystemEvent::ApplicationLaunched,
@@ -307,6 +344,24 @@ fn key_modifiers(flags: NSEventModifierFlags) -> KeyModifiers {
         modifiers.insert(KeyModifiers::SHIFT);
     }
     modifiers
+}
+
+/// What one workspace notification can contradict in the published snapshot.
+///
+/// Activation, hiding and unhiding change one application's facts; a launch,
+/// termination, Space change or display change can change which windows exist
+/// or which ones `AXWindows` enumerates at all.
+fn invalidation_scope(
+    event: SystemEvent,
+    pid: Option<ProcessId>,
+) -> crate::window_snapshot::InvalidationScope {
+    use crate::window_snapshot::InvalidationScope as Scope;
+    let application = match event {
+        SystemEvent::ApplicationActivated(event_pid) => Some(event_pid),
+        SystemEvent::ApplicationHidden | SystemEvent::ApplicationUnhidden => pid,
+        _ => None,
+    };
+    application.map_or(Scope::Inventory, Scope::Application)
 }
 
 fn application_pid(notification: &NSNotification) -> Option<ProcessId> {

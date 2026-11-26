@@ -37,7 +37,7 @@ crates/spool-daemon/src/engine_host.rs
 
 Important distinctions:
 
-- Every asynchronous source only enqueues a value. AX callbacks, pointer callbacks, RPC server threads, and the snapshot worker do not mutate the Container Tree, write real windows, or run reconcile.
+- Every asynchronous source only enqueues a value. AX callbacks, pointer callbacks, RPC server threads, and the snapshot worker do not mutate Window Chain/Slot Profile, write real windows, or run reconcile.
 - The snapshot worker may read window facts and capture screenshots on its thread. A required resize is a `ResizeRequest` value processed at LoopBoundary; the real `WindowWriter::place` call and its acknowledgement happen on the Engine Loop/AppKit main thread.
 - `loopHz` controls scheduling opportunities, not a guarantee that every Loop performs AX work. A full reconcile can overrun the target interval; the next Loop starts after the work completes and overdue deadlines are not replayed.
 - `maxFrameMilliseconds` is a daemon-lifetime maximum. Scenario evidence must use before/after deltas and must not describe it as a per-scene maximum.
@@ -48,20 +48,64 @@ Important distinctions:
 crates/spool-config/resources/default.lua
   -> crates/spool-config/src/parse.rs
   -> crates/spool-domain/src/keybinding.rs        # action validation + typed HotkeyCommand
-  -> crates/spool-daemon/src/hotkey_router.rs     # HotkeyCommand -> RPCRequest
+  -> crates/spool-daemon/src/hotkey_router.rs     # HotkeyCommand -> internal RPCRequest
   -> async MainThreadInput::Hotkey / MainThreadInput::Rpc
   -> Engine Loop drain
-  -> crates/spool-daemon/src/lib.rs               # RPC params -> EngineCommand
+  -> crates/spool-daemon/src/lib.rs               # internal directionalHotkey request
   -> crates/spool-domain/src/engine.rs            # command semantics
-  -> crates/spool-domain/src/tree.rs              # Container Tree mutation
-  -> crates/spool-daemon/src/engine_host.rs       # apply layout / activate / raise
+  -> crates/spool-domain/src/chain.rs             # Window Chain / Slot Profile mutation
+  -> crates/spool-domain/src/tree.rs              # temporary Spine Tree projection
+  -> crates/spool-daemon/src/engine_host.rs       # Focus Domain dispatch / apply layout / activate / raise
   -> LoopBoundary dirty check / later reconcile
 ```
 
-- `swap` swaps the focused Tiling Container subtree.
-- `swapWindow` descends to the focused window leaf and swaps only two window slots.
-- `spool swap ...` and RPC `swap` keep container semantics unless `scope=window` is present.
+- Focus Owner stores a tiled `WindowID`; the current slot's one-window leaf is the concrete tiling container until chain item container extensions exist.
+- Directional focus walks only the current Window Chain. A Floating Layer focus makes directional and prev/next focus a no-op; `first`/`last` explicitly enter the chain's endpoints.
+- `alt+g` toggles focus between the tiling and floating layers, while `alt+f` toggles the focused window's layer membership.
+- The default `alt+shift+h/j/k/l` bindings still use the `swap` action. Their internal `layout` request uses `operation=directionalHotkey`; daemon parsing classifies it, then `EngineHost` dispatch reads the current Focus Owner to swap tiling content or submit one configured-step Floating Move. Each repeated `KeyDown` is an independent command with no acceleration or accumulated step.
+- `alt+f` updates Focus Owner as part of the layer toggle, so the next directional chord immediately dispatches in the destination domain.
+- `alt+0` / `alt+equal` / `alt+minus` are `layoutRatioCycle` / `layoutRatioGrow` / `layoutRatioShrink`. They resolve the focused tiled window's innermost Split (`min(chain_index, len - 2)`), treat the configured values as the focused window's own share, invert them for a second-child (last) focus, and write through `EngineCommand::AdjustLayoutRatio` → the same Slot Profile apply/persist path as `layout profile set`. Floating focus, no focus, and a one-window chain are diagnosed no-ops. The `Layout` RPC operations are `ratioCycle`, `ratioGrow`, and `ratioShrink`.
+- `spool layout insert <window-id> <slot>` and `alt+shift+Home/End` move an existing chain entry via the same `EngineCommand::Insert` path; unknown windows and out-of-range slots are rejected before mutation.
+- Legacy `spool swap ...` and RPC `swap` retain explicit ContainerID compatibility. `spool layout swap` and `operation=swap` remain the explicit Window Chain command and do not inherit hotkey Focus Domain dispatch; a floating focus therefore keeps the existing swap no-op.
 - `config show` prints the bundled default; `config effective` prints the active user configuration after parsing and defaulting.
+
+### Floating Move command path
+
+```text
+alt+shift+h/j/k/l while Focus Owner is floating
+  -> hotkey_router operation=directionalHotkey
+  -> EngineHost::execute_directional_hotkey
+  -> configured floatingMoveStep -> signed dx/dy
+
+spool floating move --dx N --dy M
+  -> RPCMethod::FloatingMove with params { dx, dy }
+  -> EngineHost::move_floating_by
+  -> current Floating Focus + live frame + owning display visibleFrame
+  -> FloatingGeometry::clamped_move_target
+  -> WindowWriter::place once (origin-only)
+  -> bounded geometry settle readback for the actual applied/clamped/refused outcome
+  -> Layout Geometry Echo for the target window
+```
+
+Both numeric parameters are required and must be finite; `0/0` is a no-op. Invalid parameters are rejected before any window read or write. No floating focus returns `noFloatingFocus`; an immovable window or rejected write returns `refused`; unreadable display/frame facts or an unowned frame return `failed`. A frame that fits stays wholly inside the owning display's `visibleFrame`; an oversized frame keeps at least a 40pt titlebar region visible. The command never mutates Window Chain, Slot Profile, Focus Owner, Floating Layer order, or MRU order.
+
+`Floating Move` is an explicit one-shot geometry command, not an interactive pointer frame. It retains the existing bounded settle readback so the returned geometry outcome reflects what the platform actually applied; the ordering and pointer-latency rules above still forbid readback inside pointer-interactive paths.
+
+### Display move command path
+
+```text
+ctrl+alt+shift+h/j/k/l
+  -> hotkey_router operation=moveContainerToDisplay
+  -> EngineHost::move_focused_container_to_display
+
+spool display move <direction|display-id> [--follow]
+  -> RPCMethod::MoveContainerToDisplay
+  -> EngineHost reads the current Focus Domain before any target or frame facts
+  -> Tiling: resolve adjacent/current target display Space and move the focused tiled container
+  -> Floating: return requiresTilingContainer with no window, Space, or follow writes
+```
+
+`moveContainerToDisplay` is tiling-only for both directional and exact-DisplayID selectors. A Floating Focus returns `requiresTilingContainer`; it must not reuse `unsupported`, `noFocusedContainer`, or a silent no-op, and must leave Space membership, frame, Focus Owner, Window Chain, Slot Profile, Floating Layer, and follow state unchanged. Tiling display moves retain membership readback, follow, activation, and restore behavior. Floating cross-Space moves through `alt+shift+[` / `alt+shift+]` remain a separate `moveContainerToSpace` path.
 
 Minimum verification for a new action or scope:
 
@@ -73,7 +117,60 @@ cargo test -p spool-config -p spool-domain -p spool-daemon
 
 Use the repository verification commands from `AGENTS.md` for the actual gate.
 
-## Pointer and interactive geometry flow
+## Read-only status and layout inspection
+
+There is one CLI entry for both the status summary and the layout view:
+
+```text
+spool status
+  -> local reads (permissions, display/Space inventory, visible windows)
+  -> RPCMethod::Status
+  -> text summary
+
+spool status --windows
+  -> RPCMethod::Dump
+  -> dump::render_dump (display -> Space -> window, ownership fields included)
+
+spool status --json
+  -> RPCMethod::Status payload keys unchanged at the top level
+  -> with --windows: the same DumpSnapshot under the "windows" key
+```
+
+`RPCMethod::Dump` is retained even though the CLI has no `dump` subcommand. System probes and the real-machine regression harness send the `dump` RPC directly over Local IPC, and that path must stay a read-only projection of the daemon's cached facts: it must not perform a live AX read or trigger a reconcile. Merging the CLI spelling into `status --windows` removes the second text entry without changing the RPC contract or the rendered layout.
+
+## Window rules commands
+
+```text
+spool rules list
+  -> spool-config discover + load_startup_document (no daemon)
+  -> canonical match/action order and windowRules.enabled
+
+spool rules explain <window-id>
+  -> RPCMethod::RulesExplain { windowId }
+  -> EngineHost::explain_rule_window: current RuleFacts + session Decision
+  -> read-only; the daemon never records a first-window observation here
+
+spool rules undo <window-id>
+  -> RPCMethod::RulesUndo { windowId }
+  -> EngineHost::undo_rule_window
+     -> visible Space of the window's Owner Display
+     -> WindowSpaceMoving::move_windows_to_space
+     -> live Space membership readback (ADR-0013)
+     -> commit_confirmed_container_move (engine membership)
+     -> replace the Decision with terminal `undone`, clear the class override
+```
+
+`rules undo` is the recovery path for a window a rule moved to another Space.
+`spool rescue` is unchanged: it only recalls off-screen parked windows and must
+not be described as returning another Space's window. Undo depends on live
+window/Space facts, not on the session Decision ledger, so it still works after
+a daemon restart. The terminal `undone` Decision keeps a still-matching rule
+from moving the window straight back for the rest of the session (ADR-0032:
+the user's action wins). `status --windows` and `rules explain` read that same
+Decision, so baseline (`notAdopted`) and undone windows are not misreported as
+an evaluated `noMatch`.
+
+
 
 ```text
 SystemPointerInput
@@ -81,15 +178,14 @@ SystemPointerInput
   -> Engine Loop drain
   -> contiguous motion coalesced before the interaction state machine
   -> engine_host/interaction.rs
-  -> SplitHandleDrag / DragGesture
-     # Real drag: >8pt and same-source WindowMoved
-     # Stand-in drag: >8pt, no WindowMoved requirement
-  -> Window Interaction Rect -> fixed 320x200pt Swap Drop Zone
-  -> ContainerTree ratio or leaf swap
-  -> apply_interactive_layout
+     SplitHandleDrag
+       -> Slot Profile ratio
+       -> apply_interactive_layout
+     SlotDragState
+       -> frozen current-Space Slot/Window interaction rects
+       -> valid MouseUp: swap_windows + apply_interactive_layout
   -> LayoutMemory cached WindowLimits/live frame/effect
   -> place_interactive / park_interactive on the Engine Loop/AppKit main thread
-  -> stand-in present/dismiss
   -> LoopBoundary checks Dirty Mark once after the whole pointer batch
 ```
 
@@ -98,14 +194,16 @@ Important invariants:
 - Pointer events carry their event-time coordinate; daemon code never rereads the current global pointer while draining a queued event.
 - Pointer motion coalescing is contiguous only. `MouseDown` and `MouseUp` are control boundaries and are never merged or crossed by non-pointer inputs.
 - Native mouse events remain owned by the application and macOS; Spool observes them without consuming, rewriting, or replaying them.
-- Drag-to-swap eligibility does not depend on modifiers. A real-window candidate arms only after pointer movement exceeds `8pt` and the same managed source window reports `WindowMoved`; a stand-in arms from pointer distance alone.
-- An armed candidate shows a non-occluding outline around the full destination Window Interaction Rect and its fixed `320x200pt` Drop Zone. The destination content outside the Drop Zone stays unobscured: do not place a full-window material or blur behind the outline. Only a release inside the Drop Zone swaps leaf-window slots; a real source released outside the Drop Zone is reconciled to its tiling slot.
-- Content drag without a same-source window-move fact never arms, shows no Spool feedback, swaps nothing, and creates no drag dirty mark.
-- Handle interaction never performs live AX reads, readback waits, or settled retries.
-- Interactive layout still re-evaluates Normal / Centered / SnapshotProxy / IconOnly from cached constraints.
-- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can arm a drag or schedule another settled reconcile.
-- A late same-source MouseMoved refreshes the target preview immediately from the gesture's latest pointer event, never from a global pointer reread.
-- Application termination and Space/display changes cancel active or pending pointer gestures, hide target feedback, restore the cursor, and release their drag gates.
+- Slot Drag begins only from a local MouseDown on the focused tiled Slot's Spool-owned Slot Drag Handle. MouseDown freezes the source WindowID/Slot, current Known Space, Slot Profile, Window Chain, candidate Slot/Window interaction rects, and the front-to-back on-screen window rects that can occlude them; motion resolves only those frozen targets with event-time coordinates.
+- A valid MouseUp swaps exactly the source and target Window Chain contents, leaves Focus Owner on the source WindowID, and performs one interactive layout against cached facts. Cancel and the existing Space/display/Stage Manager interruption paths do not write windows or enqueue a drag Dirty Mark.
+- Ordinary window drags and content drags remain native application/macOS input. They must not begin Slot Drag, arm swap/insert, show Drop Zone or Slot backdrop surfaces, alter Window Chain order, or create a drag Dirty Mark. Spool never starts an `NSDraggingSession`, consumes, rewrites, or replays native mouse events, or rewrites event coordinates from a live global pointer read.
+- Slot Drag presents one `dragSource` backdrop surface on the source Slot, a `dragTarget` surface for every valid target, and a `dragTargetActive` surface for the hovered target. The surfaces are transparent, mouse-ignoring, drawn in each container's padding band, and derived from `spool-domain::presentation`; they do not activate or raise either window.
+- Native drags never arm, commit, or cancel Slot Drag. A titlebar, content, or text drag that starts outside the Slot Drag Handle and crosses another Slot produces no Slot Drag state, no backdrop surface, no Split Handle gesture, no interactive layout, and no drag Dirty Mark.
+- Source/candidate disappearance, candidate-slot appearance, Space or display changes, Stage Manager transitions, application hide/termination, and daemon shutdown cancel Slot Drag before the frozen snapshot can commit. Cancellation clears every drag backdrop surface, restores the cursor, and reopens the layout gate without writing windows.
+- Split Handle interaction never performs live AX reads, readback waits, or settled retries.
+- Interactive layout still re-evaluates Normal / Centered / SnapshotProxy from cached constraints.
+- AX geometry facts caused by Spool's settled or interactive layout writes are absorbed as Layout Geometry Echo before they can schedule another settled reconcile, but only when the WindowServer frame matches the frame the write asked for (origin 1pt, size 2pt); a contradicting frame stays a real change and marks dirty with a `Notice`.
+- Application termination and Space/display changes cancel a pending split-handle gesture, restore the cursor, and release the drag gate.
 - If an interaction leaves an unrelated geometry fact dirty, the LoopBoundary after that pointer batch schedules the settled reconcile; sources never reconcile directly.
 
 Minimum verification for pointer changes:
@@ -113,4 +211,5 @@ Minimum verification for pointer changes:
 ```shell
 cargo test -p spool-domain -p spool-daemon
 ./scripts/real-machine-regression run --case RM-INPUT-001 --json
+./scripts/real-machine-regression run --case RM-INPUT-002 --json
 ```

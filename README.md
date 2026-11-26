@@ -6,16 +6,16 @@ macOS 平铺窗口管理器
 
 </div>
 
-Spool 把窗口放进一棵 i3 风格的容器树：树的形状决定屏幕怎么切分，比例决定每个容器分到多少。窗口自身的尺寸限制只影响它的渲染方式，不影响几何 —— 装不下的窗口降级为代理，网格绝不因此错位。
+Spool 用每个 Known Space 的 Window Chain + Slot Profile 保存平铺真值：链决定窗口顺序，槽位比例决定屏幕怎么切分；每趟布局从这里临时重建 Spine Tree。窗口自身的尺寸限制只影响渲染方式，不影响槽位几何 —— 装不下的窗口降级为代理。
 
-- **容器树布局**：任意层嵌套的横/纵向分割，比例绑在槽位上，交换窗口后比例留在原地。
-- **四态渲染**：Normal / Centered / Snapshot Proxy / Icon-Only Proxy。装不下就显示同比例缩放的截图，太小的容器退化为应用图标。
+- **Window Chain 布局**：链式槽位按深度交替横/纵向分割，比例绑在槽位上，swap/insert 后比例留在原地。
+- **三态渲染**：Normal / Centered / Snapshot Proxy。装不下就显示同比例缩放的截图，无论容器多小；每个替身都叠一枚居中定比的应用徽标。
 - **零闪烁约束读取**：通过 SkyLight 只读接口取窗口的最小/最大尺寸，不靠试探缩放，屏幕不会抖。
-- **方向聚焦**：照抄 i3 的 `get_tree_next` 树遍历，四档回环策略（`off` / `on` / `force` / `workspace`），默认 `off`。
+- **Window Chain 导航**：方向聚焦只在当前链内解析，另有 prev/next 与首尾命令；四档回环策略默认 `off`。
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
-- **每 Space 一棵树**：macOS 接管 Space 的拓扑与可见性，Spool 为每个原生 Space 维护独立的容器树与对账节拍。
-- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥⌘R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有容器树与比例。
-- **Lua 配置**：`~/.config/spool/init.lua`，字段直接写成全局变量，`keys` 表列出快捷键。
+- **每 Space 一条链**：每个 Known Space 独立维护 Window Chain、Slot Profile、浮动层、焦点与对账状态。
+- **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有 Window Chain 与 Slot Profile。
+- **多前端配置**：`init.lua`、`config.toml`、`config.yaml`、`config.json` 解析成同一份规范文档，共用同一个校验器；Lua 仍是随包默认与作者前端。
 
 ## 安装与运行
 
@@ -60,80 +60,230 @@ Agent 执行真机回归、选择单例或处理必须人工观察的 case 时�
 
 ```text
 run               启动核心守护进程（默认）
-status            查看 daemon version/schema、权限、显示器/Space 与受管窗口事实
-focus <dir>       left | right | up | down | parent | child | next | prev
+status [--windows] [--json]
+                  查看 daemon version/schema、权限、显示器/Space 与受管窗口事实；
+                  --windows 打印完整显示器/Space/窗口布局，--json 输出机器可读 JSON
+focus <dir>       left | right | up | down | first | last | next | prev
 focus floating    焦点移入浮动层（最近使用的那一个）
 focus tiling      焦点移回平铺层
 move <dir>        浮动窗口向指定方向移动 20px
 resize <dir>      浮动窗口向指定方向扩展/收缩 20px
 reconcile         请求一次 Manual Reconcile，修正系统事实并保留现有布局
 toggle            开启 / 暂停平铺管理
-toggleFloating    焦点窗口在容器树与浮动层之间切换
-rescue            把所有离屏窗口召回屏幕中央
-swap <dir>        与指定方向上最近的 Tiling Container 交换完整子树
-swap <id1> <id2>  按 ContainerID 交换两个互不包含的 Tiling 子树
+toggleFloating    焦点窗口在 Window Chain 与 Floating Layer 之间切换
+rescue            把所有离屏窗口召回屏幕中央（不处理被规则移到另一个 Space 的窗口，
+                  那种情况用 rules undo）
+swap <dir>        兼容入口：与指定方向上最近的 Tiling Container 交换内容
+swap <id1> <id2>  按 ContainerID 交换两个 Tiling 槽位内容
 tree [--json]     查看 Space、Display、ContainerID、焦点与容器结构
+rules list        打印生效的窗口规则（读同一份配置，不需要 daemon）
+rules explain <window-id>
+                  查看单个窗口的事实、命中的规则与应用状态（需要 daemon）
+rules undo <window-id>
+                  把被规则移到别的 Space 的窗口带回可见 Space 并清除规则状态（需要 daemon）
 space switch <t>  切换 Focus Display 的 Space：next | prev | <space-id>
 space move <t>    把 Focused Container 移到 Space；可选 --follow
 display focus <t> 切换 Focus Display：left | right | up | down | <display-id>
 display move <t>  把 Focused Container 移到显示器；可选 --follow
-layout <orient>   翻转焦点容器的朝向链：horizontal | vertical
+layout swap <dir> 与方向上的 Window Chain 相邻窗口交换内容
+layout insert <id> <slot> 把已有窗口移动到精确槽位
 quit              优雅终止守护进程（先把停放窗口移回屏幕）
 rpc <method> [k:v] 直接发一条 JSON-RPC 请求
-config path       打印配置文件路径
+config path       打印选中的配置文件与格式
 config check      求值配置但不碰任何文件
-config effective  打印当前生效的配置路径与解析后的快捷键
+config effective  打印当前生效的配置路径、格式、解析后的快捷键与窗口规则
 config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
+config show --format lua|json|toml|yaml
+                  把内置默认渲染成指定格式
 ```
 
-地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥⌘R` 请求同一次 Manual Reconcile。
+地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
+
+`spool status --windows` 是展示完整布局的唯一 CLI 入口；`--json` 保留 RPC `status` 的既有键，并在与 `--windows` 组合时把布局快照放在 `windows` 键下。RPC 方法 `dump` 仍然存在，因为系统探针与 real-machine regression 直接走 Local IPC；只有 CLI 子命令被合并，避免维护两条文本入口。
 
 Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 Known Space，只修正树、浮动层与缓存成员，不写不可见 Space 的真实窗口；**Visible Full Reconcile** 再对每块显示器当前显示的 Space 计算并写入几何。暂停平铺时不会运行这两段，Session Window Set 轮询也会停止；恢复时先重新建树，再重新启动轮询。
 
 ## 配置
 
-配置文件是 `~/.config/spool/init.lua`。全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。
+配置文件是**可选的**：文件不存在时 daemon 直接使用内置默认运行，并且**永远不会自动创建它**；想自定义就自己创建。配置文件可以是 `~/.config/spool/init.lua`、`config.toml`、`config.yaml`、`config.yml` 或 `config.json`，解析后是同一份规范文档。同时存在多个时按 `init.lua` > `config.toml` > `config.yaml` > `config.yml` > `config.json` 选一个，并在 stderr 说明哪些被忽略；`spool config path` 打印选中的文件与格式。
+
+全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带 `file:line:col` 与字段路径的错误（Lua 求值后只能给 `init.lua:<line>` 与字段路径）。只有显式执行 `spool config reset` 才会写出默认配置文件。
+
+TOML 与 YAML 只是同一份文档的写法：TOML 的日期/时间类型、`inf`/`nan`，以及 YAML 的重复键、合并键 `<<`、非字符串 mapping key、未知标签都会被拒绝；YAML 按 1.2 Core schema 解析，`yes`/`no` 仍是字符串，锚点/别名会展开。想看各格式的起点，用 `spool config show --format toml`（或 `yaml` / `json`）把随包默认渲染出来，不会产生第二份运行时默认。
 
 ```lua
-padding = 12
-gap = 12
+-- Space / 屏幕边缘的内边距；四边可分别配置。
+spacePadding = { top = 6, bottom = 6, left = 6, right = 6 }
+
+-- 每个容器自己的内边距，四边统一。窗口可用区域 = 容器矩形 − containerPadding；
+-- 相邻窗口之间的视觉距离 = 2 × containerPadding。
+containerPadding = 6
+
 loopHz = 60                        -- target loop cadence, 1-120 integer; default 60
 windowCornerRadius = 10
+
+-- 状态底板：只在焦点、拖动、调整比例、最大化时出现，不是每个窗口常驻的边框。
+-- 每个状态只配两个颜色；"none" 表示不画这一项。backdrop 侧两个都是 "none"
+-- 时该状态视为未配置，优先级下沉到下一个适用状态。
+-- 拖动三态的 border 保留给后续 Floating overlay 阶段绘制，backdrop 不使用。
+backdrop = {
+  enabled            = true,
+  focus              = { background = "none", border = "white" },
+  dragSource         = { background = "none", border = "white" },
+  dragTarget         = { background = "none", border = "accent" },
+  dragTargetActive   = { background = "none", border = "white" },
+  splitResize        = { background = "accent", border = "accent" },
+  maximized          = { background = "none", border = "accent" },
+}
+
 focusWrapping = "off"            -- off | on | force | workspace
 offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right
 snapshotRefreshIntervalMs = 500
 
-minContainerSize = { width = 80, height = 80 }
-iconOnlyThreshold = { width = 200, height = 150 }
+-- 比例快捷键：循环预设是「焦点窗口自己的份额」，必须严格递增且在 0.1..0.9。
+ratioPresets = { 0.2, 1/3, 0.382, 0.5, 0.618, 2/3, 0.8 }
+ratioStep = 0.05                 -- 步进增减，0 < ratioStep < 1
 
+minContainerSize = { width = 80, height = 80 }
+
+-- Set keys = {} to have no global hotkeys at all.
 keys = {
   { chord = "alt+r", action = "reconcile" },
+
+  -- Focus within the current Window Chain.
   { chord = "alt+h", action = "focusLeft" },
   { chord = "alt+l", action = "focusRight" },
   { chord = "alt+k", action = "focusUp" },
   { chord = "alt+j", action = "focusDown" },
-  { chord = "alt+p", action = "focusParent" },
-  { chord = "alt+c", action = "focusChild" },
-  { chord = "alt+t", action = "toggleTiling" },
-  { chord = "alt+f", action = "focusFloating" },
-  { chord = "alt+g", action = "focusTiling" },
-  { chord = "alt+v", action = "toggleFloating" },
-  { chord = "alt+q", action = "quit" },
+  { chord = "alt+home", action = "focusFirst" },
+  { chord = "alt+end", action = "focusLast" },
 
-  -- Swap the focused window with the nearest window in that direction.
-  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
-  { chord = "alt+shift+l", action = "swapWindow", direction = "right" },
-  { chord = "alt+shift+k", action = "swapWindow", direction = "up" },
-  { chord = "alt+shift+j", action = "swapWindow", direction = "down" },
+  -- Toggle the focused window between layers and move focus between layers.
+  { chord = "alt+f", action = "toggleWindowLayer" },
+  { chord = "alt+g", action = "focusOtherLayer" },
+  { chord = "alt+enter", action = "maximize" },
+
+  -- 调整焦点窗口与直接邻居之间那条分割线；比例表示焦点窗口自己的份额。
+  { chord = "alt+0", action = "layoutRatioCycle" },
+  { chord = "alt+equal", action = "layoutRatioGrow" },   -- ⌥=
+  { chord = "alt+minus", action = "layoutRatioShrink" }, -- ⌥-
+
+  -- Move a focused floating window one step, or swap its tiling neighbour.
+  { chord = "alt+shift+h", action = "swap", direction = "left" },
+  { chord = "alt+shift+l", action = "swap", direction = "right" },
+  { chord = "alt+shift+k", action = "swap", direction = "up" },
+  { chord = "alt+shift+j", action = "swap", direction = "down" },
+  { chord = "alt+shift+home", action = "insertFirst" },
+  { chord = "alt+shift+end", action = "insertLast" },
+
+  -- Switch and move between ordinary desktop Spaces.
+  { chord = "alt+[", action = "switchSpace", direction = "prev" },
+  { chord = "alt+]", action = "switchSpace", direction = "next" },
+  { chord = "alt+shift+[", action = "moveContainerToSpace", direction = "prev" },
+  { chord = "alt+shift+]", action = "moveContainerToSpace", direction = "next" },
+
+  { chord = "alt+1", action = "switchSpace", index = 1 },
+  { chord = "alt+2", action = "switchSpace", index = 2 },
+  { chord = "alt+3", action = "switchSpace", index = 3 },
+  { chord = "alt+4", action = "switchSpace", index = 4 },
+  { chord = "alt+5", action = "switchSpace", index = 5 },
+  { chord = "alt+6", action = "switchSpace", index = 6 },
+  { chord = "alt+7", action = "switchSpace", index = 7 },
+  { chord = "alt+8", action = "switchSpace", index = 8 },
+  { chord = "alt+9", action = "switchSpace", index = 9 },
+  { chord = "alt+shift+1", action = "moveContainerToSpace", index = 1 },
+  { chord = "alt+shift+2", action = "moveContainerToSpace", index = 2 },
+  { chord = "alt+shift+3", action = "moveContainerToSpace", index = 3 },
+  { chord = "alt+shift+4", action = "moveContainerToSpace", index = 4 },
+  { chord = "alt+shift+5", action = "moveContainerToSpace", index = 5 },
+  { chord = "alt+shift+6", action = "moveContainerToSpace", index = 6 },
+  { chord = "alt+shift+7", action = "moveContainerToSpace", index = 7 },
+  { chord = "alt+shift+8", action = "moveContainerToSpace", index = 8 },
+  { chord = "alt+shift+9", action = "moveContainerToSpace", index = 9 },
+
+  -- Move keyboard focus between displays.
+  { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
+  { chord = "ctrl+alt+l", action = "focusDisplay", direction = "right" },
+  { chord = "ctrl+alt+k", action = "focusDisplay", direction = "up" },
+  { chord = "ctrl+alt+j", action = "focusDisplay", direction = "down" },
+
+  -- Move the focused container to another display without following it.
+  { chord = "ctrl+alt+shift+h", action = "moveContainerToDisplay", direction = "left" },
+  { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", direction = "right" },
+  { chord = "ctrl+alt+shift+k", action = "moveContainerToDisplay", direction = "up" },
+  { chord = "ctrl+alt+shift+j", action = "moveContainerToDisplay", direction = "down" },
+
+  { chord = "ctrl+alt+shift+cmd+q", action = "quit" },
 }
 ```
+
+**`index` 是序号，`spaceId` 是真实 id。** `switchSpace` / `moveContainerToSpace` 的目标
+三选一（`direction` / `spaceId` / `index`，同时给多个是配置错误）：
+
+- `index = 2` 表示「切到当前显示器的第 2 个 Space」，1 基，顺序是该显示器自己的 Space
+  排列（与 macOS 自带的向左/向右切换 Space 同序，全屏 Space 也算一个）；跨显示器时
+  用焦点所在显示器的列表，不会拿别的显示器的序号来套。请求的序号超过该显示器的 Space
+  数量时，快捷键明确失败并留诊断（写明「显示器只有 K 个 Space，请求第 N 个」），不会
+  夹到最后一个或静默 no-op（ADR-0033）。
+- `spaceId = "3987"` 是 macOS 给该 Space 的**真实 id**（本机形如 `1`、`3987`、`3794`），
+  不是序号；目标 id 不在任何显示器的 Space 列表里时同样明确失败并记诊断。需要精确指定
+  某个 Space 时才用 `spaceId`（`spool status` 会列出 Space 事实）。
+
+### 状态底板（backdrop）
+
+底板画在容器的 padding 带里（矩形 = 该叶容器的 Container Rect，见 `containerPadding`），
+只在状态成立时出现：
+
+| 状态 | 何时出现 | 默认 `background` | 默认 `border` | backdrop 是否画边框 |
+| --- | --- | --- | --- | --- |
+| `focus` | 平铺焦点所在的窗口（常态） | `none`（保留磨砂） | `white`，1pt | 是 |
+| `dragSource` | 正在拖动的 Slot 源窗口 | `none` | `white`（给 overlay） | 否 |
+| `dragTarget` | 拖动时其它候选目标槽位 | `none` | `accent`（给 overlay） | 否 |
+| `dragTargetActive` | 指针当前悬停的目标槽位 | `none` | `white`（给 overlay） | 否 |
+| `splitResize` | 按住并拖动 Split Handle 时，被调整的整块区域 | `accent`（12% alpha） | `accent`，1pt | 是 |
+| `maximized` | `⌥Enter` 放大的窗口（屏幕可用区边缘） | `none` | `accent`，1pt | 是 |
+
+一个窗口同时满足多个状态时只画一块，优先级
+`dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`。
+`maximized` 是几何上的唯一例外：最大化窗口铺满屏幕可用区，会把 padding 带完全盖住，
+因此它画在窗口之上、贴着屏幕可用区边缘；其余状态都画在容器 padding 带里。
+
+颜色值只接受字符串：
+
+- `"none"`：不画这一项；
+- `"white"` / `"label"` / `"accent"`：语义色，`accent` 跟随系统强调色；
+- `"#RRGGBB"` 或 `"#RRGGBBAA"`：sRGB，后者带 alpha。
+
+`background` 是叠在底板材质之上的底色。除 `splitResize` 默认带 12% accent 底色外，
+其余状态默认 `"none"`；焦点底板因此只保留原有的磨砂，不额外加色。语义色用在
+`background` 上时固定 12% alpha；十六进制按字符串里的 alpha（缺省不透明）。
+三个拖动状态的 `border` 保留给后续 Floating overlay（窗口之上的 T 层）阶段读取，
+backdrop 不画它们的轮廓；backdrop 只负责 padding 带里的 `background`。
+边框宽度与圆角不是配置项：宽度沿用各状态的内置值，圆角统一为容器圆角
+（`windowCornerRadius + containerPadding`）。`background` 建议用低 alpha（≤ 0.25）；
+浅色桌面下白色边框对比不足时，可以把 `focus.border` 改成 `"#000000"`。
+
+**升级影响。** 焦点底板逐像素不变，不需要改任何配置。旧的 Slot Drag 轮廓窗口已随
+`SlotDragFeedback` 退役；这是 Floating overlay 落地前的**过渡状态**：拖动源/目标/悬停
+**暂时完全没有轮廓**（只保留你为它们配置的 `background` 底色）。`dragSource` / `dragTarget` /
+`dragTargetActive` 的 `border` 值现在就可以写进配置，但只有 overlay 阶段会读取它。
+
+**从 `padding` / `gap` 迁移。** 旧字段不再读取，也不做静默兼容：加载时会在 stderr 打出迁移警告，`padding` 与 `gap` 都会被忽略。迁移方式是：
+
+- 旧 `padding`（Space 边缘内边距）改名为 `spacePadding`；
+- 旧 `gap` 换算为 `containerPadding = gap / 2`。
+
+旧默认 `padding = { 12, 12, 12, 12 }`、`gap = 12` 对应新默认 `spacePadding = 6`（四边）、`containerPadding = 6`：窗口间距与屏幕边缘仍是 12，气泡底板和分割把手位置不变；50/50 的窗口矩形逐像素一致，不等分 split 的内部分界线会按 `gap × (2r − 1)` 轻微移动（默认第一槽约 2.8pt）。若只把 `gap` 换成 `containerPadding = 6` 而保留 `spacePadding = 12`，窗口间距仍是 12，但窗口会在朝向屏幕边缘的一侧各缩进 6。
+
+**比例快捷键。** `alt+0` / `alt+=` / `alt+-` 调整焦点平铺窗口与它**直接邻居**之间那条分割线：`layoutRatioCycle` 按 `ratioPresets` 升序循环（最后一个之后回到第一个），`layoutRatioGrow` / `layoutRatioShrink` 按 `ratioStep` 增减。配置值与动作都表示**焦点窗口自己的份额**；当焦点是链中最后一个窗口（位于 Split 的第二个子节点）时，写入的槽位比例自动取反。结果夹在 `0.1..=0.9`。焦点在浮动层、没有焦点、或平铺链只有一个窗口时不写任何窗口，daemon 记一条 Notice 诊断。它们和 `layout profile set` 改的是同一份持久化 Slot Profile，因此重启后仍保留。
 
 配置只在启动时读一次，没有热重载：改完要重启守护进程。`spool config check` 是不碰文件的校验入口，`spool config effective` 展示实际生效的快捷键与动作语义，`spool config reset` 是显式出路（会先备份现有文件）。
 
 字段语义与每条规则的理由见：
 
-- 布局、四态、气泡底板、分割把手、拖拽交换：`.scratch/layout-core/spec.md`
+- 布局、三态、气泡底板、分割把手、拖拽交换：`.scratch/chain-layout/spec.md`
+- 底板状态、优先级、颜色配置与迁移：`.scratch/backdrop-states/spec.md`、`docs/adr/0029-backdrop-is-a-state-indicator.md`
 - Manual Reconcile、窗口层序与拖动手势：`.scratch/manual-reconcile/spec.md`
 - 方向聚焦、焦点栈、回环策略：`.scratch/focus-navigation/spec.md`
 - 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`
@@ -153,8 +303,8 @@ Tests/
 └── SpoolAppCoreTests/ App 菜单与最小 IPC client 测试
 
 crates/
-├── spool-domain/     纯 Rust 领域模型、容器树、布局、焦点、浮动、对账、恢复
-├── spool-config/     Lua 配置与唯一 bundled default
+├── spool-domain/     纯 Rust 领域模型、Window Chain、Slot Profile、布局、焦点、浮动、对账、恢复
+├── spool-config/     Lua/JSON/TOML/YAML 前端、唯一校验器与 bundled default
 ├── spool-ipc/        Rust Local IPC 协议、client/server、跨语言 fixtures
 ├── spool-platform/   AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit adapters（执行 domain presentation specs）
 ├── spool-daemon/     唯一窗口管理 daemon
@@ -175,4 +325,4 @@ crates/
 
 可滚动平铺这个思路来自 [Niri](https://github.com/YaLTeR/niri) 与 [PaperWM.spoon](https://github.com/mogenson/PaperWM.spoon)；macOS 窗口管理的底层手法（尤其是那些没写进文档的函数）来自阅读 [yabai](https://github.com/koekeishiya/yabai) 的源码。
 
-Spool 自己的布局模型是 i3 的容器树，不是可滚动条带：窗口挤在一屏里按树形与比例分配，装不下就降级成代理窗口，而不是把画布往右延长。
+Spool 自己的布局模型是每 Space 一条 Window Chain，而不是可滚动条带：窗口挤在一屏里按槽位顺序与比例分配，装不下就降级成代理窗口，而不是把画布往右延长。

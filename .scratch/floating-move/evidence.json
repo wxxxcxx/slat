@@ -1,0 +1,61 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "c2a92aac6b6d1a70a0e8185e9d721c8597d4ea35",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Domain tests prove fitted windows remain wholly inside visibleFrame, oversized windows retain a 40pt titlebar region, and both axes are resolved before the single write.",
+      "status": "PASS"
+    },
+    {
+      "check": "EngineHost scripted tests prove nonzero and subpoint Floating Move writes the target once, preserves Window Chain, Slot Profile, Focus Owner, Floating Layer order and MRU order, and leaves no Dirty Mark or Reconcile after matching geometry echoes.",
+      "status": "PASS"
+    },
+    {
+      "check": "Failure and counterexample tests prove noFloatingFocus, refused and failed outcomes have no writes; unrelated Moved and Resized facts, other fact types, and expired echoes remain dirty.",
+      "status": "PASS"
+    },
+    {
+      "check": "Config, Rust IPC wire fixtures, generated Swift protocol, CLI argument tests and real temporary UDS CLI/RPC E2E cover defaults, finite validation, zero no-op and all geometry outcomes.",
+      "status": "PASS"
+    },
+    {
+      "check": "The normative review axis reports no remaining high- or medium-severity code findings after fixes; the specification axis confirms the deterministic behavior and leaves only the explicitly deferred real-machine Accessibility acceptance boundary.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "Real-machine test-system and real-machine regression were not run in this round by explicit user instruction and desktop windows were not moved. Real AX floating-window writes, visibleFrame clamping and geometry-echo suppression remain pending real-machine Accessibility acceptance; no real-machine PASS is claimed."
+  ]
+}

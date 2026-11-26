@@ -177,16 +177,17 @@ impl ContainerNode {
         }
     }
 
-    pub fn compute_layout(&self, bounding_box: Rect, gap: f64) -> HashMap<NodeId, Rect> {
+    /// Container rects tile `bounding_box` with no gaps. This is the geometry
+    /// the layout tree owns; window usable rects are derived from it.
+    pub fn compute_container_layout(&self, bounding_box: Rect) -> HashMap<NodeId, Rect> {
         let mut result = HashMap::new();
-        self.compute_layout_into(bounding_box, gap, &mut result);
+        self.compute_container_layout_into(bounding_box, &mut result);
         result
     }
 
-    fn compute_layout_into(
+    fn compute_container_layout_into(
         &self,
         bounding_box: Rect,
-        gap: f64,
         result: &mut HashMap<NodeId, Rect>,
     ) {
         result.insert(self.id(), bounding_box);
@@ -203,12 +204,11 @@ impl ContainerNode {
             return;
         }
         if children.len() == 1 {
-            children[0].compute_layout_into(bounding_box, gap, result);
+            children[0].compute_container_layout_into(bounding_box, result);
             return;
         }
 
         let count = children.len();
-        let total_gaps = (count.saturating_sub(1) as f64) * gap;
         let sum = ratios.iter().sum::<f64>();
         let normalized: Vec<f64> = if sum > 0.0 && ratios.len() == count {
             ratios.iter().map(|ratio| ratio / sum).collect()
@@ -216,8 +216,8 @@ impl ContainerNode {
             vec![1.0 / count as f64; count]
         };
         let total = match orientation {
-            SplitOrientation::Horizontal => (bounding_box.size.width - total_gaps).max(0.0),
-            SplitOrientation::Vertical => (bounding_box.size.height - total_gaps).max(0.0),
+            SplitOrientation::Horizontal => bounding_box.size.width,
+            SplitOrientation::Vertical => bounding_box.size.height,
         };
         let mut cursor = match orientation {
             SplitOrientation::Horizontal => bounding_box.origin.x,
@@ -239,10 +239,94 @@ impl ContainerNode {
                     extent,
                 ),
             };
-            child.compute_layout_into(rect, gap, result);
-            cursor += extent + gap;
+            child.compute_container_layout_into(rect, result);
+            cursor += extent;
         }
     }
+
+    /// Leaf nodes get their usable (window) rect: the container rect inset by
+    /// `container_padding` on every side. Split nodes keep their container rect
+    /// so interaction code can find the boundary between adjacent containers.
+    pub fn compute_layout(
+        &self,
+        bounding_box: Rect,
+        container_padding: f64,
+    ) -> HashMap<NodeId, Rect> {
+        let mut result = HashMap::new();
+        self.compute_layout_into(bounding_box, container_padding, &mut result);
+        result
+    }
+
+    fn compute_layout_into(
+        &self,
+        bounding_box: Rect,
+        container_padding: f64,
+        result: &mut HashMap<NodeId, Rect>,
+    ) {
+        match self {
+            Self::Leaf { .. } => {
+                result.insert(self.id(), inset(bounding_box, container_padding));
+            }
+            Self::Split {
+                orientation,
+                children,
+                ratios,
+                ..
+            } => {
+                result.insert(self.id(), bounding_box);
+                if children.len() == 1 {
+                    children[0].compute_layout_into(bounding_box, container_padding, result);
+                    return;
+                }
+                if children.is_empty() {
+                    return;
+                }
+                let count = children.len();
+                let sum = ratios.iter().sum::<f64>();
+                let normalized: Vec<f64> = if sum > 0.0 && ratios.len() == count {
+                    ratios.iter().map(|ratio| ratio / sum).collect()
+                } else {
+                    vec![1.0 / count as f64; count]
+                };
+                let total = match orientation {
+                    SplitOrientation::Horizontal => bounding_box.size.width,
+                    SplitOrientation::Vertical => bounding_box.size.height,
+                };
+                let mut cursor = match orientation {
+                    SplitOrientation::Horizontal => bounding_box.origin.x,
+                    SplitOrientation::Vertical => bounding_box.origin.y,
+                };
+                for (child, ratio) in children.iter().zip(normalized) {
+                    let extent = total * ratio;
+                    let rect = match orientation {
+                        SplitOrientation::Horizontal => Rect::new(
+                            cursor,
+                            bounding_box.origin.y,
+                            extent,
+                            bounding_box.size.height,
+                        ),
+                        SplitOrientation::Vertical => Rect::new(
+                            bounding_box.origin.x,
+                            cursor,
+                            bounding_box.size.width,
+                            extent,
+                        ),
+                    };
+                    child.compute_layout_into(rect, container_padding, result);
+                    cursor += extent;
+                }
+            }
+        }
+    }
+}
+
+fn inset(rect: Rect, padding: f64) -> Rect {
+    Rect::new(
+        rect.origin.x + padding,
+        rect.origin.y + padding,
+        (rect.size.width - padding * 2.0).max(0.0),
+        (rect.size.height - padding * 2.0).max(0.0),
+    )
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -449,7 +533,17 @@ impl ContainerTree {
         let Some(root) = self.root.as_ref() else {
             return HashMap::new();
         };
-        root.compute_layout(self.padded(screen_bounds), self.config.gap)
+        root.compute_layout(self.padded(screen_bounds), self.config.container_padding)
+    }
+
+    /// Container rects only, including split nodes. Focus backdrops and split
+    /// handles use these; everything that touches a real window uses
+    /// `compute_layout`.
+    pub fn compute_container_layout(&self, screen_bounds: Rect) -> HashMap<NodeId, Rect> {
+        let Some(root) = self.root.as_ref() else {
+            return HashMap::new();
+        };
+        root.compute_container_layout(self.padded(screen_bounds))
     }
 
     pub fn insert_dwindle(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
@@ -467,7 +561,7 @@ impl ContainerTree {
             let layouts = self
                 .root
                 .as_ref()
-                .map(|root| root.compute_layout(padded, self.config.gap))
+                .map(|root| root.compute_layout(padded, self.config.container_padding))
                 .unwrap_or_default();
             let target_rect = layouts[&last_placed];
             let target = self
@@ -782,10 +876,12 @@ impl ContainerTree {
 
     fn padded(&self, screen: Rect) -> Rect {
         Rect::new(
-            screen.origin.x + self.config.padding.left,
-            screen.origin.y + self.config.padding.top,
-            (screen.size.width - self.config.padding.left - self.config.padding.right).max(0.0),
-            (screen.size.height - self.config.padding.top - self.config.padding.bottom).max(0.0),
+            screen.origin.x + self.config.space_padding.left,
+            screen.origin.y + self.config.space_padding.top,
+            (screen.size.width - self.config.space_padding.left - self.config.space_padding.right)
+                .max(0.0),
+            (screen.size.height - self.config.space_padding.top - self.config.space_padding.bottom)
+                .max(0.0),
         )
     }
 
@@ -963,13 +1059,13 @@ mod tests {
     #[test]
     fn single_window_dwindle_occupies_the_padded_screen() {
         let mut tree = ContainerTree::new(LayoutConfig {
-            padding: LayoutPadding {
+            space_padding: LayoutPadding {
                 top: 10.0,
                 bottom: 10.0,
                 left: 10.0,
                 right: 10.0,
             },
-            gap: 10.0,
+            container_padding: 0.0,
             ..LayoutConfig::default()
         });
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
@@ -983,15 +1079,15 @@ mod tests {
         assert_eq!(tree.focused_window_id(), Some(WindowId(101)));
     }
 
-    fn config(padding: f64, gap: f64) -> LayoutConfig {
+    fn config(space_padding: f64, container_padding: f64) -> LayoutConfig {
         LayoutConfig {
-            padding: LayoutPadding {
-                top: padding,
-                bottom: padding,
-                left: padding,
-                right: padding,
+            space_padding: LayoutPadding {
+                top: space_padding,
+                bottom: space_padding,
+                left: space_padding,
+                right: space_padding,
             },
-            gap,
+            container_padding,
             ..LayoutConfig::default()
         }
     }
@@ -1013,13 +1109,88 @@ mod tests {
                 .0;
             layouts[&id]
         };
-        assert_eq!(rect(101), Rect::new(0.0, 0.0, 495.0, 800.0));
-        assert_eq!(rect(102), Rect::new(505.0, 0.0, 495.0, 395.0));
-        assert_eq!(rect(103), Rect::new(505.0, 405.0, 495.0, 395.0));
+        assert_eq!(rect(101), Rect::new(10.0, 10.0, 480.0, 780.0));
+        assert_eq!(rect(102), Rect::new(510.0, 10.0, 480.0, 380.0));
+        assert_eq!(rect(103), Rect::new(510.0, 410.0, 480.0, 380.0));
         assert_eq!(
             tree.all_window_ids(),
             vec![WindowId(101), WindowId(102), WindowId(103)]
         );
+    }
+
+    #[test]
+    fn adjacent_windows_are_twice_the_container_padding_apart() {
+        let mut tree = ContainerTree::new(config(10.0, 6.0));
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        tree.insert_dwindle(&[WindowId(101), WindowId(102)], screen);
+
+        let layouts = tree.compute_layout(screen);
+        let rect = |window_id| {
+            let id = tree.find_leaf(WindowId(window_id)).unwrap().0;
+            layouts[&id]
+        };
+        let left = rect(101);
+        let right = rect(102);
+        assert_eq!(left, Rect::new(16.0, 16.0, 478.0, 768.0));
+        assert_eq!(right, Rect::new(506.0, 16.0, 478.0, 768.0));
+        assert_eq!(right.origin.x - (left.origin.x + left.size.width), 12.0);
+        assert_eq!(left.origin.x, 10.0 + 6.0);
+        assert_eq!(left.origin.y, 10.0 + 6.0);
+    }
+
+    #[test]
+    fn nested_splits_keep_the_same_container_padding_between_windows() {
+        let mut tree = ContainerTree::new(config(0.0, 5.0));
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        tree.insert_dwindle(&[WindowId(101), WindowId(102), WindowId(103)], screen);
+
+        let layouts = tree.compute_layout(screen);
+        let rect = |window_id| {
+            let id = tree.find_leaf(WindowId(window_id)).unwrap().0;
+            layouts[&id]
+        };
+        let a = rect(101);
+        let b = rect(102);
+        assert_eq!(a, Rect::new(5.0, 5.0, 490.0, 790.0));
+        assert_eq!(b, Rect::new(505.0, 5.0, 490.0, 390.0));
+        assert_eq!(b.origin.x - (a.origin.x + a.size.width), 10.0);
+    }
+
+    #[test]
+    fn zero_container_padding_makes_windows_touch_and_large_padding_clamps_to_zero() {
+        let mut touching = ContainerTree::new(config(0.0, 0.0));
+        touching.insert_dwindle(
+            &[WindowId(101), WindowId(102)],
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+        );
+        let layouts = touching.compute_layout(Rect::new(0.0, 0.0, 1000.0, 800.0));
+        let rect = |window_id| {
+            let id = touching.find_leaf(WindowId(window_id)).unwrap().0;
+            layouts[&id]
+        };
+        assert_eq!(rect(101), Rect::new(0.0, 0.0, 500.0, 800.0));
+        assert_eq!(rect(102), Rect::new(500.0, 0.0, 500.0, 800.0));
+
+        let mut clamped = ContainerTree::new(config(0.0, 600.0));
+        clamped.insert_dwindle(&[WindowId(101)], Rect::new(0.0, 0.0, 1000.0, 800.0));
+        let layouts = clamped.compute_layout(Rect::new(0.0, 0.0, 1000.0, 800.0));
+        let (_, rect) = layouts.into_iter().next().unwrap();
+        assert_eq!(rect.size, crate::Size::new(0.0, 0.0));
+    }
+
+    #[test]
+    fn container_layout_tiles_without_gaps() {
+        let mut tree = ContainerTree::new(config(10.0, 6.0));
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        tree.insert_dwindle(&[WindowId(101), WindowId(102)], screen);
+
+        let containers = tree.compute_container_layout(screen);
+        let leaves = tree.all_leaves();
+        let left = containers[&leaves[0].0];
+        let right = containers[&leaves[1].0];
+        assert_eq!(left, Rect::new(10.0, 10.0, 490.0, 780.0));
+        assert_eq!(right, Rect::new(500.0, 10.0, 490.0, 780.0));
+        assert_eq!(left.origin.x + left.size.width, right.origin.x);
     }
 
     #[test]

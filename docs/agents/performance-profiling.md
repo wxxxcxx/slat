@@ -52,7 +52,7 @@ Profile 产物写入 `.build/profiles/`，不提交生成文件。
 
 ## Targeted real-machine case
 
-Use `RM-PERF-002` for split-handle latency. It starts only the temporary daemon fixture needed for successive drags of the same handle, so it is faster than rerunning all of `RM-INPUT-001`. Drag-to-swap latency remains part of `RM-INPUT-001`.
+Use `RM-PERF-002` for split-handle latency. It starts only the temporary daemon fixture needed for successive drags of the same handle, so it is faster than rerunning all of `RM-INPUT-001`. Slot Drag swap latency and native pass-through isolation remain part of `RM-INPUT-002`.
 
 ```shell
 ./scripts/real-machine-regression run --case RM-PERF-002 --json
@@ -75,10 +75,12 @@ The mechanical evidence is `evidence/engine-loop-diagnostics.json`. A real third
 
 For pointer and split-handle paths, assert a user-visible wall-clock budget. A ratio eventually changing is not enough: the first drag and an immediate second drag on the same handle both need an observed latency, and the failure should print that latency.
 
-Current RM-INPUT-001 contract:
+Current pointer/interaction contract:
 
-- consecutive same-handle drag: the second result must become observable within `500ms`;
-- successful ordinary native titlebar drag-to-swap: the pointer uses no modifiers, the destination shows the full interaction rect and fixed `320x200pt` Drop Zone, and the tree change must become observable within `300ms` after a release inside the Drop Zone, both on the initial drop and on an immediate reverse drag;
+- consecutive same-handle drag under the Engine Loop latency case: the second profile result must become observable within `500ms`;
+- ordinary native titlebar/content drags under `RM-INPUT-001` remain application/macOS input: no Slot Drag target is created and Window Chain order does not change;
+- Slot Drag is measured only from the Spool-owned focused-Slot handle; a valid drop must produce one interactive layout without a settled readback or reconcile;
+- native window drags have no Slot Drag latency budget because Spool does not interpret them as swap/insert;
 - the probe must wait for a real handle/tree fact, not a fixed sleep;
 - before measuring, wait `750ms` and require three consecutive `status` RPCs within `75ms`; log `daemon_quiescent=pass` with the maximum RPC latency;
 - the daemon must remain responsive during the interval;

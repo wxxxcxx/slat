@@ -15,6 +15,8 @@ const ENGINE_LOOP_CASE_ID: &str = "RM-PERF-003";
 const ENGINE_LOOP_ARTIFACT: &str = "engine-loop-diagnostics.json";
 const ENGINE_LOOP_PROFILE_SECONDS: &str = "1";
 const ENGINE_LOOP_STALL_MILLISECONDS: u64 = 40;
+const IME_FIXTURE_INVENTORY_ATTEMPTS: usize = 3;
+const IME_FIXTURE_INVENTORY_INTERVAL: Duration = Duration::from_millis(100);
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -343,17 +345,12 @@ fn run_real_drag_scenario(
     window_server_pid: i32,
     evidence_dir: &Path,
 ) -> Result<ScenarioReport, ProbeFailure> {
-    let live = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("drag helper read: {error}")))?
-        .ok_or_else(|| ProbeFailure::Failed("drag helper window is unavailable".into()))?;
-    let frame = live
-        .frame
-        .ok_or_else(|| ProbeFailure::Failed("drag helper frame is unavailable".into()))?;
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(live.window.pid.0)
-    {
-        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    let (helper_pid, frame) = observed_window(desktop, window_id, "drag helper read")?;
+    // The lookup still gates the pump exactly as before; only the activation
+    // primitive changed to the shared probe seam (empty options, no all-windows
+    // request, ADR-0026).
+    if NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0).is_some() {
+        let _ = desktop.activate_application(helper_pid);
         pump_main_loop(Duration::from_millis(150));
     }
     let start = titlebar_point(frame);
@@ -373,10 +370,7 @@ fn run_real_drag_scenario(
         )));
     }
     pump_main_loop(Duration::from_millis(900));
-    let held_frame = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("held drag read: {error}")))?
-        .and_then(|window| window.frame);
+    let (_, held_frame) = observed_window(desktop, window_id, "held drag read")?;
     let cpu = cpu_start.finish(daemon_pid, window_server_pid)?;
     let _ = release.send(());
     let _ = poster.join();
@@ -400,9 +394,9 @@ fn run_real_drag_scenario(
             "real drag pointer sequence was incomplete: down={has_down} drag={has_drag} up={has_up}"
         )));
     }
-    if held_frame.is_none_or(|held| {
-        (held.origin.x - frame.origin.x).abs() < 1.0 && (held.origin.y - frame.origin.y).abs() < 1.0
-    }) {
+    if (held_frame.origin.x - frame.origin.x).abs() < 1.0
+        && (held_frame.origin.y - frame.origin.y).abs() < 1.0
+    {
         return Err(ProbeFailure::Failed(format!(
             "real titlebar drag did not move the source window: before={frame:?} held={held_frame:?}"
         )));
@@ -433,6 +427,46 @@ fn run_real_drag_scenario(
         held_frame,
     );
     Ok(report)
+}
+
+/// Whether WindowServer registered the IME fixture window.
+///
+/// The fixture belongs to this probe process and the check deliberately covers
+/// off-screen candidates, so the engine's own-process-excluded on-screen
+/// inventory cannot answer it. The unfiltered WindowServer bounds inventory
+/// can, and unlike the AX snapshot it does not pin a generation this probe's
+/// own observer keeps retiring while the daemon writes. Only an inventory that
+/// cannot answer at all falls back to the snapshot enumeration, which keeps its
+/// settled retry budget.
+fn ime_fixture_visible(
+    desktop: &SystemDesktop,
+    candidate_id: WindowId,
+) -> Result<bool, ProbeFailure> {
+    let mut inventory_error = None;
+    for attempt in 0..IME_FIXTURE_INVENTORY_ATTEMPTS {
+        match desktop.window_bounds_inventory() {
+            Ok(windows) => {
+                if windows.iter().any(|window| window.id == candidate_id) {
+                    probe_log!(
+                        "ime_fixture_inventory=visible window:{} records:{}",
+                        candidate_id.0,
+                        windows.len()
+                    );
+                    return Ok(true);
+                }
+            }
+            Err(error) => inventory_error = Some(error.to_string()),
+        }
+        if attempt + 1 < IME_FIXTURE_INVENTORY_ATTEMPTS {
+            pump_main_loop(IME_FIXTURE_INVENTORY_INTERVAL);
+        }
+    }
+    if let Some(error) = inventory_error {
+        probe_log!("ime_fixture_inventory=fallback error:{error}");
+    }
+    let all_filter = WindowFilterOptions::new(false, false, None, false);
+    read_windows_settled(desktop, all_filter, None, "read IME fixture window")
+        .map(|windows| windows.iter().any(|window| window.id == candidate_id))
 }
 
 fn run_ime_auxiliary_scenario(
@@ -468,21 +502,22 @@ fn run_ime_auxiliary_scenario(
     pump_main_loop(Duration::from_millis(180));
 
     let candidate_id = WindowId(candidate.windowNumber() as u32);
-    let all_filter = WindowFilterOptions::new(false, false, None, false);
-    let all_windows = desktop
-        .windows(all_filter, None)
-        .map_err(|error| ProbeFailure::Failed(format!("read IME fixture window: {error}")))?;
-    if !all_windows.iter().any(|window| window.id == candidate_id) {
+    if !ime_fixture_visible(desktop, candidate_id)? {
         candidate.close();
         return Err(ProbeFailure::Failed(format!(
             "IME-shaped auxiliary window #{} was not visible to WindowServer",
             candidate_id.0
         )));
     }
+    // `standard_windows_only` resolves through the AX subrole, so the snapshot
+    // is the only source for this filter.
     let standard_filter = WindowFilterOptions::new(true, true, None, false);
-    let managed = desktop
-        .windows(standard_filter, None)
-        .map_err(|error| ProbeFailure::Failed(format!("read managed IME candidates: {error}")))?;
+    let managed = read_windows_settled(
+        desktop,
+        standard_filter,
+        None,
+        "read managed IME candidates",
+    )?;
     if managed.iter().any(|window| window.id == candidate_id) {
         candidate.close();
         return Err(ProbeFailure::Failed(format!(
@@ -834,6 +869,16 @@ fn query_status(
     Ok(snapshot)
 }
 
+/// Whether a completed-reconcile count can be accepted as quiescent.
+///
+/// A daemon that just entered its loop reports zero. Accepting that zero let
+/// the caller start measuring the idle scenario before the startup reconcile
+/// landed, so the reconcile surfaced as a Dirty Mark inside idle. Require at
+/// least one completed pass in addition to an unchanged count.
+fn reconciles_settled(completed: u64, unchanged_for: Duration, stable_for: Duration) -> bool {
+    completed > 0 && unchanged_for >= stable_for
+}
+
 fn wait_for_stable_reconciles(socket: &Path, stable_for: Duration) -> Result<u64, ProbeFailure> {
     let deadline = Instant::now() + Duration::from_secs(6);
     let started = Instant::now();
@@ -848,10 +893,16 @@ fn wait_for_stable_reconciles(socket: &Path, stable_for: Duration) -> Result<u64
         if current != last {
             last = current;
             unchanged_since = Instant::now();
-        } else if unchanged_since.elapsed() >= stable_for {
+        } else if reconciles_settled(last, unchanged_since.elapsed(), stable_for) {
             probe_log!("engine_loop_reconcile_quiescent=pass completed_reconciles:{last}");
             return Ok(current);
         }
+    }
+    if last == 0 {
+        return Err(ProbeFailure::Failed(
+            "daemon completed no reconcile within the settle budget; status completedReconciles stayed at 0"
+                .into(),
+        ));
     }
     Err(ProbeFailure::Failed(format!(
         "daemon reconciles did not remain quiescent for {stable_for:?}; status completedReconciles kept changing"
@@ -1118,8 +1169,12 @@ fn capture_window(window_id: WindowId, path: &Path) -> Result<(), ProbeFailure> 
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_ps_cpu_time, validate_no_window_transition_churn, window_transition_deltas};
+    use super::{
+        parse_ps_cpu_time, reconciles_settled, validate_no_window_transition_churn,
+        window_transition_deltas,
+    };
     use std::collections::BTreeMap;
+    use std::time::Duration;
 
     #[test]
     fn cpu_time_parser_handles_macos_ps_formats() {
@@ -1130,6 +1185,21 @@ mod tests {
         assert_eq!(parse_ps_cpu_time("2380:30.10"), Some(142830.1));
         assert_eq!(parse_ps_cpu_time("not-time"), None);
         assert_eq!(parse_ps_cpu_time("1:99.00"), None);
+    }
+
+    #[test]
+    fn quiescence_requires_a_completed_reconcile_before_the_count_can_settle() {
+        let stable_for = Duration::from_secs(1);
+
+        assert!(
+            !reconciles_settled(0, Duration::from_secs(10), stable_for),
+            "a daemon that has not reconciled yet must not be accepted as quiescent"
+        );
+        assert!(
+            !reconciles_settled(1, Duration::from_millis(500), stable_for),
+            "a completed reconcile still has to remain unchanged for the full window"
+        );
+        assert!(reconciles_settled(1, stable_for, stable_for));
     }
 
     #[test]

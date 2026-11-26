@@ -14,10 +14,14 @@ dispatch2 = "0.3.1"
 libc = "0.2"
 mlua = { version = "=0.10.5", default-features = false, features = ["lua54", "vendored"] }
 libloading = "0.9.1"
+regex = "=1.12.3"
+saphyr-parser = "=0.4.1"
+toml_edit = { version = "=0.25.21", default-features = false, features = ["parse"] }
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "block2", "NSApplication", "NSCell", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSGraphics",
-  "NSImage", "NSImageCell", "NSImageView", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSTrackingArea",
+  "NSFont", "NSImage", "NSImageCell", "NSImageView", "NSPanel", "NSResponder", "NSRunningApplication",
+  "NSScreen", "NSTextField", "NSTrackingArea",
   "NSView",
   "NSVisualEffectView", "NSWindow", "NSWorkspace",
   "objc2-core-foundation", "objc2-core-graphics", "objc2-quartz-core",
@@ -33,17 +37,18 @@ objc2-core-foundation = { version = "0.3.2", default-features = false, features 
 objc2-core-graphics = { version = "0.3.2", default-features = false, features = [
   "std", "libc", "CGDirectDisplay", "CGEvent", "CGEventSource", "CGEventTypes", "CGImage",
   "CGRemoteOperation", "CGError", "CGWindow",
+  "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
-  "std", "CALayer", "objc2-core-foundation", "objc2-core-graphics",
+  "std", "CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "NSArray", "NSData", "NSDate", "NSError",
   "NSGeometry", "NSNotification", "NSObjCRuntime", "NSObject", "NSOperation", "NSRunLoop",
-  "NSString",
+  "NSString", "NSUserDefaults",
 ] }
 objc2-image-io = { version = "0.3.2", default-features = false, features = [
-  "std", "CGImageDestination", "objc2", "objc2-core-graphics",
+  "std", "CGImageDestination", "CGImageSource", "objc2", "objc2-core-graphics",
 ] }
 objc2-screen-capture-kit = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "libc", "SCScreenshotManager", "SCShareableContent", "SCStream",

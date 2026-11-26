@@ -1,10 +1,11 @@
 # 04: 删除用户侧 Retile 入口
 
+Status: resolved
+
 **需要构建：** `retile` 不再出现在任何面向用户的命令面中。用户只有 Manual Reconcile 这一种手工恢复入口；旧 CLI 命令与旧 RPC method 明确失败，`retileAll()` 只保留给启动、重新启用和内部建树。
 
 **阻塞于：** 02 — 打通 Manual Reconcile 的 CLI/RPC 闭环；03 — 迁移热键、配置与菜单到 Manual Reconcile
 
-**状态：** resolved
 
 - [x] CLI 删除 `retile` 命令，帮助中不再列出；执行旧命令会明确失败并返回非成功退出码。
 - [x] RPC method 只保留 `reconcile`，删除 `retile`；旧客户端发送 `retile` 时得到 unknown method，不执行另一种语义。

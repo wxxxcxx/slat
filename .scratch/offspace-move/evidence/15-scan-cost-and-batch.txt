@@ -1,0 +1,18 @@
+== worst-case full scan when the target wid does not exist (0..0x7ffe) ==
+-- helper pid 72075 --
+{"cmd":"remote-write","result":"not-found","scanMs":491.22095108032227,"scanned":32767}
+-- Ghostty pid 1021 --
+{"cmd":"remote-write","result":"not-found","scanMs":1838.4799957275391,"scanned":32767}
+
+== batch: 3 windows of Ghostty (all on Space 3987, current 1), idempotent frame writes ==
+-- wid 186123 -> 12,43 1057x1025 --
+scanMs 28.2 scanned 154 posErr 0 sizeErr 0 cgAfter [12, 43, 1057, 1025] spaces [3987]
+-- wid 183472 -> 1081,43 827x557 --
+scanMs 35.1 scanned 151 posErr 0 sizeErr 0 cgAfter [1081, 43, 827, 557] spaces [3987]
+-- wid 182429 -> 1081,613 827x456 --
+scanMs 33.4 scanned 143 posErr 0 sizeErr 0 cgAfter [1081, 613, 827, 456] spaces [3987]
+
+== frames after batch ==
+wid=182429 pid=1021 owner=Ghostty layer=0 bounds=(1081,613,827x456) onscreen=false spaces=[3987]
+wid=183472 pid=1021 owner=Ghostty layer=0 bounds=(1081,43,827x557) onscreen=false spaces=[3987]
+wid=186123 pid=1021 owner=Ghostty layer=0 bounds=(12,43,1057x1025) onscreen=false spaces=[3987]

@@ -1,5 +1,7 @@
 # Spool Space 隔离与对账规格（每 Space 独立树、跨 Space 归属、全屏解绑、崩溃安全）
 
+> **Status:** `resolved`
+
 ## 问题陈述
 
 macOS 的虚拟桌面（Space）与平铺窗口管理器的"一棵容器树"天然冲突。

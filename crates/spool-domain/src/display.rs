@@ -22,6 +22,195 @@ pub struct DisplayInfo {
     pub is_active: bool,
 }
 
+/// The one rule for "which display owns this Space" (ADR-0035).
+///
+/// A Space belongs to the display currently showing it. When several displays
+/// show it, the active display wins. When no display shows it, the first
+/// display in inventory order that lists it owns it. A Space no display lists
+/// has no owner: `None` means "not in any inventory", which is not the same as
+/// a display whose Space inventory is empty.
+///
+/// Every reader that needs this answer — presentation geometry, the `dump`
+/// grouping, restore targets and display-focus resolution — calls this
+/// function instead of deriving its own rule.
+pub fn owner_display(displays: &[DisplayInfo], space: SpaceId) -> Option<&DisplayInfo> {
+    owner_display_with_rule(displays, space).map(|owned| owned.display)
+}
+
+/// Which tier of the ownership rule named the display.
+///
+/// The `dump` reports this so a reader can tell a live "the display is showing
+/// this Space" answer from a weaker "no display shows it, so inventory order
+/// decides" one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OwnerRule {
+    /// A display is showing the Space (or one of a window's Spaces), and no
+    /// active-display tie-break was needed.
+    Showing,
+    /// Several displays are showing the Space; the active one owns it.
+    ActiveShowing,
+    /// No display is showing the Space; the first display listing it owns it.
+    ListedOnly,
+}
+
+/// An owner display together with the rule tier that selected it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OwnedDisplay<'a> {
+    pub display: &'a DisplayInfo,
+    pub rule: OwnerRule,
+}
+
+/// [`owner_display`] with the rule tier it matched.
+pub fn owner_display_with_rule(
+    displays: &[DisplayInfo],
+    space: SpaceId,
+) -> Option<OwnedDisplay<'_>> {
+    owner_display_for_any_with_rule(displays, std::slice::from_ref(&space))
+}
+
+/// [`owner_display`] applied to a window's Space list: the same three tiers,
+/// with "showing" and "lists" interpreted as "any of these Spaces".
+///
+/// A window has no display of its own; its display is the one that owns its
+/// Space (ADR-0035). A window reported in more than one Space during a
+/// transition resolves through the display that is actually showing one of
+/// them.
+pub fn owner_display_for_any<'a>(
+    displays: &'a [DisplayInfo],
+    spaces: &[SpaceId],
+) -> Option<&'a DisplayInfo> {
+    owner_display_for_any_with_rule(displays, spaces).map(|owned| owned.display)
+}
+
+/// [`owner_display_for_any`] with the rule tier it matched.
+pub fn owner_display_for_any_with_rule<'a>(
+    displays: &'a [DisplayInfo],
+    spaces: &[SpaceId],
+) -> Option<OwnedDisplay<'a>> {
+    let showing_count = displays
+        .iter()
+        .filter(|display| shows_any(display, spaces))
+        .count();
+    if showing_count > 0 {
+        let display = displays
+            .iter()
+            .find(|display| display.is_active && shows_any(display, spaces))
+            .or_else(|| displays.iter().find(|display| shows_any(display, spaces)))?;
+        return Some(OwnedDisplay {
+            display,
+            rule: if showing_count > 1 && display.is_active {
+                OwnerRule::ActiveShowing
+            } else {
+                OwnerRule::Showing
+            },
+        });
+    }
+    displays
+        .iter()
+        .find(|display| {
+            display
+                .spaces
+                .as_ref()
+                .is_some_and(|listed| listed.iter().any(|space| spaces.contains(&space.id)))
+        })
+        .map(|display| OwnedDisplay {
+            display,
+            rule: OwnerRule::ListedOnly,
+        })
+}
+
+fn shows_any(display: &DisplayInfo, spaces: &[SpaceId]) -> bool {
+    display
+        .current_space
+        .is_some_and(|current| spaces.contains(&current))
+}
+
+/// Which Visible Space may adopt a window, from its live Space list (§2.1).
+///
+/// A Space is Visible when some display reports it as `current_space`. The
+/// window's list and that set are intersected:
+///
+/// - empty: the window is on a Space no display is showing, so no Visible
+///   Space may adopt it;
+/// - one Space: it is the answer;
+/// - more than one (a Space transition can report source and target): the
+///   active display showing one of them decides, then the owning `DisplayId`
+///   order, so two passes agree on the same chain.
+///
+/// Live membership is the only adoption criterion; display geometry is never a
+/// substitute. See [`geometry_hint_display`] for the sole fallback, which
+/// applies when membership cannot be read at all.
+pub fn visible_space_for_window(
+    displays: &[DisplayInfo],
+    window_spaces: &[SpaceId],
+) -> Option<SpaceId> {
+    let mut candidates = window_spaces
+        .iter()
+        .copied()
+        .filter(|space| {
+            displays
+                .iter()
+                .any(|display| display.current_space == Some(*space))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_unstable();
+    candidates.dedup();
+    match candidates.as_slice() {
+        [] => None,
+        [only] => Some(*only),
+        many => displays
+            .iter()
+            .find(|display| display.is_active && shows_any(display, many))
+            .and_then(|display| display.current_space)
+            .filter(|space| many.contains(space))
+            .or_else(|| {
+                many.iter().copied().min_by(|left, right| {
+                    owning_display_key(displays, *left).cmp(&owning_display_key(displays, *right))
+                })
+            }),
+    }
+}
+
+fn owning_display_key(displays: &[DisplayInfo], space: SpaceId) -> DisplayId {
+    owner_display(displays, space)
+        .map(|display| display.id.clone())
+        .unwrap_or_default()
+}
+
+/// The display whose frame overlaps `bounds` the most.
+///
+/// This is the §2.2 geometry hint, used **only** when live Space membership is
+/// unreadable (ADR-0032: unreadable is not the same as nonexistent). Ties break
+/// by `DisplayId` so repeated passes make the same choice instead of moving a
+/// cross-display window back and forth. Bounds that overlap no display answer
+/// `None`.
+pub fn geometry_hint_display(
+    displays: &[DisplayInfo],
+    bounds: Option<Rect>,
+) -> Option<&DisplayInfo> {
+    let bounds = bounds?;
+    displays
+        .iter()
+        .filter(|display| overlap_area(display.frame, bounds) > 0.0)
+        .max_by(|left, right| {
+            overlap_area(left.frame, bounds)
+                .total_cmp(&overlap_area(right.frame, bounds))
+                .then_with(|| right.id.0.cmp(&left.id.0))
+        })
+}
+
+fn overlap_area(left: Rect, right: Rect) -> f64 {
+    let width = (left.origin.x + left.size.width).min(right.origin.x + right.size.width)
+        - left.origin.x.max(right.origin.x);
+    let height = (left.origin.y + left.size.height).min(right.origin.y + right.size.height)
+        - left.origin.y.max(right.origin.y);
+    if width > 0.0 && height > 0.0 {
+        width * height
+    } else {
+        0.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceSwitchOutcome {
     Switched,
@@ -111,6 +300,271 @@ mod tests {
             is_active: true,
         };
         assert_ne!(unavailable.spaces, Some(Vec::new()));
+    }
+
+    fn display_named(
+        id: &str,
+        is_active: bool,
+        current: Option<u64>,
+        listed: &[u64],
+    ) -> DisplayInfo {
+        DisplayInfo {
+            id: DisplayId(id.into()),
+            frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            visible_frame: Rect::new(0.0, 25.0, 1920.0, 1030.0),
+            menu_bar_height: 25.0,
+            spaces: Some(
+                listed
+                    .iter()
+                    .map(|id| SpaceInfo {
+                        id: SpaceId(*id),
+                        kind: crate::SpaceType::UserDesktop,
+                    })
+                    .collect(),
+            ),
+            current_space: current.map(SpaceId),
+            name: id.into(),
+            is_active,
+        }
+    }
+
+    /// A 1000x800 display at `origin_x`, so overlap-based hints are testable.
+    /// It lists only the Space it is currently showing, which is enough for
+    /// every ownership tier that consults a visible Space.
+    fn display_at(id: &str, is_active: bool, current: Option<u64>, origin_x: f64) -> DisplayInfo {
+        DisplayInfo {
+            frame: Rect::new(origin_x, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(origin_x, 25.0, 1000.0, 750.0),
+            ..display_named(
+                id,
+                is_active,
+                current,
+                &current.map(|space| [space]).unwrap_or_default(),
+            )
+        }
+    }
+
+    #[test]
+    fn owner_display_prefers_the_display_showing_the_space() {
+        let displays = [
+            display_named("lists-only", true, Some(2), &[1, 2]),
+            display_named("showing", false, Some(1), &[1]),
+        ];
+        assert_eq!(
+            super::owner_display(&displays, SpaceId(1)).map(|display| display.id.0.as_str()),
+            Some("showing"),
+            "a display that merely lists the Space does not own it"
+        );
+    }
+
+    #[test]
+    fn owner_display_takes_the_active_display_when_two_show_the_space() {
+        let displays = [
+            display_named("left", false, Some(1), &[1]),
+            display_named("right", true, Some(1), &[1]),
+        ];
+        assert_eq!(
+            super::owner_display(&displays, SpaceId(1)).map(|display| display.id.0.as_str()),
+            Some("right")
+        );
+    }
+
+    #[test]
+    fn owner_display_falls_back_to_the_first_display_listing_a_background_space() {
+        let displays = [
+            display_named("left", false, Some(1), &[1, 2]),
+            display_named("right", true, Some(3), &[3, 2]),
+        ];
+        assert_eq!(
+            super::owner_display(&displays, SpaceId(2)).map(|display| display.id.0.as_str()),
+            Some("left"),
+            "no display shows the Space, so inventory order decides"
+        );
+    }
+
+    #[test]
+    fn owner_display_on_a_single_display_keeps_the_only_screen_for_every_listed_space() {
+        let displays = [display_named("only", true, Some(1), &[1, 2])];
+        assert_eq!(
+            super::owner_display(&displays, SpaceId(1)).map(|display| display.id.0.as_str()),
+            Some("only")
+        );
+        assert_eq!(
+            super::owner_display(&displays, SpaceId(2)).map(|display| display.id.0.as_str()),
+            Some("only"),
+            "a background Space still belongs to the only screen"
+        );
+        assert_eq!(super::owner_display(&displays, SpaceId(9)), None);
+    }
+
+    #[test]
+    fn owner_display_without_any_display_has_no_answer() {
+        assert_eq!(super::owner_display(&[], SpaceId(1)), None);
+        assert_eq!(super::owner_display_for_any(&[], &[SpaceId(1)]), None);
+        assert_eq!(super::owner_display_for_any(&[], &[]), None);
+    }
+
+    #[test]
+    fn owner_display_distinguishes_an_unknown_space_from_an_empty_inventory() {
+        let unreadable = DisplayInfo {
+            spaces: None,
+            ..display_named("unreadable", true, None, &[])
+        };
+        assert_eq!(
+            super::owner_display(&[unreadable], SpaceId(1)),
+            None,
+            "an unreadable inventory cannot own a Space"
+        );
+        let empty = display_named("empty", true, None, &[]);
+        assert_eq!(
+            super::owner_display(&[empty], SpaceId(1)),
+            None,
+            "an empty inventory cannot own a Space either"
+        );
+        let listed = display_named("listed", true, Some(1), &[1]);
+        assert!(super::owner_display(&[listed], SpaceId(1)).is_some());
+    }
+
+    #[test]
+    fn owner_rule_reports_which_tier_named_the_display() {
+        let single = [display_named("only", true, Some(1), &[1, 2])];
+        assert_eq!(
+            super::owner_display_with_rule(&single, SpaceId(1)).map(|owned| owned.rule),
+            Some(super::OwnerRule::Showing)
+        );
+        assert_eq!(
+            super::owner_display_with_rule(&single, SpaceId(2)).map(|owned| owned.rule),
+            Some(super::OwnerRule::ListedOnly),
+            "a background Space is owned by inventory order, not by showing"
+        );
+
+        let shared = [
+            display_named("left", false, Some(1), &[1]),
+            display_named("right", true, Some(1), &[1]),
+        ];
+        assert_eq!(
+            super::owner_display_with_rule(&shared, SpaceId(1))
+                .map(|owned| (owned.display.id.0.as_str(), owned.rule)),
+            Some(("right", super::OwnerRule::ActiveShowing)),
+            "two displays show the Space, so the active one wins"
+        );
+
+        assert!(super::owner_display_with_rule(&[], SpaceId(1)).is_none());
+    }
+
+    #[test]
+    fn owner_display_for_a_window_space_list_uses_the_same_rule() {
+        let displays = [
+            display_named("left", false, Some(1), &[1, 2]),
+            display_named("right", true, Some(9), &[3, 2, 9]),
+        ];
+        assert_eq!(
+            super::owner_display_for_any(&displays, &[SpaceId(2), SpaceId(9)])
+                .map(|display| display.id.0.as_str()),
+            Some("right"),
+            "one of the window's Spaces is shown by the active display"
+        );
+        assert_eq!(
+            super::owner_display_for_any(&displays, &[SpaceId(2)])
+                .map(|display| display.id.0.as_str()),
+            Some("left"),
+            "with no Space shown, the first listing display owns it"
+        );
+        assert_eq!(super::owner_display_for_any(&displays, &[]), None);
+    }
+
+    #[test]
+    fn visible_space_for_a_window_is_the_only_intersecting_visible_space() {
+        let displays = [
+            display_at("left", true, Some(1), 0.0),
+            display_at("right", false, Some(2), 1000.0),
+        ];
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(2)]),
+            Some(SpaceId(2)),
+            "a window on the inactive display's Space belongs to that Space"
+        );
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(1), SpaceId(2)]),
+            Some(SpaceId(1)),
+            "a transition that reports both Spaces resolves through the active display"
+        );
+    }
+
+    #[test]
+    fn visible_space_for_a_window_is_none_when_no_visible_space_matches() {
+        let displays = [
+            display_at("left", true, Some(1), 0.0),
+            display_at("right", false, Some(2), 1000.0),
+        ];
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(5)]),
+            None,
+            "a window on a background Space has no Visible Space to join"
+        );
+        assert_eq!(super::visible_space_for_window(&displays, &[]), None);
+        assert_eq!(super::visible_space_for_window(&[], &[SpaceId(1)]), None);
+    }
+
+    #[test]
+    fn visible_space_for_a_window_breaks_a_transition_tie_by_display_id() {
+        // Both Spaces are shown, but neither display is active: the winner must
+        // still be the same on every pass, so the owning display id decides.
+        let displays = [
+            display_at("zulu", false, Some(2), 1000.0),
+            display_at("alpha", false, Some(1), 0.0),
+        ];
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(2), SpaceId(1)]),
+            Some(SpaceId(1)),
+            "the alpha display owns Space 1; a stable order beats inventory order"
+        );
+    }
+
+    #[test]
+    fn geometry_hint_is_the_display_with_the_largest_overlap() {
+        let displays = [
+            display_at("left", false, Some(1), 0.0),
+            display_at("right", true, Some(2), 1000.0),
+        ];
+        let mostly_right = Some(Rect::new(900.0, 100.0, 400.0, 300.0));
+        assert_eq!(
+            super::geometry_hint_display(&displays, mostly_right)
+                .map(|display| display.id.0.as_str()),
+            Some("right")
+        );
+        let mostly_left = Some(Rect::new(0.0, 100.0, 400.0, 300.0));
+        assert_eq!(
+            super::geometry_hint_display(&displays, mostly_left)
+                .map(|display| display.id.0.as_str()),
+            Some("left")
+        );
+        assert_eq!(
+            super::geometry_hint_display(&displays, None),
+            None,
+            "no bounds cannot name a display"
+        );
+        assert_eq!(
+            super::geometry_hint_display(&displays, Some(Rect::new(-500.0, 0.0, 10.0, 10.0))),
+            None,
+            "bounds outside every display are not a hint"
+        );
+    }
+
+    #[test]
+    fn geometry_hint_breaks_an_equal_overlap_tie_by_display_id() {
+        let displays = [
+            display_at("zulu", false, Some(2), 1000.0),
+            display_at("alpha", false, Some(1), 0.0),
+        ];
+        // Symmetric across the 1000pt boundary: both displays overlap 200x300.
+        let straddling = Some(Rect::new(800.0, 50.0, 400.0, 300.0));
+        assert_eq!(
+            super::geometry_hint_display(&displays, straddling)
+                .map(|display| display.id.0.as_str()),
+            Some("alpha"),
+            "a tie must not depend on inventory order"
+        );
     }
 
     #[test]

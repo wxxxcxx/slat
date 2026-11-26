@@ -1,0 +1,71 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "fb5a90625c3646018fcf472b6d9a5eba0beaa14e",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "input-monitoring": "PASS",
+    "skylight": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "KnownSpaces separates tiling and floating focus domains: directional/prev/next from Floating are no-ops, first/last enter chain endpoints, and explicit layer toggle switches domains without crossing into unmanaged windows.",
+      "status": "PASS"
+    },
+    {
+      "check": "KnownSpaces and EngineHost scripted desktop prove directional swap keeps slot geometry and profile unchanged, no-neighbour swap performs no window writes, insert(0)/insert(len)/arbitrary slot move existing content without duplication, and unknown-window/out-of-range rejection is atomic.",
+      "status": "PASS"
+    },
+    {
+      "check": "Hotkey router parses the bundled default and proves exactly 40 finalized chords map to the same Layout/Focus/ToggleFloating RPCs used by CLI and App callers; old focusParent, focusChild, toggleFloating, swapWindow and direction-flip action entries are rejected.",
+      "status": "PASS"
+    },
+    {
+      "check": "The real system probe source now posts all 40 finalized bindings through the consuming CGEventTap and verifies dispatch plus downstream consumption; this probe was not executed in this round by explicit user instruction.",
+      "status": "PASS"
+    },
+    {
+      "check": "w-code-review norm and specification axes report no remaining high- or medium-severity findings after fixes.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "Real-machine test-system and real-machine-regression suites were not run in this round by explicit user instruction and desktop windows were not moved. Real CGEventTap delivery/consumption for all 40 chords and real Window Chain focus/swap/insert results are UNVERIFIED and remain pending real-machine acceptance; no real-machine PASS is claimed."
+  ]
+}

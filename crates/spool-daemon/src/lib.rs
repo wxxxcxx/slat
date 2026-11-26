@@ -6,26 +6,34 @@ mod debug_seam;
 mod engine_host;
 mod engine_loop;
 mod hotkey_router;
+mod level_dispatch;
+mod profile_store;
 mod snapshot_worker;
 mod standin_host;
 
 use debug_seam::e2e_empty_desktop;
-use engine_host::{EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics};
+use engine_host::{
+    DirectionalHotkeyOutcome, EngineHost, EngineHostDependencies, EngineUiPorts, FileDiagnostics,
+};
 use engine_loop::{MainThreadCall, MainThreadInput};
 use hotkey_router::request_for_binding;
+use level_dispatch::{LevelDispatchBackdrop, SharedInteraction};
+use profile_store::{SlotProfileStore, production_path};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
-use spool_config::{load_startup, user_config_path};
+use spool_config::{discover_user, load_startup_document, report_discovery};
 use spool_domain::{
-    PointerEventObserving, StandInPresentationSpec, SystemEventObserving, WindowObserving,
+    PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
+    StandInPresentationSpec, SystemEventObserving, WindowObserving,
 };
 use spool_ipc::{
     EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer,
 };
 use spool_platform::{
-    GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemFocusBackdrop, SystemInteraction, SystemPointerInput, SystemStandInPresenter,
-    SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources, run_appkit_accessory,
+    GlobalHotkeyManager, InstanceLock, SystemBackdrop, SystemCapture, SystemDesktop,
+    SystemEventSources, SystemInteraction, SystemPointerInput, SystemStageManagerObserver,
+    SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources,
+    run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
 use std::cell::RefCell;
@@ -33,11 +41,16 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "lifecycle-shell-v1";
+const DIRECTIONAL_HOTKEY_OPERATION: &str = "directionalHotkey";
+const RATIO_CYCLE_OPERATION: &str = "ratioCycle";
+const RATIO_GROW_OPERATION: &str = "ratioGrow";
+const RATIO_SHRINK_OPERATION: &str = "ratioShrink";
 const MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(3);
 const LONG_MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -65,10 +78,20 @@ impl LifecycleConfig {
 pub fn run(config: LifecycleConfig) -> Result<(), String> {
     ensure_parent(&config.socket_path)?;
     ensure_parent(&config.log_path)?;
-    let config_path = std::env::var_os("SPOOL_CONFIG_PATH")
+    let config_path = match std::env::var_os("SPOOL_CONFIG_PATH") {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let discovery = discover_user();
+            report_discovery(&discovery);
+            discovery.selected_path().to_path_buf()
+        }
+    };
+    let document = load_startup_document(&config_path);
+    let layout_config: spool_domain::LayoutConfig = document.layout;
+    let rule_set = document.rule_set;
+    let profile_path = std::env::var_os("SPOOL_PROFILE_PATH")
         .map(PathBuf::from)
-        .unwrap_or_else(user_config_path);
-    let layout_config: spool_domain::LayoutConfig = load_startup(&config_path);
+        .unwrap_or_else(|| production_path(&config_path));
     log_event(
         &config.log_path,
         &config.version,
@@ -77,8 +100,17 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             "socket": config.socket_path,
             "log": config.log_path,
             "config": config_path,
-            "configGap": layout_config.gap,
+            "profiles": profile_path,
+            "configSpacePadding": {
+                "top": layout_config.space_padding.top,
+                "bottom": layout_config.space_padding.bottom,
+                "left": layout_config.space_padding.left,
+                "right": layout_config.space_padding.right,
+            },
+            "configContainerPadding": layout_config.container_padding,
             "keyBindings": layout_config.key_bindings.len(),
+            "windowRules": rule_set.rules.len(),
+            "windowRulesEnabled": rule_set.enabled,
         }),
     );
 
@@ -132,38 +164,79 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         })));
         let mut pointer = SystemPointerInput::new();
         let pointer_tx = call_tx.clone();
+        let pointer_log_path = run_config.log_path.clone();
+        let pointer_version = run_config.version.clone();
+        let debug_pointer = crate::debug_seam::pointer_debug_enabled();
         pointer.set_on_pointer_event(Some(Box::new(move |event| {
+            if debug_pointer {
+                let fields = match &event {
+                    spool_domain::PointerEvent::MouseDown { origin, point, .. } => {
+                        json!({"kind": "down", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                    spool_domain::PointerEvent::MouseDragged { origin, point } => {
+                        json!({"kind": "drag", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                    spool_domain::PointerEvent::MouseMoved { origin, point } => {
+                        json!({"kind": "move", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                    spool_domain::PointerEvent::MouseUp { origin, point, .. } => {
+                        json!({"kind": "up", "origin": format!("{origin:?}"), "x": point.x, "y": point.y})
+                    }
+                };
+                log_event(&pointer_log_path, &pointer_version, "pointer_event", fields);
+            }
             let _ = pointer_tx.send(MainThreadInput::Pointer(event));
         })));
-        let focus_backdrop =
-            SystemFocusBackdrop::new(spool_domain::FocusBackdropPresentationSpec::default())
-                .map_err(|error| {
-                    log_event(
-                        &run_config.log_path,
-                        &run_config.version,
-                        "focus_backdrop_failed",
-                        json!({"error": error}),
-                    );
-                    format!("create focus backdrop: {error}")
-                })?;
-        let interaction = SystemInteraction::new(
-            spool_domain::InteractionPresentationSpec::default(),
-        )
-        .map_err(|error| {
+        let mut stage_manager = SystemStageManagerObserver::new();
+        let stage_manager_tx = call_tx.clone();
+        stage_manager.set_on_change(Some(Box::new(move |observation| {
+            let _ = stage_manager_tx.send(MainThreadInput::StageManager(observation));
+        })));
+        let backdrop_presentation =
+            spool_domain::BackdropPresentationSpec::from_config(&engine_config.backdrop);
+        let band = SystemBackdrop::new(backdrop_presentation).map_err(|error| {
             log_event(
                 &run_config.log_path,
                 &run_config.version,
-                "interaction_overlay_failed",
+                "backdrop_failed",
                 json!({"error": error}),
             );
-            format!("create interaction overlays: {error}")
+            format!("create backdrop: {error}")
         })?;
+        let interaction = Rc::new(RefCell::new(
+            SystemInteraction::new_with_diagnostics(
+                spool_domain::InteractionPresentationSpec::default(),
+                backdrop_presentation,
+                Box::new(FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::Desktop,
+                )),
+            )
+            .map_err(|error| {
+                log_event(
+                    &run_config.log_path,
+                    &run_config.version,
+                    "interaction_overlay_failed",
+                    json!({"error": error}),
+                );
+                format!("create interaction overlays: {error}")
+            })?,
+        ));
+        let interaction_port = Box::new(SharedInteraction(Rc::clone(&interaction)));
+        // The composition root owns both presenters and dispatches each
+        // backdrop surface by its presentation level (D2). The daemon call
+        // sites stay `present(space, surfaces)`.
+        let backdrop = LevelDispatchBackdrop::new(band, interaction, backdrop_presentation);
 
         let standin_presentation = StandInPresentationSpec {
             corner_radius: engine_config.window_corner_radius,
             ..StandInPresentationSpec::default()
         };
-        let presenter = SystemStandInPresenter::new(SystemDesktop::new(), standin_presentation)?;
+        let presenter = SystemStandInPresenter::new(
+            SystemDesktop::new(),
+            standin_presentation,
+            StandInControlsPresentationSpec::from_config(&engine_config.standin_controls),
+        )?;
         let snapshots = ThreadedSnapshotWorker::new(
             engine_config.snapshot_refresh_interval_ms,
             SystemDesktop::new(),
@@ -183,7 +256,13 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         let mut engine = EngineHost::new(
             engine_config,
             EngineHostDependencies {
-                desktop: SystemDesktop::new(),
+                // The engine's desktop reads every snapshot generation, so it
+                // is the one that records applications `AXWindows` left
+                // unenumerated because their windows are on another Space.
+                desktop: SystemDesktop::with_diagnostics(Arc::new(FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::Desktop,
+                ))),
                 writer: SystemWindowWriter::new(),
                 diagnostics: FileDiagnostics::new(
                     run_config.log_path.clone(),
@@ -193,16 +272,24 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     run_config.log_path.clone(),
                     spool_domain::DiagnosticCategory::Desktop,
                 ),
+                standin_diagnostics: FileDiagnostics::new(
+                    run_config.log_path.clone(),
+                    spool_domain::DiagnosticCategory::StandinSpace,
+                ),
                 observer: Box::new(observer),
                 events: Box::new(events),
                 pointer: Box::new(pointer),
-                ui: EngineUiPorts::new(
-                    Box::new(standins),
-                    Box::new(focus_backdrop),
-                    Box::new(interaction),
-                ),
+                stage_manager: Box::new(stage_manager),
+                ui: EngineUiPorts::new(Box::new(standins), Box::new(backdrop), interaction_port),
+                profile_store: SlotProfileStore::at(profile_path),
             },
         );
+        engine.set_rule_set(rule_set);
+        // Shutdown restore moves different applications concurrently: each
+        // Accessibility request is answered on its owner's main thread, so a
+        // pid is the unit that can overlap. Unit tests and probes keep the
+        // sequential path by never installing this runner.
+        engine.enable_parallel_restore();
         #[cfg(debug_assertions)]
         if e2e_empty_desktop()
             || e2e_focus_tree()
@@ -210,6 +297,10 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             || crate::debug_seam::focus_display_probe()
         {
             engine.disable_desktop_io_for_e2e();
+        }
+        #[cfg(debug_assertions)]
+        if e2e_empty_desktop() {
+            engine.start_stage_manager_for_e2e();
         }
         if let Some(window_ids) = restore_probe_window_ids() {
             engine.seed_restore_probe_windows(&window_ids);
@@ -225,13 +316,21 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             engine.start();
         }
 
+        let shared_engine = Rc::new(RefCell::new(engine));
         let hotkeys = Rc::new(RefCell::new(GlobalHotkeyManager::new(hotkey_bindings, {
             let hotkey_tx = call_tx.clone();
+            let shared_engine = Rc::clone(&shared_engine);
             move |action| {
-                let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
+                let action_id = action.command.action();
+                let consume = shared_engine.borrow().hotkey_should_consume(action_id);
+                if consume {
+                    let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
+                }
+                consume
             }
         })));
         let hotkeys_for_pump = Rc::clone(&hotkeys);
+        let engine_for_pump = Rc::clone(&shared_engine);
         engine_loop::start(call_rx, call_tx.clone(), loop_hz, {
             let log_path = run_config.log_path.clone();
             let version = run_config.version.clone();
@@ -256,8 +355,12 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "quit_rpc"}),
                         );
                     }
-                    let response =
-                        dispatch_value(&call.request, &version, &mut engine, engine_loop);
+                    let response = dispatch_value(
+                        &call.request,
+                        &version,
+                        &mut engine_for_pump.borrow_mut(),
+                        engine_loop,
+                    );
                     if is_quit {
                         log_event(
                             &log_path,
@@ -296,7 +399,12 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "hotkey_quit"}),
                         );
                     }
-                    let response = dispatch_value(&request, &version, &mut engine, engine_loop);
+                    let response = dispatch_value(
+                        &request,
+                        &version,
+                        &mut engine_for_pump.borrow_mut(),
+                        engine_loop,
+                    );
                     log_event(
                         &log_path,
                         &version,
@@ -341,9 +449,18 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                         std::process::exit(0);
                     }
                 }
-                MainThreadInput::WindowFact(change) => engine.on_window_fact(change),
-                MainThreadInput::SystemEvent(event) => engine.on_system_event(event),
-                MainThreadInput::Pointer(event) => engine.on_pointer_event(event),
+                MainThreadInput::WindowFact(change) => {
+                    engine_for_pump.borrow_mut().on_window_fact(change)
+                }
+                MainThreadInput::SystemEvent(event) => {
+                    engine_for_pump.borrow_mut().on_system_event(event)
+                }
+                MainThreadInput::StageManager(observation) => engine_for_pump
+                    .borrow_mut()
+                    .on_stage_manager_observation(observation),
+                MainThreadInput::Pointer(event) => {
+                    engine_for_pump.borrow_mut().on_pointer_event(event)
+                }
                 MainThreadInput::ExitSignal(signal) => {
                     hotkeys.borrow_mut().stop();
                     log_event(
@@ -352,7 +469,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                         "shutdown_restore_started",
                         json!({"reason": "signal", "signal": signal}),
                     );
-                    let report = engine.shutdown();
+                    let report = engine_for_pump.borrow_mut().shutdown();
                     log_event(
                         &log_path,
                         &version,
@@ -379,7 +496,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     );
                     std::process::exit(0);
                 }
-                MainThreadInput::LoopBoundary => engine.on_tick(),
+                MainThreadInput::LoopBoundary => engine_for_pump.borrow_mut().on_tick(),
             }
         });
 
@@ -542,12 +659,14 @@ fn accept_loop(
 
 fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
     match method {
+        Some(RPCMethod::Maximize) => MAIN_THREAD_RPC_TIMEOUT,
         Some(
             RPCMethod::Reconcile
             | RPCMethod::Rescue
             | RPCMethod::SwitchSpace
             | RPCMethod::MoveContainerToSpace
             | RPCMethod::MoveContainerToDisplay
+            | RPCMethod::RulesUndo
             | RPCMethod::Quit,
         ) => LONG_MAIN_THREAD_RPC_TIMEOUT,
         _ => MAIN_THREAD_RPC_TIMEOUT,
@@ -559,17 +678,56 @@ enum RpcAdmission {
     Handle,
     Busy,
     GeometryBusy,
+    Paused(spool_domain::PauseReason),
     Unknown,
 }
 
-fn rpc_admission(method: Option<RPCMethod>, settling: bool) -> RpcAdmission {
+fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
+    matches!(
+        method,
+        RPCMethod::Maximize
+            | RPCMethod::Reconcile
+            | RPCMethod::Focus
+            | RPCMethod::Swap
+            | RPCMethod::Layout
+            | RPCMethod::Rescue
+            | RPCMethod::MoveWindow
+            | RPCMethod::FloatingMove
+            | RPCMethod::ResizeWindow
+            | RPCMethod::ToggleFloating
+            | RPCMethod::SwitchSpace
+            | RPCMethod::MoveContainerToSpace
+            | RPCMethod::FocusDisplay
+            | RPCMethod::MoveContainerToDisplay
+            | RPCMethod::RulesUndo
+    )
+}
+
+fn rpc_admission(
+    method: Option<RPCMethod>,
+    settling: bool,
+    pause_reason: Option<spool_domain::PauseReason>,
+) -> RpcAdmission {
     let Some(method) = method else {
         return RpcAdmission::Unknown;
     };
-    if !settling || matches!(method, RPCMethod::Status | RPCMethod::Reconcile) {
+    if let Some(reason) = pause_reason
+        && rpc_blocked_while_paused(method)
+    {
+        return RpcAdmission::Paused(reason);
+    }
+    if !settling
+        || matches!(
+            method,
+            RPCMethod::Status | RPCMethod::Reconcile | RPCMethod::Dump | RPCMethod::RulesExplain
+        )
+    {
         return RpcAdmission::Handle;
     }
-    if matches!(method, RPCMethod::MoveWindow | RPCMethod::ResizeWindow) {
+    if matches!(
+        method,
+        RPCMethod::MoveWindow | RPCMethod::FloatingMove | RPCMethod::ResizeWindow
+    ) {
         return RpcAdmission::GeometryBusy;
     }
     RpcAdmission::Busy
@@ -578,9 +736,14 @@ fn rpc_admission(method: Option<RPCMethod>, settling: bool) -> RpcAdmission {
 struct DaemonStatusSnapshot {
     version: String,
     tiling_enabled: bool,
+    effective_tiling_enabled: bool,
+    pause_reason: Option<spool_domain::PauseReason>,
     tiled_count: usize,
     floating_count: usize,
     focused_window_id: Option<spool_domain::WindowId>,
+    /// The display the engine currently treats as the focus display (§3.5).
+    /// `null` means the display inventory was unreadable, not "no display".
+    focus_display_id: Option<spool_domain::DisplayId>,
     engine_loop: EngineLoopStatus,
 }
 
@@ -588,9 +751,12 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
     let DaemonStatusSnapshot {
         version,
         tiling_enabled,
+        effective_tiling_enabled,
+        pause_reason,
         tiled_count,
         floating_count,
         focused_window_id,
+        focus_display_id,
         engine_loop,
     } = snapshot;
     json!({
@@ -598,12 +764,17 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
         "version": version,
         "schema": RPC_SCHEMA,
         "tilingEnabled": tiling_enabled,
+        "effectiveTilingEnabled": effective_tiling_enabled,
+        "pauseReason": pause_reason
+            .map(spool_domain::PauseReason::as_str)
+            .unwrap_or("none"),
         "managedWindows": (tiled_count + floating_count).to_string(),
         "tiledWindows": tiled_count.to_string(),
         "floatingWindows": floating_count.to_string(),
         "focusedWindowID": focused_window_id
             .map(|window_id| window_id.0.to_string())
             .unwrap_or_else(|| "none".into()),
+        "focusDisplayID": focus_display_id.map(|display_id| display_id.0),
         "engineLoop": engine_loop,
     })
 }
@@ -624,7 +795,11 @@ fn dispatch_value(
             format!("Unknown RPC method '{}'", request.method),
         );
     };
-    match rpc_admission(Some(method), engine.is_floating_geometry_settling()) {
+    match rpc_admission(
+        Some(method),
+        engine.is_floating_geometry_settling(),
+        engine.pause_reason(),
+    ) {
         RpcAdmission::Unknown => {
             return RPCResponse::failure(
                 request.id.clone(),
@@ -640,6 +815,12 @@ fn dispatch_value(
         RpcAdmission::GeometryBusy => {
             return RPCResponse::success(request.id.clone(), json!({"outcome": "busy"}));
         }
+        RpcAdmission::Paused(reason) => {
+            return RPCResponse::failure(
+                request.id.clone(),
+                format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
+            );
+        }
         RpcAdmission::Handle => {}
     }
     match method {
@@ -647,10 +828,13 @@ fn dispatch_value(
             request.id.clone(),
             status_payload(DaemonStatusSnapshot {
                 version: version.to_string(),
-                tiling_enabled: engine.is_enabled(),
+                tiling_enabled: engine.tiling_enabled(),
+                effective_tiling_enabled: engine.effective_tiling_enabled(),
+                pause_reason: engine.pause_reason(),
                 tiled_count: engine.tiled_window_count(),
                 floating_count: engine.floating_window_count(),
                 focused_window_id: engine.focused_window_id(),
+                focus_display_id: engine.current_focus_display_id(),
                 engine_loop: engine.engine_loop_status(engine_loop.clone()),
             }),
         ),
@@ -675,50 +859,87 @@ fn dispatch_value(
                 }),
             )
         }
-        RPCMethod::Toggle => match engine.execute(spool_domain::EngineCommand::Toggle) {
-            spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
-                RPCResponse::success(request.id.clone(), json!({"tiling": tiling_enabled}))
-            }
-            _ => RPCResponse::failure(
-                request.id.clone(),
-                "Toggle command returned a non-toggle result",
-            ),
-        },
-        RPCMethod::Layout => {
-            let params = request.params.as_ref();
-            let Some(raw_orientation) = params.and_then(|params| params.get("orientation")) else {
-                return RPCResponse::failure(
+        RPCMethod::Toggle => {
+            let result = engine.execute(spool_domain::EngineCommand::Toggle);
+            let deferred = engine.layout_deferred();
+            let response = match result {
+                spool_domain::EngineCommandResult::Toggled { tiling_enabled } => {
+                    RPCResponse::success(request.id.clone(), json!({"tiling": tiling_enabled}))
+                }
+                _ => RPCResponse::failure(
                     request.id.clone(),
-                    "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'",
-                );
+                    "Toggle command returned a non-toggle result",
+                ),
             };
-            let Some(orientation) = spool_domain::SplitOrientation::parse(raw_orientation) else {
-                return RPCResponse::failure(
+            note_layout_deferral(response, deferred)
+        }
+        RPCMethod::Maximize => {
+            let result = engine.execute(spool_domain::EngineCommand::Maximize);
+            let deferred = engine.layout_deferred();
+            let response = match result {
+                spool_domain::EngineCommandResult::Maximized { outcome } => {
+                    RPCResponse::success(request.id.clone(), json!({"outcome": outcome.as_str()}))
+                }
+                spool_domain::EngineCommandResult::Paused { reason } => RPCResponse::failure(
                     request.id.clone(),
-                    format!(
-                        "Invalid orientation '{raw_orientation}'. Expected 'horizontal' or 'vertical'"
-                    ),
-                );
-            };
-            match engine.execute(spool_domain::EngineCommand::Layout(orientation)) {
-                spool_domain::EngineCommandResult::Layout {
-                    status,
-                    orientation,
-                } => RPCResponse::success(
-                    request.id.clone(),
-                    json!({
-                        "status": status.as_str(),
-                        "orientation": match orientation {
-                            spool_domain::SplitOrientation::Horizontal => "horizontal",
-                            spool_domain::SplitOrientation::Vertical => "vertical",
-                        },
-                    }),
+                    format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
                 ),
                 _ => RPCResponse::failure(
                     request.id.clone(),
-                    "Layout command returned a non-layout result",
+                    "Maximize command returned an unexpected result",
                 ),
-            }
+            };
+            note_layout_deferral(response, deferred)
+        }
+        RPCMethod::Layout => {
+            let Some(layout) = parse_layout_request(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "Layout requires a valid swap, insert, profileSet, reset, or undoReset request",
+                );
+            };
+            let command = match layout {
+                LayoutRequest::Swap(direction) => spool_domain::EngineCommand::Swap(direction),
+                LayoutRequest::DirectionalHotkey(direction) => {
+                    let outcome = engine.execute_directional_hotkey(direction);
+                    let deferred = engine.layout_deferred();
+                    return note_layout_deferral(
+                        directional_hotkey_response(request.id.clone(), outcome),
+                        deferred,
+                    );
+                }
+                LayoutRequest::InsertWindow { window_id, slot } => {
+                    spool_domain::EngineCommand::Insert { window_id, slot }
+                }
+                LayoutRequest::InsertFocused(edge) => {
+                    spool_domain::EngineCommand::InsertFocused(edge)
+                }
+                LayoutRequest::ProfileSet { slot, ratio } => {
+                    spool_domain::EngineCommand::SetSlotProfileRatio { slot, ratio }
+                }
+                LayoutRequest::Ratio(action) => {
+                    spool_domain::EngineCommand::AdjustLayoutRatio(action)
+                }
+                LayoutRequest::ProfileReset => spool_domain::EngineCommand::ResetSlotProfile,
+                LayoutRequest::ProfileUndoReset => {
+                    spool_domain::EngineCommand::UndoSlotProfileReset
+                }
+            };
+            let result = engine.execute(command);
+            let deferred = engine.layout_deferred();
+            let response = match result {
+                spool_domain::EngineCommandResult::Swapped { outcome } => {
+                    RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
+                }
+                spool_domain::EngineCommandResult::Inserted { outcome } => {
+                    RPCResponse::success(request.id.clone(), insert_outcome_payload(outcome))
+                }
+                spool_domain::EngineCommandResult::SlotProfileEdited { outcome } => {
+                    RPCResponse::success(request.id.clone(), profile_outcome_payload(outcome))
+                }
+                _ => RPCResponse::failure(request.id.clone(), "Layout returned an invalid result"),
+            };
+            note_layout_deferral(response, deferred)
         }
         RPCMethod::Focus => {
             let raw_direction = request
@@ -763,7 +984,7 @@ fn dispatch_value(
             let command = match swap {
                 SwapRequest::Direction(direction) => spool_domain::EngineCommand::Swap(direction),
                 SwapRequest::WindowDirection(direction) => {
-                    spool_domain::EngineCommand::SwapWindow(direction)
+                    spool_domain::EngineCommand::Swap(direction)
                 }
                 SwapRequest::Containers(container_a, container_b) => {
                     spool_domain::EngineCommand::SwapContainers {
@@ -772,7 +993,9 @@ fn dispatch_value(
                     }
                 }
             };
-            match engine.execute(command) {
+            let result = engine.execute(command);
+            let deferred = engine.layout_deferred();
+            let response = match result {
                 spool_domain::EngineCommandResult::Swapped { outcome } => {
                     RPCResponse::success(request.id.clone(), swap_outcome_payload(outcome))
                 }
@@ -780,7 +1003,8 @@ fn dispatch_value(
                     request.id.clone(),
                     "Swap command returned a non-swap result",
                 ),
-            }
+            };
+            note_layout_deferral(response, deferred)
         }
         RPCMethod::MoveWindow => {
             let raw_direction = request
@@ -803,6 +1027,14 @@ fn dispatch_value(
                 .unwrap_or_else(|| "noFloatingFocus".into());
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
         }
+        RPCMethod::FloatingMove => {
+            let command = match parse_floating_move(request.params.as_ref()) {
+                Ok(command) => command,
+                Err(message) => return RPCResponse::failure(request.id.clone(), message),
+            };
+            let outcome = engine.move_floating_by(command.dx, command.dy);
+            RPCResponse::success(request.id.clone(), json!({"outcome": outcome.to_string()}))
+        }
         RPCMethod::ResizeWindow => {
             let raw_direction = request
                 .params
@@ -824,24 +1056,68 @@ fn dispatch_value(
                 .unwrap_or_else(|| "noFloatingFocus".into());
             RPCResponse::success(request.id.clone(), json!({"outcome": outcome}))
         }
-        RPCMethod::ToggleFloating => match engine
-            .execute(spool_domain::EngineCommand::ToggleFloating)
-        {
-            spool_domain::EngineCommandResult::ToggledFloating { layer } => RPCResponse::success(
+        RPCMethod::ToggleFloating => {
+            let result = engine.execute(spool_domain::EngineCommand::ToggleFloating);
+            let deferred = engine.layout_deferred();
+            let response = match result {
+                spool_domain::EngineCommandResult::ToggledFloating { layer } => {
+                    RPCResponse::success(
+                        request.id.clone(),
+                        json!({
+                            "layer": layer.map(spool_domain::WindowClass::as_str).unwrap_or("none")
+                        }),
+                    )
+                }
+                _ => RPCResponse::failure(
+                    request.id.clone(),
+                    "Toggle floating returned a non-layer result",
+                ),
+            };
+            note_layout_deferral(response, deferred)
+        }
+        RPCMethod::Tree => RPCResponse::success(request.id.clone(), engine.tree_payload()),
+        RPCMethod::Dump => match serde_json::to_value(engine.dump_snapshot()) {
+            Ok(snapshot) => RPCResponse::success(request.id.clone(), snapshot),
+            Err(error) => RPCResponse::failure(
                 request.id.clone(),
-                json!({"layer": layer.map(spool_domain::WindowClass::as_str).unwrap_or("none")}),
-            ),
-            _ => RPCResponse::failure(
-                request.id.clone(),
-                "Toggle floating returned a non-layer result",
+                format!("Could not serialize dump snapshot: {error}"),
             ),
         },
-        RPCMethod::Tree => RPCResponse::success(request.id.clone(), engine.tree_payload()),
+        RPCMethod::RulesExplain => {
+            let Some(window_id) = parse_window_id(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "rulesExplain requires a numeric 'windowId' parameter",
+                );
+            };
+            match serde_json::to_value(engine.explain_rule_window(window_id)) {
+                Ok(report) => RPCResponse::success(request.id.clone(), report),
+                Err(error) => RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Could not serialize rule explanation: {error}"),
+                ),
+            }
+        }
+        RPCMethod::RulesUndo => {
+            let Some(window_id) = parse_window_id(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "rulesUndo requires a numeric 'windowId' parameter",
+                );
+            };
+            match serde_json::to_value(engine.undo_rule_window(window_id)) {
+                Ok(report) => RPCResponse::success(request.id.clone(), report),
+                Err(error) => RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Could not serialize rule undo report: {error}"),
+                ),
+            }
+        }
         RPCMethod::SwitchSpace => {
             let Some(target) = parse_space_target(request.params.as_ref(), false) else {
                 return RPCResponse::failure(
                     request.id.clone(),
-                    "switchSpace requires exactly one of 'direction' or 'spaceId'",
+                    "switchSpace requires exactly one of 'direction', 'spaceId', or 'index'",
                 );
             };
             let outcome = engine.switch_space_target(target);
@@ -851,7 +1127,7 @@ fn dispatch_value(
             let Some(target) = parse_space_target(request.params.as_ref(), true) else {
                 return RPCResponse::failure(
                     request.id.clone(),
-                    "moveContainerToSpace requires exactly one of 'direction' or 'spaceId'",
+                    "moveContainerToSpace requires exactly one of 'direction', 'spaceId', or 'index'",
                 );
             };
             let Some(follow) = parse_follow(request.params.as_ref()) else {
@@ -906,6 +1182,96 @@ enum SwapRequest {
     Containers(spool_domain::ContainerId, spool_domain::ContainerId),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum LayoutRequest {
+    Swap(spool_domain::FocusDirection),
+    DirectionalHotkey(spool_domain::FocusDirection),
+    InsertWindow {
+        window_id: spool_domain::WindowId,
+        slot: usize,
+    },
+    InsertFocused(spool_domain::ChainEdge),
+    ProfileSet {
+        slot: usize,
+        ratio: f64,
+    },
+    Ratio(spool_domain::LayoutRatioAction),
+    ProfileReset,
+    ProfileUndoReset,
+}
+
+fn parse_layout_request(
+    params: Option<&std::collections::HashMap<String, String>>,
+) -> Option<LayoutRequest> {
+    let params = params?;
+    match (params.get("operation").map(String::as_str), params.len()) {
+        (Some("swap"), 2) => params
+            .get("direction")
+            .and_then(|direction| spool_domain::FocusCommand::parse(direction))
+            .and_then(spool_domain::FocusCommand::direction)
+            .map(LayoutRequest::Swap),
+        (Some(DIRECTIONAL_HOTKEY_OPERATION), 2) => params
+            .get("direction")
+            .and_then(|direction| spool_domain::FocusCommand::parse(direction))
+            .and_then(spool_domain::FocusCommand::direction)
+            .map(LayoutRequest::DirectionalHotkey),
+        (Some("insert"), 3) => {
+            let window_id = spool_domain::WindowId(params.get("windowId")?.parse().ok()?);
+            let slot = params.get("slot")?.parse().ok()?;
+            Some(LayoutRequest::InsertWindow { window_id, slot })
+        }
+        (Some("insert"), 2) => match params.get("edge").map(String::as_str) {
+            Some("first") => Some(LayoutRequest::InsertFocused(spool_domain::ChainEdge::First)),
+            Some("last") => Some(LayoutRequest::InsertFocused(spool_domain::ChainEdge::Last)),
+            _ => None,
+        },
+        (Some("profileSet"), 3) => {
+            let slot = params.get("slot")?.parse().ok()?;
+            let ratio = params.get("ratio")?.parse().ok()?;
+            spool_domain::SlotProfile::is_valid_ratio(ratio)
+                .then_some(LayoutRequest::ProfileSet { slot, ratio })
+        }
+        (Some(RATIO_CYCLE_OPERATION), 1) => {
+            Some(LayoutRequest::Ratio(spool_domain::LayoutRatioAction::Cycle))
+        }
+        (Some(RATIO_GROW_OPERATION), 1) => {
+            Some(LayoutRequest::Ratio(spool_domain::LayoutRatioAction::Grow))
+        }
+        (Some(RATIO_SHRINK_OPERATION), 1) => Some(LayoutRequest::Ratio(
+            spool_domain::LayoutRatioAction::Shrink,
+        )),
+        (Some("reset"), 1) => Some(LayoutRequest::ProfileReset),
+        (Some("undoReset"), 1) => Some(LayoutRequest::ProfileUndoReset),
+        _ => None,
+    }
+}
+
+fn profile_outcome_payload(outcome: spool_domain::SlotProfileEditOutcome) -> Value {
+    match outcome {
+        spool_domain::SlotProfileEditOutcome::Applied => json!({"status": "applied"}),
+        _ => json!({"outcome": outcome.as_str()}),
+    }
+}
+
+fn insert_outcome_payload(outcome: Result<usize, spool_domain::WindowInsertError>) -> Value {
+    match outcome {
+        Ok(slot) => json!({"status": "inserted", "slot": slot}),
+        Err(error) => json!({"outcome": error.as_str()}),
+    }
+}
+
+/// A layout command's model result is not the same claim as "the geometry is
+/// on screen". When the command's immediate layout skipped a window whose live
+/// facts were unreadable, the daemon keeps the scheduler dirty and retries on
+/// the next reconcile; the response must say `layout: deferred` instead of
+/// implying the write landed.
+fn note_layout_deferral(mut response: RPCResponse, deferred: bool) -> RPCResponse {
+    if deferred && let Some(data) = response.data.as_mut() {
+        data["layout"] = json!("deferred");
+    }
+    response
+}
+
 fn parse_swap_request(
     params: Option<&std::collections::HashMap<String, String>>,
 ) -> Option<SwapRequest> {
@@ -937,6 +1303,27 @@ fn parse_swap_request(
     None
 }
 
+fn directional_hotkey_response(id: String, outcome: DirectionalHotkeyOutcome) -> RPCResponse {
+    match outcome {
+        DirectionalHotkeyOutcome::Paused(reason) => RPCResponse::failure(
+            id,
+            format!("Paused by Stage Manager (pauseReason={})", reason.as_str()),
+        ),
+        DirectionalHotkeyOutcome::UnexpectedResult => {
+            RPCResponse::failure(id, "Directional hotkey returned an unexpected result")
+        }
+        DirectionalHotkeyOutcome::FloatingMove(outcome) => {
+            RPCResponse::success(id, json!({"outcome": outcome.to_string()}))
+        }
+        DirectionalHotkeyOutcome::Swapped(outcome) => {
+            RPCResponse::success(id, swap_outcome_payload(outcome))
+        }
+        DirectionalHotkeyOutcome::NoFocus => {
+            RPCResponse::success(id, json!({"outcome": "noFocusedContainer"}))
+        }
+    }
+}
+
 fn swap_outcome_payload(outcome: spool_domain::ContainerSwapOutcome) -> Value {
     match outcome {
         spool_domain::ContainerSwapOutcome::Swapped {
@@ -959,14 +1346,16 @@ fn parse_space_target(
 ) -> Option<spool_domain::SpaceTarget> {
     let params = params?;
     if params.keys().any(|key| {
-        !(matches!(key.as_str(), "direction" | "spaceId") || allow_follow && key == "follow")
+        !(matches!(key.as_str(), "direction" | "spaceId" | "index")
+            || allow_follow && key == "follow")
     }) {
         return None;
     }
     let direction = params.get("direction");
     let space_id = params.get("spaceId");
-    match (direction, space_id) {
-        (Some(direction), None) => match direction.as_str() {
+    let index = params.get("index");
+    match (direction, space_id, index) {
+        (Some(direction), None, None) => match direction.as_str() {
             "next" => Some(spool_domain::SpaceTarget::Step(
                 spool_domain::SpaceStep::Next,
             )),
@@ -975,10 +1364,15 @@ fn parse_space_target(
             )),
             _ => None,
         },
-        (None, Some(space_id)) => space_id
+        (None, Some(space_id), None) => space_id
             .parse::<u64>()
             .ok()
             .map(|id| spool_domain::SpaceTarget::Id(spool_domain::SpaceId(id))),
+        (None, None, Some(index)) => index
+            .parse::<usize>()
+            .ok()
+            .filter(|index| *index > 0)
+            .map(spool_domain::SpaceTarget::Index),
         _ => None,
     }
 }
@@ -1006,6 +1400,20 @@ fn parse_display_target(
     }
 }
 
+fn parse_window_id(
+    params: Option<&std::collections::HashMap<String, String>>,
+) -> Option<spool_domain::WindowId> {
+    let params = params?;
+    if params.keys().any(|key| key != "windowId") {
+        return None;
+    }
+    params
+        .get("windowId")?
+        .parse::<u32>()
+        .ok()
+        .map(spool_domain::WindowId)
+}
+
 fn parse_follow(params: Option<&std::collections::HashMap<String, String>>) -> Option<bool> {
     match params
         .and_then(|params| params.get("follow"))
@@ -1015,6 +1423,33 @@ fn parse_follow(params: Option<&std::collections::HashMap<String, String>>) -> O
         Some("true") => Some(true),
         Some(_) => None,
     }
+}
+
+fn parse_floating_move(
+    params: Option<&std::collections::HashMap<String, String>>,
+) -> Result<spool_ipc::FloatingMove, String> {
+    let params = params.ok_or_else(|| {
+        "floatingMove requires exactly two finite numbers: 'dx' and 'dy'".to_string()
+    })?;
+    if params.len() != 2
+        || params
+            .keys()
+            .any(|key| !matches!(key.as_str(), "dx" | "dy"))
+    {
+        return Err("floatingMove requires exactly two finite numbers: 'dx' and 'dy'".into());
+    }
+    let dx = params
+        .get("dx")
+        .ok_or_else(|| "floatingMove is missing 'dx'".to_string())?
+        .parse::<f64>()
+        .map_err(|_| "floatingMove 'dx' must be a finite number".to_string())?;
+    let dy = params
+        .get("dy")
+        .ok_or_else(|| "floatingMove is missing 'dy'".to_string())?
+        .parse::<f64>()
+        .map_err(|_| "floatingMove 'dy' must be a finite number".to_string())?;
+    spool_ipc::FloatingMove::new(dx, dy)
+        .ok_or_else(|| "floatingMove 'dx' and 'dy' must be finite numbers".to_string())
 }
 
 fn restore_probe_window_ids() -> Option<Vec<spool_domain::WindowId>> {
@@ -1121,13 +1556,35 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        DaemonStatusSnapshot, RpcAdmission, parse_display_target, parse_follow, parse_space_target,
-        rpc_admission, rpc_response_timeout, status_payload,
+        DaemonStatusSnapshot, RpcAdmission, note_layout_deferral, parse_display_target,
+        parse_floating_move, parse_follow, parse_space_target, rpc_admission, rpc_response_timeout,
+        status_payload,
     };
     use serde_json::json;
-    use spool_ipc::{EngineLoopStatus, RPCMethod};
+    use spool_ipc::{EngineLoopStatus, RPCMethod, RPCResponse};
     use std::collections::HashMap;
     use std::time::Duration;
+
+    #[test]
+    fn layout_deferral_keeps_the_model_result_and_says_geometry_did_not_land() {
+        let inserted = RPCResponse::success("1", json!({"status": "inserted", "slot": 0}));
+
+        let deferred = note_layout_deferral(inserted.clone(), true);
+        assert_eq!(
+            deferred.data,
+            Some(json!({"status": "inserted", "slot": 0, "layout": "deferred"}))
+        );
+
+        let landed = note_layout_deferral(inserted, false);
+        assert_eq!(
+            landed.data,
+            Some(json!({"status": "inserted", "slot": 0})),
+            "a landed layout must not grow a new field"
+        );
+
+        let failed = note_layout_deferral(RPCResponse::failure("2", "no window"), true);
+        assert!(failed.data.is_none(), "a failure has no layout to defer");
+    }
 
     #[test]
     fn status_payload_exposes_engine_loop_metrics() {
@@ -1149,9 +1606,12 @@ mod tests {
         let payload = status_payload(DaemonStatusSnapshot {
             version: "0.3.0".into(),
             tiling_enabled: true,
+            effective_tiling_enabled: false,
+            pause_reason: Some(spool_domain::PauseReason::StageManager),
             tiled_count: 3,
             floating_count: 1,
             focused_window_id: Some(spool_domain::WindowId(42)),
+            focus_display_id: Some(spool_domain::DisplayId("left".into())),
             engine_loop,
         });
 
@@ -1172,11 +1632,56 @@ mod tests {
                 "completedReconciles": 7,
             })
         );
+        assert_eq!(payload["tilingEnabled"], true);
+        assert_eq!(payload["effectiveTilingEnabled"], false);
+        assert_eq!(payload["pauseReason"], "stageManager");
+        assert_eq!(payload["focusDisplayID"], "left");
     }
 
     #[test]
     fn unknown_method_is_classified_before_the_busy_gate() {
-        assert_eq!(rpc_admission(None, true), RpcAdmission::Unknown);
+        assert_eq!(rpc_admission(None, true, None), RpcAdmission::Unknown);
+    }
+
+    #[test]
+    fn stage_manager_paused_rpc_admission_rejects_layout_but_allows_status_toggle_and_quit() {
+        let reason = Some(spool_domain::PauseReason::StageManager);
+        for method in [
+            RPCMethod::Reconcile,
+            RPCMethod::Maximize,
+            RPCMethod::Focus,
+            RPCMethod::Swap,
+            RPCMethod::Layout,
+            RPCMethod::Rescue,
+            RPCMethod::MoveWindow,
+            RPCMethod::FloatingMove,
+            RPCMethod::ResizeWindow,
+            RPCMethod::ToggleFloating,
+            RPCMethod::SwitchSpace,
+            RPCMethod::MoveContainerToSpace,
+            RPCMethod::FocusDisplay,
+            RPCMethod::MoveContainerToDisplay,
+            RPCMethod::RulesUndo,
+        ] {
+            assert_eq!(
+                rpc_admission(Some(method), false, reason),
+                RpcAdmission::Paused(spool_domain::PauseReason::StageManager),
+                "{method:?}"
+            );
+        }
+        for method in [
+            RPCMethod::Status,
+            RPCMethod::Toggle,
+            RPCMethod::Tree,
+            RPCMethod::Dump,
+            RPCMethod::RulesExplain,
+            RPCMethod::Quit,
+        ] {
+            assert_eq!(
+                rpc_admission(Some(method), false, reason),
+                RpcAdmission::Handle
+            );
+        }
     }
 
     #[test]
@@ -1223,6 +1728,40 @@ mod tests {
                 false
             ),
             Some(spool_domain::SpaceTarget::Id(spool_domain::SpaceId(368)))
+        );
+        assert_eq!(
+            parse_space_target(Some(&HashMap::from([("index".into(), "2".into())])), false),
+            Some(spool_domain::SpaceTarget::Index(2))
+        );
+        for invalid_index in ["0", "two", "-1", ""] {
+            assert_eq!(
+                parse_space_target(
+                    Some(&HashMap::from([("index".into(), invalid_index.into())])),
+                    false
+                ),
+                None,
+                "index {invalid_index:?}"
+            );
+        }
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([
+                    ("index".into(), "2".into()),
+                    ("spaceId".into(), "368".into())
+                ])),
+                false
+            ),
+            None
+        );
+        assert_eq!(
+            parse_space_target(
+                Some(&HashMap::from([
+                    ("index".into(), "2".into()),
+                    ("direction".into(), "next".into())
+                ])),
+                false
+            ),
+            None
         );
         assert_eq!(
             parse_space_target(
@@ -1329,6 +1868,152 @@ mod tests {
     }
 
     #[test]
+    fn directional_hotkey_router_request_reaches_the_directional_parser() {
+        let binding = spool_domain::KeyBinding {
+            chord: spool_domain::KeyChord::parse("alt+shift+h").unwrap(),
+            command: spool_domain::HotkeyCommand::Swap(spool_domain::FocusDirection::Left),
+        };
+        let request = crate::hotkey_router::request_for_binding(binding, "hotkey");
+        assert_eq!(request.typed_method(), Some(RPCMethod::Layout));
+        assert_eq!(
+            super::parse_layout_request(request.params.as_ref()),
+            Some(super::LayoutRequest::DirectionalHotkey(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+    }
+
+    #[test]
+    fn layout_parameters_are_typed_swap_or_insert_requests() {
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "swap".into()),
+                ("direction".into(), "left".into()),
+            ]))),
+            Some(super::LayoutRequest::Swap(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                (
+                    "operation".into(),
+                    super::DIRECTIONAL_HOTKEY_OPERATION.into()
+                ),
+                ("direction".into(), "left".into()),
+            ]))),
+            Some(super::LayoutRequest::DirectionalHotkey(
+                spool_domain::FocusDirection::Left
+            ))
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("windowId".into(), "42".into()),
+                ("slot".into(), "3".into()),
+            ]))),
+            Some(super::LayoutRequest::InsertWindow {
+                window_id: spool_domain::WindowId(42),
+                slot: 3,
+            })
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("edge".into(), "last".into()),
+            ]))),
+            Some(super::LayoutRequest::InsertFocused(
+                spool_domain::ChainEdge::Last
+            ))
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "1".into()),
+                ("ratio".into(), "0.4".into()),
+            ]))),
+            Some(super::LayoutRequest::ProfileSet {
+                slot: 1,
+                ratio: 0.4,
+            })
+        );
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([(
+                "operation".into(),
+                "reset".into(),
+            )]))),
+            Some(super::LayoutRequest::ProfileReset)
+        );
+        for (operation, action) in [
+            ("ratioCycle", spool_domain::LayoutRatioAction::Cycle),
+            ("ratioGrow", spool_domain::LayoutRatioAction::Grow),
+            ("ratioShrink", spool_domain::LayoutRatioAction::Shrink),
+        ] {
+            assert_eq!(
+                super::parse_layout_request(Some(&HashMap::from([(
+                    "operation".into(),
+                    operation.into(),
+                )]))),
+                Some(super::LayoutRequest::Ratio(action))
+            );
+            assert_eq!(
+                super::parse_layout_request(Some(&HashMap::from([
+                    ("operation".into(), operation.into()),
+                    ("ratio".into(), "0.5".into()),
+                ]))),
+                None,
+                "ratio operations accept no extra fields"
+            );
+        }
+        assert_eq!(
+            super::parse_layout_request(Some(&HashMap::from([(
+                "operation".into(),
+                "undoReset".into(),
+            )]))),
+            Some(super::LayoutRequest::ProfileUndoReset)
+        );
+        for invalid in [
+            HashMap::new(),
+            HashMap::from([("direction".into(), "left".into())]),
+            HashMap::from([
+                ("operation".into(), "swap".into()),
+                ("direction".into(), "diagonal".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("windowId".into(), "not-a-window".into()),
+                ("slot".into(), "3".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("windowId".into(), "42".into()),
+                ("slot".into(), "-1".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("edge".into(), "middle".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "0".into()),
+                ("ratio".into(), "0".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "0".into()),
+                ("ratio".into(), "1".into()),
+            ]),
+            HashMap::from([
+                ("operation".into(), "profileSet".into()),
+                ("slot".into(), "0".into()),
+                ("ratio".into(), "NaN".into()),
+            ]),
+        ] {
+            assert_eq!(super::parse_layout_request(Some(&invalid)), None);
+        }
+    }
+
+    #[test]
     fn follow_accepts_only_boolean_strings_and_defaults_to_false() {
         assert_eq!(parse_follow(None), Some(false));
         assert_eq!(
@@ -1343,6 +2028,47 @@ mod tests {
             parse_follow(Some(&HashMap::from([("follow".into(), "yes".into())]))),
             None
         );
+    }
+
+    #[test]
+    fn floating_move_params_require_exactly_two_finite_numbers() {
+        assert_eq!(
+            parse_floating_move(Some(&HashMap::from([
+                ("dx".into(), "-24.5".into()),
+                ("dy".into(), "0".into()),
+            ]))),
+            Ok(spool_ipc::FloatingMove { dx: -24.5, dy: 0.0 })
+        );
+        assert_eq!(
+            parse_floating_move(Some(&HashMap::from([
+                ("dx".into(), "0".into()),
+                ("dy".into(), "0".into()),
+            ]))),
+            Ok(spool_ipc::FloatingMove { dx: 0.0, dy: 0.0 })
+        );
+        for invalid in [
+            None,
+            Some(HashMap::from([("dx".into(), "1".into())])),
+            Some(HashMap::from([
+                ("dx".into(), "1".into()),
+                ("dy".into(), "2".into()),
+                ("extra".into(), "3".into()),
+            ])),
+            Some(HashMap::from([
+                ("dx".into(), "NaN".into()),
+                ("dy".into(), "0".into()),
+            ])),
+            Some(HashMap::from([
+                ("dx".into(), "0".into()),
+                ("dy".into(), "inf".into()),
+            ])),
+            Some(HashMap::from([
+                ("dx".into(), "left".into()),
+                ("dy".into(), "0".into()),
+            ])),
+        ] {
+            assert!(parse_floating_move(invalid.as_ref()).is_err());
+        }
     }
 
     #[test]
@@ -1370,27 +2096,45 @@ mod tests {
     #[test]
     fn floating_geometry_busy_outcomes_match_the_swift_dispatcher() {
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Status), true),
+            rpc_admission(Some(RPCMethod::Status), true, None),
             RpcAdmission::Handle
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Reconcile), true),
+            rpc_admission(Some(RPCMethod::Dump), true, None),
             RpcAdmission::Handle
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::MoveWindow), true),
+            rpc_admission(Some(RPCMethod::RulesExplain), true, None),
+            RpcAdmission::Handle,
+            "rules explain is a read and stays available while geometry settles"
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::RulesUndo), true, None),
+            RpcAdmission::Busy,
+            "rules undo writes Space membership and waits for the settle"
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::Reconcile), true, None),
+            RpcAdmission::Handle
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::MoveWindow), true, None),
             RpcAdmission::GeometryBusy
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::ResizeWindow), true),
+            rpc_admission(Some(RPCMethod::FloatingMove), true, None),
             RpcAdmission::GeometryBusy
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Toggle), true),
+            rpc_admission(Some(RPCMethod::ResizeWindow), true, None),
+            RpcAdmission::GeometryBusy
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::Toggle), true, None),
             RpcAdmission::Busy
         );
         assert_eq!(
-            rpc_admission(Some(RPCMethod::Toggle), false),
+            rpc_admission(Some(RPCMethod::Toggle), false, None),
             RpcAdmission::Handle
         );
     }

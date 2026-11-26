@@ -75,8 +75,16 @@ impl RpcServer {
 
     pub fn accept(&self) -> std::io::Result<RpcConnection> {
         let (stream, _) = self.listener.accept()?;
-        stream.set_read_timeout(Some(CONNECTION_TIMEOUT))?;
-        stream.set_write_timeout(Some(CONNECTION_TIMEOUT))?;
+        // The per-connection timeouts are defensive, not a precondition for
+        // reading the request. macOS rejects both `SO_RCVTIMEO` and
+        // `SO_SNDTIMEO` with EINVAL once the peer has already disconnected;
+        // such a connection still carries the bytes the client wrote before
+        // leaving (a read returns them or EOF without blocking, and a write
+        // fails with EPIPE). Dropping the connection here would discard a
+        // `quit` that arrived while the daemon was still starting up, so a
+        // failed `setsockopt` must never abort the accept.
+        let _ = stream.set_read_timeout(Some(CONNECTION_TIMEOUT));
+        let _ = stream.set_write_timeout(Some(CONNECTION_TIMEOUT));
         Ok(RpcConnection { stream })
     }
 
@@ -125,4 +133,53 @@ fn write_response(stream: &mut UnixStream, response: &RPCResponse) -> std::io::R
 
 fn socket_is_live(path: &Path) -> bool {
     UnixStream::connect(path).is_ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_socket(name: &str) -> PathBuf {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_nanos();
+        PathBuf::from("/tmp").join(format!(
+            "spool-ipc-{name}-{}-{unique}.sock",
+            std::process::id()
+        ))
+    }
+
+    /// A client may disconnect before the daemon accepts its connection: the
+    /// quit path deliberately does not depend on the reader still being there.
+    /// On macOS that state makes `setsockopt(SO_RCVTIMEO)` fail with EINVAL,
+    /// which must not discard the accepted connection (and the buffered
+    /// `quit` inside it).
+    #[test]
+    fn a_request_written_before_the_client_disconnects_is_still_received() {
+        let socket = temp_socket("disconnected-client");
+        let server = RpcServer::bind(&socket).unwrap();
+
+        let mut client = UnixStream::connect(&socket).unwrap();
+        client
+            .write_all(br#"{"id":"quit-no-reader","method":"quit"}"#)
+            .unwrap();
+        client.shutdown(std::net::Shutdown::Both).unwrap();
+        drop(client);
+
+        let mut connection = server
+            .accept()
+            .expect("a disconnected client must not abort accept");
+        match connection.receive().unwrap() {
+            ReceiveOutcome::Request(request) => {
+                assert_eq!(request.id, "quit-no-reader");
+                assert_eq!(request.method, "quit");
+            }
+            other => panic!("expected the buffered request, got {other:?}"),
+        }
+
+        server.remove_socket().unwrap();
+    }
 }

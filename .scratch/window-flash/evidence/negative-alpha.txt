@@ -1,0 +1,10 @@
+Negative test: SLSSetWindowAlpha on a window owned by another process (macOS 27).
+
+Host window: CGWindowID 200906, bounds (960,31,960,1049), kCGWindowAlpha 1.0.
+
+before [(200906, 1.0, (960.0, 31.0, 960.0, 1049.0))]
+set alpha 0 on 200906 -> 0; now [(200906, 1.0, (960.0, 31.0, 960.0, 1049.0))]
+set alpha 1 on 200906 -> 0; now [(200906, 1.0, (960.0, 31.0, 960.0, 1049.0))]
+
+The call returns CGError 0 (success) but kCGWindowAlpha is unchanged and the window
+stays visible. Driver: /tmp/wf/alphatest.swift (copied next to this file).

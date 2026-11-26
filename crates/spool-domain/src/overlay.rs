@@ -1,27 +1,32 @@
 //! Split-handle geometry and pointer interaction.
 
 use crate::{
-    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect, SpaceId,
-    SplitOrientation,
+    ContainerNode, ContainerTree, InteractionPresentationSpec, NodeId, Point, Rect,
+    SlotDragHandlePlacement, SpaceId, SplitOrientation,
 };
 use std::collections::BTreeSet;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerCursor {
     Arrow,
+    OpenHand,
+    ClosedHand,
     HorizontalResize,
     VerticalResize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct DragSwapPlacement {
-    pub target_rect: Rect,
-    pub drop_zone: Rect,
-    pub drop_active: bool,
-}
-
 pub trait InteractionPresenting {
-    fn present_drag_target(&mut self, target: Option<DragSwapPlacement>);
+    fn update_slot_drag_handle(&mut self, _placement: Option<SlotDragHandlePlacement>) {}
+    /// Presents the Slot Drag Handle that belongs to `space`. `None` means the
+    /// Space currently has no focused tiled Slot: the window is hidden but
+    /// stays resident, and other Spaces' handles are untouched.
+    fn update_slot_drag_handle_for_space(
+        &mut self,
+        _space: SpaceId,
+        placement: Option<SlotDragHandlePlacement>,
+    ) {
+        self.update_slot_drag_handle(placement);
+    }
     fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]);
     fn update_split_handles_for_space(
         &mut self,
@@ -30,7 +35,18 @@ pub trait InteractionPresenting {
     ) {
         self.update_split_handles(placements);
     }
-    fn retain_split_handle_spaces(&mut self, _visible_spaces: &BTreeSet<SpaceId>) {}
+    /// Global pause, tiling-off or Stage Manager: clear every overlay's layers
+    /// and input shape but keep the windows resident. `retain_split_handle_spaces`
+    /// stays the only planned retirement path (the platform still fails closed
+    /// by dropping overlays when its private input shape breaks).
+    fn clear_interaction_presentation(&mut self) {}
+    /// Destroys every interaction window whose Space is not in `spaces`.
+    ///
+    /// Space switches must pass the Known Space set, never the Visible Space
+    /// set: resident handles are hidden and shown by macOS through their Space
+    /// collection affinity. An empty set retires every handle, which is the
+    /// daemon-stop path.
+    fn retain_split_handle_spaces(&mut self, _spaces: &BTreeSet<SpaceId>) {}
     fn set_cursor(&mut self, cursor: PointerCursor);
 }
 
@@ -48,8 +64,9 @@ pub struct SplitHandlePlacement {
     pub split_id: NodeId,
     pub left_child_index: usize,
     pub orientation: SplitOrientation,
-    pub gap_rect: Rect,
+    pub handle_rect: Rect,
     pub parent_rect: Rect,
+    pub available_length: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -67,13 +84,12 @@ pub fn split_handle_placements(
     let Some(root) = tree.root() else {
         return Vec::new();
     };
-    let layouts = tree.compute_layout(screen_bounds);
+    let layouts = tree.compute_container_layout(screen_bounds);
     let mut placements = Vec::new();
     let presentation = InteractionPresentationSpec::default();
     collect(
         root,
         &layouts,
-        tree.config.gap,
         presentation.handle_thumb_thickness,
         presentation.handle_thumb_max_length,
         presentation.handle_thumb_fraction,
@@ -85,7 +101,6 @@ pub fn split_handle_placements(
 fn collect(
     node: &ContainerNode,
     layouts: &std::collections::HashMap<NodeId, Rect>,
-    gap: f64,
     thickness: f64,
     max_length: f64,
     length_fraction: f64,
@@ -119,7 +134,9 @@ fn collect(
                         .max(0.0)
                         .mul_add(length_fraction, 0.0)
                         .min(max_length);
-                    let center_x = left.origin.x + left.size.width + gap.max(0.0) / 2.0;
+                    // Container rects tile the parent, so the shared edge is the
+                    // midpoint of the two windows' `2 * containerPadding` gap.
+                    let center_x = (left.origin.x + left.size.width + right.origin.x) / 2.0;
                     let center_y = (boundary_start + boundary_end) / 2.0;
                     Rect::new(
                         center_x - thickness / 2.0,
@@ -137,7 +154,7 @@ fn collect(
                         .mul_add(length_fraction, 0.0)
                         .min(max_length);
                     let center_x = (boundary_start + boundary_end) / 2.0;
-                    let center_y = left.origin.y + left.size.height + gap.max(0.0) / 2.0;
+                    let center_y = (left.origin.y + left.size.height + right.origin.y) / 2.0;
                     Rect::new(
                         center_x - length / 2.0,
                         center_y - thickness / 2.0,
@@ -150,8 +167,12 @@ fn collect(
                 split_id: *id,
                 left_child_index,
                 orientation: *orientation,
-                gap_rect: handle_rect,
+                handle_rect,
                 parent_rect,
+                available_length: match orientation {
+                    SplitOrientation::Horizontal => parent_rect.size.width.max(0.0),
+                    SplitOrientation::Vertical => parent_rect.size.height.max(0.0),
+                },
             });
         }
     }
@@ -159,7 +180,6 @@ fn collect(
         collect(
             child,
             layouts,
-            gap,
             thickness,
             max_length,
             length_fraction,
@@ -174,21 +194,28 @@ pub fn split_handle_at(
 ) -> Option<&SplitHandlePlacement> {
     placements
         .iter()
-        .find(|placement| placement.gap_rect.contains(point))
+        .find(|placement| placement.handle_rect.contains(point))
 }
 
 #[derive(Debug, Default)]
 pub struct SplitHandleDrag {
+    space_id: Option<SpaceId>,
     active: Option<SplitHandlePlacement>,
     last_point: Option<Point>,
 }
 
 impl SplitHandleDrag {
-    pub fn begin(&mut self, point: Point, placements: &[SplitHandlePlacement]) -> bool {
+    pub fn begin(
+        &mut self,
+        space_id: SpaceId,
+        point: Point,
+        placements: &[SplitHandlePlacement],
+    ) -> bool {
         let Some(placement) = split_handle_at(point, placements).cloned() else {
             self.end();
             return false;
         };
+        self.space_id = Some(space_id);
         self.active = Some(placement);
         self.last_point = Some(point);
         true
@@ -199,19 +226,17 @@ impl SplitHandleDrag {
         let previous = self.last_point.replace(point)?;
         let delta = match placement.orientation {
             SplitOrientation::Horizontal => {
-                let width = placement.parent_rect.size.width;
-                if width <= 0.0 {
+                if placement.available_length <= 0.0 {
                     return None;
                 }
-                (point.x - previous.x) / width
+                (point.x - previous.x) / placement.available_length
             }
             // CGEvent locations and engine coordinates both grow downward.
             SplitOrientation::Vertical => {
-                let height = placement.parent_rect.size.height;
-                if height <= 0.0 {
+                if placement.available_length <= 0.0 {
                     return None;
                 }
-                (point.y - previous.y) / height
+                (point.y - previous.y) / placement.available_length
             }
         };
         if delta.abs() <= 0.001 {
@@ -226,12 +251,36 @@ impl SplitHandleDrag {
     }
 
     pub fn end(&mut self) -> bool {
+        self.space_id = None;
         self.last_point = None;
         self.active.take().is_some()
     }
 
     pub const fn is_active(&self) -> bool {
         self.active.is_some()
+    }
+
+    /// The current placement of the gesture in `placements`. The frozen
+    /// placement is only an identity; geometry always comes from the caller's
+    /// fresh placements.
+    pub fn current_placement<'a>(
+        &self,
+        placements: &'a [SplitHandlePlacement],
+    ) -> Option<&'a SplitHandlePlacement> {
+        let active = self.active.as_ref()?;
+        placements.iter().find(|candidate| {
+            candidate.split_id == active.split_id
+                && candidate.left_child_index == active.left_child_index
+                && candidate.orientation == active.orientation
+        })
+    }
+
+    pub const fn space_id(&self) -> Option<SpaceId> {
+        self.space_id
+    }
+
+    pub fn is_valid_for(&self, space_id: SpaceId, placements: &[SplitHandlePlacement]) -> bool {
+        self.space_id == Some(space_id) && self.current_placement(placements).is_some()
     }
 
     pub fn cursor(&self) -> Option<PointerCursor> {
@@ -243,7 +292,7 @@ impl SplitHandleDrag {
 mod tests {
     use super::{PointerCursor, SplitHandleDrag, split_handle_at, split_handle_placements};
     use crate::{
-        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect,
+        ContainerNode, ContainerTree, LayoutConfig, LayoutPadding, NodeId, Point, Rect, SpaceId,
         SplitOrientation,
     };
 
@@ -258,13 +307,12 @@ mod tests {
             Some(vec![0.5, 0.5]),
         );
         let mut tree = ContainerTree::new(LayoutConfig {
-            padding: LayoutPadding {
+            space_padding: LayoutPadding {
                 top: 0.0,
                 bottom: 0.0,
                 left: 0.0,
                 right: 0.0,
             },
-            gap: 10.0,
             min_container_size: crate::Size::new(100.0, 100.0),
             ..LayoutConfig::default()
         });
@@ -280,7 +328,7 @@ mod tests {
         assert_eq!(handles.len(), 1);
         assert_eq!(handles[0].split_id, NodeId(3));
         assert_eq!(handles[0].left_child_index, 0);
-        assert_eq!(handles[0].gap_rect, Rect::new(496.0, 368.0, 8.0, 64.0));
+        assert_eq!(handles[0].handle_rect, Rect::new(496.0, 368.0, 8.0, 64.0));
         assert_eq!(
             split_handle_at(Point::new(500.0, 400.0), &handles).map(|handle| handle.split_id),
             Some(NodeId(3))
@@ -297,7 +345,7 @@ mod tests {
         let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
         let handles = split_handle_placements(&tree, screen);
         let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(Point::new(950.0, 400.0), &handles));
+        assert!(drag.begin(SpaceId(1), Point::new(950.0, 400.0), &handles));
         let change = drag
             .drag(Point::new(1050.0, 400.0))
             .expect("a horizontal drag produces one ratio delta");
@@ -319,7 +367,7 @@ mod tests {
         let screen = Rect::new(0.0, 0.0, 1900.0, 800.0);
         let handles = split_handle_placements(&tree, screen);
         let mut drag = SplitHandleDrag::default();
-        assert!(drag.begin(Point::new(950.0, 400.0), &handles));
+        assert!(drag.begin(SpaceId(1), Point::new(950.0, 400.0), &handles));
         let change = drag
             .drag(Point::new(950.0, 500.0))
             .expect("a vertical drag produces one ratio delta");
@@ -338,6 +386,20 @@ mod tests {
     }
 
     #[test]
+    fn split_handle_drag_is_bound_to_its_originating_space() {
+        let tree = split_tree();
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let handles = split_handle_placements(&tree, screen);
+        let mut drag = SplitHandleDrag::default();
+        assert!(drag.begin(SpaceId(7), Point::new(500.0, 400.0), &handles));
+        assert_eq!(drag.space_id(), Some(SpaceId(7)));
+        assert!(drag.is_valid_for(SpaceId(7), &handles));
+        assert!(!drag.is_valid_for(SpaceId(8), &handles));
+        assert!(drag.end());
+        assert_eq!(drag.space_id(), None);
+    }
+
+    #[test]
     fn cursor_and_drag_delta_follow_handle_orientation() {
         let tree = split_tree();
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
@@ -347,13 +409,13 @@ mod tests {
             split_handle_at(Point::new(500.0, 400.0), &handles).map(PointerCursor::for_handle),
             Some(PointerCursor::HorizontalResize)
         );
-        assert!(drag.begin(Point::new(500.0, 400.0), &handles));
+        assert!(drag.begin(SpaceId(1), Point::new(500.0, 400.0), &handles));
         let change = drag
             .drag(Point::new(600.0, 400.0))
             .expect("a horizontal drag produces one ratio delta");
         assert_eq!(change.split_id, NodeId(3));
         assert_eq!(change.left_child_index, 0);
-        assert!((change.delta - 0.1).abs() < 1e-9);
+        assert!((change.delta - 100.0 / 1000.0).abs() < 1e-9);
         assert_eq!(change.parent_rect, screen);
         assert!(drag.end());
     }

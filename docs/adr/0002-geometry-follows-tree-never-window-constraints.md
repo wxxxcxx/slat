@@ -4,8 +4,8 @@
 
 决定把这两件事彻底分开：
 
-1. 容器树的几何只由树结构、比例、gap、padding 算出，与任何窗口的 min/max 约束无关。
-2. 窗口装不进容器时，容器不让步，退让的是窗口本身 —— 它按 `WindowTileState` 的四态降级：Normal、Centered、Snapshot Proxy、Icon-Only Proxy。
+1. 容器树的几何只由树结构、比例、Space Padding、Container Padding 算出，与任何窗口的 min/max 约束无关。
+2. 窗口装不进容器时，容器不让步，退让的是窗口本身 —— 它按 `WindowTileState` 的三态降级：Normal、Centered、Snapshot Proxy（ADR-0025 删除了原本的 Icon-Only Proxy，图标改为所有替身共有的徽标）。
 
 绝不为迁就某个窗口而修改 `ratios` 或容器边界。
 

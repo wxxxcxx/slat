@@ -1,0 +1,1092 @@
+{
+  "meta" : {
+    "all_windows" : 1524,
+    "arch" : "arm64",
+    "axTrusted" : true,
+    "date" : "2026-11-25T01:13:39Z",
+    "displays" : 1,
+    "macOS" : "Version 27.0.1 (Build 26A434)",
+    "messaging_timeout_seconds" : 0.5,
+    "notes" : [
+      "helper pid 44662; helper is an accessory (no Dock icon) AppKit app built from ax_probe_target.swift",
+      "read target: one on-screen standard window titled 'AX Probe 0' in an idle accessory app; AX window count 1",
+      "minimize: 25 AXMinimized write cycles and 25 minimize-button press cycles; each cycle toggles minimize and restore outside the timed region",
+      "full screen button: 3 cycles; entered and exited every cycle",
+      "AXObserverCreate created 20 observers (each observer owns a mach port and is released by ARC at the end of the scope)",
+      "AXWindowMoved delivery sampled 25×; -4 means the callback did not arrive within 1.5 s",
+      "close test ran on 10 never-shown off-screen helper windows"
+    ],
+    "on_screen_windows" : 25,
+    "other_spool_daemon" : "spool run pid 29310 running during the run",
+    "per_pid" : [
+      {
+        "app" : "Activity Monitor",
+        "facts_ok" : 1,
+        "millis" : 1.588,
+        "pid" : 1023,
+        "windows" : 1
+      },
+      {
+        "app" : "spool",
+        "facts_ok" : 6,
+        "millis" : 8.122,
+        "pid" : 29310,
+        "windows" : 6
+      },
+      {
+        "app" : "Google Chrome",
+        "facts_ok" : 1,
+        "millis" : 1.62,
+        "pid" : 86264,
+        "windows" : 1
+      },
+      {
+        "app" : "FlClash",
+        "facts_ok" : 1,
+        "millis" : 0.984,
+        "pid" : 37879,
+        "windows" : 1
+      },
+      {
+        "app" : "微信",
+        "facts_ok" : 1,
+        "millis" : 1.519,
+        "pid" : 26141,
+        "windows" : 1
+      },
+      {
+        "app" : "Telegram",
+        "facts_ok" : 1,
+        "millis" : 1.387,
+        "pid" : 1019,
+        "windows" : 1
+      },
+      {
+        "app" : "Ghostty",
+        "facts_ok" : 0,
+        "millis" : 0.383,
+        "pid" : 1021,
+        "windows" : 0
+      },
+      {
+        "app" : "Orca",
+        "facts_ok" : 0,
+        "millis" : 1.383,
+        "pid" : 47110,
+        "windows" : 0
+      },
+      {
+        "app" : "Notification Center",
+        "facts_ok" : 4,
+        "millis" : 3.154,
+        "pid" : 1077,
+        "windows" : 4
+      },
+      {
+        "app" : "ax_probe_target",
+        "facts_ok" : 1,
+        "millis" : 1.132,
+        "pid" : 44662,
+        "windows" : 1
+      },
+      {
+        "app" : "Terminal",
+        "facts_ok" : 1,
+        "millis" : 1.017,
+        "pid" : 53953,
+        "windows" : 1
+      },
+      {
+        "app" : "Window Server",
+        "error" : "AXWindows -25204",
+        "facts_ok" : 0,
+        "millis" : 0.422,
+        "pid" : 419,
+        "windows" : 0
+      }
+    ],
+    "primary_display" : "1920x1080",
+    "target_pid" : 44662,
+    "window_sample_iterations" : 10,
+    "window_sample_p95_us" : 33233,
+    "window_sample_us" : 24877.6
+  },
+  "rows" : [
+    {
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXIsProcessTrusted",
+      "kind" : "read",
+      "max_us" : 9,
+      "mean_us" : 0.38,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 1,
+      "purpose" : "每个快照\/写入入口前的权限检查 (accessibility_granted)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "进程自身"
+    },
+    {
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementCreateApplication",
+      "kind" : "read",
+      "max_us" : 1,
+      "mean_us" : 0.065,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 1,
+      "purpose" : "为每个 pid 建 application 元素 (application_element)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "pid"
+    },
+    {
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementSetMessagingTimeout",
+      "kind" : "read",
+      "max_us" : 1,
+      "mean_us" : 0.015,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 0,
+      "purpose" : "每个新建元素设 500ms 超时 (每个 application\/window\/button 元素一次)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "application 元素"
+    },
+    {
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementCreateSystemWide",
+      "kind" : "read",
+      "max_us" : 1,
+      "mean_us" : 0.055,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 1,
+      "purpose" : "系统级元素 (focused_window 的 fallback 源)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "系统级"
+    },
+    {
+      "cold_us" : 100,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXWindows (application)",
+      "kind" : "read",
+      "max_us" : 5995,
+      "mean_us" : 111.155,
+      "median_us" : 75,
+      "note" : "",
+      "p95_us" : 113,
+      "purpose" : "枚举一个应用的全部窗口元素 (window_elements \/ locate_window \/ 快照)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "application 元素"
+    },
+    {
+      "cold_us" : 34,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXHidden (application)",
+      "kind" : "read",
+      "max_us" : 120,
+      "mean_us" : 15.07,
+      "median_us" : 12,
+      "note" : "",
+      "p95_us" : 27,
+      "purpose" : "读应用是否被隐藏 (application_is_hidden \/ 快照 hidden_by_pid)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "application 元素"
+    },
+    {
+      "cold_us" : 23,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXFocusedWindow (application)",
+      "kind" : "read",
+      "max_us" : 82,
+      "mean_us" : 28.645,
+      "median_us" : 31,
+      "note" : "",
+      "p95_us" : 46,
+      "purpose" : "读应用当前焦点窗口 (focused_window_of)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "application 元素"
+    },
+    {
+      "cold_us" : 17,
+      "errors" : {
+        "-25204" : 200
+      },
+      "id" : "AXFocusedApplication (system-wide)",
+      "kind" : "read",
+      "max_us" : 1,
+      "mean_us" : 0.25,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 1,
+      "purpose" : "读系统级当前焦点应用 (system_wide_focused_window 的入口)",
+      "samples" : 200,
+      "successes" : 0,
+      "target" : "系统级元素"
+    },
+    {
+      "cold_us" : 25,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXEnhancedUserInterface (application)",
+      "kind" : "read",
+      "max_us" : 55,
+      "mean_us" : 16.485,
+      "median_us" : 11,
+      "note" : "",
+      "p95_us" : 33,
+      "purpose" : "读应用动画抑制开关 (with_enhanced_ui_disabled 前后各读一次)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "application 元素"
+    },
+    {
+      "cold_us" : 57,
+      "errors" : {
+        "-25205" : 200
+      },
+      "id" : "AXMinSize (window)",
+      "kind" : "read",
+      "max_us" : 54,
+      "mean_us" : 11.82,
+      "median_us" : 11,
+      "note" : "",
+      "p95_us" : 13,
+      "purpose" : "读最小尺寸 (WindowLimits.min_*)",
+      "samples" : 200,
+      "successes" : 0,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 13,
+      "errors" : {
+        "-25205" : 200
+      },
+      "id" : "AXMaxSize (window)",
+      "kind" : "read",
+      "max_us" : 26,
+      "mean_us" : 12.835,
+      "median_us" : 13,
+      "note" : "",
+      "p95_us" : 16,
+      "purpose" : "读最大尺寸 (WindowLimits.max_*)",
+      "samples" : 200,
+      "successes" : 0,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 33,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXPosition (window)",
+      "kind" : "read",
+      "max_us" : 37,
+      "mean_us" : 17.415,
+      "median_us" : 15,
+      "note" : "",
+      "p95_us" : 30,
+      "purpose" : "读窗口原点 (frame)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXValueGetValue CGPoint",
+      "kind" : "read",
+      "max_us" : 1,
+      "mean_us" : 0.015,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 0,
+      "purpose" : "把已读到的 AXPosition AXValue 解码成 CGPoint (frame)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "AXValue（无系统调用）"
+    },
+    {
+      "cold_us" : 18,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXSize (window)",
+      "kind" : "read",
+      "max_us" : 93,
+      "mean_us" : 14.975,
+      "median_us" : 13,
+      "note" : "",
+      "p95_us" : 29,
+      "purpose" : "读窗口尺寸 (frame)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 21,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXTitle (window)",
+      "kind" : "read",
+      "max_us" : 89,
+      "mean_us" : 12.66,
+      "median_us" : 11,
+      "note" : "",
+      "p95_us" : 17,
+      "purpose" : "读窗口标题 (LiveWindow.title)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 37,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXSubrole (window)",
+      "kind" : "read",
+      "max_us" : 20,
+      "mean_us" : 13.05,
+      "median_us" : 13,
+      "note" : "",
+      "p95_us" : 15,
+      "purpose" : "判定 AXStandardWindow (is_standard_window)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 31,
+      "errors" : {
+        "-25212" : 200
+      },
+      "id" : "AXIdentifier (window)",
+      "kind" : "read",
+      "max_us" : 25,
+      "mean_us" : 12.14,
+      "median_us" : 12,
+      "note" : "",
+      "p95_us" : 15,
+      "purpose" : "区分辅助面板 (LiveWindow.identifier)",
+      "samples" : 200,
+      "successes" : 0,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 39,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXCloseButton (window)",
+      "kind" : "read",
+      "max_us" : 38,
+      "mean_us" : 16.41,
+      "median_us" : 16,
+      "note" : "",
+      "p95_us" : 20,
+      "purpose" : "有标题栏判定 + 取关闭按钮元素 (has_titlebar, control_capabilities)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 22,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXMinimizeButton (window)",
+      "kind" : "read",
+      "max_us" : 29,
+      "mean_us" : 15.54,
+      "median_us" : 15,
+      "note" : "",
+      "p95_us" : 19,
+      "purpose" : "取最小化按钮元素 (control_capabilities)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 41,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXFullScreenButton (window)",
+      "kind" : "read",
+      "max_us" : 25,
+      "mean_us" : 14.41,
+      "median_us" : 14,
+      "note" : "",
+      "p95_us" : 16,
+      "purpose" : "取全屏按钮元素 (control_capabilities \/ enter_fullscreen)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 459,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXEnabled (button)",
+      "kind" : "read",
+      "max_us" : 24,
+      "mean_us" : 14.13,
+      "median_us" : 14,
+      "note" : "",
+      "p95_us" : 18,
+      "purpose" : "按钮是否可用 (ControlAvailability.enabled)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "关闭按钮元素"
+    },
+    {
+      "cold_us" : 147,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementCopyActionNames (button)",
+      "kind" : "read",
+      "max_us" : 203,
+      "mean_us" : 20.245,
+      "median_us" : 17,
+      "note" : "",
+      "p95_us" : 31,
+      "purpose" : "按钮是否支持 AXPress (button_supports_press)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "关闭按钮元素"
+    },
+    {
+      "cold_us" : 52,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementIsAttributeSettable AXPosition",
+      "kind" : "read",
+      "max_us" : 71,
+      "mean_us" : 25.685,
+      "median_us" : 28,
+      "note" : "",
+      "p95_us" : 42,
+      "purpose" : "窗口是否可移动 (is_movable)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 25,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementIsAttributeSettable AXSize",
+      "kind" : "read",
+      "max_us" : 38,
+      "mean_us" : 11.85,
+      "median_us" : 10,
+      "note" : "",
+      "p95_us" : 25,
+      "purpose" : "窗口是否可缩放 (is_resizable)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 14,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementIsAttributeSettable AXMinimized",
+      "kind" : "read",
+      "max_us" : 17,
+      "mean_us" : 9.825,
+      "median_us" : 10,
+      "note" : "",
+      "p95_us" : 12,
+      "purpose" : "最小化能力 fallback (control_capabilities)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 18,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementIsAttributeSettable AXFullScreen",
+      "kind" : "read",
+      "max_us" : 19,
+      "mean_us" : 10.255,
+      "median_us" : 10,
+      "note" : "",
+      "p95_us" : 13,
+      "purpose" : "全屏能力 fallback (control_capabilities \/ enter_fullscreen)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 19,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXMinimized (window)",
+      "kind" : "read",
+      "max_us" : 17,
+      "mean_us" : 10.45,
+      "median_us" : 10,
+      "note" : "",
+      "p95_us" : 12,
+      "purpose" : "读是否最小化 (LiveWindow.is_minimized)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 10,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXFullScreen (window)",
+      "kind" : "read",
+      "max_us" : 17,
+      "mean_us" : 9.375,
+      "median_us" : 9,
+      "note" : "",
+      "p95_us" : 11,
+      "purpose" : "读是否原生全屏 (LiveWindow.is_full_screen)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 9,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "_AXUIElementGetWindow",
+      "kind" : "read",
+      "max_us" : 15,
+      "mean_us" : 8.57,
+      "median_us" : 8,
+      "note" : "",
+      "p95_us" : 10,
+      "purpose" : "AX 元素 → CGWindowID (window_id_of，快照与 observer 全靠它)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 0,
+      "errors" : {
+        "0" : 200
+      },
+      "id" : "AXUIElementGetPid",
+      "kind" : "read",
+      "max_us" : 0,
+      "mean_us" : 0,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 0,
+      "purpose" : "读焦点窗口的归属进程 (focused_window_of)",
+      "samples" : 200,
+      "successes" : 200,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 35,
+      "errors" : {
+        "-25205" : 10
+      },
+      "id" : "AXWindows (window) [control]",
+      "kind" : "read",
+      "max_us" : 29,
+      "mean_us" : 17.5,
+      "median_us" : 16,
+      "note" : "",
+      "p95_us" : 29,
+      "purpose" : "对照：AXWindows 只对 application 元素有意义",
+      "samples" : 10,
+      "successes" : 0,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 211,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "read_facts (composite)",
+      "kind" : "read",
+      "max_us" : 268,
+      "mean_us" : 192.64,
+      "median_us" : 187,
+      "note" : "",
+      "p95_us" : 265,
+      "purpose" : "一次读全 AXWindowFacts：AXMinSize+AXMaxSize+AXPosition+AXSize+AXTitle+AXSubrole+AXIdentifier+AXCloseButton+2×IsSettable+AXMinimized+AXFullScreen",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 203,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "locate_window (composite)",
+      "kind" : "read",
+      "max_us" : 135,
+      "mean_us" : 100.04,
+      "median_us" : 98,
+      "note" : "",
+      "p95_us" : 111,
+      "purpose" : "CGWindowID → pid → application 元素 → AXWindows → 逐个 _AXUIElementGetWindow 匹配",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "pid + window id"
+    },
+    {
+      "cold_us" : 1184,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "control_capabilities (composite)",
+      "kind" : "read",
+      "max_us" : 5830,
+      "mean_us" : 371.28,
+      "median_us" : 249,
+      "note" : "",
+      "p95_us" : 317,
+      "purpose" : "locate_window + AXCloseButton\/Minimize\/FullScreen + AXEnabled + 2×IsSettable + AXFullScreen",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "pid + window id"
+    },
+    {
+      "cold_us" : 16000,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "focused_window (composite, production order)",
+      "kind" : "read",
+      "max_us" : 606,
+      "mean_us" : 53.78,
+      "median_us" : 36,
+      "note" : "frontmost at the time = Telegram",
+      "p95_us" : 78,
+      "purpose" : "AppKit frontmost pid → application 元素 → AXFocusedWindow → _AXUIElementGetWindow → AXUIElementGetPid",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "系统焦点"
+    },
+    {
+      "cold_us" : 2,
+      "errors" : {
+        "-25204" : 50
+      },
+      "id" : "system_wide focus (composite, fallback)",
+      "kind" : "read",
+      "max_us" : 6,
+      "mean_us" : 0.36,
+      "median_us" : 0,
+      "note" : "",
+      "p95_us" : 1,
+      "purpose" : "系统级元素 → AXFocusedApplication → AXFocusedWindow → _AXUIElementGetWindow",
+      "samples" : 50,
+      "successes" : 0,
+      "target" : "系统级"
+    },
+    {
+      "cold_us" : 202,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "set AXPosition (write)",
+      "kind" : "write",
+      "max_us" : 82,
+      "mean_us" : 36.1,
+      "median_us" : 35,
+      "note" : "",
+      "p95_us" : 58,
+      "purpose" : "移动窗口：place 协议的第 1\/3 步",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 1163,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "set AXSize (write)",
+      "kind" : "write",
+      "max_us" : 4683,
+      "mean_us" : 356.66,
+      "median_us" : 245,
+      "note" : "",
+      "p95_us" : 471,
+      "purpose" : "缩放窗口：place 协议的第 2 步",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 155,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "place protocol (position+size+position)",
+      "kind" : "write",
+      "max_us" : 5217,
+      "mean_us" : 265.24,
+      "median_us" : 161,
+      "note" : "",
+      "p95_us" : 186,
+      "purpose" : "SystemWindowWriter::run_protocol 的三次写入",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 25,
+      "errors" : {
+        "-25208" : 50
+      },
+      "id" : "set AXEnhancedUserInterface false (write)",
+      "kind" : "write",
+      "max_us" : 10,
+      "mean_us" : 8.84,
+      "median_us" : 9,
+      "note" : "",
+      "p95_us" : 10,
+      "purpose" : "place 前关闭应用动画 (with_enhanced_ui_disabled)；本目标不支持该属性时的返回码也是真实成本",
+      "samples" : 50,
+      "successes" : 0,
+      "target" : "application 元素"
+    },
+    {
+      "errors" : {
+        "-25208" : 50
+      },
+      "id" : "set AXEnhancedUserInterface true (write)",
+      "kind" : "write",
+      "max_us" : 35,
+      "mean_us" : 13.32,
+      "median_us" : 13,
+      "note" : "",
+      "p95_us" : 17,
+      "purpose" : "place 后恢复动画开关",
+      "samples" : 50,
+      "successes" : 0,
+      "target" : "application 元素"
+    },
+    {
+      "cold_us" : 252,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "place with enhanced-UI disabled (composite)",
+      "kind" : "write",
+      "max_us" : 4386,
+      "mean_us" : 274.78,
+      "median_us" : 188,
+      "note" : "",
+      "p95_us" : 242,
+      "purpose" : "真实 place 路径：读开关 → 关 → position+size+position → 恢复 → 读回确认",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "application + window"
+    },
+    {
+      "cold_us" : 167,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "AXRaise (action)",
+      "kind" : "action",
+      "max_us" : 72,
+      "mean_us" : 40.32,
+      "median_us" : 38,
+      "note" : "",
+      "p95_us" : 59,
+      "purpose" : "把窗口提到应用内最前 (raise)",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 331,
+      "errors" : {
+        "0" : 25
+      },
+      "id" : "set AXMinimized true (write)",
+      "kind" : "write",
+      "max_us" : 314692,
+      "mean_us" : 279237.56,
+      "median_us" : 288915,
+      "note" : "",
+      "p95_us" : 305894,
+      "purpose" : "最小化：minimize 的首选路径",
+      "samples" : 25,
+      "successes" : 25,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 510027,
+      "errors" : {
+        "0" : 25
+      },
+      "id" : "AXPress AXMinimizeButton (action)",
+      "kind" : "action",
+      "max_us" : 72753,
+      "mean_us" : 3459.84,
+      "median_us" : 426,
+      "note" : "",
+      "p95_us" : 3274,
+      "purpose" : "最小化：AXMinimized 写入被拒时的 fallback",
+      "samples" : 25,
+      "successes" : 25,
+      "target" : "最小化按钮元素"
+    },
+    {
+      "cold_us" : 66619,
+      "errors" : {
+        "0" : 3
+      },
+      "id" : "AXPress AXFullScreenButton (action)",
+      "kind" : "action",
+      "max_us" : 106258,
+      "mean_us" : 51803,
+      "median_us" : 48176,
+      "note" : "",
+      "p95_us" : 106258,
+      "purpose" : "进入\/退出原生全屏的首选路径",
+      "samples" : 3,
+      "successes" : 3,
+      "target" : "全屏按钮元素"
+    },
+    {
+      "cold_us" : 34463,
+      "errors" : {
+        "0" : 3
+      },
+      "id" : "set AXFullScreen true (write)",
+      "kind" : "write",
+      "max_us" : 49669,
+      "mean_us" : 28057,
+      "median_us" : 25085,
+      "note" : "",
+      "p95_us" : 49669,
+      "purpose" : "全屏：按钮不可用时的属性写入 fallback",
+      "samples" : 3,
+      "successes" : 3,
+      "target" : "window 元素"
+    },
+    {
+      "errors" : {
+        "0" : 20
+      },
+      "id" : "AXObserverCreate + run loop source",
+      "kind" : "observe",
+      "max_us" : 779,
+      "mean_us" : 44.95,
+      "median_us" : 6,
+      "note" : "",
+      "p95_us" : 16,
+      "purpose" : "为一个应用建通知观察者 (ObserverWorker::observe_one)",
+      "samples" : 20,
+      "successes" : 20,
+      "target" : "pid"
+    },
+    {
+      "cold_us" : 288,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "AXObserverAddNotification AXWindowMoved (window)",
+      "kind" : "observe",
+      "max_us" : 177,
+      "mean_us" : 99.74,
+      "median_us" : 93,
+      "note" : "",
+      "p95_us" : 168,
+      "purpose" : "按窗口注册移动通知 (register_windows_in)",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 129,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "AXObserverAddNotification AXWindowCreated (application)",
+      "kind" : "observe",
+      "max_us" : 74,
+      "mean_us" : 57.58,
+      "median_us" : 57,
+      "note" : "",
+      "p95_us" : 65,
+      "purpose" : "按应用注册新窗口通知 (observe_one)",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "application 元素"
+    },
+    {
+      "cold_us" : 16668,
+      "errors" : {
+        "0" : 25
+      },
+      "id" : "AXWindowMoved delivery",
+      "kind" : "observe",
+      "max_us" : 42708,
+      "mean_us" : 33324.36,
+      "median_us" : 33301,
+      "note" : "",
+      "p95_us" : 41166,
+      "purpose" : "移动通知从写入返回 → 回调执行 (observer 事件路径)",
+      "samples" : 25,
+      "successes" : 25,
+      "target" : "pid 通知回调"
+    },
+    {
+      "cold_us" : 1503647,
+      "errors" : {
+        "0" : 25
+      },
+      "id" : "AXWindowResized delivery",
+      "kind" : "observe",
+      "max_us" : 33954,
+      "mean_us" : 33309.64,
+      "median_us" : 33353,
+      "note" : "",
+      "p95_us" : 33932,
+      "purpose" : "缩放通知从写入返回 → 回调执行",
+      "samples" : 25,
+      "successes" : 25,
+      "target" : "pid 通知回调"
+    },
+    {
+      "cold_us" : 435,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "set AXMain true (write)",
+      "kind" : "write",
+      "max_us" : 213,
+      "mean_us" : 110.26,
+      "median_us" : 95,
+      "note" : "",
+      "p95_us" : 166,
+      "purpose" : "activate()：把窗口设为主窗口",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "set AXFocused true (write)",
+      "kind" : "write",
+      "max_us" : 70,
+      "mean_us" : 41.04,
+      "median_us" : 39,
+      "note" : "",
+      "p95_us" : 51,
+      "purpose" : "activate()：把键盘焦点给窗口",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "window 元素"
+    },
+    {
+      "cold_us" : 698,
+      "errors" : {
+        "0" : 50
+      },
+      "id" : "focused_window (composite, helper frontmost)",
+      "kind" : "read",
+      "max_us" : 114,
+      "mean_us" : 78.6,
+      "median_us" : 72,
+      "note" : "",
+      "p95_us" : 111,
+      "purpose" : "同一个生产读取在「前台应用能回答 AXFocusedWindow」时的耗时",
+      "samples" : 50,
+      "successes" : 50,
+      "target" : "系统焦点"
+    },
+    {
+      "cold_us" : 274,
+      "errors" : {
+        "0" : 20
+      },
+      "id" : "AXWindows (application, 10 windows)",
+      "kind" : "read",
+      "max_us" : 381,
+      "mean_us" : 211.35,
+      "median_us" : 200,
+      "note" : "",
+      "p95_us" : 241,
+      "purpose" : "枚举成本随窗口数增长；快照对每个 pid 都付一次",
+      "samples" : 20,
+      "successes" : 20,
+      "target" : "application 元素"
+    },
+    {
+      "errors" : {
+        "0" : 10
+      },
+      "id" : "AXPress AXCloseButton (action)",
+      "kind" : "action",
+      "max_us" : 18312,
+      "mean_us" : 5813.6,
+      "median_us" : 1031,
+      "note" : "",
+      "p95_us" : 18312,
+      "purpose" : "关闭窗口：close 的唯一路径",
+      "samples" : 10,
+      "successes" : 10,
+      "target" : "关闭按钮元素"
+    },
+    {
+      "errors" : {
+        "0" : 10
+      },
+      "id" : "full snapshot AX part (composite)",
+      "kind" : "composite",
+      "max_us" : 33233,
+      "mean_us" : 24877.6,
+      "median_us" : 22733,
+      "note" : "12 pids; 每次迭代重读全部在屏窗口",
+      "p95_us" : 33233,
+      "purpose" : "一个快照代：对每个在屏 pid 建元素、AXWindows、逐窗口 _AXUIElementGetWindow + read_facts 的 12 次读",
+      "samples" : 10,
+      "successes" : 10,
+      "target" : "全部在屏应用"
+    }
+  ]
+}

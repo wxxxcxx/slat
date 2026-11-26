@@ -1,10 +1,11 @@
 # 07: 接入私有写 dispatcher，只启用通过能力卡的候选
 
+Status: resolved
+
 **需要构建：** 当窗口写入需要判断是否使用私有快速路径时，系统能力层只查询准入注册表；eligible 能力可以使用，未准入、运行期 no-op、状态分叉或恢复失败时立即回退 AX，用户仍得到与现有实现相同的写入结果。
 
 **阻塞于：** 03 - 用 WindowServer frame 验证 place 写入；06 - 建立私有写能力卡和可逆真机探针
 
-**状态：** resolved
 
 - [x] 私有写 dispatcher 只能调用准入注册表中明确标记为 eligible 的能力。
 - [x] 当前探针中已证伪的 move、transform、alpha、sub-level 和 tag 写入保持禁用。
@@ -27,3 +28,7 @@
 - `swift test --package-path .`：300 tests / 51 suites，全绿。
 
 未覆盖：当前没有任何 eligible 第三方 frame 写能力，因此生产路径没有行为变化，也不会报私有写假成功。
+
+## Comments
+
+- 分诊（2026-11-21）：同上，`PrivateWindowWriteDispatcher` 与准入 registry 随 Swift 实现移除，生产 registry 当时就是空的。写入路径现在遵循 ADR-0013（成员回读后提交）与 `write-protocol-without-readback` 的结论。

@@ -18,7 +18,35 @@ pub enum DirtyReason {
     SpaceChanged,
     DisplaysChanged,
     SessionWindowSetChanged,
+    StageManagerChanged,
     ManualReconcile,
+    /// A stand-in rebuild is still waiting for the per-tick rebuild budget.
+    /// This is not a new timer: it only asks the next reconcile to consume the
+    /// entries that the current pass could not present.
+    StandinRebuildPending,
+    /// A presented stand-in has no capability read yet, so its control cluster
+    /// is withheld instead of drawn as a row of disabled buttons. This is not
+    /// a new timer: it asks the next reconcile boundary to take the bounded
+    /// Accessibility read that the pointer path must never take.
+    StandinCapabilityPending,
+    /// A settled layout pass skipped at least one window because its live
+    /// facts were unreadable. The skipped write is deferred, not dropped: the
+    /// next reconcile re-reads the facts and writes the target once the
+    /// snapshot is readable.
+    LayoutFactsUnreadable,
+    /// A reconcile could not read the membership facts of at least one
+    /// Visible Space. Nothing was written for that Space; the next reconcile
+    /// retries through the snapshot gate instead of treating the pass as
+    /// complete.
+    ReconcileFactsUnreadable,
+    /// The system's focused window could not be read. The previous Focus
+    /// Owner is kept (an unreadable fact is not evidence that focus moved),
+    /// but the read is retried a bounded number of times before the engine
+    /// waits for the next system event.
+    FocusUnreadable,
+    /// A stand-in control action's grace period ended (by matching facts or by
+    /// timeout), so the next reconcile may lay the window out again.
+    ControlActionGrace,
 }
 
 impl DirtyReason {
@@ -39,7 +67,14 @@ impl DirtyReason {
             Self::SpaceChanged => "spaceChanged",
             Self::DisplaysChanged => "displaysChanged",
             Self::SessionWindowSetChanged => "sessionWindowSetChanged",
+            Self::StageManagerChanged => "stageManagerChanged",
             Self::ManualReconcile => "manualReconcile",
+            Self::StandinRebuildPending => "standinRebuildPending",
+            Self::StandinCapabilityPending => "standinCapabilityPending",
+            Self::LayoutFactsUnreadable => "layoutFactsUnreadable",
+            Self::ReconcileFactsUnreadable => "reconcileFactsUnreadable",
+            Self::FocusUnreadable => "focusUnreadable",
+            Self::ControlActionGrace => "controlActionGrace",
         }
     }
 }
@@ -78,6 +113,12 @@ pub enum ManualReconcileOutcome {
     Ran,
     Queued,
     Disabled,
+    Paused,
+    /// The pass ran but could not read the facts it needed, so it did not
+    /// finish and must not be counted as a completed reconcile. A membership
+    /// failure leaves a retry mark for the next engine loop; a display
+    /// inventory failure is left to the display/Space event sources.
+    Retrying,
 }
 
 impl ManualReconcileOutcome {
@@ -86,6 +127,8 @@ impl ManualReconcileOutcome {
             Self::Ran => "ran",
             Self::Queued => "queued",
             Self::Disabled => "disabled",
+            Self::Paused => "paused",
+            Self::Retrying => "retrying",
         }
     }
 }
@@ -143,6 +186,14 @@ impl ReconcileScheduler {
         Some(std::mem::take(&mut self.dirty))
     }
 
+    /// Preserve a dirty mark without counting the reasons again while the
+    /// caller waits for an external prerequisite such as a snapshot refresh.
+    pub fn requeue_for_tick(&mut self, mark: DirtyMark) {
+        for reason in mark.reasons() {
+            self.dirty.insert(reason);
+        }
+    }
+
     pub fn request_manual(&mut self, is_tiling_enabled: bool) -> ManualReconcileOutcome {
         if !is_tiling_enabled {
             return ManualReconcileOutcome::Disabled;
@@ -160,25 +211,9 @@ impl ReconcileScheduler {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum SyncStep {
-    Layout,
-    FocusCheck,
-}
-
-impl SyncStep {
-    pub fn steps(membership_changed: bool) -> Vec<Self> {
-        if membership_changed {
-            vec![Self::Layout]
-        } else {
-            vec![Self::Layout, Self::FocusCheck]
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::{DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep};
+    use super::{DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler};
 
     #[test]
     fn events_only_mark_dirty_until_flush() {
@@ -278,11 +313,24 @@ mod tests {
     }
 
     #[test]
-    fn sync_tick_always_lays_out_and_only_checks_focus_without_membership_change() {
-        assert_eq!(SyncStep::steps(true), vec![SyncStep::Layout]);
+    fn requeue_for_tick_preserves_reasons_without_recounting() {
+        let mut scheduler = ReconcileScheduler::new();
+        scheduler.mark_dirty(DirtyReason::WindowMoved);
+        let mark = scheduler.take_for_tick().expect("dirty mark taken");
+        scheduler.requeue_for_tick(mark);
+
         assert_eq!(
-            SyncStep::steps(false),
-            vec![SyncStep::Layout, SyncStep::FocusCheck]
+            scheduler
+                .dirty_reason_counts()
+                .get(&DirtyReason::WindowMoved)
+                .copied(),
+            Some(1)
+        );
+        assert!(
+            scheduler
+                .take_for_tick()
+                .expect("requeued mark survives to next tick")
+                .contains(DirtyReason::WindowMoved)
         );
     }
 }

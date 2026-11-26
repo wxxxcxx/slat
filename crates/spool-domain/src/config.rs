@@ -1,6 +1,50 @@
 //! User-configurable layout values shared by the daemon, CLI, and config loader.
 
 use crate::KeyBinding;
+use crate::presentation::{BackdropColor, PresentationColor};
+
+/// Smallest focused share a ratio shortcut may produce.
+pub const RATIO_SHARE_MIN: f64 = 0.1;
+/// Largest focused share a ratio shortcut may produce.
+pub const RATIO_SHARE_MAX: f64 = 0.9;
+/// Default step for the grow/shrink ratio shortcuts.
+pub const DEFAULT_RATIO_STEP: f64 = 0.05;
+/// Default cycle presets, expressed as the focused window's own share.
+pub const DEFAULT_RATIO_PRESETS: [f64; 7] = [0.2, 1.0 / 3.0, 0.382, 0.5, 0.618, 2.0 / 3.0, 0.8];
+
+/// How a Space Switch synthesizes its system transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceSwitchAnimation {
+    System,
+    Stretch,
+    Instant,
+}
+
+impl SpaceSwitchAnimation {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "system" => Some(Self::System),
+            "stretch" => Some(Self::Stretch),
+            "instant" => Some(Self::Instant),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Stretch => "stretch",
+            Self::Instant => "instant",
+        }
+    }
+}
+
+/// The mode in force when no `spaceSwitchAnimation` is configured.
+pub const SPACE_SWITCH_ANIMATION_DEFAULT: SpaceSwitchAnimation = SpaceSwitchAnimation::System;
+/// The single runtime default for `spaceStretchDurationMs`.
+pub const SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS: u32 = 250;
+/// Inclusive upper bound for `spaceStretchDurationMs`.
+pub const SPACE_STRETCH_DURATION_MAX_MS: u32 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutPadding {
@@ -13,10 +57,10 @@ pub struct LayoutPadding {
 impl Default for LayoutPadding {
     fn default() -> Self {
         Self {
-            top: 12.0,
-            bottom: 12.0,
-            left: 12.0,
-            right: 12.0,
+            top: 6.0,
+            bottom: 6.0,
+            left: 6.0,
+            right: 6.0,
         }
     }
 }
@@ -61,35 +105,191 @@ impl FocusWrapping {
     }
 }
 
+/// One backdrop state's user-facing colours. Both default to the built-in
+/// presentation values, so omitting the table changes nothing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct BackdropStateConfig {
+    pub background: BackdropColor,
+    pub border: BackdropColor,
+}
+
+impl BackdropStateConfig {
+    const fn new(background: BackdropColor, border: BackdropColor) -> Self {
+        Self { background, border }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BackdropConfig {
+    pub enabled: bool,
+    pub focus: BackdropStateConfig,
+    pub drag_source: BackdropStateConfig,
+    pub drag_target: BackdropStateConfig,
+    pub drag_target_active: BackdropStateConfig,
+    pub split_resize: BackdropStateConfig,
+    pub maximized: BackdropStateConfig,
+}
+
+impl Default for BackdropConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            focus: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+            ),
+            drag_source: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+            ),
+            drag_target: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::Accent),
+            ),
+            drag_target_active: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::White),
+            ),
+            split_resize: BackdropStateConfig::new(
+                BackdropColor::Semantic(PresentationColor::Accent),
+                BackdropColor::Semantic(PresentationColor::Accent),
+            ),
+            maximized: BackdropStateConfig::new(
+                BackdropColor::None,
+                BackdropColor::Semantic(PresentationColor::Accent),
+            ),
+        }
+    }
+}
+
+/// User-facing switch for the stand-in controls and their blur band.
+///
+/// `enabled = false` restores the pre-controls stand-in exactly: no band, no
+/// buttons, no capability reads. `blur = false` keeps the buttons but leaves
+/// the snapshot's own traffic lights uncovered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StandInControlsConfig {
+    pub enabled: bool,
+    pub blur: bool,
+}
+
+impl Default for StandInControlsConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            blur: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutConfig {
-    pub padding: LayoutPadding,
-    pub gap: f64,
+    /// Inset from the display's visible frame to the Space's inner area.
+    pub space_padding: LayoutPadding,
+    /// Uniform inset from each container rect to its usable (window) rect.
+    /// Adjacent windows are therefore `2 * container_padding` apart.
+    pub container_padding: f64,
     pub loop_hz: u32,
-    pub backdrop_spread: f64,
+    pub floating_move_step: f64,
     pub offscreen_corner: OffscreenCorner,
-    pub icon_only_threshold: crate::Size,
     pub snapshot_refresh_interval_ms: i64,
     pub min_container_size: crate::Size,
     pub window_corner_radius: f64,
     pub focus_wrapping: FocusWrapping,
+    pub backdrop: BackdropConfig,
+    pub standin_controls: StandInControlsConfig,
+    /// Preset focused shares visited by the cycle shortcut, ascending.
+    pub ratio_presets: Vec<f64>,
+    /// Focused-share delta applied by the grow/shrink shortcuts.
+    pub ratio_step: f64,
+    /// Whether an on-screen real→real frame write may use the application's
+    /// own animation. Park/restore and any off-screen leg always stay instant.
+    pub window_frame_animation: bool,
+    /// Which synthesized transition a Space Switch uses.
+    pub space_switch_animation: SpaceSwitchAnimation,
+    /// Milliseconds of Stretched Swipe; only used by `Stretch`.
+    pub space_stretch_duration_ms: u32,
     pub key_bindings: Vec<KeyBinding>,
 }
 
 impl Default for LayoutConfig {
     fn default() -> Self {
         Self {
-            padding: LayoutPadding::default(),
-            gap: 12.0,
+            space_padding: LayoutPadding::default(),
+            container_padding: 6.0,
             loop_hz: 60,
-            backdrop_spread: 6.0,
+            floating_move_step: 24.0,
             offscreen_corner: OffscreenCorner::BottomRight,
-            icon_only_threshold: crate::Size::new(200.0, 150.0),
             snapshot_refresh_interval_ms: 500,
             min_container_size: crate::Size::new(80.0, 80.0),
             window_corner_radius: 10.0,
             focus_wrapping: FocusWrapping::Off,
+            backdrop: BackdropConfig::default(),
+            standin_controls: StandInControlsConfig::default(),
+            ratio_presets: DEFAULT_RATIO_PRESETS.to_vec(),
+            ratio_step: DEFAULT_RATIO_STEP,
+            window_frame_animation: true,
+            space_switch_animation: SPACE_SWITCH_ANIMATION_DEFAULT,
+            space_stretch_duration_ms: SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
             key_bindings: Vec::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DEFAULT_RATIO_PRESETS, LayoutConfig, SPACE_STRETCH_DURATION_MAX_MS,
+        SPACE_SWITCH_ANIMATION_DEFAULT, SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        SpaceSwitchAnimation,
+    };
+
+    #[test]
+    fn window_frame_animation_defaults_to_on() {
+        assert!(LayoutConfig::default().window_frame_animation);
+    }
+
+    #[test]
+    fn space_switch_animation_modes_round_trip_their_config_strings() {
+        for (mode, text) in [
+            (SpaceSwitchAnimation::System, "system"),
+            (SpaceSwitchAnimation::Stretch, "stretch"),
+            (SpaceSwitchAnimation::Instant, "instant"),
+        ] {
+            assert_eq!(mode.as_str(), text);
+            assert_eq!(SpaceSwitchAnimation::parse(text), Some(mode));
+        }
+        assert_eq!(SpaceSwitchAnimation::parse("System"), None);
+        assert_eq!(SpaceSwitchAnimation::parse("animated"), None);
+    }
+
+    #[test]
+    fn space_switch_animation_defaults_and_range_do_not_drift() {
+        assert_eq!(SPACE_SWITCH_ANIMATION_DEFAULT, SpaceSwitchAnimation::System);
+        assert_eq!(SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, 250);
+        assert_eq!(SPACE_STRETCH_DURATION_MAX_MS, 1000);
+        let config = LayoutConfig::default();
+        assert_eq!(
+            config.space_switch_animation,
+            SPACE_SWITCH_ANIMATION_DEFAULT
+        );
+        assert_eq!(
+            config.space_stretch_duration_ms,
+            SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS
+        );
+    }
+
+    #[test]
+    fn layout_defaults_do_not_drift_while_config_is_reworked() {
+        let config = LayoutConfig::default();
+        assert_eq!(config.container_padding, 6.0);
+        assert_eq!(config.loop_hz, 60);
+        assert_eq!(config.floating_move_step, 24.0);
+        assert_eq!(config.snapshot_refresh_interval_ms, 500);
+        assert_eq!(config.window_corner_radius, 10.0);
+        assert_eq!(config.min_container_size, crate::Size::new(80.0, 80.0));
+        assert_eq!(config.ratio_presets, DEFAULT_RATIO_PRESETS.to_vec());
+        assert_eq!(config.ratio_step, 0.05);
+        assert!(config.key_bindings.is_empty());
     }
 }

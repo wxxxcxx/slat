@@ -1,12 +1,13 @@
 # 02: Stand-in 复用普通拖动与固定 Drop Zone
 
+Status: resolved
+
 **需要构建：** 用户可以像拖动真实窗口一样直接拖动 stand-in，不需要按住 `Option`。stand-in 没有原生窗口移动事实，因此指针位移超过 `8pt` 后即可 arm；它继续使用与真实窗口完全相同的 Window Interaction Rect、固定 `320×200pt` Drop Zone、两级目标反馈和 leaf-window swap。真实窗口与 stand-in 的拖动继续共享 Drag Gate。
 
 **Blocked by:** 01 - Real-window native drag into the fixed Drop Zone
 
 **Requires:** none
 
-Status: claimed
 
 - [x] Mouse down 命中 stand-in 时优先以 stand-in 作为拖动源，不要求该真实窗口产生 `AXWindowMoved`。
 - [x] Stand-in 只在 pointer movement 严格超过 `8pt` 后 arm；不超过阈值时不显示目标反馈，也不创建换位提交。

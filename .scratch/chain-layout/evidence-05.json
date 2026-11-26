@@ -1,0 +1,54 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "cb4919b8c4c0d3f75b090c1557f607be804a8adb",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen-recording": "PASS"
+  },
+  "commands": [
+    {
+      "command": "./scripts/feature-preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Domain layout tests cover first-pass convergence without a write, repeated zero-write passes, one-window diff writes, complete per-window from/to reports with instant TransitionPolicy, unavailable-window reporting, writer refusal, and same-target reconvergence reasons.",
+      "status": "PASS"
+    },
+    {
+      "check": "EngineHost + scripted desktop tests cover zero-write repeated Manual Reconcile, single-window external movement repair, external move/resize dirty marks, geometry-echo suppression for expected moved/resized axes, echo expiry, and preservation of Window Chain, Slot Profile, and Focus.",
+      "status": "PASS"
+    },
+    {
+      "check": "The updated RM-RECON-001 probe starts a temporary production daemon, sets a non-default profile and chain order through layout RPCs, introduces real helper drift, exercises real reconcile/tree/status RPCs, checks reconcile-count causality, and verifies geometry, chain, profile, and focus preservation.",
+      "status": "PASS"
+    },
+    {
+      "check": "w-code-review normative and specification axes report no remaining high- or medium-severity findings.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "RM-RECON-001, test-system, and real-machine-regression were not executed in this round by explicit user instruction and no desktop windows were moved. Real helper-window convergence and profile preservation remain UNVERIFIED and pending real-machine acceptance; no real-machine behavioral PASS is claimed."
+  ]
+}

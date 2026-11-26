@@ -1,10 +1,11 @@
 # 04: 给窗口写入增加 AXEnhancedUserInterface 作用域保护
 
+Status: resolved
+
 **需要构建：** 当 Spool 移动或缩放一个可能启用 enhanced UI 的应用窗口时，系统能力层在写入前临时关闭该应用的 enhanced UI，完成 frame 操作后恢复原值；无论成功、失败还是取消，目标应用都不会被永久改变，用户看到更少的动画和重复重试。
 
 **阻塞于：** 03 - 用 WindowServer frame 验证 place 写入
 
-**状态：** resolved
 
 - [x] 读取应用级 `AXEnhancedUserInterface`；原值为 false 时不执行无意义写入。
 - [x] 原值为 true 时写入 false，并通过 readback 判断是否生效。

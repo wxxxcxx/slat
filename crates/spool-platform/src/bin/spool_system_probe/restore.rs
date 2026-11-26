@@ -1,14 +1,5 @@
 use super::*;
 
-pub(super) struct ProbeStandIns;
-
-impl StandInPresenter for ProbeStandIns {
-    fn present(&mut self, _stand_in: StandIn, _rect: Rect, _content: StandInContent) {}
-    fn dismiss(&mut self, _stand_in: StandIn) {}
-    fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
-    fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
-}
-
 #[derive(Clone, Default)]
 pub(super) struct ProbeDiagnostics(pub(super) Rc<RefCell<Vec<DiagnosticEvent>>>);
 
@@ -125,7 +116,27 @@ pub(super) fn spawn_probe_daemon_with_windows(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
-    spawn_probe_daemon(daemon, window_ids, root, socket, false, None)
+    spawn_probe_daemon(daemon, window_ids, root, socket, false, None, None)
+}
+
+/// Spawn a probe daemon that also manages windows the helper creates after
+/// startup, identified by the helper pid rather than by a startup id set.
+pub(super) fn spawn_rule_probe_daemon(
+    daemon: &Path,
+    window_ids: &[WindowId],
+    helper_pid: spool_domain::ProcessId,
+    root: &Path,
+    socket: &Path,
+) -> Result<Child, ProbeFailure> {
+    spawn_probe_daemon(
+        daemon,
+        window_ids,
+        root,
+        socket,
+        false,
+        None,
+        Some(helper_pid),
+    )
 }
 
 pub(super) fn spawn_probe_daemon_with_engine_loop_stall(
@@ -142,6 +153,7 @@ pub(super) fn spawn_probe_daemon_with_engine_loop_stall(
         socket,
         false,
         Some(stall_milliseconds),
+        None,
     )
 }
 
@@ -151,7 +163,7 @@ pub(super) fn spawn_focus_display_probe_daemon(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
-    spawn_probe_daemon(daemon, window_ids, root, socket, true, None)
+    spawn_probe_daemon(daemon, window_ids, root, socket, true, None, None)
 }
 
 fn spawn_probe_daemon(
@@ -161,6 +173,7 @@ fn spawn_probe_daemon(
     socket: &Path,
     focus_display_probe: bool,
     engine_loop_stall_milliseconds: Option<u64>,
+    helper_pid: Option<spool_domain::ProcessId>,
 ) -> Result<Child, ProbeFailure> {
     let output = std::fs::File::create(root.join("daemon.out"))
         .map_err(|error| format!("create daemon output: {error}"))?;
@@ -183,6 +196,9 @@ fn spawn_probe_daemon(
         );
     if focus_display_probe {
         command.env("SPOOL_FOCUS_DISPLAY_PROBE", "1");
+    }
+    if let Some(helper_pid) = helper_pid {
+        command.env("SPOOL_SYSTEM_PROBE_HELPER_PID", helper_pid.0.to_string());
     }
     if let Some(milliseconds) = engine_loop_stall_milliseconds {
         command.env(
@@ -349,19 +365,15 @@ fn park_for_restore(
         600.0,
         600.0,
     );
-    SystemWindowWriter::new()
-        .park(window_id, offscreen)
-        .map_err(|error| ProbeFailure::Failed(format!("park shutdown helper: {error}")))?;
-    let frame = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("shutdown park readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("shutdown parked frame unreadable".into()))?;
-    if !is_offscreen(frame, &[visible]) {
-        return Err(ProbeFailure::Failed(format!(
-            "shutdown helper did not remain parked: {frame:?}"
-        )));
-    }
+    retry_ax_action(desktop, window_id, "park shutdown helper", || {
+        SystemWindowWriter::new().park(window_id, offscreen)
+    })?;
+    // Judge the parked placement from the window's own live frame. The shared
+    // snapshot generation is retired by every write this probe issues, so
+    // waiting for it here would report a parked window as unreadable.
+    wait_for_live_frame(desktop, window_id, "shutdown park readback", |frame| {
+        is_offscreen(frame, &[visible])
+    })?;
     Ok(())
 }
 
@@ -371,11 +383,7 @@ fn assert_restored_visible(
     visible: Rect,
     label: &str,
 ) -> Result<(), ProbeFailure> {
-    let frame = desktop
-        .live_window(window_id)
-        .map_err(|error| ProbeFailure::Failed(format!("{label} restore readback: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed(format!("{label} restore frame unreadable")))?;
+    let frame = live_frame(desktop, window_id, &format!("{label} restore readback"))?;
     if !frame_is_visible(frame, &[visible]) {
         return Err(ProbeFailure::Failed(format!(
             "{label} left helper offscreen: {frame:?}"
@@ -412,23 +420,21 @@ pub(super) fn probe_restore_skip_boundaries(
     let service = RestoreService::new(desktop, desktop, &writer, &diagnostics);
 
     park_for_restore(desktop, window_ids[2], visible)?;
-    writer
-        .minimize(window_ids[2])
-        .map_err(|error| ProbeFailure::Failed(format!("minimize restore boundary: {error}")))?;
-    wait_for_window_fact(window_ids[2], Duration::from_secs(3), |window| {
-        window.is_minimized
+    retry_ax_action(desktop, window_ids[2], "minimize restore boundary", || {
+        writer.minimize(window_ids[2])
     })?;
-    let before_minimized = desktop
-        .live_window(window_ids[2])
-        .ok()
-        .flatten()
-        .and_then(|window| window.frame);
+    wait_for_live_fact(
+        desktop,
+        window_ids[2],
+        "minimized restore boundary",
+        FACT_WAIT_ATTEMPTS,
+        |window| window.is_minimized,
+    )?;
+    let before_minimized =
+        wait_for_settled_live_frame(desktop, window_ids[2], "minimized boundary frame")?;
     let unrestored = service.graceful_restore(window_ids, &[]);
-    let after_minimized = desktop
-        .live_window(window_ids[2])
-        .ok()
-        .flatten()
-        .and_then(|window| window.frame);
+    let after_minimized =
+        wait_for_settled_live_frame(desktop, window_ids[2], "minimized boundary frame")?;
     if unrestored != 0 || before_minimized != after_minimized {
         return Err(ProbeFailure::Failed(format!(
             "minimized helper was treated as unrestored or moved: before={before_minimized:?} after={after_minimized:?} count={unrestored}"
@@ -437,11 +443,7 @@ pub(super) fn probe_restore_skip_boundaries(
     probe_log!("graceful_restore_boundary=minimized left_alone");
 
     park_for_restore(desktop, window_ids[0], visible)?;
-    let frame = desktop
-        .live_window(window_ids[0])
-        .map_err(|error| ProbeFailure::Failed(format!("hide boundary frame read: {error}")))?
-        .and_then(|window| window.frame)
-        .ok_or_else(|| ProbeFailure::Failed("hide boundary frame unreadable".into()))?;
+    let frame = live_frame(desktop, window_ids[0], "hide boundary frame")?;
     let activation_click = post_mouse_pair_async(center(frame), CGEventFlags::empty());
     pump_main_loop(Duration::from_millis(350));
     activation_click
@@ -480,18 +482,18 @@ pub(super) fn probe_restore_skip_boundaries(
     let hidden_deadline = std::time::Instant::now() + Duration::from_secs(4);
     let mut hidden_observed = false;
     while std::time::Instant::now() < hidden_deadline {
-        let mut filter = WindowFilterOptions::anywhere_any_window();
-        filter.excludes_own_process_windows = false;
-        let metadata = desktop.windows(filter, None).unwrap_or_default();
-        let hidden_by_window_server = metadata
-            .iter()
-            .find(|window| window.id == window_ids[0])
+        // A hidden window is a WindowServer fact: the inventory still lists the
+        // record and reports it off screen. The application's own answer fills
+        // in when the WindowServer reports it on screen but AX says hidden; an
+        // unreadable application cannot prove the window is visible.
+        let fact = read_live_window_fact(desktop, window_ids[0]).ok();
+        let hidden_by_window_server = fact
+            .as_ref()
+            .and_then(|fact| fact.window_record())
             .is_some_and(|window| !window.is_on_screen);
-        let hidden_by_ax = desktop
-            .live_window(window_ids[0])
-            .ok()
-            .flatten()
-            .is_none_or(|window| window.is_hidden);
+        let hidden_by_ax = fact
+            .as_ref()
+            .is_some_and(|fact| fact.facts().is_none_or(|window| window.is_hidden));
         if hidden_by_window_server || hidden_by_ax {
             hidden_observed = true;
             break;
@@ -499,17 +501,11 @@ pub(super) fn probe_restore_skip_boundaries(
         pump_main_loop(Duration::from_millis(50));
     }
     if hidden_observed {
-        let before_hidden = desktop
-            .live_window(window_ids[0])
-            .ok()
-            .flatten()
-            .and_then(|window| window.frame);
+        let before_hidden =
+            wait_for_settled_live_frame(desktop, window_ids[0], "hidden boundary frame")?;
         let unrestored = service.graceful_restore(&[window_ids[0]], &[]);
-        let after_hidden = desktop
-            .live_window(window_ids[0])
-            .ok()
-            .flatten()
-            .and_then(|window| window.frame);
+        let after_hidden =
+            wait_for_settled_live_frame(desktop, window_ids[0], "hidden boundary frame")?;
         if unrestored != 0 || before_hidden != after_hidden {
             return Err(ProbeFailure::Failed(format!(
                 "hidden helper was treated as unrestored or moved: before={before_hidden:?} after={after_hidden:?} count={unrestored}"
@@ -519,7 +515,7 @@ pub(super) fn probe_restore_skip_boundaries(
     } else {
         let _ = unsafe { libc::kill(helper_pid.0, libc::SIGUSR2) };
         return Err(ProbeFailure::Failed(format!(
-            "real hide boundary could not be established through helper NSWindow.orderOut; helper_status={visibility_status:?}"
+            "real hide boundary could not be established through the helper application's NSApplication.hide; helper_status={visibility_status:?}"
         )));
     }
     if unsafe { libc::kill(helper_pid.0, libc::SIGUSR2) } != 0 {
@@ -531,9 +527,9 @@ pub(super) fn probe_restore_skip_boundaries(
 
     let mut filter = WindowFilterOptions::anywhere_any_window();
     filter.excludes_own_process_windows = false;
-    let unreadable = desktop
-        .windows(filter, None)
-        .map_err(|error| ProbeFailure::Failed(format!("unreadable scan: {error}")))?
+    // This scan measures AX frame readability, so it needs the snapshot; a
+    // retired generation is retried rather than counted as an unreadable frame.
+    let unreadable = read_windows_settled(desktop, filter, None, "unreadable scan")?
         .into_iter()
         .filter_map(|window| desktop.live_window(window.id).ok().flatten())
         .filter(|window| window.frame.is_none())
@@ -546,39 +542,20 @@ pub(super) fn probe_restore_skip_boundaries(
         probe_log!("unreadable_frame=observed count:{unreadable} no_write_attempted");
     }
     let _ = unsafe { libc::kill(helper_pid.0, libc::SIGUSR2) };
-    wait_for_window_fact(window_ids[0], Duration::from_secs(3), |window| {
-        !window.is_hidden
-    })?;
-    if let Some(application) =
-        NSRunningApplication::runningApplicationWithProcessIdentifier(helper_pid.0)
-    {
-        let _ = application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
-    }
+    wait_for_live_fact(
+        desktop,
+        window_ids[0],
+        "unhidden restore boundary",
+        FACT_WAIT_ATTEMPTS,
+        |window| !window.is_hidden,
+    )?;
+    // Shared probe seam: empty activation options, no all-windows request
+    // (ADR-0026).
+    let _ = desktop.activate_application(helper_pid);
     pump_main_loop(Duration::from_millis(500));
     Ok(())
 }
 
-fn wait_for_window_fact(
-    window_id: WindowId,
-    timeout: Duration,
-    predicate: impl Fn(&spool_domain::LiveWindow) -> bool,
-) -> Result<(), ProbeFailure> {
-    let desktop = SystemDesktop::new();
-    let deadline = Instant::now() + timeout;
-    while Instant::now() < deadline {
-        if let Ok(Some(window)) = desktop.live_window(window_id)
-            && predicate(&window)
-        {
-            return Ok(());
-        }
-        if CFRunLoop::current().is_some() {
-            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, 0.05, false);
-        } else {
-            thread::sleep(Duration::from_millis(50));
-        }
-    }
-    Err(ProbeFailure::Failed(format!(
-        "timed out waiting for restore boundary fact on window #{}",
-        window_id.0
-    )))
-}
+/// Attempts one boundary fact gets: ten per second for the three-second wait
+/// the boundary checks were written against.
+const FACT_WAIT_ATTEMPTS: usize = 30;

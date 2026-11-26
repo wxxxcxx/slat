@@ -4,7 +4,7 @@
 
 Blocked by: 01 强类型热键命令与共享 action 描述；02 查看容器树并交换容器；03 切换 Focus Display 的 Space；04 切换 Focus Display；05 移动容器到 Space；06 移动容器到显示器
 
-Evidence: .scratch/container-commands-hardening/evidence.json
+Evidence: .scratch/container-commands/evidence.json
 Requires: accessibility, screen_capture, multi_display, active_multi_space, window_space_write
 
 Status: resolved

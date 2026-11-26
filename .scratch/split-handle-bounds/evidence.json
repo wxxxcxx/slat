@@ -1,11 +1,12 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "runtime_commit": "5b59760264533acf62d4df23fc4a17254127ed66",
+  "runtime_commit": "a8a3a90fd02d2cb1b0a4eaf34e684cd4e3febc92",
   "outcome": "PASS",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
-    "skylight": "PASS"
+    "skylight": "PASS",
+    "screen-recording": "PASS"
   },
   "commands": [
     {
@@ -19,6 +20,23 @@
     {
       "command": "./scripts/real-machine-regression run --case RM-INPUT-001 --json",
       "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-system",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-PERF-002 --json",
+      "status": "PASS",
+      "run_id": "20261121T154949-5731"
+    },
+    {
+      "command": "swift -e <CoreGraphics split-handle drag sequence>",
+      "status": "PASS"
     }
   ],
   "runs": [
@@ -26,7 +44,24 @@
       "run_id": "20261118T183624-21319",
       "case": "RM-INPUT-001",
       "status": "PASS",
-      "duration_seconds": 11.838
+      "duration_seconds": 11.838,
+      "dirty": false
+    },
+    {
+      "run_id": "20261121T154922-5541",
+      "case": "RM-INPUT-001",
+      "status": "PASS",
+      "duration_seconds": 21.086,
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261121T154922-5541/manifest.json"
+    },
+    {
+      "run_id": "20261121T154949-5731",
+      "case": "RM-PERF-002",
+      "status": "PASS",
+      "duration_seconds": 10.824,
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261121T154949-5731/manifest.json"
     }
   ],
   "manual_observations": [
@@ -39,6 +74,20 @@
       "check": "proxy to real-window restoration has no animation",
       "status": "PASS",
       "detail": "stand-in replaced by the final real-window frame without a transition"
+    }
+  ],
+  "scope_note": "Runtime commit a8a3a90f adds deterministic mismatch diagnostics. Real ORCA/Ghostty observations on the current single-display tree verify two consecutive vertical split-handle drags, 2pt frame convergence, and absence of the historical 400pt stuck height/127pt hole. Automated RM-INPUT-001 and RM-PERF-002 provide the reproducible system-probe baseline.",
+  "remaining_boundaries": [],
+  "observations": [
+    {
+      "check": "real ORCA/Ghostty vertical split-handle first drag converges within 2pt",
+      "status": "PASS",
+      "detail": "windowIds 167697(Ghostty),79956(ORCA); ratio 0.5 -> 0.5334075723830729; availableHeight 886; Ghostty 473pt vs expected 472.60pt; ORCA 413pt vs expected 413.40pt; max delta 0.44pt"
+    },
+    {
+      "check": "same ORCA/Ghostty handle second consecutive drag has no 400pt stuck or 127pt hole",
+      "status": "PASS",
+      "detail": "ratio 0.5334075723830729 -> 0.4888641425389748; Ghostty 433pt vs expected 433.13pt; ORCA 453pt vs expected 452.87pt; max delta 0.13pt; gap 12pt and no 400pt clamp"
     }
   ]
 }

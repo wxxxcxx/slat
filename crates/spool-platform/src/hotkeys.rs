@@ -14,7 +14,9 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::rc::Rc;
 
-type ActionCallback = Rc<dyn Fn(KeyBinding)>;
+/// Returns whether the matched event was consumed. `false` leaves the original
+/// event untouched for the foreground application.
+type ActionCallback = Rc<dyn Fn(KeyBinding) -> bool>;
 
 /// What happened when the daemon requested global-hotkey registration.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,6 +47,23 @@ impl ModifierSnapshot {
     pub const fn is_empty(self) -> bool {
         self.0 == 0
     }
+
+    pub const fn from_key_modifiers(modifiers: KeyModifiers) -> Self {
+        let mut bits = 0;
+        if modifiers.contains(KeyModifiers::COMMAND) {
+            bits |= Self::COMMAND;
+        }
+        if modifiers.contains(KeyModifiers::OPTION) {
+            bits |= Self::OPTION;
+        }
+        if modifiers.contains(KeyModifiers::CONTROL) {
+            bits |= Self::CONTROL;
+        }
+        if modifiers.contains(KeyModifiers::SHIFT) {
+            bits |= Self::SHIFT;
+        }
+        Self(bits)
+    }
 }
 
 trait SessionTapBackend {
@@ -63,8 +82,8 @@ trait LocalMonitorBackend {
 
 /// Owns the session event tap and the local-monitor fallback.
 ///
-/// The tap callback only performs an exact table lookup and sends the action
-/// through the supplied callback. Business decisions stay in the daemon.
+/// The tap callback only performs an exact table lookup and asks the supplied
+/// callback whether to consume the event. Business decisions stay in the daemon.
 pub struct GlobalHotkeyManager {
     table: KeyBindingTable,
     on_action: ActionCallback,
@@ -77,7 +96,7 @@ pub struct GlobalHotkeyManager {
 impl GlobalHotkeyManager {
     pub fn new(
         bindings: impl IntoIterator<Item = spool_domain::KeyBinding>,
-        on_action: impl Fn(KeyBinding) + 'static,
+        on_action: impl Fn(KeyBinding) -> bool + 'static,
     ) -> Self {
         Self::with_backends(
             KeyBindingTable::new(bindings),
@@ -326,8 +345,11 @@ unsafe extern "C-unwind" fn event_tap_callback(
         CGEventField::KeyboardEventKeycode,
     ) as u16;
     if let Some(command) = context.table.command(modifiers, key_code) {
-        (context.on_action)(command);
-        return std::ptr::null_mut();
+        return if (context.on_action)(command) {
+            std::ptr::null_mut()
+        } else {
+            event.as_ptr()
+        };
     }
     event.as_ptr()
 }
@@ -352,8 +374,11 @@ impl LocalMonitorBackend for SystemLocalMonitor {
             let event_ref = unsafe { event.as_ref() };
             let modifiers = modifiers_from_ns_flags(event_ref.modifierFlags());
             if let Some(command) = table.command(modifiers, event_ref.keyCode()) {
-                on_action(command);
-                std::ptr::null_mut()
+                if on_action(command) {
+                    std::ptr::null_mut()
+                } else {
+                    event.as_ptr()
+                }
             } else {
                 event.as_ptr()
             }
@@ -437,7 +462,7 @@ mod tests {
         fn start(
             &mut self,
             _table: KeyBindingTable,
-            _on_action: Rc<dyn Fn(KeyBinding)>,
+            _on_action: Rc<dyn Fn(KeyBinding) -> bool>,
         ) -> Result<(), String> {
             self.start_result.clone()?;
             self.started = true;
@@ -477,7 +502,7 @@ mod tests {
         fn start(
             &mut self,
             _table: KeyBindingTable,
-            _on_action: Rc<dyn Fn(KeyBinding)>,
+            _on_action: Rc<dyn Fn(KeyBinding) -> bool>,
         ) -> Result<(), String> {
             *self.starts.borrow_mut() += 1;
             self.active = true;
@@ -509,7 +534,7 @@ mod tests {
         };
         let mut manager = GlobalHotkeyManager::with_backends(
             table(),
-            Rc::new(|_| {}),
+            Rc::new(|_| true),
             Box::new(tap),
             Box::new(local),
         );
@@ -535,7 +560,7 @@ mod tests {
         };
         let mut manager = GlobalHotkeyManager::with_backends(
             table(),
-            Rc::new(|_| {}),
+            Rc::new(|_| true),
             Box::new(tap),
             Box::new(local),
         );
@@ -559,5 +584,24 @@ mod tests {
                 | objc2_core_graphics::CGEventFlags::MaskAlphaShift,
         );
         assert_eq!(modifiers, KeyModifiers::COMMAND | KeyModifiers::OPTION);
+    }
+
+    #[test]
+    fn decline_consumer_is_reported_to_the_manager() {
+        let starts = Rc::new(RefCell::new(0));
+        let local = FakeLocalMonitor {
+            starts: Rc::clone(&starts),
+            active: false,
+        };
+        let mut manager = GlobalHotkeyManager::with_backends(
+            table(),
+            Rc::new(|_| false),
+            Box::new(FakeTap::default()),
+            Box::new(local),
+        );
+
+        let report = manager.start();
+        assert!(report.tap_created);
+        assert_eq!(*starts.borrow(), 1);
     }
 }

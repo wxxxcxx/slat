@@ -2,10 +2,11 @@
 
 #![forbid(unsafe_code)]
 
+mod backdrop;
 mod capture;
+mod chain;
 mod config;
 mod display;
-mod drag;
 mod engine;
 mod floating;
 mod floating_geometry;
@@ -13,38 +14,56 @@ mod focus;
 mod geometry;
 mod ids;
 mod keybinding;
+mod known_spaces;
 mod layout;
 mod navigation;
 mod observation;
 mod overlay;
+mod pointer;
 mod ports;
 mod presentation;
 mod reconcile;
 mod restore;
+mod rules;
+mod slot_drag;
 mod standin;
+mod standin_controls;
 mod tree;
 mod window;
 
+pub use backdrop::{
+    BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
+    backdrop_surfaces, route_backdrop_surfaces, surface_window,
+};
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
-pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};
-pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
-pub use drag::{
-    DragGesture, DragSource, DragTarget, PointerEvent, PointerOrigin, SharedDragGate,
-    centered_drop_zone, drag_target_at, tiled_window_in_layer_order,
+pub use chain::{
+    DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
+    spine_slot_for_split_id, spine_split_id, spine_tree,
+};
+pub use config::{
+    BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
+    LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
+    SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
+    SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, SpaceSwitchAnimation, StandInControlsConfig,
+};
+pub use display::{
+    DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
+    geometry_hint_display, owner_display, owner_display_for_any, owner_display_for_any_with_rule,
+    owner_display_with_rule, visible_space_for_window,
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
-    LayoutCommandStatus, WindowModel,
+    MaximizeOutcome, PauseReason,
 };
-pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};
+pub use floating::{
+    FloatingLayer, MaximizeWindowDisposition, WindowClass, WindowClassifier, WindowFacts,
+    maximize_window_disposition,
+};
 pub use floating_geometry::{
-    FloatingGeometry, GeometryOutcome, MOVE_STEP, RESIZE_STEP, SETTLE_POLL_INTERVAL_MILLIS,
-    SETTLE_TIMEOUT_MILLIS,
+    FloatingGeometry, FloatingMoveOutcome, GeometryOutcome, MOVE_STEP, RESIZE_STEP,
+    SETTLE_POLL_INTERVAL_MILLIS, SETTLE_TIMEOUT_MILLIS,
 };
-pub use focus::{
-    FocusBackdropPlacement, FocusBackdropPresenting, FocusCommand, FocusDirection, FocusOwner,
-    container_under_point, needs_placement,
-};
+pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};
 pub use geometry::{Point, Rect, Size};
 pub use ids::{
     ContainerId, ContainerIdParseError, DisplayId, NodeId, ProcessId, SpaceId, SpaceType, WindowId,
@@ -54,43 +73,76 @@ pub use keybinding::{
     HotkeyAction, HotkeyCommand, HotkeyCommandError, KeyBinding, KeyBindingTable, KeyChord,
     KeyChordError, KeyModifiers,
 };
+pub use known_spaces::{
+    ActiveSpaceOutcome, ChainEdge, ContainerSpaceMoveOutcome, ContainerSpaceMoveRejection,
+    KnownSpaceState, KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutRatioAction,
+    LiveWindowReconcileOutcome, MaximizeExit, MaximizeLayer, MaximizeState, SlotProfileEditOutcome,
+    SpaceCreationOutcome, WindowInsertError,
+};
 pub use layout::{
-    LayoutMemory, LayoutPassReport, ORIGIN_TOLERANCE, SIZE_TOLERANCE, WindowTileState,
-    apply_interactive_layout, apply_layout, evaluate_window_state,
+    FrameTransition, InstantTransition, LayoutMemory, LayoutPass, LayoutPassReport,
+    LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
+    MaximizeLayoutContext, ORIGIN_TOLERANCE, OnScreenTransitionPolicy, PlannedWindowWrite,
+    SIZE_TOLERANCE, TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
+    apply_interactive_layout_with_policy, apply_layout, apply_maximize_exit_placements,
+    apply_maximize_layout, apply_window_state, evaluate_window_state,
+    evaluate_window_state_with_frame, planned_window_write, rectangles_within_tolerance,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
-    SpaceTarget, active_display, adjacent_display, display_for_space, focus_display,
-    resolve_display_target, resolve_space_target, user_space_neighbour,
+    SpaceTarget, active_display, adjacent_display, adjacent_space, focus_display,
+    resolve_display_target, resolve_space_target, space_at_index,
 };
 pub use observation::{
-    PointerEventObserving, SystemEvent, SystemEventObserving, WindowFactChange,
-    WindowObservationFailure, WindowObserving,
+    PointerEventObserving, StageManagerObservation, StageManagerObserving, SystemEvent,
+    SystemEventObserving, WindowFactChange, WindowObservationFailure, WindowObserving,
 };
 pub use overlay::{
-    DragSwapPlacement, InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag,
-    SplitHandlePlacement, split_handle_at, split_handle_placements,
+    InteractionPresenting, PointerCursor, SplitHandleDelta, SplitHandleDrag, SplitHandlePlacement,
+    split_handle_at, split_handle_placements,
 };
+pub use pointer::{PointerEvent, PointerOrigin};
 pub use ports::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    DisplayAndSpaceReading, PermissionReading, PermissionStatus, PointerReading, PointerWriting,
-    ReadError, SpaceSwitching, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
+    DisplayAndSpaceReading, LiveWindowRead, PermissionReading, PermissionStatus, PointerReading,
+    PointerWriting, ReadError, RecentWindowSnapshot, SpaceSwitching, WindowControlState,
+    WindowFact, WindowFactAge, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
     WindowWriteError, WindowWriting,
 };
 pub use presentation::{
-    FocusBackdropPresentationSpec, InteractionPresentationSpec, PresentationBlending,
-    PresentationCollectionBehavior, PresentationColor, PresentationMaterial, PresentationState,
-    PresentationWindowLevel, StandInPresentationSpec,
+    BACKDROP_BACKGROUND_ALPHA, BAND_VEIL_PLATEAU_TRANSITION, BackdropColor, BackdropOverlayPaint,
+    BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
+    InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
+    PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
+    SlotDragHandlePresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
-    DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler, SyncStep,
+    DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,
 };
 pub use restore::{
-    RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_SETTLE, RESTORE_SIZE, RescueOutcome, RescueSummary,
-    RestoreService, centered, frame_is_visible, is_offscreen,
+    ParallelRestoreService, RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE,
+    RESTORE_ENUMERATION_ATTEMPTS, RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RESTORE_SIZE,
+    RescueOutcome, RescueSummary, RestoreGroup, RestoreService, centered, frame_is_visible,
+    group_windows_by_pid, is_offscreen,
+};
+pub use rules::{
+    FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
+    RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, TitlePattern,
+    TitlePatternError, WindowRule,
+};
+pub use slot_drag::{
+    SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
 };
 pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
+pub use standin_controls::{
+    ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
+    StandInControlClusterLayout, StandInControlMenuAction, StandInControlMenuItem,
+    StandInControlMenuLayout, StandInControlMenuPresentation, StandInControlMenuPresentationItem,
+    StandInControlState, StandInControlsPresentation, standin_control_band,
+    standin_control_cluster, standin_control_menu_layout, standin_control_plateau_size,
+};
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{
-    LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowSnapshot, contains_point,
+    LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,
+    WindowSnapshot, contains_point,
 };

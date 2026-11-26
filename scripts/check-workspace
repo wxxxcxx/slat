@@ -9,10 +9,12 @@ import sys
 from pathlib import Path
 
 EXPECTED_DEPS = {
-    "spool-domain": set(),
+    "spool-domain": {("regex", "normal")},
     "spool-config": {
         ("mlua", "normal"),
+        ("saphyr-parser", "normal"),
         ("spool-domain", "normal"),
+        ("toml_edit", "normal"),
     },
     "spool-ipc": {
         ("serde", "normal"),
@@ -89,10 +91,11 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-config/src/error.rs"),
     Path("crates/spool-config/src/files.rs"),
     Path("crates/spool-config/src/parse.rs"),
+    Path("crates/spool-domain/src/backdrop.rs"),
     Path("crates/spool-domain/src/capture.rs"),
+    Path("crates/spool-domain/src/chain.rs"),
     Path("crates/spool-domain/src/config.rs"),
     Path("crates/spool-domain/src/display.rs"),
-    Path("crates/spool-domain/src/drag.rs"),
     Path("crates/spool-domain/src/engine.rs"),
     Path("crates/spool-domain/src/floating.rs"),
     Path("crates/spool-domain/src/floating_geometry.rs"),
@@ -100,15 +103,20 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/geometry.rs"),
     Path("crates/spool-domain/src/ids.rs"),
     Path("crates/spool-domain/src/keybinding.rs"),
+    Path("crates/spool-domain/src/known_spaces.rs"),
     Path("crates/spool-domain/src/layout.rs"),
     Path("crates/spool-domain/src/navigation.rs"),
     Path("crates/spool-domain/src/observation.rs"),
     Path("crates/spool-domain/src/overlay.rs"),
     Path("crates/spool-domain/src/ports.rs"),
     Path("crates/spool-domain/src/presentation.rs"),
+    Path("crates/spool-domain/src/pointer.rs"),
     Path("crates/spool-domain/src/reconcile.rs"),
     Path("crates/spool-domain/src/restore.rs"),
+    Path("crates/spool-domain/src/rules.rs"),
+    Path("crates/spool-domain/src/slot_drag.rs"),
     Path("crates/spool-domain/src/standin.rs"),
+    Path("crates/spool-domain/src/standin_controls.rs"),
     Path("crates/spool-domain/src/tree.rs"),
     Path("crates/spool-domain/src/window.rs"),
     Path("crates/spool-ipc/src/client.rs"),
@@ -117,47 +125,56 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-platform/src/appkit.rs"),
     Path("crates/spool-platform/src/system_capture.rs"),
     Path("crates/spool-platform/src/system_desktop.rs"),
-    Path("crates/spool-platform/src/focus_backdrop.rs"),
+    Path("crates/spool-platform/src/backdrop.rs"),
     Path("crates/spool-platform/src/hotkeys.rs"),
     Path("crates/spool-platform/src/presentation.rs"),
     Path("crates/spool-platform/src/system_event_sources.rs"),
     Path("crates/spool-platform/src/system_interaction.rs"),
     Path("crates/spool-platform/src/system_observation.rs"),
+    Path("crates/spool-platform/src/system_stage_manager.rs"),
     Path("crates/spool-platform/src/system_standin.rs"),
     Path("crates/spool-platform/src/system_window_writer.rs"),
 }
 EXPECTED_PUBLIC_FACADE = {
     "spool-domain": {
+        "pub use backdrop::{",
         "pub use capture::{Capture, CaptureFailure, WindowScreenshot};",
-        "pub use config::{FocusWrapping, LayoutConfig, LayoutPadding, OffscreenCorner};",
-        "pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};",
-        "pub use drag::{",
+        "pub use chain::{",
+        "pub use config::{",
+        "pub use display::{",
         "pub use engine::{",
-        "pub use floating::{FloatingLayer, WindowClass, WindowClassifier, WindowFacts};",
+        "pub use floating::{",
         "pub use floating_geometry::{",
-        "pub use focus::{",
+        "pub use focus::{FocusCommand, FocusDirection, FocusOwner, container_under_point, needs_placement};",
         "pub use geometry::{Point, Rect, Size};",
         "pub use ids::{",
         "pub use keybinding::{",
+        "pub use known_spaces::{",
         "pub use layout::{",
         "pub use navigation::{",
         "pub use observation::{",
         "pub use overlay::{",
+        "pub use pointer::{PointerEvent, PointerOrigin};",
         "pub use ports::{",
         "pub use presentation::{",
         "pub use reconcile::{",
         "pub use restore::{",
+        "pub use rules::{",
+        "pub use slot_drag::{",
         "pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};",
+        "pub use standin_controls::{",
         "pub use tree::{ContainerNode, ContainerTree, SplitOrientation};",
         "pub use window::{",
     },
     "spool-config": {
         "pub use error::{ConfigError, ConfigFileError};",
-        "pub use files::{ResetReport, bundled_default, check, load_startup, reset, user_config_path};",
-        "pub use parse::{load_from_source, parse_bindings, parse_source};",
+        "pub use files::{",
+        "pub use parse::{",
     },
     "spool-ipc": {
         "pub use client::RpcClient;",
+        "pub use protocol::FloatingMove;",
+        "pub use protocol::{",
         "pub use protocol::{EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};",
         "pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};",
     },
@@ -194,12 +211,13 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn run_window_space_worker_if_requested() -> Option<u8> {",
         "pub use system_capture::SystemCapture;",
         "pub use system_desktop::SystemDesktop;",
-        "pub use focus_backdrop::SystemFocusBackdrop;",
+        "pub use backdrop::SystemBackdrop;",
         "pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};",
         "pub use system_event_sources::{SystemEventSources, SystemPointerInput};",
         "pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};",
         "pub use system_observation::SystemWindowObserver;",
-        "pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};",
+        "pub use system_stage_manager::SystemStageManagerObserver;",
+        "pub use system_standin::{",
         "pub use system_window_writer::SystemWindowWriter;",
     },
     "spool-daemon": {
@@ -212,7 +230,9 @@ EXPECTED_PUBLIC_FACADE = {
     },
     "spool-cli": {"pub fn run(args: &[String]) -> i32 {"},
     "spool-testkit": {
+        "pub bundle_ids: BTreeMap<ProcessId, Result<Option<String>, ReadError>>,",
         "pub current_space: SpaceId,",
+        "pub window_spaces: BTreeMap<WindowId, Vec<SpaceId>>,",
         "pub desktop: ScriptedDesktop,",
         "pub diagnostics: RecordingDiagnostics,",
         "pub displays: Vec<DisplayInfo>,",
@@ -225,6 +245,9 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn new(category: DiagnosticCategory) -> Self {",
         "pub fn new(state: ScriptedDesktopState) -> Self {",
         "pub fn reject_window(&self, window_id: WindowId) {",
+        "pub fn reregister_count(&self) -> usize {",
+        "pub fn emit_current(&self) {",
+        "pub fn set_state(&self, state: Result<bool, String>) {",
         "pub fn state(&self) -> Rc<RefCell<ScriptedDesktopState>> {",
         "pub fn writes(&self) -> Rc<RefCell<Vec<ScriptedWrite>>> {",
         "pub focused: Option<LiveWindow>,",
@@ -232,14 +255,24 @@ EXPECTED_PUBLIC_FACADE = {
         "pub kind: ScriptedWriteKind,",
         "pub layer_order: Vec<WindowId>,",
         "pub limits: BTreeMap<WindowId, WindowLimits>,",
+        "pub move_applies_membership: bool,",
+        "pub move_space_outcomes: std::collections::VecDeque<WindowSpaceMoveOutcome>,",
         "pub observer: FakeWindowObserver,",
         "pub permissions: PermissionStatus,",
         "pub pointer: FakePointerInput,",
         "pub pointer: spool_domain::Point,",
         "pub reads: usize,",
+        "pub space_moves: Vec<(Vec<WindowId>, SpaceId)>,",
+        "pub space_switch_modes: Vec<spool_domain::SpaceSwitchAnimation>,",
+        "pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,",
+        "pub stage_manager: FakeStageManager,",
+        "pub ignore_display_space_filter: bool,",
+        "pub unreadable_live_windows: std::collections::BTreeSet<WindowId>,",
+        "pub unreadable_window_spaces: std::collections::BTreeSet<WindowId>,",
+        "pub struct FakeStageManager {",
         "pub struct FakePointerInput {",
         "pub struct FakeSystemEvents {",
-        "pub struct FakeWindowObserver;",
+        "pub struct FakeWindowObserver {",
         "pub struct ParityHarness;",
         "pub struct RecordingDiagnostics {",
         "pub struct ScriptedDesktop(Rc<RefCell<ScriptedDesktopState>>);",
@@ -260,9 +293,13 @@ APPLE_TOKEN = re.compile(
     r"ImageIO|Carbon|SkyLight|IOKit|block2|dispatch2|Foundation|Cocoa|"
     r"CoreFoundation|Security|NS[A-Z][a-z][A-Za-z0-9_]*|CG[A-Z][a-z][A-Za-z0-9_]*|"
     r"CF[A-Z][a-z][A-Za-z0-9_]*|AX[A-Z][a-z][A-Za-z0-9_]*|SC[A-Z][a-z][A-Za-z0-9_]*|"
-    r"CA[A-Z][a-z][A-Za-z0-9_]*)\b|"
-    r'#\s*\[\s*link\s*\([^\]]*"(?:AppKit|ApplicationServices|CoreGraphics|'
-    r'ScreenCaptureKit|QuartzCore|ImageIO|Carbon|SkyLight|IOKit|Foundation|Security)"',
+    r"CA[A-Z][a-z][A-Za-z0-9_]*)\b"
+)
+RUST_RAW_STRING_START = re.compile(r'(?:b|c|br|cr)?r(#*)"')
+APPLE_LINK_ATTRIBUTE = re.compile(r"#\s*\[\s*link\s*\([^)]*\)")
+APPLE_LINK_FRAMEWORK = re.compile(
+    r'"(?:AppKit|ApplicationServices|CoreGraphics|ScreenCaptureKit|QuartzCore|'
+    r'ImageIO|Carbon|SkyLight|IOKit|Foundation|Security)"'
 )
 UNSAFE_CODE = re.compile(r"\bunsafe\b")
 MACRO_EXPORT = re.compile(r"#\s*\[\s*macro_export\s*\]")
@@ -325,6 +362,113 @@ def strip_comments(text: str) -> str:
     return re.sub(r"//.*", "", text)
 
 
+def blank_region(chars: list[str], start: int, end: int) -> None:
+    for index in range(max(start, 0), min(end, len(chars))):
+        if chars[index] != "\n":
+            chars[index] = " "
+
+
+def skip_plain_literal(text: str, start: int) -> int:
+    """Return the offset just past a `"`-delimited literal whose body starts at `start`."""
+    cursor = start
+    while cursor < len(text):
+        if text[cursor] == "\\":
+            cursor += 2
+        elif text[cursor] == '"':
+            return cursor + 1
+        else:
+            cursor += 1
+    return len(text)
+
+
+def skip_char_literal(text: str, start: int) -> int:
+    """Return the offset just past a char literal, or -1 when `start` opens a lifetime."""
+    cursor = start + 1
+    if cursor >= len(text):
+        return -1
+    if text[cursor] == "\\":
+        cursor += 1
+        if cursor >= len(text):
+            return -1
+        escape = text[cursor]
+        cursor += 1
+        if escape == "x":
+            cursor += 2
+        elif escape == "u":
+            if cursor >= len(text) or text[cursor] != "{":
+                return -1
+            close = text.find("}", cursor)
+            if close < 0:
+                return -1
+            cursor = close + 1
+        return cursor + 1 if cursor < len(text) and text[cursor] == "'" else -1
+    return cursor + 2 if cursor + 1 < len(text) and text[cursor + 1] == "'" else -1
+
+
+def strip_rust_non_code(text: str) -> str:
+    """Blank Rust comments, string literals and char literals, preserving offsets.
+
+    Guards below care about code paths only: a binding name quoted in a test
+    assertion or a doc comment is prose, not a dependency. Blanking rather than
+    deleting keeps line and column numbers identical, and keeps tokens on either
+    side of a removed literal from joining. The scanner is a small state machine
+    instead of a regex so that escaped quotes, raw strings with any number of
+    `#` fences, nested block comments, byte strings and lifetimes are handled
+    the way rustc handles them.
+    """
+    chars = list(text)
+    length = len(text)
+    index = 0
+    while index < length:
+        character = text[index]
+        if character in "bcr":
+            match = RUST_RAW_STRING_START.match(text, index)
+            if match and (index == 0 or not (text[index - 1].isalnum() or text[index - 1] == "_")):
+                closing = '"' + "#" * len(match.group(1))
+                end = text.find(closing, match.end())
+                end = length if end < 0 else end + len(closing)
+                blank_region(chars, index, end)
+                index = end
+                continue
+        if character == "/" and index + 1 < length:
+            if text[index + 1] == "/":
+                end = text.find("\n", index)
+                end = length if end < 0 else end
+                blank_region(chars, index, end)
+                index = end
+                continue
+            if text[index + 1] == "*":
+                depth = 0
+                cursor = index
+                while cursor < length:
+                    if text.startswith("/*", cursor):
+                        depth += 1
+                        cursor += 2
+                    elif text.startswith("*/", cursor):
+                        depth -= 1
+                        cursor += 2
+                        if depth == 0:
+                            break
+                    else:
+                        cursor += 1
+                blank_region(chars, index, cursor)
+                index = cursor
+                continue
+        if character == '"':
+            end = skip_plain_literal(text, index + 1)
+            blank_region(chars, index, end)
+            index = end
+            continue
+        if character == "'":
+            end = skip_char_literal(text, index)
+            if end > 0:
+                blank_region(chars, index, end)
+                index = end
+                continue
+        index += 1
+    return "".join(chars)
+
+
 def public_facade_lines(source: Path) -> set[str]:
     lines: set[str] = set()
     for line in source.read_text(encoding="utf-8").splitlines():
@@ -351,12 +495,16 @@ def check_facades() -> None:
         if source.name == "build.rs" and "spool-platform" not in source.parts:
             fail(f"non-platform crates cannot own build scripts: {source}")
         if "spool-platform" not in source.parts:
-            text = strip_comments(source.read_text(encoding="utf-8", errors="replace"))
-            if APPLE_TOKEN.search(text):
+            original = source.read_text(encoding="utf-8", errors="replace")
+            code = strip_rust_non_code(original)
+            if APPLE_TOKEN.search(code):
                 fail(f"Apple binding referenced outside spool-platform: {source}")
-            if UNSAFE_CODE.search(text):
+            for attribute in APPLE_LINK_ATTRIBUTE.finditer(code):
+                if APPLE_LINK_FRAMEWORK.search(original[attribute.start() : attribute.end()]):
+                    fail(f"Apple framework linkage outside spool-platform: {source}")
+            if UNSAFE_CODE.search(code):
                 fail(f"unsafe code outside spool-platform: {source}")
-            if MACRO_EXPORT.search(text) and Path(*source.parts) not in MACRO_EXPORT_ALLOWLIST:
+            if MACRO_EXPORT.search(code) and Path(*source.parts) not in MACRO_EXPORT_ALLOWLIST:
                 fail(f"macro export outside an explicit façade allowlist: {source}")
 
         relative = Path(*source.parts)
@@ -479,6 +627,95 @@ def check_swift_package() -> None:
             fail(f"App daemon control must use Local IPC, not SIGTERM, in {source}")
 
 
+CFG_TEST_ATTRIBUTE = re.compile(r"^\s*#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]\s*$")
+MODULE_ITEM = re.compile(r"^\s*(?:pub\s+)?mod\s+([A-Za-z0-9_]+)\s*([;{])")
+SYSTEM_PROBE_BINARIES = Path("crates/spool-platform/src/bin")
+# Whole-Tree replacement and whole-engine Layout Memory clearing are the
+# world-import seam: they exist so a test fixture or a system probe can build a
+# representative Known Space world in one call. Production changes a Tree or a
+# Space's layout facts through behaviour operations. Each entry names the one
+# delegation that is allowed in production; `None` means the seam has no
+# production caller at all.
+WORLD_IMPORT_SEAMS = {
+    "set_tree_root": "self.spaces.set_tree_root(",
+    "clear_layout_memory": None,
+}
+
+
+def rust_sources() -> list[Path]:
+    return sorted(Path("crates").rglob("*.rs"))
+
+
+def module_file_candidates(source: Path, name: str) -> list[Path]:
+    """Where `mod <name>;` written in `source` resolves to."""
+    candidates = [source.parent / f"{name}.rs"]
+    if source.stem not in {"mod", "lib", "main"}:
+        candidates.append(source.parent / source.stem / f"{name}.rs")
+    return candidates
+
+
+def cfg_test_module_files(sources: list[Path]) -> set[Path]:
+    """Files declared as `#[cfg(test)] mod <name>;` by their parent module."""
+    files: set[Path] = set()
+    for source in sources:
+        lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+        for index, line in enumerate(lines):
+            if not CFG_TEST_ATTRIBUTE.match(line) or index + 1 >= len(lines):
+                continue
+            declaration = MODULE_ITEM.match(lines[index + 1])
+            if not declaration or declaration.group(2) != ";":
+                continue
+            for candidate in module_file_candidates(source, declaration.group(1)):
+                if candidate.is_file():
+                    files.add(candidate)
+    return files
+
+
+def cfg_test_lines(source: Path) -> set[int]:
+    """1-based lines of inline `#[cfg(test)] mod <name> { ... }` items.
+
+    A `#[cfg(test)]` module is the last item of the files that have one, so
+    everything from the attribute to the end of the file is test-only.
+    """
+    lines: set[int] = set()
+    text_lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+    for index, line in enumerate(text_lines):
+        if not CFG_TEST_ATTRIBUTE.match(line) or index + 1 >= len(text_lines):
+            continue
+        declaration = MODULE_ITEM.match(text_lines[index + 1])
+        if not declaration or declaration.group(2) != "{":
+            continue
+        lines.update(range(index + 1, len(text_lines) + 1))
+    return lines
+
+
+def check_world_import_seams() -> None:
+    sources = rust_sources()
+    test_files = cfg_test_module_files(sources)
+    for source in sources:
+        if source.is_relative_to(SYSTEM_PROBE_BINARIES) or source in test_files:
+            continue
+        text = source.read_text(encoding="utf-8", errors="replace")
+        if not any(f".{seam}(" in text for seam in WORLD_IMPORT_SEAMS):
+            continue
+        test_lines = cfg_test_lines(source)
+        for number, line in enumerate(text.splitlines(), 1):
+            stripped = strip_comments(line).strip()
+            for seam, delegation in WORLD_IMPORT_SEAMS.items():
+                if f".{seam}(" not in stripped:
+                    continue
+                if delegation is not None and delegation in stripped:
+                    continue
+                if number in test_lines:
+                    continue
+                fail(
+                    f"world-import seam .{seam}() is called from production code: "
+                    f"{source}:{number}. Only #[cfg(test)] fixtures and the "
+                    f"spool_system_probe binaries may import a whole Known Space "
+                    f"world; production changes state through behavior operations."
+                )
+
+
 def main() -> None:
     root_text = Path("Cargo.toml").read_text(encoding="utf-8")
     if re.search(r"^\[package\]", root_text, re.MULTILINE):
@@ -486,6 +723,7 @@ def main() -> None:
     check_rust_graph()
     check_facades()
     check_window_space_worker_boundary()
+    check_world_import_seams()
     check_swift_package()
     print("workspace checks passed")
 

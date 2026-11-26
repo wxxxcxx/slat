@@ -18,6 +18,9 @@ pub(crate) struct RefreshTarget {
     last_captured_ratio: Option<f64>,
     resized_ratio: Option<f64>,
     resize_requested: bool,
+    /// Whether this deferral episode was already diagnosed, so a grace period
+    /// spanning several refreshes leaves one record instead of one per tick.
+    deferred_reported: bool,
     title: Option<String>,
 }
 
@@ -48,9 +51,24 @@ impl RefreshTarget {
             last_captured_ratio: None,
             resized_ratio: None,
             resize_requested: false,
+            deferred_reported: false,
             title: None,
         }
     }
+}
+
+/// What happened to a worker's resize request. The engine loop answers every
+/// `ResizeRequest` with one of these; a skipped write is never `Completed`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResizeCompletion {
+    /// The park write was issued; the worker may capture the new geometry.
+    Completed,
+    /// The window's frame is owned by another action, so nothing was written.
+    /// The old ratio stays and the next refresh asks again rather than
+    /// treating the skipped write as reached (ADR-0032 constraint 3).
+    Deferred,
+    /// The park write was issued but the platform refused it.
+    Refused(String),
 }
 
 #[derive(Debug, Clone)]
@@ -72,7 +90,6 @@ pub(crate) enum SnapshotWorkerEvent {
     Unavailable {
         window_id: WindowId,
         generation: u64,
-        reason: String,
     },
 }
 
@@ -133,49 +150,42 @@ where
     capture_target(target, capture, diagnostics)
 }
 
-pub(crate) fn finish_resize<D, C, G>(
+pub(crate) fn finish_resize<C, G>(
     target: &mut RefreshTarget,
-    result: Result<(), String>,
-    desktop: &D,
+    completion: ResizeCompletion,
     capture: &C,
     diagnostics: &G,
 ) -> Option<SnapshotWorkerEvent>
 where
-    D: WindowReading,
     C: Capture,
     G: DiagnosticsReporting,
 {
     target.resize_requested = false;
+    if completion == ResizeCompletion::Deferred {
+        // Nothing was written, so the old ratio still describes the window.
+        // Leave one diagnosable record per deferral episode (a grace period can
+        // span several refreshes) and let the next refresh re-issue the request
+        // instead of capturing a frame the stand-in would stretch.
+        if !target.deferred_reported {
+            target.deferred_reported = true;
+            diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Info,
+                "stand-in resize deferred; the snapshot keeps its previous ratio and retries",
+                diagnostic_fields(target.window_id, Some("deferred")),
+                BTreeMap::new(),
+            ));
+        }
+        return None;
+    }
+    target.deferred_reported = false;
     target.resized_ratio = Some(target.target.target_aspect_ratio);
-    let write_succeeded = result.is_ok();
-    if let Err(reason) = result {
+    if let ResizeCompletion::Refused(reason) = completion {
         report_write_refusal(
             diagnostics,
             target.window_id,
             &reason,
             target.title.as_deref(),
         );
-    }
-    if write_succeeded {
-        let deadline = Instant::now() + Duration::from_millis(500);
-        while Instant::now() < deadline {
-            if desktop
-                .live_window(target.window_id)
-                .ok()
-                .flatten()
-                .and_then(|window| window.frame)
-                .is_some_and(|frame| {
-                    frame.size.height > 0.0
-                        && ((frame.size.width / frame.size.height)
-                            - target.target.target_aspect_ratio)
-                            .abs()
-                            <= 0.02
-                })
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-        }
     }
     capture_target(target, capture, diagnostics)
 }
@@ -201,7 +211,7 @@ where
         Err(CaptureFailure::PermissionDenied) => {
             let event = DiagnosticEvent::new(
                 DiagnosticLevel::Error,
-                "Screen Recording permission denied; stand-in degraded to icon-only",
+                "Screen Recording permission denied; stand-in keeps its current content until a new snapshot arrives",
                 diagnostic_fields(target.window_id, None),
                 BTreeMap::new(),
             );
@@ -223,7 +233,6 @@ where
             Some(SnapshotWorkerEvent::Unavailable {
                 window_id: target.window_id,
                 generation: target.generation,
-                reason,
             })
         }
     }
@@ -268,7 +277,7 @@ enum SnapshotCommand {
     ResizeResult {
         window_id: WindowId,
         generation: u64,
-        result: Result<(), String>,
+        completion: ResizeCompletion,
     },
 }
 
@@ -346,13 +355,13 @@ where
         &self,
         window_id: WindowId,
         generation: u64,
-        result: Result<(), String>,
+        completion: ResizeCompletion,
     ) {
         if let Some(sender) = &self.command_tx {
             let _ = sender.send(SnapshotCommand::ResizeResult {
                 window_id,
                 generation,
-                result,
+                completion,
             });
         }
     }
@@ -396,7 +405,7 @@ fn run_worker<D, C, G>(
             Ok(SnapshotCommand::ResizeResult {
                 window_id,
                 generation,
-                result,
+                completion,
             }) => {
                 let Some(target) = targets.get_mut(&window_id) else {
                     continue;
@@ -404,8 +413,7 @@ fn run_worker<D, C, G>(
                 if target.generation != generation {
                     continue;
                 }
-                if let Some(event) = finish_resize(target, result, &desktop, &capture, &diagnostics)
-                {
+                if let Some(event) = finish_resize(target, completion, &capture, &diagnostics) {
                     let _ = events.send(event);
                 }
             }
@@ -446,7 +454,7 @@ fn refresh_all<D, C, G>(
 
 #[cfg(test)]
 mod tests {
-    use super::{RefreshTarget, finish_resize, refresh_target};
+    use super::{RefreshTarget, ResizeCompletion, finish_resize, refresh_target};
     use spool_domain::{
         Capture, CaptureFailure, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
         LiveWindow, Point, ProcessId, ReadError, Rect, Size, SnapshotTarget, Window,
@@ -530,6 +538,8 @@ mod tests {
             frame: Some(frame),
             title: Some("Synthetic".into()),
             subrole: Some("StandardWindow".into()),
+            identifier: None,
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,
@@ -576,7 +586,12 @@ mod tests {
         assert_eq!(*capture.captures.borrow(), 0);
         assert_eq!(target.last_captured_ratio, None);
 
-        let event = finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
+        let event = finish_resize(
+            &mut target,
+            ResizeCompletion::Completed,
+            &capture,
+            &diagnostics,
+        );
         assert!(matches!(
             event,
             Some(super::SnapshotWorkerEvent::Ready { .. })
@@ -608,7 +623,12 @@ mod tests {
             event,
             Some(super::SnapshotWorkerEvent::ResizeRequest { .. })
         ));
-        let event = finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
+        let event = finish_resize(
+            &mut target,
+            ResizeCompletion::Completed,
+            &capture,
+            &diagnostics,
+        );
         assert!(matches!(
             event,
             Some(super::SnapshotWorkerEvent::PermissionDenied { generation: 1, .. })
@@ -642,7 +662,12 @@ mod tests {
         ));
         assert_eq!(*capture.captures.borrow(), 0);
 
-        finish_resize(&mut target, Ok(()), &desktop, &capture, &diagnostics);
+        finish_resize(
+            &mut target,
+            ResizeCompletion::Completed,
+            &capture,
+            &diagnostics,
+        );
         let second = refresh_target(&mut target, &desktop, &capture, &diagnostics);
 
         assert!(matches!(
@@ -650,6 +675,106 @@ mod tests {
             Some(super::SnapshotWorkerEvent::Ready { .. })
         ));
         assert_eq!(*capture.captures.borrow(), 2);
+    }
+
+    #[test]
+    fn a_deferred_resize_keeps_the_old_ratio_and_asks_again_on_the_next_refresh() {
+        let desktop = Desktop {
+            live: live(Rect::new(1919.0, 1079.0, 800.0, 400.0)),
+        };
+        let capture = Shot {
+            outcome: Ok(screenshot()),
+            captures: RefCell::new(0),
+        };
+        let diagnostics = Diagnostics::default();
+        let mut target = RefreshTarget::new(
+            WindowId(7),
+            Rect::new(100.0, 100.0, 400.0, 200.0),
+            1,
+            Size::new(800.0, 400.0),
+        );
+
+        let first = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+        assert!(matches!(
+            first,
+            Some(super::SnapshotWorkerEvent::ResizeRequest { .. })
+        ));
+
+        let deferred = finish_resize(
+            &mut target,
+            ResizeCompletion::Deferred,
+            &capture,
+            &diagnostics,
+        );
+
+        assert!(
+            deferred.is_none(),
+            "a skipped resize must not capture the window at its old ratio"
+        );
+        assert_eq!(
+            target.resized_ratio, None,
+            "a skipped write is not a reached ratio"
+        );
+        assert!(
+            !target.resize_requested,
+            "clearing the flag leaves the next refresh free to ask again"
+        );
+        assert_eq!(
+            *capture.captures.borrow(),
+            0,
+            "no capture may follow a deferred resize"
+        );
+        assert!(
+            diagnostics.events.borrow().iter().any(|event| {
+                event.level == DiagnosticLevel::Info
+                    && event.message.contains("resize deferred")
+                    && event.fields.get("window").map(String::as_str) == Some("7")
+            }),
+            "a deferred resize is recorded instead of being swallowed as success"
+        );
+
+        let retried = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+        assert!(
+            matches!(
+                retried,
+                Some(super::SnapshotWorkerEvent::ResizeRequest { generation: 1, .. })
+            ),
+            "the next refresh re-requests the resize this generation skipped"
+        );
+        let deferred_again = finish_resize(
+            &mut target,
+            ResizeCompletion::Deferred,
+            &capture,
+            &diagnostics,
+        );
+        assert!(deferred_again.is_none());
+        assert_eq!(
+            diagnostics
+                .events
+                .borrow()
+                .iter()
+                .filter(|event| event.message.contains("resize deferred"))
+                .count(),
+            1,
+            "one deferral episode leaves one record, however many refreshes it spans"
+        );
+
+        let ready = finish_resize(
+            &mut target,
+            ResizeCompletion::Completed,
+            &capture,
+            &diagnostics,
+        );
+        assert!(matches!(
+            ready,
+            Some(super::SnapshotWorkerEvent::Ready { generation: 1, .. })
+        ));
+        assert_eq!(
+            target.resized_ratio,
+            Some(2.0),
+            "the ratio is recorded only once the write was issued"
+        );
+        assert_eq!(*capture.captures.borrow(), 1);
     }
 
     #[derive(Clone)]
@@ -766,7 +891,7 @@ mod tests {
         }
         let (window_id, generation, frame) =
             resize_request.expect("resize request before background capture");
-        worker.resize_completed(window_id, generation, Ok(()));
+        worker.resize_completed(window_id, generation, ResizeCompletion::Completed);
         let (lock, condvar) = &*started;
         let mut began = lock.lock().unwrap();
         while !*began {
@@ -796,5 +921,36 @@ mod tests {
         assert!(ready);
         assert!(!captured_on_main.load(std::sync::atomic::Ordering::SeqCst));
         assert_eq!(frame, Rect::new(0.0, 0.0, 800.0, 400.0));
+    }
+
+    #[test]
+    fn finish_resize_captures_immediately_without_post_write_readback() {
+        let capture = Shot {
+            outcome: Ok(screenshot()),
+            captures: RefCell::new(0),
+        };
+        let diagnostics = Diagnostics::default();
+        let mut target = RefreshTarget::new(
+            WindowId(7),
+            Rect::new(100.0, 100.0, 400.0, 200.0),
+            1,
+            Size::new(800.0, 400.0),
+        );
+        let started = Instant::now();
+        let event = finish_resize(
+            &mut target,
+            ResizeCompletion::Completed,
+            &capture,
+            &diagnostics,
+        );
+        assert!(
+            started.elapsed() < Duration::from_millis(50),
+            "finish_resize must not sleep/poll for AX readback"
+        );
+        assert!(matches!(
+            event,
+            Some(super::SnapshotWorkerEvent::Ready { .. })
+        ));
+        assert_eq!(*capture.captures.borrow(), 1);
     }
 }

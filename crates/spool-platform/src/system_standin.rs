@@ -3,47 +3,248 @@
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
     NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView, NSRunningApplication,
-    NSVisualEffectView, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask,
+    NSView, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
+    NSWindowStyleMask,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
+use objc2_quartz_core::CALayer;
 use spool_domain::{
-    DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresentationSpec,
-    StandInPresenter, WindowId, WindowReading,
+    DisplayAndSpaceReading, ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
+    StandInControl, StandInControlMenuPresentation, StandInControlsPresentation,
+    StandInControlsPresentationSpec, StandInPresentationSpec, StandInPresenter, WindowId,
+    WindowReading,
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct StandInWindowAttributes {
     pub window_id: WindowId,
     pub level: i64,
     pub transient: bool,
     pub managed: bool,
     pub can_join_all_spaces: bool,
+    pub animation_behavior: i64,
+    pub has_shadow: bool,
     pub corner_radius: f64,
     pub masks_to_bounds: bool,
     pub stretches_snapshot: bool,
     pub snapshot_fills_bounds: bool,
+    pub badge: StandInBadgeAttributes,
+    pub band: StandInBandAttributes,
+    pub controls_visible: bool,
+    pub controls_opacity: f64,
+    /// Button frames in stand-in-local top-left points, only for drawn
+    /// buttons.
+    pub button_frames: Vec<(StandInControl, Rect)>,
+    /// Whether this stand-in's Control Menu is on screen.
+    pub menu_open: bool,
 }
+
+/// Facts about the blur band, read from the live layer tree.
+///
+/// The band must sit in a dedicated overlay view above the snapshot picture:
+/// a raw sublayer of the snapshot image view is re-covered by AppKit's own
+/// picture layer and never reaches a pixel (ef1f60e9). `above_snapshot`
+/// records that arrangement so a first-present regression is observable from
+/// the presenter's public facts instead of only from a screenshot.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInBandAttributes {
+    /// The band layers exist (controls enabled and blur on).
+    pub enabled: bool,
+    /// The blurred layer is hidden while no captured frame supplies contents.
+    pub hidden: bool,
+    /// The blurred layer holds a decoded snapshot crop.
+    pub has_contents: bool,
+    /// Band rect in stand-in-local top-left points.
+    pub frame: Rect,
+    /// The blurred layer is hosted by the band overlay view, and that view is
+    /// ordered above the snapshot picture.
+    pub above_snapshot: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInBadgeAttributes {
+    pub frame: Rect,
+    pub hidden: bool,
+    pub has_image: bool,
+    /// Owner process the badge icon was resolved from. `None` means neither the
+    /// AX snapshot nor the WindowServer ownership record named a process, so no
+    /// application icon could be loaded.
+    pub owner_pid: Option<ProcessId>,
+    pub above_snapshot: bool,
+}
+
+/// Spool-owned stand-ins must never inherit AppKit's automatic orderFront or
+/// orderOut animation. External application windows are handled by the AX
+/// enhanced-UI write scope instead (ADR-0021).
+const STANDIN_ANIMATION_BEHAVIOR: NSWindowAnimationBehavior = NSWindowAnimationBehavior::None;
+
+/// Product presentation spec for the snapshot layer: the picture is stretched
+/// across the whole stand-in bounds instead of being letterboxed. A capture
+/// whose aspect differs from the stand-in rect (a tall window in a short, wide
+/// slot) distorts rather than cropping or leaving bars, so `system_capture`
+/// must hand over an unpadded bitmap of the whole live window.
+/// `StandInWindowAttributes` exposes both facts (`stretches_snapshot`,
+/// `snapshot_fills_bounds`) so the system probe can assert them.
+const SNAPSHOT_IMAGE_SCALING: NSImageScaling = NSImageScaling::ScaleAxesIndependently;
 
 struct StandInWindow {
     window: Retained<NSWindow>,
     effect_view: Retained<NSVisualEffectView>,
     snapshot_view: Retained<NSImageView>,
     icon_view: Retained<NSImageView>,
+    /// Dedicated transparent overlays that own the z-order of the controls.
+    ///
+    /// A raw `CALayer` added to `snapshot_view.layer()` or `effect_view.layer()`
+    /// does not stay where it was put: AppKit inserts the view's own content
+    /// layers (the picture, the visual-effect backdrop) above it once they
+    /// exist, so the band and cluster were composited underneath an opaque
+    /// image. Hosting them in their own subviews makes AppKit order them by
+    /// subview order instead.
+    band_view: Retained<NSView>,
+    controls_view: Retained<NSView>,
+    owner_pid: Option<ProcessId>,
+    controls: Option<super::standin_controls::StandInControlLayers>,
+}
+
+fn snapshot_frame(bounds: NSRect) -> NSRect {
+    bounds
+}
+
+fn icon_frame(bounds: NSRect, presentation: StandInPresentationSpec) -> NSRect {
+    let icon_side = bounds
+        .size
+        .width
+        .min(bounds.size.height)
+        .mul_add(presentation.icon_side_fraction, 0.0)
+        .min(presentation.icon_max_side);
+    NSRect::new(
+        NSPoint::new(
+            (bounds.size.width - icon_side) / 2.0,
+            (bounds.size.height - icon_side) / 2.0,
+        ),
+        NSSize::new(icon_side, icon_side),
+    )
+}
+
+fn resized_child_frames(bounds: NSRect, presentation: StandInPresentationSpec) -> (NSRect, NSRect) {
+    (snapshot_frame(bounds), icon_frame(bounds, presentation))
+}
+
+fn subview_index(effect_view: &Retained<NSVisualEffectView>, view: &NSView) -> Option<usize> {
+    let pointer = std::ptr::from_ref(view).cast::<c_void>();
+    effect_view
+        .subviews()
+        .to_vec()
+        .iter()
+        .position(|candidate| Retained::as_ptr(candidate).cast::<c_void>() == pointer)
+}
+
+fn icon_is_above_snapshot(
+    effect_view: &Retained<NSVisualEffectView>,
+    snapshot_view: &Retained<NSImageView>,
+    icon_view: &Retained<NSImageView>,
+) -> bool {
+    matches!(
+        (
+            subview_index(effect_view, snapshot_view),
+            subview_index(effect_view, icon_view)
+        ),
+        (Some(snapshot), Some(icon)) if icon > snapshot
+    )
+}
+
+fn layer_is_direct_sublayer(host: &CALayer, layer: &CALayer) -> bool {
+    let pointer = std::ptr::from_ref(layer).cast::<c_void>();
+    unsafe { host.sublayers() }.is_some_and(|sublayers| {
+        sublayers
+            .to_vec()
+            .iter()
+            .any(|candidate| Retained::as_ptr(candidate).cast::<c_void>() == pointer)
+    })
+}
+
+/// The band must be a sublayer of the dedicated band overlay, and that overlay
+/// must be ordered above the snapshot picture. Hosting the band on the snapshot
+/// view's own layer puts it underneath AppKit's picture layer (ef1f60e9).
+fn band_is_above_snapshot(
+    effect_view: &Retained<NSVisualEffectView>,
+    snapshot_view: &Retained<NSImageView>,
+    band_view: &Retained<NSView>,
+    band_layer: Option<&CALayer>,
+) -> bool {
+    let (Some(band_layer), Some(band_host)) = (band_layer, band_view.layer()) else {
+        return false;
+    };
+    layer_is_direct_sublayer(&band_host, band_layer)
+        && matches!(
+            (
+                subview_index(effect_view, snapshot_view),
+                subview_index(effect_view, band_view)
+            ),
+            (Some(snapshot), Some(band)) if band > snapshot
+        )
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct ChildVisibility {
+    snapshot_hidden: bool,
+    icon_hidden: bool,
+}
+
+/// The badge is part of every stand-in: it marks the window as a Spool proxy
+/// regardless of whether a snapshot has arrived yet.
+fn child_visibility(_content: &StandInContent) -> ChildVisibility {
+    ChildVisibility {
+        snapshot_hidden: false,
+        icon_hidden: false,
+    }
+}
+
+fn configure_effect_layer(layer: &CALayer, corner_radius: f64) {
+    layer.setMasksToBounds(true);
+    layer.setCornerRadius(corner_radius);
+}
+
+/// Resolves the owner process whose application icon becomes the stand-in badge.
+///
+/// The AX window snapshot is invalidated by every observed window change, and a
+/// full recapture can outlast the moment a stand-in is created. `live_window`
+/// therefore routinely fails right here, and a swallowed failure used to leave
+/// the badge without an image for the stand-in's whole lifetime. The
+/// WindowServer still reports the owner process for the same `CGWindowID`, so
+/// that record is the fallback. PID 0 is the kernel and never names a running
+/// application, so it counts as unresolved.
+fn badge_owner_pid(
+    stand_in: WindowId,
+    ax_lookup: impl FnOnce(WindowId) -> Result<Option<ProcessId>, ReadError>,
+    cg_lookup: impl FnOnce(WindowId) -> Result<Option<ProcessId>, ReadError>,
+) -> Option<ProcessId> {
+    ax_lookup(stand_in)
+        .ok()
+        .flatten()
+        .filter(|pid| pid.0 > 0)
+        .or_else(|| cg_lookup(stand_in).ok().flatten().filter(|pid| pid.0 > 0))
 }
 
 pub struct SystemStandInPresenter {
     marker: MainThreadMarker,
     desktop: super::SystemDesktop,
     presentation: StandInPresentationSpec,
+    controls: StandInControlsPresentationSpec,
     windows: BTreeMap<WindowId, StandInWindow>,
+    /// At most one Control Menu is open at a time, and it belongs to the
+    /// stand-in whose green control opened it.
+    menu: Option<super::standin_menu::StandInMenuPanel>,
+    menu_standin: Option<StandIn>,
 }
 
 impl SystemStandInPresenter {
     pub fn new(
         desktop: super::SystemDesktop,
         presentation: StandInPresentationSpec,
+        controls: StandInControlsPresentationSpec,
     ) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "SystemStandInPresenter must be constructed on the main thread".to_string()
@@ -52,7 +253,10 @@ impl SystemStandInPresenter {
             marker,
             desktop,
             presentation,
+            controls,
             windows: BTreeMap::new(),
+            menu: None,
+            menu_standin: None,
         })
     }
 
@@ -61,16 +265,18 @@ impl SystemStandInPresenter {
         let window = &standin.window;
         let behavior = window.collectionBehavior();
         let layer = standin.effect_view.layer();
+        let icon_frame = standin.icon_view.frame();
         Some(StandInWindowAttributes {
             window_id: WindowId(window.windowNumber().max(0) as u32),
             level: window.level() as i64,
             transient: behavior.contains(NSWindowCollectionBehavior::Transient),
             managed: behavior.contains(NSWindowCollectionBehavior::Managed),
             can_join_all_spaces: behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
+            animation_behavior: window.animationBehavior().0 as i64,
+            has_shadow: window.hasShadow(),
             corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
             masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
-            stretches_snapshot: standin.snapshot_view.imageScaling()
-                == NSImageScaling::ScaleAxesIndependently,
+            stretches_snapshot: standin.snapshot_view.imageScaling() == SNAPSHOT_IMAGE_SCALING,
             snapshot_fills_bounds: {
                 let frame = standin.snapshot_view.frame();
                 let bounds = standin.effect_view.bounds();
@@ -78,6 +284,60 @@ impl SystemStandInPresenter {
                     && frame.origin.y.abs() < f64::EPSILON
                     && (frame.size.width - bounds.size.width).abs() < f64::EPSILON
                     && (frame.size.height - bounds.size.height).abs() < f64::EPSILON
+            },
+            band: standin.controls.as_ref().map_or(
+                StandInBandAttributes {
+                    enabled: false,
+                    hidden: true,
+                    has_contents: false,
+                    frame: Rect::new(0.0, 0.0, 0.0, 0.0),
+                    above_snapshot: false,
+                },
+                |controls| StandInBandAttributes {
+                    enabled: controls.band_enabled(),
+                    hidden: controls.band_hidden(),
+                    has_contents: controls.band_has_contents(),
+                    frame: controls
+                        .band_frame()
+                        .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)),
+                    above_snapshot: band_is_above_snapshot(
+                        &standin.effect_view,
+                        &standin.snapshot_view,
+                        &standin.band_view,
+                        controls.band_layer(),
+                    ),
+                },
+            ),
+            controls_visible: standin
+                .controls
+                .as_ref()
+                .is_some_and(super::standin_controls::StandInControlLayers::controls_visible),
+            controls_opacity: standin
+                .controls
+                .as_ref()
+                .map(super::standin_controls::StandInControlLayers::controls_opacity)
+                .unwrap_or(0.0),
+            button_frames: standin
+                .controls
+                .as_ref()
+                .map(super::standin_controls::StandInControlLayers::button_frames)
+                .unwrap_or_default(),
+            menu_open: self.menu_standin == Some(stand_in) && self.menu_is_visible(),
+            badge: StandInBadgeAttributes {
+                frame: Rect::new(
+                    icon_frame.origin.x,
+                    icon_frame.origin.y,
+                    icon_frame.size.width,
+                    icon_frame.size.height,
+                ),
+                hidden: standin.icon_view.isHidden(),
+                has_image: standin.icon_view.image().is_some(),
+                owner_pid: standin.owner_pid,
+                above_snapshot: icon_is_above_snapshot(
+                    &standin.effect_view,
+                    &standin.snapshot_view,
+                    &standin.icon_view,
+                ),
             },
         })
     }
@@ -106,6 +366,17 @@ impl SystemStandInPresenter {
 
     pub fn presented_count(&self) -> usize {
         self.windows.len()
+    }
+
+    fn hide_control_menu(&mut self) {
+        if let Some(panel) = self.menu.as_mut() {
+            panel.hide();
+        }
+        self.menu_standin = None;
+    }
+
+    fn menu_is_visible(&self) -> bool {
+        self.menu.as_ref().is_some_and(|panel| panel.is_visible())
     }
 
     fn app_kit_rect(&self, rect: Rect) -> Result<NSRect, String> {
@@ -145,6 +416,7 @@ impl SystemStandInPresenter {
             };
             window.setOpaque(false);
             window.setBackgroundColor(Some(&NSColor::clearColor()));
+            window.setAnimationBehavior(STANDIN_ANIMATION_BEHAVIOR);
             window.setHasShadow(self.presentation.has_shadow);
             window.setLevel(super::presentation::window_level(
                 self.presentation.window_level,
@@ -160,29 +432,60 @@ impl SystemStandInPresenter {
             effect_view.setMaterial(super::presentation::material(self.presentation.material));
             effect_view.setBlendingMode(super::presentation::blending(self.presentation.blending));
             effect_view.setState(super::presentation::state(self.presentation.state));
+            effect_view.setAutoresizesSubviews(false);
             effect_view.setWantsLayer(true);
             if let Some(layer) = effect_view.layer() {
-                layer.setMasksToBounds(true);
-                layer.setCornerRadius(self.presentation.corner_radius);
+                configure_effect_layer(&layer, self.presentation.corner_radius);
             }
 
             let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
-            snapshot_view.setImageScaling(NSImageScaling::ScaleAxesIndependently);
+            snapshot_view.setImageScaling(SNAPSHOT_IMAGE_SCALING);
             let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
+            // Plain transparent views, ordered by subview order: the band sits
+            // above the picture and below the badge, the cluster above all.
+            let band_view = NSView::initWithFrame(NSView::alloc(self.marker), frame);
+            let controls_view = NSView::initWithFrame(NSView::alloc(self.marker), frame);
+            band_view.setAutoresizesSubviews(false);
+            controls_view.setAutoresizesSubviews(false);
             snapshot_view.setHidden(true);
             effect_view.addSubview(&snapshot_view);
+            effect_view.addSubview(&band_view);
             effect_view.addSubview(&icon_view);
+            effect_view.addSubview(&controls_view);
             window.setContentView(Some(&effect_view));
 
-            let pid = self
-                .desktop
-                .live_window(stand_in)
-                .ok()
-                .flatten()
-                .map(|live| live.window.pid.0)
-                .unwrap_or(0);
-            if let Some(application) =
-                NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+            snapshot_view.setWantsLayer(true);
+            band_view.setWantsLayer(true);
+            controls_view.setWantsLayer(true);
+            let controls = if self.controls.enabled {
+                match (band_view.layer(), controls_view.layer()) {
+                    (Some(band_layer), Some(control_layer)) => {
+                        Some(super::standin_controls::StandInControlLayers::new(
+                            self.controls,
+                            &band_layer,
+                            &control_layer,
+                        ))
+                    }
+                    _ => None,
+                }
+            } else {
+                None
+            };
+
+            let owner_pid = badge_owner_pid(
+                stand_in,
+                |stand_in| {
+                    self.desktop
+                        .live_window(stand_in)
+                        .map(|live| live.map(|live| live.window.pid))
+                },
+                |stand_in| {
+                    crate::cg::window_by_id(stand_in).map(|window| window.map(|window| window.pid))
+                },
+            );
+            if let Some(pid) = owner_pid
+                && let Some(application) =
+                    NSRunningApplication::runningApplicationWithProcessIdentifier(pid.0)
                 && let Some(icon) = application.icon()
             {
                 icon_view.setImage(Some(&icon));
@@ -195,6 +498,10 @@ impl SystemStandInPresenter {
                     effect_view,
                     snapshot_view,
                     icon_view,
+                    band_view,
+                    controls_view,
+                    owner_pid,
+                    controls,
                 },
             );
         }
@@ -219,23 +526,23 @@ impl StandInPresenter for SystemStandInPresenter {
         );
         window.effect_view.setFrame(bounds);
         if let Some(layer) = window.effect_view.layer() {
-            layer.setMasksToBounds(true);
-            layer.setCornerRadius(presentation.corner_radius);
+            configure_effect_layer(&layer, presentation.corner_radius);
         }
-        window.snapshot_view.setFrame(bounds);
-        let icon_side = bounds
-            .size
-            .width
-            .min(bounds.size.height)
-            .mul_add(presentation.icon_side_fraction, 0.0)
-            .min(presentation.icon_max_side);
-        window.icon_view.setFrame(NSRect::new(
-            NSPoint::new(
-                (bounds.size.width - icon_side) / 2.0,
-                (bounds.size.height - icon_side) / 2.0,
-            ),
-            NSSize::new(icon_side, icon_side),
-        ));
+        let (snapshot_frame, icon_frame) = resized_child_frames(bounds, presentation);
+        window.snapshot_view.setFrame(snapshot_frame);
+        window.icon_view.setFrame(icon_frame);
+        window.band_view.setFrame(bounds);
+        window.controls_view.setFrame(bounds);
+
+        let visibility = child_visibility(&content);
+        window.snapshot_view.setHidden(visibility.snapshot_hidden);
+        window.icon_view.setHidden(visibility.icon_hidden);
+        if let Some(controls) = window.controls.as_mut() {
+            controls.set_standin_size(spool_domain::Size::new(
+                bounds.size.width,
+                bounds.size.height,
+            ));
+        }
 
         match content {
             StandInContent::Snapshot(Some(screenshot)) => {
@@ -248,27 +555,316 @@ impl StandInPresenter for SystemStandInPresenter {
                 if let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) {
                     window.snapshot_view.setImage(Some(&image));
                 }
-                window.snapshot_view.setHidden(false);
+                if let Some(controls) = window.controls.as_mut() {
+                    controls.set_snapshot(&screenshot);
+                }
             }
             StandInContent::Snapshot(None) => {
                 // Keep the last frame while the worker refreshes the proxy. The
-                // image is stretched to the new bounds by AppKit.
-                window.snapshot_view.setHidden(false);
-            }
-            StandInContent::IconOnly => {
-                window.snapshot_view.setHidden(true);
+                // image is stretched to the new bounds by AppKit. With no frame
+                // yet this leaves the backdrop and badge visible.
             }
         }
         window.window.orderFrontRegardless();
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
+        // The menu is a child of the stand-in window; hiding the parent while
+        // leaving the panel ordered in would strand it on screen.
+        if self.menu_standin == Some(stand_in) {
+            self.hide_control_menu();
+        }
         if let Some(window) = self.windows.remove(&stand_in) {
             window.window.orderOut(None);
         }
     }
 
+    fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+        if let Some(controls) = self
+            .windows
+            .get_mut(&stand_in)
+            .and_then(|window| window.controls.as_mut())
+        {
+            controls.set_visible(visible);
+        }
+    }
+
+    fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+        if let Some(layers) = self
+            .windows
+            .get_mut(&stand_in)
+            .and_then(|window| window.controls.as_mut())
+        {
+            layers.present(&controls);
+        }
+    }
+
+    fn present_control_menu(
+        &mut self,
+        stand_in: StandIn,
+        menu: Option<StandInControlMenuPresentation>,
+    ) {
+        let Some(menu) = menu else {
+            self.hide_control_menu();
+            return;
+        };
+        let Some(parent) = self
+            .windows
+            .get(&stand_in)
+            .map(|window| window.window.clone())
+        else {
+            return;
+        };
+        let Ok(frame) = self.app_kit_rect(menu.rect) else {
+            return;
+        };
+        if self.menu.is_none() {
+            self.menu = Some(super::standin_menu::StandInMenuPanel::new(
+                self.marker,
+                &self.controls,
+            ));
+        }
+        if let Some(panel) = self.menu.as_mut() {
+            panel.show(self.marker, &menu, frame, &parent, &self.controls);
+        }
+        self.menu_standin = Some(stand_in);
+    }
+
     fn register_snapshot(&mut self, _stand_in: StandIn, _target: SnapshotTarget) {}
 
     fn unregister_snapshot(&mut self, _stand_in: StandIn) {}
+
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+        self.window_attributes(stand_in)
+            .map(|facts| facts.window_id)
+    }
+
+    fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        self.window_frame(stand_in)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        SNAPSHOT_IMAGE_SCALING, STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec,
+        badge_owner_pid, child_visibility, configure_effect_layer, resized_child_frames,
+    };
+    use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+    use objc2_quartz_core::CALayer;
+    use spool_domain::{ProcessId, ReadError, StandInContent, WindowId, WindowScreenshot};
+
+    fn assert_rect(actual: NSRect, expected: NSRect) {
+        assert_rect_close(actual, expected, f64::EPSILON);
+    }
+
+    fn assert_rect_close(actual: NSRect, expected: NSRect, tolerance: f64) {
+        assert!((actual.origin.x - expected.origin.x).abs() < tolerance);
+        assert!((actual.origin.y - expected.origin.y).abs() < tolerance);
+        assert!((actual.size.width - expected.size.width).abs() < tolerance);
+        assert!((actual.size.height - expected.size.height).abs() < tolerance);
+    }
+
+    #[test]
+    fn resized_standin_children_fill_new_content_bounds_without_new_snapshot() {
+        let presentation = StandInPresentationSpec::default();
+        let initial_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0));
+        let (initial_snapshot, _) = resized_child_frames(initial_bounds, presentation);
+        assert_rect(
+            initial_snapshot,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0)),
+        );
+
+        let resized_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0));
+        let (resized_snapshot, _) = resized_child_frames(resized_bounds, presentation);
+        assert_rect(
+            resized_snapshot,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0)),
+        );
+        assert_ne!(resized_snapshot.size.width, initial_snapshot.size.width);
+    }
+
+    #[test]
+    fn standin_snapshot_layer_fills_and_stretches_the_container_at_any_size() {
+        // Product spec: the snapshot is stretched across the stand-in bounds
+        // rather than letterboxed, at every container size. The capture side
+        // keeps the picture at the container aspect so the stretch stays
+        // visually proportional.
+        assert_eq!(
+            SNAPSHOT_IMAGE_SCALING,
+            NSImageScaling::ScaleAxesIndependently
+        );
+        let presentation = StandInPresentationSpec::default();
+        for (width, height) in [(320.0, 180.0), (640.0, 360.0), (800.0, 200.0)] {
+            let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(width, height));
+            let (snapshot, _) = resized_child_frames(bounds, presentation);
+            assert_rect(snapshot, bounds);
+            assert_eq!(snapshot.size.width, width);
+            assert_eq!(snapshot.size.height, height);
+        }
+    }
+
+    #[test]
+    fn tall_snapshot_stretches_across_a_short_wide_standin_instead_of_fitting() {
+        // Owner-decided presentation: a tall portrait capture (Telegram parks
+        // at 380x589 points) shown in a short, wide stand-in rect is stretched
+        // to fill the whole rect — it is never aspect-fit (which would leave
+        // side bars) and never cropped. Only `ScaleAxesIndependently` does
+        // this, and the image view covers exactly the bounds regardless of the
+        // image's own aspect.
+        assert_eq!(
+            SNAPSHOT_IMAGE_SCALING,
+            NSImageScaling::ScaleAxesIndependently
+        );
+        assert_ne!(
+            SNAPSHOT_IMAGE_SCALING,
+            NSImageScaling::ScaleProportionallyUpOrDown
+        );
+        let presentation = StandInPresentationSpec::default();
+        let tall_snapshot_points = NSSize::new(380.0, 589.0);
+        let short_wide_bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 120.0));
+        let (snapshot, _) = resized_child_frames(short_wide_bounds, presentation);
+        assert_rect(snapshot, short_wide_bounds);
+        let width_scale = snapshot.size.width / tall_snapshot_points.width;
+        let height_scale = snapshot.size.height / tall_snapshot_points.height;
+        assert!(
+            (width_scale - height_scale).abs() > 0.5,
+            "the stand-in must not fit proportionally ({width_scale} vs {height_scale})"
+        );
+    }
+
+    #[test]
+    fn standin_badge_centers_a_capped_icon_on_a_large_container() {
+        let bounds = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(320.0, 180.0));
+        let (_, badge) = resized_child_frames(bounds, StandInPresentationSpec::default());
+
+        assert_rect(
+            badge,
+            NSRect::new(NSPoint::new(136.0, 66.0), NSSize::new(48.0, 48.0)),
+        );
+    }
+
+    #[test]
+    fn standin_badge_scales_with_the_container_short_side_and_stays_centered() {
+        let presentation = StandInPresentationSpec::default();
+        let small = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(120.0, 100.0));
+        let (_, small_badge) = resized_child_frames(small, presentation);
+        assert_rect_close(
+            small_badge,
+            NSRect::new(NSPoint::new(40.0, 30.0), NSSize::new(40.0, 40.0)),
+            1e-9,
+        );
+
+        let wide = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 200.0));
+        let (_, wide_badge) = resized_child_frames(wide, presentation);
+        assert_rect(
+            wide_badge,
+            NSRect::new(NSPoint::new(376.0, 76.0), NSSize::new(48.0, 48.0)),
+        );
+    }
+
+    #[test]
+    fn standin_badge_stays_visible_before_and_after_a_snapshot_arrives() {
+        let without_snapshot = child_visibility(&StandInContent::Snapshot(None));
+        let with_snapshot = child_visibility(&StandInContent::Snapshot(Some(WindowScreenshot {
+            data: vec![0],
+            pixel_width: 1,
+            pixel_height: 1,
+        })));
+
+        assert!(!without_snapshot.icon_hidden);
+        assert!(!with_snapshot.icon_hidden);
+        assert!(!without_snapshot.snapshot_hidden);
+        assert!(!with_snapshot.snapshot_hidden);
+    }
+
+    #[test]
+    fn effect_layer_keeps_clip_and_corner_radius_after_resize() {
+        let layer = CALayer::new();
+        configure_effect_layer(&layer, 10.0);
+        layer.setFrame(NSRect::new(
+            NSPoint::new(0.0, 0.0),
+            NSSize::new(800.0, 200.0),
+        ));
+
+        assert!(layer.masksToBounds());
+        assert!((layer.cornerRadius() - 10.0).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn badge_owner_pid_prefers_the_accessibility_snapshot() {
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |window| {
+                assert_eq!(window, WindowId(7));
+                Ok(Some(ProcessId(42)))
+            },
+            |_| panic!("the WindowServer fallback must not run when AX resolved the owner"),
+        );
+
+        assert_eq!(owner, Some(ProcessId(42)));
+    }
+
+    #[test]
+    fn badge_owner_pid_falls_back_to_the_window_server_when_ax_is_invalidated() {
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |_| {
+                Err(ReadError::Unavailable(
+                    "AX window snapshot was invalidated".into(),
+                ))
+            },
+            |window| {
+                assert_eq!(window, WindowId(7));
+                Ok(Some(ProcessId(42)))
+            },
+        );
+
+        assert_eq!(owner, Some(ProcessId(42)));
+    }
+
+    #[test]
+    fn badge_owner_pid_treats_kernel_pid_zero_as_unresolved() {
+        // The old code turned an unavailable AX read into pid 0 and asked
+        // NSRunningApplication for it, which never resolves. PID 0 must count as
+        // "no owner" so the WindowServer fallback is still consulted.
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |_| Ok(Some(ProcessId(0))),
+            |_| Ok(Some(ProcessId(42))),
+        );
+
+        assert_eq!(owner, Some(ProcessId(42)));
+    }
+
+    #[test]
+    fn badge_owner_pid_is_none_when_neither_source_names_a_process() {
+        let owner = badge_owner_pid(
+            WindowId(7),
+            |_| Ok(None),
+            |_| Err(ReadError::Unavailable("CoreGraphics window list".into())),
+        );
+
+        assert_eq!(owner, None);
+    }
+
+    #[test]
+    fn standin_collection_behavior_binds_to_single_space_without_all_spaces() {
+        let behavior = super::super::presentation::behavior(
+            StandInPresentationSpec::default().collection_behavior,
+        );
+        assert!(behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::Transient));
+        assert!(behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle));
+        assert!(!behavior.contains(objc2_app_kit::NSWindowCollectionBehavior::CanJoinAllSpaces));
+    }
+
+    #[test]
+    fn standin_windows_select_the_explicit_no_animation_behavior() {
+        assert_eq!(STANDIN_ANIMATION_BEHAVIOR, NSWindowAnimationBehavior::None);
+        assert_ne!(
+            STANDIN_ANIMATION_BEHAVIOR,
+            NSWindowAnimationBehavior::Default
+        );
+    }
 }

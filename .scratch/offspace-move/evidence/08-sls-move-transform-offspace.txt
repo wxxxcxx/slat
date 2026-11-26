@@ -1,0 +1,3 @@
+{"after":[520,280,700,420],"before":[520,280,700,420],"cmd":"sls-move","mainCid":19550323,"moveError":0,"onscreen":false,"ownerCid":19406051,"ownerError":0,"ownerMoveError":268435459,"requested":[500,500],"spaces":[3987],"wid":194731}
+{"after":[520,280,700,420],"before":[520,280,700,420],"cmd":"sls-transform","error":0,"getError":0,"requested":[80,40],"transformReadBack":[1,0,0,1,-520,-280],"wid":194731}
+{"cg":[520,280,700,420],"onscreen":false,"spaces":[3987],"wid":194731}

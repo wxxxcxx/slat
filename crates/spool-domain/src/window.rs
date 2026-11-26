@@ -26,6 +26,11 @@ pub struct LiveWindow {
     pub frame: Option<Rect>,
     pub title: Option<String>,
     pub subrole: Option<String>,
+    /// Raw `AXIdentifier` when Accessibility exposes it. Auxiliary panels such
+    /// as the system Open/Save panels keep a stable identifier even when their
+    /// subrole varies across presentation modes.
+    pub identifier: Option<String>,
+    pub has_titlebar: bool,
     pub is_movable: bool,
     pub is_resizable: bool,
     pub is_minimized: bool,
@@ -49,6 +54,84 @@ impl LiveWindow {
     pub fn is_on_screen(&self) -> bool {
         self.window.is_on_screen
     }
+
+    /// A normal-layer window that is currently visible enough to receive a
+    /// layout write. Tiling eligibility adds the standard-window shape checks.
+    pub fn is_layout_writable(&self) -> bool {
+        self.window.is_on_screen && self.is_layout_writable_ignoring_on_screen()
+    }
+
+    /// Whether the window remains open and eligible to stay in an inactive
+    /// Known Space's roster. WindowServer clears `is_on_screen` for windows on
+    /// non-visible Spaces, so off-Space retention must not treat `is_on_screen
+    /// == false` as vanished or hidden.
+    pub fn is_layout_writable_ignoring_on_screen(&self) -> bool {
+        self.window.layer == WindowLayer::Normal
+            && !self.is_minimized
+            && !self.is_full_screen
+            && !self.is_hidden
+    }
+
+    /// The Window Chain's entry whitelist. Dialog-like auxiliary windows are
+    /// excluded by requiring the exact standard-window subrole.
+    pub fn is_standard_window(&self) -> bool {
+        self.subrole.as_deref() == Some(["AX", "StandardWindow"].concat().as_str())
+    }
+
+    pub fn is_tiling_eligible(&self) -> bool {
+        self.is_layout_writable()
+            && self.is_resizable
+            && self.has_titlebar
+            && self.is_standard_window()
+    }
+
+    /// Whether this read carried any Accessibility fact for the window.
+    ///
+    /// A read that could identify the CoreGraphics window but not its AX
+    /// element (the adapter's `facts: None`) produces a window whose
+    /// AX-derived fields all sit at their defaults: no title, no subrole, not
+    /// resizable, no titlebar. That is a *missing* fact, not a window
+    /// reporting itself as unidentified. Callers that would otherwise change
+    /// retained state from these defaults must wait for a readable read
+    /// (ADR-0032 constraint 3: a failed read is not "no change").
+    ///
+    /// `frame` is deliberately not consulted: it has a CoreGraphics source of
+    /// its own (ADR-0032's CG-bounds-first rule), so a frame alone does not
+    /// prove the AX element was read.
+    pub fn has_accessibility_facts(&self) -> bool {
+        self.title.is_some()
+            || self.subrole.is_some()
+            || self.identifier.is_some()
+            || self.has_titlebar
+            || self.is_movable
+            || self.is_resizable
+            || self.is_minimized
+            || self.is_full_screen
+    }
+}
+
+/// Which source can answer a window's size limits on this host.
+///
+/// `AXMinSize` / `AXMaxSize` are absent from every macOS 27 window element the
+/// AX survey probed (five applications, ten reads per attribute wherever a
+/// window was reachable, none among the 28–29 attribute names). Accessibility
+/// answers `kAXErrorAttributeUnsupported` (-25205), so the platform adapter
+/// learns once per process that those attributes cannot answer, and the
+/// WindowServer's own constraint query remains the only source.
+///
+/// This is a capability fact for diagnostics only. Layout decisions keep using
+/// [`WindowLimits`] with its existing `*_known` semantics: an unknown minimum
+/// falls back to the live frame as the projection (which can produce a
+/// Snapshot Proxy), and an unknown maximum is unbounded for that pass only.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum WindowLimitsAvailability {
+    /// No probe has run yet, or the probe could not conclude.
+    #[default]
+    Unknown,
+    /// Accessibility answered at least one of `AXMinSize` / `AXMaxSize`.
+    Accessibility,
+    /// Neither attribute is supported; the WindowServer is the only source.
+    WindowServerOnly,
 }
 
 /// Per-dimension constraint fact.
@@ -572,6 +655,8 @@ mod tests {
             frame: Some(Rect::new(10.0, 20.0, 300.0, 400.0)),
             title: None,
             subrole: Some("standard".into()),
+            identifier: None,
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,
@@ -581,5 +666,41 @@ mod tests {
         assert_eq!(live.id(), WindowId(7));
         assert_eq!(live.app_name(), Some("Synthetic"));
         assert_eq!(live.layer(), WindowLayer::Normal);
+    }
+
+    #[test]
+    fn inactive_space_offscreen_window_is_writable_ignoring_on_screen() {
+        let mut live = LiveWindow {
+            window: window(
+                8,
+                9,
+                WindowLayer::Normal,
+                false,
+                Some(Rect::new(1.0, 2.0, 300.0, 400.0)),
+            ),
+            frame: Some(Rect::new(10.0, 20.0, 300.0, 400.0)),
+            title: None,
+            subrole: Some(["AX", "StandardWindow"].concat()),
+            identifier: None,
+            has_titlebar: true,
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        };
+        assert!(!live.is_layout_writable());
+        assert!(live.is_layout_writable_ignoring_on_screen());
+
+        live.is_minimized = true;
+        assert!(!live.is_layout_writable_ignoring_on_screen());
+        live.is_minimized = false;
+
+        live.is_full_screen = true;
+        assert!(!live.is_layout_writable_ignoring_on_screen());
+        live.is_full_screen = false;
+
+        live.is_hidden = true;
+        assert!(!live.is_layout_writable_ignoring_on_screen());
     }
 }

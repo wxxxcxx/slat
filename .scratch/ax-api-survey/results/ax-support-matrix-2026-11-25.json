@@ -1,0 +1,1200 @@
+{
+  "apps" : [
+    {
+      "app" : "Window Server",
+      "enhancedUICode" : -25204,
+      "focusedWindowCode" : -25204,
+      "hiddenCode" : -25204,
+      "pid" : 419,
+      "windowCount" : 0,
+      "windows" : [
+
+      ],
+      "windowsCode" : -25204
+    },
+    {
+      "app" : "spool",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : false,
+      "focusedWindowCode" : -25212,
+      "hiddenCode" : 0,
+      "pid" : 29310,
+      "windowCount" : 5,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXSystemDialog",
+          "title" : "",
+          "windowID" : 191058
+        },
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "title" : "",
+          "windowID" : 191075
+        },
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "title" : "",
+          "windowID" : 191055
+        }
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Telegram",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : true,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 1019,
+      "windowCount" : 1,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton",
+            "AXIdentifier"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : 0,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "title" : "Telegram @ W ϟ",
+          "windowID" : 74
+        }
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "FlClash",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : false,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 37879,
+      "windowCount" : 1,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton",
+            "AXIdentifier"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : 0,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "title" : "FlClash",
+          "windowID" : 2776
+        }
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Activity Monitor",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : false,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 1023,
+      "windowCount" : 1,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton",
+            "AXIdentifier"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : 0,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "title" : "Activity Monitor – All Processes",
+          "windowID" : 98
+        }
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Google Chrome",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : true,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 86264,
+      "windowCount" : 1,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "title" : "leviathan - Proxmox Virtual Environment - Google Chrome - W",
+          "windowID" : 156772
+        }
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Ghostty",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : false,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 1021,
+      "windowCount" : 0,
+      "windows" : [
+
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Terminal",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : false,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 53953,
+      "windowCount" : 1,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton",
+            "AXIdentifier"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : 0,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "title" : "Terminal — -zsh — 91×54",
+          "windowID" : 182650
+        }
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "微信",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : true,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 26141,
+      "windowCount" : 1,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : 0,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXStandardWindow",
+          "title" : "微信",
+          "windowID" : 189081
+        }
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Orca",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : true,
+      "focusedWindowCode" : 0,
+      "hiddenCode" : 0,
+      "pid" : 47110,
+      "windowCount" : 0,
+      "windows" : [
+
+      ],
+      "windowsCode" : 0
+    },
+    {
+      "app" : "Notification Center",
+      "enhancedUICode" : 0,
+      "enhancedUIValue" : false,
+      "focusedWindowCode" : -25212,
+      "hiddenCode" : 0,
+      "pid" : 1077,
+      "windowCount" : 4,
+      "windows" : [
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "title" : "小鲸卡流量",
+          "windowID" : 65
+        },
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "title" : "Date",
+          "windowID" : 64
+        },
+        {
+          "actionNames" : [
+            "AXRaise"
+          ],
+          "attributeNames" : [
+            "AXFocused",
+            "AXFullScreen",
+            "AXTitle",
+            "AXChildrenInNavigationOrder",
+            "AXFrame",
+            "AXPosition",
+            "AXGrowArea",
+            "AXMinimizeButton",
+            "AXDocument",
+            "AXSections",
+            "AXCloseButton",
+            "AXMain",
+            "AXActivationPoint",
+            "AXFullScreenButton",
+            "AXProxy",
+            "AXDefaultButton",
+            "AXMinimized",
+            "AXChildren",
+            "AXRole",
+            "AXParent",
+            "AXTitleUIElement",
+            "AXCancelButton",
+            "AXModal",
+            "AXSubrole",
+            "AXZoomButton",
+            "AXRoleDescription",
+            "AXSize",
+            "AXToolbarButton"
+          ],
+          "reads" : [
+            {
+              "code" : -25205,
+              "name" : "AXMinSize"
+            },
+            {
+              "code" : -25205,
+              "name" : "AXMaxSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXPosition"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSize"
+            },
+            {
+              "code" : 0,
+              "name" : "AXTitle"
+            },
+            {
+              "code" : 0,
+              "name" : "AXSubrole"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXIdentifier"
+            },
+            {
+              "code" : -25212,
+              "name" : "AXCloseButton"
+            },
+            {
+              "code" : 0,
+              "name" : "AXMinimized"
+            },
+            {
+              "code" : 0,
+              "name" : "AXFullScreen"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXPosition)"
+            },
+            {
+              "code" : 0,
+              "name" : "AXUIElementIsAttributeSettable(AXSize)"
+            }
+          ],
+          "subrole" : "AXUnknown",
+          "title" : "Status",
+          "windowID" : 63
+        }
+      ],
+      "windowsCode" : 0
+    }
+  ],
+  "date" : "2026-11-25T01:07:18Z",
+  "macOS" : "Version 27.0.1 (Build 26A434)"
+}

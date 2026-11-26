@@ -1,0 +1,82 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "ee881c7181cbd5566b5f2fcccf2f0bdbe9c4376e",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED",
+    "input-monitoring": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Alt+Enter is a typed maximize hotkey action with the bundled alt+return binding and a typed maximize RPC routed through the existing spool-rpc-v1 surface.",
+      "status": "PASS",
+      "detail": "HotkeyCommand::Maximize routes to RPCMethod::Maximize; the generated Swift protocol and IPC contract count include the new method; the bundled default Lua file has the alt+enter binding."
+    },
+    {
+      "check": "Maximize consumes Alt+Enter only while the system-focused window belongs to the current Known Space, and leaves unmanaged front applications untouched.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_hotkey_is_consumed_for_a_managed_focus_and_passed_through_otherwise covers managed focus, unmanaged focus, and unmanaged front focus while Maximize is active."
+    },
+    {
+      "check": "A tiled target fills the display visibleFrame, other managed windows use offscreen park, the durable layer truth stays unchanged, and exit rebuilds the current chain.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them checks the visible-frame target, interactive offscreen writes, unchanged chain/profile/focus/floating truth, and chain-based exit geometry."
+    },
+    {
+      "check": "A floating target enters Maximize without leaving its Floating Layer, then returns to the recorded frame with unchanged stack and recency order.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_floating_target_returns_to_its_frame_without_touching_layer_order_or_recency covers the target frame, user_floating membership, Floating Layer order, and MRU order."
+    },
+    {
+      "check": "A proxy-covered target is revealed before its frame write, the stand-in remains through the write, and it is dismissed on the next pass; refused writes keep the stand-in and exit restores proxy presentation.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame and maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused cover the observable event order and proxy exit state."
+    },
+    {
+      "check": "A refused maximize write has no wait or readback and the next dirty reconcile retries the same idempotent interactive target.",
+      "status": "PASS",
+      "detail": "engine_host::tests::maximize_refused_target_is_retried_by_the_next_dirty_reconcile_without_readback_writes asserts the retry happens on the dirty pass, uses the interactive writer, and never switches to the settled readback layout."
+    },
+    {
+      "check": "Maximize uses InstantTransition and does not introduce animation, native fullscreen, or a CLI entry.",
+      "status": "PASS",
+      "detail": "The domain maximize layout test asserts every transition is TransitionKind::Instant; the RPC surface adds no CLI command and no fullscreen/activation API."
+    }
+  ],
+  "remaining_boundaries": [
+    "Real Alt+Enter consumption and pass-through, AX visibleFrame writes, WindowServer layering, and the empty-gap visual result were not executed on a real desktop; accessibility and input-monitoring are BLOCKED in this environment.",
+    "Ticket 01 keeps its real-machine acceptance line unchecked as 待人工验收; deterministic tests and IPC checks are not presented as real-machine PASS."
+  ]
+}

@@ -1,0 +1,4 @@
+before=Optional((333.0, 244.0, 700.0, 420.0))
+translate err=0 getErr=0 read=(1.0,0.0,0.0,1.0,-333.0,-244.0) after=Optional((333.0, 244.0, 700.0, 420.0))
+scale err=0 getErr=0 read=(1.0,0.0,0.0,1.0,-333.0,-244.0) after=Optional((333.0, 244.0, 700.0, 420.0))
+{"cg":[333,244,700,420],"onscreen":false,"spaces":[3987],"wid":194731}

@@ -1,10 +1,11 @@
 # 05: 窗口层序进入 Desktop Reading
 
+Status: resolved
+
 **需要构建：** 真实窗口拖动只通过 `Desktop Reading` 获取光标下的窗口层序，并选择最靠前、属于当前 `Container Tree` 的窗口。Spool 覆盖层、替身、浮动窗口和无关窗口不会导致选错对象，测试可由 `FakeDesktop` 预设层序而不启动真实 WindowServer。
 
 **阻塞于：** 01 — 锁定 daemon 的 AppKit 事件入口先决条件
 
-**状态：** resolved
 
 - [x] `Desktop Reading` 提供只读能力：给定引擎坐标中的点，返回该点下窗口 ID 的从前到后顺序。
 - [x] 生产读数由系统能力层实现，WindowServer 层序读取不会出现在协调器或引擎的其他位置；协调器不得直接调用 `CGWindowListCopyWindowInfo`。

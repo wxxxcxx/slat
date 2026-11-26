@@ -97,4 +97,28 @@ mod tests {
         assert!(text.contains(r#""subsystem":"com.spool""#));
         assert!(text.contains(r#""category":"capture""#));
     }
+
+    #[test]
+    fn standin_space_diagnostics_use_their_own_category() {
+        let path = std::env::temp_dir().join(format!(
+            "spool-standin-space-diagnostics-{}-{}.log",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        let diagnostics = FileDiagnostics::new(&path, DiagnosticCategory::StandinSpace);
+        assert_eq!(diagnostics.category(), DiagnosticCategory::StandinSpace);
+        diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            "stand-in Space mismatch detected",
+            BTreeMap::new(),
+            BTreeMap::new(),
+        ));
+        let text = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        assert!(text.contains(r#""category":"standin-space""#));
+        assert!(!text.contains(r#""category":"engine""#));
+    }
 }

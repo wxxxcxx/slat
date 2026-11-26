@@ -4,6 +4,7 @@
 
 Blocked by: 01 强类型热键命令与共享 action 描述
 
+Evidence: .scratch/container-commands/evidence.json
 Requires: multi_display
 
 Status: resolved

@@ -1,10 +1,11 @@
 # 03: Visible Space 的完整对账与首次可见同步
 
+Status: resolved
+
 **需要构建：** 引擎能明确计算 Visible Space 集合，对所有当前可见 Space 执行完整 Reconcile / Sync Tick 与实际窗口写入；不可见 Space 只做成员对账。一个 Space 首次变为可见时，无论是否收到额外窗口事实，都自动补一趟完整对账。
 
 **阻塞于：** 02 — 所有 Known Space 的全局成员对账
 
-**状态：** resolved
 
 - [x] 引擎通过 Desktop Reading 计算 Visible Space 集合，并为后续多显示器扩展保留集合语义，而不是继续假设只有一个全局当前 Space。
 - [x] 对每个 Visible Space 执行完整成员对账、完整 Sync Tick、布局计算和真实窗口写入；对不可见 Space 只保留已有的内存成员对账。

@@ -1,10 +1,11 @@
 # 02: 增加批量 live-window 读取并迁移布局热路径
 
+Status: resolved
+
 **需要构建：** 当一趟布局需要多个窗口的实时状态时，系统能力层可以用一次 WindowServer 批量快照补齐几何，再合并现有 AX 语义；批量能力缺失或单项失败时仍按原规则回退，用户看到的布局结果与当前实现一致。
 
 **阻塞于：** 01 - 建立 WindowServerAccess 并打通单窗口 frame 私有读取
 
-**状态：** resolved
 
 - [x] 读数语义接口提供按 WindowID 索引的批量活窗口读取，并为旧实现提供逐窗口默认回退。
 - [x] 生产实现用一次 WindowServer 查询读取一组窗口 frame，不再为同一趟布局逐窗口支付单次 WindowServer 查询。
@@ -25,3 +26,7 @@
 - `swift test --package-path .`：259 tests / 45 suites，全绿。
 
 未覆盖：最低支持 macOS 14 的批量私有符号矩阵仍需后续真机验收；当前机器只验证了 macOS 27。
+
+## Comments
+
+- 分诊（2026-11-21）：批量私有 frame 读取未随 Rust rewrite 保留；`system_desktop` 的 `live_windows` 现在是一次 CG 元数据查询加逐窗口 AX 事实，而不是 `SLSWindowQueryWindows` 批量 frame。

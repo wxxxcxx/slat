@@ -22,7 +22,7 @@
 
 - 新增 `spool reconcile` 和默认 `⌥⌘R`。它们请求一趟完整 `Reconcile / Sync Tick`，保留现有 `Container Tree`、槽位与比例。
 - 删除面向用户的 `Retile` 命令、RPC、`KeyBinding` action、默认绑定、菜单项和当前文档入口。启动与重新启用仍由内部 `retileAll()` 建树。
-- Manual Reconcile 不绕过 `Gate`：可行时立即执行；`Gate` 关闭时保留 `Dirty Mark` 并返回 `queued`；平铺暂停时返回 `disabled`，不执行也不新增脏标记。
+- Manual Reconcile 不绕过 `Gate`：可行时立即执行；`Gate` 关闭时保留 `Dirty Mark` 并返回 `queued`；平铺暂停时返回 `disabled`，不执行也不新增脏标记。（2026-11-24 扩展：成员事实不可读时在同一请求内有界重读，仍不可读则返回 `retrying` 并置入重试标记，见 `.scratch/layout-core/issues/02-manual-reconcile-retries-unreadable-membership.md`。）
 - 不增加自动低频对账。系统事件仍是 best effort；漏报由用户显式触发 Manual Reconcile。
 - 把窗口层序加入 `Desktop Reading`。生产实现仍使用 WindowServer，但引擎只经注入的读数 port 获取事实；测试由 `FakeDesktop` 预设层序。
 - 拖动期间不纠正、不换位、不因为“发生了一个手势”额外置脏；拖动产生的真实窗口事实仍走正常置脏路径，但被 `dragging` 闸门挡住，松手后由下一趟对账处理。
@@ -46,7 +46,7 @@
 15. 作为一个暂停了平铺的用户，我想让 Manual Reconcile 不执行任何布局写入，以便停用语义仍然严格。
 16. 作为一个暂停了平铺的用户，我想让 Manual Reconcile 不新增脏标记，以便之后重新启用不会误以为出现了一次待处理的外部变化。
 17. 作为一个重新启用平铺的用户，我想让 Spool 内部调用 `retileAll()` 建立初始树，以便启用行为保持现状。
-18. 作为一个命令行用户，我想让 `spool reconcile` 在请求成功时返回成功退出码，并显示 `ran`、`queued` 或 `disabled`，以便脚本和人都能区分执行结果。
+18. 作为一个命令行用户，我想让 `spool reconcile` 在请求成功时返回成功退出码，并显示 `ran`、`queued`、`disabled` 或成员事实不可读时的 `retrying`，以便脚本和人都能区分执行结果。
 19. 作为一个命令行用户，我想让 `queued` 和 `disabled` 作为有效结果而不是传输失败，以便重试逻辑不会把正常的闸门状态当成错误。
 20. 作为一个热键用户，我想让 `reconcile` 使用和 CLI 相同的调度判据，以便两个入口不会产生不同结果。
 21. 作为一个升级 Spool 的用户，我想让 `cmd+alt+r` 继续存在但改绑到 `reconcile`，以便熟悉的快捷键仍然能手工恢复。
@@ -92,6 +92,7 @@
 - `ran`：两扇 `Gate` 都开，请求的执行在返回前已经运行一趟完整对账。
 - `queued`：至少一扇 `Gate` 关闭；请求不执行，`Dirty Mark` 必须保留，返回后由下一趟定时检查处理。
 - `disabled`：平铺处于暂停状态；请求不执行，也不新增 `Dirty Mark`。
+- `retrying`（2026-11-24 扩展）：请求已执行，但成员事实在有界重读后仍不可读；请求不新增 `completedReconciles`，而是置 `ReconcileFactsUnreadable` 脏标记，由下一趟 `Engine Loop` 经快照闸门重试。
 
 `LayoutScheduler` 仍是“什么时候跑”的唯一决定者。Manual Reconcile 只能向它提交请求；协调器不复制闸门判断。闸门全开时请求即使当前不脏也必须执行一次；闸门关闭时重复请求与一次请求等价。
 
@@ -100,7 +101,7 @@
 ### CLI、RPC、热键与配置
 
 - 新增 CLI 命令 `spool reconcile`。
-- 新增 RPC method `reconcile`；成功响应使用 `status = "ran" | "queued" | "disabled"`。
+- 新增 RPC method `reconcile`；成功响应使用 `status = "ran" | "queued" | "disabled" | "retrying"`。
 - 删除 RPC method `retile`。旧客户端发送 `retile` 时走 unknown method，不做兼容别名。
 - 删除 `HotkeyAction.retile`，新增 `HotkeyAction.reconcile`；默认 chord 仍是 `cmd+alt+r`。
 - 默认 Lua 配置把 `cmd+alt+r` 绑定到 `reconcile`。
@@ -113,7 +114,7 @@
 
 Manual Reconcile 必须有机会让协调器返回 `queued`。服务端现有的“浮动几何结算中拒绝大多数请求”预检查不能把 `reconcile` 变成 `busy` 或通用失败；它应让请求进入调度判定。若请求实际到达时闸门仍关闭，响应是无错误的 `queued`。
 
-`disabled` 同样是协议层成功响应，不是 RPC failure。CLI 对三种结果都使用成功退出码；它只把传输失败、unknown method 或协议损坏视为失败。
+`disabled` 与 `retrying` 同样是协议层成功响应，不是 RPC failure。CLI 对这些结果都使用成功退出码；它只把传输失败、unknown method 或协议损坏视为失败。
 
 ### 窗口层序读取
 

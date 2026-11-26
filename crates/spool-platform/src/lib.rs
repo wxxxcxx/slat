@@ -2,18 +2,24 @@
 
 mod accessibility;
 mod appkit;
+mod backdrop;
 mod cg;
-mod focus_backdrop;
 mod hotkeys;
+mod input_shape;
+mod overlay;
 mod presentation;
 mod skylight;
+mod standin_controls;
+mod standin_menu;
 mod system_capture;
 mod system_desktop;
 mod system_event_sources;
 mod system_interaction;
 mod system_observation;
+mod system_stage_manager;
 mod system_standin;
 mod system_window_writer;
+mod window_snapshot;
 mod window_space_worker;
 
 use dispatch2::{DispatchQueue, DispatchTime};
@@ -27,14 +33,17 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 pub use appkit::{ExitSignalSources, install_exit_signal_sources};
-pub use focus_backdrop::SystemFocusBackdrop;
+pub use backdrop::SystemBackdrop;
 pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::{SystemEventSources, SystemPointerInput};
 pub use system_interaction::{InteractionWindowAttributes, SystemInteraction};
 pub use system_observation::SystemWindowObserver;
-pub use system_standin::{StandInWindowAttributes, SystemStandInPresenter};
+pub use system_stage_manager::SystemStageManagerObserver;
+pub use system_standin::{
+    StandInBadgeAttributes, StandInBandAttributes, StandInWindowAttributes, SystemStandInPresenter,
+};
 pub use system_window_writer::SystemWindowWriter;
 
 /// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.

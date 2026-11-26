@@ -137,6 +137,11 @@ def read_log(path: Path) -> str:
         return ""
 
 
+def read_profile_ratios(path: Path, space_id: str) -> list[float]:
+    payload = json.loads(path.read_text())
+    return payload["spaces"][space_id]
+
+
 def assert_log_stages(path: Path) -> None:
     text = read_log(path)
     for stage in ("appkit_ready", "ipc_ready", "rpc_answered", "stopped"):
@@ -166,11 +171,45 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert status["data"]["schema"] == "spool-rpc-v1"
         assert status["data"]["managedWindows"] == "0"
         assert status["data"]["tilingEnabled"] is True
+        # A missing config is a supported state: the daemon runs on the bundled
+        # defaults and never creates init.lua. Assert the defaults actually
+        # reached the engine instead of asserting a file exists.
         config_path = root / "init.lua"
-        if not config_path.exists():
-            raise AssertionError("the Rust daemon did not create its bundled init.lua")
-        if '"configGap":12' not in read_log(log_path):
-            raise AssertionError("the Rust daemon did not load the shared LayoutConfig value")
+        if config_path.exists():
+            raise AssertionError(
+                "the Rust daemon must not create init.lua for a missing config"
+            )
+        if (
+            "using built-in defaults (the file is not created automatically)"
+            not in read_log(root / "daemon.out")
+        ):
+            raise AssertionError(
+                "the Rust daemon did not report built-in defaults for a missing config"
+            )
+        start = next(
+            (
+                json.loads(line)["fields"]
+                for line in read_log(log_path).splitlines()
+                if '"stage":"start"' in line
+            ),
+            None,
+        )
+        if start is None:
+            raise AssertionError("the Rust daemon did not log its startup config")
+        if start["config"] != str(config_path):
+            raise AssertionError(f"daemon read the wrong config path: {start['config']!r}")
+        if start["configSpacePadding"] != {"top": 6, "bottom": 6, "left": 6, "right": 6}:
+            raise AssertionError(
+                f"daemon did not resolve the default space padding: {start['configSpacePadding']!r}"
+            )
+        if start["configContainerPadding"] != 6:
+            raise AssertionError(
+                f"daemon did not resolve the default container padding: {start['configContainerPadding']!r}"
+            )
+        if start["keyBindings"] <= 0:
+            raise AssertionError(
+                "daemon did not resolve the bundled default keybindings"
+            )
 
         status_cli = run([str(binary), "status"], env=env)
         assert "Daemon State (via Local IPC):      🟢 Active" in status_cli.stdout
@@ -194,6 +233,9 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert quit_response["success"] is True
         assert quit_response["data"] == {"status": "shutting_down", "unrestored": 0}
         wait_exit(daemon, 0)
+        assert not config_path.exists(), (
+            "a full daemon lifecycle must never create init.lua"
+        )
         assert not socket_path.exists(), "quit must remove the socket"
         assert_log_stages(log_path)
         text = read_log(log_path)
@@ -413,7 +455,7 @@ def read_json_lines(path: Path) -> list[dict]:
 
 
 def real_app_menu_all_actions(root: Path) -> None:
-    """Drive every real App menu action and all 11 RPCs over the staged Rust UDS."""
+    """Drive every real App menu action and the App-visible RPC surface over the staged Rust UDS."""
     socket_path = root / "spool.sock"
     log_path = root / "daemon.log"
     report_path = root / "app-report.jsonl"
@@ -449,11 +491,18 @@ def real_app_menu_all_actions(root: Path) -> None:
             "Focus Right",
             "Focus Up",
             "Focus Down",
-            "Focus Parent (Wrap Bubble)",
-            "Focus Child",
+            "Focus Previous",
+            "Focus Next",
+            "Focus First",
+            "Focus Last",
             "Focus Floating Window",
             "Focus Tiling Window",
-            "Toggle Floating",
+            "Swap Focused Left",
+            "Swap Focused Right",
+            "Swap Focused Up",
+            "Swap Focused Down",
+            "Move Focused to First Slot",
+            "Move Focused to Last Slot",
             "Rescue Offscreen Windows",
             "Stop Daemon",
             "Start Daemon",
@@ -502,7 +551,6 @@ def real_app_menu_all_actions(root: Path) -> None:
             "quit",
             "moveWindow",
             "resizeWindow",
-            "toggleFloating",
         }
         if methods != expected_methods:
             raise AssertionError(
@@ -591,6 +639,153 @@ def real_app_status_timeout(root: Path) -> None:
             socket_path.unlink()
         except FileNotFoundError:
             pass
+
+
+def real_app_stage_manager_status(root: Path) -> None:
+    """Prove the staged App reads Stage Manager pause facts repeatedly over Local IPC."""
+    socket_path = root / "spool.sock"
+    report_path = root / "app-report.jsonl"
+    stop = threading.Event()
+    active_after: dict[str, float] = {}
+
+    def serve() -> None:
+        server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        server.settimeout(0.1)
+        try:
+            server.bind(str(socket_path))
+            server.listen(8)
+            while not stop.is_set():
+                try:
+                    client, _ = server.accept()
+                except socket.timeout:
+                    continue
+                with client:
+                    chunks = bytearray()
+                    while not stop.is_set():
+                        try:
+                            chunk = client.recv(4096)
+                        except socket.timeout:
+                            continue
+                        if not chunk:
+                            break
+                        chunks.extend(chunk)
+                        try:
+                            request = json.loads(chunks)
+                            break
+                        except json.JSONDecodeError:
+                            continue
+                    if not chunks:
+                        continue
+                    if request.get("method") != "status":
+                        response = {
+                            "id": request["id"],
+                            "success": False,
+                            "error": "Paused by Stage Manager (pauseReason=stageManager)",
+                        }
+                    else:
+                        paused = time.monotonic() < active_after["at"]
+                        response = {
+                            "id": request["id"],
+                            "success": True,
+                            "data": {
+                                "version": "0.3.0",
+                                "schema": "spool-rpc-v1",
+                                "tilingEnabled": True,
+                                "effectiveTilingEnabled": not paused,
+                                "pauseReason": "stageManager" if paused else "none",
+                                "managedWindows": "0",
+                                "focusedWindowID": "none",
+                            },
+                        }
+                    client.sendall(json.dumps(response).encode())
+        finally:
+            server.close()
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    wait_until(lambda: is_live(socket_path), "Stage Manager fake UDS")
+    active_after["at"] = time.monotonic() + 1.0
+
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_E2E_APP_SCENARIO"] = "stage-manager-status"
+    env["SPOOL_E2E_APP_REPORT"] = str(report_path)
+    app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
+    try:
+        try:
+            status = app.wait(timeout=15)
+        except subprocess.TimeoutExpired:
+            app.kill()
+            app.wait(timeout=2)
+            raise AssertionError("real SpoolApp Stage Manager scenario did not finish")
+        assert status == 0, f"SpoolApp Stage Manager scenario exited {status}"
+        states = [
+            entry
+            for entry in read_json_lines(report_path)
+            if entry.get("event") == "record-state"
+        ]
+        assert len(states) == 2, states
+        assert states[0]["menuStatus"] == "暂停（Stage Manager）", states
+        assert states[0]["layoutEnabled"] is False, states
+        assert states[0]["userTilingEnabled"] is True, states
+        assert states[0]["effectiveTilingEnabled"] is False, states
+        assert states[0]["pauseReason"] == "stageManager", states
+        assert states[1]["menuStatus"] == "Daemon: running", states
+        assert states[1]["layoutEnabled"] is True, states
+        assert states[1]["effectiveTilingEnabled"] is True, states
+        assert "pauseReason" not in states[1], states
+    finally:
+        stop.set()
+        terminate(app)
+        socket_path.unlink(missing_ok=True)
+
+
+def rust_stage_manager_pause(binary: Path, root: Path) -> None:
+    """Exercise the real daemon/CLI pause fields and RPC rejection through UDS."""
+    socket_path = root / "spool.sock"
+    log_path = root / "daemon.log"
+    env = os.environ.copy()
+    env["SPOOL_SOCKET_PATH"] = str(socket_path)
+    env["SPOOL_DAEMON_LOG"] = str(log_path)
+    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
+    env["SPOOL_E2E_STAGE_MANAGER"] = "on"
+    daemon = spawn([str(binary), "run"], env, root / "daemon.out")
+    try:
+        wait_until(lambda: is_live(socket_path), "Stage Manager daemon")
+        status = rpc(socket_path, "status", "stage-manager-status")
+        assert status["success"] is True, status
+        data = status["data"]
+        assert data["tilingEnabled"] is True, data
+        assert data["effectiveTilingEnabled"] is False, data
+        assert data["pauseReason"] == "stageManager", data
+
+        for index, method in enumerate(("reconcile", "layout", "focus")):
+            rejected = rpc(socket_path, method, f"stage-manager-reject-{index}")
+            assert rejected["success"] is False, rejected
+            assert "Stage Manager" in rejected["error"], rejected
+            assert "stageManager" in rejected["error"], rejected
+
+        cli_status = run([str(binary), "status"], env=env)
+        assert "User Tiling:     Enabled" in cli_status.stdout
+        assert "Effective Tiling: Paused" in cli_status.stdout
+        assert "Pause Reason:    stageManager" in cli_status.stdout
+
+        toggled = rpc(socket_path, "toggle", "stage-manager-toggle")
+        assert toggled == {
+            "id": "stage-manager-toggle",
+            "success": True,
+            "data": {"tiling": False},
+        }, toggled
+        after_toggle = rpc(socket_path, "status", "stage-manager-after-toggle")["data"]
+        assert after_toggle["tilingEnabled"] is False, after_toggle
+        assert after_toggle["effectiveTilingEnabled"] is False, after_toggle
+        assert after_toggle["pauseReason"] == "stageManager", after_toggle
+
+        assert rpc(socket_path, "quit", "stage-manager-quit", timeout=30)["success"] is True
+        wait_exit(daemon, expected=0)
+    finally:
+        terminate(daemon)
 
 
 
@@ -711,20 +906,73 @@ def command_surface(binary: Path, root: Path) -> None:
     check("toggle enabled", ["toggle"], {"tiling": True}, stdout="Enabled")
     check("toggle paused", ["toggle"], {"tiling": False}, stdout="Paused")
     check(
-        "layout changed",
-        ["layout", "horizontal"],
-        {"status": "changed", "orientation": "horizontal"},
-        stdout="Flipped orientation chain",
-        params={"orientation": "horizontal"},
+        "layout swap",
+        ["layout", "swap", "right"],
+        {"status": "swapped", "containerA": "t:101", "containerB": "t:102"},
+        stdout="Swapped chain windows",
+        params={"operation": "swap", "direction": "right"},
     )
     check(
-        "layout unchanged",
-        ["layout", "vertical"],
-        {"status": "unchanged", "orientation": "vertical"},
-        stdout="Layout unchanged",
-        params={"orientation": "vertical"},
+        "layout swap no neighbour",
+        ["layout", "swap", "left"],
+        {"outcome": "noNeighbour"},
+        stdout="no window in that direction",
+        params={"operation": "swap", "direction": "left"},
     )
-    for direction in ("left", "right", "up", "down", "parent", "child", "next", "prev", "floating", "tiling"):
+    check(
+        "layout insert",
+        ["layout", "insert", "42", "3"],
+        {"status": "inserted", "slot": 3},
+        stdout="Inserted window #42 at slot 3",
+        params={"operation": "insert", "windowId": "42", "slot": "3"},
+    )
+    check(
+        "layout insert unknown window",
+        ["layout", "insert", "99", "0"],
+        {"outcome": "unknownWindow"},
+        stdout="unknownWindow",
+        params={"operation": "insert", "windowId": "99", "slot": "0"},
+        expected_code=1,
+    )
+    check(
+        "layout profile set",
+        ["layout", "profile", "set", "1", "0.4"],
+        {"status": "applied"},
+        stdout="Set slot 1 ratio to 0.4",
+        params={"operation": "profileSet", "slot": "1", "ratio": "0.4"},
+    )
+    check(
+        "layout profile reset",
+        ["layout", "reset"],
+        {"status": "applied"},
+        stdout="Reset the current Space Slot Profile",
+        params={"operation": "reset"},
+    )
+    check(
+        "layout profile undo reset",
+        ["layout", "undoReset"],
+        {"status": "applied"},
+        stdout="Restored the Slot Profile",
+        params={"operation": "undoReset"},
+    )
+    for invalid_ratio in ("0", "1", "-0.1", "NaN", "inf"):
+        code, output, error = capture(
+            [str(binary), "layout", "profile", "set", "0", invalid_ratio], env
+        )
+        if code != 1 or error or "Invalid ratio" not in output:
+            raise AssertionError(
+                f"invalid profile ratio {invalid_ratio!r} was not rejected locally: "
+                f"{(code, output, error)!r}"
+            )
+    check(
+        "layout insert invalid slot",
+        ["layout", "insert", "42", "99"],
+        {"outcome": "invalidSlot"},
+        stdout="invalidSlot",
+        params={"operation": "insert", "windowId": "42", "slot": "99"},
+        expected_code=1,
+    )
+    for direction in ("left", "right", "up", "down", "first", "last", "next", "prev", "floating", "tiling"):
         check(
             f"focus {direction}",
             ["focus", direction],
@@ -826,6 +1074,15 @@ def command_surface(binary: Path, root: Path) -> None:
         request_method="moveContainerToDisplay",
         params={"displayId": "display-uuid"},
     )
+    check(
+        "display move requires tiling",
+        ["display", "move", "right", "--follow"],
+        {"outcome": "requiresTilingContainer"},
+        stdout="requiresTilingContainer",
+        request_method="moveContainerToDisplay",
+        params={"direction": "right", "follow": "true"},
+        expected_code=1,
+    )
     for command, method in (("move", "moveWindow"), ("resize", "resizeWindow")):
         for outcome in ("applied", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
             check(
@@ -836,6 +1093,15 @@ def command_surface(binary: Path, root: Path) -> None:
                 request_method=method,
                 params={"direction": "right"},
             )
+    for outcome in ("applied", "failed", "refused", "clamped(Rect(x: 1.0, y: 2.0, w: 300.0, h: 200.0))", "noFloatingFocus"):
+        check(
+            f"floating move outcome {outcome}",
+            ["floating", "move", "--dx", "-24.5", "--dy", "13"],
+            {"outcome": outcome},
+            stdout=f"Floating move: {outcome}",
+            request_method="floatingMove",
+            params={"dx": "-24.5", "dy": "13"},
+        )
     for layer, text in (
         ("tiled", "now tiled"),
         ("floating", "now floating"),
@@ -852,14 +1118,24 @@ def command_surface(binary: Path, root: Path) -> None:
 
     argument_failures = (
         ["layout"],
-        ["layout", "diagonal"],
-        ["layout", "horizontal", "extra"],
+        ["layout", "swap"],
+        ["layout", "swap", "diagonal"],
+        ["layout", "swap", "left", "extra"],
+        ["layout", "insert", "not-a-window", "0"],
+        ["layout", "insert", "42", "not-a-slot"],
+        ["layout", "insert", "42"],
         ["focus"],
         ["swap"],
         ["swap", "diagonal"],
         ["swap", "4200123"],
         ["move"],
         ["resize"],
+        ["floating"],
+        ["floating", "move"],
+        ["floating", "move", "--dx", "24"],
+        ["floating", "move", "--dx", "NaN", "--dy", "1"],
+        ["floating", "move", "--dx", "1", "--dy", "inf"],
+        ["floating", "move", "--dx", "1", "--dy", "2", "extra"],
     )
     for args in argument_failures:
         code, output, error = capture([str(binary), *args], env)
@@ -876,7 +1152,8 @@ def command_surface(binary: Path, root: Path) -> None:
         ["reconcile"],
         ["toggle"],
         ["toggleFloating"],
-        ["layout", "horizontal"],
+        ["layout", "swap", "left"],
+        ["layout", "insert", "42", "0"],
         ["focus", "right"],
         ["focus", "floating"],
         ["focus", "tiling"],
@@ -887,6 +1164,7 @@ def command_surface(binary: Path, root: Path) -> None:
         ["space", "move", "prev", "--follow"],
         ["display", "focus", "right"],
         ["display", "move", "right"],
+        ["floating", "move", "--dx", "24", "--dy", "-13"],
         ["move", "right"],
         ["resize", "down"],
         ["rescue"],
@@ -926,7 +1204,8 @@ def cli_surface(binary: Path, root: Path) -> None:
         ["config", "check", "extra"],
         ["config", "reset", "extra"],
         ["config", "show", "extra"],
-        ["layout", "horizontal", "extra"],
+        ["layout", "swap", "diagonal"],
+        ["layout", "insert", "42"],
     ):
         code, output, error = capture([str(binary), *args], env)
         if code != 1 or error or not output:
@@ -982,6 +1261,11 @@ def rpc_matrix(binary: Path, root: Path) -> None:
             ("moveWindow", None),
             ("moveWindow", {"direction": "right"}),
             ("moveWindow", {"direction": "diagonal"}),
+            ("floatingMove", None),
+            ("floatingMove", {"dx": "24"}),
+            ("floatingMove", {"dx": "24", "dy": "NaN"}),
+            ("floatingMove", {"dx": "24", "dy": "inf"}),
+            ("floatingMove", {"dx": "24", "dy": "-13"}),
             ("resizeWindow", None),
             ("resizeWindow", {"direction": "left"}),
             ("resizeWindow", {"direction": "diagonal"}),
@@ -993,8 +1277,15 @@ def rpc_matrix(binary: Path, root: Path) -> None:
             ("swap", {"containerA": "t:1"}),
             ("swap", {"containerA": "not-a-container", "containerB": "t:2"}),
             ("layout", None),
-            ("layout", {"orientation": "diagonal"}),
-            ("layout", {"orientation": "horizontal"}),
+            ("layout", {"operation": "swap", "direction": "diagonal"}),
+            ("layout", {"operation": "swap", "direction": "left"}),
+            ("layout", {"operation": "insert", "windowId": "42", "slot": "0"}),
+            ("layout", {"operation": "insert", "edge": "first"}),
+            ("layout", {"operation": "insert", "windowId": "not-a-window", "slot": "0"}),
+            ("layout", {"operation": "profileSet", "slot": "0", "ratio": "0.4"}),
+            ("layout", {"operation": "profileSet", "slot": "0", "ratio": "1"}),
+            ("layout", {"operation": "reset"}),
+            ("layout", {"operation": "undoReset"}),
             ("rescue", None),
             ("retile", {"direction": "left"}),
             ("status", None),
@@ -1071,29 +1362,38 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
         enabled = rpc(socket_path, "toggle", "engine-toggle-on")
         assert enabled["success"] is True and enabled["data"] == {"tiling": True}
 
-        unchanged = rpc(
+        no_focus_swap = rpc(
             socket_path,
             "layout",
-            "engine-layout",
-            params={"orientation": "horizontal"},
+            "engine-layout-swap",
+            params={"operation": "swap", "direction": "left"},
         )
-        assert unchanged["success"] is True
-        assert unchanged["data"] == {"status": "unchanged", "orientation": "horizontal"}
+        assert no_focus_swap["success"] is True
+        assert no_focus_swap["data"] == {"outcome": "noFocusedContainer"}
+
+        unknown_insert = rpc(
+            socket_path,
+            "layout",
+            "engine-layout-insert",
+            params={"operation": "insert", "windowId": "42", "slot": "0"},
+        )
+        assert unknown_insert["success"] is True
+        assert unknown_insert["data"] == {"outcome": "noActiveSpace"}
 
         invalid = rpc(
             socket_path,
             "layout",
             "engine-layout-invalid",
-            params={"orientation": "diagonal"},
+            params={"operation": "swap", "direction": "diagonal"},
         )
         assert invalid["success"] is False
         assert invalid["error"] == (
-            "Invalid orientation 'diagonal'. Expected 'horizontal' or 'vertical'"
+            "Layout requires a valid swap, insert, profileSet, reset, or undoReset request"
         )
         missing = rpc(socket_path, "layout", "engine-layout-missing")
         assert missing["success"] is False
         assert missing["error"] == (
-            "Missing 'orientation' parameter. Expected 'horizontal' or 'vertical'"
+            "Layout requires a valid swap, insert, profileSet, reset, or undoReset request"
         )
 
         no_neighbour = rpc(
@@ -1151,10 +1451,12 @@ def rust_queued_reconcile(binary: Path, root: Path) -> None:
 def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
     socket_path = root / "spool.sock"
     log_path = root / "daemon.log"
+    profile_path = root / "profiles.json"
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_PROFILE_PATH"] = str(profile_path)
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     env["SPOOL_E2E_FOCUS_TREE"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
@@ -1169,9 +1471,10 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         sequence = (
             ("right", "2"),
             ("down", "3"),
-            ("parent", "none"),
-            ("child", "3"),
+            ("first", "1"),
+            ("last", "3"),
             ("prev", "2"),
+            ("next", "3"),
             ("left", "1"),
             ("floating", "1"),
             ("tiling", "1"),
@@ -1202,13 +1505,26 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             "error": "Unknown focus direction 'diagonal'",
         }
 
+        for index, direction in enumerate(("parent", "child")):
+            removed = rpc(
+                socket_path,
+                "focus",
+                f"focus-removed-{index}",
+                params={"direction": direction},
+            )
+            assert removed == {
+                "id": f"focus-removed-{index}",
+                "success": False,
+                "error": f"Unknown focus direction '{direction}'",
+            }
+
         cli = run([str(binary), "focus", "right"], env=env)
         assert "✅ Focus shifted right. Current focused window: #2" in cli.stdout
         no_neighbour = rpc(
             socket_path,
-            "swap",
+            "layout",
             "swap-no-neighbour",
-            params={"direction": "right"},
+            params={"operation": "swap", "direction": "right"},
         )
         assert no_neighbour == {
             "id": "swap-no-neighbour",
@@ -1217,15 +1533,92 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
         }
         swapped = rpc(
             socket_path,
-            "swap",
+            "layout",
             "swap-direction",
-            params={"direction": "left"},
+            params={"operation": "swap", "direction": "left"},
         )
         assert swapped["id"] == "swap-direction"
         assert swapped["success"] is True
         assert swapped["data"]["status"] == "swapped"
         assert swapped["data"]["containerA"].startswith("t:")
         assert swapped["data"]["containerB"].startswith("t:")
+
+        inserted = rpc(
+            socket_path,
+            "layout",
+            "insert-exact",
+            params={"operation": "insert", "windowId": "3", "slot": "0"},
+        )
+        assert inserted == {
+            "id": "insert-exact",
+            "success": True,
+            "data": {"status": "inserted", "slot": 0},
+        }
+        inserted_cli = run([str(binary), "layout", "insert", "3", "0"], env=env)
+        assert "✅ Inserted window #3 at slot 0." in inserted_cli.stdout
+        unknown_code, unknown_output, unknown_error = capture(
+            [str(binary), "layout", "insert", "999", "0"], env
+        )
+        assert unknown_code == 1 and not unknown_error
+        assert "unknownWindow" in unknown_output
+        invalid_code, invalid_output, invalid_error = capture(
+            [str(binary), "layout", "insert", "3", "99"], env
+        )
+        assert invalid_code == 1 and not invalid_error
+        assert "invalidSlot" in invalid_output
+
+        profile_tree = rpc(socket_path, "tree", "profile-tree-before")
+        space_id = profile_tree["data"]["spaces"][0]["spaceId"]
+        invalid_ratio = rpc(
+            socket_path,
+            "layout",
+            "profile-invalid-ratio",
+            params={"operation": "profileSet", "slot": "0", "ratio": "1"},
+        )
+        assert invalid_ratio["success"] is False
+        assert not profile_path.exists(), "invalid ratio must not create profile state"
+        invalid_cli_code, invalid_cli_output, invalid_cli_error = capture(
+            [str(binary), "layout", "profile", "set", "0", "NaN"], env
+        )
+        assert invalid_cli_code == 1 and not invalid_cli_error
+        assert "Invalid ratio" in invalid_cli_output
+        assert not profile_path.exists(), "invalid CLI ratio must not write profile state"
+
+        profile_set = run(
+            [str(binary), "layout", "profile", "set", "0", "0.25"], env=env
+        )
+        assert "Set slot 0 ratio to 0.25" in profile_set.stdout
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.25,
+            0.6180339887498949,
+        ]
+
+        reset = run([str(binary), "layout", "reset"], env=env)
+        assert "Reset the current Space Slot Profile" in reset.stdout
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.6180339887498949,
+            0.6180339887498949,
+        ]
+        undo = run([str(binary), "layout", "undoReset"], env=env)
+        assert "Restored the Slot Profile" in undo.stdout
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.25,
+            0.6180339887498949,
+        ]
+
+        profile_set_again = run(
+            [str(binary), "layout", "profile", "set", "0", "0.4"], env=env
+        )
+        assert profile_set_again.returncode == 0
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.4,
+            0.6180339887498949,
+        ]
+        invalidated_code, invalidated_output, invalidated_error = capture(
+            [str(binary), "layout", "undoReset"], env
+        )
+        assert invalidated_code == 1 and not invalidated_error
+        assert "noResetSnapshot" in invalidated_output
 
         tree = rpc(socket_path, "tree", "tree-focus")
         assert tree["success"] is True
@@ -1278,7 +1671,33 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
             "data": {"outcome": "notFound"},
         }
 
+        assert read_profile_ratios(profile_path, space_id) == [
+            0.4,
+            0.6180339887498949,
+        ], "swap/insert/container operations must not clear the profile"
+
         assert rpc(socket_path, "quit", "focus-quit")["success"] is True
+        wait_exit(daemon, 0)
+        daemon = spawn([str(binary), "run"], env, root / "daemon-restarted.out")
+        wait_until(lambda: is_live(socket_path), "restarted profile daemon")
+        restarted_tree = rpc(socket_path, "tree", "profile-tree-restarted")
+        restarted_space = restarted_tree["data"]["spaces"][0]["spaceId"]
+        assert read_profile_ratios(profile_path, restarted_space) == [
+            0.4,
+            0.6180339887498949,
+        ]
+        undo_after_restart = rpc(
+            socket_path,
+            "layout",
+            "profile-undo-after-restart",
+            params={"operation": "undoReset"},
+        )
+        assert undo_after_restart == {
+            "id": "profile-undo-after-restart",
+            "success": True,
+            "data": {"outcome": "noResetSnapshot"},
+        }
+        assert rpc(socket_path, "quit", "focus-restarted-quit")["success"] is True
         wait_exit(daemon, 0)
     finally:
         terminate(daemon)
@@ -1292,7 +1711,7 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
     env["SPOOL_E2E_FLOATING_TREE"] = "1"
-    env["SPOOL_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied"
+    env["SPOOL_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied,applied,applied"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
         wait_until(lambda: is_live(socket_path), "Rust floating daemon")
@@ -1341,6 +1760,26 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
             "error": "Unknown move direction 'diagonal'",
         }
 
+        floating_move = rpc(
+            socket_path,
+            "floatingMove",
+            "floating-pixel-move-applied",
+            params={"dx": "24", "dy": "-13"},
+        )
+        assert floating_move == {
+            "id": "floating-pixel-move-applied",
+            "success": True,
+            "data": {"outcome": "applied"},
+        }
+        invalid_floating_move = rpc(
+            socket_path,
+            "floatingMove",
+            "floating-pixel-move-invalid",
+            params={"dx": "24"},
+        )
+        assert invalid_floating_move["success"] is False
+        assert "dx" in invalid_floating_move["error"] or "floatingMove" in invalid_floating_move["error"]
+
         to_tiled = rpc(socket_path, "toggleFloating", "floating-toggle-tiled")
         assert to_tiled == {
             "id": "floating-toggle-tiled",
@@ -1354,6 +1793,10 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
             "data": {"layer": "floating"},
         }
 
+        floating_cli = run(
+            [str(binary), "floating", "move", "--dx", "24", "--dy", "-13"], env=env
+        )
+        assert "↔️  Floating move: applied" in floating_cli.stdout
         cli = run([str(binary), "move", "right"], env=env)
         assert "↔️  Move right: applied" in cli.stdout
         resize_cli = run([str(binary), "resize", "down"], env=env)
@@ -1392,8 +1835,14 @@ def config_surface(binary: Path, root: Path) -> None:
         return result
 
     path_result = check(["config", "path"], 0)
-    if path_result[1].strip() != str(config_path):
+    # `config path` names the selected file and, since the TOML/YAML front-ends
+    # landed, the format it was selected as. The file line stays the first one
+    # so scripts that read it with `head -1` keep working.
+    path_lines = path_result[1].strip().splitlines()
+    if not path_lines or path_lines[0] != str(config_path):
         raise AssertionError(f"config path mismatch: {path_result!r}")
+    if path_lines[1:] != ["format: lua"]:
+        raise AssertionError(f"config path format line mismatch: {path_result!r}")
     missing_check = check(["config", "check"], 1)
     if "no config file" not in missing_check[2]:
         raise AssertionError(f"config check missing-file diagnostic mismatch: {missing_check!r}")
@@ -1412,7 +1861,7 @@ def config_surface(binary: Path, root: Path) -> None:
         raise AssertionError("config check rewrote a valid file")
 
     for label, source in (
-        ("type error", "gap = 'wide'\n"),
+        ("type error", "containerPadding = 'wide'\n"),
         ("syntax error", "gap = = 3\n"),
         ("runtime error", "assert(false, 'boom')\n"),
         ("budget error", "while true do end\n"),
@@ -1437,10 +1886,17 @@ def config_surface(binary: Path, root: Path) -> None:
     if written != default_path.read_bytes():
         raise AssertionError("config reset did not write the bundled default byte-for-byte")
     check(["config", "check"], 0, "ok")
+    bundled_keys = sum(
+        1 for line in default_path.read_text().splitlines() if "{ chord =" in line
+    )
+    effective = check(["config", "effective"], 0, f"keys: {bundled_keys}")
+    for removed in ("alt+p ", "alt+c ", "alt+v ", "alt+t "):
+        if removed in effective[1]:
+            raise AssertionError(f"obsolete default chord remained active: {removed!r}")
 
 
 def deterministic_standin_slices() -> None:
-    """Exercise the four-state, stand-in port and worker slices without Apple APIs.
+    """Exercise the three-state, stand-in port and worker slices without Apple APIs.
 
     Real ScreenCaptureKit and NSWindow evidence belongs to `./scripts/test-system`;
     these commands are deterministic and therefore allowed in the default E2E lane.
@@ -1503,6 +1959,7 @@ def main() -> int:
                 "app-exit-external",
                 "app-menu",
                 "app-timeout",
+                "app-stage-manager",
                 "config",
                 "commands",
                 "engine",
@@ -1510,6 +1967,7 @@ def main() -> int:
                 "focus",
                 "floating",
                 "rpc-matrix",
+                "stage-manager",
             )
         }
         for directory in directories.values():
@@ -1531,16 +1989,20 @@ def main() -> int:
         real_app_exit_owned_daemon_over_ipc(directories["app-exit-owned"])
         print("Real SpoolApp exit preserves an external daemon: ok")
         real_app_exit_preserves_external_daemon(directories["app-exit-external"])
-        print("Real SpoolApp menu actions and all 11 RPC methods: ok")
+        print("Real SpoolApp menu actions and App-visible RPC methods: ok")
         real_app_menu_all_actions(directories["app-menu"])
         print("Real SpoolApp three-second status timeout: ok")
         real_app_status_timeout(directories["app-timeout"])
+        print("Real SpoolApp Stage Manager pause/status recovery over IPC: ok")
+        real_app_stage_manager_status(directories["app-stage-manager"])
         print("Rust CLI command text and UDS request shapes: ok")
         command_surface(binary, directories["commands"])
         print("Rust CLI help/version/argument/rpc surfaces: ok")
         cli_surface(binary, directories["commands"])
-        print("All 11 RPC methods plus unknown method over real Rust UDS: ok")
+        print("RPC methods plus unknown method over real Rust UDS: ok")
         rpc_matrix(binary, directories["rpc-matrix"])
+        print("Rust daemon/CLI Stage Manager pause and command rejection over UDS: ok")
+        rust_stage_manager_pause(binary, directories["stage-manager"])
         print("Rust daemon reconcile/toggle/layout engine RPC over UDS: ok")
         rust_engine_uds_round_trip(binary, directories["engine"])
         print("Rust focus CLI/RPC text, direction graph, and focus state: ok")
@@ -1551,7 +2013,7 @@ def main() -> int:
         rust_queued_reconcile(binary, directories["queued"])
         print("Rust Lua config command surface without a daemon: ok")
         config_surface(binary, directories["config"])
-        print("Deterministic drag/swap/split-handle/four-state slices: ok")
+        print("Deterministic drag/swap/split-handle/three-state slices: ok")
         deterministic_standin_slices()
         print("Deterministic Lua-to-hotkey command and tap fallback slices: ok")
         deterministic_hotkey_slices()

@@ -1,7 +1,8 @@
 //! Pure hotkey values and parsing shared by configuration and the event adapter.
 
 use crate::{
-    DisplayId, DisplayTarget, FocusCommand, FocusDirection, SpaceId, SpaceStep, SpaceTarget,
+    DisplayId, DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction, SpaceId, SpaceStep,
+    SpaceTarget,
 };
 use std::collections::HashMap;
 use std::fmt;
@@ -152,45 +153,57 @@ pub enum HotkeyAction {
     FocusRight,
     FocusUp,
     FocusDown,
-    FocusParent,
-    FocusChild,
     FocusNext,
     FocusPrev,
+    FocusFirst,
+    FocusLast,
+    InsertFirst,
+    InsertLast,
     ToggleTiling,
     FocusFloating,
     FocusTiling,
-    ToggleFloating,
+    FocusOtherLayer,
+    ToggleWindowLayer,
     Quit,
     Swap,
-    SwapWindow,
     SwitchSpace,
     MoveContainerToSpace,
     FocusDisplay,
     MoveContainerToDisplay,
+    Maximize,
+    LayoutRatioCycle,
+    LayoutRatioGrow,
+    LayoutRatioShrink,
 }
 
 impl HotkeyAction {
-    pub const ALL: [Self; 20] = [
+    pub const ALL: [Self; 26] = [
         Self::Reconcile,
         Self::FocusLeft,
         Self::FocusRight,
         Self::FocusUp,
         Self::FocusDown,
-        Self::FocusParent,
-        Self::FocusChild,
         Self::FocusNext,
         Self::FocusPrev,
+        Self::FocusFirst,
+        Self::FocusLast,
+        Self::InsertFirst,
+        Self::InsertLast,
         Self::ToggleTiling,
         Self::FocusFloating,
         Self::FocusTiling,
-        Self::ToggleFloating,
+        Self::FocusOtherLayer,
+        Self::ToggleWindowLayer,
         Self::Quit,
         Self::Swap,
-        Self::SwapWindow,
         Self::SwitchSpace,
         Self::MoveContainerToSpace,
         Self::FocusDisplay,
         Self::MoveContainerToDisplay,
+        Self::Maximize,
+        Self::LayoutRatioCycle,
+        Self::LayoutRatioGrow,
+        Self::LayoutRatioShrink,
     ];
 
     pub fn parse(value: &str) -> Option<Self> {
@@ -200,21 +213,27 @@ impl HotkeyAction {
             "focusRight" => Some(Self::FocusRight),
             "focusUp" => Some(Self::FocusUp),
             "focusDown" => Some(Self::FocusDown),
-            "focusParent" => Some(Self::FocusParent),
-            "focusChild" => Some(Self::FocusChild),
             "focusNext" => Some(Self::FocusNext),
             "focusPrev" => Some(Self::FocusPrev),
+            "focusFirst" => Some(Self::FocusFirst),
+            "focusLast" => Some(Self::FocusLast),
+            "insertFirst" => Some(Self::InsertFirst),
+            "insertLast" => Some(Self::InsertLast),
             "toggleTiling" => Some(Self::ToggleTiling),
             "focusFloating" => Some(Self::FocusFloating),
             "focusTiling" => Some(Self::FocusTiling),
-            "toggleFloating" => Some(Self::ToggleFloating),
+            "focusOtherLayer" => Some(Self::FocusOtherLayer),
+            "toggleWindowLayer" => Some(Self::ToggleWindowLayer),
             "quit" => Some(Self::Quit),
             "swap" => Some(Self::Swap),
-            "swapWindow" => Some(Self::SwapWindow),
             "switchSpace" => Some(Self::SwitchSpace),
             "moveContainerToSpace" => Some(Self::MoveContainerToSpace),
             "focusDisplay" => Some(Self::FocusDisplay),
             "moveContainerToDisplay" => Some(Self::MoveContainerToDisplay),
+            "maximize" => Some(Self::Maximize),
+            "layoutRatioCycle" => Some(Self::LayoutRatioCycle),
+            "layoutRatioGrow" => Some(Self::LayoutRatioGrow),
+            "layoutRatioShrink" => Some(Self::LayoutRatioShrink),
             _ => None,
         }
     }
@@ -226,21 +245,27 @@ impl HotkeyAction {
             Self::FocusRight => "focusRight",
             Self::FocusUp => "focusUp",
             Self::FocusDown => "focusDown",
-            Self::FocusParent => "focusParent",
-            Self::FocusChild => "focusChild",
             Self::FocusNext => "focusNext",
             Self::FocusPrev => "focusPrev",
+            Self::FocusFirst => "focusFirst",
+            Self::FocusLast => "focusLast",
+            Self::InsertFirst => "insertFirst",
+            Self::InsertLast => "insertLast",
             Self::ToggleTiling => "toggleTiling",
             Self::FocusFloating => "focusFloating",
             Self::FocusTiling => "focusTiling",
-            Self::ToggleFloating => "toggleFloating",
+            Self::FocusOtherLayer => "focusOtherLayer",
+            Self::ToggleWindowLayer => "toggleWindowLayer",
             Self::Quit => "quit",
             Self::Swap => "swap",
-            Self::SwapWindow => "swapWindow",
             Self::SwitchSpace => "switchSpace",
             Self::MoveContainerToSpace => "moveContainerToSpace",
             Self::FocusDisplay => "focusDisplay",
             Self::MoveContainerToDisplay => "moveContainerToDisplay",
+            Self::Maximize => "maximize",
+            Self::LayoutRatioCycle => "layoutRatioCycle",
+            Self::LayoutRatioGrow => "layoutRatioGrow",
+            Self::LayoutRatioShrink => "layoutRatioShrink",
         }
     }
 }
@@ -250,14 +275,17 @@ pub enum HotkeyCommand {
     Reconcile,
     Focus(FocusCommand),
     ToggleTiling,
-    ToggleFloating,
+    ToggleWindowLayer,
     Quit,
     Swap(FocusDirection),
-    SwapWindow(FocusDirection),
     SwitchSpace(SpaceTarget),
     MoveContainerToSpace { target: SpaceTarget, follow: bool },
     FocusDisplay(DisplayTarget),
     MoveContainerToDisplay { target: DisplayTarget, follow: bool },
+    InsertFirst,
+    InsertLast,
+    Maximize,
+    LayoutRatio(LayoutRatioAction),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -276,11 +304,13 @@ impl HotkeyCommand {
         action: HotkeyAction,
         direction: Option<&str>,
         space_id: Option<&str>,
+        index: Option<usize>,
         display_id: Option<&str>,
         follow: Option<bool>,
     ) -> Result<Self, HotkeyCommandError> {
         let has_direction = direction.is_some();
         let has_space_id = space_id.is_some();
+        let has_index = index.is_some();
         let has_display_id = display_id.is_some();
         let has_follow = follow.is_some();
         let command = match action {
@@ -289,6 +319,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -299,6 +330,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -309,6 +341,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -319,6 +352,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -329,36 +363,18 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
                 Self::Focus(FocusCommand::Down)
-            }
-            HotkeyAction::FocusParent => {
-                reject_extra(
-                    action,
-                    has_direction,
-                    has_space_id,
-                    has_display_id,
-                    has_follow,
-                )?;
-                Self::Focus(FocusCommand::Parent)
-            }
-            HotkeyAction::FocusChild => {
-                reject_extra(
-                    action,
-                    has_direction,
-                    has_space_id,
-                    has_display_id,
-                    has_follow,
-                )?;
-                Self::Focus(FocusCommand::Child)
             }
             HotkeyAction::FocusNext => {
                 reject_extra(
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -369,16 +385,62 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
                 Self::Focus(FocusCommand::Prev)
+            }
+            HotkeyAction::FocusFirst => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::First)
+            }
+            HotkeyAction::FocusLast => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Focus(FocusCommand::Last)
+            }
+            HotkeyAction::InsertFirst => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::InsertFirst
+            }
+            HotkeyAction::InsertLast => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::InsertLast
             }
             HotkeyAction::ToggleTiling => {
                 reject_extra(
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -389,6 +451,7 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
@@ -399,81 +462,139 @@ impl HotkeyCommand {
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
                 Self::Focus(FocusCommand::Tiling)
             }
-            HotkeyAction::ToggleFloating => {
+            HotkeyAction::FocusOtherLayer => {
                 reject_extra(
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
-                Self::ToggleFloating
+                Self::Focus(FocusCommand::ToggleLayer)
+            }
+            HotkeyAction::ToggleWindowLayer => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::ToggleWindowLayer
             }
             HotkeyAction::Quit => {
                 reject_extra(
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
                 Self::Quit
             }
-            HotkeyAction::Swap | HotkeyAction::SwapWindow => {
+            HotkeyAction::Swap => {
                 reject_target_kinds(
                     action,
                     has_direction,
                     has_space_id,
+                    has_index,
                     has_display_id,
                     has_follow,
                 )?;
                 let direction = direction.and_then(tree_direction).ok_or_else(|| {
                     command_error(action, "requires direction left|right|up|down")
                 })?;
-                if action == HotkeyAction::SwapWindow {
-                    Self::SwapWindow(direction)
-                } else {
-                    Self::Swap(direction)
-                }
+                Self::Swap(direction)
             }
             HotkeyAction::SwitchSpace => {
                 if has_display_id || has_follow {
-                    return Err(command_error(action, "accepts only direction or spaceId"));
+                    return Err(command_error(
+                        action,
+                        "accepts only direction, spaceId, or index",
+                    ));
                 }
-                let target = space_target(action, direction, space_id)?;
+                let target = space_target(action, direction, space_id, index)?;
                 Self::SwitchSpace(target)
             }
             HotkeyAction::MoveContainerToSpace => {
                 if has_display_id {
                     return Err(command_error(action, "does not accept displayId"));
                 }
-                let target = space_target(action, direction, space_id)?;
+                let target = space_target(action, direction, space_id, index)?;
                 Self::MoveContainerToSpace {
                     target,
                     follow: follow.unwrap_or(false),
                 }
             }
             HotkeyAction::FocusDisplay => {
-                if has_space_id || has_follow {
+                if has_space_id || has_index || has_follow {
                     return Err(command_error(action, "accepts only direction or displayId"));
                 }
                 let target = display_target(action, direction, display_id)?;
                 Self::FocusDisplay(target)
             }
             HotkeyAction::MoveContainerToDisplay => {
-                if has_space_id {
-                    return Err(command_error(action, "does not accept spaceId"));
+                if has_space_id || has_index {
+                    return Err(command_error(action, "does not accept spaceId or index"));
                 }
                 let target = display_target(action, direction, display_id)?;
                 Self::MoveContainerToDisplay {
                     target,
                     follow: follow.unwrap_or(false),
                 }
+            }
+            HotkeyAction::Maximize => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::Maximize
+            }
+            HotkeyAction::LayoutRatioCycle => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::LayoutRatio(LayoutRatioAction::Cycle)
+            }
+            HotkeyAction::LayoutRatioGrow => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::LayoutRatio(LayoutRatioAction::Grow)
+            }
+            HotkeyAction::LayoutRatioShrink => {
+                reject_extra(
+                    action,
+                    has_direction,
+                    has_space_id,
+                    has_index,
+                    has_display_id,
+                    has_follow,
+                )?;
+                Self::LayoutRatio(LayoutRatioAction::Shrink)
             }
         };
         Ok(command)
@@ -486,21 +607,27 @@ impl HotkeyCommand {
             Self::Focus(FocusCommand::Right) => HotkeyAction::FocusRight,
             Self::Focus(FocusCommand::Up) => HotkeyAction::FocusUp,
             Self::Focus(FocusCommand::Down) => HotkeyAction::FocusDown,
-            Self::Focus(FocusCommand::Parent) => HotkeyAction::FocusParent,
-            Self::Focus(FocusCommand::Child) => HotkeyAction::FocusChild,
             Self::Focus(FocusCommand::Next) => HotkeyAction::FocusNext,
             Self::Focus(FocusCommand::Prev) => HotkeyAction::FocusPrev,
+            Self::Focus(FocusCommand::First) => HotkeyAction::FocusFirst,
+            Self::Focus(FocusCommand::Last) => HotkeyAction::FocusLast,
             Self::Focus(FocusCommand::Floating) => HotkeyAction::FocusFloating,
             Self::Focus(FocusCommand::Tiling) => HotkeyAction::FocusTiling,
+            Self::Focus(FocusCommand::ToggleLayer) => HotkeyAction::FocusOtherLayer,
             Self::ToggleTiling => HotkeyAction::ToggleTiling,
-            Self::ToggleFloating => HotkeyAction::ToggleFloating,
+            Self::ToggleWindowLayer => HotkeyAction::ToggleWindowLayer,
             Self::Quit => HotkeyAction::Quit,
             Self::Swap(_) => HotkeyAction::Swap,
-            Self::SwapWindow(_) => HotkeyAction::SwapWindow,
             Self::SwitchSpace(_) => HotkeyAction::SwitchSpace,
             Self::MoveContainerToSpace { .. } => HotkeyAction::MoveContainerToSpace,
             Self::FocusDisplay(_) => HotkeyAction::FocusDisplay,
             Self::MoveContainerToDisplay { .. } => HotkeyAction::MoveContainerToDisplay,
+            Self::InsertFirst => HotkeyAction::InsertFirst,
+            Self::InsertLast => HotkeyAction::InsertLast,
+            Self::Maximize => HotkeyAction::Maximize,
+            Self::LayoutRatio(LayoutRatioAction::Cycle) => HotkeyAction::LayoutRatioCycle,
+            Self::LayoutRatio(LayoutRatioAction::Grow) => HotkeyAction::LayoutRatioGrow,
+            Self::LayoutRatio(LayoutRatioAction::Shrink) => HotkeyAction::LayoutRatioShrink,
         }
     }
 
@@ -511,12 +638,9 @@ impl HotkeyCommand {
                 format!("{} direction={}", self.action().as_str(), command.as_str())
             }
             Self::ToggleTiling => "toggleTiling".into(),
-            Self::ToggleFloating => "toggleFloating".into(),
+            Self::ToggleWindowLayer => "toggleWindowLayer".into(),
             Self::Quit => "quit".into(),
             Self::Swap(direction) => format!("swap direction={}", direction.as_str()),
-            Self::SwapWindow(direction) => {
-                format!("swapWindow direction={}", direction.as_str())
-            }
             Self::SwitchSpace(target) => format!("switchSpace {}", target_summary(target)),
             Self::MoveContainerToSpace { target, follow } => format!(
                 "moveContainerToSpace {}{}",
@@ -531,6 +655,12 @@ impl HotkeyCommand {
                 display_target_summary(target),
                 if *follow { " follow=true" } else { "" }
             ),
+            Self::InsertFirst => "insertFirst".into(),
+            Self::InsertLast => "insertLast".into(),
+            Self::Maximize => "maximize".into(),
+            Self::LayoutRatio(LayoutRatioAction::Cycle) => "layoutRatioCycle".into(),
+            Self::LayoutRatio(LayoutRatioAction::Grow) => "layoutRatioGrow".into(),
+            Self::LayoutRatio(LayoutRatioAction::Shrink) => "layoutRatioShrink".into(),
         }
     }
 }
@@ -539,10 +669,11 @@ fn reject_extra(
     action: HotkeyAction,
     has_direction: bool,
     has_space_id: bool,
+    has_index: bool,
     has_display_id: bool,
     has_follow: bool,
 ) -> Result<(), HotkeyCommandError> {
-    if has_direction || has_space_id || has_display_id || has_follow {
+    if has_direction || has_space_id || has_index || has_display_id || has_follow {
         return Err(command_error(action, "does not accept target fields"));
     }
     Ok(())
@@ -552,10 +683,11 @@ fn reject_target_kinds(
     action: HotkeyAction,
     has_direction: bool,
     has_space_id: bool,
+    has_index: bool,
     has_display_id: bool,
     has_follow: bool,
 ) -> Result<(), HotkeyCommandError> {
-    if has_space_id || has_display_id || has_follow || !has_direction {
+    if has_space_id || has_index || has_display_id || has_follow || !has_direction {
         return Err(command_error(
             action,
             "requires exactly one direction and no other fields",
@@ -568,18 +700,21 @@ fn space_target(
     action: HotkeyAction,
     direction: Option<&str>,
     space_id: Option<&str>,
+    index: Option<usize>,
 ) -> Result<SpaceTarget, HotkeyCommandError> {
-    match (direction, space_id) {
-        (Some(direction), None) => SpaceStep::parse(direction)
+    match (direction, space_id, index) {
+        (Some(direction), None, None) => SpaceStep::parse(direction)
             .map(SpaceTarget::Step)
             .ok_or_else(|| command_error(action, "direction must be next or prev")),
-        (None, Some(space_id)) => space_id
+        (None, Some(space_id), None) => space_id
             .parse::<u64>()
             .map(|id| SpaceTarget::Id(SpaceId(id)))
             .map_err(|_| command_error(action, "spaceId must be an unsigned integer")),
+        (None, None, Some(index)) if index > 0 => Ok(SpaceTarget::Index(index)),
+        (None, None, Some(_)) => Err(command_error(action, "index must be 1 or greater")),
         _ => Err(command_error(
             action,
-            "requires exactly one of direction or spaceId",
+            "requires exactly one of direction, spaceId, or index",
         )),
     }
 }
@@ -616,6 +751,7 @@ fn target_summary(target: &SpaceTarget) -> String {
     match target {
         SpaceTarget::Step(step) => format!("direction={}", step.as_str()),
         SpaceTarget::Id(space) => format!("spaceId={}", space.0),
+        SpaceTarget::Index(index) => format!("index={index}"),
     }
 }
 
@@ -762,23 +898,30 @@ fn key_for(name: &str) -> Option<(&'static str, u16)> {
             ("right", 124),
             ("down", 125),
             ("up", 126),
+            ("home", 115),
+            ("end", 119),
         ] {
             table.insert(name, (name, code));
         }
         table
     });
 
-    KEY_TABLE
-        .get(name)
-        .copied()
-        .or_else(|| (name == "esc").then_some(("escape", 53)))
+    KEY_TABLE.get(name).copied().or(match name {
+        "esc" => Some(("escape", 53)),
+        "enter" => Some(("return", 36)),
+        "[" => Some(("leftbracket", 33)),
+        "]" => Some(("rightbracket", 30)),
+        "=" => Some(("equal", 24)),
+        "-" => Some(("minus", 27)),
+        _ => None,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
         FocusCommand, HotkeyAction, HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord,
-        KeyChordError, KeyModifiers,
+        KeyChordError, KeyModifiers, SpaceStep, SpaceTarget,
     };
 
     #[test]
@@ -815,6 +958,8 @@ mod tests {
             "right",
             "up",
             "down",
+            "home",
+            "end",
             "space",
             "tab",
             "return",
@@ -871,6 +1016,12 @@ mod tests {
         assert_eq!(KeyChord::parse("up").unwrap().key_code, 126);
         assert_eq!(KeyChord::parse("minus").unwrap().key_code, 27);
         assert_eq!(KeyChord::parse("rightbracket").unwrap().key_code, 30);
+        assert_eq!(KeyChord::parse("[").unwrap().key_name, "leftbracket");
+        assert_eq!(KeyChord::parse("[").unwrap().key_code, 33);
+        assert_eq!(KeyChord::parse("]").unwrap().key_name, "rightbracket");
+        assert_eq!(KeyChord::parse("]").unwrap().key_code, 30);
+        assert_eq!(KeyChord::parse("home").unwrap().key_code, 115);
+        assert_eq!(KeyChord::parse("end").unwrap().key_code, 119);
         assert_eq!(KeyChord::parse("grave").unwrap().key_code, 50);
     }
 
@@ -906,9 +1057,138 @@ mod tests {
     }
 
     #[test]
+    fn ratio_shortcuts_parse_without_target_fields_and_accept_symbol_aliases() {
+        for (name, action) in [
+            ("layoutRatioCycle", HotkeyAction::LayoutRatioCycle),
+            ("layoutRatioGrow", HotkeyAction::LayoutRatioGrow),
+            ("layoutRatioShrink", HotkeyAction::LayoutRatioShrink),
+        ] {
+            assert_eq!(HotkeyAction::parse(name), Some(action));
+            let command = HotkeyCommand::from_parts(action, None, None, None, None, None).unwrap();
+            assert_eq!(command.action(), action);
+            assert!(
+                HotkeyCommand::from_parts(action, Some("left"), None, None, None, None).is_err(),
+                "{name} rejects target fields"
+            );
+        }
+        assert_eq!(
+            KeyChord::parse("alt+=").unwrap(),
+            KeyChord::parse("alt+equal").unwrap()
+        );
+        assert_eq!(
+            KeyChord::parse("alt+-").unwrap(),
+            KeyChord::parse("alt+minus").unwrap()
+        );
+    }
+
+    #[test]
     fn every_action_round_trips() {
         for action in HotkeyAction::ALL {
             assert_eq!(HotkeyAction::parse(action.as_str()), Some(action));
+        }
+    }
+
+    #[test]
+    fn chain_edge_actions_parse_without_legacy_target_fields() {
+        assert_eq!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::parse("insertFirst").unwrap(),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            Ok(HotkeyCommand::InsertFirst)
+        );
+        assert_eq!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::parse("insertLast").unwrap(),
+                None,
+                None,
+                None,
+                None,
+                None,
+            ),
+            Ok(HotkeyCommand::InsertLast)
+        );
+        assert!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::parse("insertFirst").unwrap(),
+                Some("left"),
+                None,
+                None,
+                None,
+                None,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn space_index_is_an_ordinal_and_stays_exclusive_with_the_other_targets() {
+        assert_eq!(
+            HotkeyCommand::from_parts(HotkeyAction::SwitchSpace, None, None, Some(2), None, None),
+            Ok(HotkeyCommand::SwitchSpace(SpaceTarget::Index(2)))
+        );
+        assert_eq!(
+            HotkeyCommand::from_parts(
+                HotkeyAction::MoveContainerToSpace,
+                None,
+                None,
+                Some(3),
+                None,
+                Some(true),
+            ),
+            Ok(HotkeyCommand::MoveContainerToSpace {
+                target: SpaceTarget::Index(3),
+                follow: true,
+            })
+        );
+        assert_eq!(
+            HotkeyCommand::SwitchSpace(SpaceTarget::Index(2)).summary(),
+            "switchSpace index=2"
+        );
+
+        for (direction, space_id, index) in [
+            (Some("next"), None, Some(2)),
+            (None, Some("368"), Some(2)),
+            (Some("next"), Some("368"), None),
+            (None, None, Some(0)),
+            (None, None, None),
+        ] {
+            assert!(
+                HotkeyCommand::from_parts(
+                    HotkeyAction::SwitchSpace,
+                    direction,
+                    space_id,
+                    index,
+                    None,
+                    None
+                )
+                .is_err(),
+                "accepted direction={direction:?} spaceId={space_id:?} index={index:?}"
+            );
+        }
+
+        // `index` belongs to Space targets only.
+        for (action, direction) in [
+            (HotkeyAction::FocusLeft, None),
+            (HotkeyAction::Swap, Some("left")),
+            (HotkeyAction::FocusDisplay, Some("left")),
+        ] {
+            assert!(
+                HotkeyCommand::from_parts(action, direction, None, Some(2), None, None).is_err(),
+                "{} accepted index",
+                action.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn removed_tree_and_toggle_floating_actions_are_not_parseable() {
+        for action in ["focusParent", "focusChild", "toggleFloating"] {
+            assert_eq!(HotkeyAction::parse(action), None, "{action}");
         }
     }
 
@@ -939,6 +1219,45 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn option_chords_match_symbol_keys_by_physical_key_code() {
+        // On a US layout macOS rewrites the *characters* produced by Option+[
+        // and Option+] to “ and ‘. Matching must use the physical key code, so
+        // both symbol keys still resolve their bindings with Option held.
+        let table = KeyBindingTable::new([
+            KeyBinding {
+                chord: KeyChord::parse("alt+[").unwrap(),
+                command: HotkeyCommand::SwitchSpace(SpaceTarget::Step(SpaceStep::Prev)),
+            },
+            KeyBinding {
+                chord: KeyChord::parse("alt+]").unwrap(),
+                command: HotkeyCommand::SwitchSpace(SpaceTarget::Step(SpaceStep::Next)),
+            },
+        ]);
+
+        assert_eq!(
+            table
+                .command(KeyModifiers::OPTION, 33)
+                .map(|binding| binding.command),
+            Some(HotkeyCommand::SwitchSpace(SpaceTarget::Step(
+                SpaceStep::Prev
+            )))
+        );
+        assert_eq!(
+            table
+                .command(KeyModifiers::OPTION, 30)
+                .map(|binding| binding.command),
+            Some(HotkeyCommand::SwitchSpace(SpaceTarget::Step(
+                SpaceStep::Next
+            )))
+        );
+        // The symbol keys are Space switches only with Option held.
+        assert_eq!(table.command(KeyModifiers::empty(), 33), None);
+        assert_eq!(table.command(KeyModifiers::empty(), 30), None);
+        // A neighbouring key code does not stand in for the bracket.
+        assert_eq!(table.command(KeyModifiers::OPTION, 34), None);
     }
 
     #[test]

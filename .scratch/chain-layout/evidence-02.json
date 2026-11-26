@@ -1,0 +1,46 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "c963e05f000e00fd0d37b1106499428ed55d206c",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen-recording": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "KnownSpaces remembers one departure slot per Known Space, restores through insert(clamp(lastSlot, 0..=chainLen)), and stable batch restoration preserves original relative slots after swaps or batch cross-Space departures.",
+      "status": "PASS"
+    },
+    {
+      "check": "EngineHost + ScriptedDesktop cover real close removal, hidden/minimized/fullscreen/off-screen/Space departure, original-slot restore, out-of-bounds append, restored-window activation, stable multi-window restore, focus successor/predecessor fallback, profile-driven successor reshaping, and cross-Space return.",
+      "status": "PASS"
+    },
+    {
+      "check": "w-code-review norm and specification axes report no remaining high- or medium-severity code findings after fixes.",
+      "status": "PASS"
+    }
+  ],
+  "remaining_boundaries": [
+    "Real-machine test-system and real-machine-regression suites were not run in this round by explicit user instruction. Real helper-window close/hide/minimize/fullscreen/Space restore boundaries are UNVERIFIED and remain pending real-machine acceptance; no real-machine PASS is claimed."
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "d9323f16592d3c320f9e37d299464da4796b20ba",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED",
+    "multi-display": "BLOCKED"
+  },
+  "commands": [
+    { "command": "cargo test --workspace", "status": "PASS" },
+    { "command": "swift test --package-path .", "status": "PASS" },
+    { "command": "./scripts/check", "status": "PASS" },
+    { "command": "./scripts/test-fast", "status": "PASS" },
+    { "command": "./scripts/test-contract", "status": "PASS" },
+    { "command": "./scripts/test-e2e", "status": "PASS" },
+    { "command": "./scripts/build", "status": "PASS" }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "Closing the maximized target ends Maximize and restores the parked neighbours to the current chain, with Focus Owner following chain removal.",
+      "status": "PASS",
+      "detail": "engine_host::tests::closing_the_maximized_target_restores_parked_neighbours_and_chain_focus removes the target, ticks one reconcile, then asserts no maximize target, FocusOwner::Tiling(neighbour), the neighbour's rebuilt chain frame, and no residual park effect."
+    },
+    {
+      "check": "A daemon restart does not inherit Maximize state and startup lays every managed window out on screen.",
+      "status": "PASS",
+      "detail": "engine_host::tests::daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows enters Maximize under one host, rebuilds the host over the same desktop world, and asserts fresh state plus chain frames after start. engine_host::tests::graceful_restore_moves_a_window_parked_by_maximize_back_on_screen covers shutdown restore of a Maximize park."
+    },
+    {
+      "check": "A display topology change ends Maximize before layout and rebuilds from the new visibleFrame, including a Space no longer current.",
+      "status": "PASS",
+      "detail": "engine_host::tests::display_change_exits_maximize_before_rebuilding_the_current_chain and display_change_ends_maximize_in_every_space_not_only_the_current_one assert the state is cleared before the new chain layout, no frame stays at the old offscreen corner, and a background Space's parked neighbour returns visible."
+    },
+    {
+      "check": "Space switch, Stage Manager pause, tiling off, and app hide continue through existing lifecycle paths without a second Maximize-only recovery mechanism.",
+      "status": "PASS",
+      "detail": "engine_host::tests::returning_to_maximized_space_still_restores_its_layout_and_parked_windows, stage_manager_pause_after_maximize_restores_parked_neighbours_on_resume, stage_manager_pause_exits_maximize_in_background_spaces_too, toggling_tiling_off_restores_maximize_neighbours_before_dropping_layout_memory, toggling_tiling_off_exits_maximize_in_background_spaces_too, and hiding_the_maximized_target_restores_parked_neighbours exercise existing Space/pause/toggle/visibility flows through the shared exit entry; the background-Space tests assert every maximizing Space exits before global layout memory or pause cleanup."
+    },
+    {
+      "check": "A topology exit whose display inventory is unreadable is retried by the next dirty reconcile.",
+      "status": "PASS",
+      "detail": "engine_host::tests::display_change_exit_retries_after_the_display_inventory_becomes_readable keeps Maximize state and the parked neighbour intact when displays() fails, then clears the pending exit and restores the neighbour once a later event drives a readable reconcile."
+    },
+    {
+      "check": "A refused exit restore is retried by the next dirty reconcile and rescue does not treat the engine's Maximize park as an orphan.",
+      "status": "PASS",
+      "detail": "engine_host::tests::refused_maximize_exit_restore_is_retried_by_the_next_dirty_reconcile rejects the neighbour write, leaves the recorded park, then after clearing the refusal and ticking asserts the chain frame and parks_real_window false; the same test ends with RescueOutcome::new(2, 2, 0, 0)."
+    },
+    {
+      "check": "Real-machine daemon restart, display plug/unplug, window close, and Rescue/Restore behavior.",
+      "status": "UNVERIFIED",
+      "detail": "Not run per the ticket's hard boundary. ./scripts/feature-preflight --json reports accessibility and multi_display as BLOCKED; this box remains unchecked and marked 待人工验收."
+    }
+  ],
+  "remaining_boundaries": [
+    "Real daemon restart, display plug/unplug, window close, and Rescue/Restore behavior were not executed; display_count = 0 and accessibility/multi_display are BLOCKED in this environment. These acceptance items remain unchecked as 待人工验收.",
+    "Deterministic EngineHost scripted-desktop tests, domain tests, E2E, and build output are not evidence of real AppKit, WindowServer, or multi-display behavior."
+  ]
+}

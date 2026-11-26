@@ -1,0 +1,22 @@
+date: 2026-11-25 21:49:20 CST
+sw_vers:
+ProductName:		macOS
+ProductVersion:		27.0.1
+BuildVersion:		26A434
+daemon:
+none
+spaces:
+display=E92F715F-CCDC-44E8-9CFF-F80F7B16005A current=1 spaces=[1, 3987, 3794]
+helper state:
+{
+  "event" : "didResize",
+  "h" : 500,
+  "onActiveSpace" : false,
+  "pid" : 72075,
+  "timestamp" : "2026-11-25T13:48:53Z",
+  "visible" : true,
+  "w" : 800,
+  "wid" : 194731,
+  "x" : 400,
+  "y" : 280
+}

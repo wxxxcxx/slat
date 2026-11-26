@@ -1,39 +1,54 @@
-//! Shared engine command entry for daemon and future migrated commands.
+//! The engine command entry and the engine-level facts around [`KnownSpaces`].
 
-use crate::{
-    ContainerTree, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, LayoutConfig,
-    LayoutMemory, LiveWindow, Rect, SpaceId, SplitOrientation, WindowClass, WindowFacts, WindowId,
-};
 use std::collections::{BTreeMap, BTreeSet};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use crate::{
+    ChainEdge, ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree,
+    DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner,
+    KnownSpaceSwitchOutcome, KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory,
+    LayoutPassReport, LayoutRatioAction, LiveWindow, NodeId, Rect, Size, SlotProfileEditOutcome,
+    SpaceId, StandInPresenter, WindowClass, WindowId, WindowInsertError, WindowReading,
+    WindowWriting,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum EngineCommand {
+    Maximize,
     Toggle,
     ToggleFloating,
-    Layout(SplitOrientation),
     Focus {
         command: FocusCommand,
         floating_entry: Option<WindowId>,
     },
     Swap(FocusDirection),
-    SwapWindow(FocusDirection),
     SwapContainers {
         container_a: crate::ContainerId,
         container_b: crate::ContainerId,
     },
+    Insert {
+        window_id: WindowId,
+        slot: usize,
+    },
+    InsertFocused(ChainEdge),
+    SetSlotProfileRatio {
+        slot: usize,
+        ratio: f64,
+    },
+    /// Adjusts the focused window's share of its innermost split.
+    AdjustLayoutRatio(LayoutRatioAction),
+    ResetSlotProfile,
+    UndoSlotProfileReset,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum LayoutCommandStatus {
-    Changed,
-    Unchanged,
+pub enum PauseReason {
+    StageManager,
 }
 
-impl LayoutCommandStatus {
+impl PauseReason {
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Changed => "changed",
-            Self::Unchanged => "unchanged",
+            Self::StageManager => "stageManager",
         }
     }
 }
@@ -76,15 +91,17 @@ pub enum ContainerSwapOutcome {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EngineCommandResult {
+    Maximized {
+        outcome: MaximizeOutcome,
+    },
+    Paused {
+        reason: PauseReason,
+    },
     Toggled {
         tiling_enabled: bool,
     },
     ToggledFloating {
         layer: Option<WindowClass>,
-    },
-    Layout {
-        status: LayoutCommandStatus,
-        orientation: SplitOrientation,
     },
     Focused {
         command: FocusCommand,
@@ -95,36 +112,63 @@ pub enum EngineCommandResult {
     Swapped {
         outcome: ContainerSwapOutcome,
     },
+    Inserted {
+        outcome: Result<usize, WindowInsertError>,
+    },
+    SlotProfileEdited {
+        outcome: SlotProfileEditOutcome,
+    },
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaximizeOutcome {
+    Entered,
+    Exited,
+    NoFocusedWindow,
+    Unsupported,
+}
+
+impl MaximizeOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Entered => "entered",
+            Self::Exited => "exited",
+            Self::NoFocusedWindow => "noFocusedWindow",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
+
+/// The engine's command entry and the owner of engine-level facts.
+///
+/// Per-Space state — Window Chain, Slot Profile, Floating Layer, Focus Owner,
+/// `user_floating` and Layout Memory — lives in [`KnownSpaces`] and nowhere
+/// else. This type adds only the tiling switch and the screen bounds used by
+/// commands that carry no geometry. Reads go through
+/// [`EngineState::current_space_view`] or a named projection; writes go through
+/// [`KnownSpaces`] behavior operations, so there is no mutable accessor for a
+/// Known Space's state.
 #[derive(Debug, Clone, PartialEq)]
-pub struct WindowModel {
-    pub tree: ContainerTree,
-    pub layout_memory: LayoutMemory,
+pub struct EngineState {
+    spaces: KnownSpaces,
     tiling_enabled: bool,
-    current_space: Option<SpaceId>,
-    space_trees: BTreeMap<SpaceId, ContainerTree>,
-    focus_owner: FocusOwner,
-    floating_layer: FloatingLayer,
-    space_floating_layers: BTreeMap<SpaceId, FloatingLayer>,
-    space_focus_owners: BTreeMap<SpaceId, FocusOwner>,
-    user_floating: BTreeSet<WindowId>,
+    pause_reason: Option<PauseReason>,
     screen_bounds: Rect,
 }
 
-impl WindowModel {
+impl EngineState {
     pub fn new(config: LayoutConfig) -> Self {
+        Self::with_slot_profiles(config, BTreeMap::new())
+    }
+
+    pub fn with_slot_profiles(
+        config: LayoutConfig,
+        profiles: BTreeMap<SpaceId, crate::SlotProfile>,
+    ) -> Self {
         Self {
-            tree: ContainerTree::new(config),
-            layout_memory: LayoutMemory::default(),
+            spaces: KnownSpaces::with_slot_profiles(config, profiles),
             tiling_enabled: true,
-            current_space: None,
-            space_trees: BTreeMap::new(),
-            focus_owner: FocusOwner::None,
-            floating_layer: FloatingLayer::new(),
-            space_floating_layers: BTreeMap::new(),
-            space_focus_owners: BTreeMap::new(),
-            user_floating: BTreeSet::new(),
+            pause_reason: None,
             screen_bounds: Rect::default(),
         }
     }
@@ -133,945 +177,286 @@ impl WindowModel {
         self.tiling_enabled
     }
 
-    pub fn retile(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
-        self.screen_bounds = screen_bounds;
-        let tiled: Vec<_> = window_ids
-            .iter()
-            .copied()
-            .filter(|window_id| !self.floating_layer.contains(*window_id))
-            .collect();
-        self.tree.insert_dwindle(&tiled, screen_bounds);
-        self.layout_memory.clear();
-        if self.focus_owner.is_floating()
-            && self
-                .focus_owner
-                .floating_window_id()
-                .is_some_and(|window_id| !self.floating_layer.contains(window_id))
+    pub const fn effective_tiling_enabled(&self) -> bool {
+        self.tiling_enabled && self.pause_reason.is_none()
+    }
+
+    pub const fn pause_reason(&self) -> Option<PauseReason> {
+        self.pause_reason
+    }
+
+    /// Applies one stable Stage Manager fact. Returns whether the pause state
+    /// changed, so repeated NSWorkspace notifications remain idempotent.
+    pub fn set_stage_manager_enabled(&mut self, enabled: bool) -> bool {
+        let next = enabled.then_some(PauseReason::StageManager);
+        if self.pause_reason == next {
+            return false;
+        }
+        self.pause_reason = next;
+        true
+    }
+
+    /// Runs one user command.
+    ///
+    /// Every per-Space read and write below goes through a [`KnownSpaces`]
+    /// behavior operation. The only facts this method keeps for itself are the
+    /// engine-level ones: the global tiling switch and the screen bounds a
+    /// command carries no geometry for.
+    pub fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
+        if let Some(reason) = self.pause_reason
+            && !matches!(command, EngineCommand::Toggle | EngineCommand::Maximize)
         {
-            self.recover_lost_floating_focus();
-        } else if !self.focus_owner.is_floating() {
-            self.synchronize_focus_from_tree();
+            return EngineCommandResult::Paused { reason };
         }
-    }
-
-    pub const fn floating_layer(&self) -> &FloatingLayer {
-        &self.floating_layer
-    }
-
-    pub fn floating_layer_mut(&mut self) -> &mut FloatingLayer {
-        &mut self.floating_layer
-    }
-
-    pub fn add_floating_window(&mut self, window_id: WindowId) {
-        if self.tree.find_leaf(window_id).is_some() {
-            self.tree.remove(window_id);
-        }
-        self.floating_layer.add(window_id);
-        self.user_floating.insert(window_id);
-    }
-
-    pub fn reconcile_live_window(&mut self, live: &LiveWindow, screen_bounds: Rect) -> WindowClass {
-        self.screen_bounds = screen_bounds;
-        let window_id = live.id();
-        let facts = WindowFacts::from(live);
-        let class = if self.user_floating.contains(&window_id) {
-            let class = WindowClass::Floating;
-            self.floating_layer
-                .record_class(window_id, class, facts, live.is_resizable);
-            class
-        } else {
-            self.floating_layer
-                .classify(window_id, facts, live.is_resizable)
-        };
-
-        let was_tree_focus = self
-            .focus_owner
-            .tiling_node_id()
-            .is_some_and(|_| self.tree.find_leaf(window_id).is_some());
-        match class {
-            WindowClass::Tiled => {
-                let was_floating = self.floating_layer.contains(window_id);
-                let previous_tree_focus = self.tree.focused_node_id();
-                self.user_floating.remove(&window_id);
-                self.floating_layer.remove(window_id);
-                if self.tree.find_leaf(window_id).is_none() {
-                    self.tree.insert(window_id, screen_bounds);
-                    self.layout_memory.forget(window_id);
-                    if was_floating {
-                        self.synchronize_focus_from_tree();
-                    } else if let Some(previous) = previous_tree_focus
-                        && self.tree.find_node(previous).is_some()
-                    {
-                        self.tree.set_focused_node(Some(previous));
-                    } else if self.focus_owner == FocusOwner::None {
-                        self.synchronize_focus_from_tree();
-                    }
-                }
-            }
-            WindowClass::Floating => {
-                if self.tree.find_leaf(window_id).is_some() {
-                    self.tree.remove(window_id);
-                    self.layout_memory.forget(window_id);
-                }
-                if !self.floating_layer.contains(window_id) {
-                    self.floating_layer.add(window_id);
-                }
-                if was_tree_focus || self.focus_owner == FocusOwner::None {
-                    self.focus_owner = FocusOwner::Floating(window_id);
-                }
-            }
-            WindowClass::Ignored => {
-                self.user_floating.remove(&window_id);
-                self.tree.remove(window_id);
-                self.floating_layer.remove(window_id);
-            }
-        }
-
-        if self
-            .focus_owner
-            .floating_window_id()
-            .is_some_and(|window_id| !self.floating_layer.contains(window_id))
-        {
-            self.recover_lost_floating_focus();
-        }
-        class
-    }
-
-    pub fn touch_floating_recency(&mut self, window_id: WindowId) {
-        if self.floating_layer.contains(window_id) {
-            self.floating_layer.touch_recency(window_id);
-        }
-    }
-
-    pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
-        if !self.floating_layer.contains(window_id) {
-            return false;
-        }
-        self.focus_owner = FocusOwner::Floating(window_id);
-        self.floating_layer.touch_recency(window_id);
-        true
-    }
-
-    pub fn focused_window_id(&self) -> Option<WindowId> {
-        match self.focus_owner {
-            FocusOwner::Tiling(node_id) => self
-                .tree
-                .find_node(node_id)
-                .and_then(|node| node.window_id()),
-            FocusOwner::Floating(window_id) => Some(window_id),
-            FocusOwner::None => None,
-        }
-    }
-
-    pub const fn focus_owner(&self) -> FocusOwner {
-        self.focus_owner
-    }
-
-    pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
-        if self.current_space == Some(space) {
-            self.focus_owner
-        } else {
-            Self::resolve_focus_owner(
-                self.tree_for_space(space),
-                self.floating_layer_for_space(space),
-                self.space_focus_owners.get(&space).copied(),
-            )
-        }
-    }
-
-    pub fn synchronize_focus_from_tree(&mut self) {
-        self.focus_owner = self
-            .tree
-            .focused_node_id()
-            .map(FocusOwner::Tiling)
-            .unwrap_or(FocusOwner::None);
-    }
-    fn resolve_focus_owner(
-        tree: Option<&ContainerTree>,
-        floating_layer: Option<&FloatingLayer>,
-        remembered: Option<FocusOwner>,
-    ) -> FocusOwner {
-        let remembered = remembered.filter(|owner| match owner {
-            FocusOwner::Tiling(node_id) => {
-                tree.is_some_and(|tree| tree.find_node(*node_id).is_some())
-            }
-            FocusOwner::Floating(window_id) => {
-                floating_layer.is_some_and(|layer| layer.contains(*window_id))
-            }
-            FocusOwner::None => false,
-        });
-        remembered
-            .or_else(|| {
-                tree.and_then(ContainerTree::focused_node_id)
-                    .map(FocusOwner::Tiling)
-            })
-            .or_else(|| {
-                floating_layer
-                    .and_then(FloatingLayer::entry_point)
-                    .map(FocusOwner::Floating)
-            })
-            .unwrap_or(FocusOwner::None)
-    }
-
-    pub fn remove_window(&mut self, window_id: WindowId) {
-        let was_focused_float = self.focus_owner == FocusOwner::Floating(window_id);
-        self.tree.remove(window_id);
-        self.floating_layer.remove(window_id);
-        self.user_floating.remove(&window_id);
-        self.layout_memory.forget(window_id);
-        if was_focused_float {
-            self.recover_lost_floating_focus();
-        } else if !self.focus_owner.is_floating() {
-            self.synchronize_focus_from_tree();
-        }
-    }
-
-    fn recover_lost_floating_focus(&mut self) {
-        if let Some(window_id) = self.floating_layer.entry_point() {
-            self.focus_owner = FocusOwner::Floating(window_id);
-        } else {
-            self.synchronize_focus_from_tree();
-        }
-    }
-
-    pub const fn current_space(&self) -> Option<SpaceId> {
-        self.current_space
-    }
-
-    pub fn tree_for_space(&self, space: SpaceId) -> Option<&ContainerTree> {
-        if self.current_space == Some(space) {
-            Some(&self.tree)
-        } else {
-            self.space_trees.get(&space)
-        }
-    }
-    pub fn floating_layer_for_space(&self, space: SpaceId) -> Option<&FloatingLayer> {
-        if self.current_space == Some(space) {
-            Some(&self.floating_layer)
-        } else {
-            self.space_floating_layers.get(&space)
-        }
-    }
-    pub fn window_ids_for_space(&self, space: SpaceId) -> Vec<WindowId> {
-        let mut ids = self
-            .tree_for_space(space)
-            .map(ContainerTree::all_window_ids)
-            .unwrap_or_default();
-        if let Some(layer) = self.floating_layer_for_space(space) {
-            ids.extend(layer.order().iter().copied());
-        }
-        ids.sort_unstable();
-        ids.dedup();
-        ids
-    }
-
-    pub fn contains_window_in_space(&self, space: SpaceId, window_id: WindowId) -> bool {
-        self.tree_for_space(space)
-            .is_some_and(|tree| tree.find_leaf(window_id).is_some())
-            || self
-                .floating_layer_for_space(space)
-                .is_some_and(|layer| layer.contains(window_id))
-    }
-    pub fn is_floating_container(&self, window_id: WindowId) -> bool {
-        self.floating_layer.contains(window_id)
-            || self
-                .space_floating_layers
-                .values()
-                .any(|layer| layer.contains(window_id))
-    }
-
-    pub fn insert_floating_into_initialized_space(
-        &mut self,
-        space: SpaceId,
-        window_id: WindowId,
-    ) -> bool {
-        if !self.initialized_spaces().contains(&space) {
-            return false;
-        }
-        if self.current_space == Some(space) {
-            self.floating_layer.add(window_id);
-        } else {
-            self.space_floating_layers
-                .entry(space)
-                .or_default()
-                .add(window_id);
-        }
-        true
-    }
-
-    pub fn ensure_space(&mut self, space: SpaceId) {
-        if self.current_space != Some(space) && !self.space_trees.contains_key(&space) {
-            self.space_trees
-                .insert(space, ContainerTree::new(self.tree.config.clone()));
-        }
-    }
-
-    pub fn switch_space(&mut self, space: SpaceId) {
-        if self.current_space == Some(space) {
-            return;
-        }
-        if let Some(current) = self.current_space {
-            self.space_trees.insert(current, self.tree.clone());
-            self.space_floating_layers
-                .insert(current, self.floating_layer.clone());
-            self.space_focus_owners.insert(current, self.focus_owner);
-        }
-        self.tree = self
-            .space_trees
-            .remove(&space)
-            .unwrap_or_else(|| ContainerTree::new(self.tree.config.clone()));
-        self.floating_layer = self
-            .space_floating_layers
-            .remove(&space)
-            .unwrap_or_default();
-        self.current_space = Some(space);
-        let remembered = self.space_focus_owners.get(&space).copied();
-        self.focus_owner =
-            Self::resolve_focus_owner(Some(&self.tree), Some(&self.floating_layer), remembered);
-    }
-
-    pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
-        for (space, tree) in &mut self.space_trees {
-            if *space != keep {
-                tree.remove(window_id);
-            }
-        }
-        for (space, layer) in &mut self.space_floating_layers {
-            if *space != keep {
-                layer.remove(window_id);
-            }
-        }
-        self.space_focus_owners.retain(|_, owner| {
-            *owner != FocusOwner::Floating(window_id) && *owner != FocusOwner::None
-        });
-    }
-
-    /// Membership across the current tree, every retained Space tree, and the
-    /// floating layer. This answers the past-tense question "has Spool managed
-    /// this window?" without consulting classification for an offscreen window.
-    pub fn all_managed_window_ids(&self) -> Vec<WindowId> {
-        let mut ids = self
-            .tree
-            .all_window_ids()
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        for tree in self.space_trees.values() {
-            ids.extend(tree.all_window_ids());
-        }
-        ids.extend(self.floating_layer.order().iter().copied());
-        for layer in self.space_floating_layers.values() {
-            ids.extend(layer.order().iter().copied());
-        }
-        ids.into_iter().collect()
-    }
-
-    pub fn contains_window(&self, window_id: WindowId) -> bool {
-        self.tree.find_leaf(window_id).is_some()
-            || self
-                .space_trees
-                .values()
-                .any(|tree| tree.find_leaf(window_id).is_some())
-            || self.floating_layer.contains(window_id)
-            || self
-                .space_floating_layers
-                .values()
-                .any(|layer| layer.contains(window_id))
-    }
-
-    pub fn initialized_spaces(&self) -> Vec<SpaceId> {
-        let mut spaces: Vec<_> = self
-            .space_trees
-            .keys()
-            .chain(self.space_floating_layers.keys())
-            .copied()
-            .collect();
-        if let Some(current) = self.current_space {
-            spaces.push(current);
-        }
-        spaces.sort_unstable();
-        spaces.dedup();
-        spaces
-    }
-
-    pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) {
-        if self.current_space == Some(space) {
-            let was_focused_float = self.focus_owner == FocusOwner::Floating(window_id);
-            self.tree.remove(window_id);
-            self.floating_layer.remove(window_id);
-            self.layout_memory.forget(window_id);
-            if was_focused_float {
-                self.recover_lost_floating_focus();
-            } else if !self.focus_owner.is_floating() {
-                self.synchronize_focus_from_tree();
-            }
-        } else if let Some(tree) = self.space_trees.get_mut(&space) {
-            tree.remove(window_id);
-        }
-        if self.current_space != Some(space)
-            && let Some(layer) = self.space_floating_layers.get_mut(&space)
-        {
-            layer.remove(window_id);
-        }
-        if self.space_focus_owners.get(&space) == Some(&FocusOwner::Floating(window_id)) {
-            self.space_focus_owners.remove(&space);
-        }
-    }
-
-    pub fn insert_into_initialized_space(
-        &mut self,
-        space: SpaceId,
-        window_id: WindowId,
-        screen_bounds: Rect,
-    ) -> bool {
-        if self.current_space == Some(space) {
-            if self.floating_layer.contains(window_id) {
-                return true;
-            }
-            if self.tree.find_leaf(window_id).is_none() {
-                self.tree.insert(window_id, screen_bounds);
-            }
-            self.synchronize_focus_from_tree();
-            return true;
-        }
-        if let Some(tree) = self.space_trees.get_mut(&space) {
-            if tree.find_leaf(window_id).is_none() {
-                tree.insert(window_id, screen_bounds);
-            }
-            return true;
-        }
-        false
-    }
-
-    pub fn container_window_ids(
-        &self,
-        space: SpaceId,
-        container_id: crate::ContainerId,
-    ) -> Option<Vec<WindowId>> {
-        match container_id {
-            crate::ContainerId::Tiling(node_id) => {
-                self.tree_for_space(space)?.find_node(node_id).map(|node| {
-                    node.all_leaves()
-                        .into_iter()
-                        .map(|(_, window)| window)
-                        .collect()
-                })
-            }
-            crate::ContainerId::Floating(window_id) => {
-                let layer = if self.current_space == Some(space) {
-                    &self.floating_layer
-                } else {
-                    self.space_floating_layers.get(&space)?
-                };
-                layer.contains(window_id).then_some(vec![window_id])
-            }
-        }
-    }
-
-    pub fn move_container_to_space(
-        &mut self,
-        source_space: SpaceId,
-        target_space: SpaceId,
-        container_id: crate::ContainerId,
-        target_bounds: Rect,
-        follow: bool,
-    ) -> bool {
-        if source_space == target_space {
-            return false;
-        }
-        match container_id {
-            crate::ContainerId::Tiling(node_id) => self.move_tiling_container(
-                source_space,
-                target_space,
-                node_id,
-                target_bounds,
-                follow,
-            ),
-            crate::ContainerId::Floating(window_id) => {
-                self.move_floating_container(source_space, target_space, window_id, follow)
-            }
-        }
-    }
-
-    fn move_tiling_container(
-        &mut self,
-        source_space: SpaceId,
-        target_space: SpaceId,
-        node_id: crate::NodeId,
-        target_bounds: Rect,
-        follow: bool,
-    ) -> bool {
-        let config = self.tree.config.clone();
-        let Some(mut source) = self.take_tree(source_space, config.clone()) else {
-            return false;
-        };
-        let Some(subtree) = source.detach_container(node_id) else {
-            self.put_tree(source_space, source);
-            return false;
-        };
-        let mut target = self
-            .take_tree(target_space, config)
-            .unwrap_or_else(|| ContainerTree::new(self.tree.config.clone()));
-        if !target.insert_subtree(subtree, target_bounds) {
-            self.put_tree(target_space, target);
-            self.put_tree(source_space, source);
-            return false;
-        }
-        self.put_tree(source_space, source);
-        self.put_tree(target_space, target);
-        self.space_focus_owners
-            .insert(target_space, FocusOwner::Tiling(node_id));
-        if self.current_space == Some(source_space) && !follow {
-            self.synchronize_focus_from_tree();
-        }
-        if let Some(source_space) = self.current_space {
-            self.space_focus_owners
-                .insert(source_space, self.focus_owner);
-        }
-        if follow {
-            self.switch_space(target_space);
-        }
-        self.layout_memory.clear();
-        true
-    }
-
-    fn move_floating_container(
-        &mut self,
-        source_space: SpaceId,
-        target_space: SpaceId,
-        window_id: WindowId,
-        follow: bool,
-    ) -> bool {
-        let Some(mut source) = self.take_floating_layer(source_space) else {
-            return false;
-        };
-        if !source.contains(window_id) {
-            self.put_floating_layer(source_space, source);
-            return false;
-        }
-        source.remove(window_id);
-        let mut target = self.take_floating_layer(target_space).unwrap_or_default();
-        target.add(window_id);
-        self.put_floating_layer(source_space, source);
-        self.put_floating_layer(target_space, target);
-        self.space_focus_owners
-            .insert(target_space, FocusOwner::Floating(window_id));
-        if self.current_space == Some(source_space) && !follow {
-            self.recover_lost_floating_focus();
-        }
-        if let Some(source_space) = self.current_space {
-            self.space_focus_owners
-                .insert(source_space, self.focus_owner);
-        }
-        if follow {
-            self.switch_space(target_space);
-            self.floating_layer.touch_recency(window_id);
-        }
-        true
-    }
-
-    fn take_tree(&mut self, space: SpaceId, placeholder: LayoutConfig) -> Option<ContainerTree> {
-        if self.current_space == Some(space) {
-            Some(std::mem::replace(
-                &mut self.tree,
-                ContainerTree::new(placeholder),
-            ))
-        } else {
-            self.space_trees.remove(&space)
-        }
-    }
-
-    fn put_tree(&mut self, space: SpaceId, tree: ContainerTree) {
-        if self.current_space == Some(space) {
-            self.tree = tree;
-        } else {
-            self.space_trees.insert(space, tree);
-        }
-    }
-
-    fn take_floating_layer(&mut self, space: SpaceId) -> Option<FloatingLayer> {
-        if self.current_space == Some(space) {
-            Some(std::mem::take(&mut self.floating_layer))
-        } else {
-            self.space_floating_layers.remove(&space)
-        }
-    }
-
-    fn put_floating_layer(&mut self, space: SpaceId, layer: FloatingLayer) {
-        if self.current_space == Some(space) {
-            self.floating_layer = layer;
-        } else {
-            self.space_floating_layers.insert(space, layer);
-        }
-    }
-
-    fn swap_container_ids(
-        &mut self,
-        container_a: crate::ContainerId,
-        container_b: crate::ContainerId,
-    ) -> ContainerSwapOutcome {
-        let (crate::ContainerId::Tiling(container_a), crate::ContainerId::Tiling(container_b)) =
-            (container_a, container_b)
-        else {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::UnsupportedContainer);
-        };
-        self.swap_tiling_container_ids(container_a, container_b)
-    }
-
-    fn swap_tiling_container_ids(
-        &mut self,
-        container_a: crate::NodeId,
-        container_b: crate::NodeId,
-    ) -> ContainerSwapOutcome {
-        if container_a == container_b {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::SameContainer);
-        }
-        let Some(space_a) = self.tiling_container_space(container_a) else {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NotFound);
-        };
-        let Some(space_b) = self.tiling_container_space(container_b) else {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NotFound);
-        };
-        if space_a != space_b || Some(space_a) != self.current_space {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::CrossTree);
-        }
-        let Some(node_a) = self.tree.find_node(container_a) else {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NotFound);
-        };
-        let Some(node_b) = self.tree.find_node(container_b) else {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::NotFound);
-        };
-        if node_a.find_node(container_b).is_some() || node_b.find_node(container_a).is_some() {
-            return ContainerSwapOutcome::Rejected(ContainerSwapRejection::OverlappingSubtrees);
-        }
-        if self.tree.swap_containers(container_a, container_b) {
-            return ContainerSwapOutcome::Swapped {
-                container_a,
-                container_b,
-            };
-        }
-        ContainerSwapOutcome::Rejected(ContainerSwapRejection::OverlappingSubtrees)
-    }
-
-    fn tiling_container_space(&self, node_id: crate::NodeId) -> Option<SpaceId> {
-        if self.tree.find_node(node_id).is_some() {
-            return self.current_space;
-        }
-        self.space_trees
-            .iter()
-            .find_map(|(space, tree)| tree.find_node(node_id).is_some().then_some(*space))
-    }
-
-    fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
         match command {
+            EngineCommand::Maximize => EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            },
             EngineCommand::Toggle => {
                 self.tiling_enabled = !self.tiling_enabled;
                 if !self.tiling_enabled {
-                    self.layout_memory.clear();
+                    self.spaces.clear_all_layout_memory();
                 }
                 EngineCommandResult::Toggled {
                     tiling_enabled: self.tiling_enabled,
                 }
             }
             EngineCommand::ToggleFloating => EngineCommandResult::ToggledFloating {
-                layer: self.toggle_floating(),
+                layer: self.spaces.toggle_floating(self.screen_bounds),
             },
-            EngineCommand::Layout(orientation) => {
-                let changed = self.tree.set_orientation(orientation);
-                EngineCommandResult::Layout {
-                    status: if changed {
-                        LayoutCommandStatus::Changed
-                    } else {
-                        LayoutCommandStatus::Unchanged
-                    },
-                    orientation,
-                }
-            }
             EngineCommand::Focus {
                 command,
                 floating_entry,
             } => {
-                let changed = self.execute_focus(command, floating_entry);
+                let changed = self
+                    .spaces
+                    .focus_command(command, floating_entry)
+                    .unwrap_or(false);
                 EngineCommandResult::Focused {
                     command,
-                    owner: self.focus_owner,
-                    focused_window: self.focused_window_id(),
+                    owner: self.spaces.focus_owner(),
+                    focused_window: self.spaces.focused_window_id(),
                     changed,
                 }
             }
-            EngineCommand::Swap(direction) => {
-                let outcome = match self.focus_owner {
-                    FocusOwner::Floating(_) => {
-                        ContainerSwapOutcome::Rejected(ContainerSwapRejection::UnsupportedContainer)
-                    }
-                    FocusOwner::None => {
-                        ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer)
-                    }
-                    FocusOwner::Tiling(focused_id) => {
-                        let Some(focused) = self.tree.find_node(focused_id) else {
-                            return EngineCommandResult::Swapped {
-                                outcome: ContainerSwapOutcome::Rejected(
-                                    ContainerSwapRejection::NotFound,
-                                ),
-                            };
-                        };
-                        let Some(target_id) = self
-                            .tree
-                            .get_tree_next(focused, direction)
-                            .map(|node| node.id())
-                        else {
-                            return EngineCommandResult::Swapped {
-                                outcome: ContainerSwapOutcome::Rejected(
-                                    ContainerSwapRejection::NoNeighbour,
-                                ),
-                            };
-                        };
-                        self.swap_tiling_container_ids(focused_id, target_id)
-                    }
-                };
-                EngineCommandResult::Swapped { outcome }
-            }
-            EngineCommand::SwapWindow(direction) => {
-                let outcome = match self.focus_owner {
-                    FocusOwner::Floating(_) => {
-                        ContainerSwapOutcome::Rejected(ContainerSwapRejection::UnsupportedContainer)
-                    }
-                    FocusOwner::None => {
-                        ContainerSwapOutcome::Rejected(ContainerSwapRejection::NoFocusedContainer)
-                    }
-                    FocusOwner::Tiling(focused_id) => {
-                        let Some(focused) = self.tree.find_node(focused_id) else {
-                            return EngineCommandResult::Swapped {
-                                outcome: ContainerSwapOutcome::Rejected(
-                                    ContainerSwapRejection::NotFound,
-                                ),
-                            };
-                        };
-                        let source_id = self.tree.descend_focused(focused);
-                        let Some(source) = self.tree.find_node(source_id) else {
-                            return EngineCommandResult::Swapped {
-                                outcome: ContainerSwapOutcome::Rejected(
-                                    ContainerSwapRejection::NotFound,
-                                ),
-                            };
-                        };
-                        let Some(target) = self.tree.get_tree_next(source, direction) else {
-                            return EngineCommandResult::Swapped {
-                                outcome: ContainerSwapOutcome::Rejected(
-                                    ContainerSwapRejection::NoNeighbour,
-                                ),
-                            };
-                        };
-                        let target_id = self.tree.descend_focused(target);
-                        let outcome = self.swap_tiling_container_ids(source_id, target_id);
-                        if matches!(outcome, ContainerSwapOutcome::Swapped { .. }) {
-                            self.tree.set_focused_node(Some(source_id));
-                            self.focus_owner = FocusOwner::Tiling(source_id);
-                        }
-                        outcome
-                    }
-                };
-                EngineCommandResult::Swapped { outcome }
-            }
+            EngineCommand::Swap(direction) => EngineCommandResult::Swapped {
+                outcome: self.spaces.swap_focused(direction),
+            },
             EngineCommand::SwapContainers {
                 container_a,
                 container_b,
             } => EngineCommandResult::Swapped {
-                outcome: self.swap_container_ids(container_a, container_b),
+                outcome: self.spaces.swap_containers(container_a, container_b),
+            },
+            EngineCommand::Insert { window_id, slot } => EngineCommandResult::Inserted {
+                outcome: self.spaces.insert_window(window_id, slot),
+            },
+            EngineCommand::InsertFocused(edge) => EngineCommandResult::Inserted {
+                outcome: self.spaces.insert_focused_at_edge(edge),
+            },
+            EngineCommand::SetSlotProfileRatio { slot, ratio } => {
+                EngineCommandResult::SlotProfileEdited {
+                    outcome: self.spaces.set_current_slot_ratio(slot, ratio),
+                }
+            }
+            EngineCommand::AdjustLayoutRatio(action) => EngineCommandResult::SlotProfileEdited {
+                outcome: self.spaces.adjust_focused_layout_ratio(action),
+            },
+            EngineCommand::ResetSlotProfile => EngineCommandResult::SlotProfileEdited {
+                outcome: self.spaces.reset_current_slot_profile(),
+            },
+            EngineCommand::UndoSlotProfileReset => EngineCommandResult::SlotProfileEdited {
+                outcome: self.spaces.undo_current_slot_profile_reset(),
             },
         }
     }
 
-    fn toggle_floating(&mut self) -> Option<WindowClass> {
-        if let Some(window_id) = self.focus_owner.floating_window_id() {
-            if !self.floating_layer.contains(window_id) {
-                self.recover_lost_floating_focus();
-                return None;
-            }
-            self.floating_layer.remove(window_id);
-            self.user_floating.remove(&window_id);
-            self.tree.insert(window_id, self.screen_bounds);
-            self.layout_memory.forget(window_id);
-            self.synchronize_focus_from_tree();
-            return Some(WindowClass::Tiled);
-        }
-
-        let window_id = self
-            .tree
-            .focused_window_id()
-            .or_else(|| self.tree.all_window_ids().first().copied())?;
-        self.tree.remove(window_id);
-        self.layout_memory.forget(window_id);
-        self.floating_layer.add(window_id);
-        self.user_floating.insert(window_id);
-        self.focus_owner = FocusOwner::Floating(window_id);
-        Some(WindowClass::Floating)
-    }
-
-    fn execute_focus(&mut self, command: FocusCommand, floating_entry: Option<WindowId>) -> bool {
-        let previous = self.focus_owner;
-
-        if let Some(current_id) = self.focus_owner.floating_window_id() {
-            match command {
-                FocusCommand::Floating => {
-                    if let Some(window_id) =
-                        floating_entry.or_else(|| self.floating_layer.entry_point())
-                    {
-                        self.focus_owner = FocusOwner::Floating(window_id);
-                        self.floating_layer.touch_recency(window_id);
-                    }
-                }
-                FocusCommand::Tiling | FocusCommand::Parent | FocusCommand::Child => {
-                    self.synchronize_focus_from_tree();
-                }
-                FocusCommand::Left
-                | FocusCommand::Right
-                | FocusCommand::Up
-                | FocusCommand::Down => {
-                    if let Some(direction) = command.direction()
-                        && let Some(window_id) =
-                            self.floating_layer.neighbour(current_id, direction)
-                    {
-                        self.focus_owner = FocusOwner::Floating(window_id);
-                        self.floating_layer.touch_recency(window_id);
-                    }
-                }
-                FocusCommand::Next => {
-                    if let Some(window_id) = self
-                        .floating_layer
-                        .neighbour(current_id, crate::FocusDirection::Right)
-                    {
-                        self.focus_owner = FocusOwner::Floating(window_id);
-                        self.floating_layer.touch_recency(window_id);
-                    }
-                }
-                FocusCommand::Prev => {
-                    if let Some(window_id) = self
-                        .floating_layer
-                        .neighbour(current_id, crate::FocusDirection::Left)
-                    {
-                        self.focus_owner = FocusOwner::Floating(window_id);
-                        self.floating_layer.touch_recency(window_id);
-                    }
-                }
-            }
-            return self.focus_owner != previous;
-        }
-
-        match command {
-            FocusCommand::Floating => {
-                if let Some(window_id) =
-                    floating_entry.or_else(|| self.floating_layer.entry_point())
-                {
-                    self.focus_owner = FocusOwner::Floating(window_id);
-                    self.floating_layer.touch_recency(window_id);
-                }
-            }
-            FocusCommand::Tiling => self.synchronize_focus_from_tree(),
-            FocusCommand::Left | FocusCommand::Right | FocusCommand::Up | FocusCommand::Down => {
-                self.tree
-                    .focus_direction(command.direction().expect("directional focus command"));
-                self.synchronize_focus_from_tree();
-            }
-            FocusCommand::Parent => {
-                self.tree.focus_parent();
-                self.synchronize_focus_from_tree();
-            }
-            FocusCommand::Child => {
-                self.tree.focus_child();
-                self.synchronize_focus_from_tree();
-            }
-            FocusCommand::Next => {
-                self.tree.focus_next();
-                self.synchronize_focus_from_tree();
-            }
-            FocusCommand::Prev => {
-                self.tree.focus_prev();
-                self.synchronize_focus_from_tree();
-            }
-        }
-        self.focus_owner != previous
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct EngineState {
-    model: WindowModel,
-}
-
-impl EngineState {
-    pub fn new(config: LayoutConfig) -> Self {
-        Self {
-            model: WindowModel::new(config),
-        }
-    }
-
-    pub const fn tiling_enabled(&self) -> bool {
-        self.model.tiling_enabled()
-    }
-
-    pub fn model(&self) -> &WindowModel {
-        &self.model
-    }
-
-    pub fn model_mut(&mut self) -> &mut WindowModel {
-        &mut self.model
-    }
-
-    pub fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
-        self.model.execute(command)
-    }
-
     pub fn retile(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
-        self.model.retile(window_ids, screen_bounds);
+        self.screen_bounds = screen_bounds;
+        self.spaces.retile(window_ids, screen_bounds);
+    }
+
+    pub fn insert_dwindle(&mut self, window_ids: &[WindowId], screen_bounds: Rect) {
+        self.screen_bounds = screen_bounds;
+        self.spaces.insert_dwindle(window_ids, screen_bounds);
     }
 
     pub fn add_floating_window(&mut self, window_id: WindowId) {
-        self.model.add_floating_window(window_id);
+        self.spaces.add_floating_window(window_id);
+    }
+
+    /// Record a window rule's class override. It sits in front of the
+    /// classifier until the user toggles the window or it disappears.
+    pub fn set_rule_class_override(&mut self, window_id: WindowId, class: crate::WindowClass) {
+        self.spaces.set_rule_class_override(window_id, class);
+    }
+
+    pub fn clear_rule_class_override(&mut self, window_id: WindowId) -> Option<crate::WindowClass> {
+        self.spaces.clear_rule_class_override(window_id)
+    }
+
+    pub fn rule_class_override(&self, window_id: WindowId) -> Option<crate::WindowClass> {
+        self.spaces.rule_class_override(window_id)
+    }
+
+    pub fn retain_rule_class_overrides(&mut self, open: &BTreeSet<WindowId>) {
+        self.spaces.retain_rule_class_overrides(open);
+    }
+
+    /// The user toggled a rule-ignored window: adopt it as user-floating.
+    pub fn adopt_rule_ignored_window(&mut self, window_id: WindowId) -> Option<crate::WindowClass> {
+        self.spaces.adopt_rule_ignored_window(window_id)
     }
 
     pub fn touch_floating_recency(&mut self, window_id: WindowId) {
-        self.model.touch_floating_recency(window_id);
+        self.spaces.touch_floating_recency(window_id);
     }
 
     pub fn focus_floating_window(&mut self, window_id: WindowId) -> bool {
-        self.model.focus_floating_window(window_id)
+        self.spaces.focus_floating_window(window_id)
     }
 
     pub fn focused_window_id(&self) -> Option<WindowId> {
-        self.model.focused_window_id()
+        self.spaces.focused_window_id()
     }
 
     pub fn remove_window(&mut self, window_id: WindowId) {
-        self.model.remove_window(window_id);
+        self.spaces.remove_window(window_id);
     }
 
     pub fn reconcile_live_window(&mut self, live: &LiveWindow, screen_bounds: Rect) -> WindowClass {
-        self.model.reconcile_live_window(live, screen_bounds)
+        self.screen_bounds = screen_bounds;
+        self.spaces
+            .reconcile_live_window(live, screen_bounds)
+            .unwrap_or(WindowClass::Ignored)
     }
 
-    pub const fn current_space(&self) -> Option<SpaceId> {
-        self.model.current_space()
+    /// Classify and insert one window into the named Space without making it
+    /// current. The appeared-window fast path passes the Space a live
+    /// membership read names, which may be another display's Visible Space.
+    pub fn reconcile_live_window_in_space(
+        &mut self,
+        space: SpaceId,
+        live: &LiveWindow,
+        screen_bounds: Rect,
+    ) -> Option<WindowClass> {
+        self.spaces
+            .reconcile_live_window_in_space(space, live, screen_bounds)
     }
 
+    /// The single write a settled pass would owe one window; see
+    /// [`KnownSpaces::planned_window_write`].
+    pub fn planned_window_write(
+        &self,
+        space: SpaceId,
+        window_id: WindowId,
+        limits: crate::WindowLimits,
+        live_frame: Option<Rect>,
+        screen_bounds: Rect,
+    ) -> Option<crate::PlannedWindowWrite> {
+        self.spaces
+            .planned_window_write(space, window_id, limits, live_frame, screen_bounds)
+    }
+
+    pub fn reconcile_live_windows(
+        &mut self,
+        live_windows: &[LiveWindow],
+        screen_bounds: Rect,
+    ) -> Vec<crate::LiveWindowReconcileOutcome> {
+        self.screen_bounds = screen_bounds;
+        self.spaces
+            .reconcile_live_windows(live_windows, screen_bounds)
+    }
+
+    pub fn current_space(&self) -> Option<SpaceId> {
+        self.spaces.current_space()
+    }
+
+    /// Read-only projection of the current Known Space: its Tree, Floating
+    /// Layer, Focus Owner, `user_floating` set and Layout Memory.
+    ///
+    /// Pointer interaction, the focus bubble and the system probe read the Space
+    /// they act on here. `None` means no Known Space is active, so there is no
+    /// Tree to hit-test and no Layout Memory to resolve Slot interaction rects from; callers
+    /// decide what a pointer event means in that state instead of inspecting an
+    /// empty projection that pretends to be Space.
+    pub fn current_space_view(&self) -> Option<KnownSpaceView<'_>> {
+        self.spaces.current_view()
+    }
+
+    pub fn view(&self, space: SpaceId) -> Option<KnownSpaceView<'_>> {
+        self.spaces.view(space)
+    }
+
+    /// The **raw** Focus Owner the current Known Space stores, or
+    /// [`FocusOwner::None`] while no Known Space is active.
+    ///
+    /// Raw means exactly what the command path just set: a command that focused
+    /// a Floating entry reports that entry back even before it enters the layer.
+    /// [`EngineState::focus_owner_for_space`] is the legalized read.
+    pub fn focus_owner(&self) -> FocusOwner {
+        self.spaces.focus_owner()
+    }
+
+    /// The **legalized** Focus Owner of a Known Space: the stored owner while it
+    /// still exists, then the Tree's focused node, then the Floating Layer's MRU
+    /// entry. Unlike [`EngineState::focus_owner`] it never reports a stale owner.
     pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
-        self.model.focus_owner_for_space(space)
+        self.spaces.focus_owner_for_space(space)
     }
 
-    pub fn tree_for_space(&self, space: SpaceId) -> Option<&ContainerTree> {
-        self.model.tree_for_space(space)
+    pub fn tree_for_space(&self, space: SpaceId) -> Option<ContainerTree> {
+        self.spaces.tree_for_space(space)
     }
+
     pub fn floating_layer_for_space(&self, space: SpaceId) -> Option<&FloatingLayer> {
-        self.model.floating_layer_for_space(space)
+        self.spaces.floating_layer_for_space(space)
     }
+
+    pub fn layout_memory_for_space(&self, space: SpaceId) -> Option<&LayoutMemory> {
+        self.spaces.layout_memory_for_space(space)
+    }
+
+    pub fn slot_profile_for_space(&self, space: SpaceId) -> Option<&crate::SlotProfile> {
+        self.spaces.slot_profile_for_space(space)
+    }
+
+    pub fn slot_profiles(&self) -> BTreeMap<SpaceId, crate::SlotProfile> {
+        self.spaces.slot_profiles()
+    }
+
+    pub fn set_slot_profile(&mut self, space: SpaceId, profile: crate::SlotProfile) {
+        self.spaces.set_slot_profile(space, profile);
+    }
+
+    /// Windows managed by any Known Space, in either layer.
+    pub fn managed_window_ids(&self) -> Vec<WindowId> {
+        self.spaces.managed_window_ids()
+    }
+
+    /// Tiling windows managed by any Known Space.
+    pub fn tiling_window_ids(&self) -> Vec<WindowId> {
+        self.spaces.tiling_window_ids()
+    }
+
+    pub fn parked_window_ids(&self) -> Vec<WindowId> {
+        self.spaces.parked_window_ids()
+    }
+
+    pub fn parks_real_window(&self, window_id: WindowId) -> bool {
+        self.spaces.parks_real_window(window_id)
+    }
+
     pub fn window_ids_for_space(&self, space: SpaceId) -> Vec<WindowId> {
-        self.model.window_ids_for_space(space)
+        self.spaces.window_ids_for_space(space)
     }
 
     pub fn contains_window_in_space(&self, space: SpaceId, window_id: WindowId) -> bool {
-        self.model.contains_window_in_space(space, window_id)
+        self.spaces.contains_window_in_space(space, window_id)
     }
+
     pub fn is_floating_container(&self, window_id: WindowId) -> bool {
-        self.model.is_floating_container(window_id)
+        self.spaces.is_floating_container(window_id)
     }
 
     pub fn insert_floating_into_initialized_space(
@@ -1079,27 +464,42 @@ impl EngineState {
         space: SpaceId,
         window_id: WindowId,
     ) -> bool {
-        self.model
-            .insert_floating_into_initialized_space(space, window_id)
+        self.spaces.insert_floating_into_space(space, window_id)
     }
 
-    pub fn switch_space(&mut self, space: SpaceId) {
-        self.model.switch_space(space);
+    pub fn switch_space(&mut self, space: SpaceId) -> KnownSpaceSwitchOutcome {
+        self.spaces.switch_space(space)
     }
+
     pub fn ensure_space(&mut self, space: SpaceId) {
-        self.model.ensure_space(space);
+        self.spaces.ensure_space(space);
     }
 
-    pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) {
-        self.model.forget_from_other_spaces(window_id, keep);
+    /// Drops a window from every Known Space except `keep`; see
+    /// [`KnownSpaces::forget_window_in_other_spaces`]. Reports whether another
+    /// Known Space still held the window.
+    pub fn forget_from_other_spaces(&mut self, window_id: WindowId, keep: SpaceId) -> bool {
+        self.spaces.forget_window_in_other_spaces(window_id, keep)
+    }
+
+    pub fn forget_windows_from_other_spaces(
+        &mut self,
+        window_ids: &[WindowId],
+        keep: SpaceId,
+    ) -> bool {
+        self.spaces.forget_windows_in_other_spaces(window_ids, keep)
     }
 
     pub fn initialized_spaces(&self) -> Vec<SpaceId> {
-        self.model.initialized_spaces()
+        self.spaces.known_spaces()
     }
 
     pub fn remove_from_space(&mut self, space: SpaceId, window_id: WindowId) {
-        self.model.remove_from_space(space, window_id);
+        self.spaces.remove_from_space(space, window_id);
+    }
+
+    pub fn remove_windows_from_space(&mut self, space: SpaceId, window_ids: &[WindowId]) {
+        self.spaces.remove_windows_from_space(space, window_ids);
     }
 
     pub fn insert_into_initialized_space(
@@ -1108,27 +508,47 @@ impl EngineState {
         window_id: WindowId,
         screen_bounds: Rect,
     ) -> bool {
-        self.model
-            .insert_into_initialized_space(space, window_id, screen_bounds)
+        self.spaces
+            .insert_into_space(space, window_id, screen_bounds)
+    }
+
+    /// Moves a chain member to a 1-based slot; see
+    /// [`KnownSpaces::insert_window_at_slot`].
+    pub fn insert_window_at_slot(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        slot: std::num::NonZeroUsize,
+    ) -> Option<usize> {
+        self.spaces.insert_window_at_slot(space, window_id, slot)
+    }
+
+    /// The container holding `window_id`, used by rule moves.
+    pub fn window_container_id(&self, window_id: WindowId) -> Option<(SpaceId, ContainerId)> {
+        self.spaces.window_container_id(window_id)
     }
 
     pub fn container_window_ids(
         &self,
         space: SpaceId,
-        container_id: crate::ContainerId,
+        container_id: ContainerId,
     ) -> Option<Vec<WindowId>> {
-        self.model.container_window_ids(space, container_id)
+        self.spaces.container_window_ids(space, container_id)
+    }
+
+    pub fn window_space(&self, window_id: WindowId) -> Option<SpaceId> {
+        self.spaces.window_space(window_id)
     }
 
     pub fn move_container_to_space(
         &mut self,
         source_space: SpaceId,
         target_space: SpaceId,
-        container_id: crate::ContainerId,
+        container_id: ContainerId,
         target_bounds: Rect,
         follow: bool,
-    ) -> bool {
-        self.model.move_container_to_space(
+    ) -> ContainerSpaceMoveOutcome {
+        self.spaces.move_container_to_space(
             source_space,
             target_space,
             container_id,
@@ -1136,18 +556,194 @@ impl EngineState {
             follow,
         )
     }
+
+    /// World-import seam: imports a fixture or probe tree's leaf order and
+    /// ratios into the current Known Space's Window Chain and Slot Profile.
+    ///
+    /// The imported tree is discarded. No runtime path may call this only
+    /// `#[cfg(test)]` fixtures and the `spool_system_probe` binaries use it.
+    /// `scripts/check-workspace` fails on any other caller.
+    pub fn set_tree_root(&mut self, root: Option<ContainerNode>) {
+        self.spaces.set_tree_root(root);
+    }
+
+    pub fn set_focused_node(&mut self, node_id: Option<NodeId>) {
+        self.spaces.set_focused_node(node_id);
+    }
+
+    pub fn set_focused_window(&mut self, window_id: Option<WindowId>) {
+        self.spaces.set_focused_window(window_id);
+    }
+
+    pub fn adjust_ratio(
+        &mut self,
+        split_id: NodeId,
+        child_index: usize,
+        delta: f64,
+        min_size: Size,
+        parent_rect: Rect,
+    ) -> bool {
+        self.spaces
+            .adjust_ratio(split_id, child_index, delta, min_size, parent_rect)
+    }
+
+    pub fn swap_windows(&mut self, first: WindowId, second: WindowId) -> bool {
+        self.spaces.swap_windows(first, second)
+    }
+
+    /// World-import seam: drops the recorded layout facts of every Known Space.
+    ///
+    /// No runtime path may call this. Only `#[cfg(test)]` fixtures clear every
+    /// Space at once; production drops one Space's facts through
+    /// [`KnownSpaces::clear_current_layout_memory`] and the global tiling switch
+    /// through the engine command path. `scripts/check-workspace` fails on any
+    /// other caller.
+    pub fn clear_layout_memory(&mut self) {
+        self.spaces.clear_all_layout_memory();
+    }
+
+    /// Re-arm every Known Space's stalled-write episodes. Manual Reconcile
+    /// calls this so an application-clamped window is rewritten once more on
+    /// explicit user request instead of waiting for its target to change.
+    pub fn rearm_clamped_layout_windows(&mut self) {
+        self.spaces.rearm_clamped_layout_windows();
+    }
+
+    /// Layout configuration is engine-level: every Known Space observes the new
+    /// configuration, and later Known Spaces inherit it.
+    pub fn update_layout_config(&mut self, update: impl FnOnce(&mut LayoutConfig)) {
+        let mut config = self.spaces.config().clone();
+        update(&mut config);
+        self.spaces.set_config(config);
+    }
+
+    pub fn floating_move_step(&self) -> f64 {
+        self.spaces.config().floating_move_step
+    }
+
+    pub fn apply_layout(
+        &mut self,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces
+            .apply_layout(screen_bounds, desktop, writer, diagnostics, standins)
+    }
+
+    pub fn apply_layout_in_space(
+        &mut self,
+        space: SpaceId,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces.apply_layout_in_space(
+            space,
+            screen_bounds,
+            desktop,
+            writer,
+            diagnostics,
+            standins,
+        )
+    }
+
+    /// Apply a resolved Maximize exit plan without reading live window facts.
+    /// Callers build the placements from the Window Chain and Layout Memory so
+    /// the exit lands in the same command even though Maximize's own writes
+    /// invalidated the Accessibility snapshot.
+    pub fn apply_maximize_exit_placements(
+        &mut self,
+        space: SpaceId,
+        placements: &[crate::MaximizeExitPlacement],
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces
+            .apply_maximize_exit_placements(space, placements, writer, diagnostics, standins)
+    }
+
+    pub fn apply_interactive_layout(
+        &mut self,
+        screen_bounds: Rect,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces
+            .apply_interactive_layout(screen_bounds, writer, diagnostics, standins)
+    }
+
+    pub fn apply_maximize_layout(
+        &mut self,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        self.spaces
+            .apply_maximize_layout(screen_bounds, desktop, writer, diagnostics, standins)
+    }
+
+    pub fn maximize_for_space(&self, space: SpaceId) -> Option<&crate::MaximizeState> {
+        self.spaces.maximize_for_space(space)
+    }
+
+    pub fn maximize_target(&self) -> Option<WindowId> {
+        self.spaces.maximize_target()
+    }
+
+    pub fn is_maximizing(&self) -> bool {
+        self.spaces.is_maximizing()
+    }
+
+    pub fn start_maximize(
+        &mut self,
+        target: WindowId,
+        target_return_frame: Rect,
+        parked_return_frames: BTreeMap<WindowId, Rect>,
+    ) -> Option<crate::MaximizeState> {
+        self.spaces
+            .start_maximize(target, target_return_frame, parked_return_frames)
+    }
+
+    pub fn stop_maximize(&mut self) -> Option<crate::MaximizeExit> {
+        self.spaces.stop_maximize()
+    }
+
+    pub fn stop_maximize_in_space(&mut self, space: SpaceId) -> Option<crate::MaximizeExit> {
+        self.spaces.stop_maximize_in_space(space)
+    }
+
+    pub fn maximizing_spaces(&self) -> Vec<SpaceId> {
+        self.spaces.maximizing_spaces()
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult,
-        EngineState, LayoutCommandStatus,
-    };
+    use super::{EngineCommand, EngineCommandResult, EngineState, PauseReason};
     use crate::{
-        ContainerNode, FocusCommand, FocusDirection, FocusOwner, LayoutConfig, LiveWindow, NodeId,
-        Rect, SpaceId, SplitOrientation, WindowClass, WindowId,
+        FocusCommand, FocusDirection, FocusOwner, LayoutConfig, Rect, SpaceId, WindowClass,
+        WindowId,
     };
+
+    fn engine() -> EngineState {
+        let mut engine = EngineState::new(LayoutConfig::default());
+        engine.ensure_space(SpaceId(1));
+        engine.switch_space(SpaceId(1));
+        engine.retile(
+            &[WindowId(1), WindowId(2), WindowId(3)],
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+        );
+        engine
+    }
 
     #[test]
     fn toggle_is_one_unified_command_and_starts_enabled() {
@@ -1168,530 +764,151 @@ mod tests {
     }
 
     #[test]
-    fn layout_command_reports_changed_and_unchanged_without_resetting_ratios() {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-        let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
-        let root = ContainerNode::Split {
-            id: NodeId(3),
-            orientation: SplitOrientation::Horizontal,
-            children: vec![leaf_a.clone(), leaf_b],
-            ratios: vec![0.25, 0.75],
-        };
-        engine.model_mut().tree.set_root(Some(root));
-        engine.model_mut().tree.set_focused_node(Some(leaf_a.id()));
+    fn stage_manager_pauses_effective_tiling_without_changing_user_layout_facts() {
+        let mut engine = engine();
+        let window_ids = engine.current_space_view().unwrap().window_ids();
+        let profile = engine.current_space_view().unwrap().slot_profile().clone();
+        let focus = engine.focus_owner();
 
-        assert_eq!(
-            engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
-            EngineCommandResult::Layout {
-                status: LayoutCommandStatus::Changed,
-                orientation: SplitOrientation::Vertical,
-            }
-        );
-        assert_eq!(engine.model().tree.root().unwrap().ratios(), &[0.25, 0.75]);
-        assert_eq!(
-            engine.execute(EngineCommand::Layout(SplitOrientation::Vertical)),
-            EngineCommandResult::Layout {
-                status: LayoutCommandStatus::Unchanged,
-                orientation: SplitOrientation::Vertical,
-            }
-        );
+        assert!(engine.set_stage_manager_enabled(true));
+        assert!(engine.tiling_enabled());
+        assert!(!engine.effective_tiling_enabled());
+        assert_eq!(engine.pause_reason(), Some(PauseReason::StageManager));
+
+        let view = engine.current_space_view().unwrap();
+        assert_eq!(view.window_ids(), window_ids);
+        assert_eq!(view.slot_profile(), &profile);
+        assert_eq!(engine.focus_owner(), focus);
+
+        assert!(!engine.set_stage_manager_enabled(true));
+        assert!(!engine.effective_tiling_enabled());
+        assert!(engine.set_stage_manager_enabled(false));
+        assert!(engine.effective_tiling_enabled());
+        assert_eq!(engine.pause_reason(), None);
     }
 
     #[test]
-    fn switching_spaces_parks_and_restores_the_exact_tree_and_ratios() {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        engine.switch_space(SpaceId(1));
-        let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-        let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
-        let root = ContainerNode::Split {
-            id: NodeId(3),
-            orientation: SplitOrientation::Horizontal,
-            children: vec![leaf_a.clone(), leaf_b],
-            ratios: vec![0.3, 0.7],
-        };
-        engine.model_mut().tree.set_root(Some(root.clone()));
+    fn paused_engine_rejects_layout_commands_but_still_accepts_user_toggle() {
+        let mut engine = engine();
+        engine.set_stage_manager_enabled(true);
 
-        engine.switch_space(SpaceId(2));
-        assert_eq!(engine.current_space(), Some(SpaceId(2)));
-        assert!(engine.model().tree.all_window_ids().is_empty());
-        engine
-            .model_mut()
-            .tree
-            .insert(WindowId(3), Rect::new(0.0, 0.0, 100.0, 100.0));
-
-        engine.switch_space(SpaceId(1));
-        assert_eq!(engine.current_space(), Some(SpaceId(1)));
-        assert_eq!(engine.model().tree.root(), Some(&root));
-        assert_eq!(
-            engine.tree_for_space(SpaceId(2)).unwrap().all_window_ids(),
-            vec![WindowId(3)]
-        );
-    }
-
-    fn focusable_engine() -> EngineState {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        engine.switch_space(SpaceId(1));
-        let leaf_a = ContainerNode::leaf(NodeId(1), WindowId(1));
-        let leaf_b = ContainerNode::leaf(NodeId(2), WindowId(2));
-        let leaf_c = ContainerNode::leaf(NodeId(3), WindowId(3));
-        let vertical = ContainerNode::split(
-            NodeId(4),
-            SplitOrientation::Vertical,
-            vec![leaf_b, leaf_c],
-            None,
-        );
-        let root = ContainerNode::split(
-            NodeId(5),
-            SplitOrientation::Horizontal,
-            vec![leaf_a, vertical],
-            None,
-        );
-        engine.model_mut().tree.set_root(Some(root));
-        engine.model_mut().synchronize_focus_from_tree();
-        engine
-    }
-
-    fn focus(engine: &mut EngineState, command: FocusCommand) -> EngineCommandResult {
-        engine.execute(EngineCommand::Focus {
-            command,
-            floating_entry: None,
-        })
-    }
-
-    #[test]
-    fn focus_commands_share_the_engine_entry_and_maintain_one_owner() {
-        let mut engine = focusable_engine();
-
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Right),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(2)),
-                focused_window: Some(WindowId(2)),
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Down),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(3)),
-                focused_window: Some(WindowId(3)),
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Parent),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(4)),
-                focused_window: None,
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Child),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(3)),
-                focused_window: Some(WindowId(3)),
-                ..
-            }
-        ));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(3)));
-    }
-
-    #[test]
-    fn floating_and_tiling_commands_switch_one_owner_without_losing_tree_focus() {
-        let mut engine = focusable_engine();
-        focus(&mut engine, FocusCommand::Right);
-
-        let result = engine.execute(EngineCommand::Focus {
-            command: FocusCommand::Floating,
-            floating_entry: Some(WindowId(77)),
-        });
-        assert!(matches!(
-            result,
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Floating(WindowId(77)),
-                focused_window: Some(WindowId(77)),
-                ..
-            }
-        ));
-
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Tiling),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(2)),
-                focused_window: Some(WindowId(2)),
-                ..
-            }
-        ));
-
-        engine.execute(EngineCommand::Focus {
-            command: FocusCommand::Floating,
-            floating_entry: Some(WindowId(77)),
-        });
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Parent),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(2)),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn floating_without_an_entry_point_is_a_stable_noop() {
-        let mut engine = focusable_engine();
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Floating),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(1)),
-                focused_window: Some(WindowId(1)),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn disappearing_windows_and_an_empty_tree_never_leave_a_dangling_owner() {
-        let mut engine = focusable_engine();
-        focus(&mut engine, FocusCommand::Right);
-        engine.remove_window(WindowId(2));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(1)));
-
-        engine.remove_window(WindowId(1));
-        engine.remove_window(WindowId(3));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::None);
-        assert_eq!(engine.focused_window_id(), None);
-        assert!(engine.model().tree.root().is_none());
-    }
-
-    #[test]
-    fn switching_spaces_restores_a_focus_owner_that_belongs_to_the_current_tree() {
-        let mut engine = focusable_engine();
-        focus(&mut engine, FocusCommand::Right);
-        engine.switch_space(SpaceId(2));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::None);
-        engine.switch_space(SpaceId(1));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
-    }
-
-    #[test]
-    fn floating_focus_uses_mru_and_preserves_the_last_tiling_owner() {
-        let mut engine = focusable_engine();
-        focus(&mut engine, FocusCommand::Right);
-        engine.add_floating_window(WindowId(71));
-        engine.add_floating_window(WindowId(72));
-        engine.add_floating_window(WindowId(73));
-        engine.touch_floating_recency(WindowId(71));
-
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Floating),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Floating(WindowId(71)),
-                focused_window: Some(WindowId(71)),
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Right),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Floating(WindowId(72)),
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Up),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Floating(WindowId(72)),
-                changed: false,
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Tiling),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Tiling(NodeId(2)),
-                focused_window: Some(WindowId(2)),
-                ..
-            }
-        ));
-        assert!(matches!(
-            focus(&mut engine, FocusCommand::Floating),
-            EngineCommandResult::Focused {
-                owner: FocusOwner::Floating(WindowId(72)),
-                ..
-            }
-        ));
-    }
-
-    #[test]
-    fn toggle_floating_moves_the_last_leaf_out_and_back_in() {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        engine.switch_space(SpaceId(1));
-        engine.retile(&[WindowId(55)], Rect::new(0.0, 0.0, 800.0, 600.0));
-
-        assert_eq!(
-            engine.execute(EngineCommand::ToggleFloating),
-            EngineCommandResult::ToggledFloating {
-                layer: Some(WindowClass::Floating),
-            }
-        );
-        assert!(engine.model().tree.all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(55)]);
-        assert_eq!(
-            engine.model().focus_owner(),
-            FocusOwner::Floating(WindowId(55))
-        );
-
-        assert_eq!(
-            engine.execute(EngineCommand::ToggleFloating),
-            EngineCommandResult::ToggledFloating {
-                layer: Some(WindowClass::Tiled),
-            }
-        );
-        assert_eq!(engine.model().tree.all_window_ids(), vec![WindowId(55)]);
-        assert!(engine.model().floating_layer().is_empty());
-        assert_eq!(engine.focused_window_id(), Some(WindowId(55)));
-    }
-
-    #[test]
-    fn dropping_the_focused_float_falls_back_to_the_mru_survivor() {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        engine.add_floating_window(WindowId(1));
-        engine.add_floating_window(WindowId(2));
-        focus(&mut engine, FocusCommand::Floating);
-        assert_eq!(
-            engine.model().focus_owner(),
-            FocusOwner::Floating(WindowId(2))
-        );
-
-        engine.remove_window(WindowId(2));
-        assert_eq!(
-            engine.model().focus_owner(),
-            FocusOwner::Floating(WindowId(1))
-        );
-        assert_eq!(engine.focused_window_id(), Some(WindowId(1)));
-    }
-
-    #[test]
-    fn dropping_the_last_float_falls_back_to_the_tree_focus() {
-        let mut engine = focusable_engine();
-        focus(&mut engine, FocusCommand::Right);
-        engine.add_floating_window(WindowId(77));
-        focus(&mut engine, FocusCommand::Floating);
-        engine.remove_window(WindowId(77));
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
-        assert_eq!(engine.focused_window_id(), Some(WindowId(2)));
-    }
-
-    #[test]
-    fn explicit_swap_reports_missing_same_and_overlapping_containers() {
-        let mut engine = focusable_engine();
-        assert_eq!(
-            engine.execute(EngineCommand::SwapContainers {
-                container_a: crate::ContainerId::tiling(NodeId(999)),
-                container_b: crate::ContainerId::tiling(NodeId(1)),
-            }),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::NotFound),
-            }
-        );
-        assert_eq!(
-            engine.execute(EngineCommand::SwapContainers {
-                container_a: crate::ContainerId::tiling(NodeId(1)),
-                container_b: crate::ContainerId::tiling(NodeId(1)),
-            }),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::SameContainer),
-            }
-        );
-        assert_eq!(
-            engine.execute(EngineCommand::SwapContainers {
-                container_a: crate::ContainerId::tiling(NodeId(5)),
-                container_b: crate::ContainerId::tiling(NodeId(1)),
-            }),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Rejected(
-                    ContainerSwapRejection::OverlappingSubtrees,
-                ),
-            }
-        );
-    }
-
-    #[test]
-    fn swap_rejects_floating_and_cross_tree_containers() {
-        let mut engine = focusable_engine();
-        engine.add_floating_window(WindowId(77));
-        engine.focus_floating_window(WindowId(77));
-        assert_eq!(
-            engine.execute(EngineCommand::Swap(FocusDirection::Left)),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Rejected(
-                    ContainerSwapRejection::UnsupportedContainer,
-                ),
-            }
-        );
-        engine.model_mut().synchronize_focus_from_tree();
-
-        engine.switch_space(SpaceId(2));
-        engine
-            .model_mut()
-            .tree
-            .set_root(Some(ContainerNode::leaf(NodeId(100), WindowId(100))));
-        engine.switch_space(SpaceId(1));
-        assert_eq!(
-            engine.execute(EngineCommand::SwapContainers {
-                container_a: crate::ContainerId::tiling(NodeId(1)),
-                container_b: crate::ContainerId::tiling(NodeId(100)),
-            }),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Rejected(ContainerSwapRejection::CrossTree),
-            }
-        );
-    }
-
-    #[test]
-    fn window_swap_descends_focused_split_and_swaps_only_leaf_windows() {
-        let mut engine = focusable_engine();
-        engine.model_mut().tree.set_focused_node(Some(NodeId(4)));
-        engine.model_mut().synchronize_focus_from_tree();
-
-        assert_eq!(
-            engine.execute(EngineCommand::SwapWindow(FocusDirection::Left)),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Swapped {
-                    container_a: NodeId(2),
-                    container_b: NodeId(1),
-                },
-            }
-        );
-        assert_eq!(
-            engine.model().tree.all_window_ids(),
-            vec![WindowId(2), WindowId(1), WindowId(3)]
-        );
-        assert_eq!(engine.model().focus_owner(), FocusOwner::Tiling(NodeId(2)));
-    }
-
-    #[test]
-    fn swap_commands_share_the_tree_mutation_entry() {
-        let mut engine = focusable_engine();
         assert_eq!(
             engine.execute(EngineCommand::Swap(FocusDirection::Right)),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Swapped {
-                    container_a: NodeId(1),
-                    container_b: NodeId(4),
-                },
+            EngineCommandResult::Paused {
+                reason: PauseReason::StageManager
             }
         );
         assert_eq!(
-            engine.model().tree.all_window_ids(),
-            vec![WindowId(2), WindowId(3), WindowId(1)]
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::Paused {
+                reason: PauseReason::StageManager
+            }
         );
-
         assert_eq!(
-            engine.execute(EngineCommand::SwapContainers {
-                container_a: crate::ContainerId::tiling(NodeId(1)),
-                container_b: crate::ContainerId::tiling(NodeId(3)),
+            engine.execute(EngineCommand::Focus {
+                command: FocusCommand::Right,
+                floating_entry: None,
             }),
-            EngineCommandResult::Swapped {
-                outcome: ContainerSwapOutcome::Swapped {
-                    container_a: NodeId(1),
-                    container_b: NodeId(3),
-                },
+            EngineCommandResult::Paused {
+                reason: PauseReason::StageManager
             }
         );
         assert_eq!(
-            engine.model().tree.all_window_ids(),
-            vec![WindowId(2), WindowId(1), WindowId(3)]
+            engine.execute(EngineCommand::Toggle),
+            EngineCommandResult::Toggled {
+                tiling_enabled: false
+            }
         );
-    }
-
-    fn live_window(id: WindowId, subrole: Option<&str>, is_resizable: bool) -> LiveWindow {
-        LiveWindow {
-            window: crate::Window {
-                id,
-                pid: crate::ProcessId(999),
-                app_name: Some("Synthetic".into()),
-                layer: crate::WindowLayer::Normal,
-                is_on_screen: true,
-                snapshot: None,
-                cg_bounds: Some(Rect::new(0.0, 0.0, 400.0, 300.0)),
-            },
-            frame: Some(Rect::new(20.0, 20.0, 400.0, 300.0)),
-            title: Some("Synthetic".into()),
-            subrole: subrole.map(str::to_owned),
-            is_movable: true,
-            is_resizable,
-            is_minimized: false,
-            is_full_screen: false,
-            is_hidden: false,
-        }
+        assert!(!engine.effective_tiling_enabled());
+        assert_eq!(engine.pause_reason(), Some(PauseReason::StageManager));
     }
 
     #[test]
-    fn reconciliation_classifies_dialogs_outside_the_tree_and_standard_windows_inside_it() {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let dialog = live_window(WindowId(1), Some(&["AX", "Dialog"].concat()), true);
+    fn window_chain_has_a_fixed_orientation_and_slot_profile() {
+        let engine = engine();
+        let view = engine.current_space_view().unwrap();
         assert_eq!(
-            engine.reconcile_live_window(&dialog, bounds),
-            WindowClass::Floating
+            view.spine_tree().root().unwrap().orientation(),
+            Some(crate::SplitOrientation::Horizontal)
         );
-        assert!(engine.model().tree.all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+        assert_eq!(view.slot_profile().ratio(0), crate::DEFAULT_SLOT_RATIO);
+    }
 
-        let standard = live_window(WindowId(2), Some(&["AX", "StandardWindow"].concat()), true);
+    #[test]
+    fn focus_is_stored_by_window_identity_and_directional_focus_stays_in_the_chain() {
+        let mut engine = engine();
+        engine.set_focused_window(Some(WindowId(1)));
+        assert!(matches!(
+            engine.execute(EngineCommand::Focus {
+                command: FocusCommand::Right,
+                floating_entry: None,
+            }),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Tiling(WindowId(2)),
+                focused_window: Some(WindowId(2)),
+                ..
+            }
+        ));
+        assert!(matches!(
+            engine.execute(EngineCommand::Focus {
+                command: FocusCommand::Down,
+                floating_entry: None,
+            }),
+            EngineCommandResult::Focused {
+                owner: FocusOwner::Tiling(WindowId(3)),
+                focused_window: Some(WindowId(3)),
+                ..
+            }
+        ));
+        assert_eq!(engine.focus_owner(), FocusOwner::Tiling(WindowId(3)));
+    }
+
+    #[test]
+    fn toggling_floating_removes_the_window_from_the_chain_and_keeps_its_slot_profile() {
+        let mut engine = engine();
+        engine.set_focused_window(Some(WindowId(2)));
+        assert!(matches!(
+            engine.execute(EngineCommand::ToggleFloating),
+            EngineCommandResult::ToggledFloating {
+                layer: Some(WindowClass::Floating)
+            }
+        ));
+        let view = engine.current_space_view().unwrap();
         assert_eq!(
-            engine.reconcile_live_window(&standard, bounds),
-            WindowClass::Tiled
+            view.window_chain().window_ids(),
+            vec![WindowId(1), WindowId(3)]
         );
-        assert_eq!(engine.model().tree.all_window_ids(), vec![WindowId(2)]);
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
-    }
-
-    #[test]
-    fn a_subrole_change_moves_a_window_across_the_layer_boundary() {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let standard = live_window(WindowId(1), Some(&["AX", "StandardWindow"].concat()), true);
-        engine.reconcile_live_window(&standard, bounds);
-        assert_eq!(engine.model().tree.all_window_ids(), vec![WindowId(1)]);
-
-        let dialog = live_window(WindowId(1), Some(&["AX", "Dialog"].concat()), true);
-        engine.reconcile_live_window(&dialog, bounds);
-        assert!(engine.model().tree.all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
-    }
-
-    #[test]
-    fn a_user_floated_standard_window_stays_floating_during_reconciliation() {
-        let mut engine = EngineState::new(LayoutConfig::default());
-        let bounds = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let standard = live_window(WindowId(1), Some(&["AX", "StandardWindow"].concat()), true);
-        engine.reconcile_live_window(&standard, bounds);
-        engine.execute(EngineCommand::ToggleFloating);
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
-
+        assert!(view.floating_layer().contains(WindowId(2)));
         assert_eq!(
-            engine.reconcile_live_window(&standard, bounds),
-            WindowClass::Floating
+            view.slot_profile().ratios(),
+            &[crate::DEFAULT_SLOT_RATIO, crate::DEFAULT_SLOT_RATIO]
         );
-        assert!(engine.model().tree.all_window_ids().is_empty());
-        assert_eq!(engine.model().floating_layer().order(), &[WindowId(1)]);
+        assert_eq!(engine.focus_owner(), FocusOwner::Floating(WindowId(2)));
     }
 
     #[test]
-    fn managed_membership_includes_retained_space_trees_and_floating_windows() {
-        let mut engine = focusable_engine();
+    fn switching_spaces_preserves_each_chain_and_profile() {
+        let mut engine = engine();
+        let profile = crate::SlotProfile::from_ratios(vec![0.2, 0.3]).unwrap();
+        engine.set_slot_profile(SpaceId(1), profile.clone());
+        engine.ensure_space(SpaceId(2));
         engine.switch_space(SpaceId(2));
-        engine.add_floating_window(WindowId(8));
-        assert!(engine.model().tree.all_window_ids().is_empty());
+        engine.retile(&[WindowId(8)], Rect::new(0.0, 0.0, 1000.0, 800.0));
+        engine.switch_space(SpaceId(1));
+        let view = engine.current_space_view().unwrap();
         assert_eq!(
-            engine.model().all_managed_window_ids(),
-            vec![WindowId(1), WindowId(2), WindowId(3), WindowId(8)]
+            view.window_chain().window_ids(),
+            vec![WindowId(1), WindowId(2), WindowId(3)]
         );
-        assert!(engine.model().contains_window(WindowId(2)));
-        assert!(engine.model().contains_window(WindowId(8)));
+        assert_eq!(view.slot_profile(), &profile);
+        engine.switch_space(SpaceId(2));
+        assert_eq!(
+            engine
+                .current_space_view()
+                .unwrap()
+                .window_chain()
+                .window_ids(),
+            vec![WindowId(8)]
+        );
     }
 }

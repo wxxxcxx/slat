@@ -1,0 +1,66 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "1e883ddabb4553dce36257a06cd599902ba4f817",
+  "outcome": "PASS",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "gui-session": "PASS",
+    "active_multi_space": "PASS",
+    "window_space_write": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test -p spool-daemon -p spool-domain -p spool-config -p spool-cli -p spool-ipc",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo fmt --all -- --check",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-RULES-005 --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261126T223627-92108",
+      "case": "RM-RULES-005",
+      "status": "PASS",
+      "dirty": false,
+      "duration_seconds": 16.558,
+      "window_ids": [207797, 207798, 207799]
+    }
+  ],
+  "manual_observations": [
+    {
+      "check": "RM-RULES-005 adoption: window 207797 existed at daemon start, was adopted with ruleSource=startup, moved to Space 3987 (index 2, slot 0), and its live membership named Space 3987 only; the startup diagnostic recorded adoptExisting=true with evaluated=4, notAdopted=5, membershipUnreadable=0",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-RULES-005 off-Space boundary: window 207799 was moved to Space 3987 before the daemon started, stayed notAdopted with source=startup and an ADR-0034 note in rulesExplain, and a second check 500 ms later still reported notAdopted with live membership [3987]",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-RULES-005 deferred retry: window 207798 was minimized by the fixture before startup, matched the space rule, and reported deferred with detail `window is not writable yet` while still minimized; after the fixture restored it the daemon applied the rule exactly once to Space 3987 and the live membership was [3987] only",
+      "status": "PASS"
+    },
+    {
+      "check": "The probe restored the original fullscreen Space 6627 after the case; cleanup reported no orphaned daemons, helpers, or temporary bundles",
+      "status": "PASS"
+    }
+  ]
+}

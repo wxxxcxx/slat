@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import subprocess
 import sys
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
@@ -31,7 +32,21 @@ def load_preflight():
     return module
 
 
+def ensure_probe_artifacts() -> None:
+    """Build the probe binaries for real before mocking subprocess.run.
+
+    run_probe() checks target/debug for both binaries after the build step, so a
+    cold worktree fails that guard unless the artifacts exist. The mocked build
+    below never produces them, so build them here through the same repository
+    script instead of assuming an earlier cargo invocation left them behind.
+    """
+    if EXPECTED_PROBE.is_file() and EXPECTED_DAEMON.is_file():
+        return
+    subprocess.run([str(EXPECTED_BUILD)], cwd=ROOT, check=True)
+
+
 def main() -> int:
+    ensure_probe_artifacts()
     preflight = load_preflight()
     calls = []
     original_run = preflight.subprocess.run

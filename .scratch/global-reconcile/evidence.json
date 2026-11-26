@@ -1,0 +1,345 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "FAIL",
+  "runtime_commit": "f51fdb407caa0de883d1378ab1058cdf3cf61fcb",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "screen-recording": "PASS",
+    "multi-display": "BLOCKED",
+    "multi-space": "BLOCKED",
+    "performance-tools": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "runs": [
+      {
+        "run_id": "20261123T222353-79089",
+        "case": "RM-PERF-001",
+        "status": "UNVERIFIED",
+        "reason": "case contract is documented but no executable fixture is implemented yet"
+      },
+      {
+        "run_id": "20261123T222346-78971",
+        "case": "RM-PERF-002",
+        "status": "FAIL",
+        "reason": "probe exited -9 without a case_result event; not counted as a result"
+      },
+      {
+        "run_id": "20261123T222407-79297",
+        "case": "RM-PERF-002",
+        "status": "FAIL",
+        "reason": "AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      },
+      {
+        "run_id": "20261123T222331-78767",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      },
+      {
+        "run_id": "20261123T222558-81531",
+        "case": "core",
+        "status": "FAIL",
+        "reason": "2 PASS / 16 FAIL; all failures are the shared AX precondition: AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      }
+    ],
+    "note": "Ticket 06: only RM-ENV-001 and RM-CLEANUP-001 are executable on this commit. Ticket 04: real dual-display Visible Space behavior remains BLOCKED (display_count = 1). powermetrics still needs root, so SoC energy/wakeups were not collected."
+  },
+  "real_machine_attempts_2026_11_24": {
+    "commit": "6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_space": 1,
+      "active_display_spaces": 3,
+      "active_ordinary_spaces": 2,
+      "profiles": {
+        "accessibility": "PASS",
+        "screen_capture": "PASS",
+        "active_multi_space": "PASS",
+        "window_space_write": "PASS",
+        "multi_display": "BLOCKED",
+        "display_move_targets": "BLOCKED"
+      }
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid": 29421,
+      "command": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the reruns (no SIGTERM); restarted afterwards with the original command",
+      "managed_windows_before": 4,
+      "managed_windows_after_restart": 4,
+      "space_before": 1,
+      "space_after_restart": 1,
+      "quit_warning": "2 window(s) could not be moved back on screen"
+    },
+    "runs": [
+      {
+        "run_id": "20261124T133446-35002",
+        "case": "RM-PERF-001",
+        "status": "UNVERIFIED",
+        "reason": "case contract is documented but no executable fixture is implemented yet"
+      },
+      {
+        "run_id": "20261124T133431-34918",
+        "case": "RM-PERF-002",
+        "status": "BLOCKED",
+        "reason": "external Spool daemon owns global hotkeys"
+      },
+      {
+        "run_id": "20261124T133739-36236",
+        "case": "RM-PERF-002",
+        "status": "FAIL",
+        "reason": "Split Handle window contract mismatch: ignores_cycle:false where the probe requires true; nonactivating_panel:true, accepts_first_mouse:true, transient:true, can_join_all_spaces:false all match",
+        "notes": "slot_drag_feedback_window_contract=pass; latency phase not reached"
+      },
+      {
+        "run_id": "20261124T133354-34665",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "external_daemon": true,
+        "reason": "drag helper read: AX window snapshot was invalidated is unavailable"
+      },
+      {
+        "run_id": "20261124T133625-35689",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "external_daemon": false,
+        "reason": "idle Engine Loop completed 1 reconciles without a Dirty Mark"
+      },
+      {
+        "run_id": "20261124T133705-35991",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "external_daemon": false,
+        "reason": "held drag read: AX window snapshot was invalidated is unavailable"
+      }
+    ],
+    "note": "AX precondition is fixed and window_space_write/active_multi_space are now PASS. RM-PERF-002 fails on the Split Handle ignores_cycle contract before latency is measured. RM-PERF-003 fails on AX snapshot invalidation during real drag (idle/overrun pass in run 35991). RM-PERF-001 still has no fixture. multi_display and root-owned powermetrics remain BLOCKED. No PASS is claimed for any of these cases."
+  },
+  "previous_runtime_commit": "e9a01e187067c5718ead6d58e808aaa12d872ed1",
+  "real_machine_attempts_2026_11_24_11bf0d61": {
+    "commit": "11bf0d61a54d147e864afc50f59b092708588496",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_ordinary_spaces": 2,
+      "active_space_at_start": 3794,
+      "active_space_before_restart_after_runs": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid": 36506,
+      "command": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (no SIGTERM); restarted afterwards with the original command as pid 57468",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 4,
+      "space_before": 3794,
+      "space_after_restart": 1,
+      "quit_result": "clean: Spool daemon terminated (no unrestored warning)",
+      "note": "The active Space changed from #3794 to #1 because the probe activated its helper app; the four windows adopted after restart are the owner's real windows 182650/156772/74/98."
+    },
+    "runs": [
+      {
+        "run_id": "20261124T141450-56641",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "idle Engine Loop completed 1 reconciles without a Dirty Mark"
+      },
+      {
+        "run_id": "20261124T141522-56977",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read IME fixture window: AX window snapshot was invalidated is unavailable",
+        "notes": "idle/real_drag/overrun injection all PASS; only the IME fixture read failed"
+      },
+      {
+        "run_id": "20261124T141222-55304",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "daemon never adopted reconcile helper windows"
+      },
+      {
+        "run_id": "20261124T141355-56206",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "reconcile helper frame did not settle before timeout: Rect { origin: Point { x: 12.0, y: 145.0 }, size: Size { width: 889.0, height: 700.0 } }"
+      }
+    ],
+    "note": "After the 11bf0d61 probe fix, RM-PERF-003 real_drag passes (59.63 Hz, last 1.41 ms) and the overrun injection passes; the remaining failure is the IME fixture read through the AX snapshot. RM-PERF-001 (no fixture) and RM-PERF-002 (Split Handle ignores_cycle) were not rerun. multi_display and root-owned powermetrics remain BLOCKED. No PASS is claimed."
+  },
+  "real_machine_attempts_2026_11_24_retry_fix": {
+    "commit": "e9a01e187067c5718ead6d58e808aaa12d872ed1",
+    "runtime_main_commit": "a98d85997edabe99d220c2c1984b0c4148393508",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_space_at_start": 3794,
+      "active_space_after_restart": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid_before": 57468,
+      "command_before": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (clean, no unrestored warning); restarted afterwards with the original command as pid 90042",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 5,
+      "space_before": 3794,
+      "space_after_restart": 1,
+      "note": "The active Space moved to #1 during the probe runs; the five windows adopted after restart are the owner's real windows 182650/156772/74/98/31415."
+    },
+    "runs": [
+      {
+        "run_id": "20261124T150415-88725",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "idle Engine Loop completed 1 reconciles without a Dirty Mark",
+        "notes": "probe started the idle window before the daemon's first reconcile; wait_for_stable_reconciles only checks stability, not a positive count"
+      },
+      {
+        "run_id": "20261124T150507-89170",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read IME fixture window: AX window snapshot was invalidated is unavailable",
+        "notes": "idle PASS (59.54 Hz, reconciles:+0), real_drag PASS (58.91 Hz, last 2.86 ms), overrun injection PASS (20.08 Hz, last 46.34 ms, lifetime growth 191.21 ms); only the IME snapshot read failed"
+      },
+      {
+        "run_id": "20261124T150549-89588",
+        "case": "RM-PERF-002",
+        "status": "FAIL",
+        "reason": "read daemon handle windows: AX window snapshot is warming is unavailable",
+        "notes": "split_handle_window_contract=pass ignores_cycle:true; slot_drag_backdrop_contract=pass ignores_cycle:true; the failure is read_windows_settled retrying only 3x100ms against an ~0.8s cold AX capture"
+      },
+      {
+        "run_id": "20261124T150259-88073",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "Manual Reconcile left window #185561 at Rect { origin: Point { x: 614.0, y: 639.0 }, size: Size { width: 820.0, height: 276.0 } } instead of Rect { origin: Point { x: 554.0, y: 609.0 }, size: Size { width: 900.0, height: 336.0 } }",
+        "failure_dump": "evidence/reconcile-failure-dump.json",
+        "dump_fields": "window 185561 slot 2 slot_ratios [0.37,0.618,0.618] layout 551.46,608.41 906.54x335.59 real 614,639 820x276 focused true visible true layer tiling",
+        "notes": "the command-path retry fired (engine loop reconcile reasons LayoutFactsUnreadable at 791.894); the manual reconcile then logged 'reconcile read failed: AX window snapshot was invalidated is unavailable' at 793.524 and never applied the layout"
+      }
+    ],
+    "note": "851ac8fb is verified: both the Split Handle and Slot Drag backdrop contracts report ignores_cycle:true. RM-PERF-002 then fails only on the handle-window snapshot read budget, and RM-PERF-003 fails only on the unpatched IME read; its idle/real_drag/overrun phases pass. RM-PERF-001 still has no fixture and the multi-display/root items remain BLOCKED. No PASS is claimed."
+  },
+  "real_machine_attempts_2026_11_24_round4": {
+    "commit": "f51fdb407caa0de883d1378ab1058cdf3cf61fcb",
+    "runtime_main_commit": "7dcd4b07f126e4f869bcb457ee76a7b78fe85144",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_space_at_start": 3794,
+      "active_space_after_restart": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid_before": 65002,
+      "command_before": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (clean, no unrestored warning); restarted afterwards with the original command",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 5,
+      "space_before": 3794,
+      "space_after_restart": 1
+    },
+    "runs": [
+      {
+        "run_id": "20261124T221951-22879",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read managed IME candidates: Accessibility permission is not granted",
+        "notes": "idle 59.50 Hz/reconciles:+0, real_drag 58.19 Hz/last 4.60 ms, overrun 20.33 Hz/last 50.81 ms; ime_fixture_inventory=visible window:187773 records:597"
+      },
+      {
+        "run_id": "20261124T222213-23899",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read managed IME candidates: Accessibility permission is not granted",
+        "notes": "second run reproduces the same signature; not a flake"
+      },
+      {
+        "run_id": "20261124T222426-24867",
+        "case": "RM-PERF-002",
+        "status": "BLOCKED",
+        "reason": "an external Spool daemon may already own global hotkeys; quit it before running hotkey-sensitive cases (8 daemons from /tmp/spool-quit-harness/run.sh 20 in the overlay-quit-hang worktree, parent pid 24724)",
+        "notes": "the external daemons belong to another worker's quit-hang harness and were not killed; the ignores_cycle contract was verified on the same code by run 20261124T150549-89588"
+      },
+      {
+        "run_id": "20261124T221733-21008",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "second Manual Reconcile did not report ran: {\"data\":{\"status\":\"retrying\"},\"id\":\"reconcile-second\",\"success\":true}",
+        "failure_dump": "evidence/reconcile-failure-dump.json",
+        "dump_fields": "window 187677 real 863,684 900x384 == layout 717.96,683.90 1190.04x384.10 clamped to max 900x700; 187678/187679 also at their clamped layout targets; first reconcile corrected the drift",
+        "notes": "7f856b6f works: the first Manual Reconcile re-read and corrected the drift. The second returns the new ManualReconcileOutcome::Retrying because the first pass's write echo invalidates the snapshot again; the probe/runbook still require 'ran'."
+      }
+    ],
+    "note": "PERF-003 idle/real_drag/overrun pass and the IME inventory is visible; the only failure is the AccessibilityDenied standard-window enumeration. PERF-002 was BLOCKED by another worker's quit-hang harness daemons and was not executed; the ignores_cycle fix remains verified by run 20261124T150549-89588. No PASS is claimed.",
+    "blocked_external_processes": "an external Spool daemon may already own global hotkeys; quit it before running hotkey-sensitive cases (8 daemons from /tmp/spool-quit-harness/run.sh 20 in the overlay-quit-hang worktree, parent pid 24724)"
+  }
+}

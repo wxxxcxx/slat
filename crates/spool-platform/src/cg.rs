@@ -6,10 +6,7 @@ use objc2_core_graphics::{
     kCGWindowBounds, kCGWindowIsOnscreen, kCGWindowLayer, kCGWindowNumber, kCGWindowOwnerName,
     kCGWindowOwnerPID, kCGWindowSharingState,
 };
-use spool_domain::{
-    Point, ProcessId, ReadError, Rect, Window, WindowId, WindowLayer, WindowSnapshot,
-    contains_point,
-};
+use spool_domain::{ProcessId, ReadError, Rect, Window, WindowId, WindowLayer, WindowSnapshot};
 use std::ptr::NonNull;
 
 pub(crate) fn screen_capture_granted() -> bool {
@@ -17,7 +14,23 @@ pub(crate) fn screen_capture_granted() -> bool {
 }
 
 pub(crate) fn enumerate_all() -> Result<Vec<Window>, ReadError> {
-    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionAll, 0)
+    enumerate(CGWindowListOption::OptionAll, false)
+}
+
+/// The WindowServer's on-screen windows, front to back.
+///
+/// Only `OptionOnScreenOnly` guarantees the stacking order. `OptionAll` also
+/// returns off-screen windows, and the on-screen ones are not kept in front to
+/// back order among them: an on-screen window routinely appears before one that
+/// is actually in front of it. A pointer hit test reads the order as "what is
+/// above what", so it must use this enumeration rather than filtering
+/// [`enumerate_all`].
+pub(crate) fn enumerate_on_screen() -> Result<Vec<Window>, ReadError> {
+    enumerate(CGWindowListOption::OptionOnScreenOnly, true)
+}
+
+fn enumerate(option: CGWindowListOption, on_screen_only: bool) -> Result<Vec<Window>, ReadError> {
+    let list = CGWindowListCopyWindowInfo(option, 0)
         .ok_or_else(|| ReadError::Unavailable("CoreGraphics window list".into()))?;
     let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(list) };
     let mut windows = Vec::with_capacity(array.len());
@@ -30,7 +43,13 @@ pub(crate) fn enumerate_all() -> Result<Vec<Window>, ReadError> {
         };
         let dictionary =
             unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(dictionary) };
-        if let Some(window) = decode_window(&dictionary) {
+        if let Some(mut window) = decode_window(&dictionary) {
+            if on_screen_only {
+                // Membership in the list is the on-screen fact. Do not depend
+                // on each dictionary carrying `kCGWindowIsOnscreen`: a missing
+                // key would filter out every window and refuse every press.
+                window.is_on_screen = true;
+            }
             windows.push(window);
         }
     }
@@ -41,16 +60,32 @@ pub(crate) fn window_by_id(id: WindowId) -> Result<Option<Window>, ReadError> {
     Ok(enumerate_all()?.into_iter().find(|window| window.id == id))
 }
 
-pub(crate) fn window_ids_at(point: Point) -> Result<Vec<WindowId>, ReadError> {
-    Ok(enumerate_all()?
-        .into_iter()
-        .filter(|window| {
-            window
-                .cg_bounds
-                .is_some_and(|bounds| contains_point(bounds, point))
-        })
-        .map(|window| window.id)
-        .collect())
+/// One window's WindowServer record, without enumerating the session.
+///
+/// [`window_by_id`] filters a whole `OptionAll` list, which costs 10-30 ms on
+/// the reference host. `OptionIncludingWindow` asks for the one record
+/// directly. Callers on a latency-critical path (the appeared-window fast
+/// path) use this; everything else keeps the simple scan.
+pub(crate) fn window_record(id: WindowId) -> Result<Option<Window>, ReadError> {
+    let list = CGWindowListCopyWindowInfo(CGWindowListOption::OptionIncludingWindow, id.0)
+        .ok_or_else(|| ReadError::Unavailable("CoreGraphics window list".into()))?;
+    let array = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(list) };
+    for index in 0..array.len() {
+        let Some(entry) = array.get(index) else {
+            continue;
+        };
+        let Ok(dictionary) = entry.downcast::<CFDictionary>() else {
+            continue;
+        };
+        let dictionary =
+            unsafe { CFRetained::cast_unchecked::<CFDictionary<CFString, CFType>>(dictionary) };
+        if let Some(window) = decode_window(&dictionary)
+            && window.id == id
+        {
+            return Ok(Some(window));
+        }
+    }
+    Ok(None)
 }
 
 fn decode_window(dictionary: &CFDictionary<CFString, CFType>) -> Option<Window> {

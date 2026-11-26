@@ -20,9 +20,14 @@ where
         }
 
         self.cancel_all_pointer_interactions();
+        // Cancelling gestures no longer retires the overlay windows, so the
+        // stop path explicitly destroys every resident handle.
+        self.interaction
+            .retain_split_handle_spaces(&std::collections::BTreeSet::new());
         self.observer.stop();
         self.events.stop();
         self.pointer.stop();
+        self.stage_manager.stop();
         self.standins.stop();
         let unrestored = self.graceful_restore();
         if unrestored > 0 {
@@ -38,8 +43,12 @@ where
                 BTreeMap::new(),
             ));
         }
-        self.backdrop.present(None, None);
+        self.backdrop.present(None, &[]);
         self.standins.dismiss_all();
+        self.clear_standin_space_rebuilds();
+        // A refused click episode still in progress ends with the host: write
+        // its single aggregated Notice so the count is not lost.
+        self.flush_pointer_space_refusals();
         self.restore_outcome = Some(unrestored);
         ShutdownReport {
             unrestored,

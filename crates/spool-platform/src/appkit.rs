@@ -4,9 +4,11 @@ use dispatch2::{
     dispatch_source_type_t,
 };
 use objc2::MainThreadMarker;
-use objc2_app_kit::{NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen};
+use objc2_app_kit::{
+    NSApplicationActivationOptions, NSEvent, NSRunningApplication, NSScreen, NSWorkspace,
+};
 use objc2_core_foundation::CFUUID;
-use objc2_foundation::NSRect;
+use objc2_foundation::{NSPoint, NSRect, NSSize};
 use spool_domain::{DisplayId, Point, Rect};
 use std::ffi::c_void;
 
@@ -54,6 +56,38 @@ pub(crate) fn displays() -> Result<Vec<AppKitDisplay>, String> {
     Ok(displays)
 }
 
+/// Translate an engine-space rectangle (global, top-left, y down) into the
+/// AppKit window-frame coordinates all overlay adapters share.
+pub(crate) fn engine_rect_to_appkit(rect: Rect) -> NSRect {
+    let flip_height = primary_display_height();
+    NSRect::new(
+        NSPoint::new(
+            rect.origin.x,
+            flip_height - rect.origin.y - rect.size.height,
+        ),
+        NSSize::new(rect.size.width, rect.size.height),
+    )
+}
+
+pub(crate) fn appkit_rect_to_engine(rect: NSRect) -> Rect {
+    let flip_height = primary_display_height();
+    Rect::new(
+        rect.origin.x,
+        flip_height - rect.origin.y - rect.size.height,
+        rect.size.width,
+        rect.size.height,
+    )
+}
+
+pub(crate) fn primary_display_height() -> f64 {
+    let marker = MainThreadMarker::new().expect("AppKit display geometry runs on the main thread");
+    NSScreen::screens(marker)
+        .objectAtIndex(0)
+        .frame()
+        .size
+        .height
+}
+
 pub(crate) fn pointer_location() -> Result<Point, String> {
     let marker = MainThreadMarker::new()
         .ok_or_else(|| "pointer reads must run on the AppKit main thread".to_string())?;
@@ -74,10 +108,50 @@ pub(crate) fn app_is_active(pid: i32) -> bool {
         .is_some_and(|application| application.isActive())
 }
 
+/// One application's bundle identifier, read from AppKit.
+///
+/// `Err` means the fact could not be established (no running application
+/// record for the pid); `Ok(None)` is the application's definite answer that it
+/// has no bundle identifier. ADR-0032 keeps those two apart so a failed read
+/// never becomes "this application has no id".
+///
+/// Callers share the window snapshot cache's per-pid generation through
+/// `WindowReading::application_bundle_id`; this function is the only AppKit
+/// read behind it.
+pub(crate) fn bundle_identifier(pid: i32) -> Result<Option<String>, String> {
+    let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or_else(|| format!("no running application for pid {pid}"))?;
+    Ok(application
+        .bundleIdentifier()
+        .map(|identifier| identifier.to_string()))
+}
+
+/// The process identifier of the application the user is looking at.
+///
+/// AppKit maintains this without Accessibility: it keeps working when the
+/// system-wide AX query for the focused application does not (see
+/// `accessibility::focused_window`).
+pub(crate) fn frontmost_application_pid() -> Option<i32> {
+    let workspace = NSWorkspace::sharedWorkspace();
+    let application = workspace.frontmostApplication()?;
+    Some(application.processIdentifier())
+}
+
+/// Options shared by both activation entry points, production and probe alike.
+///
+/// Activation never requests `ActivateAllWindows`: that option raises every
+/// window of the target application, widening the side effect to windows in
+/// other Spaces and letting macOS move the user there. Only the target window
+/// should receive focus, and that is already achieved by the
+/// `AXRaise` → `AXMain` → `AXFocused` sequence in `SystemWindowWriter::activate`.
+/// See ADR-0026.
+fn activation_options() -> NSApplicationActivationOptions {
+    NSApplicationActivationOptions::empty()
+}
+
 pub(crate) fn activate_application_for_probe(pid: i32) -> bool {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
-        application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
-    })
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|application| application.activateWithOptions(activation_options()))
 }
 
 pub(crate) fn set_application_hidden(pid: i32, hidden: bool) -> Result<bool, String> {
@@ -95,9 +169,8 @@ pub(crate) fn set_application_hidden(pid: i32, hidden: bool) -> Result<bool, Str
 }
 
 pub(crate) fn activate_application(pid: i32) -> bool {
-    NSRunningApplication::runningApplicationWithProcessIdentifier(pid).is_some_and(|application| {
-        application.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows)
-    })
+    NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .is_some_and(|application| application.activateWithOptions(activation_options()))
 }
 
 /// Retained signal sources for the lifetime of the AppKit main loop.
@@ -152,3 +225,23 @@ fn engine_rect(rect: NSRect, primary_height: f64) -> Rect {
 
 #[allow(dead_code)]
 const _: Option<*mut c_void> = None;
+
+#[cfg(test)]
+mod tests {
+    use super::activation_options;
+    use objc2_app_kit::NSApplicationActivationOptions;
+
+    #[test]
+    fn activation_options_do_not_request_all_windows() {
+        let options = activation_options();
+        assert!(
+            !options.contains(NSApplicationActivationOptions::ActivateAllWindows),
+            "activation must only raise the target window (ADR-0026)"
+        );
+        assert_eq!(
+            options,
+            NSApplicationActivationOptions::empty(),
+            "activation carries no options"
+        );
+    }
+}

@@ -2,7 +2,7 @@ use spool_domain::{
     DisplayAndSpaceReading, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus,
     ReadError, SpaceId, WindowFilterOptions, WindowId, WindowLimits, WindowReading,
 };
-use spool_ipc::{EngineLoopStatus, RPCResponse};
+use spool_ipc::{DumpSnapshot, EngineLoopStatus, RPCResponse};
 use std::fmt::Write;
 
 #[derive(Debug, Clone)]
@@ -34,8 +34,12 @@ pub(super) struct DaemonDetails {
     pub version: String,
     pub schema: String,
     pub tiling_enabled: bool,
+    pub effective_tiling_enabled: bool,
+    pub pause_reason: Option<String>,
     pub managed_windows: String,
     pub focused_window: String,
+    /// The daemon's current focus display (`null`/missing means unreadable).
+    pub focus_display: Option<String>,
     pub engine_loop: Option<EngineLoopStatus>,
 }
 
@@ -49,6 +53,7 @@ pub(super) fn collect_local<D>(desktop: &D) -> LocalStatus
 where
     D: PermissionReading + WindowReading + DisplayAndSpaceReading,
 {
+    desktop.ensure_window_snapshot();
     let windows = desktop
         .windows(WindowFilterOptions::standard_visible(), None)
         .map(|windows| {
@@ -66,6 +71,7 @@ where
                 })
                 .collect()
         });
+    desktop.commit_window_snapshot();
 
     let displays = desktop.displays().map(|displays| {
         displays
@@ -98,15 +104,27 @@ pub(super) fn daemon_from_response(response: RPCResponse) -> DaemonStatus {
         Some(data) => data,
         None => return DaemonStatus::Active(Err("status returned no payload".into())),
     };
+    let tiling_enabled = data
+        .get("tilingEnabled")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(false);
+    let pause_reason = string_field(&data, "pauseReason").filter(|reason| reason != "none");
+    let effective_tiling_enabled = data
+        .get("effectiveTilingEnabled")
+        .and_then(|value| value.as_bool())
+        .unwrap_or(tiling_enabled && pause_reason.is_none());
     DaemonStatus::Active(Ok(Box::new(DaemonDetails {
         version: string_field(&data, "version").unwrap_or_else(|| "?".into()),
         schema: string_field(&data, "schema").unwrap_or_else(|| "?".into()),
-        tiling_enabled: data
-            .get("tilingEnabled")
-            .and_then(|value| value.as_bool())
-            .unwrap_or(false),
+        tiling_enabled,
+        effective_tiling_enabled,
+        pause_reason,
         managed_windows: string_field(&data, "managedWindows").unwrap_or_else(|| "0".into()),
         focused_window: string_field(&data, "focusedWindowID").unwrap_or_else(|| "none".into()),
+        focus_display: data
+            .get("focusDisplayID")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned),
         engine_loop: data
             .get("engineLoop")
             .cloned()
@@ -120,6 +138,52 @@ fn string_field(data: &serde_json::Value, key: &str) -> Option<String> {
         serde_json::Value::Number(value) => Some(value.to_string()),
         _ => None,
     })
+}
+
+/// `status --windows` prints the `dump` RPC snapshot exactly as the removed
+/// standalone command did; the renderer lives in `dump` because the RPC keeps
+/// its name for probes and real-machine regression.
+pub(super) fn render_windows(snapshot: &DumpSnapshot) -> String {
+    crate::dump::render_dump(snapshot)
+}
+
+/// `status --json` keeps every daemon status key the RPC returns at the top
+/// level. `--windows` adds the layout snapshot under `windows`, so the dump
+/// JSON structure (displays, Spaces, windows, ownership) is unchanged inside
+/// that value.
+pub(super) fn render_status_json(
+    daemon_payload: Option<serde_json::Value>,
+    daemon: &DaemonStatus,
+    windows: Option<&DumpSnapshot>,
+) -> Result<serde_json::Value, serde_json::Error> {
+    let mut object = match daemon {
+        DaemonStatus::NotRunning => {
+            let mut object = serde_json::Map::new();
+            object.insert(
+                "daemon".into(),
+                serde_json::Value::String("notRunning".into()),
+            );
+            object
+        }
+        DaemonStatus::Active(error) => match daemon_payload {
+            Some(serde_json::Value::Object(payload)) => payload,
+            _ => {
+                let mut object = serde_json::Map::new();
+                object.insert("daemon".into(), serde_json::Value::String("running".into()));
+                if let Err(error) = error {
+                    object.insert(
+                        "statusError".into(),
+                        serde_json::Value::String(error.clone()),
+                    );
+                }
+                object
+            }
+        },
+    };
+    if let Some(snapshot) = windows {
+        object.insert("windows".into(), serde_json::to_value(snapshot)?);
+    }
+    Ok(serde_json::Value::Object(object))
 }
 
 pub(super) fn render_status(
@@ -170,12 +234,28 @@ pub(super) fn render_status(
             writeln!(output, "  - Schema:          {}", details.schema).unwrap();
             writeln!(
                 output,
-                "  - Tiling State:    {}",
+                "  - User Tiling:     {}",
                 if details.tiling_enabled {
+                    "Enabled"
+                } else {
+                    "Disabled"
+                }
+            )
+            .unwrap();
+            writeln!(
+                output,
+                "  - Effective Tiling: {}",
+                if details.effective_tiling_enabled {
                     "Enabled"
                 } else {
                     "Paused"
                 }
+            )
+            .unwrap();
+            writeln!(
+                output,
+                "  - Pause Reason:    {}",
+                details.pause_reason.as_deref().unwrap_or("none")
             )
             .unwrap();
             writeln!(output, "  - Managed Windows: {}", details.managed_windows).unwrap();
@@ -242,24 +322,38 @@ pub(super) fn render_status(
                     format_rect(display.display.frame)
                 )
                 .unwrap();
-                let spaces = match &display.spaces {
-                    Ok(Some(spaces)) => spaces
-                        .iter()
-                        .map(|space| space.0.to_string())
-                        .collect::<Vec<_>>()
-                        .join(", "),
-                    Ok(None) => "unavailable".into(),
-                    Err(error) => format!("unavailable ({error})"),
+                let (spaces, count) = match &display.spaces {
+                    Ok(Some(spaces)) => (
+                        spaces
+                            .iter()
+                            .map(|space| space.0.to_string())
+                            .collect::<Vec<_>>()
+                            .join(", "),
+                        spaces.len().to_string(),
+                    ),
+                    Ok(None) => ("unavailable".into(), "unavailable".into()),
+                    Err(error) => (format!("unavailable ({error})"), "unavailable".into()),
                 };
                 let current = match &display.current_space {
                     Ok(Some(space)) => format!("#{}", space.0),
                     Ok(None) => "unknown".into(),
                     Err(error) => format!("unavailable ({error})"),
                 };
-                writeln!(output, "    Spaces: [{}] | Current: {}", spaces, current).unwrap();
+                writeln!(
+                    output,
+                    "    Spaces ({}): [{}] | Current: {}",
+                    count, spaces, current
+                )
+                .unwrap();
             }
         }
     }
+    writeln!(
+        output,
+        "  Focus Display: {}",
+        focus_display_label(daemon, &local.displays)
+    )
+    .unwrap();
 
     writeln!(output, "\nActive System Windows:").unwrap();
     match &local.windows {
@@ -331,6 +425,36 @@ pub(super) fn render_status(
     output
 }
 
+/// The daemon owns the focus-display answer (§3.5); the CLI only resolves its
+/// name. An absent daemon answer is written as unavailable instead of falling
+/// back to the main or active display.
+fn focus_display_label(
+    daemon: &DaemonStatus,
+    local_displays: &Result<Vec<StatusDisplay>, ReadError>,
+) -> String {
+    let display_id = match daemon {
+        DaemonStatus::NotRunning => return "unavailable (daemon is not running)".into(),
+        DaemonStatus::Active(Err(_)) => return "unavailable (status query failed)".into(),
+        DaemonStatus::Active(Ok(details)) => match &details.focus_display {
+            Some(display_id) => display_id,
+            None => return "unavailable (daemon reported no focus display)".into(),
+        },
+    };
+    let name = local_displays
+        .as_ref()
+        .ok()
+        .and_then(|displays| {
+            displays
+                .iter()
+                .find(|display| &display.display.id.0 == display_id)
+        })
+        .map(|display| display.display.name.clone());
+    match name {
+        Some(name) => format!("{name} [{display_id}]"),
+        None => format!("[{display_id}] (not in the current display inventory)"),
+    }
+}
+
 fn format_rect(rect: spool_domain::Rect) -> String {
     format!(
         "{}x{} at ({}, {})",
@@ -362,7 +486,11 @@ fn optional_dimension(value: Option<f64>, known: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{DaemonDetails, DaemonStatus, StatusWindow, collect_local, render_status};
+    use super::{
+        DaemonDetails, DaemonStatus, LocalStatus, StatusDisplay, StatusWindow, collect_local,
+        render_status, render_status_json, render_windows,
+    };
+    use crate::dump::tests::{dual_display_snapshot, floating_window, single_space, tiling_window};
     use serde_json::json;
     use spool_domain::{
         DisplayId, DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, ReadError, Rect,
@@ -510,6 +638,8 @@ mod tests {
             frame: Some(Rect::new(10.0, 20.0, 900.0, 600.0)),
             title: Some("Notes".into()),
             subrole: Some("standard".into()),
+            identifier: None,
+            has_titlebar: true,
             is_movable: true,
             is_resizable: true,
             is_minimized: false,
@@ -552,7 +682,11 @@ mod tests {
         assert!(output.contains("Min: 320x200 | Max: nonex1400"));
         assert!(output.contains("Displays and Spaces:"));
         assert!(output.contains("Built-in Display active [main-display]"));
-        assert!(output.contains("Spaces: [7, 8] | Current: #7"));
+        assert!(output.contains("Spaces (2): [7, 8] | Current: #7"));
+        assert!(
+            output.contains("Focus Display: unavailable (daemon is not running)"),
+            "{output}"
+        );
         assert!(!output.contains("Pointer:"));
     }
 
@@ -567,8 +701,11 @@ mod tests {
             version: "0.5.0".into(),
             schema: spool_ipc::RPC_SCHEMA.into(),
             tiling_enabled: true,
+            effective_tiling_enabled: false,
+            pause_reason: Some("stageManager".into()),
             managed_windows: "3".into(),
             focused_window: "42".into(),
+            focus_display: Some("main-display".into()),
             engine_loop: None,
         })));
         let output = render_status(&collect_local(&desktop), &daemon, "/tmp/spool.sock");
@@ -576,6 +713,111 @@ mod tests {
         assert!(output.contains("Version:         0.5.0"));
         assert!(output.contains("Schema:          spool-rpc-v1"));
         assert!(output.contains("Managed Windows: 3"));
+        assert!(output.contains("User Tiling:     Enabled"));
+        assert!(output.contains("Effective Tiling: Paused"));
+        assert!(output.contains("Pause Reason:    stageManager"));
+        assert!(
+            output.contains("Focus Display: Built-in Display [main-display]"),
+            "{output}"
+        );
+    }
+
+    fn daemon_details(focus_display: Option<&str>) -> DaemonDetails {
+        DaemonDetails {
+            version: "0.5.0".into(),
+            schema: spool_ipc::RPC_SCHEMA.into(),
+            tiling_enabled: true,
+            effective_tiling_enabled: true,
+            pause_reason: None,
+            managed_windows: "0".into(),
+            focused_window: "none".into(),
+            focus_display: focus_display.map(str::to_owned),
+            engine_loop: None,
+        }
+    }
+
+    /// The focus display comes from the daemon; an absent answer stays
+    /// unavailable instead of being filled in with the main or active display.
+    #[test]
+    fn status_reports_the_daemon_focus_display_without_guessing() {
+        let desktop = FakeDesktop {
+            windows_result: Ok(Vec::new()),
+            accessibility: true,
+        };
+        let local = collect_local(&desktop);
+
+        let missing = DaemonStatus::Active(Ok(Box::new(daemon_details(None))));
+        let output = render_status(&local, &missing, "/tmp/spool.sock");
+        assert!(
+            output.contains("Focus Display: unavailable (daemon reported no focus display)"),
+            "{output}"
+        );
+
+        let unlisted = DaemonStatus::Active(Ok(Box::new(daemon_details(Some("gone")))));
+        let output = render_status(&local, &unlisted, "/tmp/spool.sock");
+        assert!(
+            output.contains("Focus Display: [gone] (not in the current display inventory)"),
+            "{output}"
+        );
+    }
+
+    fn status_display(
+        id: &str,
+        name: &str,
+        active: bool,
+        current: u64,
+        listed: Vec<u64>,
+    ) -> StatusDisplay {
+        StatusDisplay {
+            display: DisplayInfo {
+                id: DisplayId(id.into()),
+                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+                menu_bar_height: 25.0,
+                spaces: Some(
+                    listed
+                        .iter()
+                        .map(|id| SpaceInfo {
+                            id: SpaceId(*id),
+                            kind: SpaceType::UserDesktop,
+                        })
+                        .collect(),
+                ),
+                current_space: Some(SpaceId(current)),
+                name: name.into(),
+                is_active: active,
+            },
+            spaces: Ok(Some(listed.into_iter().map(SpaceId).collect())),
+            current_space: Ok(Some(SpaceId(current))),
+        }
+    }
+
+    /// Every display gets its own count and current Space, and the focus
+    /// display is named from the daemon answer.
+    #[test]
+    fn status_summarizes_each_fake_display_and_names_the_focus_display() {
+        let local = LocalStatus {
+            permissions: PermissionStatus {
+                accessibility_granted: true,
+                screen_capture_granted: false,
+            },
+            displays: Ok(vec![
+                status_display("left", "Left", true, 1, vec![1]),
+                status_display("right", "Right", false, 2, vec![2, 3]),
+            ]),
+            windows: Ok(Vec::new()),
+        };
+        let daemon = DaemonStatus::Active(Ok(Box::new(daemon_details(Some("right")))));
+
+        let output = render_status(&local, &daemon, "/tmp/spool.sock");
+        assert!(output.contains("Left active [left]"), "{output}");
+        assert!(output.contains("Spaces (1): [1] | Current: #1"), "{output}");
+        assert!(output.contains("  - Right [right]"), "{output}");
+        assert!(
+            output.contains("Spaces (2): [2, 3] | Current: #2"),
+            "{output}"
+        );
+        assert!(output.contains("Focus Display: Right [right]"), "{output}");
     }
 
     #[test]
@@ -695,7 +937,34 @@ mod tests {
 
         assert!(output.contains("Version:         0.2.0"));
         assert!(output.contains("Managed Windows: 7"));
+        assert!(output.contains("Effective Tiling: Paused"));
+        assert!(output.contains("Pause Reason:    none"));
         assert!(!output.contains("Engine Loop:"));
+    }
+
+    #[test]
+    fn stage_manager_pause_fields_preserve_the_user_tiling_intent() {
+        let response = RPCResponse::success(
+            "status",
+            json!({
+                "version": "0.3.0",
+                "schema": "spool-rpc-v1",
+                "tilingEnabled": true,
+                "effectiveTilingEnabled": false,
+                "pauseReason": "stageManager",
+                "managedWindows": "2",
+                "focusedWindowID": "none"
+            }),
+        );
+
+        match super::daemon_from_response(response) {
+            DaemonStatus::Active(Ok(details)) => {
+                assert!(details.tiling_enabled);
+                assert!(!details.effective_tiling_enabled);
+                assert_eq!(details.pause_reason.as_deref(), Some("stageManager"));
+            }
+            other => panic!("unexpected daemon status: {other:?}"),
+        }
     }
 
     #[test]
@@ -762,5 +1031,130 @@ mod tests {
         assert_eq!(status.id, WindowId(42));
         assert_eq!(status.app_name.as_deref(), Some("Editor"));
         assert_eq!(status.live.unwrap().unwrap().layer(), WindowLayer::Normal);
+    }
+
+    #[test]
+    fn status_windows_text_prints_the_single_display_layout() {
+        let output = render_windows(&single_space(vec![
+            tiling_window(4, 0, true),
+            floating_window(9),
+        ]));
+        assert!(output.contains("Dump (schema spool-rpc-v1)"), "{output}");
+        assert!(output.contains("Display main \"Main\""), "{output}");
+        assert!(output.contains("Space #1"), "{output}");
+        assert!(
+            output.contains("#4") && output.contains("tiling"),
+            "{output}"
+        );
+        assert!(
+            output.contains("#9") && output.contains("floating"),
+            "{output}"
+        );
+        assert!(output.contains("layout=0,25 960x1055"), "{output}");
+    }
+
+    #[test]
+    fn status_windows_text_prints_both_fake_displays_and_unowned_spaces() {
+        let output = render_windows(&dual_display_snapshot());
+        assert!(output.contains("Display left \"Left\""), "{output}");
+        assert!(output.contains("Display right \"Right\""), "{output}");
+        assert!(output.contains("Space #1"), "{output}");
+        assert!(output.contains("Space #2"), "{output}");
+        assert!(
+            output.contains("Unowned Spaces (no display lists them)"),
+            "{output}"
+        );
+        assert!(output.contains("live=[]"), "{output}");
+    }
+
+    #[test]
+    fn status_json_keeps_daemon_keys_and_appends_the_layout_snapshot() {
+        let payload = json!({
+            "daemon": "running",
+            "version": "0.5.0",
+            "schema": "spool-rpc-v1",
+            "tilingEnabled": true,
+            "managedWindows": "2",
+            "focusedWindowID": "4",
+            "focusDisplayID": "main",
+        });
+        let daemon = DaemonStatus::Active(Ok(Box::new(daemon_details(Some("main")))));
+
+        let json = render_status_json(
+            Some(payload.clone()),
+            &daemon,
+            Some(&single_space(vec![
+                tiling_window(4, 0, true),
+                floating_window(9),
+            ])),
+        )
+        .unwrap();
+        for (key, value) in payload.as_object().unwrap() {
+            assert_eq!(&json[key], value, "status key '{key}' changed");
+        }
+        let windows = &json["windows"];
+        assert_eq!(windows["schema"], "spool-rpc-v1");
+        assert_eq!(windows["displays"][0]["display_id"], "main");
+        assert_eq!(windows["displays"][0]["spaces"][0]["owner_rule"], "showing");
+        assert_eq!(
+            windows["displays"][0]["spaces"][0]["windows"][0]["window_id"],
+            4
+        );
+        assert_eq!(
+            windows["displays"][0]["spaces"][0]["windows"][1]["layer"],
+            "floating"
+        );
+    }
+
+    #[test]
+    fn status_json_with_windows_reports_both_fake_displays_and_ownership() {
+        let daemon = DaemonStatus::Active(Ok(Box::new(daemon_details(Some("left")))));
+        let json = render_status_json(
+            Some(json!({"daemon": "running"})),
+            &daemon,
+            Some(&dual_display_snapshot()),
+        )
+        .unwrap();
+        let windows = &json["windows"];
+        assert_eq!(windows["displays"].as_array().unwrap().len(), 2);
+        assert_eq!(windows["displays"][0]["display_id"], "left");
+        assert_eq!(windows["displays"][1]["display_id"], "right");
+        assert_eq!(windows["unowned_spaces"].as_array().unwrap().len(), 1);
+        assert!(windows["unowned_spaces"][0]["display_id"].is_null());
+        assert!(
+            windows["unowned_spaces"][0]["windows"][0]["live_spaces"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn status_json_without_windows_keeps_the_existing_status_payload() {
+        let daemon = DaemonStatus::Active(Ok(Box::new(daemon_details(Some("main")))));
+        let json = render_status_json(
+            Some(json!({"daemon": "running", "version": "0.5.0"})),
+            &daemon,
+            None,
+        )
+        .unwrap();
+        assert!(json.get("windows").is_none());
+        assert_eq!(json["daemon"], "running");
+        assert_eq!(json["version"], "0.5.0");
+    }
+
+    #[test]
+    fn status_json_states_a_missing_or_failed_daemon_explicitly() {
+        let not_running = render_status_json(None, &DaemonStatus::NotRunning, None).unwrap();
+        assert_eq!(not_running["daemon"], "notRunning");
+
+        let failed = render_status_json(
+            None,
+            &DaemonStatus::Active(Err("socket timeout".into())),
+            None,
+        )
+        .unwrap();
+        assert_eq!(failed["daemon"], "running");
+        assert_eq!(failed["statusError"], "socket timeout");
     }
 }

@@ -11,6 +11,7 @@ import re
 import runpy
 import shutil
 import signal
+import socket as socket_module
 import subprocess
 import sys
 import time
@@ -38,6 +39,56 @@ STATUS_ORDER = {
     "FAIL": 5,
 }
 
+DEFAULT_SOCKET_PATH = "/tmp/spool.sock"
+EXIT_NO_CASES = 2
+SPACE_KIND_USER = "user"
+
+# Closed vocabulary for `run --changed`. Every case declares which of these it
+# covers, and the path table below maps an explicit repository prefix to one or
+# more of them. A path that matches nothing is treated as every area: a missing
+# run is worse than an extra one.
+AREAS: Tuple[str, ...] = (
+    "engine",
+    "restore",
+    "space",
+    "input",
+    "focus",
+    "capture",
+    "perf",
+    "rules",
+    "config",
+    "probe",
+    "display",
+    "presentation",
+    "ipc",
+    "app",
+    "environment",
+)
+
+DOMAIN_AREAS: Tuple[str, ...] = (
+    "engine",
+    "restore",
+    "space",
+    "input",
+    "focus",
+    "capture",
+    "perf",
+    "rules",
+    "config",
+    "display",
+    "presentation",
+)
+PLATFORM_AREAS: Tuple[str, ...] = DOMAIN_AREAS + ("probe",)
+DAEMON_AREAS: Tuple[str, ...] = DOMAIN_AREAS + ("ipc",)
+
+
+@dataclass(frozen=True)
+class PathAreaRule:
+    """One explicit repository prefix and the areas a change there can touch."""
+
+    prefix: str
+    areas: Tuple[str, ...]
+
 
 @dataclass(frozen=True)
 class RegressionCase:
@@ -54,6 +105,10 @@ class RegressionCase:
     timeout_seconds: int = 120
     granularity_rationale: Optional[str] = None
     exclusive_global_hotkeys: bool = False
+    # Explicit coverage declaration consumed by `run --changed`. Areas are a
+    # closed vocabulary (`AREAS`); the path table maps repository prefixes to
+    # them, so selection never guesses from a file-name substring.
+    areas: Tuple[str, ...] = ()
 
 
 CASES: Tuple[RegressionCase, ...] = (
@@ -69,6 +124,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("The probe exits PASS with Accessibility granted.", "The manifest carries commit, OS build, architecture, both permission states, display count, active Space, and Space count."),
         ("Run `scripts/cleanup-system-probes --check`.",),
         45,
+        areas=("environment", "probe"),
     ),
     RegressionCase(
         "RM-EVT-001",
@@ -76,11 +132,12 @@ CASES: Tuple[RegressionCase, ...] = (
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "gui-session", "accessibility"),
+        ("macos-27", "gui-session", "accessibility", "skylight"),
         "Prove the real AppKit main loop, system event source, and local/global mouse monitors work together.",
-        ("Run the single case.", "Observe application activation, hide, and unhide facts.", "Exercise a global and a local mouse-down/up pair."),
-        ("Both pointer monitors are installed.", "Option modifiers survive global mouse-down.", "The system event source reports activation, hide, and unhide."),
+        ("Run the single case.", "Observe application activation, hide, and unhide facts.", "Exercise a global and a local mouse-down/up pair.", "Require the helper's windows on the active Space before asserting launch registration; otherwise record the active Space and each helper window's Spaces and stop as BLOCKED."),
+        ("Both pointer monitors are installed.", "Option modifiers survive global mouse-down.", "The system event source reports activation, hide, and unhide.", "Launch registration reports the three existing helper windows as appeared when they are on the active Space; a helper whose windows are on another Space is BLOCKED with its Space evidence, never FAIL and never PASS."),
         ("The probe kills its helper.", "Run cleanup check."),
+        areas=("input", "engine", "probe"),
     ),
     RegressionCase(
         "RM-AX-001",
@@ -93,6 +150,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Launch the helper fixture.", "Observe appeared, moved, resized, minimized, restored, and vanished facts.", "Verify AX and CGWindowID map to the same window."),
         ("The notification set equals all six facts.", "AX↔CGWindowID resolves the helper window.", "Observer lifecycle returns to zero observations after stop."),
         ("Stop the observer.", "Kill the helper from the pid file.", "Delete the temporary bundle."),
+        areas=("engine", "probe", "space"),
     ),
     RegressionCase(
         "RM-DESKTOP-001",
@@ -102,21 +160,23 @@ CASES: Tuple[RegressionCase, ...] = (
         "probe",
         ("macos-27", "accessibility", "skylight"),
         "Read the window, layer order, constraints, display, pointer, active Space, and window Space membership facts used by layout.",
-        ("Enumerate on-screen windows.", "Read helper frame, title, layer order, and constraints.", "Read display visible frame, managed Spaces, active Space, and window membership."),
-        ("The helper is present in enumeration and layer order.", "Constraints are 320x200 minimum and 900x700 maximum.", "The active Space belongs to the active display and contains the helper."),
+        ("Enumerate on-screen windows and prove the helper's identity from the WindowServer record.", "Read helper frame, title, layer order, and constraints, with the title and limits read live for the helper's own window.", "Read display visible frame, managed Spaces, active Space, and window membership."),
+        ("The helper is present in enumeration and layer order, owned by the helper pid.", "Constraints are 320x200 minimum and 900x700 maximum.", "The active Space belongs to the active display and contains the helper.", "A title or constraint that cannot be read is reported as UNVERIFIED with the missing fact, never as PASS."),
         ("Kill the helper and verify no orphan remains.",),
+        areas=("engine", "space", "display", "probe"),
     ),
     RegressionCase(
         "RM-WRITE-001",
-        "Geometry writes, readback, clamps, and four-state selection",
+        "Geometry writes, readback, clamps, and three-state selection",
         "core",
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "skylight"),
-        "Write real AX geometry and verify Normal, Centered, minimum clamp, Snapshot Proxy, and Icon-Only selection.",
-        ("Write Normal and Centered frames to the helper.", "Request a frame below the application minimum.", "Evaluate proxy and icon-only states from the real constraints."),
-        ("Readback stays within domain tolerances.", "The system clamp is observed without mutating container geometry.", "Both proxy states are selected for their intended containers."),
+        "Write real AX geometry and verify Normal, Centered, minimum clamp, and Snapshot Proxy selection.",
+        ("Issue Normal and Centered write requests and rewrite once when the live frame disagrees.", "Request a frame below the application minimum.", "Evaluate the regular and small-container proxy states from the real constraints."),
+        ("Both write requests are issued and the live frame reaches the requested geometry after at most one rewrite.", "The system clamp is observed without mutating container geometry.", "Both proxy containers are selected as Snapshot Proxy."),
         ("Move/dismiss helper-owned windows through normal probe cleanup.",),
+        areas=("engine", "probe", "focus"),
     ),
     RegressionCase(
         "RM-CAPTURE-001",
@@ -126,9 +186,10 @@ CASES: Tuple[RegressionCase, ...] = (
         "probe",
         ("macos-27", "screen-recording", "accessibility", "skylight"),
         "Capture a real helper window and prove the production stand-in presenter creates, places, and dismisses an AppKit stand-in.",
-        ("Capture the helper window.", "Preserve a PNG in the run evidence directory.", "Present the stand-in and verify collection behavior and Space membership.", "Dismiss it twice."),
-        ("The screenshot is non-empty and has non-zero pixels.", "The stand-in is level 0, transient, unmanaged, and not all-Spaces.", "The second dismiss is idempotent and leaves no stand-in."),
+        ("Capture the helper window.", "Preserve a PNG in the run evidence directory.", "Present the stand-in and verify collection behavior, Space membership, and the badge layered above the snapshot.", "Dismiss it twice."),
+        ("The screenshot is non-empty and has non-zero pixels.", "The stand-in is level 0, transient, unmanaged, and not all-Spaces.", "The stand-in shows a visible application badge layered above the snapshot, centered at the fixed ratio and never larger than 48pt.", "The second dismiss is idempotent and leaves no stand-in."),
         ("Remove any remaining stand-in window.", "Verify no helper process remains."),
+        areas=("capture", "presentation", "probe"),
     ),
     RegressionCase(
         "RM-PERF-002",
@@ -143,6 +204,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Quit the temporary daemon.", "Kill the helper app."),
         90,
         exclusive_global_hotkeys=True,
+        areas=("perf", "input", "engine"),
     ),
     RegressionCase(
         "RM-PERF-003",
@@ -157,19 +219,51 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Quit the temporary daemons through Local IPC.", "Remove the IME-shaped window fixture.", "Run probe cleanup and verify no helper, socket, daemon, or profile subprocess remains." ),
         180,
         granularity_rationale="Idle, real drag, IME-auxiliary filtering, and deterministic overrun injection share one temporary daemon metrics contract; each phase observes the same Engine Loop cadence capability under controlled load and cannot independently prove target-versus-actual scheduling semantics.",
+        areas=("perf", "engine"),
+    ),
+    RegressionCase(
+        "RM-PROFILE-001",
+        "Split Handle profile edit, reset, undo, and restart persistence",
+        "conditional",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "input-monitoring"),
+        "Drive real Split Handle edits and profile commands through Local IPC, then prove reset/undo lifetime rules and daemon-restart persistence without profile write-back from window minimums.",
+        ("Drag both split orientations through the real daemon and read back the full-chain ratio change.", "Drag the horizontal handle to the visible-area edge so the constrained window reaches its AX minimum; verify the frame is constrained without writing that constraint back to the profile.", "Reject an out-of-range profile ratio without changing memory, persistence, or layout.", "Reset the current Space profile, undo it once, reset again, then prove a successful profile set invalidates the old snapshot.", "Restart the temporary daemon and verify the edited profile returns while undoReset reports noResetSnapshot."),
+        ("Both handle orientations change their Slot Profile ratios and the daemon responds to the second drag within the existing latency bound.", "The minimum-constrained real frame satisfies the AX minimum while the stored ratio remains the handle-edited value.", "Invalid ratios leave the profile store and tree unchanged.", "Reset produces default-filled ratios for the current Space; undoReset restores the complete pre-reset snapshot once; a later successful profile set invalidates it.", "The persisted profile survives daemon restart and restart does not fabricate an undo snapshot."),
+        ("Quit the restarted temporary daemon.", "Kill the helper app.", "Run cleanup check."),
+        120,
+        granularity_rationale="Handle editing, minimum-frame non-writeback, ratio validation, reset/undo invalidation, and restart persistence are ordered phases of one Slot Profile lifecycle using the same temporary daemon/window fixture; each phase sets up the profile fact consumed by the next, so splitting them would not independently prove the profile remains authoritative end to end.",
+        exclusive_global_hotkeys=True,
+        areas=("engine", "input", "config"),
     ),
     RegressionCase(
         "RM-INPUT-001",
-        "Global hotkeys, drag swap, split handles, and overlays",
+        "Global hotkeys and native input pass-through",
         "core",
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "input-monitoring"),
-        "Exercise the real event tap, spoofed hardware path, unmodified titlebar and content drags, explicit Drop Zone, split handles, overlays, and tree swap behavior.",
-        ("Verify exact hotkey matching and downstream event consumption.", "Drive an unmodified real titlebar drag through the coordinate conversion and SessionEventTap path; observe the full target interaction rect and fixed central Drop Zone, then release inside it and reverse the gesture.", "Drag helper content across windows; verify it does not arm, move the source, change the tree, or show target UI.", "Inspect split-handle and drag-overlay AppKit attributes, including inactive and active Drop Zone fills.", "Release a real titlebar drag inside the target interaction rect but outside the Drop Zone and verify no swap plus source reconcile.", "Drag the same split handle twice and require the second tree change within 500ms.", "Require each in-Zone drag-to-swap tree change to become observable within 300ms after mouse-up.", "Invoke swapWindow on a nested split and verify only two leaf windows exchange slots."),
-        ("Exact hotkeys are consumed and non-matches pass downstream.", "The ordinary unmodified titlebar drag shows the full target interaction rect and fixed 320x200pt Drop Zone; the in-Zone release swaps slots once and the reverse restores them.", "Content drag leaves the source window and tree unchanged, shows no Spool target UI, and the deterministic daemon scenario records no drag Dirty Mark.", "The 320x200pt zone is centered and clamped to the target rect, with inactive and active AppKit fills matching the presentation spec.", "An outside-Zone release leaves the tree unchanged and reconciles the moved real source to its tile.", "Handles and overlays have the required visibility and attributes; the second same-handle drag is observable within 500ms.", "Each in-Zone drag-to-swap tree change is observable within 300ms after mouse-up.", "swapWindow preserves split structure and exchanges only the focused leaf with the directional target leaf."),
+        "Exercise the real event tap and spoofed hardware path for exact hotkeys, while native titlebar/content drags pass through without Spool swap UI.",
+        ("Verify exact hotkey matching and downstream event consumption.", "Drive an unmodified real titlebar drag through the coordinate conversion and SessionEventTap path; verify it remains native input and does not change Window Chain order.", "Drag helper content across windows; verify it does not change the chain or show Spool target UI."),
+        ("Exact hotkeys are consumed and non-matches pass downstream.", "The ordinary unmodified titlebar drag leaves Window Chain order unchanged and produces no Spool drop-zone overlay.", "Content drag leaves the source window and chain unchanged and shows no Spool target UI."),
         ("Close overlays and clear handles.", "Kill the helper app."),
         exclusive_global_hotkeys=True,
+        areas=("input", "engine"),
+    ),
+    RegressionCase(
+        "RM-INPUT-002",
+        "Slot Drag real-daemon swap and isolation",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "input-monitoring"),
+        "Prove a real Slot Drag from the Spool-owned handle swaps exactly the source and target Slot contents, keeps focus on the source WindowID and the Slot Profile intact, and performs exactly one interactive layout, while a native drag that crosses another Slot never arms, commits, or cancels Slot Drag.",
+        ("Launch a temporary production daemon over three helper windows and seed a non-default Slot Profile.", "Drag from the focused Slot's 24x18 Slot Drag Handle to another Slot and release.", "Drag a native titlebar and a content point across another Slot without starting from the handle."),
+        ("The source and target Slots exchange contents only; the other Window Chain entries, Slot Profile, and Slot geometry stay unchanged.", "Focus stays on the dragged source WindowID and the daemon remains responsive.", "The Slot Drag commit performs exactly one interactive layout that writes only the source and target windows and leaves no stale overlay.", "Native titlebar/content drags across a Slot perform zero interactive layouts, leave the chain and profile unchanged, and never report an armed Slot Drag or Split Handle."),
+        ("Quit the temporary daemon through Local IPC.", "Restore helper windows and Space.", "Run cleanup check."),
+        granularity_rationale="One temporary daemon fixture proves the two isolation directions together: a real handle-originated Slot Drag must swap and lay out exactly once, and a native drag that crosses another Slot must stay unowned. Splitting them would run two fixtures without proving the same daemon input path distinguishes the two gestures.",
+        areas=("input", "engine", "presentation"),
     ),
     RegressionCase(
         "RM-FOCUS-001",
@@ -182,6 +276,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Activate and raise helper windows along a known tree.", "Present and verify the focus bubble.", "Exercise floating move, resize, clamp, focus fallback, and conversion."),
         ("The focused window and helper layer membership match the requested focus target.", "The bubble frame, level, collection behavior, radius, and border match presentation specs.", "Floating raises are accepted, focus fallback selects the surviving float, and operations read back as requested."),
         ("Dismiss focus and floating presentation resources.", "Kill the helper app."),
+        areas=("focus", "presentation", "engine"),
     ),
     RegressionCase(
         "RM-FOCUS-002",
@@ -194,6 +289,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Place helper windows on both displays.", "Focus the target display by direction.", "Focus the source display by exact DisplayID.", "Focus the target display by exact DisplayID.", "Read AX focus and daemon status after each target activation."),
         ("Each command reports focused.", "The actual focused window belongs to the target display's current Space.", "Daemon focusedWindowID matches the real AX focus.", "A single-display or single-Space profile is BLOCKED, not PASS."),
         ("Send quit to the probe daemon.", "Restore helper frames.", "Restore the target display's original Space."),
+        areas=("focus", "display"),
     ),
     RegressionCase(
         "RM-RECON-001",
@@ -202,10 +298,11 @@ CASES: Tuple[RegressionCase, ...] = (
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "skylight"),
-        "Introduce deliberate frame drift and prove Manual Reconcile returns ran and the production layout path converges the real window.",
-        ("Place the helper away from its expected container frame.", "Request Manual Reconcile.", "Run the production layout writer and read back the frame."),
-        ("Manual Reconcile reports Ran.", "Layout reports zero errors.", "The final frame matches the expected container within tolerance."),
+        "Introduce deliberate frame drift and prove the production daemon's Manual Reconcile RPC converges the helper while preserving the Window Chain, Slot Profile, and Focus Owner.",
+        ("Start a temporary production daemon with multiple helper windows, set a non-default Slot Profile, and insert a non-default Window Chain order.", "Record tree/status after chain/profile convergence.", "Place one helper away from its target frame.", "Send the reconcile RPC and read back the frame.", "Send a second reconcile RPC and compare tree/status/reconcile count."),
+        ("Both Manual Reconcile RPCs report ran and account for exactly two reconciles.", "The final frame matches the Window Chain target within tolerance.", "The non-default chain order, non-default profile ratio, and focusedWindowID are unchanged."),
         ("Kill the helper app.", "Run cleanup check."),
+        areas=("engine", "space"),
     ),
     RegressionCase(
         "RM-RESTORE-001",
@@ -219,6 +316,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Both daemons log one shutdown_restore_started/completed pair.", "Parked windows return on-screen exactly once.", "Minimized and hidden windows are not moved by graceful restore."),
         ("Stop temporary daemons.", "Kill the helper app.", "Verify no socket, helper, or temporary bundle remains."),
         180,
+        areas=("restore", "engine"),
     ),
     RegressionCase(
         "RM-CLEANUP-001",
@@ -232,6 +330,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("No helper process or temporary probe bundle exists.", "Cleanup check exits zero.", "The run lock is removed after completion."),
         ("Remove stale probe artifacts only when no probe process is alive.",),
         30,
+        areas=("probe", "environment"),
     ),
     RegressionCase(
         "RM-SPACE-001",
@@ -245,19 +344,107 @@ CASES: Tuple[RegressionCase, ...] = (
         ),
         ("The target becomes both current and active.", "The original Space is restored.", "A single-Space profile is BLOCKED, not PASS."),
         ("Always attempt to switch back to the original Space.", "Verify active Space in the run report."),
+        areas=("space",),
     ),
     RegressionCase(
         "RM-SPACE-002",
-        "Two-window Container Space move and restore",
+        "Window Chain Space move and restore",
         "core",
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "multi-space", "skylight"),
-        "Move a focused two-window Tiling split into a nonempty target Space, read back both leaves and tree shape, then restore it.",
-        ("Seed a two-window source split and a target leaf; focus the split root.", "Send one moveContainerToSpace request with follow=false.", "Read back both memberships, the preserved target leaf, and the exact incoming split subtree.", "Switch to the target and restore the split with a second move request."),
-        ("Both split leaves enter the target Space and leave the source Space after one request.", "The target inserts the identical split subtree beside its unchanged leaf without Retile.", "Source focus falls back to none and the daemon remains in the source Space.", "Both memberships, the source split tree, and the target leaf are restored.", "A single-Space profile or missing bridge is BLOCKED, not PASS."),
-        ("Always attempt to move both helper windows back to the original Space.", "Verify memberships, ContainerID structure, request counts, and cleanup in the run report."),
+        "Move the focused Window Chain entry into a nonempty target Space, verify source focus fallback, then restore it.",
+        ("Seed a two-window source chain and a target window; focus the first chain entry.", "Send one moveContainerToSpace request with follow=false.", "Read back membership, source successor focus, and both Space window sets.", "Switch to the target and restore the moved window with a second move request."),
+        ("The focused entry enters the target Space and leaves the source Space after one request.", "The source chain keeps its successor and focuses it.", "The target keeps its existing window and contains the moved window.", "The daemon remains in the source Space and both memberships are restored after the second request.", "A single-Space profile or missing bridge is BLOCKED, not PASS."),
+        ("Always attempt to move the helper window back to the original Space.", "Verify memberships, focus fallback, request counts, and cleanup in the run report."),
         granularity_rationale="Move and restore are two phases of the same reversible capability; the restore phase proves ownership without introducing a second user-visible command or independently actionable behavior.",
+        areas=("space", "engine"),
+    ),
+    RegressionCase(
+        "RM-RULES-001",
+        "Window rules place a new window into a Space and slot",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "gui-session", "multi-space"),
+        "Prove a real window rule resolves a Space target on the window's Owner Display, moves a window created after daemon start, commits only after live membership readback, and fails in place with a readable reason for an out-of-range target.",
+        ("Write a temporary config whose rules send two titled helper windows to the second user Space (slot 1) and to index 99.", "Start a temporary daemon that manages the fixture helper pid, then create both windows after startup.", "Poll dump/status for the applied Space/slot and the failed decision, and read the real windows' live Space membership and the active Space."),
+        ("The success window reports ruleApplication=applied, the target spaceId and slot 0, and live membership on the target Space only.", "follow defaults to false, so the active Space is unchanged.", "The failure window reports ruleApplication=failed with an out-of-range detail and stays on its source Space.", "A display without a second user Space is BLOCKED, not PASS."),
+        ("Quit the temporary daemon through Local IPC.", "Remove the temporary socket and config.", "Kill the helper app and run probe cleanup."),
+        120,
+        granularity_rationale="Success and failure share one rule configuration, daemon and helper fixture; the failure phase is the same target-resolution path with an out-of-range ordinal, so a second daemon startup would duplicate the fixture without proving an independent capability.",
+        areas=("rules", "config", "space"),
+    ),
+    RegressionCase(
+        "RM-RULES-002",
+        "Window rules ignore a real window",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "gui-session"),
+        "Prove an ignore rule matched by the real per-pid bundle id keeps a helper window unmanaged while the window stays open.",
+        ("Write a temporary config whose ignore rule matches the helper bundle id and a window title.", "Start a temporary daemon that manages the fixture helper pid, then create the titled window after startup.", "Read the applied ignore decision and verify the window never becomes a managed dump row while its live facts stay readable."),
+        ("The daemon records an applied ignore decision for the window.", "The window never becomes a managed dump row.", "The real window is still open on its source Space."),
+        ("Quit the temporary daemon through Local IPC.", "Remove the temporary socket and config.", "Kill the helper app and run probe cleanup."),
+        90,
+        areas=("rules", "config"),
+    ),
+    RegressionCase(
+        "RM-RULES-003",
+        "Invalid window rules fall back to the whole default config",
+        "core",
+        "agent-safe",
+        "config-fallback",
+        ("macos-27",),
+        "Prove a configuration containing an invalid rule is rejected as a whole and the daemon runs the bundled defaults with a readable diagnostic.",
+        ("Write a temporary config with a valid ignore rule, a non-default loopHz, and an invalid rule field.", "Start a daemon against it with an isolated socket, log, and profile path.", "Read the daemon's status targetHz and its startup diagnostic."),
+        ("The daemon starts and answers status.", "targetHz is the default 60, proving the same document's loopHz=30 did not take effect and its valid rule was discarded with the invalid one.", "Startup output carries a readable config error naming the invalid field and says bundled defaults are in use.", "A daemon that fails to start or leaks loopHz=30 is FAIL."),
+        ("Quit the temporary daemon through Local IPC.", "Remove the temporary socket, config, log and profile file."),
+        60,
+        areas=("rules", "config", "ipc"),
+    ),
+    RegressionCase(
+        "RM-RULES-004",
+        "Window rules undo returns a rule-moved window",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "gui-session", "active_multi_space", "window_space_write"),
+        "Prove `rules undo` returns a window a rule moved to another Space back to the visible Space and clears its Decision.",
+        ("Write a temporary config whose rule sends a titled helper window to the second user Space.", "Start a temporary daemon that manages the fixture helper pid and create the window after startup.", "Call rulesUndo for the applied window and read back its live Space membership, dump state, Decision, and the active Space."),
+        ("The rule move applies to the target Space first.", "rulesUndo reports moved to the source visible Space and clearedDecision=true.", "The window's live membership is the source Space only, its dump row reports ruleApplication=undone with no rule, and the active Space is unchanged.", "A display without a second user Space is BLOCKED, not PASS."),
+        ("Quit the temporary daemon through Local IPC.", "Remove the temporary socket and config.", "Kill the helper app and run probe cleanup."),
+        120,
+        areas=("rules", "config", "space"),
+    ),
+    RegressionCase(
+        "RM-RULES-005",
+        "Window rules adopt existing windows and defer unwritable ones",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "gui-session", "active_multi_space", "window_space_write"),
+        "Prove `windowRules.adoptExisting = true` adopts windows that were visible at daemon start, leaves a window on a non-visible Space alone, and defers a minimized startup window until the user restores it.",
+        ("Create three fixture windows before the daemon starts: one visible, one minimized by the fixture, and one moved to another Space.", "Start a temporary daemon with adoptExisting=true and one Space rule per window, then check the visible window's applied move and ruleSource=startup.", "Read `rulesExplain` for the off-Space window and for the minimized window, then restore the minimized window from the fixture and wait for its move."),
+        ("The visible startup window is moved to the target Space with ruleSource=startup and live membership on the target only.", "The off-Space window stays notAdopted with an ADR-0034 reason, is never moved, and a later check still reports notAdopted.", "The minimized window reports deferred with a not-writable detail and stays minimized until the fixture restores it; after restore it applies once and lands on the target Space.", "A display without a second user Space or a fixture that cannot create windows is BLOCKED, not PASS."),
+        ("Quit the temporary daemon through Local IPC.", "Remove the temporary socket and config.", "Kill the helper app and run probe cleanup."),
+        180,
+        granularity_rationale="All three startup windows share one adoption pass and one daemon: adoption, the off-Space boundary and the deferred retry are phases of the same Decision lifecycle, so a second daemon startup would duplicate the fixture without proving an independent capability.",
+        areas=("rules", "config", "space"),
+    ),
+    RegressionCase(
+        "RM-RULES-006",
+        "Window rules stay disabled across a restart",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "gui-session", "active_multi_space", "window_space_write"),
+        "Prove `windowRules.enabled = false` keeps a new window out of the rule pipeline, including after a daemon restart.",
+        ("Write a temporary config with enabled=false and an ignore rule for two titled helper windows.", "Start a temporary daemon, create the first window, and verify it becomes a managed dump row with no rule decision.", "Quit and restart the daemon against the same config, create the second window, and repeat the check."),
+        ("Both windows become managed dump rows instead of disappearing as an ignore rule would make them.", "Neither daemon run records a rule decision for its window.", "The real windows stay open.", "Missing Accessibility, a helper that cannot create windows, or an external daemon is BLOCKED/UNVERIFIED, not PASS."),
+        ("Quit each temporary daemon through Local IPC.", "Remove the temporary sockets and config.", "Kill the helper app and run probe cleanup."),
+        120,
+        areas=("rules", "config", "ipc"),
     ),
     RegressionCase(
         "RM-DISPLAY-001",
@@ -270,6 +457,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Move a helper window into the second display visible frame.", "Run graceful restore with an empty parked set.", "Read back the frame and diagnostics."),
         ("The window remains in the second display visible frame.", "Restore reports zero unrestored windows.", "No diagnostics are emitted."),
         ("Kill the helper app.", "Verify both displays remain connected."),
+        areas=("display", "restore"),
     ),
     RegressionCase(
         "RM-DISPLAY-003",
@@ -278,11 +466,26 @@ CASES: Tuple[RegressionCase, ...] = (
         "desktop-disruptive",
         "probe",
         ("macos-27", "accessibility", "multi-display", "multi-space", "skylight"),
-        "Exercise moveContainerToDisplay by the actual display rectangle direction and by exact DisplayID, proving follow with real AX focus, Space membership, daemon focus, floating ownership, and geometry.",
-        ("Spawn the daemon with two helper windows.", "Float the focused container.", "Resolve the target direction from the live display rectangles and move with follow=true.", "Compare the real focused AX window, its target-Space membership, and daemon focusedWindowID.", "Move back using the dynamically resolved reverse direction.", "Repeat target and restore using exact DisplayIDs.", "Verify target Floating Container ownership and relative geometry across each move."),
-        ("Each command returns moved.", "The helper enters the target display's current Space and returns to the source Space.", "The real AX focus, target-Space membership, and daemon focusedWindowID agree after every follow.", "The target Space owns a Floating Container, not a tiling node.", "Relative floating geometry is preserved.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
+        "Exercise moveContainerToDisplay by the actual display rectangle direction and by exact DisplayID on a tiled Window Chain, proving follow and restore.",
+        ("Spawn the daemon with two helper windows in a tiled Window Chain and focus the first.", "Resolve the target direction from the live display rectangles and move with follow=true.", "Verify real AX focus, exclusive target-Space membership, daemon focusedWindowID, target Window Chain ownership, and source restoration.", "Move back using the dynamically resolved reverse direction.", "Repeat target and restore using exact DisplayIDs."),
+        ("Each tiled target and restore command returns moved.", "The helper enters the target Window Chain and returns to the source Window Chain.", "The real AX focus, exclusive membership, and daemon focusedWindowID agree after every follow.", "The source Space is restored after every cycle.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
         ("Always attempt both reverse-direction and exact-DisplayID restores.", "Send quit to the probe daemon.", "Restore the helper's original Space and frame."),
-        granularity_rationale="Direction and exact DisplayID are two selectors for the same moveContainerToDisplay capability; both move, follow, and restore invariants share one fixture and are not independently actionable.",
+        granularity_rationale="Direction and exact DisplayID are two selectors for the same tiled target/follow/restore capability and share one Window Chain fixture.",
+        areas=("display", "engine", "space"),
+    ),
+    RegressionCase(
+        "RM-DISPLAY-004",
+        "Floating display move rejection",
+        "core",
+        "desktop-disruptive",
+        "probe",
+        ("macos-27", "accessibility", "multi-display", "multi-space", "skylight"),
+        "Exercise moveContainerToDisplay with a Floating Focus and prove both selectors return requiresTilingContainer with no state or system writes.",
+        ("Spawn two helpers in a Window Chain and focus the first.", "Toggle the first helper into Floating Layer; leave the sibling tiled.", "Snapshot frame, membership, AX and daemon focus, tree ownership, and display current Spaces.", "Submit directional and exact-DisplayID display moves with follow=true.", "Verify requiresTilingContainer and compare every snapshot fact."),
+        ("Both selectors return requiresTilingContainer.", "Frame and exclusive Space membership are unchanged.", "AX focus, daemon focusedWindowID, Focus Owner, Window Chain, tree ownership, current Space, and follow-visible display Spaces are unchanged.", "A single-display or insufficient-Space profile is BLOCKED, not PASS."),
+        ("Send quit to the probe daemon.", "Restore the helper's original Space and frame."),
+        granularity_rationale="Directional and exact-DisplayID rejection share one Floating Focus fixture because they are selectors for the same command and both must return the same outcome without side effects.",
+        areas=("display", "engine"),
     ),
     RegressionCase(
         "RM-APP-001",
@@ -295,6 +498,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Open TextEdit and a Chromium/Electron app.", "Run each lifecycle action in a named order.", "Read Spool status and AX facts after each action."),
         ("Only genuinely absent windows release slots.", "Hidden or minimized windows follow the documented membership rule.", "Cross-Space windows remain in the correct Known Space."),
         ("Restore all applications to their initial windows.", "Close only fixture documents created by the case."),
+        areas=("app", "engine"),
     ),
     RegressionCase(
         "RM-RESCUE-001",
@@ -307,6 +511,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Create or identify a safe orphaned helper window.", "Run rescue.", "Repeat with a Spool-parked helper and a write-refusal fixture."),
         ("Orphaned helper returns on-screen.", "Spool-parked helper is not mistaken for an orphan.", "Unrestored counts and diagnostics are truthful."),
         ("Return the helper to a safe frame.", "Kill all fixture processes."),
+        areas=("restore", "engine"),
     ),
     RegressionCase(
         "RM-FAIL-001",
@@ -320,6 +525,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Missing capability returns BLOCKED or the documented degraded result.", "No empty snapshot is treated as all windows vanishing.", "Recovery works after permission restoration."),
         ("Restore every changed permission.", "Stop and restart only test-owned daemons."),
         300,
+        areas=("environment", "probe"),
     ),
     RegressionCase(
         "RM-PERF-001",
@@ -333,6 +539,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("Raw metrics and commands are preserved.", "The report distinguishes measured data from thresholds.", "No unsupported energy or latency claim is made."),
         ("Stop metrics collection.", "Close fixture windows and daemons."),
         300,
+        areas=("perf", "engine"),
     ),
     RegressionCase(
         "RM-VISUAL-001",
@@ -346,6 +553,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("The stand-in appears in the intended Space.", "It is absent from unrelated Spaces.", "The evidence is attached to the run result."),
         ("Exit Mission Control.", "Restore the original Space."),
         300,
+        areas=("presentation", "space", "capture"),
     ),
     RegressionCase(
         "RM-VISUAL-002",
@@ -359,19 +567,56 @@ CASES: Tuple[RegressionCase, ...] = (
         ("The physical cursor matches the split-handle direction.", "No unintended movement animation, flicker, or layering artifact is observed.", "Presentation matches the domain presentation spec."),
         ("Move the pointer away.", "Restore fixture windows and Space."),
         300,
+        areas=("presentation", "capture"),
     ),
     RegressionCase(
-        "RM-DRAG-001",
-        "Physical Chrome drag and tab merge",
+        "RM-VISUAL-003",
+        "Slot Drag source, target, hover, and cancellation feedback",
         "human",
         "human-required",
         "human",
-        ("macos-27", "chrome", "physical-input"),
-        "Verify an unmodified physical Chrome tab drag preserves Chrome's native merge, and a Chrome titlebar drag swaps only when released inside the explicit fixed Drop Zone.",
-        ("Open at least two Chrome windows and multiple tabs.", "Perform an unmodified physical tab drag between Chrome windows and confirm the native merge.", "Drag a Chrome titlebar without modifiers into another managed window's full interaction rect, observe the fixed 320x200pt central Drop Zone and its active fill, then release inside it.", "Repeat the titlebar drag and release inside the target interaction rect but outside the Drop Zone."),
-        ("Chrome completes its native tab merge without Spool interference.", "Only the in-Drop-Zone release swaps once; the outside-Zone release does not swap and restores the source slot.", "No foreground app is hidden or activated by Spool, no unhide compensation occurs, and no stuck Drag Gate remains."),
-        ("Restore Chrome windows.", "Run cleanup check."),
+        (
+            "macos-27",
+            "accessibility",
+            "input-monitoring",
+            "screen-recording",
+            "visual-observation",
+        ),
+        "Verify the visible Slot Drag handle, source highlight, every valid target outline, the distinct active hover target, and cancellation on an invalid release.",
+        ("Run prepare and let the Agent arrange a focused tiled Slot with at least two valid same-Space targets and one Floating window.", "A human drags from the focused Slot handle across valid targets, an invalid region, and the Floating window.", "A human releases in an invalid region and confirms no layout change or feedback residue; capture representative screenshots or a short recording and run verify."),
+        ("The handle, source Slot, all valid target outlines, and stronger hover outline are visible and do not obscure Slot content.", "Floating and invalid regions never show an active drop state; returning to the source does not commit.", "Invalid cancellation clears every outline, restores the normal cursor, and leaves the Window Chain, Slot Profile, focus, and Slot geometry unchanged.", "Missing visual-observation or input-monitoring records BLOCKED rather than PASS."),
+        ("Move the pointer away.", "Restore fixture windows, Space, and daemon state.", "Run cleanup check."),
         300,
+        areas=("presentation", "input", "space"),
+    ),
+    RegressionCase(
+        "RM-VISUAL-004",
+        "Chrome tab transfer stays native without Slot Drag feedback",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "chrome", "visual-observation"),
+        "Verify a real Chrome tab transfer stays application-owned: no Spool Slot Drag handle target, source/target outline, cursor change, or legacy Drop Zone feedback appears during the native tab drag.",
+        ("Run prepare and let the Agent arrange at least two tiled Slots with Chrome open in both.", "A human drags a Chrome tab out of one window and drops it into the other Chrome window, passing across another Spool Slot.", "A human confirms no Slot Drag handle, Slot target outline, closed-hand cursor, or old Drop Zone frame appears, then captures a representative screenshot or short recording and runs verify."),
+        ("The tab transfer completes in Chrome with native tab-detach and merge behavior.", "Spool shows no Slot Drag handle, source highlight, target outline, active hover state, closed-hand cursor, or legacy Drop Zone frame at any point.", "No Spool feedback lingers after the drop and the Window Chain, Slot Profile, and focus are unchanged.", "Missing chrome or visual-observation records BLOCKED rather than PASS."),
+        ("Restore the Chrome windows and tabs.", "Restore fixture windows, Space, and daemon state.", "Run cleanup check."),
+        300,
+        areas=("presentation", "input"),
+    ),
+    RegressionCase(
+        "RM-STAGE-001",
+        "Stage Manager global pause and recovery",
+        "human",
+        "human-required",
+        "human",
+        ("macos-27", "accessibility", "screen-recording", "stage_manager", "system-settings"),
+        "Verify real Stage Manager transitions pause every Spool write path and visual surface, report the pause through status and the App menu, then resume exactly once without losing chain/profile/focus facts.",
+        ("Run prepare and let the Agent start a temporary daemon with a non-default Window Chain, Slot Profile, and focus.", "A human opens System Settings and turns Stage Manager on while the Agent records status, menu state, tree facts, reconcile counts, and write activity.", "Switch between staged windows and verify no Spool overlays remain and no window write/reconcile lands.", "A human turns Stage Manager off and the Agent records the single recovery reconcile, menu recovery, and preserved chain/profile/focus facts."),
+        ("Status shows tilingEnabled=true, effectiveTilingEnabled=false, pauseReason=stageManager while paused; layout commands are rejected explicitly.", "Stand-ins, Split Handles, drag feedback, and the focus bubble are absent; no real window write occurs while paused.", "Turning Stage Manager off triggers exactly one reconcile when the user tiling intent remains enabled; Window Chain, Slot Profile, and focus survive.", "Turning off Stage Manager never changes the user tiling intent, and a profile-unavailable host records BLOCKED rather than PASS."),
+        ("Turn Stage Manager off and restore the prior System Settings state.", "Quit the temporary daemon through Local IPC.", "Run cleanup check and verify no fixture, socket, helper, or daemon remains."),
+        300,
+        granularity_rationale="Stage Manager on, paused command/write suppression, visual hiding, off, and the single recovery reconcile are ordered phases of one system-mode transition on the same daemon chain/profile fixture; splitting them would not prove the preserved state or the exactly-once resume behavior.",
+        areas=("engine", "presentation"),
     ),
     RegressionCase(
         "RM-DISPLAY-002",
@@ -385,7 +630,228 @@ CASES: Tuple[RegressionCase, ...] = (
         ("No window is stranded off-screen.", "The remaining display does not absorb another display's windows.", "Focus and active Space recover after replug."),
         ("Reconnect the display.", "Run Manual Reconcile only after recording pre-reconcile facts."),
         300,
+        areas=("display",),
     ),
+    RegressionCase(
+        "RM-DISPLAY-005",
+        "Multi-display owner-screen split handles",
+        "human",
+        "human-required",
+        "human",
+        (
+            "macos-27",
+            "accessibility",
+            "input-monitoring",
+            "multi-display",
+            "visual-observation",
+        ),
+        "Verify each Visible Space presents only its owner display's adjustable Split Handles, that empty or float-only screens show none, and that switching one screen's Space leaves another screen's handles and drag untouched.",
+        ("Run prepare and let the Agent start a temporary daemon with a two-window Window Chain on each display, each display showing a different Space.", "A human observes the on-screen Split Handle count and abuts each handle's frame to the owning display's visibleFrame.", "A human drags one screen's handle while the Agent switches the other screen to another Space, then confirms the drag continues and the untouched screen's handles neither hide nor move.", "A human switches to the Space whose window data appears on both displays and confirms only one geometry set is presented."),
+        ("Each screen with a tiled split boundary shows exactly one handle set inside its own owner display's coordinates.", "A screen showing an empty or float-only Space shows no Split Handle.", "Changing one screen's current Space never hides, moves, or cancels the other screen's visible handle or active drag.", "When one Space appears in multiple displays' data, only the active-or-first owner display presents one geometry set.", "No physical input, Accessibility, input monitoring, or visual observation records BLOCKED rather than PASS."),
+        ("Release any in-progress drag.", "Quit the temporary daemon through Local IPC.", "Restore each display's original Space.", "Run cleanup check and verify no fixture, socket, helper, or daemon remains."),
+        300,
+        granularity_rationale="Owner-screen geometry, empty/float-only suppression, cross-screen Space-switch isolation, and duplicate-Space geometry share one two-display Visible Space fixture because each observation defines the same user-visible ownership boundary and cannot be independently set up without repeating the multi-display topology.",
+        areas=("display", "presentation", "input"),
+    ),
+)
+
+# Explicit prefix -> area table for `run --changed`.
+#
+# Matching is longest-prefix against the literal table below: a path either
+# equals a file rule or lives under a directory rule. Nothing is inferred from
+# a file name substring. Shared modules such as `window_snapshot.rs` name every
+# consumer, because under-selecting is the failure this mode must avoid.
+PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
+    # Domain modules.
+    PathAreaRule("crates/spool-domain/src/engine.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/known_spaces.rs", ("engine", "space")),
+    PathAreaRule("crates/spool-domain/src/layout.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/chain.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/tree.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/geometry.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/reconcile.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/observation.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/floating.rs", ("engine", "focus")),
+    PathAreaRule("crates/spool-domain/src/floating_geometry.rs", ("engine", "focus")),
+    PathAreaRule("crates/spool-domain/src/focus.rs", ("focus", "engine")),
+    PathAreaRule(
+        "crates/spool-domain/src/navigation.rs", ("focus", "display", "space")
+    ),
+    PathAreaRule("crates/spool-domain/src/restore.rs", ("restore", "engine")),
+    PathAreaRule("crates/spool-domain/src/rules.rs", ("rules", "engine")),
+    PathAreaRule("crates/spool-domain/src/config.rs", ("config", "engine")),
+    PathAreaRule("crates/spool-domain/src/keybinding.rs", ("input", "config")),
+    PathAreaRule("crates/spool-domain/src/pointer.rs", ("input", "engine")),
+    PathAreaRule(
+        "crates/spool-domain/src/slot_drag.rs", ("input", "engine", "presentation")
+    ),
+    PathAreaRule("crates/spool-domain/src/overlay.rs", ("presentation", "input")),
+    PathAreaRule("crates/spool-domain/src/backdrop.rs", ("presentation",)),
+    PathAreaRule("crates/spool-domain/src/display.rs", ("display", "space", "engine")),
+    PathAreaRule("crates/spool-domain/src/capture.rs", ("capture",)),
+    PathAreaRule("crates/spool-domain/src/standin.rs", ("capture", "presentation")),
+    PathAreaRule(
+        "crates/spool-domain/src/standin_controls.rs", ("capture", "presentation")
+    ),
+    PathAreaRule(
+        "crates/spool-domain/src/presentation.rs", ("presentation", "capture", "focus")
+    ),
+    PathAreaRule("crates/spool-domain/src/window.rs", ("engine", "space")),
+    PathAreaRule("crates/spool-domain/src/ids.rs", DOMAIN_AREAS),
+    PathAreaRule("crates/spool-domain/src/ports.rs", PLATFORM_AREAS),
+    PathAreaRule("crates/spool-domain/src/lib.rs", DOMAIN_AREAS),
+    PathAreaRule("crates/spool-domain/", DOMAIN_AREAS),
+    # Platform adapters.
+    PathAreaRule("crates/spool-platform/src/bin/spool-system-probe.rs", ("probe",)),
+    PathAreaRule("crates/spool-platform/src/bin/", ("probe",)),
+    PathAreaRule(
+        "crates/spool-platform/src/accessibility.rs",
+        (
+            "engine",
+            "restore",
+            "space",
+            "input",
+            "focus",
+            "capture",
+            "display",
+            "probe",
+        ),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/appkit.rs",
+        ("input", "focus", "capture", "display", "presentation", "probe"),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/skylight.rs",
+        ("space", "display", "engine", "capture", "restore", "probe"),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/window_snapshot.rs",
+        (
+            "engine",
+            "restore",
+            "space",
+            "input",
+            "focus",
+            "capture",
+            "display",
+            "perf",
+            "probe",
+        ),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_desktop.rs",
+        ("space", "display", "engine", "restore", "probe"),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_capture.rs", ("capture", "presentation")
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_standin.rs", ("capture", "presentation")
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/standin_controls.rs",
+        ("capture", "presentation", "input"),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/standin_menu.rs", ("capture", "presentation")
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_window_writer.rs",
+        ("engine", "restore", "focus", "space"),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_observation.rs", ("engine", "probe")
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_event_sources.rs", ("input", "engine")
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_interaction.rs",
+        ("input", "focus", "engine"),
+    ),
+    PathAreaRule("crates/spool-platform/src/hotkeys.rs", ("input",)),
+    PathAreaRule(
+        "crates/spool-platform/src/input_shape.rs", ("input", "presentation")
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/system_stage_manager.rs",
+        ("engine", "presentation"),
+    ),
+    PathAreaRule("crates/spool-platform/src/overlay.rs", ("presentation", "input")),
+    PathAreaRule("crates/spool-platform/src/backdrop.rs", ("presentation", "capture")),
+    PathAreaRule("crates/spool-platform/src/presentation.rs", ("presentation",)),
+    PathAreaRule(
+        "crates/spool-platform/src/cg.rs", ("engine", "capture", "display", "input")
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/window_space_worker.rs",
+        ("space", "engine", "probe"),
+    ),
+    PathAreaRule(
+        "crates/spool-platform/src/window_space_worker/",
+        ("space", "engine", "probe"),
+    ),
+    PathAreaRule("crates/spool-platform/src/lib.rs", PLATFORM_AREAS),
+    PathAreaRule("crates/spool-platform/", PLATFORM_AREAS),
+    # Daemon.
+    PathAreaRule("crates/spool-daemon/src/engine_host.rs", ("engine",)),
+    PathAreaRule("crates/spool-daemon/src/engine_host/", ("engine",)),
+    PathAreaRule("crates/spool-daemon/src/engine_loop.rs", ("engine", "perf")),
+    PathAreaRule(
+        "crates/spool-daemon/src/snapshot_worker.rs", ("engine", "capture", "space")
+    ),
+    PathAreaRule("crates/spool-daemon/src/hotkey_router.rs", ("input",)),
+    PathAreaRule("crates/spool-daemon/src/profile_store.rs", ("config", "engine")),
+    PathAreaRule(
+        "crates/spool-daemon/src/standin_host.rs", ("capture", "presentation")
+    ),
+    PathAreaRule("crates/spool-daemon/src/level_dispatch.rs", ("engine", "focus")),
+    PathAreaRule("crates/spool-daemon/src/debug_seam.rs", ("engine", "perf")),
+    PathAreaRule("crates/spool-daemon/src/lib.rs", DAEMON_AREAS),
+    PathAreaRule("crates/spool-daemon/", DAEMON_AREAS),
+    # Protocol, CLI, config, entry point, testkit.
+    PathAreaRule("crates/spool-ipc/", AREAS),
+    PathAreaRule(
+        "crates/spool-cli/",
+        ("ipc", "rules", "config", "space", "engine", "display"),
+    ),
+    PathAreaRule("crates/spool-config/", ("config", "rules", "ipc", "engine")),
+    PathAreaRule("crates/spool/src/", ("ipc", "config", "engine")),
+    PathAreaRule("crates/spool/", ("ipc", "config", "engine")),
+    PathAreaRule("crates/spool-testkit/", ("engine", "probe")),
+    PathAreaRule("crates/", AREAS),
+    # Swift App.
+    PathAreaRule("Sources/SpoolIPCClient/", ("app", "ipc")),
+    PathAreaRule("Sources/", ("app",)),
+    PathAreaRule("Tests/", ("app",)),
+    PathAreaRule("Package.swift", ("app",)),
+    # Runner and probe tooling.
+    PathAreaRule("scripts/real-machine-regression", ("probe", "environment")),
+    PathAreaRule("scripts/system_probe_paths.py", ("probe",)),
+    PathAreaRule("scripts/build-system-probe", ("probe",)),
+    PathAreaRule("scripts/cleanup-system-probes", ("probe",)),
+    PathAreaRule("scripts/desktop-test-lock", ("probe",)),
+    PathAreaRule("scripts/desktop_test_lock.py", ("probe",)),
+    PathAreaRule("scripts/feature-preflight", ("environment", "probe")),
+    PathAreaRule("scripts/", ()),
+    # Non-runtime trees are explicitly empty rather than unknown-to-all.
+    PathAreaRule("docs/", ()),
+    PathAreaRule(".scratch/", ()),
+    PathAreaRule("fixtures/", ()),
+    PathAreaRule("tools/", ()),
+    PathAreaRule(".githooks/", ()),
+    PathAreaRule(".vscode/", ()),
+    PathAreaRule("AGENTS.md", ()),
+    PathAreaRule("README.md", ()),
+    PathAreaRule("GLOSSARY.md", ()),
+    PathAreaRule("LICENSE.txt", ()),
+    PathAreaRule(".gitignore", ()),
+    PathAreaRule(".gitattributes", ()),
+    PathAreaRule(".envrc", ()),
+    # Workspace manifests change any build input.
+    PathAreaRule("Cargo.toml", AREAS),
+    PathAreaRule("Cargo.lock", AREAS),
 )
 
 
@@ -412,6 +878,146 @@ def selected_cases(case_id: Optional[str], suite: Optional[str]) -> List[Regress
     if suite == "full":
         return list(CASES)
     raise RunnerError("run requires --case or --suite core|full")
+
+
+def normalize_repo_path(path: str) -> str:
+    """Normalize a `git diff --name-only` entry to a repository-relative path."""
+    normalized = path.strip().replace("\\", "/")
+    while normalized.startswith("./"):
+        normalized = normalized[2:]
+    return normalized.lstrip("/")
+
+
+def path_matches_prefix(path: str, prefix: str) -> bool:
+    """True when `path` is exactly `prefix` or lives under it.
+
+    A trailing slash marks a directory rule; a file rule only matches its own
+    path. Similar-looking names such as `window_snapshot_extra.rs` must not
+    match the `window_snapshot.rs` rule.
+    """
+    if prefix.endswith("/"):
+        return path.startswith(prefix)
+    return path == prefix or path.startswith(prefix + "/")
+
+
+def match_path_rule(path: str) -> Optional[PathAreaRule]:
+    """Longest explicit prefix win; `None` means the path is unmapped."""
+    normalized = normalize_repo_path(path)
+    matches = [
+        rule
+        for rule in PATH_AREA_RULES
+        if path_matches_prefix(normalized, rule.prefix)
+    ]
+    if not matches:
+        return None
+    return max(matches, key=lambda rule: len(rule.prefix))
+
+
+def areas_for_path(path: str) -> Tuple[Tuple[str, ...], Optional[PathAreaRule]]:
+    """Areas a path can affect, plus the rule that decided it.
+
+    An unmapped path returns every area: selection is deliberately conservative
+    because a missed real-machine run is worse than an unnecessary one.
+    """
+    rule = match_path_rule(path)
+    if rule is None:
+        return AREAS, None
+    return rule.areas, rule
+
+
+def select_cases_for_paths(
+    cases: Sequence[RegressionCase], paths: Sequence[str]
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[str]]:
+    """Pure `--changed` selection.
+
+    Returns `(path_details, selected_cases, unmapped_paths)`. Each selected
+    entry names the case, its declared areas, and the matched areas with the
+    paths that produced them so a dry run can explain itself.
+    """
+    path_details: List[Dict[str, Any]] = []
+    area_paths: Dict[str, List[str]] = {}
+    unmapped: List[str] = []
+    for raw in sorted({normalize_repo_path(path) for path in paths if path.strip()}):
+        areas, rule = areas_for_path(raw)
+        path_details.append(
+            {
+                "path": raw,
+                "prefix": rule.prefix if rule is not None else None,
+                "areas": list(areas),
+            }
+        )
+        if rule is None:
+            unmapped.append(raw)
+        for area in areas:
+            area_paths.setdefault(area, []).append(raw)
+    selected: List[Dict[str, Any]] = []
+    for case in cases:
+        matched = [area for area in case.areas if area in area_paths]
+        if not matched:
+            continue
+        selected.append(
+            {
+                "case": case.case_id,
+                "title": case.title,
+                "suite": case.suite,
+                "areas": list(case.areas),
+                "matchedAreas": matched,
+                "paths": {
+                    area: sorted(area_paths[area]) for area in matched
+                },
+            }
+        )
+    return path_details, selected, unmapped
+
+
+def space_kind_for_state(state: Dict[str, Any], space_id: Any) -> Optional[str]:
+    for display in state.get("displays") or []:
+        for space in display.get("spaces") or []:
+            if space.get("id") == space_id:
+                return space.get("kind")
+    return None
+
+
+def active_display_for_state(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    displays = state.get("displays") or []
+    return next(
+        (display for display in displays if display.get("active")),
+        displays[0] if displays else None,
+    )
+
+
+def canonical_user_space(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The first user Space in the active display's managed order.
+
+    This is the Space #100's probe-level `prepare_probe_space` moves fixture
+    cases to before creating helper windows. The runner only records it; it
+    never switches Space itself, so a run cannot switch twice for one case.
+    """
+    display = active_display_for_state(state)
+    if display is None:
+        return None
+    for space in display.get("spaces") or []:
+        if space.get("kind") == SPACE_KIND_USER:
+            return {"display": display.get("id"), "space": space.get("id")}
+    return None
+
+
+def start_space_for_state(state: Dict[str, Any]) -> Dict[str, Any]:
+    active_space = state.get("active_space")
+    return {
+        "id": active_space,
+        "kind": space_kind_for_state(state, active_space),
+    }
+
+
+def daemon_conflict_message(conflict: Dict[str, Any]) -> str:
+    pid = conflict.get("pid")
+    pid_text = f"pid {pid}" if pid is not None else "pid unknown"
+    return (
+        f"an external Spool daemon ({pid_text}) is already serving "
+        f"{conflict['socket']}; the whole run is BLOCKED before any case so two "
+        "daemons cannot share the desktop. Stop it with `spool quit`, then rerun."
+    )
 
 
 class RunnerError(RuntimeError):
@@ -446,6 +1052,38 @@ def git_state() -> Dict[str, Any]:
     commit = git("rev-parse", "HEAD")
     status = git("status", "--porcelain")
     return {"commit": commit or None, "dirty": bool(status)}
+
+
+def changed_paths(base_ref: str) -> List[str]:
+    """Paths changed between `base_ref` and HEAD, in `git diff --name-only` order."""
+    verified = subprocess.run(
+        ["git", "rev-parse", "--verify", base_ref],
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if verified.returncode != 0:
+        raise RunnerError(
+            f"--changed base ref {base_ref!r} does not resolve: "
+            f"{verified.stderr.strip() or 'git rev-parse failed'}"
+        )
+    result = subprocess.run(
+        ["git", "diff", "--name-only", "--no-renames", f"{base_ref}...HEAD"],
+        cwd=REPO_ROOT,
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if result.returncode != 0:
+        raise RunnerError(
+            f"git diff against {base_ref} failed: {result.stderr.strip()}"
+        )
+    return [line for line in result.stdout.splitlines() if line.strip()]
+
+
+def configured_socket_path() -> Path:
+    return Path(os.environ.get("SPOOL_SOCKET_PATH", DEFAULT_SOCKET_PATH))
 
 
 def host_state() -> Dict[str, Any]:
@@ -582,6 +1220,78 @@ def daemon_conflict_reason() -> Optional[str]:
     )
 
 
+def socket_is_live(socket_path: Path, timeout: float = 0.5) -> bool:
+    """True when something accepts a connection on this Unix socket."""
+    if not socket_path.exists():
+        return False
+    try:
+        with socket_module.socket(
+            socket_module.AF_UNIX, socket_module.SOCK_STREAM
+        ) as client:
+            client.settimeout(timeout)
+            client.connect(str(socket_path))
+        return True
+    except OSError:
+        return False
+
+
+def socket_owner_pid(socket_path: Path) -> Optional[int]:
+    """Best-effort pid of the `spool run` process holding the socket.
+
+    `lsof -a` is required: without it the `-U` selection is OR-ed with the
+    path, so lsof lists every Unix socket in the system and the first pid is
+    unrelated (for example `loginwindow`). Multiple processes can hold the
+    path (a parent that inherited the fd), so prefer one that is actually a
+    `spool run` process. An unknown pid never weakens the block.
+    """
+    lsof_pids: List[int] = []
+    try:
+        result = subprocess.run(
+            ["lsof", "-nP", "-a", "-U", "-Fp", str(socket_path)],
+            cwd=REPO_ROOT,
+            text=True,
+            capture_output=True,
+            timeout=5,
+            check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        result = None
+    if result is not None and result.returncode == 0:
+        for line in result.stdout.splitlines():
+            if line.startswith("p") and line[1:].isdigit():
+                lsof_pids.append(int(line[1:]))
+    daemons = external_spool_daemons()
+    daemon_pids = {int(entry["pid"]) for entry in daemons}
+    for pid in lsof_pids:
+        if pid in daemon_pids:
+            return pid
+    if len(daemons) == 1:
+        return int(daemons[0]["pid"])
+    if lsof_pids:
+        return lsof_pids[0]
+    return None
+
+
+def external_daemon_conflict(
+    socket_path: Optional[Path] = None,
+) -> Optional[Dict[str, Any]]:
+    """A live daemon on the runner's socket blocks the whole run.
+
+    The runner never starts a daemon before its cases, so anything answering
+    here belongs to someone else (for example the App-owned or main-checkout
+    daemon). It is never killed; the operator stops it with `spool quit`.
+    """
+    path = socket_path or configured_socket_path()
+    if not socket_is_live(path):
+        return None
+    return {
+        "socket": str(path),
+        "pid": socket_owner_pid(path),
+        "processes": external_spool_daemons(),
+        "suggestion": f"spool quit  # stop the daemon serving {path}",
+    }
+
+
 def parse_probe_events(stdout: str) -> List[Dict[str, Any]]:
     events: List[Dict[str, Any]] = []
     for line in stdout.splitlines():
@@ -652,6 +1362,14 @@ def run_probe_case(
         ),
         None,
     )
+    # Which Space the fixture case actually ran from. The probe puts the desktop
+    # on a canonical user Space before launching helper windows and restores the
+    # original afterwards, so this is the fact that makes a case result
+    # independent of the Space the run started on.
+    preparation_event = next(
+        (event for event in events if event.get("event") == "space_preparation"),
+        None,
+    )
     if timed_out:
         status = "FAIL"
         reason = f"timeout after {timeout}s"
@@ -682,12 +1400,282 @@ def run_probe_case(
     }
     if metrics_event is not None and "metrics" in metrics_event:
         record["metrics"] = metrics_event["metrics"]
+    if preparation_event is not None:
+        record["spacePreparation"] = {
+            key: value
+            for key, value in preparation_event.items()
+            if key != "event"
+        }
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(f"\n===== {case.case_id} command =====\n")
         handle.write(" ".join(command) + "\n")
         handle.write(f"----- {case.case_id} stdout -----\n{stdout}\n")
         handle.write(f"----- {case.case_id} stderr -----\n{stderr}\n")
     return record, events, stdout, stderr
+
+
+SPACE_PROBE_TIMEOUT = 60
+
+
+def probe_space_event(arguments: Sequence[str], event_name: str) -> Dict[str, Any]:
+    """Run one read/switch Space request and return its JSON event."""
+    command = [str(PROBE), *arguments, "--json"]
+    try:
+        result = subprocess.run(
+            command,
+            cwd=REPO_ROOT,
+            env=probe_environment(),
+            text=True,
+            capture_output=True,
+            timeout=SPACE_PROBE_TIMEOUT,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "event": event_name,
+            "status": "BLOCKED",
+            "reason": f"the Space probe timed out after {SPACE_PROBE_TIMEOUT}s",
+        }
+    events = parse_probe_events(result.stdout)
+    event = next(
+        (event for event in reversed(events) if event.get("event") == event_name), None
+    )
+    if event is None:
+        detail = (result.stderr or result.stdout).strip()[-400:]
+        return {
+            "event": event_name,
+            "status": "BLOCKED",
+            "reason": (
+                f"the Space probe produced no {event_name} event "
+                f"(exit {result.returncode}): {detail}"
+            ),
+        }
+    return event
+
+
+def run_space_preflight() -> Dict[str, Any]:
+    """Record the start Space; never switch it.
+
+    Space switching belongs to the probe's per-case `prepare_probe_space`
+    (#100): fixture cases move to the canonical user Space before creating
+    helper windows and restore the original afterwards. Doing it here as well
+    would switch twice per case. The runner's job is only to record the live
+    topology and the Space the probe will canonicalise to, and to block when
+    even that environment read fails.
+    """
+    state_event = probe_space_event(["--space-state"], "space_state")
+    state = state_event.get("state") or {}
+    if state_event.get("status") != "PASS":
+        return {
+            "ran": True,
+            "status": "BLOCKED",
+            "reason": state_event.get("reason")
+            or "the start Space topology could not be read",
+            "switched": False,
+            "switchOwner": "probe",
+            "startSpace": None,
+            "endSpace": None,
+            "canonicalSpace": None,
+            "casePreparation": None,
+            "before": state_event,
+            "after": None,
+        }
+    start_space = start_space_for_state(state)
+    canonical = canonical_user_space(state)
+    record: Dict[str, Any] = {
+        "ran": True,
+        "status": "PASS",
+        "reason": None,
+        "switched": False,
+        "switchOwner": "probe",
+        "startSpace": start_space,
+        "endSpace": dict(start_space),
+        "canonicalSpace": canonical,
+        "casePreparation": {
+            "owner": "probe",
+            "prepared": canonical,
+            "required": canonical is not None
+            and start_space.get("id") != canonical.get("space"),
+            "restoresStartSpace": True,
+        },
+        "before": state_event,
+        "after": state_event,
+    }
+    if canonical is None:
+        record["note"] = (
+            "the active display lists no ordinary user Space; fixture cases "
+            "will report BLOCKED through their space-prep reason"
+        )
+    return record
+
+
+CONFIG_FALLBACK_CONFIG = """\
+loopHz = 30
+
+[windowRules]
+
+[[windowRules.rules]]
+name = "valid-ignore"
+match = { appName = "Finder" }
+action = { ignore = true }
+
+[[windowRules.rules]]
+name = "invalid"
+match = { appName = "Safari", typo = true }
+action = { floating = true }
+"""
+CONFIG_FALLBACK_TARGET_HZ = 60
+CONFIG_FALLBACK_TIMEOUT = 15
+
+
+def send_local_rpc(socket_path: Path, method: str, timeout: float = 5.0) -> Dict[str, Any]:
+    request = json.dumps(
+        {"id": f"config-fallback-{method}", "method": method}
+    ).encode("utf-8")
+    with socket_module.socket(socket_module.AF_UNIX, socket_module.SOCK_STREAM) as client:
+        client.settimeout(timeout)
+        client.connect(str(socket_path))
+        client.sendall(request)
+        chunks: List[bytes] = []
+        while True:
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    return json.loads(b"".join(chunks))
+
+
+def run_config_fallback_case(
+    case: RegressionCase, evidence_dir: Path, log_path: Path
+) -> Dict[str, Any]:
+    """RM-RULES-003: an invalid rule rejects the whole document.
+
+    No helper window is involved: the observable proof is the daemon's default
+    loopHz (the same document asked for 30) plus the startup diagnostic naming
+    the invalid field. A whole-document rejection is also what guarantees the
+    document's valid rule was discarded with it.
+    """
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    socket_path = Path("/tmp") / (
+        f"{case.case_id.lower().replace('-', '')}-{os.getpid()}-{int(time.time() * 1000)}.sock"
+    )
+    config_path = evidence_dir / "config.toml"
+    config_path.write_text(CONFIG_FALLBACK_CONFIG, encoding="utf-8")
+    out_path = evidence_dir / "daemon.out"
+    daemon_log_path = evidence_dir / "daemon.log"
+    profile_path = evidence_dir / "profiles.json"
+    environment = probe_environment()
+    environment.update(
+        {
+            "SPOOL_SOCKET_PATH": str(socket_path),
+            "SPOOL_CONFIG_PATH": str(config_path),
+            "SPOOL_DAEMON_LOG": str(daemon_log_path),
+            "SPOOL_PROFILE_PATH": str(profile_path),
+            # Keep this daemon off every real window: it only proves config
+            # loading, so its probe filter names an impossible window/pid.
+            "SPOOL_SYSTEM_PROBE_WINDOW_IDS": "4294967295",
+            "SPOOL_SYSTEM_PROBE_HELPER_PID": "2147483647",
+        }
+    )
+    record: Dict[str, Any] = {
+        "event": "case_result",
+        "case": case.case_id,
+        "title": case.title,
+        "status": "FAIL",
+        "reason": None,
+        "execution_class": case.execution_class,
+        "exit_code": None,
+        "evidence": [],
+    }
+    process: Optional[subprocess.Popen] = None
+    status: Optional[Dict[str, Any]] = None
+    try:
+        if not DAEMON.is_file():
+            record["reason"] = f"daemon binary missing: {DAEMON}"
+            return record
+        with out_path.open("w", encoding="utf-8") as output:
+            process = subprocess.Popen(
+                [str(DAEMON), "run"],
+                cwd=REPO_ROOT,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            deadline = time.time() + CONFIG_FALLBACK_TIMEOUT
+            while time.time() < deadline:
+                if process.poll() is not None:
+                    break
+                if socket_path.exists():
+                    try:
+                        status = send_local_rpc(socket_path, "status")
+                        break
+                    except (OSError, json.JSONDecodeError):
+                        pass
+                time.sleep(0.1)
+        output_text = out_path.read_text(encoding="utf-8", errors="replace")
+        if status is None:
+            record["reason"] = (
+                "the daemon did not answer status; see evidence/daemon.out "
+                "and evidence/daemon.log"
+            )
+        else:
+            data = status.get("data") or {}
+            target_hz = (data.get("engineLoop") or {}).get("targetHz")
+            if target_hz != CONFIG_FALLBACK_TARGET_HZ:
+                record["reason"] = (
+                    "the bundled default loopHz is not in effect: "
+                    f"targetHz={target_hz!r}; the rejected document's loopHz=30 "
+                    "may have leaked"
+                )
+            elif (
+                "config error" not in output_text
+                or "using bundled defaults" not in output_text
+            ):
+                record["reason"] = (
+                    "startup output has no whole-document fallback diagnostic: "
+                    f"{output_text[-800:]!r}"
+                )
+            elif "typo" not in output_text:
+                record["reason"] = (
+                    "the fallback diagnostic does not name the invalid field: "
+                    f"{output_text[-800:]!r}"
+                )
+            else:
+                record["status"] = "PASS"
+    finally:
+        if process is not None and process.poll() is None:
+            try:
+                send_local_rpc(socket_path, "quit", timeout=30.0)
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+        try:
+            socket_path.unlink()
+        except FileNotFoundError:
+            pass
+    if process is not None:
+        record["exit_code"] = process.returncode
+    record["evidence"] = sorted(
+        str(path.relative_to(evidence_dir.parent))
+        for path in evidence_dir.rglob("*")
+        if path.is_file() and path.stat().st_mtime >= started - 1.0
+    )
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n===== {case.case_id} config fallback =====\n")
+        handle.write(out_path.read_text(encoding="utf-8", errors="replace") + "\n")
+        if status is not None:
+            handle.write(json.dumps(status, sort_keys=True) + "\n")
+    return record
 
 
 def execute_case(
@@ -721,6 +1709,8 @@ def execute_case(
         }
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(f"\n===== {case.case_id} cleanup =====\n{detail}\n")
+    elif case.runner == "config-fallback":
+        return_record = run_config_fallback_case(case, run_dir / "evidence", log_path)
     elif case.runner == "human":
         return_record = {
             "event": "case_result",
@@ -775,6 +1765,7 @@ def new_manifest(
         "profile": profile,
         "status": "RUNNING",
         "preflight": None,
+        "selection": None,
         "cleanupWarnings": [],
         "started_at": now_iso(),
         "finished_at": None,
@@ -832,6 +1823,7 @@ def command_list(args: argparse.Namespace) -> int:
                 "expected": list(case.expected),
                 "cleanup": list(case.cleanup),
                 "timeout_seconds": case.timeout_seconds,
+                "areas": list(case.areas),
             }
             for case in CASES
         ],
@@ -850,6 +1842,7 @@ def command_list(args: argparse.Namespace) -> int:
 
 def command_preflight(args: argparse.Namespace) -> int:
     ensure_probe_built()
+    socket_path = configured_socket_path()
     case = case_by_id("RM-ENV-001")
     run_id_value = f"preflight-{run_id()}"
     lock = acquire_lock(run_id_value)
@@ -857,36 +1850,78 @@ def command_preflight(args: argparse.Namespace) -> int:
     evidence = run_dir / "evidence"
     record: Optional[Dict[str, Any]] = None
     events: List[Dict[str, Any]] = []
+    conflict: Optional[Dict[str, Any]] = None
+    space: Optional[Dict[str, Any]] = None
+    hard_block: Optional[str] = None
     try:
         evidence.mkdir(parents=True, exist_ok=True)
         cleanup_probes()
-        record, events, _, _ = run_probe_case(case, evidence, run_dir / "stdout.log")
+        conflict = external_daemon_conflict(socket_path)
+        space = run_space_preflight()
+        if conflict is not None:
+            hard_block = daemon_conflict_message(conflict)
+        elif space["status"] != "PASS":
+            hard_block = (
+                "preflight BLOCKED: "
+                f"{space.get('reason') or 'the start Space could not be normalized'}"
+            )
+        else:
+            record, events, _, _ = run_probe_case(
+                case, evidence, run_dir / "stdout.log"
+            )
     finally:
         cleanup_probes()
         release_lock(lock)
-    if record is None:
-        raise RunnerError("preflight did not produce a case result")
     environment = next(
         (event for event in events if event.get("event") == "environment"), None
     )
     permissions = next(
         (event for event in events if event.get("event") == "permissions"), None
     )
+    status = "BLOCKED" if hard_block else (record["status"] if record else "BLOCKED")
+    reason = hard_block or (
+        record.get("reason") if record else "preflight did not produce a case result"
+    )
     payload = {
         "event": "preflight",
-        "status": record["status"],
-        "reason": record.get("reason"),
+        "preflightRan": True,
+        "status": status,
+        "reason": reason,
         "host": host_state(),
         "git": git_state(),
         "environment": environment,
         "permissions": permissions,
+        "externalDaemon": conflict,
+        "socket": str(socket_path),
+        "space": space,
+        "startSpace": space.get("startSpace") if space else None,
         "daemonConflicts": external_spool_daemons(),
         "warning": daemon_conflict_reason(),
     }
+    # A BLOCKED preflight must leave durable evidence, not only stdout: the
+    # next operator has to be able to read why the run never started.
+    manifest = new_manifest(run_id_value, "preflight", None, "current", [case])
+    manifest["status"] = status
+    manifest["finished_at"] = now_iso()
+    manifest["cases"][0]["status"] = status
+    manifest["cases"][0]["reason"] = reason
+    manifest["preflight"] = {
+        key: value
+        for key, value in payload.items()
+        if key not in {"event", "host", "git"}
+    }
+    manifest["preflight"]["ran"] = True
+    manifest["artifacts"]["preflight"] = "preflight.json"
+    payload["manifest"] = str(run_dir / "manifest.json")
+    write_json(run_dir / "preflight.json", payload)
+    write_json(run_dir / "manifest.json", manifest)
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
     else:
         print(f"status: {payload['status']}")
+        print(f"preflight ran: yes")
+        if payload.get("startSpace"):
+            print(f"start Space: {payload['startSpace']}")
         print(f"host: {payload['host']}")
         print(f"environment: {payload['environment']}")
         print(f"permissions: {payload['permissions']}")
@@ -894,12 +1929,92 @@ def command_preflight(args: argparse.Namespace) -> int:
             print(f"reason: {payload['reason']}")
         if payload.get("warning"):
             print(f"warning: {payload['warning']}")
-    return exit_code_for(record["status"])
+    return exit_code_for(status)
+
+
+def print_selection(selection: Dict[str, Any]) -> None:
+    if selection["mode"] == "changed":
+        print(
+            f"changed since {selection['base']}: "
+            f"{len(selection['paths'])} path(s), "
+            f"{len(selection['cases'])} matching case(s)"
+        )
+        for detail in selection["paths"]:
+            prefix = detail["prefix"] or "<unmapped: every area>"
+            areas = ", ".join(detail["areas"]) or "<no cases>"
+            print(f"  {detail['path']}: {prefix} -> {areas}")
+        if not selection["cases"]:
+            print(
+                f"no regression cases cover the changed paths since "
+                f"{selection['base']}"
+            )
+            return
+        print("selected cases:")
+        for entry in selection["cases"]:
+            print(f"  {entry['case']:<16} {', '.join(entry['matchedAreas'])}")
+        return
+    print(f"selected {len(selection['cases'])} case(s):")
+    for entry in selection["cases"]:
+        print(f"  {entry['case']:<16} {entry['title']}")
+
+
+def build_selection(args: argparse.Namespace) -> Dict[str, Any]:
+    """Resolve `--changed`, `--suite`, or `--case` into cases plus reasons."""
+    if args.changed is not None:
+        if args.case or args.suite:
+            raise RunnerError("--changed cannot be combined with --case or --suite")
+        paths = changed_paths(args.changed)
+        details, selected, unmapped = select_cases_for_paths(CASES, paths)
+        return {
+            "event": "case_selection",
+            "mode": "changed",
+            "base": args.changed,
+            "paths": details,
+            "unmapped": unmapped,
+            "cases": selected,
+            "status": "SELECTED" if selected else "NO_CASES",
+        }
+    if args.case and args.suite:
+        raise RunnerError("--case and --suite are mutually exclusive")
+    cases = selected_cases(args.case, args.suite)
+    return {
+        "event": "case_selection",
+        "mode": "case" if args.case else "suite",
+        "base": None,
+        "paths": [],
+        "unmapped": [],
+        "cases": [
+            {
+                "case": case.case_id,
+                "title": case.title,
+                "suite": case.suite,
+                "areas": list(case.areas),
+                "matchedAreas": [],
+                "paths": {},
+            }
+            for case in cases
+        ],
+        "status": "SELECTED",
+    }
 
 
 def command_run(args: argparse.Namespace) -> int:
-    cases = selected_cases(args.case, args.suite)
+    selection = build_selection(args)
+    cases = [case_by_id(entry["case"]) for entry in selection["cases"]]
+    if args.dry_run:
+        if args.json:
+            print(json.dumps(selection, indent=2, sort_keys=True))
+        else:
+            print_selection(selection)
+        return 0 if cases else EXIT_NO_CASES
+    if not cases:
+        if args.json:
+            print(json.dumps(selection, sort_keys=True))
+        else:
+            print_selection(selection)
+        return EXIT_NO_CASES
     ensure_probe_built()
+    socket_path = configured_socket_path()
     run_id_value = run_id()
     lock = acquire_lock(run_id_value)
     run_dir = BUILD_ROOT / run_id_value
@@ -910,21 +2025,47 @@ def command_run(args: argparse.Namespace) -> int:
     log_path = run_dir / "stdout.log"
     manifest_path = run_dir / "manifest.json"
     manifest = new_manifest(run_id_value, "automated", args.suite, args.profile, cases)
+    manifest["selection"] = selection
     hotkey_conflict = daemon_conflict_reason()
     artifacts: Dict[str, Any] = {}
     records: List[Dict[str, Any]] = []
     cleanup_failure = False
     cleanup_warnings: List[str] = []
     preflight_failure: Optional[str] = None
+    hard_block: Optional[str] = None
+    conflict: Optional[Dict[str, Any]] = None
+    space: Optional[Dict[str, Any]] = None
     try:
         initial_ok, initial_detail = cleanup_probes()
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(f"===== initial cleanup =====\n{initial_detail}\n")
         if not initial_ok:
             raise RunnerError(f"initial cleanup failed: {initial_detail}")
-        if any(case.runner in {"probe", "local-cleanup"} for case in cases) and not any(
-            case.case_id == "RM-ENV-001" for case in cases
-        ):
+        conflict = external_daemon_conflict(socket_path)
+        space = run_space_preflight()
+        with log_path.open("a", encoding="utf-8") as handle:
+            handle.write(
+                "===== preflight =====\n"
+                + json.dumps(
+                    {
+                        "socket": str(socket_path),
+                        "externalDaemon": conflict,
+                        "space": space,
+                    },
+                    sort_keys=True,
+                )
+                + "\n"
+            )
+        if conflict is not None:
+            hard_block = daemon_conflict_message(conflict)
+        elif space["status"] != "PASS":
+            hard_block = (
+                "preflight BLOCKED: "
+                f"{space.get('reason') or 'the start Space could not be normalized'}"
+            )
+        elif any(
+            case.runner in {"probe", "local-cleanup"} for case in cases
+        ) and not any(case.case_id == "RM-ENV-001" for case in cases):
             preflight_case = case_by_id("RM-ENV-001")
             preflight_record, preflight_events, _, _ = run_probe_case(
                 preflight_case, evidence, log_path
@@ -945,14 +2086,6 @@ def command_run(args: argparse.Namespace) -> int:
                 ),
                 None,
             )
-            manifest["preflight"] = {
-                "status": preflight_record["status"],
-                "reason": preflight_record.get("reason"),
-                "environment": preflight_environment,
-                "permissions": preflight_permissions,
-                "daemonConflicts": external_spool_daemons(),
-                "warning": hotkey_conflict,
-            }
             if preflight_environment:
                 artifacts["environment"] = preflight_environment
             if preflight_permissions:
@@ -962,6 +2095,21 @@ def command_run(args: argparse.Namespace) -> int:
                     f"preflight {preflight_record['status']}: "
                     f"{preflight_record.get('reason') or 'no reason reported'}"
                 )
+        manifest["preflight"] = {
+            "ran": True,
+            "status": "BLOCKED"
+            if hard_block
+            else ("BLOCKED" if preflight_failure else "PASS"),
+            "reason": hard_block or preflight_failure,
+            "externalDaemon": conflict,
+            "socket": str(socket_path),
+            "space": space,
+            "startSpace": space.get("startSpace") if space else None,
+            "environment": artifacts.get("environment"),
+            "permissions": artifacts.get("permissions"),
+            "daemonConflicts": external_spool_daemons(),
+            "warning": hotkey_conflict,
+        }
         for case in cases:
             emit(
                 {
@@ -972,7 +2120,17 @@ def command_run(args: argparse.Namespace) -> int:
                 },
                 args.json,
             )
-            if (
+            if hard_block is not None:
+                record = {
+                    "event": "case_result",
+                    "case": case.case_id,
+                    "title": case.title,
+                    "status": "BLOCKED",
+                    "reason": hard_block,
+                    "execution_class": case.execution_class,
+                    "duration_seconds": 0.0,
+                }
+            elif (
                 case.exclusive_global_hotkeys
                 and hotkey_conflict is not None
                 and preflight_failure is None
@@ -1002,7 +2160,7 @@ def command_run(args: argparse.Namespace) -> int:
             append_jsonl(cases_path, record)
             update_manifest_case(manifest, record)
             print_case_line(record, args.json)
-            if case.runner in {"probe", "local-cleanup"}:
+            if case.runner in {"probe", "local-cleanup", "config-fallback"}:
                 cleanup_ok, cleanup_detail = cleanup_probes(check_only=True)
                 with log_path.open("a", encoding="utf-8") as handle:
                     handle.write(
@@ -1042,24 +2200,55 @@ def command_run(args: argparse.Namespace) -> int:
     finally:
         cleanup_probes()
         if manifest["preflight"] is None:
-            environment_record = next(
-                (record for record in records if record["case"] == "RM-ENV-001"),
-                None,
-            )
             manifest["preflight"] = {
-                "status": environment_record["status"] if environment_record else "BLOCKED",
-                "reason": environment_record.get("reason") if environment_record else None,
+                "ran": True,
+                "status": "BLOCKED",
+                "reason": "preflight did not complete before the run stopped",
+                "externalDaemon": conflict,
+                "socket": str(socket_path),
+                "space": space,
+                "startSpace": space.get("startSpace") if space else None,
                 "environment": artifacts.get("environment"),
                 "permissions": artifacts.get("permissions"),
                 "daemonConflicts": external_spool_daemons(),
                 "warning": hotkey_conflict,
             }
+        environment_record = next(
+            (record for record in records if record["case"] == "RM-ENV-001"),
+            None,
+        )
+        if environment_record is not None and manifest["preflight"]["status"] == "PASS":
+            # RM-ENV-001 selected as a normal case owns the environment verdict.
+            manifest["preflight"]["status"] = environment_record["status"]
+            manifest["preflight"]["reason"] = environment_record.get("reason")
+        if manifest["preflight"].get("environment") is None:
+            manifest["preflight"]["environment"] = artifacts.get("environment")
+        if manifest["preflight"].get("permissions") is None:
+            manifest["preflight"]["permissions"] = artifacts.get("permissions")
         manifest["artifacts"].update(artifacts)
         manifest["cleanupWarnings"] = cleanup_warnings
         manifest["status"] = overall_status(records)
         manifest["finished_at"] = now_iso()
         write_json(manifest_path, manifest)
         release_lock(lock)
+    preflight_summary = {
+        "ran": True,
+        "status": manifest["preflight"]["status"],
+        "reason": manifest["preflight"].get("reason"),
+        "socket": manifest["preflight"].get("socket"),
+        "externalDaemon": manifest["preflight"].get("externalDaemon"),
+        "startSpace": manifest["preflight"].get("startSpace"),
+        "endSpace": (manifest["preflight"].get("space") or {}).get("endSpace"),
+        "canonicalSpace": (manifest["preflight"].get("space") or {}).get(
+            "canonicalSpace"
+        ),
+        "casePreparation": (manifest["preflight"].get("space") or {}).get(
+            "casePreparation"
+        ),
+        # The runner never switches Space; the probe's per-case preparation
+        # owns the switch (see docs/agents/real-machine-regression.md).
+        "spaceNormalized": False,
+    }
     if args.json:
         print(
             json.dumps(
@@ -1067,7 +2256,10 @@ def command_run(args: argparse.Namespace) -> int:
                     "event": "run_result",
                     "run_id": run_id_value,
                     "suite": args.suite,
+                    "mode": selection["mode"],
+                    "base": selection.get("base"),
                     "status": manifest["status"],
+                    "preflight": preflight_summary,
                     "manifest": str(manifest_path),
                     "cases": records,
                 },
@@ -1077,6 +2269,22 @@ def command_run(args: argparse.Namespace) -> int:
         )
     else:
         print(f"run: {run_id_value}")
+        print(
+            "preflight: "
+            f"{preflight_summary['status']}"
+            + (
+                f" - {preflight_summary['reason']}"
+                if preflight_summary["reason"]
+                else ""
+            )
+        )
+        if preflight_summary.get("startSpace"):
+            print(f"start Space: {preflight_summary['startSpace']}")
+        if preflight_summary.get("canonicalSpace"):
+            print(
+                "probe canonical Space: "
+                f"{preflight_summary['canonicalSpace']} (runner does not switch)"
+            )
         print(f"status: {manifest['status']}")
         print(f"manifest: {manifest_path}")
     return exit_code_for(manifest["status"])
@@ -1272,14 +2480,18 @@ def command_check(args: argparse.Namespace) -> int:
         "RM-PERF-002",
         "RM-SPACE-001",
         "RM-SPACE-002",
+        "RM-RULES-001",
+        "RM-RULES-002",
         "RM-FOCUS-002",
         "RM-DISPLAY-001",
         "RM-DISPLAY-003",
+        "RM-DISPLAY-004",
     }
     core_probe_ids = {case.case_id for case in CASES if case.suite == "core" and case.runner == "probe"}
     missing_required = required_core_probe_ids - core_probe_ids
     if missing_required:
         errors.append(f"missing required core probe cases: {sorted(missing_required)}")
+    known_areas = set(AREAS)
     for case in CASES:
         if not case.purpose or not case.steps or not case.expected or not case.cleanup:
             errors.append(f"{case.case_id} has incomplete case metadata")
@@ -1287,6 +2499,24 @@ def command_check(args: argparse.Namespace) -> int:
             errors.append(f"{case.case_id} human runner must use human-required")
         if case.runner == "probe" and not case.case_id.startswith("RM-"):
             errors.append(f"{case.case_id} is not a canonical probe case ID")
+        if not case.areas:
+            errors.append(f"{case.case_id} declares no areas for --changed")
+        unknown_areas = set(case.areas) - known_areas
+        if unknown_areas:
+            errors.append(f"{case.case_id} declares unknown areas: {sorted(unknown_areas)}")
+        if len(case.areas) != len(set(case.areas)):
+            errors.append(f"{case.case_id} repeats an area")
+    prefixes = [rule.prefix for rule in PATH_AREA_RULES]
+    if len(prefixes) != len(set(prefixes)):
+        errors.append("PATH_AREA_RULES repeats a prefix")
+    for rule in PATH_AREA_RULES:
+        unknown_areas = set(rule.areas) - known_areas
+        if unknown_areas:
+            errors.append(
+                f"path rule {rule.prefix} maps unknown areas: {sorted(unknown_areas)}"
+            )
+        if not (REPO_ROOT / rule.prefix.rstrip("/")).exists():
+            errors.append(f"path rule {rule.prefix} does not exist in the repository")
     if not DOC.is_file():
         errors.append(f"missing agent document: {DOC.relative_to(REPO_ROOT)}")
     else:
@@ -1299,41 +2529,38 @@ def command_check(args: argparse.Namespace) -> int:
         encoding="utf-8"
     ):
         errors.append("AGENTS.md does not point at docs/agents/real-machine-regression.md")
-    probe_list_command = (
-        [str(PROBE), "--list"]
-        if PROBE.is_file() and os.access(PROBE, os.X_OK)
-        else [
-            "cargo",
-            "run",
-            "-q",
-            "-p",
-            "spool-platform",
-            "--bin",
-            "spool-system-probe",
-            "--",
-            "--list",
-        ]
-    )
-    code, stdout, stderr = command_result(probe_list_command, timeout=180)
-    if code != 0:
-        errors.append(f"spool-system-probe --list failed: {stderr.strip()}")
+    # A stale target/debug/spool-system-probe is a stale artefact, not a code
+    # gap. Always let cargo refresh it before comparing its --list answer with
+    # the runner cases; cargo skips the work when nothing changed.
+    try:
+        ensure_probe_built()
+    except RunnerError as error:
+        errors.append(f"probe build failed: {error}")
     else:
         try:
-            probe_ids = {
-                entry["id"]
-                for entry in json.loads(stdout).get("cases", [])
-                if entry.get("backed") is True
-            }
-        except (json.JSONDecodeError, KeyError, TypeError) as error:
-            errors.append(f"cannot parse spool-system-probe --list: {error}")
+            code, stdout, stderr = command_result([str(PROBE), "--list"], timeout=180)
+        except OSError as error:
+            errors.append(f"spool-system-probe --list failed: {error}")
+            code, stderr = 1, ""
+        if code != 0:
+            errors.append(f"spool-system-probe --list failed: {stderr.strip()}")
         else:
-            runner_probe_ids = {case.case_id for case in CASES if case.runner == "probe"}
-            if probe_ids != runner_probe_ids:
-                errors.append(
-                    "probe-backed case mismatch: "
-                    f"probe-only={sorted(probe_ids - runner_probe_ids)}, "
-                    f"runner-only={sorted(runner_probe_ids - probe_ids)}"
-                )
+            try:
+                probe_ids = {
+                    entry["id"]
+                    for entry in json.loads(stdout).get("cases", [])
+                    if entry.get("backed") is True
+                }
+            except (json.JSONDecodeError, KeyError, TypeError) as error:
+                errors.append(f"cannot parse spool-system-probe --list: {error}")
+            else:
+                runner_probe_ids = {case.case_id for case in CASES if case.runner == "probe"}
+                if probe_ids != runner_probe_ids:
+                    errors.append(
+                        "probe-backed case mismatch: "
+                        f"probe-only={sorted(probe_ids - runner_probe_ids)}, "
+                        f"runner-only={sorted(runner_probe_ids - probe_ids)}"
+                    )
     payload = {
         "event": "check",
         "status": "PASS" if not errors else "FAIL",
@@ -1342,6 +2569,16 @@ def command_check(args: argparse.Namespace) -> int:
         "case_count": len(CASES),
         "core_count": sum(case.suite == "core" for case in CASES),
         "human_count": sum(case.runner == "human" for case in CASES),
+        "preflight": {
+            "socket": str(configured_socket_path()),
+            "spaceNormalization": True,
+            "blocksWholeRunOnExternalDaemon": True,
+        },
+        "changed": {
+            "defaultBase": "main",
+            "areas": list(AREAS),
+            "pathRuleCount": len(PATH_AREA_RULES),
+        },
     }
     if args.json:
         print(json.dumps(payload, indent=2, sort_keys=True))
@@ -1371,6 +2608,22 @@ def build_parser() -> argparse.ArgumentParser:
     run_parser = subparsers.add_parser("run", help="run real-machine cases")
     run_parser.add_argument("--case")
     run_parser.add_argument("--suite", choices=("core", "full"))
+    run_parser.add_argument(
+        "--changed",
+        nargs="?",
+        const="main",
+        default=None,
+        metavar="BASE",
+        help=(
+            "run only cases affected by `git diff --name-only BASE...HEAD` "
+            "(default BASE: main)"
+        ),
+    )
+    run_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="print the selected cases and reasons without running anything",
+    )
     run_parser.add_argument("--profile", default="current")
     run_parser.add_argument("--json", action="store_true")
     run_parser.set_defaults(handler=command_run)

@@ -1,0 +1,124 @@
+=== ease-t120-d1 T=120 delta=1 curve=easeInOut ===
+TARGET OUT OF RANGE
+=== ease-t120-dm1 T=120 delta=-1 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=120ms delta=-1 target=6627 curve=easeInOut label=ease-t120-dm1
+posted T=120 steps=7 postMs=121
+switched=true switchMs=156 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=22
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t120-dm1.json
+=== ease-t250-d1 T=250 delta=1 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=250ms delta=1 target=8241 curve=easeInOut label=ease-t250-d1
+posted T=250 steps=15 postMs=253
+switched=true switchMs=287 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=29
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t250-d1.json
+=== ease-t250-dm1 T=250 delta=-1 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=250ms delta=-1 target=6627 curve=easeInOut label=ease-t250-dm1
+posted T=250 steps=15 postMs=253
+switched=true switchMs=284 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=29
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t250-dm1.json
+=== ease-t400-d1 T=400 delta=1 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=400ms delta=1 target=8241 curve=easeInOut label=ease-t400-d1
+posted T=400 steps=25 postMs=400
+switched=true switchMs=442 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=34
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t400-d1.json
+=== ease-t400-dm1 T=400 delta=-1 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=400ms delta=-1 target=6627 curve=easeInOut label=ease-t400-dm1
+posted T=400 steps=25 postMs=401
+switched=true switchMs=433 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(6627), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 207439, spaces: [6627], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=34
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t400-dm1.json
+=== ease-t120-d2 T=120 delta=2 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=120ms delta=2 target=8241 curve=easeInOut label=ease-t120-d2
+posted T=120 steps=7 postMs=153
+switched=true switchMs=248 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=22
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t120-d2.json
+=== ease-t120-dm2 T=120 delta=-2 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=120ms delta=-2 target=1 curve=easeInOut label=ease-t120-dm2
+posted T=120 steps=7 postMs=156
+switched=true switchMs=266 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=26
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t120-dm2.json
+=== ease-t250-d2 T=250 delta=2 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=250ms delta=2 target=8241 curve=easeInOut label=ease-t250-d2
+posted T=250 steps=15 postMs=287
+switched=true switchMs=344 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=30
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t250-d2.json
+=== ease-t250-dm2 T=250 delta=-2 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=250ms delta=-2 target=1 curve=easeInOut label=ease-t250-dm2
+posted T=250 steps=15 postMs=283
+switched=true switchMs=448 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=31
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t250-dm2.json
+=== ease-t400-d2 T=400 delta=2 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=400ms delta=2 target=8241 curve=easeInOut label=ease-t400-d2
+posted T=400 steps=25 postMs=433
+switched=true switchMs=538 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=38
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t400-d2.json
+=== ease-t400-dm2 T=400 delta=-2 curve=easeInOut ===
+postEventAccess=true
+before: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(8241), spaces: [1, 6627, 8241])]
+beforeBars: [space_gesture_proto.MenuBar(id: 217153, spaces: [8241], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+T=400ms delta=-2 target=1 curve=easeInOut label=ease-t400-dm2
+posted T=400 steps=25 postMs=434
+switched=true switchMs=503 readback=Optional(space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241]))
+after: [space_gesture_proto.DisplayState(id: "E92F715F-CCDC-44E8-9CFF-F80F7B16005A", current: Optional(1), spaces: [1, 6627, 8241])]
+afterBars: [space_gesture_proto.MenuBar(id: 187392, spaces: [1], x: 0.0, y: 0.0, w: 1920.0, h: 30.0)]
+samples=37
+wrote /Users/W/.orca/workspaces/spool/proto-108-space-anim/.scratch/space-switch-animation/evidence/ease-t400-dm2.json
+MATRIX DONE

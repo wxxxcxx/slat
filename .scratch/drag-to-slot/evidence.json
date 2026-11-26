@@ -1,0 +1,120 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "d72ba42600a490fef7cc995e758397ee3951005e",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "BLOCKED",
+    "input-monitoring": "BLOCKED",
+    "chrome": "BLOCKED",
+    "visual-observation": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain -p spool-daemon -p spool-platform",
+      "status": "PASS"
+    },
+    {
+      "command": "swift test --package-path .",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-fast",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-contract",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/test-e2e",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "ADR-0015 native drag, Swap Candidate, and Drop Zone production paths are deleted; Slot Drag and Split Handle are the only pointer interactions EngineHost can arm.",
+      "status": "PASS",
+      "detail": "drag.rs became pointer.rs with only PointerOrigin/PointerEvent; DragSwapPlacement, present_drag_target, the AppKit target/aura windows, and swap_drop_zone_* presentation constants are gone."
+    },
+    {
+      "check": "EngineHost tests prove a native titlebar or content drag released over a different Slot never arms, commits, or cancels Slot Drag.",
+      "status": "PASS",
+      "detail": "engine_host::tests::pointer_gestures_outside_the_slot_drag_handle_remain_unowned asserts no slot_drag, inactive Split Handle, unchanged frames, interactive writes, settled writes, reads, Window Chain, Slot Profile, and Focus, plus no tick, ClosedHand, slot-feedback, or Slot Handle move."
+    },
+    {
+      "check": "Deterministic suites that cover the input boundary and overlay removal pass on the recorded runtime commit.",
+      "status": "PASS",
+      "detail": "cargo test -p spool-domain -p spool-daemon -p spool-platform, swift test, ./scripts/check, test-fast, test-contract, test-e2e, and build all passed with logs retained under /tmp/spool-final-*.log."
+    },
+    {
+      "check": "Legacy test removal is mapped to executable replacements in the coverage ledger.",
+      "status": "PASS",
+      "detail": "All 11 removed drag.rs identities have explicit successor tests in .scratch/rust-core-rewrite/test-ledger.toml; ./scripts/check-ledger --worktree and the pre-commit hook pass."
+    },
+    {
+      "check": "RM-INPUT-001, RM-INPUT-002, and RM-VISUAL-004 are registered with runner, runbook, and probe implementations.",
+      "status": "PASS",
+      "detail": "Registration only. The real desktop execution was not performed because accessibility, input-monitoring, chrome, and visual-observation are BLOCKED on this host (feature-preflight deep: display_count 0)."
+    }
+  ],
+  "environment_blocked": [
+    "./scripts/feature-preflight --deep --json reports accessibility/input-monitoring(chrome,visual-observation proxies), active_multi_space, window_space_write BLOCKED with display_count 0; the real-machine probe, test-system, and RM-INPUT-001/RM-INPUT-002/RM-VISUAL-004 were intentionally not run.",
+    "A prior spool-system-probe execution hung for 1h13m waiting on a real desktop and was interrupted; no PASS is claimed for any real-machine case."
+  ],
+  "scope_note": "Runtime commit d72ba426 covers the deterministic implementation of ticket 03. Real-machine acceptance for native pass-through, Slot Drag swap/isolation, and Chrome tab transfer remains UNVERIFIED/environment-blocked and is recorded as unchecked acceptance boxes after the Answer.",
+  "remaining_boundaries": [
+    "RM-INPUT-001 native titlebar/content pass-through is implemented but not executed on a real desktop.",
+    "RM-INPUT-002 Slot Drag swap, focus follow, unchanged Slot Profile, and exactly-one interactive layout are implemented but not executed on a real desktop.",
+    "RM-VISUAL-004 Chrome tab transfer has no human visual observation.",
+    "Cross-Space, cross-display, and Tiling/Floating inter-drag remain out of scope for this ticket."
+  ],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "runs": [
+      {
+        "run_id": "20261123T222558-81531",
+        "case": "RM-INPUT-002",
+        "status": "FAIL",
+        "reason": "AX window notification set mismatch: expected {appeared,minimized,moved,resized,restored,vanished}, got {}"
+      }
+    ],
+    "human_prepare": [
+      {
+        "case": "RM-VISUAL-003",
+        "run_id": "20261123T222543-81391",
+        "status": "PREPARED"
+      }
+    ],
+    "note": "RM-VISUAL-003 prepare done; human feedback observation not executed. The automatic RM-INPUT-002 path is blocked by the shared AX precondition."
+  }
+}

@@ -4,7 +4,13 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CONFIG_USAGE: &str = "Usage:\n  spool config path     Print the config file path\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config path and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n";
+/// The `windowRules` summary `config effective` appends for the bundled
+/// default (no rules configured). Kept in one place so a future summary change
+/// updates all three format checks together.
+const NO_RULES_SUMMARY: &str = "\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n";
+
+const CONFIG_USAGE: &str = "Usage:\n  spool config path      Print the selected config file and its format\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config file, its format and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n  spool config show --format lua|json|toml|yaml\n                         Render the bundled default in that format\n
+Top-level keys that are misspelled are ignored (their defaults stay in\neffect). Check `spool config effective` after editing a key name.\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempHome(PathBuf);
@@ -65,7 +71,7 @@ fn path_check_show_and_help_never_require_a_running_daemon() {
     assert!(path_output.status.success());
     assert_eq!(
         String::from_utf8(path_output.stdout).unwrap(),
-        format!("{}\n", path.display())
+        format!("{}\nformat: lua\n", path.display())
     );
     assert!(path_output.stderr.is_empty());
 
@@ -103,9 +109,9 @@ fn check_accepts_valid_files_and_rejects_invalid_files_without_rewriting_them() 
 
     fs::write(
         &path,
-        r#"gap = 21
+        r#"containerPadding = 21
 keys = {
-  { chord = "alt+shift+h", action = "swapWindow", direction = "left" },
+  { chord = "alt+shift+h", action = "swap", direction = "left" },
 }
 "#,
     )
@@ -119,13 +125,13 @@ keys = {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nkeys: 1\n  alt+shift+h -> swapWindow direction=left\n",
+            "config: {}\nformat: lua\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+shift+h -> swap direction=left\n{NO_RULES_SUMMARY}",
             path.display()
         )
     );
     assert!(effective.stderr.is_empty());
 
-    let invalid_source = "gap = 'wide'\n";
+    let invalid_source = "containerPadding = 'wide'\n";
     fs::write(&path, invalid_source).unwrap();
     let invalid = run(&home, &["config", "check"]);
     assert_eq!(invalid.status.code(), Some(1));
@@ -134,7 +140,7 @@ keys = {
     assert_eq!(
         stderr,
         format!(
-            "spool: config error at {}: config.lua: global 'gap' is string, expected a number\n",
+            "spool: {}: containerPadding: expected a number, found string\n",
             path.display()
         )
     );
@@ -166,4 +172,208 @@ fn reset_reports_the_backup_and_installs_the_single_bundled_default() {
     let checked = run(&home, &["config", "check"]);
     assert!(checked.status.success());
     assert_eq!(String::from_utf8(checked.stdout).unwrap(), "ok\n");
+}
+
+#[test]
+fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
+    let home = TempHome::new("json");
+    let directory = home.0.join(".config/spool");
+    fs::create_dir_all(&directory).unwrap();
+    let json_path = directory.join("config.json");
+    fs::write(
+        &json_path,
+        "{\n  \"containerPadding\": 21,\n  \"keys\": [{ \"chord\": \"alt+r\", \"action\": \"reconcile\" }]\n}\n",
+    )
+    .unwrap();
+
+    let path_output = run(&home, &["config", "path"]);
+    assert!(path_output.status.success());
+    assert_eq!(
+        String::from_utf8(path_output.stdout).unwrap(),
+        format!("{}\nformat: json\n", json_path.display())
+    );
+    assert!(path_output.stderr.is_empty());
+
+    let check_output = run(&home, &["config", "check"]);
+    assert!(check_output.status.success());
+    assert_eq!(String::from_utf8(check_output.stdout).unwrap(), "ok\n");
+
+    let effective = run(&home, &["config", "effective"]);
+    assert!(effective.status.success());
+    assert_eq!(
+        String::from_utf8(effective.stdout).unwrap(),
+        format!(
+            "config: {}\nformat: json\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+r -> reconcile\n{NO_RULES_SUMMARY}",
+            json_path.display()
+        )
+    );
+
+    let lua_path = directory.join("init.lua");
+    fs::write(&lua_path, "containerPadding = 7\n").unwrap();
+    let shadowed = run(&home, &["config", "path"]);
+    assert_eq!(
+        String::from_utf8(shadowed.stdout).unwrap(),
+        format!("{}\nformat: lua\n", lua_path.display())
+    );
+    let stderr = String::from_utf8(shadowed.stderr).unwrap();
+    assert!(
+        stderr.contains(&format!("ignoring {}", json_path.display())),
+        "{stderr}"
+    );
+    assert!(stderr.contains("higher priority"), "{stderr}");
+}
+
+#[test]
+fn show_renders_the_bundled_default_in_every_format() {
+    let home = TempHome::new("show-formats");
+
+    let lua = run(&home, &["config", "show", "--format", "lua"]);
+    assert!(lua.status.success());
+    assert_eq!(String::from_utf8(lua.stdout).unwrap(), bundled_default());
+
+    for (format, marker) in [
+        ("json", "\"spacePadding\""),
+        ("toml", "spacePadding = {"),
+        ("yaml", "spacePadding:"),
+    ] {
+        let output = run(&home, &["config", "show", "--format", format]);
+        assert!(output.status.success(), "{format}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains(marker), "{format}: {stdout}");
+        assert!(output.stderr.is_empty(), "{format}");
+    }
+
+    let unknown = run(&home, &["config", "show", "--format", "xml"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(unknown.stdout.is_empty());
+    assert!(
+        String::from_utf8(unknown.stderr)
+            .unwrap()
+            .contains("unknown config format")
+    );
+}
+
+#[test]
+fn toml_and_yaml_configs_are_discovered_and_checked_with_their_formats() {
+    let home = TempHome::new("toml-yaml");
+    let directory = home.0.join(".config/spool");
+    fs::create_dir_all(&directory).unwrap();
+    let toml_path = directory.join("config.toml");
+    let yaml_path = directory.join("config.yaml");
+
+    fs::write(&toml_path, "containerPadding = 21\n").unwrap();
+    fs::write(&yaml_path, "containerPadding: 22\n").unwrap();
+
+    let path_output = run(&home, &["config", "path"]);
+    assert_eq!(
+        String::from_utf8(path_output.stdout).unwrap(),
+        format!("{}\nformat: toml\n", toml_path.display())
+    );
+    assert!(
+        String::from_utf8(path_output.stderr)
+            .unwrap()
+            .contains(&format!("ignoring {}", yaml_path.display()))
+    );
+
+    let check_output = run(&home, &["config", "check"]);
+    assert!(check_output.status.success());
+    assert_eq!(String::from_utf8(check_output.stdout).unwrap(), "ok\n");
+
+    fs::remove_file(&toml_path).unwrap();
+    let effective = run(&home, &["config", "effective"]);
+    assert!(effective.status.success());
+    assert_eq!(
+        String::from_utf8(effective.stdout).unwrap(),
+        format!(
+            "config: {}\nformat: yaml\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 0\n{NO_RULES_SUMMARY}",
+            yaml_path.display()
+        )
+    );
+
+    fs::write(&yaml_path, "containerPadding: wide\n").unwrap();
+    let invalid = run(&home, &["config", "check"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    let stderr = String::from_utf8(invalid.stderr).unwrap();
+    assert!(
+        stderr.starts_with(&format!("spool: {}:1:", yaml_path.display())),
+        "{stderr}"
+    );
+    assert!(stderr.contains("containerPadding"), "{stderr}");
+}
+
+#[test]
+fn json_errors_include_the_file_line_and_column() {
+    let home = TempHome::new("json-error");
+    let directory = home.0.join(".config/spool");
+    fs::create_dir_all(&directory).unwrap();
+    let json_path = directory.join("config.json");
+    fs::write(&json_path, "{\n  \"containerPadding\": \"wide\"\n}\n").unwrap();
+
+    let output = run(&home, &["config", "check"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with(&format!("spool: {}:2:", json_path.display())),
+        "{stderr}"
+    );
+    assert!(stderr.contains("containerPadding"), "{stderr}");
+}
+
+#[test]
+fn rules_list_prints_the_effective_order_without_a_daemon() {
+    let home = TempHome::new("rules-list");
+    let path = home.config_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        r#"
+windowRules = {
+  rules = {
+    { name = "first-ignores", match = { appName = "Finder" }, action = { ignore = true } },
+    { name = "second-floats", match = { bundleId = "com.example.app" }, action = { floating = true } },
+  },
+}
+"#,
+    )
+    .unwrap();
+
+    let output = run(&home, &["rules", "list"]);
+    assert!(output.status.success(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(
+        stdout.contains("windowRules: enabled=true adoptExisting=false rules=2"),
+        "{stdout}"
+    );
+    let first = stdout.find("1. first-ignores").expect(&stdout);
+    let second = stdout.find("2. second-floats").expect(&stdout);
+    assert!(first < second, "{stdout}");
+    assert!(stdout.contains("appName=\"Finder\" -> ignore"), "{stdout}");
+    assert!(
+        stdout.contains("bundleId=\"com.example.app\" -> floating"),
+        "{stdout}"
+    );
+    assert_eq!(run(&home, &["rules", "--help"]).status.code(), Some(0));
+}
+
+#[test]
+fn rules_list_falls_back_to_the_bundled_defaults_as_a_whole() {
+    let home = TempHome::new("rules-fallback");
+    let path = home.config_path();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(
+        &path,
+        r#"windowRules = { rules = { { match = { titleRegex = "([" }, action = { floating = true } } } }"#,
+    )
+    .unwrap();
+
+    let output = run(&home, &["rules", "list"]);
+    assert!(output.status.success(), "{output:?}");
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(stderr.contains("config error"), "{stderr}");
+    assert!(stderr.contains("titleRegex"), "{stderr}");
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("rules=0"), "{stdout}");
+    assert!(stdout.contains("no rules"), "{stdout}");
 }

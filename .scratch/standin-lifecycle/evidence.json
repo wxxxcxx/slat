@@ -1,0 +1,50 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "BLOCKED",
+  "runtime_commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+  "profiles": {
+    "macos-27": "PASS",
+    "multi-space": "BLOCKED",
+    "screen-recording": "PASS",
+    "visual-observation": "BLOCKED"
+  },
+  "commands": [
+    {
+      "command": "./scripts/build",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression preflight --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/feature-preflight --deep --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [],
+  "real_machine_attempts_2026_11_23": {
+    "commit": "4f644ac25c93bf7f638aba37234b7e0fddac7cf8",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "display_id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+      "display_size": "1470x956",
+      "active_space": 1,
+      "managed_spaces": [
+        1,
+        3794
+      ],
+      "active_ordinary_spaces": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "BLOCKED",
+    "note": "BLOCKED: only one ordinary Space exists, so the cross-Space stand-in lifecycle cannot be constructed. Spool tree shows Space #1 (current, 4 managed windows) and empty Space #3794. No user Space was created or deleted. Visual observation remains human-only."
+  }
+}

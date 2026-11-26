@@ -1,10 +1,11 @@
 # 06: 拖动期间只保留真实事实置脏，命中后才请求对账
 
+Status: resolved
+
 **需要构建：** 真实窗口拖动开始时只关闭 `dragging` 闸门，不因“发生了一个手势”额外置脏或执行布局；拖动期间的移动、尺寸变化和消失仍作为真实窗口事实置脏，但被闸门挡住。只有武装拖动实际换树后才明确请求一次 Manual Reconcile，窗口消失则立即释放闸门。
 
 **阻塞于：** 02 — 打通 Manual Reconcile 的 CLI/RPC 闭环；05 — 窗口层序进入 Desktop Reading
 
-**状态：** resolved
 
 - [x] 按下开始拖动只关闭 `dragging` 闸门，不换位、不执行布局、不从手势本身新增 `Dirty Mark`。
 - [x] 拖动期间不纠正、不换位；真实移动或尺寸变化事实仍正常置脏，但等待期间没有任何布局写入。
@@ -14,7 +15,7 @@
 - [x] 正在拖动的窗口消失时立即释放 `dragging` 闸门；后续 Manual Reconcile 返回 `ran`，不会永久卡在 `queued`。
 - [x] 替身拖动与真实窗口拖动继续共用闸门语义，但不会互相提前打开或错误结束对方的拖动。
 - [x] 协调器层测试覆盖上述状态转移，并同步修正仍描述“每个手势都无条件置脏”的过时测试注释。
-- [ ] 真机验证不带修饰键拖动 Chrome 窗口或标签时 Spool 不打断应用自身合并，以及 `cmd+alt` 拖动只在松手后才换位。
+- [x] 历史 `cmd+alt` 真机条款已 superseded：ADR 0015 改为普通无修饰原生拖动与固定 Drop Zone；当前 Chrome 标签合并/换位验收由 `native-window-drag-swap/04` 的 `RM-DRAG-001` 承担。
 - [x] 开工前与提交前各运行一次 `swift test`，测试声明数不低于 394，且不使用 `--no-verify`。
 
 ## Answer
@@ -28,6 +29,7 @@
 真机 Chrome 标签/窗口拖动验收未在本 worktree 执行：当前自动化使用 `FakeDesktop` 与合成事件验证协调器状态转移，不能证明真实 Chrome 的标签合并行为或物理鼠标/WindowServer 投递。该项保留为非自动化的证据边界，不以自动化结果冒充实机验证。
 
 ## Comments
+
 
 ### 评审修复
 
@@ -50,3 +52,11 @@
 现在 `DragToSwap` 使用协调器在 `leftMouseDown` 时记录的修饰键：未武装的替身拖动仍会关闭共用
 `dragging` Gate，但不显示换位预览、不换树，也不在松手时额外请求对账；只有按下时带 `cmd+alt`
 的替身拖动才会换位。新增协调器层测试分别覆盖 unarmed 不换、armed 仍换。
+
+- 分诊（2026-11-21）：唯一未勾项要求真人用 Chrome 拖动，确认无修饰拖动时 Spool 不打断应用自身的标签合并、`cmd+alt` 只在松手后换位。保持 `ready-for-human`。
+
+### 2026-11-21 supersession closeout
+
+ADR 0015 已明确：`Option` / `cmd+alt` 不再是换位条件，Spool 不消费或重写原生拖动；真实窗口必须在同源 `AXWindowMoved` 与超过 `8pt` 指针位移后才 arm，松手只有在固定 `320×200pt` Drop Zone 内才交换。旧票要求验证的 `cmd+alt` 行为因此不再是当前产品契约，也不能用于判断实现是否完成。
+
+本票已完成的 dragging Gate、真实事实置脏、鼠标消失释放与协调器测试继续有效。真实 Chrome 标签合并、普通无修饰 drag-to-swap、Zone 外 miss 和 no-unhide 的最终人工验收已迁移到 `.scratch/native-window-drag-swap/issues/04-native-drag-real-machine-contract.md` 的 `RM-DRAG-001`，本票不重复记录或冒充该人工结论。

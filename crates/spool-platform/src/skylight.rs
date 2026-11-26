@@ -1,12 +1,15 @@
 use libloading::Library;
 use objc2_core_foundation::{
-    CFArray, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize,
+    CFArray, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize,
 };
+use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventTapLocation};
 use spool_domain::{
     DisplayId, ReadError, SpaceId, SpaceSwitchOutcome, SpaceType, WindowId, WindowLimits,
 };
+use std::collections::BTreeSet;
 use std::ptr::NonNull;
 use std::sync::OnceLock;
+use std::time::{Duration, Instant};
 
 const SKYLIGHT_PATH: &str = "/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight";
 #[derive(Debug, Clone, PartialEq)]
@@ -21,7 +24,6 @@ struct SkyLightApi {
     main_connection_id: unsafe extern "C" fn() -> i32,
     get_active_space: unsafe extern "C" fn(i32) -> u64,
     copy_managed_display_spaces: unsafe extern "C" fn(i32) -> *mut CFArray,
-    managed_display_set_current_space: Option<unsafe extern "C" fn(i32, *const CFString, u64)>,
     copy_spaces_for_windows: unsafe extern "C" fn(i32, i32, *const CFArray) -> *mut CFArray,
     window_query_windows: unsafe extern "C" fn(i32, *const CFArray, isize) -> *mut CFType,
     window_query_result_copy_windows: unsafe extern "C" fn(*const CFType) -> *mut CFType,
@@ -187,14 +189,6 @@ fn load_api() -> Result<SkyLightApi, String> {
             "SLSCopyManagedDisplaySpaces",
             unsafe extern "C" fn(i32) -> *mut CFArray
         ),
-        managed_display_set_current_space: unsafe {
-            library
-                .get::<unsafe extern "C" fn(i32, *const CFString, u64)>(
-                    b"SLSManagedDisplaySetCurrentSpace\0",
-                )
-                .ok()
-                .map(|symbol| *symbol)
-        },
         copy_spaces_for_windows: symbol!(
             "SLSCopySpacesForWindows",
             unsafe extern "C" fn(i32, i32, *const CFArray) -> *mut CFArray
@@ -222,30 +216,487 @@ fn load_api() -> Result<SkyLightApi, String> {
     })
 }
 
-pub(crate) fn switch_space(space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
-    let Ok(api) = api() else {
-        return SpaceSwitchOutcome::Unsupported;
-    };
-    let Some(setter) = api.managed_display_set_current_space else {
-        return SpaceSwitchOutcome::Unsupported;
-    };
-    let connection = unsafe { (api.main_connection_id)() };
-    let display_uuid = CFString::from_str(&display.0);
-    unsafe { setter(connection, &*display_uuid, space.0) };
+unsafe extern "C" {
+    /// The clock a CGEvent timestamp is expressed in. Only consulted when a
+    /// freshly created event reports a zero timestamp, so the serialized IOHID
+    /// payload still carries a plausible one.
+    fn mach_absolute_time() -> u64;
+}
 
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
-    while std::time::Instant::now() < deadline {
-        if managed_display_spaces().is_ok_and(|displays| {
-            displays
-                .iter()
-                .find(|candidate| &candidate.display_id == display)
-                .is_some_and(|candidate| candidate.current_space == Some(space))
-        }) {
+/// How long the readback waits for the WindowServer composite to settle after
+/// the gesture. A non-animated switch lands in a few frames; the budget only
+/// absorbs a slow display and the composite readback that follows.
+const SWITCH_DEADLINE: Duration = Duration::from_secs(2);
+const SWITCH_POLL: Duration = Duration::from_millis(50);
+
+/// Private CGEvent fields used by the SIP-on gesture yabai ships.
+/// They are not public API and may move between macOS releases; the switch
+/// reports a failure instead of guessing when the readback never settles.
+const GESTURE_EVENT_TYPE: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(55);
+const GESTURE_HID_TYPE: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(110);
+const SWIPE_MOTION: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(123);
+const SWIPE_PROGRESS: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(124);
+const SWIPE_POSITION_X: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(125);
+const SWIPE_VELOCITY_X: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(129);
+const GESTURE_PHASE: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(132);
+// The system-transport chord helpers below stay unused until the `system`
+// mode lands in the next slice; keep them compiled rather than deleting them.
+#[allow(dead_code)]
+const LEFT_ARROW_KEYCODE: u16 = 0x7b;
+#[allow(dead_code)]
+const RIGHT_ARROW_KEYCODE: u16 = 0x7c;
+
+/// `kCGSEventDockControl`: the event the Dock reads the swipe from.
+const DOCK_CONTROL_EVENT_TYPE: i64 = 30;
+/// `kCGSEventGesture`: macOS 27 requires one of these right after every
+/// DockControl event; a lone DockControl event is dropped without it.
+const COMPANION_GESTURE_EVENT_TYPE: i64 = 29;
+/// `kIOHIDEventTypeDockSwipe`.
+const DOCK_SWIPE_HID_TYPE: i64 = 23;
+/// `kCGGestureMotionHorizontal`.
+const HORIZONTAL_SWIPE_MOTION: i64 = 1;
+
+const SWIPE_PHASE_BEGAN: u8 = 1;
+const SWIPE_PHASE_CHANGED: u8 = 2;
+const SWIPE_PHASE_ENDED: u8 = 4;
+
+/// The progress and fling values from the construction measured on macOS 27
+/// (`.scratch/space-restore-bug/gesture-landing.md`): 10/10 switches in
+/// 56–80 ms with no double-Space composite. The progress is deliberately not
+/// near zero: `1e-4` switches but lands on a black Space.
+const SWIPE_PROGRESS_VALUE: f64 = 0.1;
+const SWIPE_POSITION_VALUE: f64 = 0.1;
+const SWIPE_FLING_VELOCITY: f64 = 9999.0;
+
+/// CGEvent field carrying the serialized raw IOHID queue (0x106D). The plain
+/// setters cannot write it, so it is appended to the event's serialized form.
+const RAW_IOHID_PAYLOAD_TAG: u16 = 4205;
+
+// IOHID queue payload layout, as serialized by the measured construction.
+// Everything is little-endian; field names follow the reverse-engineered
+// `IOHIDSystemQueueElementHeader` / `IOHIDFluidTouchGestureData` /
+// `IOHIDVelocityEventData` layout.
+const QUEUE_HEADER_SIZE: u32 = 28;
+const FLUID_TOUCH_GESTURE_SIZE: u32 = 40;
+const FLUID_TOUCH_GESTURE_TYPE: u32 = 23;
+const VELOCITY_EVENT_SIZE: u32 = 28;
+const VELOCITY_EVENT_TYPE: u32 = 9;
+const DOCK_PRIMARY_GESTURE_FLAVOR: u16 = 3;
+
+/// The WindowServer's menu-bar window for one Space. Two of these on screen at
+/// once, belonging to different Spaces, is the composite state this switch
+/// must never leave behind.
+const WINDOW_SERVER_OWNER: &str = "Window Server";
+const MENU_BAR_LAYER: i32 = 24;
+
+/// Switch the display's current Space by asking the system to perform its own
+/// transition.
+///
+/// The private `SLSManagedDisplaySetCurrentSpace` write is deliberately not
+/// used: it updates the current-Space pointer without the shown-Space
+/// bookkeeping, and the WindowServer keeps compositing the departed Space next
+/// to the new one. A failure is reported as a failure; there is no quiet
+/// fallback that could leave that state behind (ADR-0033, pending).
+/// `mode` is the configured transition; the mode-specific event sequences
+/// arrive in later slices, so this seam currently posts the same swipe for all
+/// three values.
+pub(crate) fn switch_space(
+    space: SpaceId,
+    display: &DisplayId,
+    mode: spool_domain::SpaceSwitchAnimation,
+) -> SpaceSwitchOutcome {
+    switch_space_with_transport(space, display, mode)
+}
+
+/// All modes share inventory, delta and readback; only step 3 (the synthesized
+/// events) will diverge once the system and stretch transports land.
+fn switch_space_with_transport(
+    space: SpaceId,
+    display: &DisplayId,
+    _mode: spool_domain::SpaceSwitchAnimation,
+) -> SpaceSwitchOutcome {
+    let inventory = match managed_display_spaces() {
+        Ok(inventory) => inventory,
+        Err(_) => return SpaceSwitchOutcome::Unsupported,
+    };
+    let Some(entry) = inventory
+        .iter()
+        .find(|candidate| &candidate.display_id == display)
+    else {
+        return SpaceSwitchOutcome::Unsupported;
+    };
+    let Some(current) = entry.current_space else {
+        return SpaceSwitchOutcome::Unsupported;
+    };
+    let order = entry
+        .spaces
+        .iter()
+        .map(|(space, _)| *space)
+        .collect::<Vec<_>>();
+    let Some(delta) = native_space_gesture_delta(&order, current, space) else {
+        return SpaceSwitchOutcome::Unsupported;
+    };
+
+    if delta == 0 {
+        return if readback_settled(&inventory, display, space) {
+            SpaceSwitchOutcome::Noop
+        } else {
+            // The display already reports the target, but its composite still
+            // carries a second Space's menu bar. There is no gesture to make;
+            // report the residual state instead of claiming a clean switch.
+            SpaceSwitchOutcome::Failed
+        };
+    }
+
+    // Synthetic input only reaches other processes while this one holds
+    // Accessibility. Posting without it would time out as a failed switch with
+    // no clue why, so the transport is reported as unavailable instead.
+    if !crate::accessibility::accessibility_granted() {
+        return SpaceSwitchOutcome::Unsupported;
+    }
+    let posted = post_native_space_gesture(delta);
+    if !posted {
+        return SpaceSwitchOutcome::Unsupported;
+    }
+
+    let deadline = Instant::now() + SWITCH_DEADLINE;
+    while Instant::now() < deadline {
+        if let Ok(inventory) = managed_display_spaces()
+            && readback_settled(&inventory, display, space)
+        {
             return SpaceSwitchOutcome::Switched;
         }
-        std::thread::sleep(std::time::Duration::from_millis(50));
+        std::thread::sleep(SWITCH_POLL);
     }
     SpaceSwitchOutcome::Failed
+}
+
+/// The signed number of gesture steps between two Spaces inside one display's
+/// own Space order.
+///
+/// The order is the display's, not a global sort: two displays interleave their
+/// Space IDs, and stepping by the numeric difference would land on the wrong
+/// screen. `None` means the gesture cannot be derived (an unreadable current
+/// Space, or a Space that does not live on this display).
+fn native_space_gesture_delta(
+    spaces: &[SpaceId],
+    current: SpaceId,
+    target: SpaceId,
+) -> Option<isize> {
+    let current = spaces.iter().position(|space| *space == current)?;
+    let target = spaces.iter().position(|space| *space == target)?;
+    Some(target as isize - current as isize)
+}
+
+/// One phase of one swipe step, carrying the values the macOS 27 Dock accepts.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct DockSwipeStep {
+    phase: u8,
+    progress: f64,
+    velocity_x: f64,
+}
+
+/// The full event sequence for a switch of `delta` Spaces: for every step a
+/// began → changed → ended triplet, each phase posted as a DockControl event
+/// immediately followed by its Gesture companion.
+///
+/// Direction is stated for natural scrolling on (the system default): moving
+/// right in this display's Space order posts negative progress and velocity.
+/// The measured construction did not flip that sign when natural scrolling is
+/// off; such a machine steps the other way, fails the readback, and the switch
+/// reports `Failed` instead of reporting a backwards switch as success.
+fn dock_swipe_steps(delta: isize) -> Vec<DockSwipeStep> {
+    let direction = if delta > 0 { -1.0 } else { 1.0 };
+    let progress = direction * SWIPE_PROGRESS_VALUE;
+    let mut steps = Vec::with_capacity(delta.unsigned_abs() * 3);
+    for _ in 0..delta.unsigned_abs() {
+        steps.push(DockSwipeStep {
+            phase: SWIPE_PHASE_BEGAN,
+            progress,
+            velocity_x: 0.0,
+        });
+        steps.push(DockSwipeStep {
+            phase: SWIPE_PHASE_CHANGED,
+            progress,
+            velocity_x: 0.0,
+        });
+        steps.push(DockSwipeStep {
+            phase: SWIPE_PHASE_ENDED,
+            progress,
+            velocity_x: direction * SWIPE_FLING_VELOCITY,
+        });
+    }
+    steps
+}
+
+fn post_native_space_gesture(delta: isize) -> bool {
+    if delta == 0 {
+        return true;
+    }
+    // Build and augment every event before posting any: a sequence cut short
+    // half-way would leave the Dock inside a partial gesture.
+    let mut pairs = Vec::with_capacity(delta.unsigned_abs() * 3);
+    for step in dock_swipe_steps(delta) {
+        let Some(dock) = augmented_dock_swipe(&step) else {
+            return false;
+        };
+        let Some(companion) = companion_gesture_event() else {
+            return false;
+        };
+        pairs.push((dock, companion));
+    }
+    for (dock, companion) in pairs {
+        CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&dock));
+        CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&companion));
+    }
+    true
+}
+
+/// The Gesture(29) companion macOS 27 requires after each DockControl event.
+fn companion_gesture_event() -> Option<CFRetained<CGEvent>> {
+    let event = CGEvent::new(None)?;
+    CGEvent::set_flags(Some(&event), CGEventFlags::empty());
+    CGEvent::set_integer_value_field(
+        Some(&event),
+        GESTURE_EVENT_TYPE,
+        COMPANION_GESTURE_EVENT_TYPE,
+    );
+    Some(event)
+}
+
+fn augmented_dock_swipe(step: &DockSwipeStep) -> Option<CFRetained<CGEvent>> {
+    // A null source keeps the user's held modifiers out of the synthetic
+    // event: the switch may be requested from an `alt+<n>` hotkey, and the
+    // gesture must not carry that Option flag into the WindowServer.
+    let event = CGEvent::new(None)?;
+    CGEvent::set_flags(Some(&event), CGEventFlags::empty());
+    CGEvent::set_integer_value_field(Some(&event), GESTURE_EVENT_TYPE, DOCK_CONTROL_EVENT_TYPE);
+    CGEvent::set_integer_value_field(Some(&event), GESTURE_HID_TYPE, DOCK_SWIPE_HID_TYPE);
+    CGEvent::set_integer_value_field(Some(&event), GESTURE_PHASE, i64::from(step.phase));
+    CGEvent::set_double_value_field(Some(&event), SWIPE_PROGRESS, step.progress);
+    CGEvent::set_integer_value_field(Some(&event), SWIPE_MOTION, HORIZONTAL_SWIPE_MOTION);
+    CGEvent::set_double_value_field(Some(&event), SWIPE_POSITION_X, SWIPE_POSITION_VALUE);
+    if step.phase == SWIPE_PHASE_ENDED {
+        CGEvent::set_double_value_field(Some(&event), SWIPE_VELOCITY_X, step.velocity_x);
+    }
+    let timestamp = match CGEvent::timestamp(Some(&event)) {
+        0 => unsafe { mach_absolute_time() },
+        timestamp => timestamp,
+    };
+    let payload = raw_iohid_payload(timestamp, step);
+    augment_with_raw_payload(&event, &payload)
+}
+
+/// Appends the raw IOHID payload under field 4205 by round-tripping the event
+/// through its serialized form: that field carries a length-prefixed blob and
+/// the plain setters cannot write it.
+fn augment_with_raw_payload(event: &CGEvent, payload: &[u8]) -> Option<CFRetained<CGEvent>> {
+    let data = CGEvent::new_data(None, Some(event))?;
+    let mut bytes = data.to_vec();
+    // The serialized-event format must be version 2 (header 00 00 00 02).
+    if bytes.len() < 4 || bytes[..4] != [0, 0, 0, 2] {
+        return None;
+    }
+    let length = u16::try_from(payload.len()).ok()?;
+    bytes.extend_from_slice(&length.to_be_bytes());
+    bytes.extend_from_slice(&RAW_IOHID_PAYLOAD_TAG.to_be_bytes());
+    bytes.extend_from_slice(payload);
+    let data = CFData::from_bytes(&bytes);
+    CGEvent::from_data(None, Some(&data))
+}
+
+/// Serialized raw IOHID queue: a queue header, one fluid-touch gesture record
+/// and — on the ended phase, where the fling velocity is set — one velocity
+/// record. macOS 27 validates synthetic Dock swipes against this blob; without
+/// it the Dock ignores the gesture.
+fn raw_iohid_payload(timestamp: u64, step: &DockSwipeStep) -> Vec<u8> {
+    let include_velocity = step.velocity_x != 0.0 || step.phase == SWIPE_PHASE_ENDED;
+    let mut payload = Vec::with_capacity(
+        (QUEUE_HEADER_SIZE + FLUID_TOUCH_GESTURE_SIZE) as usize
+            + if include_velocity {
+                VELOCITY_EVENT_SIZE as usize
+            } else {
+                0
+            },
+    );
+    // IOHIDSystemQueueElementHeader (28 bytes).
+    push_le(&mut payload, timestamp);
+    push_le(&mut payload, 0u64); // sender_id
+    push_le(&mut payload, 0u32); // options
+    push_le(&mut payload, 0u32); // attribute_length
+    push_le(&mut payload, if include_velocity { 2u32 } else { 1 }); // event_count
+    // IOHIDFluidTouchGestureData (40 bytes): 16-byte base + fields.
+    push_le(&mut payload, FLUID_TOUCH_GESTURE_SIZE); // base.size
+    push_le(&mut payload, FLUID_TOUCH_GESTURE_TYPE); // base.type
+    push_le(&mut payload, (u32::from(step.phase) & 0xFF) << 24); // base.options
+    payload.extend_from_slice(&[0, 0, 0, 0]); // base.depth + reserved[3]
+    push_le(&mut payload, fixed_16_16(SWIPE_POSITION_VALUE)); // position_x
+    push_le(&mut payload, fixed_16_16(0.0)); // position_y
+    push_le(&mut payload, 0i32); // position_z
+    // swipe_mask (field 115 is never set, so the measured event carries 0).
+    push_le(&mut payload, 0u32);
+    push_le(&mut payload, HORIZONTAL_SWIPE_MOTION as u16); // gesture_motion
+    push_le(&mut payload, DOCK_PRIMARY_GESTURE_FLAVOR); // gesture_flavor
+    push_le(&mut payload, fixed_16_16(step.progress)); // swipe_progress
+    if include_velocity {
+        // IOHIDVelocityEventData (28 bytes): 16-byte base + 3 velocities.
+        push_le(&mut payload, VELOCITY_EVENT_SIZE); // base.size
+        push_le(&mut payload, VELOCITY_EVENT_TYPE); // base.type
+        push_le(&mut payload, 0u32); // base.options
+        payload.extend_from_slice(&[1, 0, 0, 0]); // base.depth = 1 + reserved
+        push_le(&mut payload, fixed_16_16(step.velocity_x)); // velocity_x
+        push_le(&mut payload, fixed_16_16(0.0)); // velocity_y
+        push_le(&mut payload, 0i32); // velocity_z
+    }
+    payload
+}
+
+/// 16.16 fixed-point, keeping the measured construction's guard against a
+/// non-zero `f64` collapsing to a signless zero.
+fn fixed_16_16(value: f64) -> i32 {
+    let fixed = (value * 65536.0) as i64 as i32;
+    if fixed == 0 && value != 0.0 {
+        if value > 0.0 { 1 } else { -1 }
+    } else {
+        fixed
+    }
+}
+
+fn push_le(bytes: &mut Vec<u8>, value: impl LeBytes) {
+    value.push_le(bytes);
+}
+
+/// The integer widths the IOHID payload packs, all little-endian.
+trait LeBytes {
+    fn push_le(self, bytes: &mut Vec<u8>);
+}
+
+impl LeBytes for u16 {
+    fn push_le(self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.to_le_bytes());
+    }
+}
+
+impl LeBytes for u32 {
+    fn push_le(self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.to_le_bytes());
+    }
+}
+
+impl LeBytes for u64 {
+    fn push_le(self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.to_le_bytes());
+    }
+}
+
+impl LeBytes for i32 {
+    fn push_le(self, bytes: &mut Vec<u8>) {
+        bytes.extend_from_slice(&self.to_le_bytes());
+    }
+}
+
+/// The animated transport's key chord for one step.
+#[allow(dead_code)]
+fn space_shortcut(delta: isize) -> Option<(u16, CGEventFlags)> {
+    if delta == 0 {
+        return None;
+    }
+    let keycode = if delta > 0 {
+        RIGHT_ARROW_KEYCODE
+    } else {
+        LEFT_ARROW_KEYCODE
+    };
+    Some((
+        keycode,
+        CGEventFlags::MaskControl | CGEventFlags::MaskSecondaryFn,
+    ))
+}
+
+#[allow(dead_code)]
+fn post_animated_space_shortcut(delta: isize) -> bool {
+    let Some((keycode, flags)) = space_shortcut(delta) else {
+        return true;
+    };
+    for _ in 0..delta.unsigned_abs() {
+        for key_down in [true, false] {
+            let Some(event) = CGEvent::new_keyboard_event(None, keycode, key_down) else {
+                return false;
+            };
+            // Replace, never merge: a held `alt` from the space hotkey must
+            // not ride along into the synthetic chord.
+            CGEvent::set_flags(Some(&event), flags);
+            CGEvent::post(CGEventTapLocation::HIDEventTap, Some(&event));
+        }
+    }
+    true
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CompositeVerdict {
+    /// Every on-screen menu bar belongs to a Space that is currently shown.
+    Settled,
+    /// A menu bar of a Space that is not currently shown is still on screen:
+    /// the WindowServer is compositing both Spaces.
+    Stale,
+    /// The composite could not be read, so it cannot be called settled.
+    Unreadable,
+}
+
+fn readback_settled(
+    inventory: &[ManagedDisplaySpaces],
+    display: &DisplayId,
+    target: SpaceId,
+) -> bool {
+    let Some(entry) = inventory
+        .iter()
+        .find(|candidate| &candidate.display_id == display)
+    else {
+        return false;
+    };
+    entry.current_space == Some(target) && composite_verdict(inventory) == CompositeVerdict::Settled
+}
+
+/// Whether the WindowServer is still compositing a Space that is not currently
+/// shown on any display.
+///
+/// The per-Space menu bar is the WindowServer's own window (`layer` 24), so its
+/// presence is a fact about the composite rather than about any application.
+/// A menu bar whose Space list misses every currently shown Space means the
+/// departed Space is still being drawn.
+fn composite_verdict(inventory: &[ManagedDisplaySpaces]) -> CompositeVerdict {
+    let visible = inventory
+        .iter()
+        .filter_map(|display| display.current_space)
+        .collect::<BTreeSet<_>>();
+    if visible.is_empty() {
+        return CompositeVerdict::Unreadable;
+    }
+    let Ok(windows) = crate::cg::enumerate_on_screen() else {
+        return CompositeVerdict::Unreadable;
+    };
+    for window in windows {
+        let is_menu_bar = window.app_name.as_deref() == Some(WINDOW_SERVER_OWNER)
+            && window
+                .snapshot
+                .as_ref()
+                .is_some_and(|snapshot| snapshot.raw_layer == MENU_BAR_LAYER);
+        if !is_menu_bar {
+            continue;
+        }
+        let Ok(spaces) = spaces_for_window(window.id) else {
+            // A menu bar whose membership cannot be read is not evidence that
+            // the composite is clean (ADR-0032: unreadable is not healthy).
+            return CompositeVerdict::Unreadable;
+        };
+        if menu_bar_is_stale(&spaces, &visible) {
+            return CompositeVerdict::Stale;
+        }
+    }
+    CompositeVerdict::Settled
+}
+
+fn menu_bar_is_stale(menu_bar_spaces: &[SpaceId], visible: &BTreeSet<SpaceId>) -> bool {
+    !menu_bar_spaces.is_empty() && menu_bar_spaces.iter().all(|space| !visible.contains(space))
 }
 
 fn created_array(pointer: *mut CFArray, operation: &str) -> Result<CFRetained<CFArray>, ReadError> {
@@ -295,5 +746,288 @@ fn constraint_maximum(value: f64) -> (Option<f64>, bool) {
         (Some(value), true)
     } else {
         (None, false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        DockSwipeStep, LEFT_ARROW_KEYCODE, RIGHT_ARROW_KEYCODE, SWIPE_PHASE_BEGAN,
+        SWIPE_PHASE_CHANGED, SWIPE_PHASE_ENDED, dock_swipe_steps, fixed_16_16, menu_bar_is_stale,
+        native_space_gesture_delta, raw_iohid_payload, readback_settled, space_shortcut,
+    };
+    use objc2_core_graphics::CGEventFlags;
+    use spool_domain::{
+        DisplayId, DisplayInfo, Rect, SpaceId, SpaceInfo, SpaceStep, SpaceTarget, SpaceType,
+        resolve_space_target,
+    };
+    use std::collections::BTreeSet;
+
+    /// The neighbour `resolve_space_target` picks and the gesture step count
+    /// must describe the same move, including wrapping across the strip
+    /// boundary. macOS 27 reported `[1, 3987, 3794]` where 3794 is a
+    /// fullscreen Space.
+    #[test]
+    fn relative_space_target_and_gesture_delta_agree_on_the_reported_layout() {
+        let order = [SpaceId(1), SpaceId(3987), SpaceId(3794)];
+        let display = DisplayInfo {
+            id: DisplayId("main".into()),
+            frame: Rect::new(0.0, 0.0, 1920.0, 1080.0),
+            visible_frame: Rect::new(0.0, 25.0, 1920.0, 1055.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(1),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(3987),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(3794),
+                    kind: SpaceType::FullscreenApp,
+                },
+            ]),
+            current_space: Some(SpaceId(1)),
+            name: "main".into(),
+            is_active: true,
+        };
+        for (current, step, expected, expected_delta) in [
+            (SpaceId(1), SpaceStep::Next, SpaceId(3987), 1),
+            (SpaceId(3987), SpaceStep::Next, SpaceId(3794), 1),
+            (SpaceId(3794), SpaceStep::Next, SpaceId(1), -2),
+            (SpaceId(3794), SpaceStep::Prev, SpaceId(3987), -1),
+            (SpaceId(3987), SpaceStep::Prev, SpaceId(1), -1),
+            (SpaceId(1), SpaceStep::Prev, SpaceId(3794), 2),
+        ] {
+            let mut display = display.clone();
+            display.current_space = Some(current);
+            let resolved = resolve_space_target(
+                &[display],
+                &DisplayId("main".into()),
+                &SpaceTarget::Step(step),
+            )
+            .unwrap();
+            assert_eq!(resolved.space, expected, "{step:?} from {current:?}");
+            assert_eq!(
+                native_space_gesture_delta(&order, current, resolved.space),
+                Some(expected_delta),
+                "delta for {step:?} from {current:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn gesture_delta_follows_the_displays_own_space_order() {
+        let spaces = [SpaceId(10), SpaceId(20), SpaceId(30), SpaceId(40)];
+        assert_eq!(
+            native_space_gesture_delta(&spaces, SpaceId(10), SpaceId(40)),
+            Some(3)
+        );
+        assert_eq!(
+            native_space_gesture_delta(&spaces, SpaceId(40), SpaceId(20)),
+            Some(-2)
+        );
+        assert_eq!(
+            native_space_gesture_delta(&spaces, SpaceId(20), SpaceId(20)),
+            Some(0)
+        );
+    }
+
+    /// Two displays interleave their Space IDs. The step count must come from
+    /// this display's own order, never from the numeric difference between IDs.
+    #[test]
+    fn gesture_delta_ignores_spaces_that_live_on_another_display() {
+        let display_a = [SpaceId(1), SpaceId(3), SpaceId(5)];
+        let display_b = [SpaceId(2), SpaceId(4), SpaceId(6)];
+        assert_eq!(
+            native_space_gesture_delta(&display_a, SpaceId(1), SpaceId(5)),
+            Some(2)
+        );
+        assert_eq!(
+            native_space_gesture_delta(&display_b, SpaceId(4), SpaceId(2)),
+            Some(-1)
+        );
+        assert_eq!(
+            native_space_gesture_delta(&display_a, SpaceId(1), SpaceId(6)),
+            None,
+            "a target that is not on this display has no gesture delta"
+        );
+        assert_eq!(
+            native_space_gesture_delta(&display_a, SpaceId(4), SpaceId(1)),
+            None,
+            "an unreadable current Space has no gesture delta"
+        );
+    }
+
+    #[test]
+    fn gesture_delta_is_zero_for_the_current_space() {
+        let spaces = [SpaceId(7), SpaceId(8)];
+        assert_eq!(
+            native_space_gesture_delta(&spaces, SpaceId(8), SpaceId(8)),
+            Some(0)
+        );
+    }
+
+    /// Each step is began → changed → ended, and each step repeats the same
+    /// direction. Only the ended phase carries the fling velocity. Whether the
+    /// Dock accepts this sequence, how long it takes to land, and that it
+    /// leaves a single menu bar are real-machine facts only
+    /// (`./scripts/real-machine-regression run --suite core --json`).
+    #[test]
+    fn swipe_sequence_is_one_began_changed_ended_triplet_per_step() {
+        let forward = dock_swipe_steps(2);
+        assert_eq!(forward.len(), 6);
+        assert_eq!(
+            forward.iter().map(|step| step.phase).collect::<Vec<_>>(),
+            vec![
+                SWIPE_PHASE_BEGAN,
+                SWIPE_PHASE_CHANGED,
+                SWIPE_PHASE_ENDED,
+                SWIPE_PHASE_BEGAN,
+                SWIPE_PHASE_CHANGED,
+                SWIPE_PHASE_ENDED,
+            ]
+        );
+        assert!(forward.iter().all(|step| step.progress == -0.1));
+        assert_eq!(forward[0].velocity_x, 0.0);
+        assert_eq!(forward[1].velocity_x, 0.0);
+        assert_eq!(forward[2].velocity_x, -9999.0);
+
+        let back = dock_swipe_steps(-1);
+        assert_eq!(back.len(), 3);
+        assert!(back.iter().all(|step| step.progress == 0.1));
+        assert_eq!(back[2].velocity_x, 9999.0);
+
+        assert!(dock_swipe_steps(0).is_empty());
+    }
+
+    /// The queue header, the fluid-touch gesture record and the `event_count`
+    /// for a phase without a velocity, at the exact measured offsets.
+    #[test]
+    fn raw_payload_matches_the_measured_layout_for_the_began_phase() {
+        let step = DockSwipeStep {
+            phase: SWIPE_PHASE_BEGAN,
+            progress: -0.1,
+            velocity_x: 0.0,
+        };
+        let payload = raw_iohid_payload(0x0102_0304_0506_0708, &step);
+        assert_eq!(payload.len(), 68);
+        assert_eq!(
+            payload[..8],
+            [8, 7, 6, 5, 4, 3, 2, 1],
+            "timestamp is little-endian"
+        );
+        assert_eq!(le_u64(&payload, 8), 0, "sender_id");
+        assert_eq!(le_u32(&payload, 16), 0, "options");
+        assert_eq!(le_u32(&payload, 20), 0, "attribute_length");
+        assert_eq!(le_u32(&payload, 24), 1, "event_count");
+        assert_eq!(le_u32(&payload, 28), 40, "fluid-touch base.size");
+        assert_eq!(le_u32(&payload, 32), 23, "fluid-touch base.type");
+        assert_eq!(
+            le_u32(&payload, 36),
+            0x0100_0000,
+            "the phase rides in the base options' high byte"
+        );
+        assert_eq!(le_i32(&payload, 44), 6553, "position_x 0.1");
+        assert_eq!(le_i32(&payload, 48), 0, "position_y");
+        assert_eq!(le_i32(&payload, 52), 0, "position_z");
+        assert_eq!(le_u32(&payload, 56), 0, "swipe_mask");
+        assert_eq!(le_u16(&payload, 60), 1, "gesture_motion horizontal");
+        assert_eq!(le_u16(&payload, 62), 3, "gesture_flavor Dock primary");
+        assert_eq!(le_i32(&payload, 64), -6553, "swipe_progress -0.1");
+    }
+
+    /// The ended phase appends the velocity record and reports two events; the
+    /// measured construction is 96 bytes there and 68 bytes otherwise.
+    #[test]
+    fn raw_payload_appends_the_velocity_record_on_the_ended_phase() {
+        let step = DockSwipeStep {
+            phase: SWIPE_PHASE_ENDED,
+            progress: -0.1,
+            velocity_x: -9999.0,
+        };
+        let payload = raw_iohid_payload(1, &step);
+        assert_eq!(payload.len(), 96);
+        assert_eq!(le_u32(&payload, 24), 2, "event_count");
+        assert_eq!(le_u32(&payload, 36), 0x0400_0000, "phase 4 options");
+        assert_eq!(le_u32(&payload, 68), 28, "velocity base.size");
+        assert_eq!(le_u32(&payload, 72), 9, "velocity base.type");
+        assert_eq!(le_u32(&payload, 76), 0, "velocity base.options");
+        assert_eq!(payload[80..84], [1, 0, 0, 0], "velocity base.depth");
+        assert_eq!(le_i32(&payload, 84), -655_294_464, "velocity_x -9999");
+        assert_eq!(le_i32(&payload, 88), 0, "velocity_y");
+        assert_eq!(le_i32(&payload, 92), 0, "velocity_z");
+    }
+
+    #[test]
+    fn fixed_16_16_preserves_the_sign_of_small_non_zero_values() {
+        assert_eq!(fixed_16_16(0.1), 6553);
+        assert_eq!(fixed_16_16(-0.1), -6553);
+        assert_eq!(fixed_16_16(1.0), 65536);
+        assert_eq!(fixed_16_16(-9999.0), -655_294_464);
+        assert_eq!(fixed_16_16(0.0), 0);
+        assert_eq!(fixed_16_16(1e-9), 1);
+        assert_eq!(fixed_16_16(-1e-9), -1);
+    }
+
+    fn le_u16(bytes: &[u8], offset: usize) -> u16 {
+        u16::from_le_bytes(bytes[offset..offset + 2].try_into().unwrap())
+    }
+
+    fn le_u32(bytes: &[u8], offset: usize) -> u32 {
+        u32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    }
+
+    fn le_i32(bytes: &[u8], offset: usize) -> i32 {
+        i32::from_le_bytes(bytes[offset..offset + 4].try_into().unwrap())
+    }
+
+    fn le_u64(bytes: &[u8], offset: usize) -> u64 {
+        u64::from_le_bytes(bytes[offset..offset + 8].try_into().unwrap())
+    }
+
+    #[test]
+    fn animated_transport_uses_control_fn_arrows() {
+        let (forward, flags) = space_shortcut(2).unwrap();
+        assert_eq!(forward, RIGHT_ARROW_KEYCODE);
+        assert!(flags.contains(CGEventFlags::MaskControl));
+        assert!(flags.contains(CGEventFlags::MaskSecondaryFn));
+        let (back, _) = space_shortcut(-1).unwrap();
+        assert_eq!(back, LEFT_ARROW_KEYCODE);
+        assert_eq!(space_shortcut(0), None);
+    }
+
+    #[test]
+    fn a_menu_bar_of_a_space_that_is_not_shown_is_stale() {
+        let visible = BTreeSet::from([SpaceId(1)]);
+        assert!(menu_bar_is_stale(&[SpaceId(3987)], &visible));
+        assert!(!menu_bar_is_stale(&[SpaceId(1)], &visible));
+        assert!(!menu_bar_is_stale(&[SpaceId(1), SpaceId(3987)], &visible));
+        assert!(!menu_bar_is_stale(&[], &visible));
+    }
+
+    #[test]
+    fn readback_requires_the_target_space_before_reading_the_composite() {
+        let display = DisplayId("A".into());
+        let inventory = [display_entry("A", 1, &[1, 2])];
+        assert!(!readback_settled(&inventory, &display, SpaceId(2)));
+        assert!(!readback_settled(
+            &inventory,
+            &DisplayId("B".into()),
+            SpaceId(1)
+        ));
+    }
+
+    fn display_entry(id: &str, current: u64, spaces: &[u64]) -> super::ManagedDisplaySpaces {
+        super::ManagedDisplaySpaces {
+            display_id: DisplayId(id.into()),
+            spaces: spaces
+                .iter()
+                .map(|space| (SpaceId(*space), SpaceType::UserDesktop))
+                .collect(),
+            current_space: Some(SpaceId(current)),
+        }
     }
 }

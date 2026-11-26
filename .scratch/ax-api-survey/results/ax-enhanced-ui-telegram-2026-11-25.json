@@ -1,0 +1,81 @@
+{
+  "cycles" : 10,
+  "pid" : 1019,
+  "readbacks" : [
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true",
+    "false",
+    "true"
+  ],
+  "restore" : {
+    "code" : -25208,
+    "confirmCode" : 0,
+    "value" : true
+  },
+  "samples" : [
+    {
+      "errors" : {
+        "0" : 10
+      },
+      "id" : "read back after false",
+      "max_us" : 50,
+      "mean_us" : 38.100000000000001,
+      "median_us" : 36,
+      "p95_us" : 50,
+      "samples" : 10,
+      "successes" : 10
+    },
+    {
+      "errors" : {
+        "0" : 10
+      },
+      "id" : "read back after true",
+      "max_us" : 54,
+      "mean_us" : 37.5,
+      "median_us" : 35,
+      "p95_us" : 54,
+      "samples" : 10,
+      "successes" : 10
+    },
+    {
+      "errors" : {
+        "-25208" : 10
+      },
+      "id" : "set AXEnhancedUserInterface false (write)",
+      "max_us" : 52,
+      "mean_us" : 38.5,
+      "median_us" : 34,
+      "p95_us" : 52,
+      "samples" : 10,
+      "successes" : 0
+    },
+    {
+      "errors" : {
+        "-25208" : 10
+      },
+      "id" : "set AXEnhancedUserInterface true (write)",
+      "max_us" : 58,
+      "mean_us" : 41.899999999999999,
+      "median_us" : 39,
+      "p95_us" : 58,
+      "samples" : 10,
+      "successes" : 0
+    }
+  ]
+}

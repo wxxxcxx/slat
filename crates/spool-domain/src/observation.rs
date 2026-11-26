@@ -58,12 +58,34 @@ pub trait WindowObserving {
     fn observe_applications(&mut self, pids: &[ProcessId]) -> Vec<WindowObservationFailure>;
     fn remove_application(&mut self, pid: ProcessId);
     fn observed_application_count(&self) -> usize;
+
+    /// Re-enumerate the windows of every tracked application.
+    ///
+    /// `AXWindows` only lists the windows on the active Space, so an
+    /// application first observed while its windows were elsewhere has no
+    /// window notifications registered. The engine calls this when the active
+    /// Space changes; implementations must be idempotent and must not add a
+    /// notification the observation already holds.
+    fn reregister_windows(&mut self) {}
+
+    /// Observe an application named by a launch or activation event.
+    ///
+    /// Unlike `observe_applications`, which covers applications that already
+    /// own managed windows, this is the engine's chance to attach an observer
+    /// *before* the application creates its first window. Implementations may
+    /// scope it to foreground applications, treat windows that already exist
+    /// as `WindowFactChange::Appeared`, and refuse registrations past their
+    /// observation budget. Failures are reported like any other registration
+    /// failure so the caller can diagnose the polling fallback.
+    fn observe_application_event(&mut self, pid: ProcessId) -> Vec<WindowObservationFailure> {
+        self.observe_applications(&[pid])
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SystemEvent {
-    ApplicationActivated,
-    ApplicationLaunched,
+    ApplicationActivated(ProcessId),
+    ApplicationLaunched(ProcessId),
     ApplicationTerminated(ProcessId),
     ApplicationHidden,
     ApplicationUnhidden,
@@ -71,11 +93,24 @@ pub enum SystemEvent {
     DisplaysChanged,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum StageManagerObservation {
+    Enabled(bool),
+    Failed(String),
+}
+
+pub trait StageManagerObserving {
+    fn set_on_change(&mut self, on_change: Option<Box<dyn FnMut(StageManagerObservation)>>);
+    fn read(&self) -> Result<bool, String>;
+    fn start(&mut self) -> Result<(), String>;
+    fn stop(&mut self);
+}
+
 impl SystemEvent {
     pub const fn dirty_reason(self) -> DirtyReason {
         match self {
-            Self::ApplicationActivated => DirtyReason::ApplicationActivated,
-            Self::ApplicationLaunched => DirtyReason::ApplicationLaunched,
+            Self::ApplicationActivated(_) => DirtyReason::ApplicationActivated,
+            Self::ApplicationLaunched(_) => DirtyReason::ApplicationLaunched,
             Self::ApplicationTerminated(_) => DirtyReason::ApplicationTerminated,
             Self::ApplicationHidden => DirtyReason::ApplicationHidden,
             Self::ApplicationUnhidden => DirtyReason::ApplicationUnhidden,

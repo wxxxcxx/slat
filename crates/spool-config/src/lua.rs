@@ -1,8 +1,12 @@
 use crate::ConfigError;
+use crate::value::{ConfigValue, KNOWN_TOP_LEVEL_FIELDS, ObjectEntry, field_path, index_path};
 use mlua::{Error as LuaError, HookTriggers, Lua, LuaOptions, StdLib, Table, Value, VmState};
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
+
+const MAX_NESTING_DEPTH: usize = 64;
 
 pub(crate) const DEFAULT_INSTRUCTION_LIMIT: u64 = 2_000_000;
 pub(crate) const DEFAULT_TIMEOUT: Duration = Duration::from_secs(2);
@@ -25,7 +29,11 @@ impl LuaRuntime {
         })
     }
 
-    pub(crate) fn evaluate(&mut self, source: &str, chunk_name: &str) -> Result<(), ConfigError> {
+    pub(crate) fn evaluate(
+        &mut self,
+        source: &str,
+        chunk_name: &str,
+    ) -> Result<Value, ConfigError> {
         let instructions = Rc::new(Cell::new(0_u64));
         let timed_out = Rc::new(Cell::new(false));
         let instruction_limit = self.instruction_limit;
@@ -62,7 +70,7 @@ impl LuaRuntime {
             .lua
             .load(source)
             .set_name(format!("={chunk_name}"))
-            .exec()
+            .eval()
             .map_err(lua_error);
         self.lua.remove_hook();
 
@@ -142,6 +150,183 @@ fn lua_error(error: LuaError) -> ConfigError {
 
 pub(crate) fn mlua_error_for_config(error: LuaError) -> ConfigError {
     lua_error(error)
+}
+
+/// Evaluate a Lua config and assemble the canonical document tree.
+///
+/// A chunk that returns a table is read from that table; otherwise the known
+/// top-level globals form the document. Unknown globals are ignored, matching
+/// the canonical document's forward-compatible top-level policy.
+pub(crate) fn lua_document(source: &str, chunk_name: &str) -> Result<ConfigValue, ConfigError> {
+    let mut runtime = LuaRuntime::new()?;
+    let returned = runtime.evaluate(source, chunk_name)?;
+    let globals = runtime.globals();
+    warn_legacy_layout_globals(&globals);
+    match returned {
+        Value::Nil => document_from_globals(&globals, chunk_name),
+        Value::Table(table) => document_from_returned_table(&table, chunk_name),
+        value => Err(ConfigError::new(format!(
+            "{chunk_name}: the config chunk returned {}, expected a table",
+            value.type_name()
+        ))),
+    }
+}
+
+fn document_from_globals(globals: &Table, source_name: &str) -> Result<ConfigValue, ConfigError> {
+    let mut entries = Vec::new();
+    for name in KNOWN_TOP_LEVEL_FIELDS {
+        let value = globals.get::<Value>(name).map_err(mlua_error_for_config)?;
+        if matches!(value, Value::Nil) {
+            continue;
+        }
+        entries.push(ObjectEntry {
+            key: name.to_owned(),
+            key_span: None,
+            value: lua_value_to_config(value, source_name, name, 0)?,
+        });
+    }
+    Ok(ConfigValue::object(entries, None))
+}
+
+fn document_from_returned_table(
+    table: &Table,
+    source_name: &str,
+) -> Result<ConfigValue, ConfigError> {
+    let mut entries = Vec::new();
+    for pair in table.clone().pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(mlua_error_for_config)?;
+        let Value::String(key) = key else {
+            return Err(ConfigError::new(format!(
+                "{source_name}: the config table must use string field names, found {}",
+                key.type_name()
+            )));
+        };
+        let key = key.to_str().map_err(mlua_error_for_config)?.to_owned();
+        if !KNOWN_TOP_LEVEL_FIELDS.contains(&key.as_str()) {
+            continue;
+        }
+        entries.push(ObjectEntry {
+            key: key.clone(),
+            key_span: None,
+            value: lua_value_to_config(value, source_name, &key, 0)?,
+        });
+    }
+    Ok(ConfigValue::object(entries, None))
+}
+
+fn lua_value_to_config(
+    value: Value,
+    source_name: &str,
+    path: &str,
+    depth: usize,
+) -> Result<ConfigValue, ConfigError> {
+    if depth > MAX_NESTING_DEPTH {
+        return Err(ConfigError::new(format!(
+            "{source_name}: {path}: nesting is deeper than {MAX_NESTING_DEPTH} levels"
+        )));
+    }
+    match value {
+        Value::Nil => Ok(ConfigValue::null()),
+        Value::Boolean(value) => Ok(ConfigValue::bool(value, None)),
+        Value::Integer(value) => Ok(ConfigValue::number(value as f64, None)),
+        Value::Number(value) => Ok(ConfigValue::number(value, None)),
+        Value::String(value) => Ok(ConfigValue::string(
+            value.to_str().map_err(mlua_error_for_config)?.to_owned(),
+            None,
+        )),
+        Value::Table(table) => lua_table_to_config(&table, source_name, path, depth),
+        other => Err(ConfigError::new(format!(
+            "{source_name}: {path}: {} is not plain data; the canonical config document allows only null, boolean, number, string, array and object",
+            other.type_name()
+        ))),
+    }
+}
+
+fn lua_table_to_config(
+    table: &Table,
+    source_name: &str,
+    path: &str,
+    depth: usize,
+) -> Result<ConfigValue, ConfigError> {
+    let mut array: BTreeMap<usize, ConfigValue> = BTreeMap::new();
+    let mut object: Vec<ObjectEntry> = Vec::new();
+    for pair in table.clone().pairs::<Value, Value>() {
+        let (key, value) = pair.map_err(mlua_error_for_config)?;
+        match lua_key_index(&key) {
+            Some(index) => {
+                let child = index_path(path, index);
+                array.insert(
+                    index,
+                    lua_value_to_config(value, source_name, &child, depth + 1)?,
+                );
+            }
+            None => {
+                let Value::String(key) = key else {
+                    return Err(ConfigError::new(format!(
+                        "{source_name}: {path}: table keys must be strings or positive integer indices, found {}",
+                        key.type_name()
+                    )));
+                };
+                let key = key.to_str().map_err(mlua_error_for_config)?.to_owned();
+                let child = field_path(path, &key);
+                object.push(ObjectEntry {
+                    key,
+                    key_span: None,
+                    value: lua_value_to_config(value, source_name, &child, depth + 1)?,
+                });
+            }
+        }
+    }
+
+    if !array.is_empty() && !object.is_empty() {
+        return Err(ConfigError::new(format!(
+            "{source_name}: {path}: the table mixes array indices and named fields; the canonical config document does not allow a table to be both an array and an object"
+        )));
+    }
+    if !array.is_empty() {
+        let count = array.len();
+        if array.keys().copied().ne(1..=count) {
+            return Err(ConfigError::new(format!(
+                "{source_name}: {path}: the table has a gap in its array indices; lists must run from 1 through their length"
+            )));
+        }
+        let values = array.into_values().collect();
+        return Ok(ConfigValue::array(values, None));
+    }
+    if object.is_empty() {
+        return Ok(ConfigValue::empty_table());
+    }
+    Ok(ConfigValue::object(object, None))
+}
+
+fn lua_key_index(key: &Value) -> Option<usize> {
+    let value = match key {
+        Value::Integer(value) => *value,
+        Value::Number(value) if value.fract() == 0.0 => *value as i64,
+        _ => return None,
+    };
+    usize::try_from(value).ok().filter(|index| *index > 0)
+}
+
+/// Layout spacing used to be `padding` + `gap` + `backdropSpread`. Those
+/// globals are ignored now; warn instead of silently changing the layout.
+fn warn_legacy_layout_globals(globals: &Table) {
+    if let Ok(Value::Number(gap)) = globals.get::<Value>("gap") {
+        eprintln!(
+            "spool: config: 'gap' is no longer read; set containerPadding = {} to keep the old window spacing.",
+            gap / 2.0
+        );
+    }
+    if !matches!(globals.get::<Value>("padding"), Ok(Value::Nil)) {
+        eprintln!(
+            "spool: config: 'padding' was renamed to 'spacePadding'; move the table to spacePadding."
+        );
+    }
+    if !matches!(globals.get::<Value>("backdropSpread"), Ok(Value::Nil)) {
+        eprintln!(
+            "spool: config: 'backdropSpread' is no longer read; the focus backdrop now fills containerPadding."
+        );
+    }
 }
 
 fn is_budget_error(error: &ConfigError) -> bool {

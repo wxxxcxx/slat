@@ -1,0 +1,40 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "PASS",
+  "runtime_commit": "cfb47f5ace58d3d3009c9b797ce5a2e2a0799f29",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261120T050959-873",
+      "case": "core",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261120T050959-873/manifest.json"
+    },
+    {
+      "run_id": "20261120T051532-2503",
+      "case": "RM-SPACE-002",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261120T051532-2503/manifest.json"
+    },
+    {
+      "run_id": "20261120T051551-2705",
+      "case": "RM-DISPLAY-003",
+      "status": "PASS",
+      "dirty": false,
+      "manifest": ".build/real-machine-regression/20261120T051551-2705/manifest.json"
+    }
+  ],
+  "scope_note": "This feature changes the evidence contract itself, not product runtime behaviour, so it produces no new real-machine run. The three runs listed are the repository's current evidence baseline recorded in Current HEAD Evidence; they are reused rather than re-run because no runtime path changed. Deterministic verification is ./scripts/check, which includes the real-machine document-contract tests plus the workspace, ledger and desktop-lock guards.",
+  "remaining_boundaries": [
+    "Tickets 03 and 04 are implemented but stay claimed: 03's fourth acceptance item needs a real per-feature closeout, and 04's third needs a second reader for historical single-document runs; both wait on the closeout that is blocked while the runbook carries PENDING_FINAL_ORCHESTRATION_RUN_ID. Ticket 05 is implemented: the guard reads only tracked data, so a fresh checkout reaches the same verdict as the machine that produced the runs.",
+    "Ticket 02 is partly landed: the missing-runtime-copy rule for newly created tickets and the centralised allowed-change statement are in place, but the runbook sentence that summarises the ticket permission set cannot be edited in an evidence-only descendant, so the authoritative list lives in docs/agents/issue-tracker.md and the runbook still carries its abbreviated summary."
+  ]
+}

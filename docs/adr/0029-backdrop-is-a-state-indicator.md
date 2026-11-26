@@ -1,0 +1,88 @@
+# Backdrop 是状态指示器：一个窗口至多一块底板
+
+> Status: Accepted. 2026-11-24.
+
+「backdrop」原本只有一个语义：聚焦气泡底板（决策前位于 `spool-domain/src/focus.rs` 与
+`spool-platform/src/focus_backdrop.rs`，本变更把两者迁到 `backdrop.rs`）。
+拖动反馈走的是另一套窗口与另一套矩形（`SlotDragFeedback`，用窗口可用区域，
+`crates/spool-domain/src/slot_drag.rs:156-178`），拖动 Split Handle 与 Maximize 则完全没有
+常驻提示。同一种「Spool 认为现在重要的是什么」被拆成了三套表达。
+
+决定把 backdrop 升级成**状态指示器**：
+
+- 五个状态：`focus`、`dragSource`、`dragTarget`（含 `dragTargetActive`）、
+  `splitResize`、`maximized`。
+- 一个平铺窗口在任意时刻**至多一块底板面**。面按稳定 key 去重
+  （`Window(WindowId)` 或单例 `SplitResize`），因为 Spine Tree 每趟重建、`NodeId` 不稳定，
+  用 `NodeId` 当 key 会让窗口每趟销毁重建。
+- 状态冲突用**一维优先级**解决：
+  `dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`。
+  正在进行的直接操纵压过派生状态；焦点永远兜底。
+- 几何继续遵守 ADR-0027：面矩形 = 叶容器的**容器矩形**（`compute_container_layout`），
+  `splitResize` 用 Split 的**父容器矩形**（子容器矩形之并恒等于它）。不引入第二套矩形。
+- 配置只暴露每个状态的 `background` 与 `border` 两个字符串（`"none"`、`#RRGGBB[AA]`、
+  语义名 `white` / `label` / `accent`）。宽度与圆角不是配置项。默认值逐像素复现今天的
+  焦点底板：白色 1pt、无额外底色、HudWindow 材质、`BelowNormal(1)`。
+- 状态被整体关掉时（两个颜色都是 `none`）优先级**下沉**到下一个适用状态，
+  而不是让整圈 padding 带空掉。
+
+## 已拍板的取值（2026-11-24）
+
+owner 逐条确认了 `.scratch/backdrop-states/spec.md` 的开放问题：
+
+- **优先级**按 `dragTargetActive > dragTarget > dragSource > splitResize > maximized > focus`。
+- **拖动轮廓与底板分层**（2026-11-24 调整）：拖动源/目标/悬停的轮廓由 Floating overlay
+  （T 层，窗口之上）绘制，backdrop 只保留 padding 带里的背景色，不画轮廓。配置里的
+  `border` 字段保留给 overlay 消费。旧的目标轮廓因此从窗口可用区边缘移到容器边缘的
+  变化由 overlay 阶段决定，不由本 ADR 的 backdrop 负责。
+- **边框宽度保留各状态的现有值**（focus 1 / splitResize 1 / maximized 1pt；拖动三态的
+  3/2/4pt 归 overlay），不做成统一单值，也不进配置。
+- **拖动目标拆成 `dragTarget`（候选）与 `dragTargetActive`（悬停）两个配置项**，
+  否则「松手落在哪个槽位」失去提示。
+- **默认色**：`splitResize` = accent 半透明填充（语义色作背景时固定 12% alpha）+
+  accent 边框；`maximized` = accent 边框、无填充。两者靠填充区分，不引入新色相。
+- **最大化画在窗口之上**（Floating、纯边框、`windowCornerRadius`）已确认。
+- **浮动焦点不画底板**，保持现状。
+
+## 为什么最大化是唯一例外
+
+`apply_maximize_layout` 把目标窗口直接写到 `display.visible_frame`
+（`crates/spool-domain/src/layout.rs:879`），它会完整盖住自己那圈的容器矩形。
+一块 `BelowNormal` 的底板放在容器矩形上会被这扇窗口**完全遮住**，用户什么也看不到。
+所以 `maximized` 面画在窗口**之上**：Floating、纯边框、`ignoresMouseEvents`、矩形取窗口
+实际 frame、圆角取 `windowCornerRadius`（没有 padding 带可借）。
+
+这是本设计唯一一处不按容器矩形画的地方。把最大化也硬塞进 padding 带，等于让最需要提示的
+状态彻底不可见。
+
+## 考虑过的方案
+
+- **每个窗口常驻一圈状态边框**：否决。owner 明确要的是「状态提示」，不是给每个窗口加装饰；
+  常驻边框会和窗口内容、壁纸、其他应用的视觉语言打架，也失去「只在需要时出现」的信息量。
+- **五种状态各建一套 overlay 系统（保留现有 Slot Drag 反馈）**：否决。会同时存在
+  「窗口可用区矩形」和「容器矩形」两套轮廓、两套颜色来源；同一圈 padding 带上可能叠两色。
+- **保留既有蓝框、backdrop 只负责焦点**：否决。那正是现在的问题——用户看到两个互不相干的
+  视觉系统在描述同一件事（槽位状态）。合并代价（轮廓外扩到容器边缘、圆角统一）写进 spec
+  的开放问题，由 owner 拍板。
+- **用 `NodeId` 作为底板面的 key**：否决。Spine Tree 每趟布局重建，`NodeId` 不稳定，
+  逐帧销毁/创建 AppKit 窗口是 ADR-0028 明确要消除的那类抖动。
+- **给边框宽度/圆角也开配置**：否决。owner 已定「每状态两个颜色字段」；颜色以外的常量
+  留在 `spool-domain::presentation`，避免配置面膨胀成主题系统。
+- **把最大化面也放在 `BelowNormal`**：否决。见上，会被最大化窗口完全遮住。
+- **把浮动焦点的窗口 frame 外扩 padding 当底板**：否决。浮动窗口的 frame 不是容器矩形，
+  外扩等于新造一套几何，违反 ADR-0027。
+
+## 后果
+
+- `FocusBackdropPresentationSpec` / `FocusBackdropPresenting` 演进为
+  `BackdropPresentationSpec` / `BackdropPresenting`，一次提交一组面而不是一个 placement；
+  平台侧从「每 Space 一个窗口」变成「每 `(Space, key)` 一个窗口」，生命周期沿用 ADR-0028
+  （Space 切换不 `orderOut`，按 Known Space 集合退休）。
+- 所有既有 `present_focus_backdrop()` 调用点语义不变，仍是「重新计算当前可见 Space 的底板」。
+- `SlotDragFeedback` / `SlotDragFeedbackKind` 与 `InteractionPresenting::present_slot_drag_feedback`
+  在 02 票里退役（若 owner 选择合并）。
+- 拖动反馈的轮廓从窗口可用区外移到容器矩形，圆角统一；焦点底板默认外观逐像素不变。
+- 三种拖动状态与 `splitResize` 都画在 `BelowNormal(1)`，只有 `maximized` 用 Floating。
+  backdrop 的拖动状态只有可选的 padding 带底色，轮廓由 Floating overlay 绘制；两者
+  共用 `backdrop` 配置表，但只有 overlay 读取 `border`。
+- 新增真机视觉 case（建议 `RM-VISUAL-005`），必须随产生新证据的 runtime commit 登记。

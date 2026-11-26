@@ -9,6 +9,11 @@ private final class RecordingMenuRPCTransport: MenuRPCTransport {
     var requests: [RPCRequest] = []
     var timeouts: [Int] = []
     var shouldFail = false
+    var statusData: RPCValue = .object([
+        "tilingEnabled": .bool(false),
+        "effectiveTilingEnabled": .bool(false),
+        "pauseReason": "none",
+    ])
 
     init(running: Bool = true) {
         self.running = running
@@ -24,7 +29,7 @@ private final class RecordingMenuRPCTransport: MenuRPCTransport {
         }
         return RPCResponse.ok(
             id: request.id,
-            data: .object(["tilingEnabled": .bool(false)])
+            data: statusData
         )
     }
 }
@@ -144,24 +149,71 @@ struct MenuTests {
         #expect(externalTransport.requests.isEmpty)
     }
 
-    @Test("toggle, floating, and rescue menu items use the canonical RPC methods")
+    @Test("toggle and rescue menu items use the canonical RPC methods")
     func directActionMenuItemsSendRPC() throws {
         let transport = RecordingMenuRPCTransport()
         let delegate = AppDelegate(transport: transport)
         let menu = delegate.makeMenu()
 
         performMenuItem("Enable Tiling", in: menu)
-        let navigation = try #require(menu.items.first { $0.title == "Tree Navigation" }?.submenu)
-        performMenuItem("Toggle Floating", in: navigation)
         performMenuItem("Rescue Offscreen Windows", in: menu)
 
         #expect(transport.requests.map(\.method) == [
             RPCMethod.toggle.rawValue,
-            RPCMethod.toggleFloating.rawValue,
             RPCMethod.rescue.rawValue,
         ])
-        #expect(transport.timeouts == [3, 3, 3])
+        #expect(transport.timeouts == [3, 3])
         #expect(menu.items.contains { $0.title == "Quit Spool" && $0.action != nil })
+    }
+
+    @Test("Stage Manager pause is displayed from status and disables layout actions")
+    func stageManagerPauseUpdatesMenuFromIPC() throws {
+        let transport = RecordingMenuRPCTransport(running: true)
+        transport.statusData = .object([
+            "tilingEnabled": .bool(true),
+            "effectiveTilingEnabled": .bool(false),
+            "pauseReason": "stageManager",
+        ])
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+
+        performMenuItem("Start Daemon", in: menu)
+
+        #expect(menu.autoenablesItems == false)
+        #expect(menu.items.contains { $0.title == "暂停（Stage Manager）" })
+        #expect(try #require(menu.items.first { $0.title == "Enable Tiling" }).state == .on)
+        #expect(!(try #require(menu.items.first { $0.title == "Reconcile" }).isEnabled))
+        #expect(!(try #require(menu.items.first { $0.title == "Window Chain" }).isEnabled))
+        #expect(!(try #require(menu.items.first { $0.title == "Rescue Offscreen Windows" }).isEnabled))
+
+        transport.statusData = .object([
+            "tilingEnabled": .bool(true),
+            "effectiveTilingEnabled": .bool(true),
+            "pauseReason": "none",
+        ])
+        performMenuItem("Start Daemon", in: menu)
+
+        #expect(menu.items.contains { $0.title == "Daemon: running" })
+        #expect(try #require(menu.items.first { $0.title == "Reconcile" }).isEnabled)
+        #expect(try #require(menu.items.first { $0.title == "Window Chain" }).isEnabled)
+        #expect(try #require(menu.items.first { $0.title == "Rescue Offscreen Windows" }).isEnabled)
+    }
+
+    @Test("background status failures stop a stale running menu")
+    func backgroundStatusFailureMarksDaemonNotRunning() async throws {
+        let transport = RecordingMenuRPCTransport(running: true)
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+        performMenuItem("Start Daemon", in: menu)
+        #expect(menu.items.contains { $0.title == "Daemon: running" })
+
+        delegate.refreshStatusInBackgroundForTesting(
+            socketPath: "/tmp/spool-missing-\(UUID().uuidString).sock"
+        )
+        try await Task.sleep(for: .milliseconds(100))
+
+        #expect(menu.items.contains { $0.title == "Daemon: not running" })
+        #expect(try #require(menu.items.first { $0.title == "Enable Tiling" }).state == .off)
     }
 
     @Test("navigation menu focus actions send the existing focus RPC directions")
@@ -169,14 +221,16 @@ struct MenuTests {
         let transport = RecordingMenuRPCTransport()
         let delegate = AppDelegate(transport: transport)
         let menu = delegate.makeMenu()
-        let navigation = try #require(menu.items.first { $0.title == "Tree Navigation" }?.submenu)
+        let navigation = try #require(menu.items.first { $0.title == "Window Chain" }?.submenu)
         let actions = [
             ("Focus Left", "left"),
             ("Focus Right", "right"),
             ("Focus Up", "up"),
             ("Focus Down", "down"),
-            ("Focus Parent (Wrap Bubble)", "parent"),
-            ("Focus Child", "child"),
+            ("Focus Previous", "prev"),
+            ("Focus Next", "next"),
+            ("Focus First", "first"),
+            ("Focus Last", "last"),
             ("Focus Floating Window", "floating"),
             ("Focus Tiling Window", "tiling"),
         ]
@@ -187,6 +241,29 @@ struct MenuTests {
 
         #expect(transport.requests.map(\.method) == Array(repeating: RPCMethod.focus.rawValue, count: actions.count))
         #expect(transport.requests.compactMap { $0.params?["direction"] } == actions.map(\.1))
+    }
+
+    @Test("chain reorder menu actions use the layout RPC")
+    func chainReorderMenuItemsSendLayoutRPC() throws {
+        let transport = RecordingMenuRPCTransport()
+        let delegate = AppDelegate(transport: transport)
+        let menu = delegate.makeMenu()
+        let navigation = try #require(menu.items.first { $0.title == "Window Chain" }?.submenu)
+        let actions = [
+            ("Swap Focused Left", ["operation": "swap", "direction": "left"]),
+            ("Swap Focused Right", ["operation": "swap", "direction": "right"]),
+            ("Swap Focused Up", ["operation": "swap", "direction": "up"]),
+            ("Swap Focused Down", ["operation": "swap", "direction": "down"]),
+            ("Move Focused to First Slot", ["operation": "insert", "edge": "first"]),
+            ("Move Focused to Last Slot", ["operation": "insert", "edge": "last"]),
+        ]
+
+        for (title, _) in actions {
+            performMenuItem(title, in: navigation)
+        }
+
+        #expect(transport.requests.map(\.method) == Array(repeating: RPCMethod.layout.rawValue, count: actions.count))
+        #expect(transport.requests.compactMap(\.params) == actions.map(\.1))
     }
 
     private func performMenuItem(_ title: String, in menu: NSMenu) {

@@ -1,0 +1,153 @@
+//! First-present smoke test for the stand-in blur band.
+//!
+//! The band is built from the stand-in's snapshot and hosted by a dedicated
+//! overlay view above the picture. Both facts were silently lost before
+//! ef1f60e9: a raw sublayer of the snapshot image view is re-covered by
+//! AppKit's own picture layer, so the band never reached a pixel while the
+//! CALayer model still looked correct. Only the real presenter can prove the
+//! first presentation order, and creating `NSWindow`/`NSVisualEffectView`
+//! needs the AppKit main thread, which the libtest harness does not provide.
+//! This target therefore runs with `harness = false`, so `main` owns the main
+//! thread.
+//!
+//! The daemon's first present is `StandInContent::Snapshot(None)` (cover
+//! first, then park), and the first captured frame arrives later. This test
+//! replays that order and asserts the band's observable state after each step.
+
+use objc2::MainThreadMarker;
+use objc2_app_kit::{NSApplication, NSApplicationActivationPolicy};
+use objc2_core_foundation::{CFMutableData, CFString};
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGBitmapContextGetData, CGColorSpace,
+    CGImageAlphaInfo,
+};
+use objc2_image_io::CGImageDestination;
+use spool_domain::{
+    Rect, StandInContent, StandInControlsPresentationSpec, StandInPresentationSpec,
+    StandInPresenter, WindowId, WindowScreenshot,
+};
+use spool_platform::{StandInWindowAttributes, SystemDesktop, SystemStandInPresenter};
+
+fn screenshot(width: usize, height: usize) -> WindowScreenshot {
+    let space = CGColorSpace::new_device_rgb().expect("device RGB");
+    let context = unsafe {
+        CGBitmapContextCreate(
+            std::ptr::null_mut(),
+            width,
+            height,
+            8,
+            width * 4,
+            Some(&space),
+            CGImageAlphaInfo::PremultipliedLast.0,
+        )
+    }
+    .expect("bitmap context");
+    let data = CGBitmapContextGetData(Some(&context)).cast::<u8>();
+    assert!(!data.is_null(), "bitmap context has pixels");
+    for offset in (0..width * height * 4).step_by(4) {
+        // A bright frame so a veiled band is unmistakable in any future visual
+        // probe that reuses this fixture.
+        unsafe {
+            *data.add(offset) = 240;
+            *data.add(offset + 1) = 240;
+            *data.add(offset + 2) = 240;
+            *data.add(offset + 3) = 255;
+        }
+    }
+    let image = CGBitmapContextCreateImage(Some(&context)).expect("image");
+    let png = CFMutableData::new(None, 0).expect("png buffer");
+    let destination = unsafe {
+        CGImageDestination::with_data(&png, &CFString::from_static_str("public.png"), 1, None)
+    }
+    .expect("png destination");
+    unsafe { destination.add_image(&image, None) };
+    assert!(unsafe { destination.finalize() }, "png finalized");
+    WindowScreenshot {
+        data: png.to_vec(),
+        pixel_width: width as u32,
+        pixel_height: height as u32,
+    }
+}
+
+fn assert_rect_close(actual: Rect, expected: Rect) {
+    let tolerance = 1e-6;
+    assert!(
+        (actual.origin.x - expected.origin.x).abs() < tolerance
+            && (actual.origin.y - expected.origin.y).abs() < tolerance
+            && (actual.size.width - expected.size.width).abs() < tolerance
+            && (actual.size.height - expected.size.height).abs() < tolerance,
+        "expected {expected:?}, got {actual:?}"
+    );
+}
+
+fn attributes(
+    presenter: &SystemStandInPresenter,
+    stand_in: WindowId,
+    stage: &str,
+) -> StandInWindowAttributes {
+    presenter
+        .window_attributes(stand_in)
+        .unwrap_or_else(|| panic!("{stage}: stand-in window was not created"))
+}
+
+fn main() {
+    let marker = MainThreadMarker::new()
+        .expect("the first-present band smoke test must run on the AppKit main thread");
+    let application = NSApplication::sharedApplication(marker);
+    let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    application.finishLaunching();
+
+    let stand_in = WindowId(987_654);
+    let rect = Rect::new(80.0, 80.0, 400.0, 300.0);
+    let mut presenter = SystemStandInPresenter::new(
+        SystemDesktop::new(),
+        StandInPresentationSpec::default(),
+        StandInControlsPresentationSpec::default(),
+    )
+    .expect("stand-in presenter");
+
+    // The daemon covers the container before the real window is parked: the
+    // first present carries no snapshot.
+    presenter.present(stand_in, rect, StandInContent::Snapshot(None));
+    let before = attributes(&presenter, stand_in, "first present");
+    assert!(before.band.enabled, "the band layers exist from creation");
+    assert!(
+        before.band.hidden,
+        "the blurred band waits for a captured frame: {before:?}"
+    );
+    assert!(
+        !before.band.has_contents,
+        "a band without a snapshot has no contents: {before:?}"
+    );
+
+    // The first captured frame arrives through the same present call.
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
+    );
+    let after = attributes(&presenter, stand_in, "first snapshot");
+    assert!(after.band.enabled, "the band stays enabled: {after:?}");
+    assert!(
+        !after.band.hidden,
+        "the first snapshot must unhide the blurred band: {after:?}"
+    );
+    assert!(
+        after.band.has_contents,
+        "the first snapshot must build the band contents: {after:?}"
+    );
+    assert!(
+        after.band.above_snapshot,
+        "the band must be hosted by the overlay above the picture, not by the \
+         snapshot view's own layer: {after:?}"
+    );
+    assert_rect_close(after.band.frame, Rect::new(0.0, 0.0, 120.0, 44.0));
+
+    presenter.dismiss(stand_in);
+    assert!(
+        presenter.window_attributes(stand_in).is_none(),
+        "dismiss destroys the stand-in window"
+    );
+
+    println!("standin first-present band smoke test: PASS");
+}

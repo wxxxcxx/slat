@@ -4,7 +4,7 @@
 
 决定让每一趟布局先判断"这个窗口还需不需要再写一遍"，条件是两个，缺一不可：
 
-1. **写的内容没变**：把四态归纳成 `LayoutEffect`（`placeRealWindow(frame)` / `snapshotProxy(proxyRect, offscreenRect, targetAspectRatio, bestCaptureSize)` / `iconProxy(proxyRect, offscreenRect)`），与上次记录的 effect 比较。不比较整个 `WindowTileState`，因为 State 2 携带的 `containerRect` 从不会被写入。
+1. **写的内容没变**：把四态归纳成 `LayoutEffect`（`placeRealWindow(frame)` / `snapshotProxy(proxyRect, offscreenRect, targetAspectRatio, bestCaptureSize)` / (ADR-0025 已移除 `iconProxy`)），与上次记录的 effect 比较。不比较整个 `WindowTileState`，因为 State 2 携带的 `containerRect` 从不会被写入。
 2. **窗口确实还在原地**：记录只是对过去的主张，只有 Accessibility 能回答现在。停放中的窗口**只比较原点**，因为它的尺寸归后台截图 worker 管；在场窗口比较完整 frame，位置容差 1pt（Accessibility 报告的是已取整的 frame，而 `computeLayout` 产出小数，精确比较永远不会命中）。尺寸这一半后来被放宽到 2pt，见下面的「修订一」。
 
 ## 修订一：尺寸容差从 1pt 放宽到 2pt（行为对，裁决原先只落在代码里）
@@ -24,7 +24,7 @@
 
 `lastApplied == effect` 且 `liveWindowIsInPlace` 判否时，`ManagedWindows` 记一次未确认；连到 `unconfirmedRetryLimit`（2）之后，这条 effect 不再被重写，并报一条 `fault`，直到下面任一退出条件成立：
 
-- **effect 变了**（容器几何或四态选择变化，于是记录不再相等）；
+- **effect 变了**（容器几何或三态选择变化，于是记录不再相等）；
 - **记录被清掉**（`forget` / `forgetAppliedEffect` / `pruneCaches` / `discardAllProxies` / `hideAllProxies`）；
 - 窗口本身**被忘掉**并离开管理集合。
 
@@ -71,6 +71,30 @@
 - 每个后续 settled layout pass 都重新读取实时 frame并再次尝试，直到窗口到位、effect 变化、记录被清或窗口离开管理集合。
 
 这保留了“只看记录”被否决的理由：实时 frame 仍是每次跳过的必要条件。代价是，如果应用永久拒绝同一写入且写入本身持续产生 dirty fact，Spool 可能重复尝试并重复报告；这是为了避免一次临时拒绝造成永久错位而接受的取舍。
+
+## 修订六：settled 对账以目标 frame 与实时事实的 diff 为跳过条件
+
+Window Chain 切片要求每趟 settled 对账先计算目标 frame，再逐窗比较实时事实。因此 settled 路径不再以 `lastApplied == effect` 作为跳过的前置条件：只要窗口已经在目标 frame 的容差内，即使这是本会话第一次布局、或几何是从外部恰好回到目标，都跳过写入。`lastApplied` 仍用于 interactive 布局的投影、几何回声策略和区分“首次目标”/“目标变化”/“同一目标未收敛”的报告原因，但不再是 settled diff 的真相。
+
+这有意修订了本文最初“两个条件缺一不可”的 settled 规则。原否定“只看实时 frame”的依据是旧调度器会高频无差别执行布局；当前 settled reconcile 只在 Dirty Mark 或 Manual Reconcile 时运行，而 split-handle 的 interactive 路径仍只读缓存、不读取实时 frame。把实时 frame 纳入 settled 的唯一写入条件，换来的是 External Move/Resize 的真实收敛和重复对账零写入。
+
+## 修订七：未确认计数只用于诊断，不用于停手
+
+`retryStreak` 保留为诊断字段，用来区分同一目标持续不收敛与目标刚变化；它不会限制重试次数、不会自动解封，也不会改变 Manual Reconcile 行为。窗口到位、目标 effect 改变或窗口离开管理集合时计数器清空。它不是修订二所述的可导致停手的 `unconfirmedRetryLimit` 状态。
+
+## 修订八：无进展的同一对「目标、读回」有界重写，并报一条终态诊断
+
+真机日志里出现了修订七接受、但没有上限的代价：三个窗口在 19.4 s 内写了 163 次并报 163 条 `error`。它们的目标和读回都稳定不变——#74/#98 被系统钳在屏底（目标 `y=1079`，读回 `y=1014/1028`），#182650 被 Terminal 量化到字符网格（`716.8×628.9` → `713×624`）。每次写都产生一条 `AXMoved` 回声，回声按期望 frame 比对为不符，于是置脏，下一趟再写同一个目标：**写本身就是脏标记的来源**。这违反 ADR-0032「重复写入必须有进展或放弃」，也把 `retryStreak` 推到 54 却仍报 `giveUpReason=none`。
+
+现在 settled 与 Maximize 两条读实时 frame 的路径按 **(effect, 读回 frame)** 这一对判断进展：
+
+- 任一变化（目标变了，或应用自己挪动了窗口）→ 新的写，连击从 1 重新开始；「变化」的判据与 `in_place` 一致：停放中的窗口只比原点（尺寸归截图 worker），在场窗口按布局容差（原点 1pt、尺寸 2pt）比整份 frame。差在容差内的抖动是同一个答复，不是进展——否则应用把自己的 frame 量化到网格（Terminal 的 `716.8×628.9` → `713×624`）就会每趟清零连击，上限永远到不了；
+- 两者都不变且已连续读到 `CLAMPED_RETRY_LIMIT`（4）次 → 停止重写该窗口，报**一条** `window frame stays clamped after repeated writes`（`giveUpReason=application-clamped`、`retryDecision=stop`、`retryStreak` 饱和在 4），此后每趟静默跳过；
+- 读不到（`liveFrame == nil`）**永不**进入这个上限：读取失败是事实缺失，不是「没有变化」（ADR-0032 约束 3），仍按修订七每趟重试。
+
+解除停手有四个入口，都是更新的事实或显式用户动作：目标 effect 变化、读回 frame 变化、窗口被 `forget`/整份 memory 清空、以及 **Manual Reconcile**（`LayoutMemory::rearm_clamped_windows`，恢复修订四要求的显式出口）。Manual Reconcile 被 Gate 挡住而进入 `queued` 时同样 re-arm：它交给下一个 Engine Loop 的那一趟仍然是用户显式发起的，届时该窗口若已不在停手状态就没有第二次机会。
+
+**代价写清楚。** 修订五担心的情形——约束已经恢复、但窗口仍停在旧的被夹 frame，读回不会自己变化——在本修订下不会被自动发现，要等目标变化或用户执行 Manual Reconcile。修订五当时的反驳是「把恢复责任留给用户或偶然的 effect 变化，代价高于继续尝试」；本修订接受这个代价，因为继续尝试的代价已经被实测为每次写都制造一次脏标记、每 0.1 s 一条 error 的自持风暴。窗口逐趟变化（例如应用还在开窗动画中）不属于停手范围：读回每趟都在变，连击每趟清零。
 
 ## 考虑过的方案
 

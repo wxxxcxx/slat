@@ -1,12 +1,13 @@
 # 03: 内容拖动与 Zone 外松手安全收敛
 
+Status: resolved
+
 **需要构建：** 用户拖动应用内容、选择文本或把窗口放到目标范围外时，Spool 不把普通鼠标事件误判成换位。内容拖动不显示换位 UI、不交换窗口、也不仅因 pointer facts 置脏；真实窗口已 arm 但 release 位于 Drop Zone 外时，树保持不变，并由 Manual Reconcile 把被原生拖动移走的窗口收回原 tiling 槽位。相邻到达的窗口移动事实与 mouse-up 不得依赖偶然 callback 顺序。
 
 **Blocked by:** 01 - Real-window native drag into the fixed Drop Zone; 02 - Stand-in native drag into the fixed Drop Zone
 
 **Requires:** none
 
-Status: claimed
 
 - [x] 在内容区域执行跨越多个窗口的 pointer drag，但源窗口没有窗口移动事实时，不 arm、不显示目标外框或 Drop Zone、不 swap，也不产生 Manual Reconcile。
 - [x] 真实窗口在目标 Window Interaction Rect 内、但 Drop Zone 外松手时不交换树；手势结束后登记 Manual Reconcile，并能在可观察时限内把 source window 收回原槽位。

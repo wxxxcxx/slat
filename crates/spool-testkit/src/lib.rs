@@ -6,9 +6,10 @@ use spool_domain::{
     DiagnosticCategory, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
     DisplayInfo, LiveWindow, PermissionReading, PermissionStatus, PointerEvent,
     PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReadError, Rect, SpaceId,
-    SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, SpaceType, SystemEvent, SystemEventObserving,
-    Window, WindowFilterOptions, WindowId, WindowLimits, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    SpaceInfo, SpaceSwitchOutcome, SpaceSwitching, SpaceType, StageManagerObservation,
+    StageManagerObserving, SystemEvent, SystemEventObserving, Window, WindowFilterOptions,
+    WindowId, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
+    WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
 };
 use std::cell::RefCell;
 use std::collections::BTreeMap;
@@ -18,7 +19,38 @@ use std::rc::Rc;
 pub struct ScriptedDesktopState {
     pub permissions: PermissionStatus,
     pub windows: Vec<LiveWindow>,
+    pub window_spaces: BTreeMap<WindowId, Vec<SpaceId>>,
     pub limits: BTreeMap<WindowId, WindowLimits>,
+    /// Per-pid application bundle facts. A pid with no entry answers
+    /// `Ok(None)`: the scripted application has no bundle identifier. Insert
+    /// `Err` to script an unreadable fact (rules stay unresolved that pass).
+    pub bundle_ids: BTreeMap<ProcessId, Result<Option<String>, ReadError>>,
+    /// One outcome per `move_windows_to_space` call, consumed in order; the
+    /// call after the script runs out answers `Dispatched`. With the default
+    /// empty script every move dispatches and no membership changes on its
+    /// own, so a test can read back "not yet confirmed" first and then set
+    /// `window_spaces` itself.
+    pub move_space_outcomes: std::collections::VecDeque<WindowSpaceMoveOutcome>,
+    /// Every Space move this desktop was asked to perform, in order.
+    pub space_moves: Vec<(Vec<WindowId>, SpaceId)>,
+    /// When true, a dispatched move immediately rewrites `window_spaces` to
+    /// the target, as the platform eventually would.
+    pub move_applies_membership: bool,
+    /// Windows whose live Space membership read fails, for the "readback
+    /// unreadable" branch.
+    pub unreadable_window_spaces: std::collections::BTreeSet<WindowId>,
+    /// Windows whose live fact read fails, for the "window facts unreadable"
+    /// branch.
+    pub unreadable_live_windows: std::collections::BTreeSet<WindowId>,
+    /// One outcome per `switch_space` call, consumed in order; the call after
+    /// the script runs out answers `Switched`.
+    pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
+    /// Transition modes passed to `switch_space`, in call order.
+    pub space_switch_modes: Vec<spool_domain::SpaceSwitchAnimation>,
+    /// When true the display-scoped `windows` query ignores Space membership,
+    /// like a platform adapter that enumerates every window and leaves the
+    /// Space decision to the caller.
+    pub ignore_display_space_filter: bool,
     pub displays: Vec<DisplayInfo>,
     pub current_space: SpaceId,
     pub pointer: spool_domain::Point,
@@ -35,7 +67,17 @@ impl Default for ScriptedDesktopState {
                 screen_capture_granted: true,
             },
             windows: Vec::new(),
+            window_spaces: BTreeMap::new(),
             limits: BTreeMap::new(),
+            bundle_ids: BTreeMap::new(),
+            move_space_outcomes: std::collections::VecDeque::new(),
+            space_moves: Vec::new(),
+            move_applies_membership: false,
+            unreadable_window_spaces: std::collections::BTreeSet::new(),
+            unreadable_live_windows: std::collections::BTreeSet::new(),
+            space_switch_outcomes: std::collections::VecDeque::new(),
+            space_switch_modes: Vec::new(),
+            ignore_display_space_filter: false,
             displays: vec![DisplayInfo {
                 id: DisplayId("scripted-display".into()),
                 frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
@@ -87,22 +129,40 @@ impl WindowReading for ScriptedDesktop {
     fn windows(
         &self,
         filter: WindowFilterOptions,
-        _display: Option<&DisplayId>,
+        display: Option<&DisplayId>,
     ) -> Result<Vec<Window>, ReadError> {
         let mut state = self.0.borrow_mut();
         state.reads += 1;
+        let display_space = display.and_then(|display_id| {
+            state
+                .displays
+                .iter()
+                .find(|candidate| &candidate.id == display_id)
+                .and_then(|candidate| candidate.current_space)
+        });
         Ok(state
             .windows
             .iter()
-            .filter(|window| filter.allows_metadata(&window.window, ProcessId(i32::MAX)))
+            .filter(|window| {
+                filter.allows_metadata(&window.window, ProcessId(i32::MAX))
+                    && (state.ignore_display_space_filter
+                        || display_space.is_none_or(|space| {
+                            state
+                                .window_spaces
+                                .get(&window.id())
+                                .is_none_or(|spaces| spaces.contains(&space))
+                        }))
+            })
             .map(|window| window.window.clone())
             .collect())
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
-        Ok(self
-            .0
-            .borrow()
+        let state = self.0.borrow();
+        if state.unreadable_live_windows.contains(&window_id) {
+            return Err(ReadError::Timeout("live_window".into()));
+        }
+        Ok(state
             .windows
             .iter()
             .find(|window| window.id() == window_id)
@@ -117,6 +177,15 @@ impl WindowReading for ScriptedDesktop {
             .get(&window_id)
             .copied()
             .unwrap_or_else(WindowLimits::unconstrained))
+    }
+
+    fn application_bundle_id(&self, pid: ProcessId) -> Result<Option<String>, ReadError> {
+        self.0
+            .borrow()
+            .bundle_ids
+            .get(&pid)
+            .cloned()
+            .unwrap_or(Ok(None))
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
@@ -136,8 +205,21 @@ impl PointerWriting for ScriptedDesktop {
 }
 
 impl SpaceSwitching for ScriptedDesktop {
-    fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
+    fn switch_space(
+        &self,
+        space: SpaceId,
+        display: &DisplayId,
+        mode: spool_domain::SpaceSwitchAnimation,
+    ) -> SpaceSwitchOutcome {
         let mut state = self.0.borrow_mut();
+        state.space_switch_modes.push(mode);
+        let outcome = state
+            .space_switch_outcomes
+            .pop_front()
+            .unwrap_or(SpaceSwitchOutcome::Switched);
+        if outcome != SpaceSwitchOutcome::Switched && outcome != SpaceSwitchOutcome::Noop {
+            return outcome;
+        }
         if let Some(target) = state
             .displays
             .iter_mut()
@@ -146,17 +228,28 @@ impl SpaceSwitching for ScriptedDesktop {
             target.current_space = Some(space);
         }
         state.current_space = space;
-        SpaceSwitchOutcome::Switched
+        outcome
     }
 }
 
 impl WindowSpaceMoving for ScriptedDesktop {
     fn move_windows_to_space(
         &self,
-        _window_ids: &[WindowId],
-        _space: SpaceId,
+        window_ids: &[WindowId],
+        space: SpaceId,
     ) -> WindowSpaceMoveOutcome {
-        WindowSpaceMoveOutcome::Dispatched
+        let mut state = self.0.borrow_mut();
+        state.space_moves.push((window_ids.to_vec(), space));
+        let outcome = state
+            .move_space_outcomes
+            .pop_front()
+            .unwrap_or(WindowSpaceMoveOutcome::Dispatched);
+        if outcome == WindowSpaceMoveOutcome::Dispatched && state.move_applies_membership {
+            for window_id in window_ids {
+                state.window_spaces.insert(*window_id, vec![space]);
+            }
+        }
+        outcome
     }
 }
 
@@ -204,8 +297,18 @@ impl DisplayAndSpaceReading for ScriptedDesktop {
         Ok(Some(self.0.borrow().current_space))
     }
 
-    fn spaces_of_window(&self, _window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
-        Ok(Some(vec![self.0.borrow().current_space]))
+    fn spaces_of_window(&self, window_id: WindowId) -> Result<Option<Vec<SpaceId>>, ReadError> {
+        let state = self.0.borrow();
+        if state.unreadable_window_spaces.contains(&window_id) {
+            return Err(ReadError::Timeout("spaces_of_window".into()));
+        }
+        Ok(Some(
+            state
+                .window_spaces
+                .get(&window_id)
+                .cloned()
+                .unwrap_or_else(|| vec![state.current_space]),
+        ))
     }
 }
 
@@ -229,15 +332,24 @@ pub enum ScriptedWriteKind {
     Raise,
     Activate,
     Minimize,
+    EnterFullscreen,
 }
 
 #[derive(Clone, Default)]
 pub struct ScriptedWindowWriter {
     writes: Rc<RefCell<Vec<ScriptedWrite>>>,
     reject: Rc<RefCell<Option<WindowId>>>,
+    desktop: Option<ScriptedDesktop>,
 }
 
 impl ScriptedWindowWriter {
+    fn attached_to(desktop: ScriptedDesktop) -> Self {
+        Self {
+            desktop: Some(desktop),
+            ..Self::default()
+        }
+    }
+
     pub fn writes(&self) -> Rc<RefCell<Vec<ScriptedWrite>>> {
         Rc::clone(&self.writes)
     }
@@ -260,6 +372,16 @@ impl ScriptedWindowWriter {
             frame,
             kind,
         });
+        if let (Some(desktop), Some(frame)) = (&self.desktop, frame)
+            && let Some(window) = desktop
+                .state()
+                .borrow_mut()
+                .windows
+                .iter_mut()
+                .find(|window| window.id() == window_id)
+        {
+            window.frame = Some(frame);
+        }
         Ok(())
     }
 }
@@ -288,6 +410,10 @@ impl WindowWriting for ScriptedWindowWriter {
 
     fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
         self.record(window_id, None, ScriptedWriteKind::Minimize)
+    }
+
+    fn enter_fullscreen(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.record(window_id, None, ScriptedWriteKind::EnterFullscreen)
     }
 }
 
@@ -360,6 +486,60 @@ pub struct FakePointerInput {
     started: Rc<RefCell<bool>>,
 }
 
+#[derive(Clone)]
+pub struct FakeStageManager {
+    state: Rc<RefCell<Result<bool, String>>>,
+    on_change: StageManagerCallback,
+    started: Rc<RefCell<bool>>,
+}
+
+type StageManagerCallback = Rc<RefCell<Option<Box<dyn FnMut(StageManagerObservation)>>>>;
+
+impl Default for FakeStageManager {
+    fn default() -> Self {
+        Self {
+            state: Rc::new(RefCell::new(Ok(false))),
+            on_change: Rc::new(RefCell::new(None)),
+            started: Rc::new(RefCell::new(false)),
+        }
+    }
+}
+
+impl FakeStageManager {
+    pub fn set_state(&self, state: Result<bool, String>) {
+        *self.state.borrow_mut() = state;
+    }
+
+    pub fn emit_current(&self) {
+        let observation = match self.state.borrow().clone() {
+            Ok(enabled) => StageManagerObservation::Enabled(enabled),
+            Err(reason) => StageManagerObservation::Failed(reason),
+        };
+        if let Some(on_change) = self.on_change.borrow_mut().as_mut() {
+            on_change(observation);
+        }
+    }
+}
+
+impl StageManagerObserving for FakeStageManager {
+    fn set_on_change(&mut self, on_change: Option<Box<dyn FnMut(StageManagerObservation)>>) {
+        *self.on_change.borrow_mut() = on_change;
+    }
+
+    fn read(&self) -> Result<bool, String> {
+        self.state.borrow().clone()
+    }
+
+    fn start(&mut self) -> Result<(), String> {
+        *self.started.borrow_mut() = true;
+        Ok(())
+    }
+
+    fn stop(&mut self) {
+        *self.started.borrow_mut() = false;
+    }
+}
+
 impl PointerEventObserving for FakePointerInput {
     fn set_on_pointer_event(&mut self, _on_event: Option<Box<dyn FnMut(PointerEvent)>>) {}
 
@@ -373,7 +553,16 @@ impl PointerEventObserving for FakePointerInput {
 }
 
 #[derive(Clone, Default)]
-pub struct FakeWindowObserver;
+pub struct FakeWindowObserver {
+    reregisters: std::rc::Rc<std::cell::RefCell<usize>>,
+}
+
+impl FakeWindowObserver {
+    /// How many times the active Space asked to re-enumerate observed windows.
+    pub fn reregister_count(&self) -> usize {
+        *self.reregisters.borrow()
+    }
+}
 
 impl WindowObserving for FakeWindowObserver {
     fn set_on_change(
@@ -397,6 +586,10 @@ impl WindowObserving for FakeWindowObserver {
     fn observed_application_count(&self) -> usize {
         0
     }
+
+    fn reregister_windows(&mut self) {
+        *self.reregisters.borrow_mut() += 1;
+    }
 }
 
 /// Deterministic world shared by port-level tests and RPC parity harnesses.
@@ -406,18 +599,21 @@ pub struct ScriptedScenario {
     pub diagnostics: RecordingDiagnostics,
     pub events: FakeSystemEvents,
     pub pointer: FakePointerInput,
+    pub stage_manager: FakeStageManager,
     pub observer: FakeWindowObserver,
 }
 
 impl Default for ScriptedScenario {
     fn default() -> Self {
+        let desktop = ScriptedDesktop::new(ScriptedDesktopState::default());
         Self {
-            desktop: ScriptedDesktop::new(ScriptedDesktopState::default()),
-            writer: ScriptedWindowWriter::default(),
+            writer: ScriptedWindowWriter::attached_to(desktop.clone()),
+            desktop,
             diagnostics: RecordingDiagnostics::new(DiagnosticCategory::Engine),
             events: FakeSystemEvents::default(),
             pointer: FakePointerInput::default(),
-            observer: FakeWindowObserver,
+            stage_manager: FakeStageManager::default(),
+            observer: FakeWindowObserver::default(),
         }
     }
 }
@@ -449,8 +645,15 @@ pub fn assert_parity<T: PartialEq + std::fmt::Debug>(left: &T, right: &T) {
 
 #[cfg(test)]
 mod tests {
-    use super::{ParityHarness, ScriptedDesktop, ScriptedDesktopState, ScriptedWindowWriter};
-    use spool_domain::{Rect, WindowId, WindowWriting};
+    use super::{
+        FakeStageManager, ParityHarness, ScriptedDesktop, ScriptedDesktopState,
+        ScriptedWindowWriter,
+    };
+    use spool_domain::{
+        Rect, StageManagerObservation, StageManagerObserving, WindowId, WindowWriting,
+    };
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     #[test]
     fn scripted_ports_record_observable_desktop_and_write_facts() {
@@ -470,7 +673,36 @@ mod tests {
         writer
             .place(WindowId(4), Rect::new(1.0, 2.0, 3.0, 4.0), true)
             .unwrap();
-        assert_eq!(writer.writes().borrow().len(), 1);
+        writer.enter_fullscreen(WindowId(4)).unwrap();
+        assert_eq!(writer.writes().borrow().len(), 2);
+        assert_eq!(
+            writer.writes().borrow()[1].kind,
+            super::ScriptedWriteKind::EnterFullscreen
+        );
         assert_eq!(ParityHarness.compare(|| 7, || 7).unwrap(), 7);
+    }
+
+    #[test]
+    fn fake_stage_manager_pushes_read_and_failed_facts_through_the_same_port() {
+        let mut stage_manager = FakeStageManager::default();
+        let observations = Rc::new(RefCell::new(Vec::new()));
+        let output = Rc::clone(&observations);
+        stage_manager.set_on_change(Some(Box::new(move |observation| {
+            output.borrow_mut().push(observation);
+        })));
+        assert_eq!(stage_manager.read(), Ok(false));
+
+        stage_manager.set_state(Ok(true));
+        stage_manager.emit_current();
+        stage_manager.set_state(Err("defaults unavailable".into()));
+        stage_manager.emit_current();
+
+        assert_eq!(
+            observations.borrow().as_slice(),
+            &[
+                StageManagerObservation::Enabled(true),
+                StageManagerObservation::Failed("defaults unavailable".into()),
+            ]
+        );
     }
 }

@@ -1,5 +1,7 @@
 use crate::debug_seam::system_probe_engine_loop_stall;
-use spool_domain::{KeyBinding, PointerEvent, SystemEvent, WindowFactChange};
+use spool_domain::{
+    KeyBinding, PointerEvent, StageManagerObservation, SystemEvent, WindowFactChange,
+};
 use spool_ipc::{EngineLoopStatus, RPCRequest, RPCResponse};
 use spool_platform::{dispatch_after_to_main, dispatch_async_to_main};
 use std::cell::RefCell;
@@ -16,6 +18,7 @@ pub(crate) enum MainThreadInput {
     Hotkey(KeyBinding),
     WindowFact(WindowFactChange),
     SystemEvent(SystemEvent),
+    StageManager(StageManagerObservation),
     Pointer(PointerEvent),
     ExitSignal(i32),
     LoopBoundary,
@@ -297,6 +300,7 @@ mod tests {
             &mut |input, _| match input {
                 MainThreadInput::Pointer(_) => handled.push("pointer"),
                 MainThreadInput::WindowFact(_) => handled.push("fact"),
+                MainThreadInput::StageManager(_) => handled.push("stage-manager"),
                 MainThreadInput::LoopBoundary => handled.push("boundary"),
                 _ => unreachable!("the test batch contains no other inputs"),
             },
