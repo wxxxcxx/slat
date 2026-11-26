@@ -377,6 +377,9 @@ pub struct DumpWindow {
     /// `deferred`, `failed`, `pending` or `overridden`. `noMatch` means the
     /// rules were evaluated and none matched; `None` means no decision yet.
     pub rule_application: Option<String>,
+    /// The readable reason a rule action is deferred or failed. `None` when
+    /// the action has no detail to report.
+    pub rule_detail: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -440,6 +443,7 @@ mod dump_tests {
             ignore_reason: None,
             rule: None,
             rule_application: None,
+            rule_detail: None,
         }
     }
 

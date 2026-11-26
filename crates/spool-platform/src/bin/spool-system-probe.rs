@@ -132,10 +132,12 @@ enum ProbeCase {
     DisplayMove,
     DisplayMoveRejection,
     FocusDisplay,
+    Rules,
+    RulesIgnore,
 }
 
 impl ProbeCase {
-    const ALL: [Self; 20] = [
+    const ALL: [Self; 22] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -156,6 +158,8 @@ impl ProbeCase {
         Self::DisplayMove,
         Self::DisplayMoveRejection,
         Self::FocusDisplay,
+        Self::Rules,
+        Self::RulesIgnore,
     ];
 
     fn id(self) -> &'static str {
@@ -180,6 +184,8 @@ impl ProbeCase {
             Self::DisplayMove => "RM-DISPLAY-003",
             Self::DisplayMoveRejection => "RM-DISPLAY-004",
             Self::FocusDisplay => "RM-FOCUS-002",
+            Self::Rules => "RM-RULES-001",
+            Self::RulesIgnore => "RM-RULES-002",
         }
     }
 
@@ -244,6 +250,8 @@ mod interaction_probes;
 mod reconcile;
 #[path = "spool_system_probe/restore.rs"]
 mod restore_probes;
+#[path = "spool_system_probe/rules.rs"]
+mod rules;
 #[path = "spool_system_probe/split_space_move.rs"]
 mod split_space_move_probes;
 
@@ -266,6 +274,10 @@ use interaction_probes::{
 use reconcile::probe_manual_reconcile;
 use restore_probes::{
     ProbeDiagnostics, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
+};
+use rules::{
+    RuleSpacePrep, prepare_rule_space, probe_window_rule_ignore, probe_window_rules,
+    restore_rule_space,
 };
 use split_space_move_probes::probe_window_chain_space_move;
 
@@ -648,6 +660,17 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         probe_environment(&desktop)?;
         return Ok(ProbeOutcome::Passed);
     }
+    // A fullscreen Space makes AXWindows list only that Space; a rule case
+    // must run from a user Space before the helper windows are created.
+    let rule_original_space = match case {
+        Some(ProbeCase::Rules) | Some(ProbeCase::RulesIgnore) => {
+            match prepare_rule_space(&desktop, case == Some(ProbeCase::Rules))? {
+                RuleSpacePrep::Ready { original } => Some(original),
+                RuleSpacePrep::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
+            }
+        }
+        _ => None,
+    };
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
 
@@ -731,6 +754,11 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     }
     if case == Some(ProbeCase::InputSlotDrag) {
         open.arg("--slot-drag-fixture");
+    }
+    if matches!(case, Some(ProbeCase::Rules | ProbeCase::RulesIgnore)) {
+        open.arg("--rule-fixture")
+            .arg(root.join("rule-create-window"))
+            .arg(root.join("rule-new-window-id"));
     }
     let open_status = open
         .status()
@@ -973,9 +1001,12 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             events: &events,
             pointer_events: &pointer_events,
         };
-        let outcome = run_selected_case(case, &fixture)?;
+        let outcome = run_selected_case(case, &fixture);
+        if let Some(original) = rule_original_space {
+            restore_rule_space(&desktop, original);
+        }
         event_source.stop();
-        return Ok(outcome);
+        return outcome;
     }
 
     verify_system_events(&events)?;
@@ -1209,6 +1240,18 @@ fn run_selected_case(
         ProbeCase::WindowSpace => {
             probe_window_chain_space_move(fixture.desktop, fixture.window_ids, fixture.root)
         }
+        ProbeCase::Rules => probe_window_rules(
+            fixture.desktop,
+            fixture.window_ids,
+            fixture.helper_pid,
+            fixture.root,
+        ),
+        ProbeCase::RulesIgnore => probe_window_rule_ignore(
+            fixture.desktop,
+            fixture.window_ids,
+            fixture.helper_pid,
+            fixture.root,
+        ),
         ProbeCase::Display => {
             let displays = fixture
                 .desktop
@@ -2489,6 +2532,15 @@ fn run_window_helper(args: &[String]) {
     let observation_gate_path = PathBuf::from(args.get(5).expect("observation gate path"));
     let split_fixture = args.iter().any(|arg| arg == "--split-fixture");
     let slot_drag_fixture = args.iter().any(|arg| arg == "--slot-drag-fixture");
+    let rule_fixture = args
+        .iter()
+        .position(|arg| arg == "--rule-fixture")
+        .and_then(|index| {
+            Some((
+                PathBuf::from(args.get(index + 1)?),
+                PathBuf::from(args.get(index + 2)?),
+            ))
+        });
     let marker = MainThreadMarker::new().expect("AppKit helper must run on the main thread");
     let application = NSApplication::sharedApplication(marker);
     application.finishLaunching();
@@ -2574,6 +2626,9 @@ fn run_window_helper(args: &[String]) {
         .expect("helper id path parent")
         .join("visibility-status");
     let _visibility_sources = install_helper_visibility_signals(window_address, visibility_status);
+    if let Some((trigger, new_id)) = rule_fixture {
+        await_rule_window_request(trigger, new_id);
+    }
     await_observation_gate(window_address, observation_gate_path);
     application.run();
 }
@@ -2590,6 +2645,41 @@ fn await_observation_gate(window_address: usize, gate_path: PathBuf) {
             return;
         }
         await_observation_gate(window_address, gate_path);
+    });
+}
+
+/// Creates one fixture window per request so a window-rule probe can produce
+/// a window *after* its temporary daemon is already running. The request file
+/// names the title; the answer file carries the new CGWindowID.
+fn await_rule_window_request(trigger_path: PathBuf, id_path: PathBuf) {
+    dispatch_after_to_main(Duration::from_millis(25), move || {
+        if let Ok(title) = fs::read_to_string(&trigger_path) {
+            let _ = fs::remove_file(&trigger_path);
+            let title = title.trim().to_owned();
+            let marker = MainThreadMarker::new().expect("rule fixture runs on the main thread");
+            let window = unsafe {
+                NSWindow::initWithContentRect_styleMask_backing_defer(
+                    NSWindow::alloc(marker),
+                    NSRect::new(NSPoint::new(240.0, 280.0), NSSize::new(560.0, 420.0)),
+                    NSWindowStyleMask::Titled
+                        | NSWindowStyleMask::Closable
+                        | NSWindowStyleMask::Miniaturizable
+                        | NSWindowStyleMask::Resizable,
+                    NSBackingStoreType::Buffered,
+                    false,
+                )
+            };
+            window.setTitle(&NSString::from_str(&title));
+            unsafe { window.setReleasedWhenClosed(false) };
+            window.orderFrontRegardless();
+            let window_id = window.windowNumber() as u32;
+            fs::write(&id_path, format!("{window_id}\n")).expect("write rule fixture window id");
+            probe_log!("rule_helper=created window_id:{window_id} title:{title:?}");
+            let _ = Retained::into_raw(window);
+        }
+        let trigger = trigger_path.clone();
+        let id_path = id_path.clone();
+        await_rule_window_request(trigger, id_path);
     });
 }
 

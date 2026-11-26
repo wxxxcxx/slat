@@ -11,8 +11,8 @@ use crate::value::{ConfigValue, ObjectEntry, SourceSpan, ValueKind, field_path, 
 use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
     KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleAction, RuleMatch, RuleSet, Size, StandInControlsConfig,
-    TitlePattern, WindowRule,
+    RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleAction, RuleMatch, RuleSet, RuleSpaceTarget, Size,
+    SpaceId, StandInControlsConfig, TitlePattern, WindowRule,
 };
 use std::collections::HashMap;
 
@@ -38,10 +38,8 @@ const RULE_MATCH_FIELDS: [&str; 8] = [
     "fullscreen",
     "minimized",
 ];
-const RULE_ACTION_FIELDS: [&str; 2] = ["floating", "ignore"];
-/// Fields the canonical schema reserves for a later slice. Naming them
-/// explicitly keeps a written-but-inert rule from being accepted silently.
-const RULE_ACTION_RESERVED_FIELDS: [&str; 3] = ["space", "slot", "follow"];
+const RULE_ACTION_FIELDS: [&str; 5] = ["floating", "ignore", "space", "slot", "follow"];
+const RULE_SPACE_FIELDS: [&str; 2] = ["id", "index"];
 
 pub(crate) fn validate_document(
     root: &ConfigValue,
@@ -840,34 +838,155 @@ impl Validator<'_> {
     fn rule_action(&self, value: &ConfigValue, path: &str) -> Result<RuleAction, ConfigError> {
         let fields = self.object(value, path)?;
         for entry in fields {
-            if RULE_ACTION_FIELDS.contains(&entry.key.as_str()) {
-                continue;
+            if !RULE_ACTION_FIELDS.contains(&entry.key.as_str()) {
+                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
             }
-            if RULE_ACTION_RESERVED_FIELDS.contains(&entry.key.as_str()) {
-                return Err(self.key_error(
-                    entry,
-                    &field_path(path, &entry.key),
-                    "is not available in this build; v1 actions are floating and ignore",
-                ));
-            }
-            return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
         }
         let ignore = self.rule_action_flag(fields, "ignore", path)?;
         let floating = self.rule_action_flag(fields, "floating", path)?;
-        match (ignore, floating) {
+        let space = match Self::field(fields, "space") {
+            Some(value) => Some(self.rule_space_target(value, &field_path(path, "space"))?),
+            None => None,
+        };
+        let slot = match Self::field(fields, "slot") {
+            Some(value) => Some(self.rule_slot(value, &field_path(path, "slot"))?),
+            None => None,
+        };
+        // `follow` is only meaningful with `space`; its presence is the fact,
+        // so `follow = false` without a space is just as invalid.
+        let follow = match Self::field(fields, "follow") {
+            Some(value) => Some(self.bool(value, &field_path(path, "follow"))?),
+            None => None,
+        };
+
+        if ignore.is_some() {
+            if floating.is_some() || space.is_some() || slot.is_some() || follow.is_some() {
+                return Err(self.value_error(
+                    value,
+                    path,
+                    "ignore is exclusive; it cannot be combined with another action field",
+                ));
+            }
+            return Ok(RuleAction::Ignore);
+        }
+        if floating.is_some() && slot.is_some() {
+            return Err(self.value_error(
+                value,
+                path,
+                "slot cannot be combined with floating; a floating window has no chain slot",
+            ));
+        }
+        if follow.is_some() && space.is_none() {
+            return Err(self.value_error(
+                value,
+                path,
+                "follow requires space; it selects the Space to switch to",
+            ));
+        }
+        let follow = follow.unwrap_or(false);
+        match (space, slot) {
+            (None, None) if floating.is_some() => Ok(RuleAction::Floating),
             (None, None) => Err(self.value_error(
                 value,
                 path,
-                "must contain exactly one of floating or ignore",
+                "must contain at least one of space, slot, floating, or ignore",
             )),
-            (Some(()), Some(())) => Err(self.value_error(
+            (None, Some(index)) => Ok(RuleAction::Slot { index }),
+            (Some(target), Some(slot)) => Ok(RuleAction::SpaceAtSlot {
+                target,
+                slot,
+                follow,
+            }),
+            (Some(target), None) => Ok(RuleAction::Space {
+                target,
+                follow,
+                floating: floating.is_some(),
+            }),
+        }
+    }
+
+    /// `space` names its target either by the stable macOS Space id or by the
+    /// display's 1-based ordinal; exactly one is allowed.
+    fn rule_space_target(
+        &self,
+        value: &ConfigValue,
+        path: &str,
+    ) -> Result<RuleSpaceTarget, ConfigError> {
+        let fields = self.object(value, path)?;
+        for entry in fields {
+            if !RULE_SPACE_FIELDS.contains(&entry.key.as_str()) {
+                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
+            }
+        }
+        let id = Self::field(fields, "id");
+        let index = Self::field(fields, "index");
+        match (id, index) {
+            (Some(_), Some(_)) => Err(self.value_error(
                 value,
                 path,
-                "ignore and floating are mutually exclusive; a rule action applies atomically",
+                "id and index are mutually exclusive; write exactly one",
             )),
-            (Some(()), None) => Ok(RuleAction::Ignore),
-            (None, Some(())) => Ok(RuleAction::Floating),
+            (None, None) => {
+                Err(self.value_error(value, path, "must contain exactly one of id or index"))
+            }
+            (Some(id), None) => {
+                let id_path = field_path(path, "id");
+                let raw = match &id.kind {
+                    ValueKind::String(text) => text.trim().to_owned(),
+                    ValueKind::Number(_) => self.whole_number(id, &id_path)?.to_string(),
+                    _ => {
+                        return Err(self.value_error(
+                            id,
+                            &id_path,
+                            format!(
+                                "expected a Space id string or whole number, found {}",
+                                id.type_name()
+                            ),
+                        ));
+                    }
+                };
+                let space = raw.parse::<u64>().map_err(|_| {
+                    self.value_error(
+                        id,
+                        &id_path,
+                        format!("expected a numeric Space id, found {raw:?}"),
+                    )
+                })?;
+                if space == 0 {
+                    return Err(self.value_error(id, &id_path, "Space ids start at 1"));
+                }
+                Ok(RuleSpaceTarget::Id(SpaceId(space)))
+            }
+            (None, Some(index)) => {
+                let index_path = field_path(path, "index");
+                let index = self.rule_positive_index(index, &index_path)?;
+                Ok(RuleSpaceTarget::Index(index))
+            }
         }
+    }
+
+    fn rule_slot(
+        &self,
+        value: &ConfigValue,
+        path: &str,
+    ) -> Result<std::num::NonZeroUsize, ConfigError> {
+        let index = self.rule_positive_index(value, path)?;
+        std::num::NonZeroUsize::new(index)
+            .ok_or_else(|| self.value_error(value, path, "expected a 1-based index"))
+    }
+
+    /// `slot` and `space.index` are 1-based ordinals (spec Q3/Q4).
+    fn rule_positive_index(&self, value: &ConfigValue, path: &str) -> Result<usize, ConfigError> {
+        let index = self.whole_number(value, path)?;
+        if index < 1 {
+            return Err(self.value_error(
+                value,
+                path,
+                format!("expected a 1-based index, found {index}"),
+            ));
+        }
+        usize::try_from(index)
+            .map_err(|_| self.value_error(value, path, "index is too large for this platform"))
     }
 
     /// `true` is the only meaningful value for these flags; accepting `false`

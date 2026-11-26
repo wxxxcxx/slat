@@ -326,6 +326,28 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Method：让真实 daemon 管理一条两窗口 Window Chain 和一个非空目标 Space，聚焦链首窗口后发送一次默认 `follow=false` 的 `moveContainerToSpace`；读回窗口 membership、源/目标链内容和 daemon 当前 Space，再切到目标 Space 把该窗口移回并切回源 Space。
 - Pass：链首窗口进入目标 Space 且从源 Space 移除，源链只剩后继并获得焦点，目标保留既有窗口并接纳移动窗口；daemon 默认仍停留源 Space。恢复后两个窗口都回到源 Known Space，目标恢复原成员，最终只观察到一次 forward 与一次 restore 的 `moveContainerToSpace` 请求。单 Space 或 bridge 不可用时是 `BLOCKED`，不是 `PASS`。
 
+### RM-RULES-001 — Window rules place a new window into a Space and slot
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、gui-session、multi-space
+- Capability：Window rules place a new window into a Space and slot
+- Granularity：Success and failure share one rule configuration, daemon and helper fixture; the failure phase is the same target-resolution path with an out-of-range ordinal, so a second daemon startup would duplicate the fixture without proving an independent capability.
+- Spec basis：`.scratch/window-rules/spec.md` 的「动作」「动作的应用路径」「失败、重试与降级」要求规则把新窗口落到指定 Space/Slot、读回后才提交、失败时窗口留在原地并留下可读诊断；`space.index` 复用多屏的 Owner Display 推导。
+
+- Method：写一份临时 `init.lua`，两条规则都按窗口标题匹配：一条 `space = { index = N }, slot = 1`（N 是活动显示器上第一个非当前 user Space 的序号），另一条 `space = { index = 99 }`。用临时 daemon 管理 helper pid（启动后才创建窗口也能纳管），在 daemon 跑完 baseline reconcile 后让 helper 先创建成功窗口、再创建失败窗口；轮询 `dump`/`status` 读 `ruleApplication`、`spaceId`、`slot` 与 `ruleDetail`，并用 `spaces_of_window` 读真实窗口的 live Space 归属和活动 Space。
+- Pass：成功窗口最终 `ruleApplication=applied`、`spaceId` 为目标 Space、`slot=0`（1-based slot 1），真实 live membership 只含目标 Space；`follow` 默认 false，活动 Space 不变。失败窗口 `ruleApplication=failed`、`ruleDetail` 含 `out of range`，且真实 live membership 仍含源 Space、不含目标 Space。显示器没有第二个 user Space 时是 `BLOCKED`，不是 `PASS`。
+- Evidence boundary：缺少 accessibility、没有至少两个 managed Space、helper 窗口无法创建、外部 daemon 占用 socket/全局热键、或 `dump` 始终读不到窗口时为 `BLOCKED`/`UNVERIFIED`；不得把规则 daemon 的 deterministic 测试当作本 case 的 `PASS`。
+
+### RM-RULES-002 — Window rules ignore a real window
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、gui-session
+- Capability：Window rules ignore a real window
+
+- Method：写一份临时 `init.lua`，规则用 `bundleId = "com.example.spool.system.probe"` 与窗口标题匹配并执行 `ignore = true`。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建一个带该标题的真实 helper 窗口；从 daemon 日志读到 applied 的 ignore 裁决，并轮询 `dump` 确认该窗口从未成为受管行，同时用 live facts 证明窗口仍然存在。
+- Pass：daemon 记录该窗口的 `action=ignore`、`result=applied` 裁决；窗口在轮询期间从未出现在 `dump` 的受管窗口里；窗口的 live facts 仍可读（没有消失）。bundle id 读取失败会让规则 unresolved、裁决不出现，从而判为 FAIL。
+- Evidence boundary：缺少 accessibility、helper 无法创建窗口、外部 daemon 占用 socket/热键、或 live facts 始终读不到时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
+
 ### RM-DISPLAY-001 — Multi-display restore ownership
 
 - Class：desktop-disruptive

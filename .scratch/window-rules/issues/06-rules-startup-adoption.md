@@ -1,6 +1,6 @@
 # 06: 窗口规则 —— 启动收编与不可写窗口的边界
 
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 04（窗口规则 —— Space 与 Slot 动作、读回提交与有界重试）, 05（窗口规则安全阀 —— 全局开关、explain 与 undo）
 Requires: macos-27, accessibility, gui-session, active_multi_space, window_space_write
 

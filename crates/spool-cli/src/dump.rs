@@ -170,10 +170,11 @@ fn rule_label(window: &DumpWindow) -> String {
 }
 
 fn rule_result_label(window: &DumpWindow) -> String {
-    format!(
-        "ruleResult={}",
-        window.rule_application.as_deref().unwrap_or("-")
-    )
+    let result = window.rule_application.as_deref().unwrap_or("-");
+    match window.rule_detail.as_deref() {
+        Some(detail) => format!("ruleResult={result} ({detail})"),
+        None => format!("ruleResult={result}"),
+    }
 }
 
 fn pad(value: impl AsRef<str>, width: usize) -> String {
@@ -345,6 +346,19 @@ pub(crate) mod tests {
     use super::*;
     use spool_ipc::DumpSpace;
 
+    #[test]
+    fn rule_result_renders_the_failure_detail() {
+        let mut window = tiling_window(7, 0, false);
+        assert_eq!(super::rule_result_label(&window), "ruleResult=-");
+        window.rule_application = Some("failed".into());
+        assert_eq!(super::rule_result_label(&window), "ruleResult=failed");
+        window.rule_detail = Some("Space index out of range: display owns 2 Spaces".into());
+        assert_eq!(
+            super::rule_result_label(&window),
+            "ruleResult=failed (Space index out of range: display owns 2 Spaces)"
+        );
+    }
+
     fn rect(x: f64, y: f64, width: f64, height: f64) -> DumpRect {
         DumpRect::new(x, y, width, height)
     }
@@ -375,6 +389,7 @@ pub(crate) mod tests {
             ignore_reason: None,
             rule: None,
             rule_application: None,
+            rule_detail: None,
         }
     }
 
@@ -404,6 +419,7 @@ pub(crate) mod tests {
             ignore_reason: None,
             rule: None,
             rule_application: None,
+            rule_detail: None,
         }
     }
 

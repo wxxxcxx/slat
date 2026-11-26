@@ -1,0 +1,44 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "ef2a420c67b3faca511e1ad5c14f90073839143d",
+  "outcome": "PASS",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "gui-session": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-RULES-002 --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261126T203926-20623",
+      "case": "RM-RULES-002",
+      "status": "PASS",
+      "dirty": false,
+      "duration_seconds": 12.67,
+      "window_ids": [206843]
+    }
+  ],
+  "manual_observations": [
+    {
+      "check": "RM-RULES-002 window 206843 matched the ignore rule via the real per-pid bundle id com.example.spool.system.probe + title, recorded an applied ignore decision, never became a managed dump row, and stayed open in the WindowServer inventory",
+      "status": "PASS"
+    }
+  ]
+}

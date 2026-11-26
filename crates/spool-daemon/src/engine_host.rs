@@ -448,6 +448,68 @@ where
     /// as not adopted. With `adoptExisting = false` they never enter the rule
     /// pipeline; the baseline supplies their terminal NoMatch decisions.
     rule_baseline_ready: bool,
+    /// One move episode per window: the Space the engine held it in when the
+    /// platform move was dispatched, how many readback ticks it has waited,
+    /// and whether the platform write already happened. Bounded retry turns a
+    /// membership that never confirms into a terminal `Failed` (Q9).
+    rule_move_attempts: BTreeMap<WindowId, RuleMoveAttempt>,
+}
+
+/// How many reconcile ticks a dispatched rule move waits for membership
+/// readback before it fails (Q9: about three dirty ticks).
+const RULE_MOVE_MAX_ATTEMPTS: u8 = 3;
+const RULE_WINDOW_NOT_WRITABLE: &str = "window is not writable yet";
+
+#[derive(Debug, Clone, Copy, Default)]
+struct RuleMoveAttempt {
+    /// The window's source Space, recorded when the rule first deferred or
+    /// dispatched. A different Space at commit time means the user moved the
+    /// window and the rule gives up (ADR-0032).
+    source_space: Option<SpaceId>,
+    /// The container the window occupied when the attempt started. Only a
+    /// layer change counts as a user override; Tiling node ids move when
+    /// neighbours leave the chain.
+    container: Option<ContainerId>,
+    /// The Space the platform write targeted, frozen at dispatch so a later
+    /// Space reorder cannot change what the readback is compared against.
+    target_space: Option<SpaceId>,
+    /// Reconcile ticks this episode has spent without progress. Every failed
+    /// tick spends one, so a decision can never wait forever (Q9).
+    attempts: u8,
+    /// Whether `move_windows_to_space` was already dispatched. Retries only
+    /// read membership; they never re-send the write.
+    dispatched: bool,
+}
+
+/// Whether two container identities describe the same layer membership.
+///
+/// A Tiling node id is derived from its slot, so another window leaving the
+/// same chain legitimately changes it; only the layer matters there. A
+/// Floating container is identified by its window.
+fn same_container_kind(left: ContainerId, right: ContainerId) -> bool {
+    match (left, right) {
+        (ContainerId::Tiling(_), ContainerId::Tiling(_)) => true,
+        (ContainerId::Floating(a), ContainerId::Floating(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// Everything a confirmed rule move needs for its engine commit.
+struct RuleMoveCommit<'a> {
+    source_space: SpaceId,
+    target_space: SpaceId,
+    container: ContainerId,
+    source_display: &'a DisplayInfo,
+    target_display: &'a DisplayInfo,
+}
+
+/// Why a rule's Space target has no answer yet.
+#[derive(Debug)]
+enum RuleTargetError {
+    /// A fact is missing; the action stays `Deferred` and is retried.
+    Deferred(String),
+    /// The target cannot exist; the action is terminally `Failed`.
+    Failed(String),
 }
 
 /// One pointer-Space episode of refused stand-in clicks for a window.
@@ -618,6 +680,7 @@ where
             rule_decisions: RuleDecisionLedger::new(),
             first_window_by_pid: BTreeMap::new(),
             rule_baseline_ready: false,
+            rule_move_attempts: BTreeMap::new(),
         }
     }
 
@@ -1702,51 +1765,32 @@ where
             self.focus_display_id = Some(resolved.display.id.clone());
             return SpaceSwitchCommandOutcome::Noop;
         }
-        let outcome = self
-            .desktop
-            .switch_space(resolved.space, &resolved.display.id);
-        match outcome {
-            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
-                self.engine.ensure_space(resolved.space);
-                self.engine.switch_space(resolved.space);
-                let inventory =
-                    self.inventory_after_space_activation(resolved.space, &resolved.display);
-                if !self.adopt_space_if_needed(resolved.space, &resolved.display, &inventory) {
-                    self.defer_reconcile_retry();
-                }
-                self.apply_layout_for(&resolved.display);
-                self.refresh_visible_split_handles();
-                self.retain_managed_standins();
-                self.sync_standin_visibility_from_current_displays();
-                match self.try_activate_focused_container(
-                    resolved.space,
-                    "space switch activation refused",
-                ) {
-                    Ok(true) => self.suppressed_system_focus = None,
-                    Ok(false) => {
-                        let focused = self
-                            .desktop
-                            .focused_window()
-                            .ok()
-                            .flatten()
-                            .map(|window| window.id());
-                        let pointer = self.desktop.pointer_location().unwrap_or_default();
-                        self.suppressed_system_focus =
-                            focused.map(|window_id| (window_id, pointer));
-                    }
-                    Err(()) => return SpaceSwitchCommandOutcome::SwitchedFocusFailed,
-                }
-                self.focus_display_id = Some(resolved.display.id.clone());
-                SpaceSwitchCommandOutcome::Switched
-            }
-            SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
-                // The platform switch is gesture-only on purpose: the private
-                // current-Space write is what left two Spaces composited, so
-                // there is no fallback that could paper this failure over.
-                self.report_space_switch_failure(resolved.space, &resolved.display.id, outcome);
-                SpaceSwitchCommandOutcome::from(outcome)
-            }
+        if let Err(outcome) = self.switch_display_to_space(resolved.space, &resolved.display) {
+            // The platform switch is gesture-only on purpose: the private
+            // current-Space write is what left two Spaces composited, so
+            // there is no fallback that could paper this failure over.
+            return SpaceSwitchCommandOutcome::from(outcome);
         }
+        self.apply_layout_for(&resolved.display);
+        self.refresh_visible_split_handles();
+        self.retain_managed_standins();
+        self.sync_standin_visibility_from_current_displays();
+        match self.try_activate_focused_container(resolved.space, "space switch activation refused")
+        {
+            Ok(true) => self.suppressed_system_focus = None,
+            Ok(false) => {
+                let focused = self
+                    .desktop
+                    .focused_window()
+                    .ok()
+                    .flatten()
+                    .map(|window| window.id());
+                let pointer = self.desktop.pointer_location().unwrap_or_default();
+                self.suppressed_system_focus = focused.map(|window_id| (window_id, pointer));
+            }
+            Err(()) => return SpaceSwitchCommandOutcome::SwitchedFocusFailed,
+        }
+        SpaceSwitchCommandOutcome::Switched
     }
 
     /// The Activation Space invariant: a Window Activation is only allowed
@@ -2195,18 +2239,12 @@ where
                 })
                 .count();
             if observed == window_ids.len() {
-                // The target Space is created only here, once platform
-                // membership confirms the move is real.
-                self.engine.ensure_space(target.space);
-                if let spool_domain::ContainerSpaceMoveOutcome::Rejected(rejection) =
-                    self.engine.move_container_to_space(
-                        source_space,
-                        target.space,
-                        container_id,
-                        target.display.visible_frame,
-                        false,
-                    )
-                {
+                if let Err(rejection) = self.commit_confirmed_container_move(
+                    source_space,
+                    target.space,
+                    container_id,
+                    &target.display,
+                ) {
                     self.report_error(
                         "container move commit failed",
                         format!(
@@ -2219,49 +2257,30 @@ where
                     self.standins.dismiss(*window_id);
                 }
                 if follow {
-                    let space_switch = self.desktop.switch_space(target.space, &target.display.id);
-                    match space_switch {
-                        SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
-                            self.engine.ensure_space(target.space);
-                            self.engine.switch_space(target.space);
-                            self.focus_display_id = Some(target.display.id.clone());
-                            let inventory = self
-                                .inventory_after_space_activation(target.space, &target.display);
-                            if !self.adopt_space_if_needed(
-                                target.space,
-                                &target.display,
-                                &inventory,
-                            ) {
-                                self.defer_reconcile_retry();
-                            }
-                            if !self.verify_window_in_confirmed_space(
-                                moving_window_id,
-                                target.space,
-                                "followed container activation refused",
-                            ) {
-                                self.restore_follow_source(source_space, &source_display);
-                                return ContainerMoveOutcome::MovedFollowFailed;
-                            }
-                            if let Err(error) = self.writer.activate(moving_window_id) {
-                                self.report_window_error(
-                                    "followed container activation refused",
-                                    moving_window_id,
-                                    error.to_string(),
-                                );
-                                self.restore_follow_source(source_space, &source_display);
-                                return ContainerMoveOutcome::MovedFollowFailed;
-                            }
-                        }
-                        SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
-                            self.report_space_switch_failure(
-                                target.space,
-                                &target.display.id,
-                                space_switch,
-                            );
-                            self.scheduler
-                                .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
-                            return ContainerMoveOutcome::MovedFollowFailed;
-                        }
+                    if self
+                        .switch_display_to_space(target.space, &target.display)
+                        .is_err()
+                    {
+                        self.scheduler
+                            .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                        return ContainerMoveOutcome::MovedFollowFailed;
+                    }
+                    if !self.verify_window_in_confirmed_space(
+                        moving_window_id,
+                        target.space,
+                        "followed container activation refused",
+                    ) {
+                        self.restore_follow_source(source_space, &source_display);
+                        return ContainerMoveOutcome::MovedFollowFailed;
+                    }
+                    if let Err(error) = self.writer.activate(moving_window_id) {
+                        self.report_window_error(
+                            "followed container activation refused",
+                            moving_window_id,
+                            error.to_string(),
+                        );
+                        self.restore_follow_source(source_space, &source_display);
+                        return ContainerMoveOutcome::MovedFollowFailed;
                     }
                 }
                 self.sync_visible_spaces(true);
@@ -2726,11 +2745,13 @@ where
             .slot_profile_for_space(space)
             .map(|profile| profile.ratios().to_vec())
             .unwrap_or_default();
-        let (rule, rule_application) = match self.rule_decisions.get(window_id) {
-            None => (None, None),
-            Some(RuleDecision::NoMatch) => (None, Some("noMatch".to_owned())),
+        let (rule, rule_application, rule_detail) = match self.rule_decisions.get(window_id) {
+            None => (None, None, None),
+            Some(RuleDecision::NoMatch) => (None, Some("noMatch".to_owned()), None),
             Some(RuleDecision::Matched {
-                rule, application, ..
+                rule,
+                application,
+                detail,
             }) => (
                 Some(spool_ipc::DumpRule {
                     index: rule.index,
@@ -2738,6 +2759,7 @@ where
                     action: rule.action.as_str().to_owned(),
                 }),
                 Some(application.as_str().to_owned()),
+                detail.clone(),
             ),
         };
 
@@ -2778,6 +2800,7 @@ where
             ignore_reason: None,
             rule,
             rule_application,
+            rule_detail,
         }
     }
 
@@ -3042,7 +3065,6 @@ where
     /// The platform filters by CG-bounds intersection, not by Space ownership
     /// (spec §2.1), so this list is a candidate set only.
     fn display_window_candidates(&self, display: &DisplayInfo) -> Result<Vec<Window>, String> {
-        let probe_window_ids = crate::debug_seam::system_probe_window_ids();
         let windows = self
             .desktop
             .windows(
@@ -3055,9 +3077,7 @@ where
             .into_iter()
             .filter(|window| {
                 window.layer == WindowLayer::Normal
-                    && probe_window_ids
-                        .as_ref()
-                        .is_none_or(|ids| ids.contains(&window.id))
+                    && crate::debug_seam::system_probe_allows_window(window)
                     && seen.insert(window.id)
             })
             .collect())
@@ -3263,6 +3283,10 @@ where
                 self.apply_layout_for(display);
             }
         }
+        // Rule moves run after every Visible Space is classified: they need
+        // the container identity the classifier produced, and they commit
+        // engine membership only after live readback (ADR-0013).
+        self.apply_pending_rule_actions(&displays, apply_layout);
         self.retain_managed_standins();
         self.refresh_standin_control_capabilities();
         self.sync_standin_visibility(&visible);
@@ -3505,26 +3529,17 @@ where
             .iter()
             .map(spool_domain::LiveWindow::id)
             .collect::<BTreeSet<_>>();
-        let probe_window_ids = crate::debug_seam::system_probe_window_ids();
         let all_open = self
             .desktop
             .windows(WindowFilterOptions::all(), None)
             .map_err(|error| error.to_string())?
             .into_iter()
-            .filter(|window| {
-                probe_window_ids
-                    .as_ref()
-                    .is_none_or(|ids| ids.contains(&window.id))
-            })
+            .filter(crate::debug_seam::system_probe_allows_window)
             .collect::<Vec<_>>();
         let all_open_ids = all_open
             .iter()
             .map(|window| window.id)
             .collect::<BTreeSet<_>>();
-        // A window that disappeared takes its decision and class override with
-        // it. This inventory succeeded, so absence is a fact here (ADR-0032).
-        self.rule_decisions.retain_open(&all_open_ids);
-        self.engine.retain_rule_class_overrides(&all_open_ids);
         let all_open_live = self
             .desktop
             .live_windows(&all_open.iter().map(|window| window.id).collect::<Vec<_>>())
@@ -3572,6 +3587,13 @@ where
                     BTreeMap::new(),
                 ));
                 removals.push(window_id);
+                continue;
+            }
+            // A rule move owns this membership until its readback commits or
+            // its bounded retry fails. Without this, the pass that observes
+            // the platform move would strip the window from its source Space
+            // before the rule can commit the engine side (ADR-0013).
+            if self.rule_move_in_flight(window_id) {
                 continue;
             }
             readable_missing.push(window_id);
@@ -3664,6 +3686,9 @@ where
             for window_id in ids {
                 if !all_open_ids.contains(&window_id) {
                     removals.push(window_id);
+                    continue;
+                }
+                if self.rule_move_in_flight(window_id) {
                     continue;
                 }
                 match all_open_live.get(&window_id) {
@@ -3789,9 +3814,24 @@ where
             }
         }
 
+        // Decisions and class overrides live exactly as long as the engine
+        // still manages the window. The platform inventory is Space-scoped
+        // and can miss a window the rule just moved to a background Space
+        // (ADR-0034), so absence is judged after this pass's engine removals
+        // and against the engine roster as well as the inventory.
+        self.retain_rule_ledgers(&all_open_ids);
         let managed_ids = self.engine.managed_window_ids();
         self.observe_managed_applications(&managed_ids);
         Ok(())
+    }
+
+    fn retain_rule_ledgers(&mut self, inventory: &BTreeSet<WindowId>) {
+        let mut open = inventory.clone();
+        open.extend(self.engine.managed_window_ids());
+        self.rule_decisions.retain_open(&open);
+        self.rule_move_attempts
+            .retain(|window_id, _| open.contains(window_id));
+        self.engine.retain_rule_class_overrides(&open);
     }
 
     fn observe_managed_applications(&mut self, window_ids: &[WindowId]) {
@@ -3841,7 +3881,28 @@ where
             return;
         }
         for live in self.rule_candidate_live_windows(display) {
-            self.evaluate_rule_for_window(&live);
+            self.evaluate_rule_for_window(&live, display.current_space);
+        }
+        self.schedule_pending_rule_moves();
+    }
+
+    /// A move decision recorded outside a full reconcile (the focus-display
+    /// adoption command path) still owes a dispatch. Marking the scheduler
+    /// dirty gives the next engine tick the pass that dispatches it.
+    fn schedule_pending_rule_moves(&mut self) {
+        let pending = self.rule_decisions.iter().any(|(_, decision)| {
+            matches!(
+                decision,
+                RuleDecision::Matched {
+                    rule,
+                    application: RuleApplication::Pending,
+                    ..
+                } if rule.action.is_move()
+            )
+        });
+        if pending {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
         }
     }
 
@@ -3862,24 +3923,30 @@ where
         true
     }
 
-    /// The current facts of every on-screen window a rule could act on.
+    /// The current facts of every window a rule could act on.
     ///
-    /// This intentionally does not require `is_layout_writable`: a fullscreen
-    /// window can still match (Q16), and its `floating`/`ignore` action is
-    /// recorded as deferred until the window is writable. Only current facts
-    /// are used; retained AX facts have no `LiveWindow` entry here (ADR-0034).
+    /// This intentionally does not require on-screen or writability: a
+    /// fullscreen or minimized window can still match (Q16), and its move
+    /// action is recorded as deferred until the window is writable. The
+    /// display filter keeps it to this Visible Space's windows. Only current
+    /// facts are used; retained AX facts have no `LiveWindow` entry here
+    /// (ADR-0034).
     fn rule_candidate_live_windows(&self, display: &DisplayInfo) -> Vec<spool_domain::LiveWindow> {
         let Ok(windows) = self.desktop.windows(
-            WindowFilterOptions::on_screen_any_window(),
+            WindowFilterOptions::anywhere_any_window(),
             Some(&display.id),
         ) else {
             return Vec::new();
         };
         let window_ids = windows
             .into_iter()
-            .filter(|window| window.layer == WindowLayer::Normal)
+            .filter(|window| {
+                window.layer == WindowLayer::Normal
+                    && crate::debug_seam::system_probe_allows_window(window)
+            })
             .map(|window| window.id)
             .collect::<Vec<_>>();
+        let visible_space = display.current_space;
         self.desktop
             .live_windows(&window_ids)
             .into_iter()
@@ -3889,10 +3956,26 @@ where
                 // conclusion; no decision is recorded (ADR-0032).
                 Ok(None) | Err(_) => None,
             })
+            // Only this Visible Space's windows are rule candidates; a
+            // minimized window stays one wherever it lives (Q16). A window on
+            // another Space must not earn a Decision or enter the session
+            // first-seen ledger: that semantic is settled elsewhere
+            // (Q15/ADR-0017).
+            .filter(|live| match self.desktop.spaces_of_window(live.id()) {
+                Ok(Some(spaces)) if !spaces.is_empty() => {
+                    live.is_minimized || visible_space.is_some_and(|space| spaces.contains(&space))
+                }
+                Ok(Some(_)) => live.is_minimized,
+                Ok(None) | Err(_) => live.is_minimized || live.window.is_on_screen,
+            })
             .collect()
     }
 
-    fn evaluate_rule_for_window(&mut self, live: &spool_domain::LiveWindow) {
+    fn evaluate_rule_for_window(
+        &mut self,
+        live: &spool_domain::LiveWindow,
+        visible_space: Option<SpaceId>,
+    ) {
         let window_id = live.id();
         if let Some(decision) = self.rule_decisions.get(window_id).cloned() {
             self.retry_deferred_rule_action(window_id, &decision, live);
@@ -3922,17 +4005,10 @@ where
                     action,
                 };
                 if live.is_layout_writable() {
-                    self.apply_rule_action(window_id, rule);
+                    self.apply_rule_action(window_id, rule, visible_space);
                 } else {
-                    self.rule_decisions.insert(
-                        window_id,
-                        RuleDecision::Matched {
-                            rule: rule.clone(),
-                            application: RuleApplication::Deferred,
-                            detail: Some("window is not writable yet".into()),
-                        },
-                    );
-                    self.report_rule_decision(window_id, &rule, RuleApplication::Deferred);
+                    self.remember_rule_move_origin(window_id, visible_space);
+                    self.defer_rule_action(window_id, &rule, RULE_WINDOW_NOT_WRITABLE);
                 }
             }
         }
@@ -3953,15 +4029,55 @@ where
             return;
         };
         if live.is_layout_writable() {
-            self.apply_rule_action(window_id, rule.clone());
+            if rule.action.is_move() {
+                // The post-classification pass owns move actions. A
+                // `space` + `floating` action still owes the class override
+                // the classifier reads; `apply_rule_action` did not run on the
+                // pass that only recorded Deferred.
+                self.apply_action_class_override(window_id, rule.action);
+                self.rule_decisions.mark_pending(window_id, None);
+            } else {
+                self.apply_rule_action(window_id, rule.clone(), None);
+            }
         }
     }
 
-    /// Apply a matched action atomically as the session class override the
-    /// classifier reads before its own facts.
-    fn apply_rule_action(&mut self, window_id: WindowId, rule: RuleRef) {
-        let class = RuleFacts::action_override(rule.action);
-        self.engine.set_rule_class_override(window_id, class);
+    /// Record the class a move action owes the classifier, if any.
+    fn apply_action_class_override(&mut self, window_id: WindowId, action: RuleAction) {
+        if let Some(class) = RuleFacts::action_override(action) {
+            self.engine.set_rule_class_override(window_id, class);
+        }
+    }
+
+    /// Apply a matched action atomically.
+    ///
+    /// `floating`/`ignore` are class overrides the classifier reads before its
+    /// own facts, so they land immediately. A `space`/`slot` action needs the
+    /// container identity classification establishes: it is recorded as
+    /// `Pending` and dispatched by [`Self::apply_pending_rule_actions`] after
+    /// the pass has adopted every Visible Space (spec §动作的应用路径).
+    fn apply_rule_action(
+        &mut self,
+        window_id: WindowId,
+        rule: RuleRef,
+        visible_space: Option<SpaceId>,
+    ) {
+        self.apply_action_class_override(window_id, rule.action);
+        if rule.action.is_move() {
+            // The Visible Space the rule was decided in is the origin every
+            // later tick compares against: a user move during Deferred must
+            // win, while a Space transition's leaving Space must not.
+            self.remember_rule_move_origin(window_id, visible_space);
+            self.rule_decisions.insert(
+                window_id,
+                RuleDecision::Matched {
+                    rule,
+                    application: RuleApplication::Pending,
+                    detail: None,
+                },
+            );
+            return;
+        }
         self.rule_decisions.insert(
             window_id,
             RuleDecision::Matched {
@@ -3970,7 +4086,638 @@ where
                 detail: None,
             },
         );
-        self.report_rule_decision(window_id, &rule, RuleApplication::Applied);
+        self.report_rule_decision(window_id, &rule, RuleApplication::Applied, None);
+    }
+
+    /// Remember where a move action started, before it may be dispatched.
+    ///
+    /// A Deferred action can wait across many ticks. Recording the window's
+    /// live Space and engine container here is what lets the eventual apply
+    /// notice that the user moved the window in the meantime (ADR-0032).
+    fn remember_rule_move_origin(&mut self, window_id: WindowId, visible_space: Option<SpaceId>) {
+        if self
+            .rule_move_attempts
+            .get(&window_id)
+            .is_some_and(|attempt| attempt.source_space.is_some())
+        {
+            return;
+        }
+        let container = self
+            .engine
+            .window_container_id(window_id)
+            .map(|(_, container)| container);
+        let attempt = self.rule_move_attempts.entry(window_id).or_default();
+        if attempt.source_space.is_none() {
+            attempt.source_space = visible_space;
+        }
+        if attempt.container.is_none() {
+            attempt.container = container;
+        }
+    }
+
+    /// Record `Deferred` without repeating the same diagnostic every pass.
+    fn defer_rule_action(&mut self, window_id: WindowId, rule: &RuleRef, detail: &str) {
+        let already_deferred = matches!(
+            self.rule_decisions.get(window_id),
+            Some(RuleDecision::Matched {
+                application: RuleApplication::Deferred,
+                detail: Some(current),
+                ..
+            }) if current == detail
+        );
+        self.rule_decisions.insert(
+            window_id,
+            RuleDecision::Matched {
+                rule: rule.clone(),
+                application: RuleApplication::Deferred,
+                detail: Some(detail.to_owned()),
+            },
+        );
+        if !already_deferred {
+            self.report_rule_decision(window_id, rule, RuleApplication::Deferred, Some(detail));
+        }
+    }
+
+    /// Terminal failure: the window stays where it is and the reason is the
+    /// decision's readable diagnostic (ADR-0032/ADR-0033). A `space` +
+    /// `floating` action also rolls its class override back: an action applies
+    /// as a whole, never partially.
+    fn fail_rule_action(&mut self, window_id: WindowId, rule: &RuleRef, detail: &str) {
+        if RuleFacts::action_override(rule.action).is_some() {
+            self.engine.clear_rule_class_override(window_id);
+        }
+        self.rule_decisions.mark_failed(window_id, detail);
+        self.rule_move_attempts.remove(&window_id);
+        self.report_rule_decision(window_id, rule, RuleApplication::Failed, Some(detail));
+    }
+
+    /// The user acted first: drop the action and any class override it wrote
+    /// (ADR-0032).
+    fn abandon_rule_action(&mut self, window_id: WindowId, rule: &RuleRef) {
+        if RuleFacts::action_override(rule.action).is_some() {
+            self.engine.clear_rule_class_override(window_id);
+        }
+        self.rule_decisions.mark_user_overridden(window_id);
+        self.rule_move_attempts.remove(&window_id);
+    }
+
+    /// Dispatch every matched move action after classification.
+    ///
+    /// A move never commits on the platform write alone: the live Space
+    /// membership has to confirm it first (ADR-0013). Every tick that makes no
+    /// progress spends one bounded attempt — including an unreadable window,
+    /// a missing container identity and an unresolvable display — so a
+    /// decision can never wait forever (Q9).
+    fn apply_pending_rule_actions(&mut self, displays: &[DisplayInfo], apply_layout: bool) {
+        let pending = self
+            .rule_decisions
+            .iter()
+            .filter_map(|(window_id, decision)| match decision {
+                RuleDecision::Matched {
+                    rule,
+                    application: RuleApplication::Pending | RuleApplication::Deferred,
+                    ..
+                } if rule.action.is_move() => Some((*window_id, rule.clone())),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        if pending.is_empty() {
+            return;
+        }
+
+        let mut moved_displays: Vec<DisplayInfo> = Vec::new();
+        for (window_id, rule) in pending {
+            if let Some(display) = self.apply_pending_rule_move(window_id, &rule, displays)
+                && !moved_displays.iter().any(|known| known.id == display.id)
+            {
+                moved_displays.push(display);
+            }
+        }
+        if !apply_layout {
+            return;
+        }
+        for display in moved_displays {
+            self.apply_layout_for(&display);
+        }
+    }
+
+    fn apply_pending_rule_move(
+        &mut self,
+        window_id: WindowId,
+        rule: &RuleRef,
+        displays: &[DisplayInfo],
+    ) -> Option<DisplayInfo> {
+        // A dispatched move already took the window off the visible Space and
+        // the readback is the only remaining fact; re-checking writability
+        // there would veto the rule for the state its own write produced.
+        let in_flight = self.rule_move_in_flight(window_id);
+        let live = match self.desktop.live_window(window_id) {
+            Ok(Some(live)) => live,
+            Ok(None) => {
+                // The window vanished; a decision for a window that no longer
+                // exists has no action to apply (retain_open normally drops it).
+                self.rule_decisions.remove(window_id);
+                self.rule_move_attempts.remove(&window_id);
+                return None;
+            }
+            Err(_) if in_flight => {
+                self.spend_rule_move_attempt(window_id, rule, "window facts unreadable");
+                return None;
+            }
+            Err(_) => {
+                // Nothing was written yet, so an unreadable fact is a missing
+                // fact, not a failed action (ADR-0032).
+                self.defer_rule_action(window_id, rule, "window facts unreadable");
+                return None;
+            }
+        };
+        if !in_flight {
+            // Fullscreen/minimized/hidden windows defer until writable (Q16);
+            // Spool never exits full screen or wakes the window on its own.
+            if !live.is_layout_writable() {
+                self.defer_rule_action(window_id, rule, RULE_WINDOW_NOT_WRITABLE);
+                return None;
+            }
+            // `slot` only describes a Window Chain position; a window that
+            // cannot tile fails the whole action instead of being forced in.
+            if rule.action.slot().is_some() && !live.is_tiling_eligible() {
+                self.fail_rule_action(
+                    window_id,
+                    rule,
+                    "slot requires a tiling-eligible window; the action was not partially applied",
+                );
+                return None;
+            }
+        }
+        // Before a container exists, the origin recorded at Defer time is the
+        // only way to notice that the user moved the window while the action
+        // waited (ADR-0032).
+        if let Some(attempt) = self.rule_move_attempts.get(&window_id).copied()
+            && let Some(origin) = attempt.source_space
+            && let Ok(Some(spaces)) = self.desktop.spaces_of_window(window_id)
+            && !spaces.is_empty()
+            && !spaces.contains(&origin)
+            && !attempt
+                .target_space
+                .is_some_and(|target| spaces.contains(&target))
+        {
+            self.abandon_rule_action(window_id, rule);
+            return None;
+        }
+        let Some((source_space, container)) = self.engine.window_container_id(window_id) else {
+            // No classification has given this window a container yet. That is
+            // still a failed tick, so it spends the bounded retry instead of
+            // leaving the decision Pending forever.
+            self.spend_rule_move_attempt(window_id, rule, "window has no container identity yet");
+            return None;
+        };
+
+        // One Owner Display derivation for the window serves both the index
+        // target and the cross-display check; the engine Space is the fallback
+        // when live membership cannot be read (Q3).
+        let Some(window_display) = self.rule_window_display(displays, window_id, source_space)
+        else {
+            self.spend_rule_move_attempt(window_id, rule, "the window's display is unreadable");
+            return None;
+        };
+
+        // A dispatched attempt keeps the target it wrote: re-resolving an
+        // index after a Space reorder would compare readback to a new Space.
+        let (target_space, target_display) = if in_flight {
+            let Some(target_space) = self
+                .rule_move_attempts
+                .get(&window_id)
+                .and_then(|attempt| attempt.target_space)
+            else {
+                self.spend_rule_move_attempt(window_id, rule, "the dispatched target is missing");
+                return None;
+            };
+            let display = spool_domain::owner_display(displays, target_space)
+                .cloned()
+                .unwrap_or_else(|| window_display.clone());
+            (target_space, display)
+        } else {
+            match rule.action.space_target() {
+                Some(target) => {
+                    match self.resolve_rule_space_target(target, &window_display, displays) {
+                        Ok(resolved) => resolved,
+                        Err(RuleTargetError::Deferred(reason)) => {
+                            self.defer_rule_action(window_id, rule, &reason);
+                            return None;
+                        }
+                        Err(RuleTargetError::Failed(reason)) => {
+                            self.fail_rule_action(window_id, rule, &reason);
+                            return None;
+                        }
+                    }
+                }
+                None => (source_space, window_display.clone()),
+            }
+        };
+
+        // TODO(multi-display ticket 05): ticket 05 owns cross-display move
+        // targets, insertion and readback. Until it lands, a rule move stays on
+        // the window's own display instead of inventing a second
+        // window→display rule here.
+        if target_display.id != window_display.id {
+            self.fail_rule_action(
+                window_id,
+                rule,
+                "cross-display rule moves are not supported yet; see multi-display ticket 05",
+            );
+            return None;
+        }
+
+        // Same Space: a `slot` reorder (or a redundant `space` target) needs
+        // no platform write and no membership readback.
+        if target_space == source_space {
+            self.rule_move_attempts.remove(&window_id);
+            if let Some(slot) = rule.action.slot()
+                && self
+                    .engine
+                    .insert_window_at_slot(target_space, window_id, slot)
+                    .is_none()
+            {
+                self.fail_rule_action(
+                    window_id,
+                    rule,
+                    "the window has no Window Chain slot in its Space",
+                );
+                return None;
+            }
+            self.rule_decisions.mark_applied(window_id);
+            self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
+            return Some(target_display);
+        }
+
+        let attempt = match self.rule_move_attempts.get(&window_id).copied() {
+            Some(attempt) if attempt.source_space.is_some() => {
+                // Once the platform write is dispatched, the engine source is
+                // the Space the write started from and must still match. A
+                // Deferred attempt only records the Visible Space it was
+                // decided in; the engine may still be reclassifying after a
+                // Space transition, which is not a user action.
+                let source_matches =
+                    !attempt.dispatched || attempt.source_space == Some(source_space);
+                let layer_matches = attempt
+                    .container
+                    .is_none_or(|stored| same_container_kind(stored, container));
+                if !source_matches || !layer_matches {
+                    // The window is no longer in the Space or layer this move
+                    // started from: the user moved it or switched its layer.
+                    self.abandon_rule_action(window_id, rule);
+                    return None;
+                }
+                attempt
+            }
+            Some(attempt) => attempt,
+            None => RuleMoveAttempt {
+                source_space: Some(source_space),
+                container: Some(container),
+                target_space: None,
+                attempts: 0,
+                dispatched: false,
+            },
+        };
+
+        // Live membership is the only fact that may confirm or veto the move.
+        let live_spaces = match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) => spaces,
+            Ok(None) | Err(_) => {
+                // An unreadable readback neither confirms nor refutes the
+                // dispatched write: an in-flight move spends one bounded
+                // attempt; a move that was never dispatched simply defers.
+                if attempt.dispatched {
+                    self.spend_rule_move_attempt(
+                        window_id,
+                        rule,
+                        "live Space membership is unreadable",
+                    );
+                } else {
+                    self.defer_rule_action(window_id, rule, "live Space membership is unreadable");
+                }
+                return None;
+            }
+        };
+        if live_spaces.contains(&target_space) && !live_spaces.contains(&source_space) {
+            self.commit_rule_move(
+                window_id,
+                rule,
+                RuleMoveCommit {
+                    source_space,
+                    target_space,
+                    container,
+                    source_display: &window_display,
+                    target_display: &target_display,
+                },
+            );
+            return Some(target_display);
+        }
+        if live_spaces.is_empty() {
+            if attempt.dispatched {
+                self.spend_rule_move_attempt(window_id, rule, "live Space membership is empty");
+            } else {
+                self.defer_rule_action(window_id, rule, "live Space membership is empty");
+            }
+            return None;
+        }
+        let origin = attempt.source_space.unwrap_or(source_space);
+        if !live_spaces.contains(&origin) {
+            // Neither the target nor the Space the rule was decided in: the
+            // user moved the window while the rule was waiting, deferred or
+            // dispatched.
+            self.abandon_rule_action(window_id, rule);
+            return None;
+        }
+        if !live_spaces.contains(&source_space) {
+            // The engine still models the old Space after a transition. Let
+            // the next pass reclassify it instead of overriding the user.
+            self.defer_rule_action(
+                window_id,
+                rule,
+                "engine Space does not match live membership yet",
+            );
+            return None;
+        }
+
+        if !attempt.dispatched {
+            match self
+                .desktop
+                .move_windows_to_space(&[window_id], target_space)
+            {
+                WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {
+                    self.rule_move_attempts.insert(
+                        window_id,
+                        RuleMoveAttempt {
+                            source_space: Some(source_space),
+                            container: Some(container),
+                            target_space: Some(target_space),
+                            dispatched: true,
+                            attempts: 1,
+                        },
+                    );
+                    self.rule_decisions.mark_pending(
+                        window_id,
+                        Some("waiting for Space membership readback".into()),
+                    );
+                    self.scheduler
+                        .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+                }
+                WindowSpaceMoveOutcome::Unsupported => self.fail_rule_action(
+                    window_id,
+                    rule,
+                    "the platform cannot move windows between Spaces",
+                ),
+                WindowSpaceMoveOutcome::Failed => {
+                    self.fail_rule_action(window_id, rule, "the platform refused the Space move")
+                }
+            }
+            return None;
+        }
+
+        self.spend_rule_move_attempt(window_id, rule, "Space move was not confirmed");
+        None
+    }
+
+    /// Spend one bounded attempt. The write is never re-sent; after
+    /// [`RULE_MOVE_MAX_ATTEMPTS`] the action is terminally `Failed` with the
+    /// window left where the platform kept it (Q9).
+    fn spend_rule_move_attempt(&mut self, window_id: WindowId, rule: &RuleRef, reason: &str) {
+        let attempts = {
+            let attempt = self.rule_move_attempts.entry(window_id).or_default();
+            attempt.attempts = attempt.attempts.saturating_add(1);
+            attempt.attempts
+        };
+        if attempts >= RULE_MOVE_MAX_ATTEMPTS {
+            self.fail_rule_action(
+                window_id,
+                rule,
+                &format!("{reason}; gave up after {RULE_MOVE_MAX_ATTEMPTS} reconcile ticks"),
+            );
+            return;
+        }
+        self.rule_decisions
+            .mark_pending(window_id, Some(reason.to_owned()));
+        self.scheduler
+            .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+    }
+
+    /// Commit engine membership only after the live read confirms the move
+    /// (ADR-0013), then apply the slot and rebuild stand-ins (ADR-0024).
+    fn commit_rule_move(
+        &mut self,
+        window_id: WindowId,
+        rule: &RuleRef,
+        commit: RuleMoveCommit<'_>,
+    ) {
+        if let Err(rejection) = self.commit_confirmed_container_move(
+            commit.source_space,
+            commit.target_space,
+            commit.container,
+            commit.target_display,
+        ) {
+            self.fail_rule_action(
+                window_id,
+                rule,
+                &format!(
+                    "confirmed platform membership did not match the engine container: {rejection:?}"
+                ),
+            );
+            return;
+        }
+        if let Some(slot) = rule.action.slot()
+            && self
+                .engine
+                .insert_window_at_slot(commit.target_space, window_id, slot)
+                .is_none()
+        {
+            self.fail_rule_action(
+                window_id,
+                rule,
+                "the window has no Window Chain slot in the target Space",
+            );
+            return;
+        }
+        self.rule_move_attempts.remove(&window_id);
+        // A Snapshot Proxy belongs to the source Space; the stand-in reconcile
+        // rebuilds it in the target Visible Space (ADR-0024).
+        self.standins.dismiss(window_id);
+        self.rule_decisions.mark_applied(window_id);
+        self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
+        if matches!(
+            rule.action,
+            RuleAction::Space { follow: true, .. } | RuleAction::SpaceAtSlot { follow: true, .. }
+        ) && !self.follow_rule_move(
+            window_id,
+            commit.source_space,
+            commit.source_display,
+            commit.target_space,
+            commit.target_display,
+        ) {
+            // The Space move itself is confirmed and committed; only the
+            // follow failed, so the decision stays Applied with its own
+            // switch/verification diagnostic.
+        }
+    }
+
+    /// The engine half of a confirmed move: create the target Space only now
+    /// and move the container. Shared by the command move path and rule moves
+    /// so both apply exactly the same ADR-0013 commit.
+    fn commit_confirmed_container_move(
+        &mut self,
+        source_space: SpaceId,
+        target_space: SpaceId,
+        container: ContainerId,
+        target_display: &DisplayInfo,
+    ) -> Result<(), spool_domain::ContainerSpaceMoveRejection> {
+        self.engine.ensure_space(target_space);
+        match self.engine.move_container_to_space(
+            source_space,
+            target_space,
+            container,
+            target_display.visible_frame,
+            false,
+        ) {
+            spool_domain::ContainerSpaceMoveOutcome::Moved => Ok(()),
+            spool_domain::ContainerSpaceMoveOutcome::Rejected(rejection) => Err(rejection),
+        }
+    }
+
+    /// `follow = true`: after the move is confirmed, switch the display to the
+    /// target Space through the system transition (ADR-0033) and, on failure,
+    /// restore the source Space exactly like the container-move command.
+    fn follow_rule_move(
+        &mut self,
+        window_id: WindowId,
+        source_space: SpaceId,
+        source_display: &DisplayInfo,
+        target_space: SpaceId,
+        target_display: &DisplayInfo,
+    ) -> bool {
+        if self
+            .switch_display_to_space(target_space, target_display)
+            .is_err()
+        {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
+            return false;
+        }
+        self.apply_layout_for(target_display);
+        self.refresh_visible_split_handles();
+        self.retain_managed_standins();
+        self.sync_standin_visibility_from_current_displays();
+        if !self.verify_window_in_confirmed_space(
+            window_id,
+            target_space,
+            "followed rule move refused",
+        ) {
+            self.restore_follow_source(source_space, source_display);
+            return false;
+        }
+        true
+    }
+
+    /// Switch a display to `target_space` and adopt the new Space. The single
+    /// implementation behind Space commands, container follow and rule follow.
+    fn switch_display_to_space(
+        &mut self,
+        target_space: SpaceId,
+        display: &DisplayInfo,
+    ) -> Result<(), SpaceSwitchOutcome> {
+        match self.desktop.switch_space(target_space, &display.id) {
+            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
+                self.engine.ensure_space(target_space);
+                self.engine.switch_space(target_space);
+                self.focus_display_id = Some(display.id.clone());
+                let inventory = self.inventory_after_space_activation(target_space, display);
+                if !self.adopt_space_if_needed(target_space, display, &inventory) {
+                    self.defer_reconcile_retry();
+                }
+                Ok(())
+            }
+            outcome @ (SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed) => {
+                self.report_space_switch_failure(target_space, &display.id, outcome);
+                Err(outcome)
+            }
+        }
+    }
+
+    /// The display that owns the window, in the order spec Q3 names: the
+    /// window's live Spaces (the multi-display Owner Display seam), then the
+    /// engine Space it is classified into, then the focus display.
+    fn rule_window_display(
+        &self,
+        displays: &[DisplayInfo],
+        window_id: WindowId,
+        engine_space: SpaceId,
+    ) -> Option<DisplayInfo> {
+        self.desktop
+            .spaces_of_window(window_id)
+            .ok()
+            .flatten()
+            .filter(|spaces| !spaces.is_empty())
+            .and_then(|spaces| spool_domain::owner_display_for_any(displays, &spaces).cloned())
+            .or_else(|| spool_domain::owner_display(displays, engine_space).cloned())
+            .or_else(|| self.focus_display(displays))
+    }
+
+    /// Resolve a rule's `space` target (Q3).
+    ///
+    /// `id` exists when a readable display inventory lists it; an inventory
+    /// that could not be read is `Deferred`, never "does not exist"
+    /// (ADR-0032). `index` is the window's Owner Display's own ordinal.
+    fn resolve_rule_space_target(
+        &self,
+        target: spool_domain::RuleSpaceTarget,
+        window_display: &DisplayInfo,
+        displays: &[DisplayInfo],
+    ) -> Result<(SpaceId, DisplayInfo), RuleTargetError> {
+        match target {
+            spool_domain::RuleSpaceTarget::Id(space) => {
+                // Mirrors `resolve_space_target`'s Id branch; it cannot reuse
+                // it verbatim because only the rule path must tell an
+                // unreadable inventory (Deferred) from a readable absence
+                // (Failed).
+                if let Some(display) = spool_domain::owner_display(displays, space) {
+                    return Ok((space, display.clone()));
+                }
+                if displays.is_empty() || displays.iter().any(|display| display.spaces.is_none()) {
+                    return Err(RuleTargetError::Deferred(format!(
+                        "the Space inventory that could name #{} is unreadable",
+                        space.0
+                    )));
+                }
+                Err(RuleTargetError::Failed(format!(
+                    "Space #{} does not exist in the display inventory",
+                    space.0
+                )))
+            }
+            spool_domain::RuleSpaceTarget::Index(index) => {
+                let Some(spaces) = window_display.spaces.as_ref() else {
+                    return Err(RuleTargetError::Deferred(format!(
+                        "display {} has no readable Space inventory",
+                        window_display.id.0
+                    )));
+                };
+                let Some(space) = spool_domain::space_at_index(window_display, index) else {
+                    return Err(RuleTargetError::Failed(format!(
+                        "Space index out of range: display {} lists {} Spaces",
+                        window_display.id.0,
+                        spaces.len()
+                    )));
+                };
+                Ok((space, window_display.clone()))
+            }
+        }
+    }
+
+    /// Whether a dispatched rule move is waiting for membership readback. The
+    /// membership reconciler must leave such a window in its source Space
+    /// until the rule commits or its bounded retry fails.
+    fn rule_move_in_flight(&self, window_id: WindowId) -> bool {
+        self.rule_move_attempts
+            .get(&window_id)
+            .is_some_and(|attempt| attempt.dispatched)
     }
 
     fn note_first_window_observed(&mut self, pid: ProcessId, window_id: WindowId) -> bool {
@@ -4009,6 +4756,7 @@ where
         window_id: WindowId,
         rule: &RuleRef,
         application: RuleApplication,
+        detail: Option<&str>,
     ) {
         let mut fields = BTreeMap::new();
         fields.insert("rule".into(), rule.index.to_string());
@@ -4018,6 +4766,9 @@ where
         fields.insert("window".into(), window_id.0.to_string());
         fields.insert("action".into(), rule.action.as_str().into());
         fields.insert("result".into(), application.as_str().into());
+        if let Some(detail) = detail {
+            fields.insert("reason".into(), detail.to_owned());
+        }
         // Window titles are private facts: they never enter a diagnostic body.
         self.diagnostics.report(DiagnosticEvent::new(
             match application {

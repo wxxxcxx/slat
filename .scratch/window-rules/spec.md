@@ -1,7 +1,7 @@
 # 窗口规则（Window Rules）与规范配置文档
 
-> **Status:** `needs-info`
-> 待 owner 对[开放问题](#开放问题待-owner-拍板)逐条拍板后转 `ready-for-agent`。
+> **Status:** `ready-for-agent`
+> Owner 已于 2026-11-26 采纳[开放问题](#开放问题待-owner-拍板)的全部推荐（见 [open-questions.md](./open-questions.md)）；票 03/04 已交付并附真机证据，05/06 待做。
 > **来源：** owner 指定为下一个功能（「新开窗口自动落到该去的地方，而不是每次手拖」）；参考 i3 `for_window` 与 yabai rules；owner 追加硬约束「配置必须收敛成 JSON / TOML / YAML 兼容的纯数据结构」。
 > **决策记录：** [ADR-0036](../../docs/adr/0036-config-normalizes-to-a-plain-data-document.md)（配置归一为纯数据文档）。
 > **前置阅读：** ADR-0005（Lua 配置）、ADR-0006（布局跳过与 Manual Reconcile）、ADR-0013（跨 Space 移动在读回后提交）、ADR-0016（Known Spaces 拥有 per-Space 状态）、ADR-0017（Window Chain 与 Slot Profile）、ADR-0032（新事实优先）、ADR-0033（Space 切换走系统过渡）、ADR-0034（快照事实按显示中的 Space 取得并标注代次）、多屏 spec / [ADR-0035](../../docs/adr/0035-space-display-ownership-is-derived.md)（Owner Display 推导；本 spec 的 Space index 与窗口归属复用它）。

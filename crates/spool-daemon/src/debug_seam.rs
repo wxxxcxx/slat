@@ -56,6 +56,38 @@ pub(crate) fn system_probe_window_ids() -> Option<std::collections::BTreeSet<spo
     }
 }
 
+/// The probe helper application whose newly created windows a probe case wants
+/// the daemon to manage. A window-rule probe has to create its fixture *after*
+/// the daemon starts, so its CGWindowID cannot be in the startup id set; the
+/// helper pid is the stable thing that can be named up front.
+pub(crate) fn system_probe_helper_pid() -> Option<spool_domain::ProcessId> {
+    #[cfg(debug_assertions)]
+    {
+        std::env::var("SPOOL_SYSTEM_PROBE_HELPER_PID")
+            .ok()?
+            .trim()
+            .parse::<i32>()
+            .ok()
+            .map(spool_domain::ProcessId)
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        None
+    }
+}
+
+/// Whether this window belongs to the probe fixture.
+///
+/// No configured id set means no filter (production and ordinary probes).
+/// With one, a window is in scope when its id was named or its pid is the
+/// probe helper's.
+pub(crate) fn system_probe_allows_window(window: &spool_domain::Window) -> bool {
+    let Some(ids) = system_probe_window_ids() else {
+        return true;
+    };
+    ids.contains(&window.id) || system_probe_helper_pid() == Some(window.pid)
+}
+
 /// Explicit system-probe injection for exercising overrun accounting against a
 /// real debug daemon. Release builds always return `None`.
 pub(crate) fn system_probe_engine_loop_stall() -> Option<Duration> {

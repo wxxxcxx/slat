@@ -144,6 +144,58 @@ mod tests {
     }
 
     #[test]
+    fn list_renders_space_and_slot_targets_with_their_ordinals() {
+        let rule_set = RuleSet {
+            enabled: true,
+            adopt_existing: false,
+            rules: vec![
+                rule(
+                    Some("chat-to-second"),
+                    RuleMatch {
+                        app_name: Some("Slack".into()),
+                        ..Default::default()
+                    },
+                    RuleAction::SpaceAtSlot {
+                        target: spool_domain::RuleSpaceTarget::Index(2),
+                        slot: std::num::NonZeroUsize::new(1).unwrap(),
+                        follow: true,
+                    },
+                ),
+                rule(
+                    Some("editor-first"),
+                    RuleMatch {
+                        app_name: Some("Code".into()),
+                        ..Default::default()
+                    },
+                    RuleAction::Slot {
+                        index: std::num::NonZeroUsize::new(1).unwrap(),
+                    },
+                ),
+                rule(
+                    Some("browser-desk"),
+                    RuleMatch {
+                        app_name: Some("Safari".into()),
+                        ..Default::default()
+                    },
+                    RuleAction::Space {
+                        target: spool_domain::RuleSpaceTarget::Id(spool_domain::SpaceId(3987)),
+                        follow: false,
+                        floating: false,
+                    },
+                ),
+            ],
+        };
+        let rendered = render_rules(&rule_set);
+        assert!(
+            rendered.contains(
+                "1. chat-to-second  appName=\"Slack\" -> space index=2 slot=1 follow=true"
+            )
+        );
+        assert!(rendered.contains("2. editor-first  appName=\"Code\" -> slot=1"));
+        assert!(rendered.contains("3. browser-desk  appName=\"Safari\" -> space id=3987"));
+    }
+
+    #[test]
     fn list_with_no_rules_says_the_classifier_is_in_charge() {
         let rendered = render_rules(&RuleSet::default());
         assert!(rendered.contains("rules=0"));
