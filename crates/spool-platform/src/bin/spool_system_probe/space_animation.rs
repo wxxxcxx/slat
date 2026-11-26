@@ -267,7 +267,7 @@ fn effective_config(home: &Path, scenario: Scenario) -> Result<String, String> {
     if scenario == Scenario::System {
         return Ok("bundled defaults (no config file written)".into());
     }
-    let path = config_dir.join("init.lua");
+    let path = config_dir.join("config.toml");
     let source = if let Scenario::Stretch { duration_ms, .. } = scenario {
         format!("spaceSwitchAnimation = \"stretch\"\nspaceStretchDurationMs = {duration_ms}\n")
     } else {
