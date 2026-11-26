@@ -1236,14 +1236,18 @@ def socket_is_live(socket_path: Path, timeout: float = 0.5) -> bool:
 
 
 def socket_owner_pid(socket_path: Path) -> Optional[int]:
-    """Best-effort pid of the process holding the socket.
+    """Best-effort pid of the `spool run` process holding the socket.
 
-    `lsof` answers exactly; the `spool run` process scan is the fallback when
-    `lsof` is unavailable. An unknown pid never weakens the block.
+    `lsof -a` is required: without it the `-U` selection is OR-ed with the
+    path, so lsof lists every Unix socket in the system and the first pid is
+    unrelated (for example `loginwindow`). Multiple processes can hold the
+    path (a parent that inherited the fd), so prefer one that is actually a
+    `spool run` process. An unknown pid never weakens the block.
     """
+    lsof_pids: List[int] = []
     try:
         result = subprocess.run(
-            ["lsof", "-nP", "-U", "-Fp", str(socket_path)],
+            ["lsof", "-nP", "-a", "-U", "-Fp", str(socket_path)],
             cwd=REPO_ROOT,
             text=True,
             capture_output=True,
@@ -1255,10 +1259,16 @@ def socket_owner_pid(socket_path: Path) -> Optional[int]:
     if result is not None and result.returncode == 0:
         for line in result.stdout.splitlines():
             if line.startswith("p") and line[1:].isdigit():
-                return int(line[1:])
+                lsof_pids.append(int(line[1:]))
     daemons = external_spool_daemons()
+    daemon_pids = {int(entry["pid"]) for entry in daemons}
+    for pid in lsof_pids:
+        if pid in daemon_pids:
+            return pid
     if len(daemons) == 1:
         return int(daemons[0]["pid"])
+    if lsof_pids:
+        return lsof_pids[0]
     return None
 
 
