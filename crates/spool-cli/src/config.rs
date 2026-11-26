@@ -206,7 +206,7 @@ fn print_migration_summary(report: &MigrationReport) {
         "   Preserved {} top-level keys ({} keybindings, {} window rules)",
         report.top_level_keys, report.key_bindings, report.window_rules
     );
-    println!("   The original init.lua was not modified.");
+    println!("   The source file was not modified.");
     if let Some(backup) = &report.backup {
         println!("   Previous destination backed up to {}", backup.display());
     }

@@ -145,6 +145,31 @@ impl ConfigValue {
             ValueKind::EmptyTable => "empty".to_owned(),
         }
     }
+
+    /// First path at which this tree contains an ambiguous empty Lua table.
+    /// TOML cannot express whether it means `{}` or `[]`, so callers that
+    /// render into a data format must reject rather than guess.
+    pub(crate) fn empty_table_path(&self, path: &str) -> Option<String> {
+        match &self.kind {
+            ValueKind::EmptyTable => Some(path.to_owned()),
+            ValueKind::Object(entries) => entries
+                .iter()
+                .find_map(|entry| entry.value.empty_table_path(&field_path(path, &entry.key))),
+            ValueKind::Array(values) => values
+                .iter()
+                .enumerate()
+                .find_map(|(index, value)| value.empty_table_path(&index_path(path, index + 1))),
+            _ => None,
+        }
+    }
+
+    /// Top-level field count of a canonical object document.
+    pub(crate) fn top_level_field_count(&self) -> usize {
+        match &self.kind {
+            ValueKind::Object(entries) => entries.len(),
+            _ => 0,
+        }
+    }
 }
 
 pub(crate) fn index_path(path: &str, index: usize) -> String {

@@ -15,3 +15,17 @@ Requires: none
 - [x] CLI help 与 README 增加过渡期 `config migrate` 说明，明确它是过渡命令、将在 Lua 删除时移除。
 - [x] 测试覆盖：owner 风格的完整配置（键位 + padding + 比例 + 窗口规则）、语法/运行时错误、目标存在拒绝与 `--force` 备份、摘要键数；使用临时目录，不依赖真实 `~/.config/spool`。
 - [x] 票内跑受影响 crate 测试（`spool-config`、`spool-cli`、`spool`）与 `./scripts/check`；把结果计数写进汇报；不跑真机。
+
+## Answer
+
+Implement `spool config migrate` as evaluate-and-render with `--from` / `--to` / `--force` / `--json`. Round-trip through the TOML front-end before writing; validate the Lua tree with the single validator; reject ambiguous empty Lua tables with a field-path diagnostic (coordinator decision, 2026-11-27) and write nothing; never modify the source file.
+
+Verification performed on branch `wxxxcxx/impl-110-t01-migrate` (all exit 0, no real-machine tests):
+
+- `cargo test -p spool-config`: 98 passed, 0 failed (was 93 before 5 new migrate tests).
+- `cargo test -p spool --test config_cli`: 13 passed, 0 failed (was 9 before 4 new migrate tests).
+- `cargo test -p spool-config -p spool-cli -p spool` aggregate: 170 passed, 0 failed across all targets (98 + 55 + 13 + 3 + 1).
+- `cargo fmt --all --check`: clean. `./scripts/check`: all structural guards passed.
+- Owner-style fixture (50 chords, `padding`, `1/3` / `2/3`, `windowRules`) migrated to TOML: `config check` on the generated file prints `ok`; summary reports 10 preserved top-level keys, 50 keybindings and 1 window rule. First 20 generated TOML lines and the full summary are in the worker report to the coordinator.
+
+The owner's real `~/.config/spool/init.lua` was only read (2748 bytes, sha256 prefix `809cedfd4b9c5966`, unchanged). `Status:` stays `ready-for-agent` pending coordinator review; this ticket has no `Requires:` profile, so no evidence JSON is required.

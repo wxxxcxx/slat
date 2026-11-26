@@ -142,9 +142,18 @@ fn lua_error(error: LuaError) -> ConfigError {
             .trim_start_matches("runtime error: ")
             .to_owned(),
     };
-    let message = message
-        .find("config evaluation exceeded")
-        .map_or(message.as_str(), |start| &message[start..]);
+    // Budget hooks build a `chunk:line: config evaluation exceeded ...`
+    // message. Keep that location prefix so callers (including `config
+    // migrate`) can show an actionable `init.lua:<line>` diagnostic; only
+    // strip mlua's redundant outer "runtime error: " wrapper.
+    let message = if message.contains("config evaluation exceeded") {
+        message
+            .trim_start_matches("runtime error: ")
+            .trim_start_matches("[string ")
+            .to_owned()
+    } else {
+        message
+    };
     ConfigError::new(message)
 }
 

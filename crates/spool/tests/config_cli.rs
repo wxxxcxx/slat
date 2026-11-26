@@ -466,10 +466,7 @@ fn migrate_writes_a_loadable_toml_copy_without_touching_init_lua() {
         stdout.contains("Preserved 10 top-level keys (50 keybindings, 1 window rules)"),
         "{stdout}"
     );
-    assert!(
-        stdout.contains("original init.lua was not modified"),
-        "{stdout}"
-    );
+    assert!(stdout.contains("source file was not modified"), "{stdout}");
     // The fixture uses `local padding`, so no legacy-global warning is
     // expected; its value is copied into `spacePadding` by Lua itself.
     assert!(stderr.is_empty(), "{stderr}");
@@ -564,7 +561,11 @@ fn migrate_reports_lua_failures_without_writing_the_target() {
     for (label, script, expected) in [
         ("syntax", "containerPadding = \n", "init.lua:2"),
         ("runtime", "assert(false, 'boom')\n", "init.lua:1"),
-        ("budget", "while true do end\n", "instruction budget"),
+        (
+            "budget",
+            "while true do end\n",
+            "init.lua:1: config evaluation exceeded its instruction budget",
+        ),
         ("empty table", "keys = {}\n", "keys:"),
     ] {
         fs::write(&source, script).unwrap();

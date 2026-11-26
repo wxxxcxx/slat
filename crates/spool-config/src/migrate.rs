@@ -11,7 +11,6 @@ use crate::lua::lua_document;
 use crate::parse::{ConfigFormat, load_document, load_value};
 use crate::render::render;
 use crate::validate::validate_document;
-use crate::value::{ConfigValue, ValueKind};
 use crate::{ConfigError, ConfigFileError};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -44,7 +43,11 @@ pub fn migrate(from: &Path, to: &Path, force: bool) -> Result<MigrationReport, C
 
     let value = lua_document(&source, source_name).map_err(into_file_error)?;
     let document = validate_document(&value, source_name).map_err(into_file_error)?;
-    reject_empty_tables(&value, "")?;
+    if let Some(path) = value.empty_table_path("") {
+        return Err(ConfigFileError::new(format!(
+            "{path}: an empty Lua table is ambiguous between an empty array and an empty object; the migration cannot represent it in TOML"
+        )));
+    }
 
     let rendered = render(&value, ConfigFormat::Toml).map_err(|error| {
         ConfigFileError::new(format!(
@@ -97,7 +100,7 @@ pub fn migrate(from: &Path, to: &Path, force: bool) -> Result<MigrationReport, C
     Ok(MigrationReport {
         source: from.to_path_buf(),
         destination: to.to_path_buf(),
-        top_level_keys: top_level_field_count(&value),
+        top_level_keys: value.top_level_field_count(),
         key_bindings: document.layout.key_bindings.len(),
         window_rules: document.rule_set.rules.len(),
         backup,
@@ -106,37 +109,6 @@ pub fn migrate(from: &Path, to: &Path, force: bool) -> Result<MigrationReport, C
 
 fn into_file_error(error: ConfigError) -> ConfigFileError {
     ConfigFileError::new(error.to_string())
-}
-
-/// `EmptyTable` cannot be rendered in any data format without guessing
-/// whether the Lua author meant `{}` or `[]`. Refuse instead of inventing a
-/// rule; report the field path so the user can make the intent explicit.
-fn reject_empty_tables(value: &ConfigValue, path: &str) -> Result<(), ConfigFileError> {
-    match &value.kind {
-        ValueKind::EmptyTable => Err(ConfigFileError::new(format!(
-            "{path}: an empty Lua table is ambiguous between an empty array and an empty object; the migration cannot represent it in TOML"
-        ))),
-        ValueKind::Object(entries) => {
-            for entry in entries {
-                reject_empty_tables(&entry.value, &crate::value::field_path(path, &entry.key))?;
-            }
-            Ok(())
-        }
-        ValueKind::Array(values) => {
-            for (index, item) in values.iter().enumerate() {
-                reject_empty_tables(item, &crate::value::index_path(path, index + 1))?;
-            }
-            Ok(())
-        }
-        _ => Ok(()),
-    }
-}
-
-fn top_level_field_count(value: &ConfigValue) -> usize {
-    match &value.kind {
-        ValueKind::Object(entries) => entries.len(),
-        _ => 0,
-    }
 }
 
 #[cfg(test)]
@@ -249,7 +221,10 @@ windowRules = {
         for (source, expected) in [
             ("containerPadding = \n", "init.lua:2"),
             ("assert(false, 'boom')\n", "init.lua:1"),
-            ("while true do end\n", "instruction budget"),
+            (
+                "while true do end\n",
+                "init.lua:1: config evaluation exceeded its instruction budget",
+            ),
             ("keys = {}\n", "keys:"),
         ] {
             let from = write_source(&dir, source);
