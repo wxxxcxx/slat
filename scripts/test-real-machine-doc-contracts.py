@@ -104,6 +104,7 @@ def test_evidence_descendant_may_only_change_evidence_documents():
         [
             "scripts/check-doc-contracts",
             "scripts/test-real-machine-doc-contracts.py",
+            "docs/agents/commit-workflow.md",
         ],
     )
     assert contract_tooling_errors == [], contract_tooling_errors

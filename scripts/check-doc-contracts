@@ -263,6 +263,9 @@ SPEC_STATUS_PATHS = {
 EVIDENCE_ONLY_PATHS = {RM_DOC.relative_to(ROOT)} | SPEC_STATUS_PATHS
 POST_RUNTIME_CONTRACT_PATHS = {
     Path("AGENTS.md"),
+    # Governs how runtime commits and evidence closeouts are recorded; the
+    # post-runtime failure message points agents here.
+    Path("docs/agents/commit-workflow.md"),
     Path("docs/agents/desktop-testing.md"),
     Path("docs/agents/feature-slices.md"),
     Path("docs/agents/issue-tracker.md"),
