@@ -41,3 +41,7 @@ Requires: none
 
 - 从干净 worktree 另起实现分支；只改本票涉及的 crate，票内只跑相关 crate 测试；提交前运行 `./scripts/check`。
 - 本票不写实现代码到 spec 分支，不跑真机。
+
+## Answer
+
+实现时票面「不改 SpaceSwitching trait 签名」与「把模式传到平台」互相矛盾：票 01 只传了 mode，`spaceStretchDurationMs` 的接线在票 02 完成（协调者批准沿既有 `switch_space` seam 追加 `duration_ms` 参数，不新增 trait/RPC）。票 02 交付 `4dc0a02b`。
