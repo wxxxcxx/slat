@@ -74,9 +74,9 @@ ADR-0035），复用唯一的 `dispatch_space_move_and_readback`（平台派发 
 覆盖新 host（无 Decision、无 engine 容器）undo 后规则不再移动。
 
 **确定性证据。** `cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli -p spool-ipc`
-（286 / 86 / 509 / 54 / 17 全绿）、`./scripts/check`、`cargo fmt --all -- --check`。
+（286 / 86 / 510 / 54 / 17 全绿）、`./scripts/check`、`cargo fmt --all -- --check`。
 新增/更新测试覆盖：三种 episode 诊断条数与正文无标题、explain 六态与 status 同源、
-undo 移动/清理/重复 no-op、fresh-host 重启、`partial` 渲染与非零退出码、daemon 不可用
+undo 移动/清理/重复 no-op、fresh-host 重启、daemon `partial` 分支与 CLI 渲染/非零退出码、daemon 不可用
 退出码、IPC DTO 往返。
 
 **真机证据（runtime commit `7e85551d`，dirty=false）。**

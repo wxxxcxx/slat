@@ -23937,6 +23937,51 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
 }
 
 #[test]
+fn rules_undo_reports_partial_when_the_engine_commit_fails() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = moved_window_host(scenario, &desktop);
+    // Make the engine believe the window is already home while the platform
+    // still reports it on the target Space. The platform move then succeeds
+    // but the same-Space engine commit is rejected.
+    let (engine_space, container) = host
+        .engine
+        .window_container_id(WindowId(2))
+        .expect("the rule move gave the window a container");
+    assert_eq!(engine_space, SpaceId(2));
+    let frame = desktop.state().borrow().displays[0].visible_frame;
+    assert!(matches!(
+        host.engine
+            .move_container_to_space(SpaceId(2), SpaceId(1), container, frame, false),
+        spool_domain::ContainerSpaceMoveOutcome::Moved
+    ));
+    desktop.state().borrow_mut().move_applies_membership = true;
+
+    let report = host.undo_rule_window(WindowId(2));
+
+    assert_eq!(
+        report.outcome, "partial",
+        "a failed engine commit is not a clean move: {report:?}"
+    );
+    assert!(
+        report
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("engine membership")),
+        "{report:?}"
+    );
+    assert_eq!(
+        desktop.state().borrow().window_spaces.get(&WindowId(2)),
+        Some(&vec![SpaceId(1)]),
+        "the platform move itself did land"
+    );
+    assert_eq!(
+        host.rule_decisions.get(WindowId(2)),
+        Some(&RuleDecision::Undone)
+    );
+}
+
+#[test]
 fn rules_undo_does_not_need_a_session_decision() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();
