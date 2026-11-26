@@ -217,9 +217,9 @@ impl ProbeCase {
 
 /// Read-only or write Space topology requests used by the runner's preflight.
 ///
-/// The runner owns the decision of *which* Space to normalize to; the probe
-/// only reports the live inventory and performs one explicit switch through the
-/// same production adapter every case uses.
+/// `State` is the runner preflight's evidence read. `Switch` is a manual test
+/// setup utility only: fixture cases switch through `prepare_probe_space`, and
+/// the runner never invokes it, so a run cannot switch Space twice.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum SpaceRequest {
     State,
@@ -255,23 +255,23 @@ fn parse_probe_options(args: &[String]) -> Result<ProbeOptions, String> {
             }
             "--space-state" => {
                 if options.space.is_some() {
-                    return Err("choose one of --space-state and --switch-space".into());
+                    return Err("choose one of --space-state and --manual-switch-space".into());
                 }
                 options.space = Some(SpaceRequest::State);
             }
-            "--switch-space" => {
+            "--manual-switch-space" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| "--switch-space requires a Space ID".to_string())?;
+                    .ok_or_else(|| "--manual-switch-space requires a Space ID".to_string())?;
                 switch_space = Some(value.parse::<u64>().map_err(|_| {
-                    format!("--switch-space expects a numeric Space ID, got {value}")
+                    format!("--manual-switch-space expects a numeric Space ID, got {value}")
                 })?);
                 index += 1;
             }
-            "--space-display" => {
+            "--manual-space-display" => {
                 let value = args
                     .get(index + 1)
-                    .ok_or_else(|| "--space-display requires a display ID".to_string())?;
+                    .ok_or_else(|| "--manual-space-display requires a display ID".to_string())?;
                 space_display = Some(value.clone());
                 index += 1;
             }
@@ -282,15 +282,19 @@ fn parse_probe_options(args: &[String]) -> Result<ProbeOptions, String> {
     match (switch_space, space_display) {
         (Some(space), Some(display)) => {
             if options.space.is_some() {
-                return Err("choose one of --space-state and --switch-space".into());
+                return Err("choose one of --space-state and --manual-switch-space".into());
             }
             options.space = Some(SpaceRequest::Switch {
                 space: SpaceId(space),
                 display,
             });
         }
-        (Some(_), None) => return Err("--switch-space requires --space-display".into()),
-        (None, Some(_)) => return Err("--space-display requires --switch-space".into()),
+        (Some(_), None) => {
+            return Err("--manual-switch-space requires --manual-space-display".into());
+        }
+        (None, Some(_)) => {
+            return Err("--manual-space-display requires --manual-switch-space".into());
+        }
         (None, None) => {}
     }
     if options.space.is_some() && options.case.is_some() {

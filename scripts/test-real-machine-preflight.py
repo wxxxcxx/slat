@@ -163,23 +163,27 @@ def test_path_normalization() -> None:
     assert MODULE.normalize_repo_path("crates\\x.rs") == "crates/x.rs"
 
 
-def test_space_decision_keeps_an_ordinary_user_space() -> None:
-    decision = MODULE.decide_space_normalization(USER_STATE)
-    assert decision["action"] == "none"
-    assert decision["activeSpace"] == 3987
-    assert decision["activeKind"] == "user"
-    assert decision["target"] is None
+def test_start_space_is_recorded_verbatim() -> None:
+    assert MODULE.start_space_for_state(USER_STATE) == {"id": 3987, "kind": "user"}
+    assert MODULE.start_space_for_state(FULLSCREEN_STATE) == {
+        "id": 6162,
+        "kind": "fullscreen",
+    }
 
 
-def test_space_decision_switches_a_fullscreen_start() -> None:
-    decision = MODULE.decide_space_normalization(FULLSCREEN_STATE)
-    assert decision["action"] == "switch"
-    assert decision["activeKind"] == "fullscreen"
-    assert decision["target"] == {"display": "main", "space": 1}
+def test_canonical_space_is_the_first_user_space() -> None:
+    # A fullscreen start is prepared onto the first user Space by the probe.
+    assert MODULE.canonical_user_space(FULLSCREEN_STATE) == {
+        "display": "main",
+        "space": 1,
+    }
+    # Even from another user Space the probe canonicalises fixture cases to
+    # Space 1 and restores 3987 afterwards; the runner must not switch at all.
+    assert MODULE.canonical_user_space(USER_STATE) == {"display": "main", "space": 1}
 
 
-def test_space_decision_blocks_when_no_user_space_is_reachable() -> None:
-    state = {
+def test_canonical_space_is_none_when_unreachable() -> None:
+    no_user = {
         "active_space": 9,
         "displays": [
             {
@@ -196,58 +200,54 @@ def test_space_decision_blocks_when_no_user_space_is_reachable() -> None:
             },
         ],
     }
-    decision = MODULE.decide_space_normalization(state)
-    assert decision["action"] == "blocked"
-    assert "no ordinary user Space" in decision["reason"]
+    assert MODULE.canonical_user_space(no_user) is None
+    assert MODULE.canonical_user_space({"active_space": None, "displays": []}) is None
 
 
-def test_space_decision_blocks_unreadable_start() -> None:
-    for state in (
-        {"active_space": None, "displays": []},
-        {
-            "active_space": 4242,
-            "displays": [
-                {
-                    "id": "main",
-                    "active": True,
-                    "current_space": 4242,
-                    "spaces": [{"id": 1, "kind": "user"}],
-                }
-            ],
-        },
-    ):
-        decision = MODULE.decide_space_normalization(state)
-        assert decision["action"] == "blocked", state
+def test_run_space_preflight_records_but_never_switches() -> None:
+    calls = []
 
+    def fake_probe(arguments, event_name):
+        calls.append(list(arguments))
+        return {"event": event_name, "status": "PASS", "state": FULLSCREEN_STATE}
 
-def test_space_readback_verification() -> None:
-    after = {
-        "active_space": 1,
-        "displays": [
-            {
-                "id": "main",
-                "active": True,
-                "current_space": 1,
-                "spaces": [{"id": 1, "kind": "user"}, {"id": 2, "kind": "fullscreen"}],
-            }
-        ],
+    original = MODULE.probe_space_event
+    MODULE.probe_space_event = fake_probe
+    try:
+        record = MODULE.run_space_preflight()
+    finally:
+        MODULE.probe_space_event = original
+    assert calls == [["--space-state"]], calls
+    assert record["status"] == "PASS"
+    assert record["switched"] is False
+    assert record["switchOwner"] == "probe"
+    assert record["startSpace"] == {"id": 6162, "kind": "fullscreen"}
+    assert record["canonicalSpace"] == {"display": "main", "space": 1}
+    assert record["casePreparation"] == {
+        "owner": "probe",
+        "prepared": {"display": "main", "space": 1},
+        "required": True,
+        "restoresStartSpace": True,
     }
-    assert MODULE.verify_space_normalization(after, 1) == (True, None)
-    ok, reason = MODULE.verify_space_normalization(after, 2)
-    assert not ok and "expected 2" in reason
-    wrong_kind = {
-        "active_space": 2,
-        "displays": [
-            {
-                "id": "main",
-                "active": True,
-                "current_space": 2,
-                "spaces": [{"id": 2, "kind": "fullscreen"}],
-            }
-        ],
-    }
-    ok, reason = MODULE.verify_space_normalization(wrong_kind, 2)
-    assert not ok and "not a user Space" in reason
+
+
+def test_run_space_preflight_blocks_an_unreadable_topology() -> None:
+    def fake_probe(arguments, event_name):
+        return {
+            "event": event_name,
+            "status": "BLOCKED",
+            "reason": "display enumeration: unavailable",
+        }
+
+    original = MODULE.probe_space_event
+    MODULE.probe_space_event = fake_probe
+    try:
+        record = MODULE.run_space_preflight()
+    finally:
+        MODULE.probe_space_event = original
+    assert record["status"] == "BLOCKED"
+    assert "display enumeration" in record["reason"]
+    assert record["startSpace"] is None
 
 
 def test_daemon_conflict_message_names_pid_socket_and_command() -> None:

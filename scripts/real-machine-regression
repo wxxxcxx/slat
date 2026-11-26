@@ -978,98 +978,36 @@ def space_kind_for_state(state: Dict[str, Any], space_id: Any) -> Optional[str]:
     return None
 
 
-def decide_space_normalization(state: Dict[str, Any]) -> Dict[str, Any]:
-    """Pure decision for the start-Space preflight.
-
-    `action` is `"none"` (already ordinary), `"switch"` (target named), or
-    `"blocked"` (no honest way to reach an ordinary user Space).
-    """
+def active_display_for_state(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     displays = state.get("displays") or []
-    active_space = state.get("active_space")
-    if active_space is None:
-        return {
-            "action": "blocked",
-            "reason": "the active Space could not be read",
-            "activeSpace": None,
-            "activeKind": None,
-            "target": None,
-        }
-    active_kind = space_kind_for_state(state, active_space)
-    if active_kind is None:
-        return {
-            "action": "blocked",
-            "reason": (
-                f"active Space {active_space} is not listed in any display's "
-                "Space inventory"
-            ),
-            "activeSpace": active_space,
-            "activeKind": None,
-            "target": None,
-        }
-    if active_kind == SPACE_KIND_USER:
-        return {
-            "action": "none",
-            "reason": None,
-            "activeSpace": active_space,
-            "activeKind": active_kind,
-            "target": None,
-        }
-    active_display = next(
+    return next(
         (display for display in displays if display.get("active")),
         displays[0] if displays else None,
     )
-    if active_display is None:
-        return {
-            "action": "blocked",
-            "reason": f"active Space {active_space} is not an ordinary user Space and no display was reported",
-            "activeSpace": active_space,
-            "activeKind": active_kind,
-            "target": None,
-        }
-    for space in active_display.get("spaces") or []:
+
+
+def canonical_user_space(state: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """The first user Space in the active display's managed order.
+
+    This is the Space #100's probe-level `prepare_probe_space` moves fixture
+    cases to before creating helper windows. The runner only records it; it
+    never switches Space itself, so a run cannot switch twice for one case.
+    """
+    display = active_display_for_state(state)
+    if display is None:
+        return None
+    for space in display.get("spaces") or []:
         if space.get("kind") == SPACE_KIND_USER:
-            return {
-                "action": "switch",
-                "reason": (
-                    f"start Space {active_space} is {active_kind}; switching to the "
-                    "first ordinary user Space on the active display"
-                ),
-                "activeSpace": active_space,
-                "activeKind": active_kind,
-                "target": {
-                    "display": active_display.get("id"),
-                    "space": space.get("id"),
-                },
-            }
-    return {
-        "action": "blocked",
-        "reason": (
-            f"start Space {active_space} is {active_kind} and the active display "
-            f"{active_display.get('id')} lists no ordinary user Space"
-        ),
-        "activeSpace": active_space,
-        "activeKind": active_kind,
-        "target": None,
-    }
+            return {"display": display.get("id"), "space": space.get("id")}
+    return None
 
 
-def verify_space_normalization(
-    state: Dict[str, Any], target_space: Any
-) -> Tuple[bool, Optional[str]]:
-    """Confirm the post-switch readback really shows the target user Space."""
+def start_space_for_state(state: Dict[str, Any]) -> Dict[str, Any]:
     active_space = state.get("active_space")
-    if active_space != target_space:
-        return (
-            False,
-            f"after the switch the active Space is {active_space}, expected {target_space}",
-        )
-    kind = space_kind_for_state(state, target_space)
-    if kind != SPACE_KIND_USER:
-        return (
-            False,
-            f"after the switch Space {target_space} reports kind {kind!r}, not a user Space",
-        )
-    return True, None
+    return {
+        "id": active_space,
+        "kind": space_kind_for_state(state, active_space),
+    }
 
 
 def daemon_conflict_message(conflict: Dict[str, Any]) -> str:
@@ -1505,11 +1443,15 @@ def probe_space_event(arguments: Sequence[str], event_name: str) -> Dict[str, An
     return event
 
 
-def run_space_preflight(allow_switch: bool) -> Dict[str, Any]:
-    """Read the start Space and normalize to an ordinary user Space.
+def run_space_preflight() -> Dict[str, Any]:
+    """Record the start Space; never switch it.
 
-    `allow_switch=False` is used after an external-daemon block: the topology
-    is still recorded, but the shared desktop is never touched.
+    Space switching belongs to the probe's per-case `prepare_probe_space`
+    (#100): fixture cases move to the canonical user Space before creating
+    helper windows and restore the original afterwards. Doing it here as well
+    would switch twice per case. The runner's job is only to record the live
+    topology and the Space the probe will canonicalise to, and to block when
+    even that environment read fails.
     """
     state_event = probe_space_event(["--space-state"], "space_state")
     state = state_event.get("state") or {}
@@ -1520,97 +1462,41 @@ def run_space_preflight(allow_switch: bool) -> Dict[str, Any]:
             "reason": state_event.get("reason")
             or "the start Space topology could not be read",
             "switched": False,
+            "switchOwner": "probe",
             "startSpace": None,
             "endSpace": None,
-            "target": None,
-            "switchOutcome": None,
+            "canonicalSpace": None,
+            "casePreparation": None,
             "before": state_event,
             "after": None,
         }
-    decision = decide_space_normalization(state)
-    start_space = {
-        "id": decision.get("activeSpace"),
-        "kind": decision.get("activeKind"),
-    }
-    if decision["action"] == "none":
-        return {
-            "ran": True,
-            "status": "PASS",
-            "reason": None,
-            "switched": False,
-            "startSpace": start_space,
-            "endSpace": dict(start_space),
-            "target": None,
-            "switchOutcome": None,
-            "before": state_event,
-            "after": state_event,
-        }
-    if decision["action"] == "blocked":
-        return {
-            "ran": True,
-            "status": "BLOCKED",
-            "reason": decision["reason"],
-            "switched": False,
-            "startSpace": start_space,
-            "endSpace": None,
-            "target": None,
-            "switchOutcome": None,
-            "before": state_event,
-            "after": None,
-        }
-    target = decision["target"]
-    if not allow_switch:
-        return {
-            "ran": True,
-            "status": "BLOCKED",
-            "reason": (
-                f"{decision['reason']}; normalization was skipped because an "
-                "external daemon owns the desktop"
-            ),
-            "switched": False,
-            "startSpace": start_space,
-            "endSpace": None,
-            "target": target,
-            "switchOutcome": None,
-            "before": state_event,
-            "after": None,
-        }
-    switch_event = probe_space_event(
-        [
-            "--switch-space",
-            str(target["space"]),
-            "--space-display",
-            str(target["display"]),
-        ],
-        "space_switch",
-    )
-    after_state = switch_event.get("after") or {}
-    ok, verify_reason = (False, "the switch produced no readback")
-    if after_state:
-        ok, verify_reason = verify_space_normalization(after_state, target["space"])
-    if switch_event.get("status") != "PASS":
-        ok = False
-        verify_reason = switch_event.get("reason") or verify_reason
-    end_space = None
-    if after_state:
-        end_space = {
-            "id": after_state.get("active_space"),
-            "kind": space_kind_for_state(after_state, after_state.get("active_space")),
-        }
-    return {
+    start_space = start_space_for_state(state)
+    canonical = canonical_user_space(state)
+    record: Dict[str, Any] = {
         "ran": True,
-        "status": "PASS" if ok else "BLOCKED",
-        "reason": None
-        if ok
-        else (verify_reason or "the switch did not land on an ordinary user Space"),
-        "switched": ok and switch_event.get("outcome") != "noop",
+        "status": "PASS",
+        "reason": None,
+        "switched": False,
+        "switchOwner": "probe",
         "startSpace": start_space,
-        "endSpace": end_space,
-        "target": target,
-        "switchOutcome": switch_event.get("outcome"),
+        "endSpace": dict(start_space),
+        "canonicalSpace": canonical,
+        "casePreparation": {
+            "owner": "probe",
+            "prepared": canonical,
+            "required": canonical is not None
+            and start_space.get("id") != canonical.get("space"),
+            "restoresStartSpace": True,
+        },
         "before": state_event,
-        "after": switch_event,
+        "after": state_event,
     }
+    if canonical is None:
+        record["note"] = (
+            "the active display lists no ordinary user Space; fixture cases "
+            "will report BLOCKED through their space-prep reason"
+        )
+    return record
 
 
 CONFIG_FALLBACK_CONFIG = """\
@@ -1961,7 +1847,7 @@ def command_preflight(args: argparse.Namespace) -> int:
         evidence.mkdir(parents=True, exist_ok=True)
         cleanup_probes()
         conflict = external_daemon_conflict(socket_path)
-        space = run_space_preflight(allow_switch=conflict is None)
+        space = run_space_preflight()
         if conflict is not None:
             hard_block = daemon_conflict_message(conflict)
         elif space["status"] != "PASS":
@@ -2146,7 +2032,7 @@ def command_run(args: argparse.Namespace) -> int:
         if not initial_ok:
             raise RunnerError(f"initial cleanup failed: {initial_detail}")
         conflict = external_daemon_conflict(socket_path)
-        space = run_space_preflight(allow_switch=conflict is None)
+        space = run_space_preflight()
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(
                 "===== preflight =====\n"
@@ -2343,9 +2229,15 @@ def command_run(args: argparse.Namespace) -> int:
         "externalDaemon": manifest["preflight"].get("externalDaemon"),
         "startSpace": manifest["preflight"].get("startSpace"),
         "endSpace": (manifest["preflight"].get("space") or {}).get("endSpace"),
-        "spaceNormalized": bool(
-            (manifest["preflight"].get("space") or {}).get("switched")
+        "canonicalSpace": (manifest["preflight"].get("space") or {}).get(
+            "canonicalSpace"
         ),
+        "casePreparation": (manifest["preflight"].get("space") or {}).get(
+            "casePreparation"
+        ),
+        # The runner never switches Space; the probe's per-case preparation
+        # owns the switch (see docs/agents/real-machine-regression.md).
+        "spaceNormalized": False,
     }
     if args.json:
         print(
@@ -2378,6 +2270,11 @@ def command_run(args: argparse.Namespace) -> int:
         )
         if preflight_summary.get("startSpace"):
             print(f"start Space: {preflight_summary['startSpace']}")
+        if preflight_summary.get("canonicalSpace"):
+            print(
+                "probe canonical Space: "
+                f"{preflight_summary['canonicalSpace']} (runner does not switch)"
+            )
         print(f"status: {manifest['status']}")
         print(f"manifest: {manifest_path}")
     return exit_code_for(manifest["status"])

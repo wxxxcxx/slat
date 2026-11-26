@@ -189,20 +189,23 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - `preflight.ran`：本轮是否执行过前置检查（固定为 `true`）。
 - `preflight.socket`：检查的 socket，默认 `/tmp/spool.sock`，可用 `SPOOL_SOCKET_PATH` 覆盖。
 - `preflight.externalDaemon`：活跃的外部 daemon（`socket`、`pid`、`processes`、`suggestion`），没有则为 `null`。
-- `preflight.space`：起始 Space 证据，含 `before`/`after` 的完整显示器与 Space 拓扑、`startSpace`、`endSpace`、`target`、`switched`、`switchOutcome`。
+- `preflight.space`：起始 Space 证据，含 `before`/`after` 的完整显示器与 Space 拓扑、`startSpace`、`endSpace`、`canonicalSpace`、`casePreparation`、`switched`（runner 恒为 `false`）与 `switchOwner`（`probe`）。
 - `preflight.startSpace`：一眼可读的起始 Space `{id, kind}`。
+- `preflight.space.canonicalSpace`：探针 fixture case 会切到的规范 user Space（活动显示器 managed 顺序里的第一个 `UserDesktop`），没有则为 `null`。
+- `preflight.space.casePreparation`：`{owner: "probe", prepared, required, restoresStartSpace}`；`required` 表示起始 Space 与 `canonicalSpace` 不同，case 开始时探针会切一次。
 
 判定顺序与整轮阻断条件：
 
 1. **外部 daemon**：若配置的 socket 有进程 accept 连接（不是只看文件是否存在），说明有 daemon 不是本次 runner 拉起的。整轮直接 `BLOCKED`，退出码 `3`；每个选中 case 都写 `BLOCKED`，理由带 pid、socket 与 `spool quit` 建议。runner **不会**自动杀别人的 daemon。
-2. **起始 Space 归一**：读取活动显示器与 Space 清单。起始 Space 已经是普通 user Space 时不做任何切换；是全屏 Space 或其它非 user Space 时，切到活动显示器上的第一个 user Space，并把切换前后拓扑写入证据。切换后必须从同一读取路径回读确认 active Space 与 kind；读不到、没有可切目标或切完不匹配都整轮 `BLOCKED`，绝不假 `PASS`。
-3. 外部 daemon 阻断时仍会只读记录 Space 拓扑，但**不会**切换桌面。
+2. **起始 Space：只检查与记录，不切换**。读取活动显示器与 Space 清单，记录 `startSpace` 与探针会使用的 `canonicalSpace`。切换 Space 只有一层：探针的 `prepare_probe_space` 在创建 helper 前把 fixture case 移到规范 user Space，并在 case 结束后还原（见“前置桌面状态”）。runner 若也切一次，case 就会切两次、并在两次切换之间暴露中间状态；因此 runner 的 `switched` 恒为 `false`。拓扑完全读不到才整轮 `BLOCKED`（证据无法成立）；没有 user Space 时记录 `canonicalSpace=null`，由 case 的 `space-prep:` 理由记 `BLOCKED`。
+3. 外部 daemon 阻断时仍会只读记录 Space 拓扑，但不切换桌面。
 4. 只有以上两项通过后，才执行原有的 `RM-ENV-001` 权限/环境 preflight。
 
 验收判据（真机对照时直接照判）：
 
-- **必须切**：起始 Space 的 `kind` 不是 `user`（例如 fullscreen）。判 `preflight.space.switched == true`、`startSpace.kind != "user"`、`endSpace.kind == "user"`、`target.space` 是活动显示器上的 user Space；`run_result.preflight.spaceNormalized == true`。
-- **不该切**：起始 Space 本身是 user（例如 3987）。判 `preflight.space.switched == false`、`target == null`、`startSpace == {"id": 3987, "kind": "user"}`；后续 case 照常执行。把 user Space 当成「必须切」是错的。
+- **runner 不切**：无论起始 Space 是 user、3987 还是 fullscreen，都判 `preflight.space.switched == false`、`switchOwner == "probe"`、`run_result.preflight.spaceNormalized == false`；`startSpace` 如实记录。
+- **case 层该切**：起始 Space 与 `canonicalSpace` 不同（例如 3987→1 或 fullscreen→1）时，fixture case 的记录必须有 `spacePreparation.switched == true`、`prepared == canonicalSpace`、`original == startSpace.id`；read-only 的 `RM-ENV-001`、`RM-AX-001`、`RM-DESKTOP-001` 没有 `spacePreparation`。case 结束后桌面回到起始 Space。
+- **不能切时**：`canonicalSpace == null` 或切换 readback 不一致时，fixture case 以 `space-prep:` 开头的 reason 记 `BLOCKED`，绝不记 `PASS`。
 - **整轮阻断**：外部 daemon 占用 socket。判退出码 `3`、所有选中 case 为 `BLOCKED`、`preflight.externalDaemon` 带 pid 与 socket、reason 含 `spool quit`，并且 `manifest.json`、`cases.jsonl`、`stdout.log` 与 `preflight` 命令的 `preflight.json` 都已落盘。`BLOCKED` 不允许只留在终端里。
 
 ## 按改动选择 case（`--changed`）
