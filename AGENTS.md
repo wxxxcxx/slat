@@ -1,6 +1,6 @@
 # Agent Instructions: Spool
 
-本文档为参与 Spool 项目的 AI Agent 提供开发规范与指引。
+本文档为参与 Spool 项目的 AI Agent 提供开发规范与指引。`CLAUDE.md` 被 `.gitignore` 忽略、不随仓库分发；本地需要时创建一行 `@AGENTS.md` 即可让 Claude Code 读到本文件。
 
 ## Architecture
 
@@ -81,6 +81,20 @@ swift test --package-path .
 3. 提交前 `cargo fmt --all`；票内提交只跑相关 crate，可用 `--no-verify`。本条收窄 `## Verification` 的提交门禁：全量（workspace / swift / `./scripts/check`）只在 spec 收尾提交时跑一次——护栏在合并点跑一次就够，票内全量既慢又贵。
 4. 合并前 agent 自己 `git rebase main` 并重跑相关 crate 测试，把 rebase 结果与测试计数写进汇报；合入 main 由编排者做——冲突由写代码的人解决最便宜。
 5. 失败必须可见：任何 `return` 掉未完成工作的路径要么重试、要么计入失败计数、要么给明确诊断；不静默跳过，也不把“没做到”报成成功。反例：`graceful_restore` 枚举失败时 `return 0`，quit 于是打印干净退出。
+
+## 门禁与证据
+
+`./scripts/check` 只跑结构性护栏（workspace 边界、测试台账、IPC schema、文档契约、runner 契约），**不运行 cargo / swift 测试**；它绿灯不代表测试通过。测试门禁是 `cargo test --workspace` 与 `swift test --package-path .`，在 spec 收尾的提交上跑一次；票内跑受影响的 crate（见 `## Engineering rules`）。
+
+票的完成度以 `.scratch/<feature>/` 同目录的 `evidence-NN.json`（及 `evidence.json`）为准；`Status:` 是给人和分诊看的注记，可能与现实不同步。
+
+## 真机
+
+启动产品用 `.build/product/spool run`（后台运行，日志重定向到 `/tmp`），不要启动 `SpoolApp`。
+
+桌面是独占资源：同一时刻只有一个 agent 做真机，其余只跑确定性测试。`./scripts/real-machine-regression run` 起跑前会 preflight——外部 daemon 占用 socket 时整轮 `BLOCKED`（exit 3）并落盘证据；Space 切换只由探针 case 级完成，runner 只记录不切换。只改少数模块时先 `run --dry-run --changed <base>` 看会选中哪些 case。细节见 `docs/agents/real-machine-regression.md`。
+
+已知偶发（重跑即过，不要追）：`RM-WRITE-001`（`AXWindows` 超时）、`RM-PERF-003`（合成拖动未生效）、`RM-RECON-001`（manual reconcile 不收敛）。缺第二台显示器时 `RM-FOCUS-002`、`RM-DISPLAY-001/003/004` 记为 `BLOCKED`，属预期。
 
 ## Build
 
