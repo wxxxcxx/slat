@@ -338,6 +338,16 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Pass：成功窗口最终 `ruleApplication=applied`、`spaceId` 为目标 Space、`slot=0`（1-based slot 1），真实 live membership 只含目标 Space；`follow` 默认 false，活动 Space 不变。失败窗口 `ruleApplication=failed`、`ruleDetail` 含 `out of range`，且真实 live membership 仍含源 Space、不含目标 Space。显示器没有第二个 user Space 时是 `BLOCKED`，不是 `PASS`。
 - Evidence boundary：缺少 accessibility、没有至少两个 managed Space、helper 窗口无法创建、外部 daemon 占用 socket/全局热键、或 `dump` 始终读不到窗口时为 `BLOCKED`/`UNVERIFIED`；不得把规则 daemon 的 deterministic 测试当作本 case 的 `PASS`。
 
+### RM-RULES-002 — Window rules ignore a real window
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、gui-session
+- Capability：Window rules ignore a real window
+
+- Method：写一份临时 `init.lua`，规则用 `bundleId = "com.example.spool.system.probe"` 与窗口标题匹配并执行 `ignore = true`。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建一个带该标题的真实 helper 窗口；从 daemon 日志读到 applied 的 ignore 裁决，并轮询 `dump` 确认该窗口从未成为受管行，同时用 live facts 证明窗口仍然存在。
+- Pass：daemon 记录该窗口的 `action=ignore`、`result=applied` 裁决；窗口在轮询期间从未出现在 `dump` 的受管窗口里；窗口的 live facts 仍可读（没有消失）。bundle id 读取失败会让规则 unresolved、裁决不出现，从而判为 FAIL。
+- Evidence boundary：缺少 accessibility、helper 无法创建窗口、外部 daemon 占用 socket/热键、或 live facts 始终读不到时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
+
 ### RM-DISPLAY-001 — Multi-display restore ownership
 
 - Class：desktop-disruptive

@@ -133,10 +133,11 @@ enum ProbeCase {
     DisplayMoveRejection,
     FocusDisplay,
     Rules,
+    RulesIgnore,
 }
 
 impl ProbeCase {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 22] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -158,6 +159,7 @@ impl ProbeCase {
         Self::DisplayMoveRejection,
         Self::FocusDisplay,
         Self::Rules,
+        Self::RulesIgnore,
     ];
 
     fn id(self) -> &'static str {
@@ -183,6 +185,7 @@ impl ProbeCase {
             Self::DisplayMoveRejection => "RM-DISPLAY-004",
             Self::FocusDisplay => "RM-FOCUS-002",
             Self::Rules => "RM-RULES-001",
+            Self::RulesIgnore => "RM-RULES-002",
         }
     }
 
@@ -272,7 +275,10 @@ use reconcile::probe_manual_reconcile;
 use restore_probes::{
     ProbeDiagnostics, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
 };
-use rules::{RuleSpacePrep, prepare_rule_space, probe_window_rules, restore_rule_space};
+use rules::{
+    RuleSpacePrep, prepare_rule_space, probe_window_rule_ignore, probe_window_rules,
+    restore_rule_space,
+};
 use split_space_move_probes::probe_window_chain_space_move;
 
 fn main() {
@@ -656,13 +662,14 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     }
     // A fullscreen Space makes AXWindows list only that Space; a rule case
     // must run from a user Space before the helper windows are created.
-    let rule_original_space = if case == Some(ProbeCase::Rules) {
-        match prepare_rule_space(&desktop)? {
-            RuleSpacePrep::Ready { original } => Some(original),
-            RuleSpacePrep::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
+    let rule_original_space = match case {
+        Some(ProbeCase::Rules) | Some(ProbeCase::RulesIgnore) => {
+            match prepare_rule_space(&desktop, case == Some(ProbeCase::Rules))? {
+                RuleSpacePrep::Ready { original } => Some(original),
+                RuleSpacePrep::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
+            }
         }
-    } else {
-        None
+        _ => None,
     };
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
@@ -748,7 +755,7 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     if case == Some(ProbeCase::InputSlotDrag) {
         open.arg("--slot-drag-fixture");
     }
-    if case == Some(ProbeCase::Rules) {
+    if matches!(case, Some(ProbeCase::Rules | ProbeCase::RulesIgnore)) {
         open.arg("--rule-fixture")
             .arg(root.join("rule-create-window"))
             .arg(root.join("rule-new-window-id"));
@@ -1234,6 +1241,12 @@ fn run_selected_case(
             probe_window_chain_space_move(fixture.desktop, fixture.window_ids, fixture.root)
         }
         ProbeCase::Rules => probe_window_rules(
+            fixture.desktop,
+            fixture.window_ids,
+            fixture.helper_pid,
+            fixture.root,
+        ),
+        ProbeCase::RulesIgnore => probe_window_rule_ignore(
             fixture.desktop,
             fixture.window_ids,
             fixture.helper_pid,

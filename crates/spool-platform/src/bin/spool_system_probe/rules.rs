@@ -2,6 +2,7 @@
 //! a target Space and slot, and a rule that cannot resolve its target leaves
 //! the window in place with a readable failure.
 
+use super::focus_floating_probes::FrameInventory;
 use super::restore_probes::{
     probe_socket_path, send_probe_rpc, spawn_rule_probe_daemon, wait_for_child_exit,
     wait_for_live_socket, wait_for_log_stage,
@@ -29,7 +30,10 @@ pub(super) enum RuleSpacePrep {
 /// user Space is unreadable while a fullscreen Space is current. The case
 /// switches to a user Space first (restoring the original afterwards) and
 /// records BLOCKED when the display cannot offer a source and a target.
-pub(super) fn prepare_rule_space(desktop: &SystemDesktop) -> Result<RuleSpacePrep, ProbeFailure> {
+pub(super) fn prepare_rule_space(
+    desktop: &SystemDesktop,
+    require_target: bool,
+) -> Result<RuleSpacePrep, ProbeFailure> {
     let displays = desktop
         .displays()
         .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
@@ -56,9 +60,10 @@ pub(super) fn prepare_rule_space(desktop: &SystemDesktop) -> Result<RuleSpacePre
         .iter()
         .filter(|space| space.kind == SpaceType::UserDesktop)
         .collect::<Vec<_>>();
-    if user_spaces.len() < 2 {
+    let required = if require_target { 2 } else { 1 };
+    if user_spaces.len() < required {
         return Ok(RuleSpacePrep::Skip(format!(
-            "multi-space: display {} lists {} user Space(s); a source and a target are required",
+            "multi-space: display {} lists {} user Space(s); {required} required",
             display.id.0,
             user_spaces.len()
         )));
@@ -107,6 +112,123 @@ pub(super) fn restore_rule_space(desktop: &SystemDesktop, original: SpaceId) {
         original.0,
         desktop.current_space(&display.id).ok().flatten()
     );
+}
+
+const IGNORE_TITLE: &str = "Spool Rules Probe Ignore";
+const IGNORE_BUNDLE_ID: &str = "com.example.spool.system.probe";
+
+/// RM-RULES-002: an `ignore` rule keeps a real helper window unmanaged, and
+/// matching it by per-pid `bundleId` proves the real bundle-id read.
+pub(super) fn probe_window_rule_ignore(
+    desktop: &SystemDesktop,
+    fixture_window_ids: &[WindowId],
+    helper_pid: ProcessId,
+    root: &Path,
+) -> Result<ProbeOutcome, ProbeFailure> {
+    let config = format!(
+        r#"keys = {{}}
+windowRules = {{
+  rules = {{
+    {{ name = "rules-ignore", match = {{ bundleId = "{IGNORE_BUNDLE_ID}", title = "{IGNORE_TITLE}" }}, action = {{ ignore = true }} }},
+  }},
+}}
+"#
+    );
+    fs::write(root.join("init.lua"), config)
+        .map_err(|error| format!("write ignore rule config: {error}"))?;
+    let socket = probe_socket_path("rules-ignore");
+    let daemon_path = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
+        .map(PathBuf::from)
+        .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
+    let mut daemon =
+        spawn_rule_probe_daemon(&daemon_path, fixture_window_ids, helper_pid, root, &socket)?;
+
+    let result = run_ignore_phase(desktop, root, &socket);
+    let _ = send_probe_rpc(
+        &socket,
+        r#"{"id":"rules-ignore-quit","method":"quit"}"#,
+        RULES_RPC_TIMEOUT,
+    );
+    let _ = wait_for_child_exit(&mut daemon, Duration::from_secs(8));
+    let _ = fs::remove_file(&socket);
+    result
+}
+
+fn run_ignore_phase(
+    desktop: &SystemDesktop,
+    root: &Path,
+    socket: &Path,
+) -> Result<ProbeOutcome, ProbeFailure> {
+    wait_for_live_socket(socket, RULES_START_TIMEOUT)?;
+    wait_for_log_stage(
+        &root.join("daemon.log"),
+        "run_loop_enter",
+        RULES_START_TIMEOUT,
+    )?;
+    wait_for_initial_reconcile(socket)?;
+
+    let window_id = create_helper_window(root, IGNORE_TITLE)?;
+    probe_log!("rules_ignore_window={}", window_id.0);
+    wait_for_rule_log(root, window_id, "ignore")?;
+    probe_log!("rules_ignore_decision=applied window:{}", window_id.0);
+
+    // The ignored window must never become a managed dump row, while the real
+    // window stays open on its source Space.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while Instant::now() < deadline {
+        let response = send_probe_rpc(
+            socket,
+            r#"{"id":"rules-ignore-dump","method":"dump"}"#,
+            RULES_RPC_TIMEOUT,
+        )?;
+        let value: serde_json::Value = serde_json::from_str(&response).map_err(|error| {
+            ProbeFailure::Failed(format!("parse ignore dump: {error}: {response}"))
+        })?;
+        let data = value.get("data").unwrap_or(&value);
+        if dump_window(data, window_id).is_some() {
+            return Err(ProbeFailure::Failed(format!(
+                "the ignore rule left window #{} managed in the dump",
+                window_id.0
+            )));
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    // The single-window existence fact comes from the WindowServer inventory,
+    // not the shared AX snapshot generation.
+    let windows = desktop
+        .frame_inventory()
+        .map_err(|error| ProbeFailure::Failed(format!("window inventory: {error}")))?;
+    if !windows.iter().any(|window| window.id == window_id) {
+        return Err(ProbeFailure::Failed(
+            "the ignored window disappeared instead of staying open".into(),
+        ));
+    }
+    probe_log!("rules_ignore_window_still_open=true");
+    Ok(ProbeOutcome::Passed)
+}
+
+fn wait_for_rule_log(root: &Path, window_id: WindowId, action: &str) -> Result<(), ProbeFailure> {
+    let window_needle = format!("\"window\":\"{}\"", window_id.0);
+    let action_needle = format!("\"action\":\"{action}\"");
+    let deadline = Instant::now() + RULES_RESULT_TIMEOUT;
+    while Instant::now() < deadline {
+        if let Ok(log) = fs::read_to_string(root.join("daemon.log")) {
+            let applied = log.lines().any(|line| {
+                line.contains("window rule decision")
+                    && line.contains(&window_needle)
+                    && line.contains(&action_needle)
+                    && line.contains("\"result\":\"applied\"")
+            });
+            if applied {
+                return Ok(());
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(ProbeFailure::Failed(format!(
+        "the daemon never recorded an applied {action} rule decision for window #{}",
+        window_id.0
+    )))
 }
 
 pub(super) fn probe_window_rules(
