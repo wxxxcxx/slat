@@ -446,8 +446,19 @@ where
     first_window_by_pid: BTreeMap<ProcessId, WindowId>,
     /// Whether windows that existed when the daemon started have been marked
     /// as not adopted. With `adoptExisting = false` they never enter the rule
-    /// pipeline; the baseline supplies their terminal NoMatch decisions.
+    /// pipeline; the baseline supplies their terminal decisions.
     rule_baseline_ready: bool,
+    /// Windows the first readable inventory saw when the daemon started.
+    ///
+    /// This is not a Decision: `dump`/`explain` use it to label a rule verdict
+    /// as `startup` or `new`. The startup adoption boundary itself lives in the
+    /// `NotAdopted` decisions and [`Self::rule_startup_adoptable`].
+    rule_startup_windows: BTreeSet<WindowId>,
+    /// Startup windows whose live Space membership proved a currently visible
+    /// Space during the baseline. A startup window missing from this set had
+    /// an unreadable membership then; it may only be adopted after a later
+    /// readable pass proves the same visibility.
+    rule_startup_adoptable: BTreeSet<WindowId>,
     /// One move episode per window: the Space the engine held it in when the
     /// platform move was dispatched, how many readback ticks it has waited,
     /// and whether the platform write already happened. Bounded retry turns a
@@ -479,6 +490,11 @@ struct RuleMoveAttempt {
     /// Whether `move_windows_to_space` was already dispatched. Retries only
     /// read membership; they never re-send the write.
     dispatched: bool,
+    /// The window was fullscreen when this attempt deferred. Leaving full
+    /// screen moves the window from its dedicated fullscreen Space back to a
+    /// user Space; that membership change is the transition the rule waited
+    /// for, not a user move, so the origin is re-based instead of abandoned.
+    deferred_fullscreen: bool,
 }
 
 /// Whether two container identities describe the same layer membership.
@@ -732,15 +748,20 @@ where
             rule_decisions: RuleDecisionLedger::new(),
             first_window_by_pid: BTreeMap::new(),
             rule_baseline_ready: false,
+            rule_startup_windows: BTreeSet::new(),
+            rule_startup_adoptable: BTreeSet::new(),
             rule_move_attempts: BTreeMap::new(),
         }
     }
 
     /// Installs the window-rule configuration this daemon reads at startup.
-    /// With `adoptExisting = false` the first reconcile baselines the windows
-    /// that already exist so they never enter the rule pipeline.
+    ///
+    /// The first readable inventory (the baseline) decides which windows
+    /// existed before the daemon started. With `adoptExisting = false` they
+    /// are marked not adopted; with `true`, only the ones on a currently
+    /// visible Space are left for rule evaluation (ADR-0034).
     pub(crate) fn set_rule_set(&mut self, rule_set: RuleSet) {
-        self.rule_baseline_ready = rule_set.adopt_existing;
+        self.rule_baseline_ready = false;
         self.rule_set = rule_set;
     }
 
@@ -2779,6 +2800,25 @@ where
         dump_space
     }
 
+    /// Whether a window's rule verdict came from startup adoption or from
+    /// appearing after the daemon started.
+    ///
+    /// `None` when window rules are off (disabled or no rules configured):
+    /// there is no verdict whose origin could be labelled.
+    fn rule_source_label(&self, window_id: WindowId) -> Option<String> {
+        if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
+            return None;
+        }
+        Some(
+            if self.rule_startup_windows.contains(&window_id) {
+                "startup"
+            } else {
+                "new"
+            }
+            .to_owned(),
+        )
+    }
+
     fn dump_window(
         &self,
         space: SpaceId,
@@ -2851,6 +2891,7 @@ where
                 detail.clone(),
             ),
         };
+        let rule_source = self.rule_source_label(window_id);
 
         spool_ipc::DumpWindow {
             window_id: window_id.0,
@@ -2890,6 +2931,7 @@ where
             rule,
             rule_application,
             rule_detail,
+            rule_source,
         }
     }
 
@@ -3918,6 +3960,13 @@ where
         let mut open = inventory.clone();
         open.extend(self.engine.managed_window_ids());
         self.rule_decisions.retain_open(&open);
+        // A window id can be reused after its window closes; dropping a stale
+        // startup id keeps `ruleSource` honest instead of labelling the new
+        // window as one that existed at startup.
+        self.rule_startup_windows
+            .retain(|window_id| open.contains(window_id));
+        self.rule_startup_adoptable
+            .retain(|window_id| open.contains(window_id));
         self.rule_move_attempts
             .retain(|window_id, _| open.contains(window_id));
         self.engine.retain_rule_class_overrides(&open);
@@ -3995,22 +4044,118 @@ where
         }
     }
 
-    /// Mark the windows that already exist as not adopted.
+    /// Record the windows that existed when the daemon started.
     ///
     /// `adoptExisting = false` is the safe default: a daemon restart must not
-    /// reorder the desktop. Returns false when the inventory could not be
+    /// reorder the desktop, so every startup window gets a terminal
+    /// `NotAdopted` decision. With `adoptExisting = true` only windows whose
+    /// live Space membership names a currently visible Space are left for the
+    /// rule pass. A window on another Space has no current AX facts
+    /// (ADR-0034): adopting it would mean guessing its Space or matching
+    /// retained facts, so it is marked `NotAdopted` instead.
+    ///
+    /// Returns false when the inventory or the visible-Space set could not be
     /// read, so rules wait for a readable pass instead of adopting windows
     /// they should leave alone.
     fn ensure_rule_baseline(&mut self) -> bool {
         let Ok(windows) = self.desktop.windows(WindowFilterOptions::all(), None) else {
             return false;
         };
+        let visible_spaces = if self.rule_set.adopt_existing {
+            match self.current_visible_spaces() {
+                Some(spaces) => spaces,
+                None => return false,
+            }
+        } else {
+            BTreeSet::new()
+        };
+        let mut evaluated = 0usize;
+        let mut not_adopted = 0usize;
+        let mut membership_unreadable = 0usize;
+        let mut outside_layer_scope = 0usize;
         for window in windows {
-            self.rule_decisions
-                .insert(window.id, RuleDecision::NotAdopted);
+            let window_id = window.id;
+            self.rule_startup_windows.insert(window_id);
+            if !self.rule_set.adopt_existing {
+                self.rule_decisions
+                    .insert(window_id, RuleDecision::NotAdopted);
+                not_adopted += 1;
+                continue;
+            }
+            // Rules only consider normal-layer windows; other startup windows
+            // need no decision because they can never become candidates.
+            if window.layer != WindowLayer::Normal
+                || !crate::debug_seam::system_probe_allows_window(&window)
+            {
+                outside_layer_scope += 1;
+                continue;
+            }
+            match self.desktop.spaces_of_window(window_id) {
+                Ok(Some(spaces)) => {
+                    if spaces.iter().any(|space| visible_spaces.contains(space)) {
+                        self.rule_startup_adoptable.insert(window_id);
+                        evaluated += 1;
+                    } else {
+                        self.rule_decisions
+                            .insert(window_id, RuleDecision::NotAdopted);
+                        not_adopted += 1;
+                    }
+                }
+                // A failed read is not "no Space" (ADR-0032): record no
+                // decision and let a later readable pass decide.
+                Ok(None) | Err(_) => membership_unreadable += 1,
+            }
         }
         self.rule_baseline_ready = true;
+        self.report_rule_startup_adoption(
+            evaluated,
+            not_adopted,
+            membership_unreadable,
+            outside_layer_scope,
+        );
         true
+    }
+
+    /// The Spaces a display was showing when the daemon started.
+    ///
+    /// `None` means no display reported a current Space, which is an
+    /// unreadable visible-Space set rather than an empty desktop.
+    fn current_visible_spaces(&self) -> Option<BTreeSet<SpaceId>> {
+        let displays = self.desktop.displays().ok()?;
+        let spaces = displays
+            .iter()
+            .filter_map(|display| display.current_space)
+            .collect::<BTreeSet<_>>();
+        (!spaces.is_empty()).then_some(spaces)
+    }
+
+    /// One startup diagnostic that says why existing windows were or were not
+    /// adopted. A window title never enters it.
+    fn report_rule_startup_adoption(
+        &self,
+        evaluated: usize,
+        not_adopted: usize,
+        membership_unreadable: usize,
+        outside_layer_scope: usize,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "adoptExisting".into(),
+            self.rule_set.adopt_existing.to_string(),
+        );
+        fields.insert("evaluated".into(), evaluated.to_string());
+        fields.insert("notAdopted".into(), not_adopted.to_string());
+        fields.insert(
+            "membershipUnreadable".into(),
+            membership_unreadable.to_string(),
+        );
+        fields.insert("outsideLayerScope".into(), outside_layer_scope.to_string());
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "window rule startup adoption",
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
     /// The current facts of every window a rule could act on.
@@ -4071,6 +4216,9 @@ where
             self.retry_deferred_rule_action(window_id, &decision, live);
             return;
         }
+        if !self.startup_window_may_be_evaluated(window_id) {
+            return;
+        }
         let first_window = self.note_first_window_observed(live.window.pid, window_id);
         let bundle_id = match self.desktop.application_bundle_id(live.window.pid) {
             Ok(bundle_id) => FactValue::Known(bundle_id),
@@ -4094,13 +4242,56 @@ where
                     name,
                     action,
                 };
-                if live.is_layout_writable() {
-                    self.apply_rule_action(window_id, rule, visible_space);
-                } else {
+                // Only a `space`/`slot` action writes the window or its
+                // membership, so only it waits for writability. `ignore` and
+                // `floating` are session class overrides: they can be decided
+                // while a window is fullscreen, minimized or hidden, and
+                // Spool never exits full screen or wakes the window to apply
+                // them (Q16).
+                if rule.action.is_move() && !live.is_layout_writable() {
                     self.remember_rule_move_origin(window_id, visible_space);
+                    if live.is_full_screen {
+                        self.rule_move_attempts
+                            .entry(window_id)
+                            .or_default()
+                            .deferred_fullscreen = true;
+                    }
                     self.defer_rule_action(window_id, &rule, RULE_WINDOW_NOT_WRITABLE);
+                } else {
+                    self.apply_rule_action(window_id, rule, visible_space);
                 }
             }
+        }
+    }
+
+    /// Resolve a startup window whose membership was unreadable during the
+    /// baseline before letting it enter rule evaluation.
+    ///
+    /// A window is adoptable only if a current read proves it is on a visible
+    /// Space. A readable non-visible membership becomes terminal `NotAdopted`;
+    /// an unreadable one records nothing and waits, so a minimized window on a
+    /// hidden Space can never slip into adoption later (ADR-0032/ADR-0034).
+    fn startup_window_may_be_evaluated(&mut self, window_id: WindowId) -> bool {
+        if !self.rule_set.adopt_existing
+            || !self.rule_startup_windows.contains(&window_id)
+            || self.rule_startup_adoptable.contains(&window_id)
+        {
+            return true;
+        }
+        let Some(visible) = self.current_visible_spaces() else {
+            return false;
+        };
+        match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) if spaces.iter().any(|space| visible.contains(space)) => {
+                self.rule_startup_adoptable.insert(window_id);
+                true
+            }
+            Ok(Some(_)) => {
+                self.rule_decisions
+                    .insert(window_id, RuleDecision::NotAdopted);
+                false
+            }
+            Ok(None) | Err(_) => false,
         }
     }
 
@@ -4118,17 +4309,16 @@ where
         else {
             return;
         };
-        if live.is_layout_writable() {
-            if rule.action.is_move() {
-                // The post-classification pass owns move actions. A
-                // `space` + `floating` action still owes the class override
-                // the classifier reads; `apply_rule_action` did not run on the
-                // pass that only recorded Deferred.
-                self.apply_action_class_override(window_id, rule.action);
-                self.rule_decisions.mark_pending(window_id, None);
-            } else {
-                self.apply_rule_action(window_id, rule.clone(), None);
-            }
+        if !live.is_layout_writable() {
+            return;
+        }
+        if rule.action.is_move() {
+            // The post-classification pass owns move actions. A
+            // `space` + `floating` action still owes the class override the
+            // classifier reads; `apply_rule_action` did not run on the pass
+            // that only recorded Deferred.
+            self.apply_action_class_override(window_id, rule.action);
+            self.rule_decisions.mark_pending(window_id, None);
         }
     }
 
@@ -4325,6 +4515,15 @@ where
             // Fullscreen/minimized/hidden windows defer until writable (Q16);
             // Spool never exits full screen or wakes the window on its own.
             if !live.is_layout_writable() {
+                // Remember a fullscreen deferral so leaving full screen can
+                // re-base the origin. A later tick must not clear it just
+                // because AX briefly reports the window as unwritable.
+                if live.is_full_screen {
+                    self.rule_move_attempts
+                        .entry(window_id)
+                        .or_default()
+                        .deferred_fullscreen = true;
+                }
                 self.defer_rule_action(window_id, rule, RULE_WINDOW_NOT_WRITABLE);
                 return None;
             }
@@ -4351,8 +4550,37 @@ where
                 .target_space
                 .is_some_and(|target| spaces.contains(&target))
         {
-            self.abandon_rule_action(window_id, rule);
-            return None;
+            // Leaving full screen returns the window from its dedicated
+            // fullscreen Space to a user Space. That membership change is the
+            // transition the rule waited for, not a user move; a user move
+            // would land outside the visible Spaces and stays abandoned.
+            let visible_spaces = displays
+                .iter()
+                .filter_map(|display| display.current_space)
+                .collect::<BTreeSet<_>>();
+            let fullscreen_transition = attempt.deferred_fullscreen
+                && !live.is_full_screen
+                && spaces.iter().any(|space| visible_spaces.contains(space));
+            if fullscreen_transition {
+                // Re-base the episode on the visible Space the window landed
+                // in. The engine may still model the fullscreen Space for a
+                // tick; the normal "engine Space does not match live
+                // membership yet" defer keeps the action alive until it
+                // reclassifies. The container belonged to the fullscreen
+                // Space, so it is cleared with the origin.
+                let landed = spaces
+                    .iter()
+                    .find(|space| visible_spaces.contains(space))
+                    .copied();
+                if let Some(attempt) = self.rule_move_attempts.get_mut(&window_id) {
+                    attempt.source_space = landed;
+                    attempt.container = None;
+                    attempt.deferred_fullscreen = false;
+                }
+            } else {
+                self.abandon_rule_action(window_id, rule);
+                return None;
+            }
         }
         let Some((source_space, container)) = self.engine.window_container_id(window_id) else {
             // No classification has given this window a container yet. That is
@@ -4467,6 +4695,7 @@ where
                 target_space: None,
                 attempts: 0,
                 dispatched: false,
+                deferred_fullscreen: false,
             },
         };
 
@@ -4544,6 +4773,7 @@ where
                             target_space: Some(target_space),
                             dispatched: true,
                             attempts: 1,
+                            deferred_fullscreen: false,
                         },
                     );
                     self.rule_decisions.mark_pending(
@@ -4991,8 +5221,32 @@ where
             notes.push("no rule decision recorded yet".into());
         }
         if matches!(raw_decision, Some(RuleDecision::NotAdopted)) {
+            if self.rule_set.adopt_existing {
+                notes.push(
+                    "the window existed when the daemon started but was outside the visible Space; ADR-0034 gives it no current AX facts, so it was not adopted (its Space was not guessed)"
+                        .into(),
+                );
+            } else {
+                notes.push(
+                    "the window existed when the daemon started; adoptExisting=false, so rules did not evaluate it"
+                        .into(),
+                );
+            }
+        }
+        let source = self.rule_source_label(window_id);
+        if source.as_deref() == Some("startup")
+            && matches!(
+                raw_decision,
+                Some(RuleDecision::Matched {
+                    application: RuleApplication::Pending
+                        | RuleApplication::Applied
+                        | RuleApplication::Deferred,
+                    ..
+                })
+            )
+        {
             notes.push(
-                "the window existed when the daemon started; adoptExisting=false, so rules did not evaluate it"
+                "adopted at startup: the window existed when the daemon started and adoptExisting=true"
                     .into(),
             );
         }
@@ -5006,6 +5260,7 @@ where
             managed,
             rules_enabled: self.rule_set.enabled,
             undone,
+            source,
             facts,
             decision,
             notes,

@@ -134,7 +134,7 @@ fn write_window(output: &mut String, window: &DumpWindow, widths: &WindowWidths)
     .unwrap();
     writeln!(
         output,
-        "{DETAIL_INDENT}pid={}  onscreen={}  {}  visible={}  space=#{}  display={}  owner={}  live={}  standin-real={}  parked-at={}  slot-profile={}  ignored={}  {}  {}",
+        "{DETAIL_INDENT}pid={}  onscreen={}  {}  visible={}  space=#{}  display={}  owner={}  live={}  standin-real={}  parked-at={}  slot-profile={}  ignored={}  {}  {}  {}",
         optional_number(window.pid),
         yes_no(window.onscreen),
         facts_label(window),
@@ -152,6 +152,7 @@ fn write_window(output: &mut String, window: &DumpWindow, widths: &WindowWidths)
         window.ignore_reason.as_deref().unwrap_or("-"),
         rule_label(window),
         rule_result_label(window),
+        rule_source_label(window),
     )
     .unwrap();
 }
@@ -175,6 +176,15 @@ fn rule_result_label(window: &DumpWindow) -> String {
         Some(detail) => format!("ruleResult={result} ({detail})"),
         None => format!("ruleResult={result}"),
     }
+}
+
+/// `ruleSource=startup|new|-`: whether the verdict came from startup adoption
+/// or from a window that appeared after the daemon started.
+fn rule_source_label(window: &DumpWindow) -> String {
+    format!(
+        "ruleSource={}",
+        window.rule_source.as_deref().unwrap_or("-")
+    )
 }
 
 fn pad(value: impl AsRef<str>, width: usize) -> String {
@@ -379,6 +389,19 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn rule_source_renders_startup_adoption_and_new_windows() {
+        let mut window = tiling_window(7, 0, false);
+        assert_eq!(super::rule_source_label(&window), "ruleSource=-");
+        window.rule_source = Some("startup".into());
+        assert_eq!(super::rule_source_label(&window), "ruleSource=startup");
+        let output = render_dump(&single_space(vec![window.clone()]));
+        assert!(output.contains("ruleSource=startup"), "{output}");
+        window.rule_source = Some("new".into());
+        let output = render_dump(&single_space(vec![window]));
+        assert!(output.contains("ruleSource=new"), "{output}");
+    }
+
     fn rect(x: f64, y: f64, width: f64, height: f64) -> DumpRect {
         DumpRect::new(x, y, width, height)
     }
@@ -410,6 +433,7 @@ pub(crate) mod tests {
             rule: None,
             rule_application: None,
             rule_detail: None,
+            rule_source: None,
         }
     }
 
@@ -440,6 +464,7 @@ pub(crate) mod tests {
             rule: None,
             rule_application: None,
             rule_detail: None,
+            rule_source: None,
         }
     }
 

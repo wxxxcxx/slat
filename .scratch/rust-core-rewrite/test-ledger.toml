@@ -527,8 +527,8 @@ legacy_declaration_count = 9
 contracts = ["windowclassifiertests-1"]
 owner = "19"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/floating.rs layer/on-screen gates, subrole routing, stage-two resize check, and WindowFacts projection tests" ]
-evidence = [ "cargo test -p spool-domain floating::tests", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/floating.rs layer/on-screen gates, subrole routing, stage-two resize check, and WindowFacts projection tests", "renamed test identity: crates/spool-daemon/src/engine_host/tests.rs::a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writable -> crates/spool-daemon/src/engine_host/tests.rs::a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_full_screen; window rules ticket 06 narrowed deferral to space/slot moves, so ignore/floating class overrides apply while a window is fullscreen, minimized or hidden" ]
+evidence = [ "cargo test -p spool-domain floating::tests", "cargo test -p spool-daemon engine_host::tests", "./scripts/test-system" ]
 coverage_retained = true
 
 

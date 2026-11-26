@@ -21270,6 +21270,14 @@ fn rule_set(rules: Vec<WindowRule>) -> RuleSet {
     }
 }
 
+fn startup_rule_set(rules: Vec<WindowRule>) -> RuleSet {
+    RuleSet {
+        enabled: true,
+        adopt_existing: true,
+        rules,
+    }
+}
+
 fn host_with_scripted_rules(
     scenario: ScriptedScenario,
     rules: RuleSet,
@@ -21781,9 +21789,10 @@ fn a_title_regex_rule_reads_only_current_facts() {
 }
 
 #[test]
-fn a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writable() {
+fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_full_screen() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_rules(
         scenario,
@@ -21801,26 +21810,47 @@ fn a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writab
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
+    let writes_before = writer.writes().borrow().len();
     host.sync_windows();
 
-    // Q16: a fullscreen window can match, but the write waits for a writable
-    // window; Spool never exits full screen on its own.
-    assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
+    // Q16 and ticket 06: `ignore`/`floating` are class overrides, not window
+    // writes, so they apply while the window is fullscreen. Spool never exits
+    // full screen on its own to apply a rule.
     assert_eq!(
         host.rule_decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
-        Some(RuleApplication::Deferred)
+        Some(RuleApplication::Applied)
     );
-    let deferred = rule_diagnostics(&diagnostics);
-    assert_eq!(deferred.len(), 1);
     assert_eq!(
-        deferred[0].fields.get("result").map(String::as_str),
-        Some("deferred")
+        host.engine.rule_class_override(WindowId(2)),
+        Some(WindowClass::Floating)
+    );
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_before,
+        "a class override never writes the window"
+    );
+    assert!(
+        desktop
+            .state()
+            .borrow()
+            .windows
+            .iter()
+            .find(|window| window.id() == WindowId(2))
+            .unwrap()
+            .is_full_screen,
+        "Spool never leaves full screen to satisfy a rule"
+    );
+    let decisions = rule_diagnostics(&diagnostics);
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(
+        decisions[0].fields.get("result").map(String::as_str),
+        Some("applied")
     );
 
-    // Once it is writable, the recorded decision is applied without being
-    // re-evaluated.
+    // Once the user leaves full screen the recorded decision is not
+    // re-evaluated; the classifier reads the override the rule wrote.
     desktop
         .state()
         .borrow_mut()
@@ -21831,13 +21861,7 @@ fn a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writab
         .is_full_screen = false;
     host.sync_windows();
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
-    assert_eq!(
-        host.rule_decisions
-            .get(WindowId(2))
-            .and_then(RuleDecision::application),
-        Some(RuleApplication::Applied)
-    );
-    assert_eq!(rule_diagnostics(&diagnostics).len(), 2);
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
 
 // ---- Window rules: Space and Slot actions --------------------------------
@@ -21879,11 +21903,49 @@ fn rule_application(
     })
 }
 
+/// Application state straight from the ledger, for windows that are not (yet)
+/// a managed dump row (minimized, fullscreen, hidden).
+fn decision_application(
+    host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    window_id: WindowId,
+) -> Option<RuleApplication> {
+    host.rule_decisions
+        .get(window_id)
+        .and_then(RuleDecision::application)
+}
+
 fn rule_diagnostic_reasons(diagnostics: &RecordingDiagnostics) -> Vec<String> {
     rule_diagnostics(diagnostics)
         .iter()
         .filter_map(|event| event.fields.get("reason").cloned())
         .collect()
+}
+
+/// The startup-adoption diagnostic the baseline emits once, if it ran.
+fn startup_adoption_fields(
+    diagnostics: &RecordingDiagnostics,
+) -> Option<std::collections::BTreeMap<String, String>> {
+    diagnostics
+        .events()
+        .borrow()
+        .iter()
+        .find(|event| event.message == "window rule startup adoption")
+        .map(|event| event.fields.clone())
+}
+
+/// `ruleSource` from the same dump projection `spool status --windows` prints.
+fn dump_rule_source(
+    host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    window_id: WindowId,
+) -> Option<String> {
+    let dump = host.dump_snapshot();
+    dump.displays
+        .iter()
+        .flat_map(|display| &display.spaces)
+        .flat_map(|space| &space.windows)
+        .find(|window| window.window_id == window_id.0)?
+        .rule_source
+        .clone()
 }
 
 #[test]
@@ -24090,6 +24152,611 @@ fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
     assert_eq!(
         host.rule_decisions.get(WindowId(2)),
         Some(&RuleDecision::Undone)
+    );
+}
+
+// ---- Window rules: startup adoption (ticket 06) -------------------------
+
+#[test]
+fn adopt_existing_true_adopts_a_visible_startup_window_once() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![named_rule(
+            "send-to-two",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+
+    // The window existed before the daemon started, and the rule dispatched a
+    // move for it exactly like it would for a new window.
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(1)], SpaceId(2))]
+    );
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Pending)
+    );
+    assert_eq!(
+        dump_rule_source(&host, WindowId(1)).as_deref(),
+        Some("startup")
+    );
+    let fields = startup_adoption_fields(&diagnostics).expect("baseline diagnostic");
+    assert_eq!(
+        fields.get("adoptExisting").map(String::as_str),
+        Some("true")
+    );
+    assert_eq!(fields.get("evaluated").map(String::as_str), Some("1"));
+    assert_eq!(fields.get("notAdopted").map(String::as_str), Some("0"));
+
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(1), vec![SpaceId(2)]);
+    host.sync_windows();
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(2)));
+
+    // One Decision, never replayed: later ticks do not dispatch again.
+    host.sync_windows();
+    host.sync_windows();
+    assert_eq!(desktop.state().borrow().space_moves.len(), 1);
+
+    let explain = host.explain_rule_window(WindowId(1));
+    assert_eq!(explain.source.as_deref(), Some("startup"));
+    assert!(
+        explain
+            .notes
+            .iter()
+            .any(|note| note.contains("adopted at startup")),
+        "{:?}",
+        explain.notes
+    );
+}
+
+#[test]
+fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "ignore-scripted",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Ignore,
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+
+    // The safe default: an existing window never enters the rule pipeline.
+    assert_eq!(
+        host.rule_decisions.get(WindowId(1)),
+        Some(&RuleDecision::NotAdopted)
+    );
+    assert_eq!(host.engine.rule_class_override(WindowId(1)), None);
+    assert_eq!(managed_layers(&host, WindowId(1)), (true, false));
+    assert_eq!(
+        host.rule_decisions.get(WindowId(1)),
+        Some(&RuleDecision::NotAdopted)
+    );
+    assert_eq!(
+        dump_rule_source(&host, WindowId(1)).as_deref(),
+        Some("startup")
+    );
+
+    // A window that appears afterwards is adjudicated normally.
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(
+        host.engine.rule_class_override(WindowId(2)),
+        Some(WindowClass::Ignored)
+    );
+    assert_eq!(
+        decision_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(
+        host.explain_rule_window(WindowId(2)).source.as_deref(),
+        Some("new"),
+        "a window that appeared after startup is labelled as new"
+    );
+}
+
+#[test]
+fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        let mut background = scripted_window(2);
+        background.window.is_on_screen = false;
+        state.windows.push(background);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(2)]);
+    }
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![named_rule(
+            "scripted-floats",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+
+    assert_eq!(
+        host.engine.rule_class_override(WindowId(1)),
+        Some(WindowClass::Floating)
+    );
+    // ADR-0034: a window on another Space has no current AX facts, so the
+    // startup pass does not adopt it and never guesses its Space.
+    assert_eq!(
+        host.rule_decisions.get(WindowId(2)),
+        Some(&RuleDecision::NotAdopted)
+    );
+    assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
+    assert!(
+        !host.engine.managed_window_ids().contains(&WindowId(2)),
+        "a background-Space window is not managed on startup"
+    );
+    let fields = startup_adoption_fields(&diagnostics).expect("baseline diagnostic");
+    assert_eq!(fields.get("evaluated").map(String::as_str), Some("1"));
+    assert_eq!(fields.get("notAdopted").map(String::as_str), Some("1"));
+
+    let explain = host.explain_rule_window(WindowId(2));
+    assert_eq!(explain.source.as_deref(), Some("startup"));
+    assert!(
+        explain
+            .notes
+            .iter()
+            .any(|note| note.contains("ADR-0034") && note.contains("not adopted")),
+        "{:?}",
+        explain.notes
+    );
+
+    // Visiting that Space later does not retroactively adopt it.
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.current_space = SpaceId(2);
+        state.displays[0].current_space = Some(SpaceId(2));
+        // WindowServer marks a window on-screen again when its Space becomes
+        // visible; ADR-0034 gives it current facts at that point.
+        state.windows[1].window.is_on_screen = true;
+    }
+    host.sync_windows();
+    assert_eq!(
+        host.rule_decisions.get(WindowId(2)),
+        Some(&RuleDecision::NotAdopted)
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(2)),
+        "the window is classified normally once its Space is visible"
+    );
+    assert_eq!(
+        host.engine.rule_class_override(WindowId(2)),
+        None,
+        "a normal classification never runs the rule that was not adopted"
+    );
+}
+
+#[test]
+fn adopt_existing_true_defers_a_minimized_startup_window_without_waking_it() {
+    let scenario = scripted_scenario(&[]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        let mut minimized = scripted_window(1);
+        minimized.is_minimized = true;
+        minimized.window.is_on_screen = false;
+        state.windows.push(minimized);
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+    }
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![window_rule(
+            RuleMatch {
+                minimized: Some(true),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Deferred)
+    );
+    assert!(
+        rule_diagnostic_reasons(&diagnostics)
+            .iter()
+            .any(|reason| reason == "window is not writable yet")
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "startup adoption never wakes, parks or writes a minimized window"
+    );
+    assert!(
+        desktop.state().borrow().windows[0].is_minimized,
+        "the rule never restores the minimized window itself"
+    );
+
+    // Restoring it makes the deferred action dispatch exactly once.
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.windows[0].is_minimized = false;
+        state.windows[0].window.is_on_screen = true;
+    }
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(1)], SpaceId(2))]
+    );
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(1), vec![SpaceId(2)]);
+    host.sync_windows();
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Applied)
+    );
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().space_moves.len(),
+        1,
+        "a restored window is retried once, not on every tick"
+    );
+}
+
+#[test]
+fn adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it() {
+    let scenario = scripted_scenario(&[]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        let mut fullscreen = scripted_window(1);
+        fullscreen.is_full_screen = true;
+        state.windows.push(fullscreen);
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+    }
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![window_rule(
+            RuleMatch {
+                fullscreen: Some(true),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Deferred)
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "Spool never exits full screen or writes the window to satisfy a rule"
+    );
+    assert!(
+        desktop.state().borrow().windows[0].is_full_screen,
+        "the rule never leaves full screen on its own"
+    );
+
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.windows[0].is_full_screen = false;
+    }
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(1)], SpaceId(2))]
+    );
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(1), vec![SpaceId(2)]);
+    host.sync_windows();
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Applied)
+    );
+    host.sync_windows();
+    assert_eq!(desktop.state().borrow().space_moves.len(), 1);
+}
+
+#[test]
+fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
+    let scenario = scripted_scenario(&[]);
+    let desktop = scenario.desktop.clone();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        let mut fullscreen = scripted_window(1);
+        fullscreen.is_full_screen = true;
+        state.windows.push(fullscreen);
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(3)]);
+        // A real fullscreen window lives on its own fullscreen Space, which is
+        // the display's current Space while it is fullscreen.
+        state.displays[0].spaces = Some(vec![
+            SpaceInfo {
+                id: SpaceId(1),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(2),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(3),
+                kind: SpaceType::FullscreenApp,
+            },
+        ]);
+        state.displays[0].current_space = Some(SpaceId(3));
+        state.current_space = SpaceId(3);
+    }
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![window_rule(
+            RuleMatch {
+                fullscreen: Some(true),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Deferred)
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+
+    // Leaving full screen returns the window to its user Space. That is the
+    // transition the rule waited for, not a user move: the retry must land.
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.windows[0].is_full_screen = false;
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(1));
+        state.current_space = SpaceId(1);
+    }
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(1)], SpaceId(2))],
+        "the deferred action retries once the fullscreen transition lands"
+    );
+
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(1), vec![SpaceId(2)]);
+    host.sync_windows();
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(2)));
+    host.sync_windows();
+    assert_eq!(desktop.state().borrow().space_moves.len(), 1);
+}
+
+#[test]
+fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_space() {
+    let scenario = scripted_scenario(&[]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        for id in [1u32, 2] {
+            let mut minimized = scripted_window(id);
+            minimized.is_minimized = true;
+            minimized.window.is_on_screen = false;
+            state.windows.push(minimized);
+        }
+        // The baseline cannot read where either window lives.
+        state.unreadable_window_spaces.insert(WindowId(1));
+        state.unreadable_window_spaces.insert(WindowId(2));
+        // The platform adapter enumerates every window and leaves the Space
+        // decision to the caller, so the hidden window reaches the rule
+        // candidate filter instead of being dropped by display scoping.
+        state.ignore_display_space_filter = true;
+    }
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![window_rule(
+            RuleMatch {
+                minimized: Some(true),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+
+    assert!(
+        !host.rule_decisions.contains(WindowId(1)) && !host.rule_decisions.contains(WindowId(2)),
+        "an unreadable startup membership records no Decision"
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+    let fields = startup_adoption_fields(&diagnostics).expect("baseline diagnostic");
+    assert_eq!(
+        fields.get("membershipUnreadable").map(String::as_str),
+        Some("2")
+    );
+
+    // Once readable, each window resolves against the visible Space: the
+    // hidden one closes as notAdopted even though it is minimized, the
+    // visible one is adopted like any startup window.
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.unreadable_window_spaces.clear();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(2)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+    }
+    host.sync_windows();
+    assert_eq!(
+        host.rule_decisions.get(WindowId(1)),
+        Some(&RuleDecision::NotAdopted)
+    );
+    assert_eq!(
+        decision_application(&host, WindowId(2)),
+        Some(RuleApplication::Deferred)
+    );
+    assert!(
+        desktop.state().borrow().space_moves.is_empty(),
+        "neither resolution may move a window that is still minimized"
+    );
+}
+
+#[test]
+fn adopt_existing_true_defers_a_hidden_startup_window_until_it_is_unhidden() {
+    let scenario = scripted_scenario(&[]);
+    let desktop = scenario.desktop.clone();
+    let writer = scenario.writer.clone();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        let mut hidden = scripted_window(1);
+        hidden.is_hidden = true;
+        hidden.window.is_on_screen = false;
+        state.windows.push(hidden);
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+    }
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Deferred)
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "startup adoption never changes a hidden window's state to apply a rule"
+    );
+
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.windows[0].is_hidden = false;
+        state.windows[0].window.is_on_screen = true;
+    }
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(1)], SpaceId(2))]
+    );
+}
+
+#[test]
+fn a_user_move_during_a_deferred_startup_adoption_wins() {
+    let scenario = scripted_scenario(&[]);
+    let desktop = scenario.desktop.clone();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        let mut minimized = scripted_window(1);
+        minimized.is_minimized = true;
+        minimized.window.is_on_screen = false;
+        state.windows.push(minimized);
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+    }
+    let mut host = host_with_scripted_rules(
+        scenario,
+        startup_rule_set(vec![window_rule(
+            RuleMatch {
+                minimized: Some(true),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    host.sync_windows();
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::Deferred)
+    );
+
+    // The user acts on the window while the rule waits: it lands on a Space
+    // neither the rule nor the startup origin names, then becomes writable.
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(9)]);
+        state.windows[0].is_minimized = false;
+        state.windows[0].window.is_on_screen = true;
+    }
+    host.sync_windows();
+
+    assert_eq!(
+        decision_application(&host, WindowId(1)),
+        Some(RuleApplication::UserOverridden)
+    );
+    assert!(
+        desktop.state().borrow().space_moves.is_empty(),
+        "the deferred startup adoption never overrides the user"
     );
 }
 

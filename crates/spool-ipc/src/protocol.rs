@@ -386,6 +386,11 @@ pub struct DumpWindow {
     /// The readable reason a rule action is deferred or failed. `None` when
     /// the action has no detail to report.
     pub rule_detail: Option<String>,
+    /// Where the rule verdict came from: `startup` for a window adopted when
+    /// the daemon started (`windowRules.adoptExisting`), `new` for a window
+    /// that appeared afterwards. `None` when window rules are off, so no
+    /// verdict has an origin to label.
+    pub rule_source: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -438,6 +443,10 @@ pub struct RuleExplainReport {
     /// Whether `spool rules undo` removed this window from rule evaluation for
     /// the rest of the session.
     pub undone: bool,
+    /// Where the rule verdict came from: `startup` for a window adopted when
+    /// the daemon started, `new` for one that appeared afterwards. `None`
+    /// when window rules are off.
+    pub source: Option<String>,
     /// The current facts rules would read. `None` when they could not be read
     /// or the window does not exist.
     pub facts: Option<RuleFactsReport>,
@@ -526,6 +535,7 @@ mod dump_tests {
             rule: None,
             rule_application: None,
             rule_detail: None,
+            rule_source: None,
         }
     }
 
@@ -592,6 +602,7 @@ mod dump_tests {
             managed: false,
             rules_enabled: true,
             undone: false,
+            source: Some("new".into()),
             facts: Some(super::RuleFactsReport {
                 bundle_id: super::RuleFactReport {
                     known: true,

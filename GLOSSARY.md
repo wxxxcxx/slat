@@ -584,8 +584,16 @@ Window Rule 命中后要求的一次结果：指定 Space、指定 Slot、强制
 _避免_：rule effect、layout patch（前者与 Layout Effect 混淆，后者暗示逐字段覆盖）
 
 **Rule Decision（规则裁决）**：
-引擎对某个窗口评估规则后记录的会话内结果：命中的规则序号与动作，或“未命中”，以及该动作的应用状态；另外两个终态是“未收编”（`notAdopted`，启动时已存在且 `adoptExisting=false`，规则从未评估）与“已撤销”（`undone`，用户执行了 `rules undo`）。每个窗口只裁决一次，用户后续操作优先；窗口消失或 daemon 重启后失效。
+引擎对某个窗口评估规则后记录的会话内结果：命中的规则序号与动作，或“未命中”，以及该动作的应用状态；另外两个终态是“未收编”（`notAdopted`，规则从未评估）与“已撤销”（`undone`，用户执行了 `rules undo`）。`notAdopted` 有两个原因：窗口在 daemon 启动时已存在且 `adoptExisting=false`；或 `adoptExisting=true` 但该窗口启动时不在任何可见 Space 上——它没有 current AX 事实（ADR-0034），引擎不猜 Space、不用 retained 事实匹配，因此不收编。每个窗口只裁决一次，用户后续操作优先；窗口消失或 daemon 重启后失效。
 _避免_：rule match cache、applied rule（前者暗示事实缓存，后者漏掉未命中、延迟与失败）
+
+**Startup Adoption（启动收编）**：
+`windowRules.adoptExisting = true` 时，daemon 在首轮可读快照后对**启动时可见**的已存在窗口求值一次规则；`false`（默认）时不收编，重启不会重排桌面。可见的判据是 live `spaces_of_window` 与各屏当前 Space 的交集；非显示 Space 的窗口与启动时最小化在非显示 Space 的窗口都不收编。基线时 membership 读失败的窗口不记录 Decision，之后只有在一次可读 pass 证明它落在可见 Space 上时才收编；读到非可见 membership 则记为 `notAdopted`。收编窗口的移动仍走读回提交、有界重试与用户覆盖保护。
+_避免_：startup rules、rescan（前者暗示一套独立规则，后者暗示持续重跑）
+
+**Rule Source（裁决来源）**：
+`spool status --windows` 的 `ruleSource` 与 `spool rules explain` 的 `source`：`startup` 表示窗口在 daemon 启动时已存在（无论最终是收编还是 `notAdopted`），`new` 表示窗口在启动后才出现。规则关闭时没有来源可标。它只描述窗口的发现时机，不改变 Decision 的状态机。
+_避免_：rule origin（与 Owner Display 的推导术语混淆）
 
 **Rule Undo（规则撤销）**：
 `spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并把该窗口的会话内 Rule Decision 替换为终态 `undone`、清除 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；`undone` 在本会话内阻止规则再次评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue 只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来。

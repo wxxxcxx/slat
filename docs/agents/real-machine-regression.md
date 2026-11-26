@@ -370,6 +370,19 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Evidence boundary：缺少 accessibility、没有至少两个 managed Space、helper 窗口无法创建、外部 daemon 占用 socket/热键、或 `dump` 始终读不到窗口时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
 - Cleanup：通过 Local IPC 退出临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。
 
+### RM-RULES-005 — Window rules adopt existing windows and defer unwritable ones
+
+- Class：desktop-disruptive
+- Profile：macos-27、accessibility、gui-session、active_multi_space、window_space_write
+- Capability：Window rules adopt existing windows and defer unwritable ones
+- Granularity：All three startup windows share one adoption pass and one daemon: adoption, the off-Space boundary and the deferred retry are phases of the same Decision lifecycle, so a second daemon startup would duplicate the fixture without proving an independent capability.
+- Spec basis：`.scratch/window-rules/spec.md` 的「时机与 Decision 生命周期」「失败、重试与降级」与 ADR-0034 要求 `adoptExisting` 只收编启动时可见的窗口、非显示 Space 的窗口没有 current AX 事实因而不得收编、全屏/最小化/隐藏窗口只匹配并在恢复可写后重试，规则永不退出全屏或唤醒窗口。
+
+- Method：写一份临时 `init.lua`，`windowRules.adoptExisting = true`，三条按窗口标题匹配的 `space` 规则。在临时 daemon 启动**之前**让 helper 创建三个窗口：一个保持可见、一个由 helper 最小化、一个由 probe 用真实 Space move 送到另一个 user Space；随后用临时 daemon 管理 helper pid 并等 baseline reconcile。轮询 `dump` 读可见窗口的 `ruleApplication`、`spaceId`、`rule_source` 与 live membership；用 `rulesExplain` 读非显示 Space 窗口与最小化窗口的 decision、`source` 与 note；最后由 helper 恢复最小化窗口，等规则落地一次。
+- Pass：可见的启动窗口被移到目标 Space，`ruleSource=startup`，live membership 只含目标 Space。非显示 Space 的窗口保持 `notAdopted`、`source=startup`，note 含 ADR-0034 原因，真实 live membership 不变，稍后复查仍是 `notAdopted`。最小化窗口 `deferred`、detail 含 `not writable`、`source=startup`，在 probe 恢复它之前一直保持最小化（daemon 不唤醒）；恢复后只派发一次并落到目标 Space。显示器没有第二个 user Space、helper 无法创建窗口或无法最小化时是 `BLOCKED`，不是 `PASS`。
+- Evidence boundary：本 case 用最小化窗口证明不可写延迟与恢复；全屏与隐藏窗口的同样语义由 deterministic daemon 测试证明，不得把 deterministic 测试当作本 case 的 `PASS`。
+- Cleanup：通过 Local IPC 退出临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。
+
 ### RM-RULES-006 — Window rules stay disabled across a restart
 
 - Class：desktop-disruptive

@@ -136,10 +136,11 @@ enum ProbeCase {
     RulesIgnore,
     RulesUndo,
     RulesDisabled,
+    RulesAdopt,
 }
 
 impl ProbeCase {
-    const ALL: [Self; 24] = [
+    const ALL: [Self; 25] = [
         Self::Env,
         Self::Event,
         Self::Ax,
@@ -164,6 +165,7 @@ impl ProbeCase {
         Self::RulesIgnore,
         Self::RulesUndo,
         Self::RulesDisabled,
+        Self::RulesAdopt,
     ];
 
     fn id(self) -> &'static str {
@@ -191,6 +193,7 @@ impl ProbeCase {
             Self::Rules => "RM-RULES-001",
             Self::RulesIgnore => "RM-RULES-002",
             Self::RulesUndo => "RM-RULES-004",
+            Self::RulesAdopt => "RM-RULES-005",
             Self::RulesDisabled => "RM-RULES-006",
         }
     }
@@ -282,8 +285,9 @@ use restore_probes::{
     ProbeDiagnostics, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
 };
 use rules::{
-    RuleSpacePrep, prepare_rule_space, probe_window_rule_disabled, probe_window_rule_ignore,
-    probe_window_rule_undo, probe_window_rules, restore_rule_space,
+    RuleSpacePrep, prepare_rule_space, probe_window_rule_adopt_existing,
+    probe_window_rule_disabled, probe_window_rule_ignore, probe_window_rule_undo,
+    probe_window_rules, restore_rule_space,
 };
 use split_space_move_probes::probe_window_chain_space_move;
 
@@ -672,8 +676,12 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         Some(ProbeCase::Rules)
         | Some(ProbeCase::RulesIgnore)
         | Some(ProbeCase::RulesUndo)
-        | Some(ProbeCase::RulesDisabled) => {
-            let require_target = matches!(case, Some(ProbeCase::Rules | ProbeCase::RulesUndo));
+        | Some(ProbeCase::RulesDisabled)
+        | Some(ProbeCase::RulesAdopt) => {
+            let require_target = matches!(
+                case,
+                Some(ProbeCase::Rules | ProbeCase::RulesUndo | ProbeCase::RulesAdopt)
+            );
             match prepare_rule_space(&desktop, require_target)? {
                 RuleSpacePrep::Ready { original } => Some(original),
                 RuleSpacePrep::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
@@ -772,6 +780,7 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
                 | ProbeCase::RulesIgnore
                 | ProbeCase::RulesUndo
                 | ProbeCase::RulesDisabled
+                | ProbeCase::RulesAdopt
         )
     ) {
         open.arg("--rule-fixture")
@@ -1277,6 +1286,12 @@ fn run_selected_case(
             fixture.root,
         ),
         ProbeCase::RulesDisabled => probe_window_rule_disabled(
+            fixture.desktop,
+            fixture.window_ids,
+            fixture.helper_pid,
+            fixture.root,
+        ),
+        ProbeCase::RulesAdopt => probe_window_rule_adopt_existing(
             fixture.desktop,
             fixture.window_ids,
             fixture.helper_pid,
@@ -2647,6 +2662,20 @@ fn run_window_helper(args: &[String]) {
         window_limits.join(" ")
     );
 
+    // The rule fixture can drive any of the helper's windows, including these
+    // startup windows: a window that already exists when the daemon starts is
+    // the only kind RM-RULES-005 can use. Each raw pointer carries its own
+    // retain and stays valid for the helper's lifetime.
+    RULE_FIXTURE_WINDOWS.with(|registry| {
+        let mut registry = registry.borrow_mut();
+        for window in &windows {
+            registry.push((
+                window.windowNumber() as u32,
+                Retained::into_raw(window.clone()) as usize,
+            ));
+        }
+    });
+
     let window_address = Retained::into_raw(windows.remove(0)) as usize;
     for window in windows {
         let _ = Retained::into_raw(window);
@@ -2678,34 +2707,101 @@ fn await_observation_gate(window_address: usize, gate_path: PathBuf) {
     });
 }
 
+thread_local! {
+    /// Rule-fixture windows by CGWindowID, as retained raw pointers. The
+    /// fixture keeps every window alive for the probe's lifetime, so a
+    /// pointer remains valid while the probe drives minimize/restore.
+    static RULE_FIXTURE_WINDOWS: RefCell<Vec<(u32, usize)>> = const { RefCell::new(Vec::new()) };
+}
+
+enum RuleFixtureRequest {
+    Create(String),
+    Minimize(u32),
+    Restore(u32),
+}
+
+/// One line from the rule fixture trigger. A bare title keeps creating a
+/// window; `minimize <id>` / `restore <id>` drive a window the fixture
+/// already created (RM-RULES-005's deferred window).
+fn parse_rule_fixture_request(line: &str) -> RuleFixtureRequest {
+    if let Some(id) = line.strip_prefix("minimize ")
+        && let Ok(id) = id.trim().parse::<u32>()
+    {
+        return RuleFixtureRequest::Minimize(id);
+    }
+    if let Some(id) = line.strip_prefix("restore ")
+        && let Ok(id) = id.trim().parse::<u32>()
+    {
+        return RuleFixtureRequest::Restore(id);
+    }
+    RuleFixtureRequest::Create(line.to_owned())
+}
+
+fn with_rule_fixture_window(window_id: u32, apply: impl FnOnce(&NSWindow)) -> bool {
+    let pointer = RULE_FIXTURE_WINDOWS.with(|windows| {
+        windows
+            .borrow()
+            .iter()
+            .find(|(id, _)| *id == window_id)
+            .map(|(_, pointer)| *pointer)
+    });
+    let Some(pointer) = pointer else {
+        return false;
+    };
+    let window = unsafe { &*(pointer as *const NSWindow) };
+    apply(window);
+    true
+}
+
 /// Creates one fixture window per request so a window-rule probe can produce
-/// a window *after* its temporary daemon is already running. The request file
-/// names the title; the answer file carries the new CGWindowID.
+/// a window *after* its temporary daemon is already running, and drives
+/// `minimize <id>` / `restore <id>` for a window it created earlier. The
+/// request file names the request; the answer file carries the new CGWindowID.
 fn await_rule_window_request(trigger_path: PathBuf, id_path: PathBuf) {
     dispatch_after_to_main(Duration::from_millis(25), move || {
-        if let Ok(title) = fs::read_to_string(&trigger_path) {
+        if let Ok(request) = fs::read_to_string(&trigger_path) {
             let _ = fs::remove_file(&trigger_path);
-            let title = title.trim().to_owned();
-            let marker = MainThreadMarker::new().expect("rule fixture runs on the main thread");
-            let window = unsafe {
-                NSWindow::initWithContentRect_styleMask_backing_defer(
-                    NSWindow::alloc(marker),
-                    NSRect::new(NSPoint::new(240.0, 280.0), NSSize::new(560.0, 420.0)),
-                    NSWindowStyleMask::Titled
-                        | NSWindowStyleMask::Closable
-                        | NSWindowStyleMask::Miniaturizable
-                        | NSWindowStyleMask::Resizable,
-                    NSBackingStoreType::Buffered,
-                    false,
-                )
-            };
-            window.setTitle(&NSString::from_str(&title));
-            unsafe { window.setReleasedWhenClosed(false) };
-            window.orderFrontRegardless();
-            let window_id = window.windowNumber() as u32;
-            fs::write(&id_path, format!("{window_id}\n")).expect("write rule fixture window id");
-            probe_log!("rule_helper=created window_id:{window_id} title:{title:?}");
-            let _ = Retained::into_raw(window);
+            let request = request.trim().to_owned();
+            match parse_rule_fixture_request(&request) {
+                RuleFixtureRequest::Minimize(window_id) => {
+                    let found = with_rule_fixture_window(window_id, |window| {
+                        window.miniaturize(None);
+                    });
+                    probe_log!("rule_helper=minimize window_id:{window_id} found:{found}");
+                }
+                RuleFixtureRequest::Restore(window_id) => {
+                    let found = with_rule_fixture_window(window_id, |window| {
+                        window.deminiaturize(None);
+                    });
+                    probe_log!("rule_helper=restore window_id:{window_id} found:{found}");
+                }
+                RuleFixtureRequest::Create(title) => {
+                    let marker =
+                        MainThreadMarker::new().expect("rule fixture runs on the main thread");
+                    let window = unsafe {
+                        NSWindow::initWithContentRect_styleMask_backing_defer(
+                            NSWindow::alloc(marker),
+                            NSRect::new(NSPoint::new(240.0, 280.0), NSSize::new(560.0, 420.0)),
+                            NSWindowStyleMask::Titled
+                                | NSWindowStyleMask::Closable
+                                | NSWindowStyleMask::Miniaturizable
+                                | NSWindowStyleMask::Resizable,
+                            NSBackingStoreType::Buffered,
+                            false,
+                        )
+                    };
+                    window.setTitle(&NSString::from_str(&title));
+                    unsafe { window.setReleasedWhenClosed(false) };
+                    window.orderFrontRegardless();
+                    let window_id = window.windowNumber() as u32;
+                    fs::write(&id_path, format!("{window_id}\n"))
+                        .expect("write rule fixture window id");
+                    probe_log!("rule_helper=created window_id:{window_id} title:{title:?}");
+                    let pointer = Retained::into_raw(window) as usize;
+                    RULE_FIXTURE_WINDOWS
+                        .with(|windows| windows.borrow_mut().push((window_id, pointer)));
+                }
+            }
         }
         let trigger = trigger_path.clone();
         let id_path = id_path.clone();
