@@ -7,17 +7,17 @@ use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
 use spool_domain::SystemEvent;
 use spool_domain::{
-    BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
-    ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
-    DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand, EngineCommandResult, EngineState,
-    FloatingMoveOutcome, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
-    InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
-    PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
-    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, RuleAction,
-    RuleApplication, RuleDecision, RuleMatch, RuleSet, RuleSpaceTarget, SlotDragState,
-    SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
-    SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
-    StandIn, StandInContent, StandInControl, StandInControlCapabilities,
+    BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerId,
+    ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
+    DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand,
+    EngineCommandResult, EngineState, FloatingMoveOutcome, FocusCommand, FocusDirection,
+    FocusOwner, GeometryOutcome, InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow,
+    ManualReconcileOutcome, PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin,
+    PointerReading, PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect,
+    RescueOutcome, RuleAction, RuleApplication, RuleDecision, RuleMatch, RuleSet, RuleSpaceTarget,
+    SlotDragState, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
+    SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation,
+    StageManagerObserving, StandIn, StandInContent, StandInControl, StandInControlCapabilities,
     StandInControlMenuPresentation, StandInControlState, StandInControlsPresentation,
     StandInPresenter, TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions,
     WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
@@ -21868,6 +21868,70 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
 }
 
 #[test]
+fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    let mut fullscreen = scripted_window(2);
+    fullscreen.is_full_screen = true;
+    desktop.state().borrow_mut().windows.push(fullscreen);
+    host.sync_windows();
+
+    // Q16: the window matches, but a move waits for writability. Spool never
+    // exits full screen on its own and never writes a Space move.
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Deferred)
+    );
+    assert!(desktop.state().borrow().space_moves.is_empty());
+    assert_eq!(
+        rule_diagnostics(&diagnostics)[0]
+            .fields
+            .get("result")
+            .map(String::as_str),
+        Some("deferred")
+    );
+
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .is_full_screen = false;
+    host.sync_windows();
+
+    // The writable pass dispatches exactly one move and waits for readback.
+    assert_eq!(
+        desktop.state().borrow().space_moves,
+        vec![(vec![WindowId(2)], SpaceId(2))]
+    );
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
+}
+
+#[test]
 fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_place() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();
@@ -22146,6 +22210,53 @@ fn a_slot_action_on_a_non_tiling_window_fails_the_whole_action() {
 }
 
 #[test]
+fn a_floating_window_migrates_as_a_floating_container() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    let mut panel = scripted_window(2);
+    panel.subrole = Some("AXDialog".into());
+    panel.has_titlebar = false;
+    desktop.state().borrow_mut().windows.push(panel);
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    host.sync_windows();
+
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(
+        host.engine
+            .container_space(ContainerId::floating(WindowId(2))),
+        Some(SpaceId(2)),
+        "a floating window keeps its layer while changing Space"
+    );
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(2))
+            .is_none_or(|tree| tree.all_window_ids().is_empty()),
+        "a floating window never joins the target chain"
+    );
+}
+
+#[test]
 fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();
@@ -22349,6 +22460,74 @@ fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
     );
+}
+
+#[test]
+fn a_space_index_resolves_against_the_windows_owner_display() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(1),
+        )]),
+    );
+    host.start();
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        state.displays.push(DisplayInfo {
+            id: DisplayId("second".into()),
+            frame: Rect::new(1440.0, 0.0, 1440.0, 900.0),
+            visible_frame: Rect::new(1440.0, 25.0, 1440.0, 850.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(8),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(9),
+                    kind: SpaceType::UserDesktop,
+                },
+            ]),
+            current_space: Some(SpaceId(9)),
+            name: "Second".into(),
+            is_active: false,
+        });
+        state.windows.push(scripted_window(2));
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(9)]);
+    }
+    host.sync_windows();
+
+    // Index 1 is resolved on the window's Owner Display (the second one), so
+    // it names Space #8. The focus display would have named Space #1 instead.
+    let state = desktop.state();
+    assert_eq!(
+        state.borrow().space_moves,
+        vec![(vec![WindowId(2)], SpaceId(8))]
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(9)),
+        "engine membership still waits for readback"
+    );
+
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(8)]);
+    host.sync_windows();
+    assert_eq!(
+        rule_application(&host, WindowId(2)),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(8)));
 }
 
 #[test]
