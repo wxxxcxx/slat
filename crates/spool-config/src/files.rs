@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const BACKUP_SUFFIX: &str = ".bak";
+pub(crate) const BACKUP_SUFFIX: &str = ".bak";
 const DEFAULT_SOURCE: &str = include_str!("../resources/default.lua");
 /// Candidate files in the single-file discovery order (Q12). The first
 /// existing candidate wins; later ones are reported and ignored.
@@ -257,7 +257,7 @@ fn report_file_failure(path: &Path, reason: &str) {
     );
 }
 
-fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let parent = path.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent)?;
     let file_name = path

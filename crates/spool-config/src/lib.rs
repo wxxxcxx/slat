@@ -10,6 +10,7 @@ mod error;
 mod files;
 mod json;
 mod lua;
+mod migrate;
 mod parse;
 mod render;
 mod toml;
@@ -23,6 +24,7 @@ pub use files::{
     check_document, config_dir, discover, discover_user, load_startup, load_startup_document,
     report_discovery, reset, user_config_path,
 };
+pub use migrate::{MigrationReport, migrate};
 pub use parse::{
     ConfigDocument, ConfigFormat, load_document, load_from_source, parse_bindings, parse_source,
 };

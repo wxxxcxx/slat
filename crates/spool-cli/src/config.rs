@@ -1,8 +1,9 @@
 use spool_config::{
-    ConfigFormat, bundled_source, check, check_document, discover_user, report_discovery, reset,
-    user_config_path,
+    ConfigFormat, MigrationReport, bundled_source, check, check_document, config_dir,
+    discover_user, migrate, report_discovery, reset, user_config_path,
 };
 use std::io::{self, Write};
+use std::path::PathBuf;
 
 const CONFIG_USAGE: &str = "Usage:
   spool config path      Print the selected config file and its format
@@ -12,6 +13,9 @@ const CONFIG_USAGE: &str = "Usage:
   spool config show      Print the bundled default config
   spool config show --format lua|json|toml|yaml
                          Render the bundled default in that format
+  spool config migrate [--from PATH] [--to PATH] [--force] [--json]
+                         Transitional: evaluate init.lua and write its values as
+                         config.toml (removed when Lua support is removed)
 
 Top-level keys that are misspelled are ignored (their defaults stay in
 effect). Check `spool config effective` after editing a key name.";
@@ -24,6 +28,9 @@ pub(crate) fn run(args: &[String]) -> i32 {
 
     if command == "show" {
         return run_show(&args[1..]);
+    }
+    if command == "migrate" {
+        return run_migrate(&args[1..]);
     }
     if args.len() != 1 {
         print_usage();
@@ -106,6 +113,102 @@ pub(crate) fn run(args: &[String]) -> i32 {
             print_usage();
             1
         }
+    }
+}
+
+struct MigrateOptions {
+    from: PathBuf,
+    to: PathBuf,
+    force: bool,
+    json: bool,
+}
+
+fn parse_migrate_options(args: &[String]) -> Result<MigrateOptions, String> {
+    let mut from: Option<PathBuf> = None;
+    let mut to: Option<PathBuf> = None;
+    let mut force = false;
+    let mut json = false;
+    let mut index = 0;
+    while index < args.len() {
+        let flag = args[index].as_str();
+        match flag {
+            "--force" => force = true,
+            "--json" => json = true,
+            "--from" | "--to" => {
+                let Some(value) = args.get(index + 1) else {
+                    return Err(format!("{flag} needs a path"));
+                };
+                if flag == "--from" {
+                    from = Some(PathBuf::from(value));
+                } else {
+                    to = Some(PathBuf::from(value));
+                }
+                index += 1;
+            }
+            other => return Err(format!("unknown migrate option `{other}`")),
+        }
+        index += 1;
+    }
+    let directory = config_dir();
+    Ok(MigrateOptions {
+        from: from.unwrap_or_else(|| directory.join("init.lua")),
+        to: to.unwrap_or_else(|| directory.join("config.toml")),
+        force,
+        json,
+    })
+}
+
+fn run_migrate(args: &[String]) -> i32 {
+    let options = match parse_migrate_options(args) {
+        Ok(options) => options,
+        Err(error) => {
+            eprintln!("spool: config migrate: {error}");
+            print_usage();
+            return 1;
+        }
+    };
+    match migrate(&options.from, &options.to, options.force) {
+        Ok(report) => {
+            if options.json {
+                match serde_json::to_string_pretty(&serde_json::json!({
+                    "source": report.source,
+                    "destination": report.destination,
+                    "topLevelKeys": report.top_level_keys,
+                    "keyBindings": report.key_bindings,
+                    "windowRules": report.window_rules,
+                    "backup": report.backup,
+                })) {
+                    Ok(json) => println!("{json}"),
+                    Err(error) => {
+                        eprintln!("spool: cannot render the migration summary as JSON: {error}");
+                        return 1;
+                    }
+                }
+            } else {
+                print_migration_summary(&report);
+            }
+            0
+        }
+        Err(error) => {
+            print_error(&error);
+            1
+        }
+    }
+}
+
+fn print_migration_summary(report: &MigrationReport) {
+    println!(
+        "✅ Migrated {} to {}",
+        report.source.display(),
+        report.destination.display()
+    );
+    println!(
+        "   Preserved {} top-level keys ({} keybindings, {} window rules)",
+        report.top_level_keys, report.key_bindings, report.window_rules
+    );
+    println!("   The original init.lua was not modified.");
+    if let Some(backup) = &report.backup {
+        println!("   Previous destination backed up to {}", backup.display());
     }
 }
 

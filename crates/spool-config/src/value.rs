@@ -116,10 +116,10 @@ pub(crate) fn field_path(path: &str, name: &str) -> String {
     }
 }
 
-#[cfg(test)]
 impl ConfigValue {
     /// A span-free, key-order-insensitive description used by cross-format
-    /// parity tests. Object field order is not part of the canonical document.
+    /// parity tests and by `config migrate`'s render round-trip check. Object
+    /// field order is not part of the canonical document.
     pub(crate) fn canonical_form(&self) -> String {
         match &self.kind {
             ValueKind::Null => "null".to_owned(),

@@ -1232,6 +1232,9 @@ config.json, no daemon needed):
   config show       Print the bundled default config
   config show --format lua|json|toml|yaml
                     Render the bundled default in that format
+  config migrate [--from PATH] [--to PATH] [--force] [--json]
+                    Transitional: move init.lua values into config.toml;
+                    removed together with Lua support
 
 Application:
   SpoolApp          Run the staged MenuBar status item GUI application:

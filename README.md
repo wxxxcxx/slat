@@ -96,6 +96,8 @@ config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
 config show --format lua|json|toml|yaml
                   把内置默认渲染成指定格式
+config migrate    过渡命令：把旧 init.lua 求值后写成 config.toml
+                  （支持 --from/--to/--force/--json，删除 Lua 时一并移除）
 ```
 
 地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
@@ -111,6 +113,8 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带 `file:line:col` 与字段路径的错误（Lua 求值后只能给 `init.lua:<line>` 与字段路径）。只有显式执行 `spool config reset` 才会写出默认配置文件。
 
 TOML 与 YAML 只是同一份文档的写法：TOML 的日期/时间类型、`inf`/`nan`，以及 YAML 的重复键、合并键 `<<`、非字符串 mapping key、未知标签都会被拒绝；YAML 按 1.2 Core schema 解析，`yes`/`no` 仍是字符串，锚点/别名会展开。想看各格式的起点，用 `spool config show --format toml`（或 `yaml` / `json`）把随包默认渲染出来，不会产生第二份运行时默认。
+
+**过渡期迁移命令 `spool config migrate`**：把旧的 `~/.config/spool/init.lua` 求值成规范配置文档，渲染成 TOML 并写到 `~/.config/spool/config.toml`；它是一次性过渡命令，删除 Lua 前端时会一并移除。可以传 `--from <path>` / `--to <path>` 指定路径，`--force` 才覆盖已存在的目标（先把旧文件备份成 `.bak`），`--json` 输出机器可读摘要。它只读 `init.lua`（不改、不删、不重命名），摘要给出来源、目标与保留的顶层键数；Lua 语法/运行时/预算错误会给出带 `init.lua:<line>` 的诊断且不写目标文件。求值 + 渲染保住配置值（如 `1/3` 变成 `0.3333333333333333`），但会丢掉 Lua 注释与中间算式；空的 Lua 表因为 `{}`/`[]` 歧义会被明确拒绝，迁移前请把它写成具体的数组或对象。
 
 ```lua
 -- Space / 屏幕边缘的内边距；四边可分别配置。
