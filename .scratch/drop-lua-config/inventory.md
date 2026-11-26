@@ -12,9 +12,14 @@
 >
 > 结果：**559 行 / 96 文件**。另有 `scripts/test-e2e.py` 28 行（`.py` 不在上面的 include 列表中），单独记在「测试 runner」一节。
 
+## 决策背景（2026-11-27 修订）
+
+- owner 自己的 `~/.config/spool/init.lua` 是 **2748 字节的真实自定义配置**，另有多个 `.bak`；纯硬断会让它立即失效。
+- 因此本盘点分两阶段执行：票 01 先增加过渡命令 `spool config migrate`（复用 `lua_document` + `render(Toml)` 搬值），票 02 再删除 Lua 前端/依赖与 `migrate`。下表的「删」指最终状态；过渡版本中 `lua.rs`/`render.rs`/`mlua` 仍存在以服务迁移。
+
 ## 归类口径
 
-- **删**：Lua 前端/运行时/资源/依赖本体，连同只为 Lua 存在的测试与护栏条目。
+- **删**：Lua 前端/运行时/资源/依赖本体，连同只为 Lua 存在的测试与护栏条目（含过渡命令 `migrate`，随删除票一起移除）。
 - **改**：仍存在的模块/文档/测试，但对 Lua 的引用要改写为三种纯数据格式的口径。
 - **留（历史）**：已 resolved 的旧 spec / 票 / 历史报告。它们是决策时点的记录，改写会篡改历史；由本 spec 的链接和 ADR 指向新决定。
 - **留（非配置语义）**：Hammerspoon 的 Lua 引用、Lua 第三方许可证的历史记录等，不属于 Spool 配置前端。
@@ -25,16 +30,16 @@
 | --- | --- | --- | --- |
 | `Cargo.toml:15` | 1 | 删 | workspace 依赖 `mlua = { version = "=0.10.5", features = ["lua54", "vendored"] }`，随 Lua 前端一起移除。 |
 | `crates/spool-config/Cargo.toml:10` | 1 | 删 | `mlua.workspace = true`。 |
-| `crates/spool-config/src/lua.rs` 全文（501 行；58 处命中） | 58 | 删 | `LuaRuntime`、sandbox、双预算、`lua_document`、Lua→`ConfigValue` 转换、8 个 `lua::tests`。 |
+| `crates/spool-config/src/lua.rs` 全文（501 行；58 处命中） | 58 | 用→删 | 票 01 复用 `lua_document` 做迁移求值；票 02 删除 `LuaRuntime`、sandbox、双预算、`lua_document`、Lua→`ConfigValue` 转换、8 个 `lua::tests`。 |
 | `crates/spool-config/src/lib.rs:3,12` | 2 | 改 | 模块文档与 `mod lua;`。 |
 | `crates/spool-config/src/parse.rs` | 83 | 改 | `ConfigFormat::Lua`、`from_name("lua")`、`load_value` 分支（89）、`parse_source`/`parse_bindings`/`load_from_source`/`load_document`/`bundled_document` 写死的 Lua（97/101/105/125），以及约 70 行 Lua 测试常量与用例。核心改法：默认入口走 TOML（`config.toml`），`parse_source` 保留但改语义/改名由实现票决定。 |
 | `crates/spool-config/src/files.rs` | 32 | 改 | `DEFAULT_SOURCE = include_str!("../resources/default.lua")`（12）、`CONFIG_FILE_NAMES` 首项 `init.lua`（16）、`primary`（39/96）、`selected_format` 默认 Lua（55-60）、`bundled_source` 的 Lua 自渲染分支（70-78）、`user_config_path`（90）、`format_for_file` 的错误文案（204）、`atomic_write` 的占位文件名（266）、8 处测试 fixture 的 `init.lua`。 |
-| `crates/spool-config/src/render.rs:18-19,51,61` | 4 | 改 | `render()` 的 `ConfigFormat::Lua => Err(...)` 分支删除；两条解释 Lua 空表歧义的注释改写。 |
+| `crates/spool-config/src/render.rs:18-19,51,61` | 4 | 用→改 | 票 01 复用 `render(..., ConfigFormat::Toml)` 把 Lua 求值结果渲染成 TOML（渲染契约保证可解析回同一棵树）；票 02 删除 `ConfigFormat::Lua => Err(...)` 分支，两条解释 Lua 空表歧义的注释改写。 |
 | `crates/spool-config/src/value.rs:5,30,87` | 3 | 改 | `EmptyTable` 与「未知 Lua 全局被忽略」的注释改成三种数据格式口径。 |
 | `crates/spool-config/src/yaml.rs:22,94` | 2 | 改 | 注释「empty Lua chunk」改成「空 TOML/YAML 文档」。 |
 | `crates/spool-config/resources/default.lua` 全文（126 行；未计入上面按词命中） | 1 文件 | 删+替换 | 由 `resources/default.toml` 取代；50 条 `chord =` 保持不变；`ratioPresets` 的 `1/3`/`2/3` 写成 `0.3333333333333333`/`0.6666666666666666`。 |
-| `crates/spool-cli/src/config.rs:13,110,115` | 3 | 改 | `--format lua|json|toml|yaml` → `--format json|toml|yaml`；`show` 默认 TOML；错误文案删 `lua`。 |
-| `crates/spool-cli/src/lib.rs:1216,1223` | 2 | 改 | 顶层 usage 文案同上。 |
+| `crates/spool-cli/src/config.rs:13,110,115` | 3 | 改 | 票 01 增加 `config migrate` usage；票 02 改 `--format lua|json|toml|yaml` → `--format json|toml|yaml`；`show` 默认 TOML；错误文案删 `lua`，移除 `migrate`。 |
+| `crates/spool-cli/src/lib.rs:1216,1223` | 2 | 改 | 顶层 usage 文案同上（过渡期含 `migrate`，最终移除）。 |
 | `crates/spool-daemon/src/hotkey_router.rs:132` | 1 | 改 | 测试函数名 `lua_configuration_reaches_the_canonical_command_request` 与所测路径，改名为数据格式口径。 |
 | `crates/spool-daemon/src/profile_store.rs:235` | 1 | 改 | 测试 fixture 路径 `/tmp/home/.config/spool/init.lua` → `config.toml`。 |
 | `crates/spool-domain/src/keybinding.rs:774` | 1 | 改 | 注释「Lua parser still…」同步为数据格式口径。 |
@@ -71,7 +76,7 @@
 
 共 **268 行 / 约 63 文件**，主要集中处：
 
-- `.scratch/lua-config/spec.md`（26 行）：`tatus: resolved` 的历史规格；含沙箱双预算、`default.lua`、50 条快捷键、旧 `spool.setup{}` 不迁移决定。现行 doc contract 还在校验它的 50 条数字，实现票必须决定是保留为历史档案并同步 guard，还是改写并解除 contract（见票 03）。
+- `.scratch/lua-config/spec.md`（26 行）：`tatus: resolved` 的历史规格；含沙箱双预算、`default.lua`、50 条快捷键、旧 `spool.setup{}` 不迁移决定。现行 doc contract 还在校验它的 50 条数字，实现票必须决定是保留为历史档案并同步 guard，还是改写并解除 contract（见票 04）。
 - `.scratch/window-rules/spec.md`（31 行）+ 票 01（11）/02（5）+ `open-questions.md`（3）：Q12/Q13 的推荐已被本次 owner 决定覆盖，保留历史，由新 spec 与 ADR-0037 指向。
 - `.scratch/architecture-reset/spec.md`（11）、`.scratch/rust-core-rewrite/spec.md`（17）/ `map.md`（7）/ `test-ledger.toml`（9）/ 票 15（4）：Rust 迁移期的历史台账；`test-ledger.toml` 例外，属于必须同步的护栏。
 - `.scratch/backdrop-states/`（23）、`.scratch/container-commands/`（16）、`.scratch/manual-reconcile/`（13）、`.scratch/test-surface-deepening/`（14）、`.scratch/space-switch-animation/`（10）、其它零散（约 100 行）：已 resolved 的旧票/报告/研究笔记，不再改写。
