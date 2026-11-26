@@ -1,6 +1,6 @@
 # 04: 窗口规则 —— Space 与 Slot 动作、读回提交与有界重试
 
-Status: needs-info
+Status: ready-for-agent
 Blocked by: 03（窗口规则 v1 —— 匹配、浮动/忽略与首条命中）
 Requires: macos-27, accessibility, gui-session, active_multi_space, window_space_write
 

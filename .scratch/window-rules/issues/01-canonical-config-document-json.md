@@ -1,6 +1,6 @@
 # 01: 配置归一为规范文档，并提供 JSON 前端
 
-Status: needs-info
+Status: resolved
 Blocked by: none
 Requires: none
 
@@ -23,15 +23,15 @@ Requires: none
 
 ## 验收
 
-- [ ] 同一份配置分别用 JSON 与等价 `init.lua` 写出，产出的 `LayoutConfig` 与 `KeyBinding[]` 逐字段相等。
-- [ ] 现有 `default.lua`（含 `1/3`、`2/3` 算术）仍加载成功，解析结果与今天一致。
-- [ ] 一个字段类型错误 → 整份配置回退；不是「其它字段生效、这一个用默认」。
-- [ ] `windowRules` 内出现函数/闭包 → 整份回退并给出 `config.lua` + 字段路径。
-- [ ] JSON 语法错误与字段错误都带 `file:line:col`；Lua 求值错误带 `config.lua:<line>`。
-- [ ] 顶层未知字段仍被忽略；`keys`/`windowRules` 内的未知字段被拒绝。
-- [ ] 多个候选配置文件时按 Q12 优先级选择并打印诊断；`config path` 与 `effective` 如实显示。
-- [ ] `config check` 在文件不存在时不以任何方式创建文件；内容逐字节不变。
-- [ ] `cargo test -p spool-config`、`cargo test -p spool-domain` 通过；`cargo fmt --all` 已运行。
+- [x] 同一份配置分别用 JSON 与等价 `init.lua` 写出，产出的 `LayoutConfig` 与 `KeyBinding[]` 逐字段相等。
+- [x] 现有 `default.lua`（含 `1/3`、`2/3` 算术）仍加载成功，解析结果与今天一致。
+- [x] 一个字段类型错误 → 整份配置回退；不是「其它字段生效、这一个用默认」。
+- [x] `windowRules` 内出现函数/闭包 → 整份回退并给出 `config.lua` + 字段路径。
+- [x] JSON 语法错误与字段错误都带 `file:line:col`；Lua 求值错误带 `config.lua:<line>`。
+- [x] 顶层未知字段仍被忽略；`keys`/`windowRules` 内的未知字段被拒绝。
+- [x] 多个候选配置文件时按 Q12 优先级选择并打印诊断；`config path` 与 `effective` 如实显示。
+- [x] `config check` 在文件不存在时不以任何方式创建文件；内容逐字节不变。
+- [x] `cargo test -p spool-config`、`cargo test -p spool-domain` 通过；`cargo fmt --all` 已运行。
 
 ## 测试范围
 
@@ -43,3 +43,18 @@ Requires: none
 ## 真机项
 
 - 无。纯确定性配置行为。
+
+## Answer
+
+**落地。** `spool-config` 现在是两段式：每个前端只产出 `ConfigValue` 纯数据树，唯一校验器
+（`validate.rs`）产出 `LayoutConfig` + `RuleSet`；Lua（`lua.rs`）、JSON、TOML、YAML 共用同一条
+路径。文件发现按 Q12 的单一顺序（`init.lua` > `config.toml` > `config.yaml` > `config.yml` >
+`config.json`）在 `files.rs`，`config path` / `effective` / `check` 打印实际选中的文件与格式，
+`check` 只读。
+
+**证据。** `cargo test -p spool-config`（含 `json_toml_yaml_and_lua_documents_are_field_for_field_equal`、
+`invalid_rules_fall_back_to_bundled_defaults_as_a_whole`、`a_rule_function_rejects_the_whole_document`、
+`check_is_read_only_and_distinguishes_missing_and_invalid_files`、
+`discovery_prefers_init_lua_and_reports_shadowed_candidates`）与 `cargo test -p spool-domain`
+全绿；本票无真机项。状态在 owner 于 2026-11-26 采纳全部开放问题推荐后由 `needs-info` 更正为
+`resolved`。

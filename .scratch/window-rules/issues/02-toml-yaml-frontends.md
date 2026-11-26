@@ -1,6 +1,6 @@
 # 02: TOML 与 YAML 前端共用同一校验器
 
-Status: needs-info
+Status: resolved
 Blocked by: 01（配置归一为规范文档，并提供 JSON 前端）
 Requires: none
 
@@ -20,14 +20,14 @@ Requires: none
 
 ## 验收
 
-- [ ] 同一份文档用 JSON、TOML、YAML、Lua 四种写法加载，产出的 `LayoutConfig` + `RuleSet` 逐字段相等。
-- [ ] 每种格式的语法错误与字段错误都带 `file:line:col` 与字段路径。
-- [ ] YAML 的重复键、锚点/别名展开、数字/布尔歧义按文档化行为处理，不静默改变类型。
-- [ ] TOML 的日期/时间类型被明确拒绝（配置 schema 没有日期类型）。
-- [ ] 未知 `schemaVersion`、未知规则字段、非法正则在所有格式下都整份回退。
-- [ ] `config check` 对每种格式都只读；`config path` 显示实际选中的文件与格式。
-- [ ] 新增依赖版本在工作区 pin，`cargo deny`/供应链检查（若仓库有）无新增高/中风险。
-- [ ] `cargo test -p spool-config` 通过；`cargo fmt --all` 已运行。
+- [x] 同一份文档用 JSON、TOML、YAML、Lua 四种写法加载，产出的 `LayoutConfig` + `RuleSet` 逐字段相等。
+- [x] 每种格式的语法错误与字段错误都带 `file:line:col` 与字段路径。
+- [x] YAML 的重复键、锚点/别名展开、数字/布尔歧义按文档化行为处理，不静默改变类型。
+- [x] TOML 的日期/时间类型被明确拒绝（配置 schema 没有日期类型）。
+- [x] 未知 `schemaVersion`、未知规则字段、非法正则在所有格式下都整份回退。
+- [x] `config check` 对每种格式都只读；`config path` 显示实际选中的文件与格式。
+- [x] 新增依赖版本在工作区 pin，`cargo deny`/供应链检查（若仓库有）无新增高/中风险。
+- [x] `cargo test -p spool-config` 通过；`cargo fmt --all` 已运行。
 
 ## 测试范围
 
@@ -38,3 +38,16 @@ Requires: none
 ## 真机项
 
 - 无。纯确定性配置行为。
+
+## Answer
+
+**落地。** TOML（`toml.rs`）与 YAML（`yaml.rs`）只做 `ConfigValue` 解析，校验、默认值与整份回退
+全部复用 `validate.rs`；错误由共享的 `ConfigError` 带 `file:line:col` 与字段路径。文件发现与
+`config show --format`（`render.rs`）覆盖四种格式，仍只有 `default.lua` 一份运行时默认。
+
+**证据。** `parse.rs` 的四格式 parity（`json_toml_yaml_and_lua_produce_the_same_config_value_tree`、
+`json_toml_yaml_and_lua_documents_are_field_for_field_equal`）、`toml_errors_carry_line_column_and_field_path`、
+`yaml_errors_carry_line_column_and_field_path`；`files.rs` 的
+`discovery_prefers_toml_over_yaml_and_json`、`check_reads_toml_and_yaml_and_reports_type_errors_with_positions`、
+`invalid_toml_and_yaml_fall_back_to_the_whole_bundled_default`。`cargo test -p spool-config` 全绿；
+本票无真机项。状态在 2026-11-26 owner 裁决后更正为 `resolved`。
