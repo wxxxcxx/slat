@@ -164,8 +164,8 @@ EXPECTED_PUBLIC_FACADE = {
     },
     "spool-config": {
         "pub use error::{ConfigError, ConfigFileError};",
-        "pub use files::{ResetReport, bundled_default, check, load_startup, reset, user_config_path};",
-        "pub use parse::{load_from_source, parse_bindings, parse_source};",
+        "pub use files::{",
+        "pub use parse::{",
     },
     "spool-ipc": {
         "pub use client::RpcClient;",

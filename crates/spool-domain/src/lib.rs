@@ -41,7 +41,7 @@ pub use chain::{
 };
 pub use config::{
     BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
-    LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
+    LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleSet,
     StandInControlsConfig,
 };
 pub use display::{

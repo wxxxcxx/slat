@@ -1,58 +1,88 @@
 use crate::ConfigError;
-use crate::lua::LuaRuntime;
-use mlua::{Table, Value};
-use spool_domain::{
-    BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
-    KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, Size, StandInControlsConfig,
-};
-use std::collections::HashMap;
+use crate::json::parse_json;
+use crate::lua::lua_document;
+use crate::validate::validate_document;
+use spool_domain::{LayoutConfig, RuleSet};
+use std::path::Path;
 
-pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, ConfigError> {
-    let mut runtime = LuaRuntime::new()?;
-    runtime.evaluate(source, chunk_name)?;
-    let globals = runtime.globals();
-    let built_in = LayoutConfig::default();
-    let space_padding = read_padding(&globals, built_in.space_padding)?;
-    let container_padding = read_non_negative_number(&globals, "containerPadding")?
-        .unwrap_or(built_in.container_padding);
-    warn_legacy_layout_globals(&globals);
-    let loop_hz = read_loop_hz(&globals)?.unwrap_or(built_in.loop_hz);
-    let floating_move_step =
-        read_positive_number(&globals, "floatingMoveStep")?.unwrap_or(built_in.floating_move_step);
-    let offscreen_corner = read_offscreen_corner(&globals)?.unwrap_or(built_in.offscreen_corner);
-    let snapshot_refresh_interval_ms = read_whole_number(&globals, "snapshotRefreshIntervalMs")?
-        .unwrap_or(built_in.snapshot_refresh_interval_ms);
-    let min_container_size =
-        read_size(&globals, "minContainerSize")?.unwrap_or(built_in.min_container_size);
-    let window_corner_radius =
-        read_number(&globals, "windowCornerRadius")?.unwrap_or(built_in.window_corner_radius);
-    let focus_wrapping = read_focus_wrapping(&globals)?.unwrap_or(built_in.focus_wrapping);
-    let backdrop = read_backdrop(&globals, &built_in.backdrop)?;
-    let standin_controls = read_standin_controls(&globals, &built_in.standin_controls)?;
-    let ratio_presets = read_ratio_presets(&globals)?.unwrap_or(built_in.ratio_presets);
-    let ratio_step = read_ratio_step(&globals)?.unwrap_or(built_in.ratio_step);
-    let key_bindings = read_key_bindings(&globals)?;
-
-    Ok(LayoutConfig {
-        space_padding,
-        container_padding,
-        loop_hz,
-        floating_move_step,
-        offscreen_corner,
-        snapshot_refresh_interval_ms,
-        min_container_size,
-        window_corner_radius,
-        focus_wrapping,
-        backdrop,
-        standin_controls,
-        ratio_presets,
-        ratio_step,
-        key_bindings,
-    })
+/// A config front-end supported by the canonical document pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ConfigFormat {
+    Lua,
+    Json,
+    Toml,
+    Yaml,
 }
 
-pub fn parse_bindings(source: &str) -> Result<Vec<KeyBinding>, ConfigError> {
+impl ConfigFormat {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Lua => "lua",
+            Self::Json => "json",
+            Self::Toml => "toml",
+            Self::Yaml => "yaml",
+        }
+    }
+
+    pub fn from_path(path: &Path) -> Option<Self> {
+        let extension = path.extension()?.to_str()?.to_ascii_lowercase();
+        match extension.as_str() {
+            "lua" => Some(Self::Lua),
+            "json" => Some(Self::Json),
+            "toml" => Some(Self::Toml),
+            "yaml" | "yml" => Some(Self::Yaml),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn from_file_name(name: &str) -> Option<Self> {
+        Self::from_path(Path::new(name))
+    }
+}
+
+/// The validated canonical config document.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConfigDocument {
+    pub layout: LayoutConfig,
+    pub rule_set: RuleSet,
+}
+
+impl ConfigDocument {
+    pub(crate) fn built_in() -> Self {
+        Self {
+            layout: LayoutConfig::default(),
+            rule_set: RuleSet::default(),
+        }
+    }
+}
+
+/// Parse one front-end into the canonical tree and run the single validator.
+///
+/// `source_name` becomes the position prefix in every error: a `file:line:col`
+/// prefix for JSON and the chunk name for Lua.
+pub fn load_document(
+    source: &str,
+    format: ConfigFormat,
+    source_name: &str,
+) -> Result<ConfigDocument, ConfigError> {
+    let value = match format {
+        ConfigFormat::Lua => lua_document(source, source_name)?,
+        ConfigFormat::Json => parse_json(source, source_name)?,
+        ConfigFormat::Toml | ConfigFormat::Yaml => {
+            return Err(ConfigError::new(format!(
+                "{source_name}: the {} config front-end is not implemented yet; use init.lua or config.json",
+                format.as_str()
+            )));
+        }
+    };
+    validate_document(&value, source_name)
+}
+
+pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, ConfigError> {
+    load_document(source, ConfigFormat::Lua, chunk_name).map(|document| document.layout)
+}
+
+pub fn parse_bindings(source: &str) -> Result<Vec<spool_domain::KeyBinding>, ConfigError> {
     Ok(parse_source(source, "config.lua")?.key_bindings)
 }
 
@@ -60,592 +90,38 @@ pub fn load_from_source(source: &str, bundled_source: Option<&str>) -> LayoutCon
     match parse_source(source, "config.lua") {
         Ok(config) => config,
         Err(error) => {
-            eprintln!("spool: config error in config.lua: {error}; using bundled defaults.");
+            eprintln!("spool: config error: {error}; using bundled defaults.");
             parse_bundled_or_default(bundled_source)
         }
     }
 }
 
 pub(crate) fn parse_bundled_or_default(bundled_source: Option<&str>) -> LayoutConfig {
+    bundled_document(bundled_source).layout
+}
+
+pub(crate) fn bundled_document(bundled_source: Option<&str>) -> ConfigDocument {
     let Some(bundled_source) = bundled_source else {
         eprintln!(
             "spool: bundled default error: the bundled default configuration is missing; using built-in defaults."
         );
-        return LayoutConfig::default();
+        return ConfigDocument::built_in();
     };
-    match parse_source(bundled_source, "default.lua") {
-        Ok(config) => config,
+    match load_document(bundled_source, ConfigFormat::Lua, "default.lua") {
+        Ok(document) => document,
         Err(error) => {
             eprintln!("spool: bundled default error: {error}; using built-in defaults.");
-            LayoutConfig::default()
+            ConfigDocument::built_in()
         }
-    }
-}
-
-fn read_padding(globals: &Table, built_in: LayoutPadding) -> Result<LayoutPadding, ConfigError> {
-    match global(globals, "spacePadding")? {
-        Value::Nil => Ok(built_in),
-        Value::Table(table) => Ok(LayoutPadding {
-            top: read_table_number(&table, "top")?.unwrap_or(built_in.top),
-            bottom: read_table_number(&table, "bottom")?.unwrap_or(built_in.bottom),
-            left: read_table_number(&table, "left")?.unwrap_or(built_in.left),
-            right: read_table_number(&table, "right")?.unwrap_or(built_in.right),
-        }),
-        value => Err(type_mismatch("spacePadding", "table", &value)),
-    }
-}
-
-fn read_size(globals: &Table, name: &str) -> Result<Option<Size>, ConfigError> {
-    match global(globals, name)? {
-        Value::Nil => Ok(None),
-        Value::Table(table) => {
-            let width = read_table_number(&table, "width")?
-                .ok_or_else(|| prefixed(format!("{name}.width is missing, expected a number")))?;
-            let height = read_table_number(&table, "height")?
-                .ok_or_else(|| prefixed(format!("{name}.height is missing, expected a number")))?;
-            Ok(Some(Size::new(width, height)))
-        }
-        value => Err(type_mismatch(name, "table", &value)),
-    }
-}
-
-fn read_backdrop(
-    globals: &Table,
-    built_in: &BackdropConfig,
-) -> Result<BackdropConfig, ConfigError> {
-    let table = match global(globals, "backdrop")? {
-        Value::Nil => return Ok(built_in.clone()),
-        Value::Table(table) => table,
-        value => return Err(type_mismatch("backdrop", "table", &value)),
-    };
-    for pair in table.clone().pairs::<Value, Value>() {
-        let (key, _) = pair?;
-        let Value::String(key) = key else {
-            return Err(prefixed("backdrop has a non-string field name"));
-        };
-        let key = key.to_str()?.to_owned();
-        if !matches!(
-            key.as_str(),
-            "enabled"
-                | "focus"
-                | "dragSource"
-                | "dragTarget"
-                | "dragTargetActive"
-                | "splitResize"
-                | "maximized"
-        ) {
-            return Err(prefixed(format!("backdrop has unknown field '{key}'")));
-        }
-    }
-    let enabled = match table.get::<Value>("enabled")? {
-        Value::Nil => built_in.enabled,
-        Value::Boolean(value) => value,
-        value => {
-            return Err(prefixed(format!(
-                "backdrop.enabled is {}, expected a boolean",
-                value.type_name()
-            )));
-        }
-    };
-    Ok(BackdropConfig {
-        enabled,
-        focus: read_backdrop_state(&table, "focus", built_in.focus)?,
-        drag_source: read_backdrop_state(&table, "dragSource", built_in.drag_source)?,
-        drag_target: read_backdrop_state(&table, "dragTarget", built_in.drag_target)?,
-        drag_target_active: read_backdrop_state(
-            &table,
-            "dragTargetActive",
-            built_in.drag_target_active,
-        )?,
-        split_resize: read_backdrop_state(&table, "splitResize", built_in.split_resize)?,
-        maximized: read_backdrop_state(&table, "maximized", built_in.maximized)?,
-    })
-}
-
-fn read_standin_controls(
-    globals: &Table,
-    built_in: &StandInControlsConfig,
-) -> Result<StandInControlsConfig, ConfigError> {
-    let table = match global(globals, "standinControls")? {
-        Value::Nil => return Ok(*built_in),
-        Value::Table(table) => table,
-        value => return Err(type_mismatch("standinControls", "table", &value)),
-    };
-    for pair in table.clone().pairs::<Value, Value>() {
-        let (key, _) = pair?;
-        let Value::String(key) = key else {
-            return Err(prefixed("standinControls has a non-string field name"));
-        };
-        let key = key.to_str()?.to_owned();
-        if !matches!(key.as_str(), "enabled" | "blur") {
-            return Err(prefixed(format!(
-                "standinControls has unknown field '{key}'"
-            )));
-        }
-    }
-    let boolean = |field: &str, fallback: bool| -> Result<bool, ConfigError> {
-        match table.get::<Value>(field)? {
-            Value::Nil => Ok(fallback),
-            Value::Boolean(value) => Ok(value),
-            value => Err(prefixed(format!(
-                "standinControls.{field} is {}, expected a boolean",
-                value.type_name()
-            ))),
-        }
-    };
-    Ok(StandInControlsConfig {
-        enabled: boolean("enabled", built_in.enabled)?,
-        blur: boolean("blur", built_in.blur)?,
-    })
-}
-
-fn read_backdrop_state(
-    table: &Table,
-    name: &str,
-    built_in: BackdropStateConfig,
-) -> Result<BackdropStateConfig, ConfigError> {
-    let state = match table.get::<Value>(name)? {
-        Value::Nil => return Ok(built_in),
-        Value::Table(state) => state,
-        value => {
-            return Err(prefixed(format!(
-                "backdrop.{name} is {}, expected a table",
-                value.type_name()
-            )));
-        }
-    };
-    for pair in state.clone().pairs::<Value, Value>() {
-        let (key, _) = pair?;
-        let Value::String(key) = key else {
-            return Err(prefixed(format!(
-                "backdrop.{name} has a non-string field name"
-            )));
-        };
-        let key = key.to_str()?.to_owned();
-        if !matches!(key.as_str(), "background" | "border") {
-            return Err(prefixed(format!(
-                "backdrop.{name} has unknown field '{key}'"
-            )));
-        }
-    }
-    Ok(BackdropStateConfig {
-        background: read_backdrop_color(&state, name, "background")?.unwrap_or(built_in.background),
-        border: read_backdrop_color(&state, name, "border")?.unwrap_or(built_in.border),
-    })
-}
-
-fn read_backdrop_color(
-    state: &Table,
-    state_name: &str,
-    field: &str,
-) -> Result<Option<BackdropColor>, ConfigError> {
-    match state.get::<Value>(field)? {
-        Value::Nil => Ok(None),
-        Value::String(value) => {
-            let text = value.to_str()?.to_owned();
-            parse_backdrop_color(&text).map(Some).ok_or_else(|| {
-                prefixed(format!(
-                    "backdrop.{state_name}.{field} is \"{text}\", expected \"none\", \"white\", \"label\", \"accent\", #RRGGBB or #RRGGBBAA"
-                ))
-            })
-        }
-        value => Err(prefixed(format!(
-            "backdrop.{state_name}.{field} is {}, expected a string",
-            value.type_name()
-        ))),
-    }
-}
-
-fn parse_backdrop_color(text: &str) -> Option<BackdropColor> {
-    match text {
-        "none" => return Some(BackdropColor::None),
-        "white" => return Some(BackdropColor::Semantic(PresentationColor::White)),
-        "label" => return Some(BackdropColor::Semantic(PresentationColor::Label)),
-        "accent" => return Some(BackdropColor::Semantic(PresentationColor::Accent)),
-        _ => {}
-    }
-    let hex = text.strip_prefix('#')?;
-    if !hex.chars().all(|c| c.is_ascii_hexdigit()) {
-        return None;
-    }
-    let channel = |start: usize| u8::from_str_radix(&hex[start..start + 2], 16).ok();
-    match hex.len() {
-        6 => Some(BackdropColor::Rgba(
-            channel(0)?,
-            channel(2)?,
-            channel(4)?,
-            255,
-        )),
-        8 => Some(BackdropColor::Rgba(
-            channel(0)?,
-            channel(2)?,
-            channel(4)?,
-            channel(6)?,
-        )),
-        _ => None,
-    }
-}
-
-fn read_number(globals: &Table, name: &str) -> Result<Option<f64>, ConfigError> {
-    match global(globals, name)? {
-        Value::Nil => Ok(None),
-        Value::Number(number) => Ok(Some(number)),
-        Value::Integer(number) => Ok(Some(number as f64)),
-        value => Err(prefixed(format!(
-            "global '{name}' is {}, expected a number",
-            value.type_name()
-        ))),
-    }
-}
-
-fn read_non_negative_number(globals: &Table, name: &str) -> Result<Option<f64>, ConfigError> {
-    let Some(value) = read_number(globals, name)? else {
-        return Ok(None);
-    };
-    if !value.is_finite() || value < 0.0 {
-        return Err(prefixed(format!(
-            "{name} is {value}, expected a finite number greater than or equal to zero"
-        )));
-    }
-    Ok(Some(value))
-}
-
-/// Layout spacing used to be `padding` + `gap` + `backdropSpread`. Those
-/// globals are ignored now; warn instead of silently changing the layout.
-fn warn_legacy_layout_globals(globals: &Table) {
-    if let Ok(Value::Number(gap)) = globals.get::<Value>("gap") {
-        eprintln!(
-            "spool: config: 'gap' is no longer read; set containerPadding = {} to keep the old window spacing.",
-            gap / 2.0
-        );
-    }
-    if !matches!(globals.get::<Value>("padding"), Ok(Value::Nil)) {
-        eprintln!(
-            "spool: config: 'padding' was renamed to 'spacePadding'; move the table to spacePadding."
-        );
-    }
-    if !matches!(globals.get::<Value>("backdropSpread"), Ok(Value::Nil)) {
-        eprintln!(
-            "spool: config: 'backdropSpread' is no longer read; the focus backdrop now fills containerPadding."
-        );
-    }
-}
-
-fn read_whole_number(globals: &Table, name: &str) -> Result<Option<i64>, ConfigError> {
-    let Some(number) = read_number(globals, name)? else {
-        return Ok(None);
-    };
-    if !number.is_finite() || number.fract() != 0.0 || number.abs() >= i64::MAX as f64 {
-        return Err(prefixed(format!(
-            "{name} is {number}, expected a whole number"
-        )));
-    }
-    Ok(Some(number as i64))
-}
-
-fn read_positive_number(globals: &Table, name: &str) -> Result<Option<f64>, ConfigError> {
-    let Some(value) = read_number(globals, name)? else {
-        return Ok(None);
-    };
-    if !value.is_finite() || value <= 0.0 {
-        return Err(prefixed(format!(
-            "{name} is {value}, expected a finite number greater than zero"
-        )));
-    }
-    Ok(Some(value))
-}
-
-fn read_ratio_step(globals: &Table) -> Result<Option<f64>, ConfigError> {
-    let Some(value) = read_number(globals, "ratioStep")? else {
-        return Ok(None);
-    };
-    if !value.is_finite() || value <= 0.0 || value >= 1.0 {
-        return Err(prefixed(format!(
-            "ratioStep is {value}, expected a finite number greater than 0 and less than 1"
-        )));
-    }
-    Ok(Some(value))
-}
-
-fn read_ratio_presets(globals: &Table) -> Result<Option<Vec<f64>>, ConfigError> {
-    let presets = match global(globals, "ratioPresets")? {
-        Value::Nil => return Ok(None),
-        Value::Table(table) => table,
-        value => return Err(type_mismatch("ratioPresets", "table", &value)),
-    };
-    let count = presets.raw_len();
-    if count == 0 {
-        if presets.clone().pairs::<Value, Value>().next().is_some() {
-            return Err(prefixed(
-                "ratioPresets is a table but not a list, expected an ascending list such as { 0.2, 0.5, 0.8 }",
-            ));
-        }
-        return Err(prefixed(
-            "ratioPresets is empty, expected a non-empty ascending list within 0.1 through 0.9",
-        ));
-    }
-    let mut values = Vec::with_capacity(count);
-    for index in 1..=count {
-        let value = match presets.raw_get::<Value>(index)? {
-            Value::Number(number) => number,
-            Value::Integer(number) => number as f64,
-            other => {
-                return Err(prefixed(format!(
-                    "ratioPresets[{index}] is {}, expected a number",
-                    other.type_name()
-                )));
-            }
-        };
-        if !value.is_finite() || !(RATIO_SHARE_MIN..=RATIO_SHARE_MAX).contains(&value) {
-            return Err(prefixed(format!(
-                "ratioPresets[{index}] is {value}, expected a finite number from {RATIO_SHARE_MIN} through {RATIO_SHARE_MAX}"
-            )));
-        }
-        if let Some(previous) = values.last()
-            && *previous >= value
-        {
-            return Err(prefixed(format!(
-                "ratioPresets[{index}] is {value}, expected strictly greater than the previous value {previous}"
-            )));
-        }
-        values.push(value);
-    }
-    Ok(Some(values))
-}
-
-fn read_loop_hz(globals: &Table) -> Result<Option<u32>, ConfigError> {
-    let Some(value) = read_whole_number(globals, "loopHz")? else {
-        return Ok(None);
-    };
-    if !(1..=120).contains(&value) {
-        return Err(prefixed(format!(
-            "loopHz is {value}, expected an integer from 1 through 120"
-        )));
-    }
-    Ok(Some(value as u32))
-}
-
-fn read_table_number(table: &Table, field: &str) -> Result<Option<f64>, ConfigError> {
-    match table.get::<Value>(field)? {
-        Value::Nil => Ok(None),
-        Value::Number(number) => Ok(Some(number)),
-        Value::Integer(number) => Ok(Some(number as f64)),
-        value => Err(prefixed(format!(
-            "field '{field}' is {}, expected a number",
-            value.type_name()
-        ))),
-    }
-}
-
-fn read_focus_wrapping(globals: &Table) -> Result<Option<FocusWrapping>, ConfigError> {
-    match global(globals, "focusWrapping")? {
-        Value::Nil => Ok(None),
-        Value::String(value) => {
-            let value = value.to_str()?.to_owned();
-            FocusWrapping::parse(&value).map(Some).ok_or_else(|| {
-                prefixed(format!(
-                    "focusWrapping is \"{value}\", expected off, on, force or workspace"
-                ))
-            })
-        }
-        Value::Boolean(value) => Ok(Some(if value {
-            FocusWrapping::On
-        } else {
-            FocusWrapping::Off
-        })),
-        value => Err(type_mismatch("focusWrapping", "string", &value)),
-    }
-}
-
-fn read_offscreen_corner(globals: &Table) -> Result<Option<OffscreenCorner>, ConfigError> {
-    match global(globals, "offscreenCorner")? {
-        Value::Nil => Ok(None),
-        Value::String(value) => {
-            let value = value.to_str()?.to_owned();
-            OffscreenCorner::parse(&value).map(Some).ok_or_else(|| {
-                prefixed(format!(
-                    "offscreenCorner is \"{value}\", expected bottomLeft, bottomRight, left or right"
-                ))
-            })
-        }
-        value => Err(type_mismatch("offscreenCorner", "string", &value)),
-    }
-}
-
-fn read_key_bindings(globals: &Table) -> Result<Vec<KeyBinding>, ConfigError> {
-    let keys = match global(globals, "keys")? {
-        Value::Nil => return Ok(Vec::new()),
-        Value::Table(table) => table,
-        value => return Err(type_mismatch("keys", "table", &value)),
-    };
-    let count = keys.raw_len();
-    if count == 0 {
-        if keys.clone().pairs::<Value, Value>().next().is_some() {
-            return Err(prefixed(
-                "keys is a table but not a list, expected { { chord = …, action = … }, … }",
-            ));
-        }
-        return Ok(Vec::new());
-    }
-
-    let mut bindings = Vec::with_capacity(count);
-    let mut positions_by_chord = HashMap::new();
-    for index in 1..=count {
-        let entry = match keys.raw_get::<Value>(index)? {
-            Value::Table(table) => table,
-            value => {
-                return Err(prefixed(format!(
-                    "keys[{index}] is {}, expected a table with chord and action fields",
-                    value.type_name()
-                )));
-            }
-        };
-        let allowed_fields = [
-            "chord",
-            "action",
-            "direction",
-            "spaceId",
-            "index",
-            "displayId",
-            "follow",
-        ];
-        for pair in entry.clone().pairs::<Value, Value>() {
-            let (key, _) = pair?;
-            let Value::String(key) = key else {
-                return Err(prefixed(format!(
-                    "keys[{index}] has a non-string field name"
-                )));
-            };
-            let key = key.to_str()?.to_owned();
-            if !allowed_fields.contains(&key.as_str()) {
-                return Err(prefixed(format!("keys[{index}] has unknown field '{key}'")));
-            }
-        }
-        let chord_text = read_key_field(&entry, index, "chord")?;
-        let action_text = read_key_field(&entry, index, "action")?;
-        let chord = KeyChord::parse(&chord_text).map_err(|error| {
-            prefixed(format!("keys[{index}].chord is \"{chord_text}\": {error}"))
-        })?;
-        let action = HotkeyAction::parse(&action_text).ok_or_else(|| {
-            let accepted = HotkeyAction::ALL
-                .iter()
-                .map(|action| action.as_str())
-                .collect::<Vec<_>>()
-                .join(", ");
-            prefixed(format!(
-                "keys[{index}].action is \"{action_text}\", expected one of {accepted}"
-            ))
-        })?;
-        let direction = read_optional_key_string(&entry, "direction")?;
-        let space_id = read_optional_key_string(&entry, "spaceId")?;
-        let space_index = read_optional_key_index(&entry, "index")?;
-        let display_id = read_optional_key_string(&entry, "displayId")?;
-        let follow = read_optional_key_bool(&entry, "follow")?;
-        let command = HotkeyCommand::from_parts(
-            action,
-            direction.as_deref(),
-            space_id.as_deref(),
-            space_index,
-            display_id.as_deref(),
-            follow,
-        )
-        .map_err(|error| prefixed(format!("keys[{index}]: {error}")))?;
-        if let Some(earlier) = positions_by_chord.insert(chord, index) {
-            return Err(prefixed(format!(
-                "keys[{index}].chord \"{chord}\" is already bound at keys[{earlier}]; each chord can appear once"
-            )));
-        }
-        bindings.push(KeyBinding { chord, command });
-    }
-    Ok(bindings)
-}
-
-fn read_key_field(entry: &Table, index: usize, field: &str) -> Result<String, ConfigError> {
-    match entry.get::<Value>(field)? {
-        Value::String(value) => Ok(value.to_str()?.to_owned()),
-        Value::Nil => Err(prefixed(format!(
-            "keys[{index}].{field} is missing, expected a string"
-        ))),
-        value => Err(prefixed(format!(
-            "keys[{index}].{field} is {}, expected a string",
-            value.type_name()
-        ))),
-    }
-}
-
-fn read_optional_key_string(entry: &Table, field: &str) -> Result<Option<String>, ConfigError> {
-    match entry.get::<Value>(field)? {
-        Value::Nil => Ok(None),
-        Value::String(value) => Ok(Some(value.to_str()?.to_owned())),
-        value => Err(prefixed(format!(
-            "key field '{field}' is {}, expected a string",
-            value.type_name()
-        ))),
-    }
-}
-
-fn read_optional_key_bool(entry: &Table, field: &str) -> Result<Option<bool>, ConfigError> {
-    match entry.get::<Value>(field)? {
-        Value::Nil => Ok(None),
-        Value::Boolean(value) => Ok(Some(value)),
-        value => Err(prefixed(format!(
-            "key field '{field}' is {}, expected a boolean",
-            value.type_name()
-        ))),
-    }
-}
-
-fn read_optional_key_index(entry: &Table, field: &str) -> Result<Option<usize>, ConfigError> {
-    let value = match entry.get::<Value>(field)? {
-        Value::Nil => return Ok(None),
-        Value::Integer(value) => value,
-        Value::Number(value) if value.fract() == 0.0 => value as i64,
-        value => {
-            return Err(prefixed(format!(
-                "key field '{field}' is {}, expected a positive integer",
-                value.type_name()
-            )));
-        }
-    };
-    usize::try_from(value)
-        .ok()
-        .filter(|value| *value > 0)
-        .map(Some)
-        .ok_or_else(|| prefixed(format!("key field '{field}' must be 1 or greater")))
-}
-
-fn global(globals: &Table, name: &str) -> Result<Value, ConfigError> {
-    globals.get(name).map_err(ConfigError::from)
-}
-
-fn type_mismatch(name: &str, expected: &str, value: &Value) -> ConfigError {
-    prefixed(format!(
-        "{name} is {}, expected {expected}",
-        value.type_name()
-    ))
-}
-
-fn prefixed(message: impl AsRef<str>) -> ConfigError {
-    let message = message.as_ref();
-    if message.starts_with("config.lua:") {
-        ConfigError::new(message)
-    } else {
-        ConfigError::new(format!("config.lua: {message}"))
-    }
-}
-
-impl From<mlua::Error> for ConfigError {
-    fn from(error: mlua::Error) -> Self {
-        crate::lua::mlua_error_for_config(error)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{load_from_source, parse_bindings, parse_source};
+    use super::{ConfigFormat, load_document, load_from_source, parse_bindings, parse_source};
     use spool_domain::{
         BackdropColor, DisplayId, DisplayTarget, FocusDirection, FocusWrapping, HotkeyCommand,
-        KeyModifiers, LayoutConfig, LayoutPadding, PresentationColor, SpaceId, SpaceStep,
+        KeyModifiers, LayoutConfig, LayoutPadding, PresentationColor, RuleSet, SpaceId, SpaceStep,
         SpaceTarget,
     };
 
@@ -1327,5 +803,251 @@ mod tests {
         let final_fallback = load_from_source("gap = )", None);
         assert_eq!(final_fallback.container_padding, 6.0);
         assert_eq!(final_fallback.key_bindings.len(), 0);
+    }
+
+    #[test]
+    fn json_and_lua_documents_are_field_for_field_equal() {
+        let json = r##"
+{
+  "schemaVersion": 1,
+  "spacePadding": { "top": 4, "bottom": 6, "left": 8, "right": 10 },
+  "containerPadding": 12.5,
+  "loopHz": 30,
+  "floatingMoveStep": 13,
+  "offscreenCorner": "left",
+  "snapshotRefreshIntervalMs": 250,
+  "minContainerSize": { "width": 100, "height": 120 },
+  "windowCornerRadius": 8,
+  "focusWrapping": "workspace",
+  "backdrop": { "enabled": false, "focus": { "background": "#11223344", "border": "accent" } },
+  "standinControls": { "enabled": false, "blur": true },
+  "ratioPresets": [0.2, 0.3333333333333333, 0.5, 0.8],
+  "ratioStep": 0.1,
+  "keys": [
+    { "chord": "alt+r", "action": "reconcile" },
+    { "chord": "alt+1", "action": "switchSpace", "index": 2 }
+  ],
+  "windowRules": { "enabled": false, "adoptExisting": true, "rules": [] }
+}
+"##;
+        let lua = r##"
+schemaVersion = 1
+spacePadding = { top = 4, bottom = 6, left = 8, right = 10 }
+containerPadding = 12.5
+loopHz = 30
+floatingMoveStep = 13
+offscreenCorner = "left"
+snapshotRefreshIntervalMs = 250
+minContainerSize = { width = 100, height = 120 }
+windowCornerRadius = 8
+focusWrapping = "workspace"
+backdrop = { enabled = false, focus = { background = "#11223344", border = "accent" } }
+standinControls = { enabled = false, blur = true }
+ratioPresets = { 0.2, 1/3, 0.5, 0.8 }
+ratioStep = 0.1
+keys = {
+  { chord = "alt+r", action = "reconcile" },
+  { chord = "alt+1", action = "switchSpace", index = 2 },
+}
+windowRules = { enabled = false, adoptExisting = true, rules = {} }
+"##;
+        let from_json = load_document(json, ConfigFormat::Json, "config.json").unwrap();
+        let from_lua = load_document(lua, ConfigFormat::Lua, "config.lua").unwrap();
+        assert_eq!(from_json, from_lua);
+        assert_eq!(
+            from_json.rule_set,
+            RuleSet {
+                enabled: false,
+                adopt_existing: true,
+            }
+        );
+        assert_eq!(from_json.layout.key_bindings.len(), 2);
+    }
+
+    #[test]
+    fn json_ignores_unknown_top_level_fields_and_defaults_the_schema_version() {
+        let document = load_document(
+            "{\"future\": {\"nested\": [1, 2]}, \"containerPadding\": 9}",
+            ConfigFormat::Json,
+            "config.json",
+        )
+        .unwrap();
+        assert_eq!(document.layout.container_padding, 9.0);
+        assert_eq!(document.rule_set, RuleSet::default());
+    }
+
+    #[test]
+    fn json_unknown_schema_version_rejects_the_document_with_position() {
+        let error = load_document(
+            "{\n  \"schemaVersion\": 2\n}\n",
+            ConfigFormat::Json,
+            "config.json",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.starts_with("config.json:2:"), "{error}");
+        assert!(error.contains("schemaVersion"), "{error}");
+        assert!(error.contains("not supported"), "{error}");
+    }
+
+    #[test]
+    fn json_errors_carry_line_column_and_field_path() {
+        let cases = [
+            (
+                "{\n  \"containerPadding\": \"wide\"\n}\n",
+                "config.json:2:",
+                "containerPadding",
+            ),
+            (
+                "{\"keys\": [{\"chord\": \"alt+r\", \"action\": \"reconcile\", \"typo\": 1}]}",
+                "config.json:1:",
+                "keys[1].typo",
+            ),
+            (
+                "{\"windowRules\": {\"enabled\": true, \"typo\": 1}}",
+                "config.json:1:",
+                "windowRules.typo",
+            ),
+            (
+                "{\"windowRules\": {\"rules\": [{\"match\": {}}]}}",
+                "config.json:1:",
+                "windowRules.rules[1]",
+            ),
+        ];
+        for (source, position, path) in cases {
+            let error = load_document(source, ConfigFormat::Json, "config.json")
+                .unwrap_err()
+                .to_string();
+            assert!(error.starts_with(position), "{source}: {error}");
+            assert!(error.contains(path), "{source}: {error}");
+        }
+
+        let syntax = load_document("{\"a\": }\n", ConfigFormat::Json, "config.json")
+            .unwrap_err()
+            .to_string();
+        assert!(syntax.starts_with("config.json:1:"), "{syntax}");
+    }
+
+    #[test]
+    fn lua_evaluation_errors_keep_the_config_line() {
+        let error = load_document("containerPadding = )", ConfigFormat::Lua, "config.lua")
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("config.lua:1"), "{error}");
+    }
+
+    #[test]
+    fn lua_non_plain_data_is_rejected_with_a_field_path() {
+        let error = parse_source(
+            "windowRules = { rules = { { match = { title = function() end } } } }",
+            "config.lua",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(
+            error.contains("windowRules.rules[1].match.title"),
+            "{error}"
+        );
+        assert!(error.contains("not plain data"), "{error}");
+
+        let mixed = parse_source(
+            "keys = { { chord = 'alt+r', action = 'reconcile' }, extra = 1 }",
+            "config.lua",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(mixed.contains("keys"), "{mixed}");
+        assert!(
+            mixed.contains("mixes array indices and named fields"),
+            "{mixed}"
+        );
+
+        let non_string_key = parse_source("keys = { [true] = 1 }", "config.lua")
+            .unwrap_err()
+            .to_string();
+        assert!(non_string_key.contains("keys"), "{non_string_key}");
+        assert!(
+            non_string_key.contains("table keys must be strings"),
+            "{non_string_key}"
+        );
+    }
+
+    #[test]
+    fn unknown_top_level_fields_are_ignored_but_rule_subtrees_reject_them() {
+        let config = parse_source(
+            "futureField = { nested = true }\ncontainerPadding = 9",
+            "config.lua",
+        )
+        .unwrap();
+        assert_eq!(config.container_padding, 9.0);
+
+        for (source, path) in [
+            (
+                "keys = { { chord = 'alt+r', action = 'reconcile', typo = 1 } }",
+                "keys[1].typo",
+            ),
+            ("windowRules = { typo = 1 }", "windowRules.typo"),
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err().to_string();
+            assert!(error.contains(path), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_lua_chunk_may_return_the_document_table() {
+        let document = load_document(
+            "return { containerPadding = 11, windowRules = { enabled = false } }",
+            ConfigFormat::Lua,
+            "config.lua",
+        )
+        .unwrap();
+        assert_eq!(document.layout.container_padding, 11.0);
+        assert!(!document.rule_set.enabled);
+
+        let ignored_unknown = load_document(
+            "return { containerPadding = 12, future = function() end }",
+            ConfigFormat::Lua,
+            "config.lua",
+        )
+        .unwrap();
+        assert_eq!(ignored_unknown.layout.container_padding, 12.0);
+    }
+
+    #[test]
+    fn window_rules_accept_an_empty_list_and_default_their_switches() {
+        let defaults = parse_source("", "config.lua").unwrap();
+        assert_eq!(defaults.container_padding, 6.0);
+        assert!(RuleSet::default().enabled);
+        assert!(!RuleSet::default().adopt_existing);
+
+        for source in [
+            "windowRules = {}",
+            "windowRules = { rules = {} }",
+            "windowRules = { enabled = false, adoptExisting = true, rules = {} }",
+        ] {
+            parse_source(source, "config.lua").unwrap_or_else(|error| panic!("{source}: {error}"));
+        }
+
+        let disabled = load_document(
+            "windowRules = { enabled = false, adoptExisting = true, rules = {} }",
+            ConfigFormat::Lua,
+            "config.lua",
+        )
+        .unwrap();
+        assert_eq!(
+            disabled.rule_set,
+            RuleSet {
+                enabled: false,
+                adopt_existing: true,
+            }
+        );
+
+        let non_empty = parse_source(
+            "windowRules = { rules = { { match = { bundleId = 'x' }, action = { floating = true } } } }",
+            "config.lua",
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(non_empty.contains("windowRules.rules[1]"), "{non_empty}");
     }
 }

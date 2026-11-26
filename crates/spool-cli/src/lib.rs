@@ -1119,10 +1119,10 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   quit              Gracefully terminate the running daemon
   rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
 
-Config Commands (operate on ~/.config/spool/init.lua, no daemon needed):
-  config path       Print the config file path
+Config Commands (read ~/.config/spool/init.lua or config.json, no daemon needed):
+  config path       Print the selected config file
   config check      Evaluate the config without touching any file
-  config effective  Print the active config path and resolved keybindings
+  config effective  Print the active config file, its format and resolved keybindings
   config reset      Back up the current config and replace it with the bundled default
   config show       Print the bundled default config
 

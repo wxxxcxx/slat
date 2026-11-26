@@ -1,5 +1,5 @@
 use crate::ConfigFileError;
-use crate::parse::{parse_bundled_or_default, parse_source};
+use crate::parse::{ConfigDocument, ConfigFormat, bundled_document, load_document};
 use spool_domain::LayoutConfig;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -9,6 +9,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const BACKUP_SUFFIX: &str = ".bak";
 const DEFAULT_SOURCE: &str = include_str!("../resources/default.lua");
+/// Candidate files in the single-file discovery order (Q12). The first
+/// existing candidate wins; later ones are reported and ignored.
+pub const CONFIG_FILE_NAMES: [&str; 5] = [
+    "init.lua",
+    "config.toml",
+    "config.yaml",
+    "config.yml",
+    "config.json",
+];
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,31 +26,120 @@ pub struct ResetReport {
     pub backup_path: Option<PathBuf>,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigCandidate {
+    pub path: PathBuf,
+    pub format: ConfigFormat,
+}
+
+/// The result of looking at one config directory in priority order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConfigDiscovery {
+    /// `init.lua` in the searched directory. Printed by `config path` when no
+    /// candidate exists, because that is where `config reset` writes.
+    pub primary: PathBuf,
+    pub selected: Option<ConfigCandidate>,
+    /// Existing candidates with lower priority than the selected one.
+    pub shadowed: Vec<ConfigCandidate>,
+}
+
+impl ConfigDiscovery {
+    /// The file Spool reads, or the default location when nothing exists.
+    pub fn selected_path(&self) -> &Path {
+        self.selected
+            .as_ref()
+            .map_or(self.primary.as_path(), |candidate| candidate.path.as_path())
+    }
+
+    /// The selected front-end. Falls back to Lua so a missing config is
+    /// described as the default format rather than an unknown one.
+    pub fn selected_format(&self) -> ConfigFormat {
+        self.selected
+            .as_ref()
+            .map_or(ConfigFormat::Lua, |candidate| candidate.format)
+    }
+}
+
 pub fn bundled_default() -> &'static str {
     DEFAULT_SOURCE
 }
 
-pub fn user_config_path() -> PathBuf {
+pub fn config_dir() -> PathBuf {
     std::env::var_os("CFFIXED_USER_HOME")
         .or_else(|| std::env::var_os("HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("."))
-        .join(".config/spool/init.lua")
+        .join(".config/spool")
+}
+
+pub fn user_config_path() -> PathBuf {
+    config_dir().join("init.lua")
+}
+
+/// Find the single config file that wins in `dir`, plus the candidates it
+/// shadows. Discovery never reads or creates a file.
+pub fn discover(dir: &Path) -> ConfigDiscovery {
+    let primary = dir.join("init.lua");
+    let mut selected: Option<ConfigCandidate> = None;
+    let mut shadowed = Vec::new();
+    for name in CONFIG_FILE_NAMES {
+        let path = dir.join(name);
+        if !path.exists() {
+            continue;
+        }
+        let Some(format) = ConfigFormat::from_file_name(name) else {
+            continue;
+        };
+        let candidate = ConfigCandidate { path, format };
+        if selected.is_none() {
+            selected = Some(candidate);
+        } else {
+            shadowed.push(candidate);
+        }
+    }
+    ConfigDiscovery {
+        primary,
+        selected,
+        shadowed,
+    }
+}
+
+pub fn discover_user() -> ConfigDiscovery {
+    discover(&config_dir())
+}
+
+/// Print one diagnostic for each existing candidate that lost on priority.
+pub fn report_discovery(discovery: &ConfigDiscovery) {
+    let Some(selected) = &discovery.selected else {
+        return;
+    };
+    for candidate in &discovery.shadowed {
+        eprintln!(
+            "spool: config: ignoring {} ({}); {} has higher priority and is the one Spool reads.",
+            candidate.path.display(),
+            candidate.format.as_str(),
+            selected.path.display()
+        );
+    }
 }
 
 pub fn check(path: &Path) -> Result<LayoutConfig, ConfigFileError> {
+    Ok(check_document(path)?.layout)
+}
+
+pub(crate) fn check_document(path: &Path) -> Result<ConfigDocument, ConfigFileError> {
     if !path.exists() {
         return Err(ConfigFileError::new(format!(
             "no config file at {}",
             path.display()
         )));
     }
+    let format = format_for_file(path)?;
     let source = fs::read_to_string(path).map_err(|error| {
         ConfigFileError::new(format!("config error at {}: {error}", path.display()))
     })?;
-    parse_source(&source, "config.lua").map_err(|error| {
-        ConfigFileError::new(format!("config error at {}: {error}", path.display()))
-    })
+    load_document(&source, format, &path.display().to_string())
+        .map_err(|error| ConfigFileError::new(error.to_string()))
 }
 
 pub fn reset(path: &Path) -> Result<ResetReport, ConfigFileError> {
@@ -49,7 +147,10 @@ pub fn reset(path: &Path) -> Result<ResetReport, ConfigFileError> {
 }
 
 pub fn load_startup(path: &Path) -> LayoutConfig {
-    warn_if_legacy_json_exists(path);
+    load_startup_document(path).layout
+}
+
+pub(crate) fn load_startup_document(path: &Path) -> ConfigDocument {
     // A missing config is a normal state: run on the bundled defaults and never
     // create the file. Only `spool config reset` writes it, because that is the
     // user explicitly asking for it.
@@ -58,22 +159,38 @@ pub fn load_startup(path: &Path) -> LayoutConfig {
             "spool: no config file at {}; using built-in defaults (the file is not created automatically).",
             path.display()
         );
-        return parse_bundled_or_default(Some(bundled_default()));
+        return bundled_document(Some(bundled_default()));
     }
+    let format = match ConfigFormat::from_path(path) {
+        Some(format) => format,
+        None => {
+            report_file_failure(path, "unsupported config file name");
+            return bundled_document(Some(bundled_default()));
+        }
+    };
     let source = match fs::read_to_string(path) {
         Ok(source) => source,
         Err(error) => {
             report_file_failure(path, &error.to_string());
-            return parse_bundled_or_default(Some(bundled_default()));
+            return bundled_document(Some(bundled_default()));
         }
     };
-    match parse_source(&source, "config.lua") {
-        Ok(config) => config,
+    match load_document(&source, format, &path.display().to_string()) {
+        Ok(document) => document,
         Err(error) => {
-            report_file_failure(path, &error.to_string());
-            parse_bundled_or_default(Some(bundled_default()))
+            eprintln!("spool: config error: {error}; using bundled defaults.");
+            bundled_document(Some(bundled_default()))
         }
     }
+}
+
+fn format_for_file(path: &Path) -> Result<ConfigFormat, ConfigFileError> {
+    ConfigFormat::from_path(path).ok_or_else(|| {
+        ConfigFileError::new(format!(
+            "unsupported config file {}; expected a .lua, .json, .toml, .yaml or .yml file",
+            path.display()
+        ))
+    })
 }
 
 fn reset_with_default(
@@ -119,20 +236,6 @@ fn reset_with_default(
     })
 }
 
-fn warn_if_legacy_json_exists(path: &Path) {
-    let legacy = path
-        .parent()
-        .unwrap_or_else(|| Path::new("."))
-        .join("config.json");
-    if legacy.exists() {
-        eprintln!(
-            "spool: found {} but it is no longer read; the config is now {}",
-            legacy.display(),
-            path.display()
-        );
-    }
-}
-
 fn report_file_failure(path: &Path, reason: &str) {
     eprintln!(
         "spool: config error at {}: {reason}; using bundled defaults.",
@@ -175,7 +278,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check, load_startup, reset, reset_with_default};
+    use super::{check, discover, load_startup, reset, reset_with_default};
     use crate::bundled_default;
     use std::fs;
     use std::path::PathBuf;
@@ -216,16 +319,68 @@ mod tests {
         );
 
         fs::write(&path, "containerPadding = 'wide'\n").unwrap();
-        assert!(
-            check(&path)
-                .unwrap_err()
-                .to_string()
-                .contains("containerPadding")
-        );
+        let error = check(&path).unwrap_err().to_string();
+        assert!(error.contains("containerPadding"), "{error}");
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "containerPadding = 'wide'\n"
         );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_reads_json_and_keeps_the_file_byte_identical() {
+        let directory = temp_dir("check-json");
+        let path = directory.join("config.json");
+        let source = "{\n  \"containerPadding\": 21,\n  \"windowRules\": {}\n}\n";
+        fs::write(&path, source).unwrap();
+
+        let config = check(&path).unwrap();
+        assert_eq!(config.container_padding, 21.0);
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+
+        fs::write(&path, "{\n  \"containerPadding\": \"wide\"\n}\n").unwrap();
+        let error = check(&path).unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("{}:2:", path.display())),
+            "{error}"
+        );
+        assert!(error.contains("containerPadding"), "{error}");
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\n  \"containerPadding\": \"wide\"\n}\n"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn discovery_prefers_init_lua_and_reports_shadowed_candidates() {
+        let directory = temp_dir("discovery");
+        fs::write(directory.join("config.json"), "{}").unwrap();
+        fs::write(directory.join("config.yaml"), "{}").unwrap();
+        let discovery = discover(&directory);
+        let selected = discovery.selected.as_ref().unwrap();
+        assert_eq!(selected.path, directory.join("config.yaml"));
+        assert_eq!(selected.format.as_str(), "yaml");
+        assert_eq!(
+            discovery.shadowed,
+            vec![super::ConfigCandidate {
+                path: directory.join("config.json"),
+                format: crate::ConfigFormat::Json,
+            }]
+        );
+
+        fs::write(directory.join("init.lua"), "").unwrap();
+        let discovery = discover(&directory);
+        assert_eq!(
+            discovery.selected.as_ref().unwrap().path,
+            directory.join("init.lua")
+        );
+        assert_eq!(discovery.shadowed.len(), 2);
+
+        let empty = discover(&directory.join("missing"));
+        assert!(empty.selected.is_none());
+        assert_eq!(empty.selected_path(), directory.join("missing/init.lua"));
         fs::remove_dir_all(directory).unwrap();
     }
 
@@ -322,6 +477,25 @@ mod tests {
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "containerPadding = 40\nwindowCornerRadius = 'round'\n"
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn invalid_json_falls_back_to_the_whole_bundled_default() {
+        let directory = temp_dir("fallback-json");
+        let path = directory.join("config.json");
+        fs::write(
+            &path,
+            "{\n  \"containerPadding\": 40,\n  \"windowCornerRadius\": \"round\"\n}\n",
+        )
+        .unwrap();
+        let config = load_startup(&path);
+        assert_eq!(config.container_padding, 6.0);
+        assert_eq!(config.key_bindings.len(), 50);
+        assert_eq!(
+            fs::read_to_string(&path).unwrap(),
+            "{\n  \"containerPadding\": 40,\n  \"windowCornerRadius\": \"round\"\n}\n"
         );
         fs::remove_dir_all(directory).unwrap();
     }

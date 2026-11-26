@@ -590,7 +590,12 @@ _避免_：rule match cache、applied rule（前者暗示事实缓存，后者�
 ### 配置（Configuration）
 
 **init.lua（用户配置）**：
-`~/.config/spool/init.lua`。一段 Lua 脚本，把配置写成全局变量。
+`~/.config/spool/init.lua`。Lua 前端：一段把配置写成全局变量的脚本，也是默认文件格式。
+_避免_：the config（暗示只有一份 Lua 文件；JSON 也是受支持的前端）
+
+**Config File Discovery（配置文件发现）**：
+在 `~/.config/spool/` 下按 `init.lua` > `config.toml` > `config.yaml` > `config.yml` > `config.json` 选择**第一个存在**的文件；其余存在但优先级低的候选只打印诊断并被忽略，多份配置不会合并。`spool config path` 打印选中的文件。
+_避免_：config merge、config fallback chain（前者暗示合并，后者暗示逐级读取）
 
 **Bundled Default（随包默认）**：
 `crates/spool-config/resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值；仓库只保留这一份 default。

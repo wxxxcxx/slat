@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CONFIG_USAGE: &str = "Usage:\n  spool config path     Print the config file path\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config path and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n";
+const CONFIG_USAGE: &str = "Usage:\n  spool config path      Print the selected config file\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config file, its format and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempHome(PathBuf);
@@ -119,7 +119,7 @@ keys = {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nkeys: 1\n  alt+shift+h -> swap direction=left\n",
+            "config: {}\nformat: lua\nkeys: 1\n  alt+shift+h -> swap direction=left\n",
             path.display()
         )
     );
@@ -134,7 +134,7 @@ keys = {
     assert_eq!(
         stderr,
         format!(
-            "spool: config error at {}: config.lua: global 'containerPadding' is string, expected a number\n",
+            "spool: {}: containerPadding: expected a number, found string\n",
             path.display()
         )
     );
@@ -166,4 +166,72 @@ fn reset_reports_the_backup_and_installs_the_single_bundled_default() {
     let checked = run(&home, &["config", "check"]);
     assert!(checked.status.success());
     assert_eq!(String::from_utf8(checked.stdout).unwrap(), "ok\n");
+}
+
+#[test]
+fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
+    let home = TempHome::new("json");
+    let directory = home.0.join(".config/spool");
+    fs::create_dir_all(&directory).unwrap();
+    let json_path = directory.join("config.json");
+    fs::write(
+        &json_path,
+        "{\n  \"containerPadding\": 21,\n  \"keys\": [{ \"chord\": \"alt+r\", \"action\": \"reconcile\" }]\n}\n",
+    )
+    .unwrap();
+
+    let path_output = run(&home, &["config", "path"]);
+    assert!(path_output.status.success());
+    assert_eq!(
+        String::from_utf8(path_output.stdout).unwrap(),
+        format!("{}\n", json_path.display())
+    );
+    assert!(path_output.stderr.is_empty());
+
+    let check_output = run(&home, &["config", "check"]);
+    assert!(check_output.status.success());
+    assert_eq!(String::from_utf8(check_output.stdout).unwrap(), "ok\n");
+
+    let effective = run(&home, &["config", "effective"]);
+    assert!(effective.status.success());
+    assert_eq!(
+        String::from_utf8(effective.stdout).unwrap(),
+        format!(
+            "config: {}\nformat: json\nkeys: 1\n  alt+r -> reconcile\n",
+            json_path.display()
+        )
+    );
+
+    let lua_path = directory.join("init.lua");
+    fs::write(&lua_path, "containerPadding = 7\n").unwrap();
+    let shadowed = run(&home, &["config", "path"]);
+    assert_eq!(
+        String::from_utf8(shadowed.stdout).unwrap(),
+        format!("{}\n", lua_path.display())
+    );
+    let stderr = String::from_utf8(shadowed.stderr).unwrap();
+    assert!(
+        stderr.contains(&format!("ignoring {}", json_path.display())),
+        "{stderr}"
+    );
+    assert!(stderr.contains("higher priority"), "{stderr}");
+}
+
+#[test]
+fn json_errors_include_the_file_line_and_column() {
+    let home = TempHome::new("json-error");
+    let directory = home.0.join(".config/spool");
+    fs::create_dir_all(&directory).unwrap();
+    let json_path = directory.join("config.json");
+    fs::write(&json_path, "{\n  \"containerPadding\": \"wide\"\n}\n").unwrap();
+
+    let output = run(&home, &["config", "check"]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(output.stdout.is_empty());
+    let stderr = String::from_utf8(output.stderr).unwrap();
+    assert!(
+        stderr.starts_with(&format!("spool: {}:2:", json_path.display())),
+        "{stderr}"
+    );
+    assert!(stderr.contains("containerPadding"), "{stderr}");
 }

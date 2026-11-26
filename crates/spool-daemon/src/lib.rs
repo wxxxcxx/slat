@@ -21,7 +21,7 @@ use level_dispatch::{LevelDispatchBackdrop, SharedInteraction};
 use profile_store::{SlotProfileStore, production_path};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
-use spool_config::{load_startup, user_config_path};
+use spool_config::{discover_user, load_startup, report_discovery};
 use spool_domain::{
     PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
     StandInPresentationSpec, SystemEventObserving, WindowObserving,
@@ -78,9 +78,14 @@ impl LifecycleConfig {
 pub fn run(config: LifecycleConfig) -> Result<(), String> {
     ensure_parent(&config.socket_path)?;
     ensure_parent(&config.log_path)?;
-    let config_path = std::env::var_os("SPOOL_CONFIG_PATH")
-        .map(PathBuf::from)
-        .unwrap_or_else(user_config_path);
+    let config_path = match std::env::var_os("SPOOL_CONFIG_PATH") {
+        Some(path) => PathBuf::from(path),
+        None => {
+            let discovery = discover_user();
+            report_discovery(&discovery);
+            discovery.selected_path().to_path_buf()
+        }
+    };
     let layout_config: spool_domain::LayoutConfig = load_startup(&config_path);
     let profile_path = std::env::var_os("SPOOL_PROFILE_PATH")
         .map(PathBuf::from)

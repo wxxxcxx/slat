@@ -1,12 +1,23 @@
-//! Lua configuration loading for Spool.
+//! Canonical configuration loading for Spool.
+//!
+//! JSON and Lua are front-ends: both produce the same pure-data document and
+//! the same validator turns it into `LayoutConfig` plus `RuleSet`.
 
 #![forbid(unsafe_code)]
 
 mod error;
 mod files;
+mod json;
 mod lua;
 mod parse;
+mod validate;
+mod value;
 
 pub use error::{ConfigError, ConfigFileError};
-pub use files::{ResetReport, bundled_default, check, load_startup, reset, user_config_path};
-pub use parse::{load_from_source, parse_bindings, parse_source};
+pub use files::{
+    ConfigCandidate, ConfigDiscovery, ResetReport, bundled_default, check, config_dir, discover,
+    discover_user, load_startup, report_discovery, reset, user_config_path,
+};
+pub use parse::{
+    ConfigDocument, ConfigFormat, load_document, load_from_source, parse_bindings, parse_source,
+};

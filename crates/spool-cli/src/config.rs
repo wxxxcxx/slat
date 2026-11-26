@@ -1,10 +1,12 @@
-use spool_config::{bundled_default, check, reset, user_config_path};
+use spool_config::{
+    ConfigFormat, bundled_default, check, discover_user, report_discovery, reset, user_config_path,
+};
 use std::io::{self, Write};
 
 const CONFIG_USAGE: &str = "Usage:
-  spool config path     Print the config file path
+  spool config path      Print the selected config file
   spool config check     Evaluate the config without touching any file
-  spool config effective Print the active config path and resolved keybindings
+  spool config effective Print the active config file, its format and resolved keybindings
   spool config reset     Back up the current config and replace it with the bundled default
   spool config show      Print the bundled default config";
 
@@ -14,37 +16,48 @@ pub(crate) fn run(args: &[String]) -> i32 {
         return 1;
     }
 
-    let path = user_config_path();
+    let discovery = discover_user();
+    let path = discovery.selected_path().to_path_buf();
     match args[0].as_str() {
         "path" => {
+            report_discovery(&discovery);
             println!("{}", path.display());
             0
         }
-        "check" => match check(&path) {
-            Ok(_config) => {
-                println!("ok");
-                0
-            }
-            Err(error) => {
-                print_error(&error);
-                1
-            }
-        },
-        "effective" => match check(&path) {
-            Ok(config) => {
-                println!("config: {}", path.display());
-                println!("keys: {}", config.key_bindings.len());
-                for binding in config.key_bindings {
-                    println!("  {} -> {}", binding.chord, binding.command.summary());
+        "check" => {
+            report_discovery(&discovery);
+            match check(&path) {
+                Ok(_config) => {
+                    println!("ok");
+                    0
                 }
-                0
+                Err(error) => {
+                    print_error(&error);
+                    1
+                }
             }
-            Err(error) => {
-                print_error(&error);
-                1
+        }
+        "effective" => {
+            report_discovery(&discovery);
+            match check(&path) {
+                Ok(config) => {
+                    let format =
+                        ConfigFormat::from_path(&path).unwrap_or(discovery.selected_format());
+                    println!("config: {}", path.display());
+                    println!("format: {}", format.as_str());
+                    println!("keys: {}", config.key_bindings.len());
+                    for binding in config.key_bindings {
+                        println!("  {} -> {}", binding.chord, binding.command.summary());
+                    }
+                    0
+                }
+                Err(error) => {
+                    print_error(&error);
+                    1
+                }
             }
-        },
-        "reset" => match reset(&path) {
+        }
+        "reset" => match reset(&user_config_path()) {
             Ok(report) => {
                 println!(
                     "✅ Reset {} from the bundled default",
