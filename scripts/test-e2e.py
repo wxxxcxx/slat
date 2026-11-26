@@ -42,6 +42,21 @@ def capture(command: list[str], env: dict[str, str]) -> tuple[int, str, str]:
     return result.returncode, result.stdout, result.stderr
 
 
+def isolated_home_env(root: Path) -> dict[str, str]:
+    """Give CLI subprocesses a clean config home.
+
+    The legacy init.lua diagnostic is emitted for any CLI command when the
+    operator's real ~/.config/spool/init.lua exists; tests that assert empty
+    stderr must not inherit it (ticket 03 harness isolation gap).
+    """
+    env = os.environ.copy()
+    home = root / "home"
+    home.mkdir(exist_ok=True)
+    env["HOME"] = str(home)
+    env["CFFIXED_USER_HOME"] = str(home)
+    return env
+
+
 def rpc(
     socket_path: Path,
     method: str,
@@ -845,7 +860,7 @@ def fake_rpc_round_trip(
 
 
 def command_surface(binary: Path, root: Path) -> None:
-    env = os.environ.copy()
+    env = isolated_home_env(root)
     env["SPOOL_SOCKET_PATH"] = str(root / "fake.sock")
     env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
@@ -1197,7 +1212,7 @@ def command_surface(binary: Path, root: Path) -> None:
 
 
 def cli_surface(binary: Path, root: Path) -> None:
-    env = os.environ.copy()
+    env = isolated_home_env(root)
     env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
     env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
@@ -1467,7 +1482,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
     socket_path = root / "spool.sock"
     log_path = root / "daemon.log"
     profile_path = root / "profiles.json"
-    env = os.environ.copy()
+    env = isolated_home_env(root)
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
     env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
