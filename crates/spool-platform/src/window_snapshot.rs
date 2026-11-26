@@ -144,6 +144,11 @@ pub(crate) struct WindowSnapshot {
     pub(crate) bundle_ids_by_pid: HashMap<ProcessId, Result<Option<String>, ReadError>>,
     pub(crate) focused: Result<Option<FocusedWindowSnapshot>, ReadError>,
     pub(crate) capture_error: Option<ReadError>,
+    /// How long the WindowServer inventory read before this generation's
+    /// Accessibility reads. Charged to [`SNAPSHOT_GENERATION_BUDGET`]: the
+    /// inventory read cannot be interrupted, so its time is spoken for before
+    /// the first application is read.
+    pub(crate) inventory_elapsed: Duration,
 }
 
 #[derive(Debug, Clone)]
@@ -224,7 +229,17 @@ impl WindowSnapshot {
             bundle_ids_by_pid: HashMap::new(),
             focused: Ok(None),
             capture_error: Some(error),
+            inventory_elapsed: Duration::ZERO,
         }
+    }
+
+    /// Whether the WindowServer inventory left less than one application's
+    /// slice for the generation's Accessibility reads.
+    ///
+    /// The inventory read is synchronous and cannot be interrupted, so this is
+    /// the point where it becomes the reason a generation read nothing.
+    pub(crate) fn inventory_starved_pids(&self) -> bool {
+        self.inventory_elapsed >= SNAPSHOT_GENERATION_BUDGET.saturating_sub(SNAPSHOT_PID_BUDGET)
     }
 
     fn as_result(self: &Arc<Self>) -> Result<Arc<Self>, ReadError> {
@@ -275,14 +290,7 @@ impl InvalidationScope {
 const UNRESPONSIVE_BASE_COOLDOWN: Duration = Duration::from_secs(1);
 const UNRESPONSIVE_MAX_COOLDOWN: Duration = Duration::from_secs(60);
 
-/// A timed-out read only counts as "unresponsive" when it actually waited.
-///
-/// Accessibility reports `kAXErrorCannotComplete` almost immediately for some
-/// processes; those are retried every generation as before. The cooldown is
-/// for the read that consumes a real share of the 500 ms messaging timeout.
-const UNRESPONSIVE_SLOW_READ: Duration = Duration::from_millis(250);
-
-/// Total Accessibility time one capture generation may spend.
+/// Total time one capture generation may spend, inventory included.
 ///
 /// Every application is read in turn on the snapshot worker, so one process
 /// that never answers `AXWindows` holds the whole generation — and with it the
@@ -291,14 +299,22 @@ const UNRESPONSIVE_SLOW_READ: Duration = Duration::from_millis(250);
 /// made every generation take 1.1 s while the other 48 applications together
 /// took ~35 ms. The budget bounds that generation instead of letting one
 /// application decide how long the gate stays closed.
+///
+/// The WindowServer inventory read is charged to the same budget even though it
+/// cannot be interrupted (one synchronous `CGWindowListCopyWindowInfo` call):
+/// it is part of what the gate waits on, so a slow inventory leaves less time
+/// for the applications rather than being invisible to the budget.
 const SNAPSHOT_GENERATION_BUDGET: Duration = Duration::from_millis(250);
 
-/// Longest one application's own Accessibility reads may run.
+/// Total Accessibility time one application may spend inside a generation.
 ///
-/// Well above the sub-millisecond a responsive application needs (48
-/// applications share ~35 ms), so a slow application alone cannot exhaust the
-/// generation budget and starve the rest. The read that hits this ceiling is
-/// the evidence the unresponsive backoff runs on.
+/// The deadline is fixed when the application's first read starts, so
+/// `AXHidden`, `AXWindows` and its window fact reads all draw from one slice.
+/// Real-machine measurement on 2026-11-26: a responsive application costs
+/// 12–27 ms, while `CursorUIViewService` answered neither attribute; without a
+/// per-application ceiling one pid spent 117–219 ms of a 250 ms generation.
+/// When the slice is gone the application's remaining reads are abandoned and
+/// the generation moves on to the next one.
 const SNAPSHOT_PID_BUDGET: Duration = Duration::from_millis(100);
 
 /// Where a generation's remaining time is measured from.
@@ -323,23 +339,48 @@ impl GenerationBudget {
     }
 }
 
-/// Total Accessibility time one application may spend inside a generation.
+/// One application's slice inside a generation.
 ///
-/// The per-application slice and the generation's remaining time both cap the
-/// read, so a late application never pushes the generation past its deadline.
-fn pid_read_timeout(budget: GenerationBudget, now: Instant) -> Duration {
-    budget.remaining(now).min(SNAPSHOT_PID_BUDGET)
+/// The deadline is fixed at the application's first read and never extended,
+/// so a process cannot spend one slow attribute and then start a fresh timeout
+/// for the next one. Every read takes the smaller of this slice's remaining
+/// time and the generation's remaining time, so a late application cannot push
+/// the generation past its deadline either.
+#[derive(Debug, Clone, Copy)]
+struct PidBudget {
+    deadline: Instant,
 }
 
-/// A timed-out read only counts as "unresponsive" when it actually waited most
-/// of the slice it was given.
+impl PidBudget {
+    fn new(now: Instant, generation: GenerationBudget) -> Self {
+        Self {
+            deadline: now + generation.remaining(now).min(SNAPSHOT_PID_BUDGET),
+        }
+    }
+
+    fn remaining(&self, now: Instant) -> Duration {
+        self.deadline.saturating_duration_since(now)
+    }
+
+    fn exhausted(&self, now: Instant) -> bool {
+        now >= self.deadline
+    }
+}
+
+/// The timeout one read may use: the smaller of the application's slice and
+/// the generation's remaining time.
+fn read_timeout(pid: PidBudget, generation: GenerationBudget, now: Instant) -> Duration {
+    pid.remaining(now).min(generation.remaining(now))
+}
+
+/// Whether a timed-out read actually waited out the slice it was given.
 ///
 /// Accessibility reports `kAXErrorCannotComplete` almost immediately for some
-/// processes; those are retried every generation as before. The cooldown is
-/// for the read that consumes the slice, and the threshold tracks the slice
-/// rather than the old fixed 500 ms ceiling.
-fn slow_read_threshold() -> Duration {
-    SNAPSHOT_PID_BUDGET.min(UNRESPONSIVE_SLOW_READ)
+/// processes; those must stay on the normal retry path. A read only counts as
+/// evidence of an unresponsive process when it used the whole timeout it was
+/// handed.
+fn waited_out_its_slice(waited: Duration, handed: Duration) -> bool {
+    !handed.is_zero() && waited >= handed
 }
 
 /// Slow `AXWindows` timeouts in a row before an application is left alone.
@@ -412,11 +453,11 @@ impl ApplicationResponsiveness {
         if on_screen_windows == 0 {
             return;
         }
-        if let Some(entry) = self.entries.get_mut(&pid) {
-            if entry.dormant {
-                entry.dormant = false;
-                entry.probe_after = now;
-            }
+        if let Some(entry) = self.entries.get_mut(&pid)
+            && entry.dormant
+        {
+            entry.dormant = false;
+            entry.probe_after = now;
         }
     }
 
@@ -1056,6 +1097,9 @@ impl WindowSnapshotCache {
 
     fn run(&self) {
         let mut responsiveness = ApplicationResponsiveness::default();
+        // The application the previous generation ran out of time at, so the
+        // next one resumes there instead of always starting at the lowest PID.
+        let mut resume_at: Option<ProcessId> = None;
         loop {
             let request = {
                 let mut state = self
@@ -1075,8 +1119,12 @@ impl WindowSnapshotCache {
                 }
             };
 
-            let snapshot = capture(&|| self.current_invalidation_seq(), &mut responsiveness)
-                .unwrap_or_else(WindowSnapshot::failed);
+            let snapshot = capture(
+                &|| self.current_invalidation_seq(),
+                &mut responsiveness,
+                &mut resume_at,
+            )
+            .unwrap_or_else(WindowSnapshot::failed);
             let mut state = self
                 .shared
                 .state
@@ -1174,38 +1222,75 @@ impl GenerationReads for SystemReads {
 fn capture(
     current_invalidation_seq: &dyn Fn() -> u64,
     responsiveness: &mut ApplicationResponsiveness,
+    resume_at: &mut Option<ProcessId>,
 ) -> Result<WindowSnapshot, ReadError> {
     if !accessibility::accessibility_granted() {
         return Err(ReadError::AccessibilityDenied);
     }
-    let windows = cg::enumerate_all()?;
-    capture_generation(
-        windows,
+    capture_with(
+        cg::enumerate_all,
         &mut SystemReads,
         &|| Instant::now(),
         current_invalidation_seq,
         responsiveness,
+        resume_at,
     )
+}
+
+/// One generation, with the WindowServer inventory read injected.
+///
+/// The generation's clock starts *before* the inventory, because that read is
+/// part of what the reconcile gate waits on. It cannot be interrupted, so its
+/// elapsed time is charged to [`SNAPSHOT_GENERATION_BUDGET`] and merely leaves
+/// less time for the applications.
+fn capture_with<W, F>(
+    enumerate: F,
+    reads: &mut impl GenerationReads<Window = W>,
+    clock: &dyn Fn() -> Instant,
+    current_invalidation_seq: &dyn Fn() -> u64,
+    responsiveness: &mut ApplicationResponsiveness,
+    resume_at: &mut Option<ProcessId>,
+) -> Result<WindowSnapshot, ReadError>
+where
+    F: FnOnce() -> Result<Vec<Window>, ReadError>,
+{
+    let budget = GenerationBudget::new(clock());
+    let inventory_started = clock();
+    let windows = enumerate()?;
+    let inventory_elapsed = clock().saturating_duration_since(inventory_started);
+    let mut snapshot = capture_generation(
+        windows,
+        reads,
+        clock,
+        current_invalidation_seq,
+        responsiveness,
+        resume_at,
+        budget,
+    )?;
+    snapshot.inventory_elapsed = inventory_elapsed;
+    Ok(snapshot)
 }
 
 /// Read one generation's facts within [`SNAPSHOT_GENERATION_BUDGET`].
 ///
-/// Applications are read in PID order so a generation's outcome is
-/// reproducible. Each application's reads are bounded by
-/// [`SNAPSHOT_PID_BUDGET`] and by the generation's remaining time, so one
-/// unresponsive process can neither hold the generation nor starve every
-/// application behind it. An application whose read is abandoned keeps its
-/// retained facts and is reported as an [`EnumerationGapReason::UnresponsiveRead`]
-/// gap; its window facts stay in the ledger at their previous generation
-/// (ADR-0032/ADR-0034).
+/// Applications are read in PID order, starting at `resume_at` (the
+/// application a previous generation ran out of time at) and wrapping around,
+/// so the applications late in the order cannot stay unread generation after
+/// generation. Each application's reads are bounded by [`SNAPSHOT_PID_BUDGET`]
+/// and by the generation's remaining time, so one unresponsive process can
+/// neither hold the generation nor starve every application behind it. An
+/// application whose read is abandoned keeps its retained facts and is reported
+/// as an [`EnumerationGapReason::UnresponsiveRead`] gap; its window facts stay
+/// in the ledger at their previous generation (ADR-0032/ADR-0034).
 fn capture_generation<W>(
     windows: Vec<Window>,
     reads: &mut impl GenerationReads<Window = W>,
     clock: &dyn Fn() -> Instant,
     current_invalidation_seq: &dyn Fn() -> u64,
     responsiveness: &mut ApplicationResponsiveness,
+    resume_at: &mut Option<ProcessId>,
+    budget: GenerationBudget,
 ) -> Result<WindowSnapshot, ReadError> {
-    let budget = GenerationBudget::new(clock());
     let own_pid = ProcessId(std::process::id() as i32);
     let real_window_counts = real_window_counts(&windows, own_pid);
     let on_screen_window_counts = on_screen_window_counts(&windows, own_pid);
@@ -1224,6 +1309,16 @@ fn capture_generation<W>(
     responsiveness.retain(&pids);
     let mut pids = pids.into_iter().collect::<Vec<_>>();
     pids.sort();
+    // Resume where the previous generation ran out of time and wrap around, so
+    // a fixed PID order cannot leave the same applications unread generation
+    // after generation.
+    let start = resume_at
+        .map(|previous| pids.partition_point(|pid| *pid < previous))
+        .unwrap_or(0);
+    pids.rotate_left(start);
+    // The application this generation could not finish, carried to the next
+    // one. `None` means every application was read.
+    let mut next_resume: Option<ProcessId> = None;
 
     for pid in pids {
         // Taken before the first read so any invalidation that lands while
@@ -1288,23 +1383,28 @@ fn capture_generation<W>(
 
         // The generation is spent. An unread application is not unresponsive,
         // so it gets no gap: its facts simply stay retained for the next
-        // generation, which starts as soon as this one publishes.
+        // generation, which starts as soon as this one publishes. It does
+        // become the next generation's starting point.
         if budget.expired(clock()) {
+            next_resume.get_or_insert(pid);
             break;
         }
 
-        let pid_start = clock();
-        // A slow `AXHidden` is not enough to call the application unresponsive:
-        // it is one attribute, and an application that is busy minimizing may
-        // miss it while still enumerating its windows fine. The AppKit value is
-        // the fallback the old code OR-ed in anyway.
-        hidden_by_pid.insert(
-            pid,
-            appkit_hidden
-                || reads
-                    .application_is_hidden(pid, pid_read_timeout(budget, clock()))
-                    .unwrap_or(false),
-        );
+        // The application's slice is fixed here, before its first read: a slow
+        // attribute cannot buy it a second timeout for the next one. A slice
+        // clipped by the generation's remaining time is not the application's
+        // own fault, so it is never evidence of an unresponsive process.
+        let pid_had_full_slice = budget.remaining(clock()) >= SNAPSHOT_PID_BUDGET;
+        let pid_budget = PidBudget::new(clock(), budget);
+        // A slow `AXHidden` alone is not enough to call the application
+        // unresponsive: it is one attribute, and an application that is busy
+        // minimizing may miss it while still enumerating its windows fine. The
+        // AppKit value is the fallback the old code OR-ed in anyway.
+        let hidden_timeout = read_timeout(pid_budget, budget, clock());
+        let hidden_started = clock();
+        let ax_hidden = reads.application_is_hidden(pid, hidden_timeout);
+        let hidden_waited = clock().saturating_duration_since(hidden_started);
+        hidden_by_pid.insert(pid, appkit_hidden || ax_hidden.unwrap_or(false));
         if skips_ax_enumeration(SKIP_OFFSCREEN_AX_ENUMERATION, on_screen_windows) {
             // The read would be structurally empty. These windows are on
             // another Space (or off-screen), so they are not layout-writable
@@ -1314,22 +1414,52 @@ fn capture_generation<W>(
             }
             continue;
         }
-        let elements_timeout = pid_read_timeout(budget, clock());
-        if elements_timeout.is_zero() {
+        if budget.expired(clock()) {
+            next_resume.get_or_insert(pid);
             break;
         }
+        // The application spent its whole slice on `AXHidden` without
+        // answering, so the reads that produce the facts cannot run. That is
+        // the same evidence a timed-out `AXWindows` gives.
+        if pid_budget.exhausted(clock()) {
+            // A slice clipped by the generation is not evidence about the
+            // application: it is simply this generation's last one, and the
+            // next generation starts with it.
+            if pid_had_full_slice {
+                if waited_out_its_slice(hidden_waited, hidden_timeout) {
+                    responsiveness.record_timeout(pid, clock(), on_screen_windows);
+                }
+                enumeration_gaps.push(WindowEnumerationGap {
+                    pid,
+                    real_windows,
+                    on_screen_windows,
+                    enumerated_windows: 0,
+                    reason: EnumerationGapReason::UnresponsiveRead,
+                });
+            } else {
+                next_resume.get_or_insert(pid);
+            }
+            continue;
+        }
+        let elements_timeout = read_timeout(pid_budget, budget, clock());
+        let elements_started = clock();
         let elements = match reads.window_elements(pid, elements_timeout) {
             Ok(elements) => {
                 responsiveness.record_success(pid, elements.len(), clock());
                 elements
             }
             Err(error) => {
-                // `AXWindows` is the read that produces the facts. Only a read
-                // that actually sat on its slice makes the application
-                // unresponsive; `kAXErrorCannotComplete` comes back in well
-                // under a millisecond and stays on the normal retry path.
-                let pid_elapsed = clock().saturating_duration_since(pid_start);
-                if matches!(error, ReadError::Timeout(_)) && pid_elapsed >= slow_read_threshold() {
+                // `AXWindows` is the read that produces the facts. A read is
+                // only evidence of an unresponsive process when it used the
+                // application's own remaining slice; a read cut short by the
+                // generation's remaining time is not the application's fault,
+                // and `kAXErrorCannotComplete` comes back in well under a
+                // millisecond and stays on the normal retry path.
+                let waited = clock().saturating_duration_since(elements_started);
+                if matches!(error, ReadError::Timeout(_))
+                    && pid_had_full_slice
+                    && waited_out_its_slice(waited, elements_timeout)
+                {
                     responsiveness.record_timeout(pid, clock(), on_screen_windows);
                     // The read was abandoned, so this generation has no fact
                     // for it. Say so once, with the same shape a skipped
@@ -1343,6 +1473,9 @@ fn capture_generation<W>(
                         reason: EnumerationGapReason::UnresponsiveRead,
                     });
                 }
+                if budget.expired(clock()) {
+                    next_resume.get_or_insert(pid);
+                }
                 errors_by_pid.insert(pid, error);
                 continue;
             }
@@ -1353,24 +1486,30 @@ fn capture_generation<W>(
         for element in elements {
             // The budget can run out between two windows of the same
             // application (an unresponsive window is expensive even when the
-            // application element answered). Stop rather than overrun.
-            if budget.expired(clock()) {
+            // application element answered). Stop rather than overrun, and
+            // resume this application next generation.
+            let id_timeout = read_timeout(pid_budget, budget, clock());
+            if id_timeout.is_zero() {
+                next_resume.get_or_insert(pid);
                 break;
             }
-            let facts_timeout = pid_read_timeout(budget, clock());
-            if facts_timeout.is_zero() {
-                break;
-            }
-            match reads.window_id(&element, facts_timeout) {
-                Ok(Some(window_id)) => match reads.read_facts(&element, facts_timeout) {
-                    Ok(facts) => {
-                        facts_by_window.insert(window_id, facts);
-                        facts_read_seq.insert(window_id, read_seq);
+            match reads.window_id(&element, id_timeout) {
+                Ok(Some(window_id)) => {
+                    let facts_timeout = read_timeout(pid_budget, budget, clock());
+                    if facts_timeout.is_zero() {
+                        next_resume.get_or_insert(pid);
+                        break;
                     }
-                    Err(error) => {
-                        errors_by_window.insert(window_id, error);
+                    match reads.read_facts(&element, facts_timeout) {
+                        Ok(facts) => {
+                            facts_by_window.insert(window_id, facts);
+                            facts_read_seq.insert(window_id, read_seq);
+                        }
+                        Err(error) => {
+                            errors_by_window.insert(window_id, error);
+                        }
                     }
-                },
+                }
                 Ok(None) => {}
                 // Without a window id the fact cannot be keyed; the read is
                 // simply missing this generation.
@@ -1378,6 +1517,8 @@ fn capture_generation<W>(
             }
         }
     }
+    // Carry the application this generation could not finish to the next one.
+    *resume_at = next_resume;
     enumeration_gaps.sort_by_key(|gap| gap.pid);
 
     // Focus is one user-facing application and normally answers at once. It is
@@ -1389,7 +1530,7 @@ fn capture_generation<W>(
             "AX focus read after the capture generation budget".into(),
         ))
     } else {
-        reads.focused(pid_read_timeout(budget, clock()))
+        reads.focused(budget.remaining(clock()))
     };
     let windows_by_id = windows
         .iter()
@@ -1413,6 +1554,7 @@ fn capture_generation<W>(
         bundle_ids_by_pid,
         focused,
         capture_error: None,
+        inventory_elapsed: Duration::ZERO,
     })
 }
 
@@ -1532,10 +1674,10 @@ fn focused_snapshot(
 mod tests {
     use super::{
         AXWindowFacts, ApplicationResponsiveness, EnumerationGapReason, FocusedWindowSnapshot,
-        GenerationReads, RecentFocusedWindow, RecentWindowFact, SNAPSHOT_GENERATION_BUDGET,
-        SNAPSHOT_PID_BUDGET, SnapshotCacheState, WindowEnumerationGap, WindowSnapshot,
-        capture_generation, enumeration_gap, focused_snapshot, on_screen_window_counts,
-        real_window_counts, skips_ax_enumeration,
+        GenerationBudget, GenerationReads, RecentFocusedWindow, RecentWindowFact,
+        SNAPSHOT_GENERATION_BUDGET, SNAPSHOT_PID_BUDGET, SnapshotCacheState, WindowEnumerationGap,
+        WindowSnapshot, capture_generation, capture_with, enumeration_gap, focused_snapshot,
+        on_screen_window_counts, real_window_counts, skips_ax_enumeration,
     };
     use spool_domain::{
         ProcessId, ReadError, RecentWindowSnapshot, Window, WindowFactAge, WindowId,
@@ -1580,6 +1722,7 @@ mod tests {
             bundle_ids_by_pid: Default::default(),
             focused: Ok(None),
             capture_error: None,
+            inventory_elapsed: Duration::ZERO,
         }
     }
 
@@ -2638,8 +2781,17 @@ mod tests {
     struct FakeReads {
         clock: Rc<Cell<Instant>>,
         unresponsive: HashSet<ProcessId>,
+        /// How long `AXHidden` takes when the application answers. A delay
+        /// longer than the handed timeout times out instead.
+        hidden_delay: HashMap<ProcessId, Duration>,
+        /// How long `AXWindows` takes when the application answers.
+        window_delay: HashMap<ProcessId, Duration>,
         elements: HashMap<ProcessId, Vec<FakeElement>>,
         window_reads: HashMap<ProcessId, usize>,
+        hidden_reads: HashMap<ProcessId, usize>,
+        /// The timeout each `AXWindows` call was handed.
+        element_timeouts: HashMap<ProcessId, Duration>,
+        read_order: Vec<ProcessId>,
     }
 
     impl FakeReads {
@@ -2647,13 +2799,36 @@ mod tests {
             Self {
                 clock,
                 unresponsive: HashSet::new(),
+                hidden_delay: HashMap::new(),
+                window_delay: HashMap::new(),
                 elements: HashMap::new(),
                 window_reads: HashMap::new(),
+                hidden_reads: HashMap::new(),
+                element_timeouts: HashMap::new(),
+                read_order: Vec::new(),
             }
         }
 
         fn advance(&self, duration: Duration) {
             self.clock.set(self.clock.get() + duration);
+        }
+
+        fn timed_read(
+            &self,
+            delay: Option<Duration>,
+            timeout: Duration,
+            default: Duration,
+        ) -> bool {
+            match delay {
+                Some(delay) => {
+                    self.advance(delay.min(timeout));
+                    delay > timeout
+                }
+                None => {
+                    self.advance(default);
+                    false
+                }
+            }
         }
     }
 
@@ -2669,12 +2844,17 @@ mod tests {
         }
 
         fn application_is_hidden(&mut self, pid: ProcessId, timeout: Duration) -> Option<bool> {
+            *self.hidden_reads.entry(pid).or_default() += 1;
             if self.unresponsive.contains(&pid) {
                 self.advance(timeout);
                 None
             } else {
-                self.advance(Duration::from_micros(100));
-                Some(false)
+                let timed_out = self.timed_read(
+                    self.hidden_delay.get(&pid).copied(),
+                    timeout,
+                    Duration::from_micros(100),
+                );
+                (!timed_out).then_some(false)
             }
         }
 
@@ -2684,11 +2864,20 @@ mod tests {
             timeout: Duration,
         ) -> Result<Vec<Self::Window>, ReadError> {
             *self.window_reads.entry(pid).or_default() += 1;
+            self.element_timeouts.insert(pid, timeout);
+            self.read_order.push(pid);
             if self.unresponsive.contains(&pid) {
                 self.advance(timeout);
                 return Err(ReadError::Timeout("AXWindows".into()));
             }
-            self.advance(Duration::from_micros(300));
+            let timed_out = self.timed_read(
+                self.window_delay.get(&pid).copied(),
+                timeout,
+                Duration::from_micros(300),
+            );
+            if timed_out {
+                return Err(ReadError::Timeout("AXWindows".into()));
+            }
             Ok(self.elements.get(&pid).cloned().unwrap_or_default())
         }
 
@@ -2745,11 +2934,29 @@ mod tests {
         responsiveness: &mut ApplicationResponsiveness,
         windows: Vec<Window>,
     ) -> WindowSnapshot {
+        run_generation_resuming(reads, responsiveness, &mut None, windows)
+    }
+
+    fn run_generation_resuming(
+        reads: &mut FakeReads,
+        responsiveness: &mut ApplicationResponsiveness,
+        resume_at: &mut Option<ProcessId>,
+        windows: Vec<Window>,
+    ) -> WindowSnapshot {
         let clock = Rc::clone(&reads.clock);
         let now = move || clock.get();
         let seq = || 0_u64;
-        capture_generation(windows, reads, &now, &seq, responsiveness)
-            .expect("the fake reads never fail the whole generation")
+        let budget = GenerationBudget::new(now());
+        capture_generation(
+            windows,
+            reads,
+            &now,
+            &seq,
+            responsiveness,
+            resume_at,
+            budget,
+        )
+        .expect("the fake reads never fail the whole generation")
     }
 
     /// The real-machine long tail: one application that never answers
@@ -2885,9 +3092,10 @@ mod tests {
         let off_screen = vec![real_inventory_window(WindowId(20), bad, false)];
         let mut responsiveness = ApplicationResponsiveness::default();
 
-        // First probe: it times out, which is the only evidence available.
+        // First probe: `AXHidden` times out and uses the whole slice, which is
+        // the only evidence available.
         let first = run_generation(&mut reads, &mut responsiveness, off_screen.clone());
-        assert_eq!(reads.window_reads.get(&bad), Some(&1));
+        assert_eq!(reads.hidden_reads.get(&bad), Some(&1));
         assert_eq!(
             first.enumeration_gaps.first().map(|gap| gap.reason),
             Some(EnumerationGapReason::UnresponsiveRead)
@@ -2897,7 +3105,7 @@ mod tests {
         clock.set(clock.get() + Duration::from_secs(2));
         let second = run_generation(&mut reads, &mut responsiveness, off_screen);
         assert_eq!(
-            reads.window_reads.get(&bad),
+            reads.hidden_reads.get(&bad),
             Some(&1),
             "a dormant application is not read"
         );
@@ -2912,7 +3120,7 @@ mod tests {
         let on_screen = vec![real_inventory_window(WindowId(20), bad, true)];
         run_generation(&mut reads, &mut responsiveness, on_screen);
         assert_eq!(
-            reads.window_reads.get(&bad),
+            reads.hidden_reads.get(&bad),
             Some(&2),
             "an on-screen window wakes the application for a new probe"
         );
@@ -2933,7 +3141,7 @@ mod tests {
         clock.set(clock.get() + Duration::from_secs(2));
         run_generation(&mut reads, &mut responsiveness, windows);
         assert_eq!(
-            reads.window_reads.get(&bad),
+            reads.hidden_reads.get(&bad),
             Some(&2),
             "an on-screen application is retried, never skipped permanently"
         );
@@ -2966,6 +3174,145 @@ mod tests {
         assert!(
             !responsiveness.is_dormant(pid),
             "an application that enumerated once is never assumed useless"
+        );
+    }
+
+    /// The slice is one total per application, not one allowance per read: a
+    /// slow `AXHidden` leaves only the rest of the slice to `AXWindows` instead
+    /// of handing it a fresh 100 ms. Real measurement before this: one pid
+    /// spent 117–219 ms of a 250 ms generation.
+    #[test]
+    fn a_slow_attribute_cannot_buy_the_application_a_second_slice() {
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let (good, slow) = (ProcessId(101), ProcessId(202));
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        reads.hidden_delay.insert(slow, Duration::from_millis(60));
+        reads.window_delay.insert(slow, Duration::from_secs(1));
+        reads
+            .elements
+            .insert(good, vec![fake_element(WindowId(10))]);
+        let windows = vec![
+            real_inventory_window(WindowId(10), good, true),
+            real_inventory_window(WindowId(20), slow, true),
+        ];
+        let mut responsiveness = ApplicationResponsiveness::default();
+        let start = clock.get();
+
+        let snapshot = run_generation(&mut reads, &mut responsiveness, windows);
+
+        assert_eq!(
+            reads.element_timeouts.get(&slow),
+            Some(&Duration::from_millis(40)),
+            "AXWindows only got what AXHidden left of the one slice"
+        );
+        let elapsed = clock.get().saturating_duration_since(start);
+        assert!(
+            elapsed <= SNAPSHOT_PID_BUDGET + Duration::from_millis(5),
+            "the application stayed inside its slice: {elapsed:?}"
+        );
+        assert!(snapshot.facts_by_window.contains_key(&WindowId(10)));
+        assert!(
+            snapshot
+                .enumeration_gaps
+                .iter()
+                .any(|gap| gap.pid == slow && gap.reason == EnumerationGapReason::UnresponsiveRead)
+        );
+    }
+
+    /// A generation cut by the budget resumes at the application it was cut
+    /// in, so a fixed PID order cannot leave the same applications unread
+    /// generation after generation.
+    #[test]
+    fn a_generation_cut_by_the_budget_resumes_at_the_first_unread_application() {
+        let clock = Rc::new(Cell::new(Instant::now()));
+        let pids = (1..=6)
+            .map(|offset| ProcessId(100 + offset))
+            .collect::<Vec<_>>();
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        let mut windows = Vec::new();
+        for (index, pid) in pids.iter().enumerate() {
+            let window_id = WindowId(10 + index as u32);
+            reads.elements.insert(*pid, vec![fake_element(window_id)]);
+            // Four applications fit in the generation, the fifth is cut.
+            reads.window_delay.insert(*pid, Duration::from_millis(60));
+            windows.push(real_inventory_window(window_id, *pid, true));
+        }
+        windows.sort_by_key(|window| window.pid);
+        let mut responsiveness = ApplicationResponsiveness::default();
+        let mut resume_at = None;
+
+        let first = run_generation_resuming(
+            &mut reads,
+            &mut responsiveness,
+            &mut resume_at,
+            windows.clone(),
+        );
+        assert_eq!(
+            resume_at,
+            Some(ProcessId(105)),
+            "the generation stopped in the fifth application"
+        );
+        assert!(!first.facts_by_window.contains_key(&WindowId(14)));
+        let reads_before_second = reads.read_order.len();
+
+        let second =
+            run_generation_resuming(&mut reads, &mut responsiveness, &mut resume_at, windows);
+        assert_eq!(
+            reads.read_order[reads_before_second],
+            ProcessId(105),
+            "the next generation starts at the application that was cut"
+        );
+        assert!(
+            second.facts_by_window.contains_key(&WindowId(14)),
+            "the cut application's facts arrive next generation"
+        );
+        assert_ne!(resume_at, Some(ProcessId(105)), "it moved past 105");
+    }
+
+    /// The WindowServer inventory is charged to the generation budget. It
+    /// cannot be interrupted, so an inventory that uses the budget leaves the
+    /// generation with nothing for the applications, and the snapshot records
+    /// the inventory's cost so the engine can say why.
+    #[test]
+    fn the_windowserver_inventory_is_charged_to_the_generation_budget() {
+        let start = Instant::now();
+        let clock = Rc::new(Cell::new(start));
+        let mut reads = FakeReads::new(Rc::clone(&clock));
+        let pid = ProcessId(101);
+        reads.elements.insert(pid, vec![fake_element(WindowId(10))]);
+        let windows = vec![real_inventory_window(WindowId(10), pid, true)];
+        let mut responsiveness = ApplicationResponsiveness::default();
+        let mut resume_at = None;
+
+        let inventory_clock = Rc::clone(&clock);
+        let enumerate = move || {
+            inventory_clock.set(inventory_clock.get() + Duration::from_millis(260));
+            Ok(windows.clone())
+        };
+        let read_clock = Rc::clone(&clock);
+        let now = move || read_clock.get();
+        let seq = || 0_u64;
+        let snapshot = capture_with(
+            enumerate,
+            &mut reads,
+            &now,
+            &seq,
+            &mut responsiveness,
+            &mut resume_at,
+        )
+        .expect("the fake inventory succeeds");
+
+        assert_eq!(snapshot.inventory_elapsed, Duration::from_millis(260));
+        assert!(snapshot.inventory_starved_pids());
+        assert!(
+            snapshot.facts_by_window.is_empty(),
+            "the generation had no time left for any application"
+        );
+        assert!(reads.hidden_reads.is_empty(), "no application was read");
+        assert_eq!(
+            resume_at,
+            Some(pid),
+            "the next generation starts at the application that was never read"
         );
     }
 }

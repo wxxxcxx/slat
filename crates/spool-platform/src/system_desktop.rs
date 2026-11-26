@@ -29,6 +29,8 @@ pub struct SystemDesktop {
 struct EnumerationGapReporter {
     diagnostics: Arc<dyn DiagnosticsReporting + Send + Sync>,
     reported: Mutex<HashSet<(u64, ProcessId)>>,
+    /// The newest generation whose WindowServer inventory cost was reported.
+    inventory_reported: Mutex<Option<u64>>,
 }
 
 impl std::fmt::Debug for EnumerationGapReporter {
@@ -44,7 +46,40 @@ impl EnumerationGapReporter {
         Self {
             diagnostics,
             reported: Mutex::new(HashSet::new()),
+            inventory_reported: Mutex::new(None),
         }
+    }
+
+    /// One `Notice` for a generation whose WindowServer inventory read left
+    /// less than one application's slice.
+    ///
+    /// The inventory read is synchronous and cannot be interrupted, so when it
+    /// is slow it is charged to the generation budget and is the reason that
+    /// generation read fewer applications. The line exists to explain that
+    /// state instead of leaving the missing facts unexplained.
+    fn report_inventory(&self, snapshot: &super::window_snapshot::WindowSnapshot) {
+        if !snapshot.inventory_starved_pids() {
+            return;
+        }
+        let mut reported = self
+            .inventory_reported
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if *reported == Some(snapshot.request_id) {
+            return;
+        }
+        *reported = Some(snapshot.request_id);
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "inventory_ms".into(),
+            format!("{:.1}", snapshot.inventory_elapsed.as_secs_f64() * 1000.0),
+        );
+        self.diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            "WindowServer inventory spent the capture budget and cannot be interrupted",
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
     /// One aggregated `Notice` per generation, plus one `Debug` line per
@@ -275,6 +310,7 @@ impl SystemDesktop {
     fn report_enumeration_gaps(&self, snapshot: &super::window_snapshot::WindowSnapshot) {
         if let Some(reporter) = &self.enumeration_gap_reporter {
             reporter.report(snapshot.request_id, &snapshot.enumeration_gaps);
+            reporter.report_inventory(snapshot);
         }
     }
 }
@@ -885,6 +921,7 @@ mod tests {
             bundle_ids_by_pid: HashMap::new(),
             focused: Ok(None),
             capture_error: None,
+            inventory_elapsed: std::time::Duration::ZERO,
         }
     }
 
@@ -1043,6 +1080,46 @@ mod tests {
         assert_eq!(
             events.lock().expect("events").len(),
             6,
+            "a later generation is a new fact and is reported again"
+        );
+    }
+
+    /// The WindowServer inventory cannot be interrupted, so when it uses the
+    /// generation's budget the engine says so: one Notice per generation, and
+    /// nothing for an inventory that left the applications their slice.
+    #[test]
+    fn a_slow_windowserver_inventory_is_reported_once_per_generation() {
+        let recorded = Recorded::default();
+        let events = Arc::clone(&recorded.0);
+        let reporter = EnumerationGapReporter::new(Arc::new(recorded));
+        let mut snapshot = snapshot(Vec::new(), HashMap::new(), HashMap::new(), HashMap::new());
+
+        snapshot.inventory_elapsed = std::time::Duration::from_millis(40);
+        reporter.report_inventory(&snapshot);
+        assert!(
+            events.lock().expect("events").is_empty(),
+            "an inventory that left a full slice is not reported"
+        );
+
+        snapshot.request_id = 9;
+        snapshot.inventory_elapsed = std::time::Duration::from_millis(200);
+        reporter.report_inventory(&snapshot);
+        reporter.report_inventory(&snapshot);
+        {
+            let events = events.lock().expect("events");
+            assert_eq!(events.len(), 1, "one line per generation");
+            assert_eq!(events[0].level, DiagnosticLevel::Notice);
+            assert_eq!(
+                events[0].fields.get("inventory_ms").map(String::as_str),
+                Some("200.0")
+            );
+        }
+
+        snapshot.request_id = 10;
+        reporter.report_inventory(&snapshot);
+        assert_eq!(
+            events.lock().expect("events").len(),
+            2,
             "a later generation is a new fact and is reported again"
         );
     }
