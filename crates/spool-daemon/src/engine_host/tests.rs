@@ -1926,6 +1926,52 @@ fn dump_does_not_mark_a_window_on_another_space_as_visible() {
     );
 }
 
+/// The dump groups every Space under the display that owns it, using the same
+/// rule as presentation and restore (ADR-0035). `left` only lists Space 7 next
+/// to the Space it shows; `right` shows Space 7 and is active. The deleted
+/// "first display that lists it" scan put Space 7 under `left`.
+#[test]
+fn dump_groups_a_shared_space_under_the_display_that_owns_it() {
+    let (mut host, world, _) = host_with_state();
+    let mut displays = side_by_side_displays(SpaceId(8), SpaceId(7));
+    displays[0].spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(8),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    displays[0].is_active = false;
+    displays[1].is_active = true;
+    world.borrow_mut().displays = displays;
+    host.start();
+
+    let snapshot = host.dump_snapshot();
+    let spaces_on = |display_id: &str| {
+        snapshot
+            .displays
+            .iter()
+            .find(|display| display.display_id == display_id)
+            .map(|display| {
+                display
+                    .spaces
+                    .iter()
+                    .map(|space| space.id)
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_else(|| panic!("no dump for {display_id}"))
+    };
+    assert_eq!(spaces_on("left"), vec![8]);
+    assert_eq!(
+        spaces_on("right"),
+        vec![7],
+        "the display showing Space 7 owns it"
+    );
+}
+
 /// An unreadable Space membership is `unknown`, never a default `yes` or a
 /// silent `no`; the dump records one diagnostic for the episode.
 #[test]
@@ -14015,6 +14061,27 @@ fn focus_display_activates_a_window_on_the_directional_neighbour() {
     );
     assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
     assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+}
+
+/// `focusDisplay` resolves relative directions from the focus display, and the
+/// focus display takes its answer from the ownership rule (ADR-0035). Both
+/// displays show the focused window's Space, so the active one owns it; the
+/// deleted rule picked the first display in inventory order.
+#[test]
+fn focus_display_uses_the_owner_rule_when_two_displays_show_the_same_space() {
+    let (mut host, world, _) = host_with_state();
+    let mut displays = side_by_side_displays(SpaceId(7), SpaceId(7));
+    displays[0].is_active = false;
+    displays[1].is_active = true;
+    world.borrow_mut().displays = displays.clone();
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    assert_eq!(
+        host.focus_display(&displays).map(|display| display.id),
+        Some(DisplayId("right".into())),
+        "the active display showing the focused window's Space is the focus display"
+    );
 }
 
 #[test]

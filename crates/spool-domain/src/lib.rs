@@ -44,7 +44,10 @@ pub use config::{
     LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     StandInControlsConfig,
 };
-pub use display::{DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome};
+pub use display::{
+    DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, owner_display,
+    owner_display_for_any,
+};
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,
     MaximizeOutcome, PauseReason,
@@ -83,8 +86,8 @@ pub use layout::{
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
-    SpaceTarget, active_display, adjacent_display, adjacent_space, display_for_space,
-    focus_display, presentation_owner_display, resolve_display_target, resolve_space_target,
+    SpaceTarget, active_display, adjacent_display, adjacent_space, focus_display,
+    resolve_display_target, resolve_space_target,
 };
 pub use observation::{
     PointerEventObserving, StageManagerObservation, StageManagerObserving, SystemEvent,

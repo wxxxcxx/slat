@@ -1,9 +1,10 @@
 //! Rescue and graceful-restore policy shared by the daemon and system probe.
 
+use crate::display::owner_display_for_any;
 use crate::{
-    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow,
-    ProcessId, ReadError, Rect, Size, SpaceId, Window, WindowFilterOptions, WindowId, WindowLayer,
-    WindowReading, WindowWriteError, WindowWriting,
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo,
+    LiveWindow, ProcessId, ReadError, Rect, Size, SpaceId, Window, WindowFilterOptions, WindowId,
+    WindowLayer, WindowReading, WindowWriteError, WindowWriting,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -30,20 +31,15 @@ const EDGE_SLOP: f64 = 5.0;
 /// The display and Space inventory one rescue or restore pass works from.
 struct ScreenAreas {
     screens: Vec<Rect>,
-    /// Each display with the Spaces it owns, so a window of a background Space
-    /// is restored onto the display that will show it rather than onto the
+    /// The display inventory, so a window of a background Space is restored
+    /// onto the display that owns its Space (ADR-0035) rather than onto the
     /// active one.
-    displays: Vec<DisplayArea>,
+    displays: Vec<DisplayInfo>,
     target: Rect,
     /// Every Space a display currently shows. `None` means the Space inventory
     /// could not be read; ADR-0032 forbids reading that as "no window is in a
     /// visible Space", so callers must stop moving windows instead.
     visible_spaces: Option<BTreeSet<SpaceId>>,
-}
-
-struct DisplayArea {
-    visible_frame: Rect,
-    spaces: BTreeSet<SpaceId>,
 }
 
 /// What the live Space membership says about moving one window right now.
@@ -74,12 +70,11 @@ impl ScreenAreas {
 
     /// Where a window of these Spaces belongs. The display that owns one of
     /// the window's Spaces shows it, so centring the window there is what the
-    /// user will see when that Space is active. Falls back to the active
-    /// display when the ownership is unknown.
+    /// user will see when that Space is active. The owner is the same derived
+    /// answer every other reader gets (ADR-0035). Falls back to the active
+    /// display when no display lists the window's Spaces.
     fn target_for(&self, spaces: &[SpaceId]) -> Rect {
-        self.displays
-            .iter()
-            .find(|display| spaces.iter().any(|space| display.spaces.contains(space)))
+        owner_display_for_any(&self.displays, spaces)
             .map_or(self.target, |display| display.visible_frame)
     }
 }
@@ -689,17 +684,7 @@ impl<'a> RestoreCore<'a> {
                 .iter()
                 .map(|display| display.visible_frame)
                 .collect(),
-            displays: displays
-                .iter()
-                .map(|display| DisplayArea {
-                    visible_frame: display.visible_frame,
-                    spaces: display
-                        .spaces
-                        .as_ref()
-                        .map(|spaces| spaces.iter().map(|space| space.id).collect())
-                        .unwrap_or_default(),
-                })
-                .collect(),
+            displays,
             target,
             visible_spaces: (!visible_spaces.is_empty()).then_some(visible_spaces),
         }
@@ -1342,6 +1327,9 @@ mod tests {
         windows: Vec<Window>,
         frames: BTreeMap<WindowId, Rect>,
         spaces: BTreeMap<WindowId, Vec<SpaceId>>,
+        /// Overrides the default single fake display when a test needs a
+        /// multi-display topology.
+        displays: Option<Vec<DisplayInfo>>,
         writes: Vec<WriteRecord>,
         refused: BTreeSet<WindowId>,
         fail_enumerations: usize,
@@ -1553,6 +1541,9 @@ mod tests {
 
     impl DisplayAndSpaceReading for FakeDesktop {
         fn displays(&self) -> Result<Vec<DisplayInfo>, ReadError> {
+            if let Some(displays) = self.0.lock().unwrap().displays.clone() {
+                return Ok(displays);
+            }
             Ok(vec![DisplayInfo {
                 id: DisplayId("fake".into()),
                 frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
@@ -1841,6 +1832,74 @@ mod tests {
                 .frames
                 .values()
                 .all(|frame| super::frame_is_visible(*frame, &[VISIBLE]))
+        );
+    }
+
+    /// The restore target comes from the same ownership rule as presentation
+    /// and the dump (ADR-0035). `left` merely lists the window's background
+    /// Space; `right` shows it. The deleted "first display that lists it"
+    /// scan centred this window on `left`.
+    #[test]
+    fn a_background_space_restores_onto_the_display_that_owns_it() {
+        let windows = [(10, 1)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
+        let left = Rect::new(0.0, 25.0, 1000.0, 700.0);
+        let right = Rect::new(1000.0, 25.0, 1200.0, 800.0);
+        {
+            let mut world = desktop.0.lock().unwrap();
+            world.spaces.insert(WindowId(10), vec![SpaceId(2)]);
+            // The default fake frame overlaps the right display; move it well
+            // past both so the restore pass sees an offscreen window.
+            let far_away = Rect::new(2600.0, 100.0, 500.0, 400.0);
+            world.windows[0].cg_bounds = Some(far_away);
+            world.frames.insert(WindowId(10), far_away);
+            world.displays = Some(vec![
+                DisplayInfo {
+                    id: DisplayId("left".into()),
+                    frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                    visible_frame: left,
+                    menu_bar_height: 25.0,
+                    spaces: Some(vec![
+                        SpaceInfo {
+                            id: SpaceId(1),
+                            kind: SpaceType::UserDesktop,
+                        },
+                        SpaceInfo {
+                            id: SpaceId(2),
+                            kind: SpaceType::UserDesktop,
+                        },
+                    ]),
+                    current_space: Some(SpaceId(1)),
+                    name: "Left".into(),
+                    is_active: false,
+                },
+                DisplayInfo {
+                    id: DisplayId("right".into()),
+                    frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+                    visible_frame: right,
+                    menu_bar_height: 25.0,
+                    spaces: Some(vec![SpaceInfo {
+                        id: SpaceId(2),
+                        kind: SpaceType::UserDesktop,
+                    }]),
+                    current_space: Some(SpaceId(2)),
+                    name: "Right".into(),
+                    is_active: true,
+                },
+            ]);
+        }
+        let managed = vec![WindowId(10)];
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &[]);
+
+        assert_eq!(unrestored, 0);
+        let frame = desktop.0.lock().unwrap().frames[&WindowId(10)];
+        assert_eq!(frame, centered(super::RESTORE_SIZE, right));
+        assert!(
+            !super::frame_is_visible(frame, &[left]),
+            "the window is not restored onto the display that only lists its Space: {frame:?}"
         );
     }
 

@@ -1,5 +1,6 @@
 //! Pure Space and display target resolution shared by daemon commands.
 
+use crate::display::{owner_display, owner_display_for_any};
 use crate::{DisplayId, DisplayInfo, FocusDirection, SpaceId};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -107,42 +108,17 @@ pub fn focus_display<'a>(
 ) -> Option<&'a DisplayInfo> {
     focused_window_spaces
         .and_then(|spaces| {
-            displays.iter().find(|display| {
+            // The ownership rule names a display even for a Space nobody is
+            // showing; naming the focus display additionally needs a display
+            // that is showing one of the focused window's Spaces, so a window
+            // parked in a background Space does not move the focus display.
+            owner_display_for_any(displays, spaces).filter(|display| {
                 display
                     .current_space
                     .is_some_and(|space| spaces.contains(&space))
             })
         })
         .or_else(|| active_display(displays))
-}
-
-pub fn display_for_space(displays: &[DisplayInfo], space: SpaceId) -> Option<&DisplayInfo> {
-    displays.iter().find(|display| {
-        display
-            .spaces
-            .as_ref()
-            .is_some_and(|spaces| spaces.iter().any(|candidate| candidate.id == space))
-    })
-}
-
-/// Resolves the single display that owns a Visible Space's presentation.
-///
-/// A Space can appear in several displays' data. The active display wins,
-/// otherwise the first display in inventory order that currently shows the
-/// Space. A display that merely lists the Space in its inventory but shows
-/// another Space does not own the presentation.
-pub fn presentation_owner_display(
-    displays: &[DisplayInfo],
-    space: SpaceId,
-) -> Option<&DisplayInfo> {
-    displays
-        .iter()
-        .find(|display| display.is_active && display.current_space == Some(space))
-        .or_else(|| {
-            displays
-                .iter()
-                .find(|display| display.current_space == Some(space))
-        })
 }
 
 pub fn resolve_space_target(
@@ -164,7 +140,7 @@ pub fn resolve_space_target(
             })
         }
         SpaceTarget::Id(space) => {
-            let display = display_for_space(displays, *space)?;
+            let display = owner_display(displays, *space)?;
             Some(ResolvedSpaceTarget {
                 display: display.clone(),
                 space: *space,
@@ -297,9 +273,10 @@ fn directional_gap(
 mod tests {
     use super::{
         ContainerMoveOutcome, DisplayTarget, SpaceStep, SpaceTarget, adjacent_display,
-        adjacent_space, display_for_space, focus_display, presentation_owner_display,
-        resolve_display_target, resolve_space_target, space_at_index,
+        adjacent_space, focus_display, resolve_display_target, resolve_space_target,
+        space_at_index,
     };
+    use crate::display::owner_display;
     use crate::{DisplayId, DisplayInfo, FocusDirection, Rect, SpaceId, SpaceInfo, SpaceType};
 
     fn display(id: &str, x: f64, width: f64, spaces: Vec<SpaceInfo>) -> DisplayInfo {
@@ -324,26 +301,9 @@ mod tests {
     }
 
     #[test]
-    fn presentation_owner_prefers_the_active_display_even_when_listed_later() {
-        let mut displays = vec![
-            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
-            display(
-                "right",
-                1000.0,
-                800.0,
-                vec![space(1, SpaceType::UserDesktop)],
-            ),
-        ];
-        displays[0].is_active = false;
-        displays[1].is_active = true;
-        assert_eq!(
-            presentation_owner_display(&displays, SpaceId(1)).map(|display| display.id.clone()),
-            Some(DisplayId("right".into()))
-        );
-    }
-
-    #[test]
-    fn presentation_owner_ignores_a_display_that_only_lists_the_space() {
+    fn space_target_resolution_uses_the_owner_display() {
+        // Two displays list Space 1 but only `right` shows it, so a command
+        // naming that Space goes to the display the user is looking at.
         let mut displays = vec![
             display(
                 "main",
@@ -358,30 +318,20 @@ mod tests {
                 "right",
                 1000.0,
                 800.0,
-                vec![space(9, SpaceType::UserDesktop)],
-            ),
-        ];
-        displays[0].current_space = Some(SpaceId(2));
-        assert!(
-            presentation_owner_display(&displays, SpaceId(1)).is_none(),
-            "a Space that no display currently shows has no presentation owner"
-        );
-    }
-
-    #[test]
-    fn presentation_owner_falls_back_to_the_first_current_display() {
-        let displays = vec![
-            display("main", 0.0, 1000.0, vec![space(1, SpaceType::UserDesktop)]),
-            display(
-                "right",
-                1000.0,
-                800.0,
                 vec![space(1, SpaceType::UserDesktop)],
             ),
         ];
+        displays[0].current_space = Some(SpaceId(2));
+        let resolved = resolve_space_target(
+            &displays,
+            &DisplayId("main".into()),
+            &SpaceTarget::Id(SpaceId(1)),
+        )
+        .unwrap();
+        assert_eq!(resolved.display.id, DisplayId("right".into()));
         assert_eq!(
-            presentation_owner_display(&displays, SpaceId(1)).map(|display| display.id.clone()),
-            Some(DisplayId("main".into()))
+            owner_display(&displays, SpaceId(1)).map(|display| display.id.clone()),
+            Some(DisplayId("right".into()))
         );
     }
 
@@ -525,7 +475,7 @@ mod tests {
         assert_eq!(resolved.display.id, DisplayId("right".into()));
         assert_eq!(resolved.space, SpaceId(9));
         assert_eq!(
-            display_for_space(&displays, SpaceId(9)).unwrap().id,
+            owner_display(&displays, SpaceId(9)).unwrap().id,
             DisplayId("right".into())
         );
     }

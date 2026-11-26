@@ -245,10 +245,15 @@ impl SystemInteraction {
             .as_deref()
             .and_then(visible_space_set)
             .map(|spaces| spaces.contains(&space));
-        if let Some(frame) = displays.as_ref().and_then(|displays| {
-            spool_domain::presentation_owner_display(displays, space).map(|display| display.frame)
-        }) {
-            return Some((frame, visible));
+        if let Some(display) = displays
+            .as_deref()
+            .and_then(|displays| spool_domain::owner_display(displays, space))
+            // The ownership rule also names a display for a background Space;
+            // overlay creation is a Visible Space path, so the owner is only
+            // used while it is actually showing this Space.
+            .filter(|display| display.current_space == Some(space))
+        {
+            return Some((display.frame, visible));
         }
         // A transient inventory failure must not freeze an existing overlay
         // on its old shape: keep its frame and let the caller recompute.

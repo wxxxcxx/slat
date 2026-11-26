@@ -2285,7 +2285,10 @@ where
         focused_spaces
             .as_deref()
             .and_then(|spaces| {
-                displays.iter().find(|display| {
+                // One rule names the owner display (ADR-0035); the focus
+                // display additionally has to be showing the window, so a
+                // window parked in a background Space does not claim focus.
+                spool_domain::owner_display_for_any(displays, spaces).filter(|display| {
                     display
                         .current_space
                         .is_some_and(|space| spaces.contains(&space))
@@ -2308,12 +2311,7 @@ where
             .initialized_spaces()
             .into_iter()
             .map(|space| {
-                let owner = displays.iter().find(|display| {
-                    display
-                        .spaces
-                        .as_ref()
-                        .is_some_and(|spaces| spaces.iter().any(|item| item.id == space))
-                });
+                let owner = spool_domain::owner_display(&displays, space);
                 let tree = self.engine.tree_for_space(space);
                 let floating = self.engine.floating_layer_for_space(space);
                 let focus_owner = self.engine.focus_owner_for_space(space);
@@ -2345,22 +2343,23 @@ where
     pub(crate) fn dump_snapshot(&self) -> spool_ipc::DumpSnapshot {
         let displays = self.desktop.displays().unwrap_or_default();
         let active_display = displays.iter().find(|display| display.is_active);
-        let owner_display_ids = display_space_owners(&displays);
         let initialized_spaces = self.engine.initialized_spaces();
         let mut spaces_by_display = BTreeMap::<String, Vec<SpaceId>>::new();
 
         for display in &displays {
-            if let Some(spaces) = &display.spaces {
-                for space in spaces {
-                    if owner_display_ids
-                        .get(&space.id)
-                        .is_some_and(|owner| owner == &display.id.0)
-                    {
-                        let entry = spaces_by_display.entry(display.id.0.clone()).or_default();
-                        if !entry.contains(&space.id) {
-                            entry.push(space.id);
-                        }
-                    }
+            let Some(spaces) = &display.spaces else {
+                continue;
+            };
+            for space in spaces {
+                // A Space shared by several displays is grouped under the one
+                // that owns it, the same answer presentation and restore use
+                // (ADR-0035). The old "first display listing it" scan is gone.
+                let Some(owner) = spool_domain::owner_display(&displays, space.id) else {
+                    continue;
+                };
+                let entry = spaces_by_display.entry(owner.id.0.clone()).or_default();
+                if !entry.contains(&space.id) {
+                    entry.push(space.id);
                 }
             }
         }
@@ -2368,7 +2367,7 @@ where
             .or_else(|| displays.first())
             .map(|display| display.id.0.clone());
         for space in &initialized_spaces {
-            if owner_display_ids.contains_key(space) {
+            if spool_domain::owner_display(&displays, *space).is_some() {
                 continue;
             }
             if let Some(display_id) = fallback_display_id.as_ref() {
@@ -3024,7 +3023,7 @@ where
             let Some(space) = display.current_space else {
                 continue;
             };
-            let owner = spool_domain::presentation_owner_display(&displays, space)
+            let owner = spool_domain::owner_display(&displays, space)
                 .cloned()
                 .unwrap_or_else(|| display.clone());
             by_space.insert(space, owner);
@@ -3053,7 +3052,7 @@ where
     fn target_display_in(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
         let current_space = self.engine.current_space();
         let target = current_space
-            .and_then(|space| spool_domain::presentation_owner_display(displays, space))
+            .and_then(|space| spool_domain::owner_display(displays, space))
             .or_else(|| displays.iter().find(|display| display.is_active))
             .or_else(|| displays.first())
             .cloned();
@@ -3665,9 +3664,10 @@ where
     fn present_current_interaction_impl(&mut self) {
         let space = self.engine.current_space();
         let display = space.and_then(|space| {
-            self.desktop.displays().ok().and_then(|displays| {
-                spool_domain::presentation_owner_display(&displays, space).cloned()
-            })
+            self.desktop
+                .displays()
+                .ok()
+                .and_then(|displays| spool_domain::owner_display(&displays, space).cloned())
         });
         if let (Some(space), Some(display)) = (space, display) {
             self.present_split_handles_for_space(space, &display);
@@ -4401,20 +4401,6 @@ pub(super) fn restore_settle_delay() -> std::time::Duration {
 #[cfg(not(test))]
 pub(super) fn restore_settle_delay() -> std::time::Duration {
     spool_domain::RESTORE_SETTLE
-}
-
-fn display_space_owners(displays: &[DisplayInfo]) -> BTreeMap<SpaceId, String> {
-    let mut owners = BTreeMap::new();
-    for display in displays {
-        if let Some(spaces) = &display.spaces {
-            for space in spaces {
-                owners
-                    .entry(space.id)
-                    .or_insert_with(|| display.id.0.clone());
-            }
-        }
-    }
-    owners
 }
 
 fn dump_rect(rect: Rect) -> spool_ipc::DumpRect {
