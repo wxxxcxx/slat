@@ -1,6 +1,6 @@
 //! The engine command entry and the engine-level facts around [`KnownSpaces`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::{
     ChainEdge, ContainerId, ContainerNode, ContainerSpaceMoveOutcome, ContainerTree,
@@ -283,6 +283,29 @@ impl EngineState {
 
     pub fn add_floating_window(&mut self, window_id: WindowId) {
         self.spaces.add_floating_window(window_id);
+    }
+
+    /// Record a window rule's class override. It sits in front of the
+    /// classifier until the user toggles the window or it disappears.
+    pub fn set_rule_class_override(&mut self, window_id: WindowId, class: crate::WindowClass) {
+        self.spaces.set_rule_class_override(window_id, class);
+    }
+
+    pub fn clear_rule_class_override(&mut self, window_id: WindowId) -> Option<crate::WindowClass> {
+        self.spaces.clear_rule_class_override(window_id)
+    }
+
+    pub fn rule_class_override(&self, window_id: WindowId) -> Option<crate::WindowClass> {
+        self.spaces.rule_class_override(window_id)
+    }
+
+    pub fn retain_rule_class_overrides(&mut self, open: &BTreeSet<WindowId>) {
+        self.spaces.retain_rule_class_overrides(open);
+    }
+
+    /// The user toggled a rule-ignored window: adopt it as user-floating.
+    pub fn adopt_rule_ignored_window(&mut self, window_id: WindowId) -> Option<crate::WindowClass> {
+        self.spaces.adopt_rule_ignored_window(window_id)
     }
 
     pub fn touch_floating_recency(&mut self, window_id: WindowId) {

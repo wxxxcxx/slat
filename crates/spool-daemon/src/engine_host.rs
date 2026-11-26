@@ -23,16 +23,17 @@ use spool_domain::{
     BackdropSurface, ContainerId, ContainerMoveOutcome, ContainerSwapOutcome,
     ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
     DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult,
-    EngineState, FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner,
+    EngineState, FactValue, FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner,
     GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutRatioAction,
     LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
-    PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect,
+    PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, RuleAction,
+    RuleApplication, RuleDecision, RuleDecisionLedger, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
     SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
     SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving, SystemEventObserving,
-    Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
-    WindowWriteError, WindowWriting, backdrop_surfaces, resolve_display_target,
-    resolve_space_target, split_handle_placements, surface_window,
+    Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, backdrop_surfaces,
+    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -406,6 +407,18 @@ where
     maximize_exits: MaximizeExitTriggers,
     standin_space: StandInSpaceReconciler,
     controls: StandInControlsState,
+    /// The window-rule configuration this daemon started with.
+    rule_set: RuleSet,
+    /// Session-level rule decisions: one per window, never persisted.
+    rule_decisions: RuleDecisionLedger,
+    /// Session-level pid -> first window observed. `firstWindowOfApp` is
+    /// defined by observation order, not by Chain/Floating membership, so a
+    /// window that later becomes ignored still counts (Q15).
+    first_window_by_pid: BTreeMap<ProcessId, WindowId>,
+    /// Whether windows that existed when the daemon started have been marked
+    /// as not adopted. With `adoptExisting = false` they never enter the rule
+    /// pipeline; the baseline supplies their terminal NoMatch decisions.
+    rule_baseline_ready: bool,
 }
 
 /// One pointer-Space episode of refused stand-in clicks for a window.
@@ -571,7 +584,19 @@ where
             maximize_exits: MaximizeExitTriggers::default(),
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
+            rule_set: RuleSet::default(),
+            rule_decisions: RuleDecisionLedger::new(),
+            first_window_by_pid: BTreeMap::new(),
+            rule_baseline_ready: false,
         }
+    }
+
+    /// Installs the window-rule configuration this daemon reads at startup.
+    /// With `adoptExisting = false` the first reconcile baselines the windows
+    /// that already exist so they never enter the rule pipeline.
+    pub(crate) fn set_rule_set(&mut self, rule_set: RuleSet) {
+        self.rule_baseline_ready = rule_set.adopt_existing;
+        self.rule_set = rule_set;
     }
 
     pub(crate) fn execute(&mut self, command: EngineCommand) -> EngineCommandResult {
@@ -654,7 +679,14 @@ where
             EngineCommand::AdjustLayoutRatio(action) => Some(action),
             _ => None,
         };
-        let result = self.engine.execute(command);
+        let result = if matches!(command, EngineCommand::ToggleFloating) {
+            match self.toggle_rule_ignored_window() {
+                Some(layer) => EngineCommandResult::ToggledFloating { layer: Some(layer) },
+                None => self.engine.execute(command),
+            }
+        } else {
+            self.engine.execute(command)
+        };
         if self
             .slot_drag
             .as_ref()
@@ -2664,6 +2696,20 @@ where
             .slot_profile_for_space(space)
             .map(|profile| profile.ratios().to_vec())
             .unwrap_or_default();
+        let (rule, rule_application) = match self.rule_decisions.get(window_id) {
+            None => (None, None),
+            Some(RuleDecision::NoMatch) => (None, Some("noMatch".to_owned())),
+            Some(RuleDecision::Matched {
+                rule, application, ..
+            }) => (
+                Some(spool_ipc::DumpRule {
+                    index: rule.index,
+                    name: rule.name.clone(),
+                    action: rule.action.as_str().to_owned(),
+                }),
+                Some(application.as_str().to_owned()),
+            ),
+        };
 
         spool_ipc::DumpWindow {
             window_id: window_id.0,
@@ -2700,6 +2746,8 @@ where
             focused,
             slot_ratios: slot_profile,
             ignore_reason: None,
+            rule,
+            rule_application,
         }
     }
 
@@ -2806,6 +2854,7 @@ where
         display: &DisplayInfo,
         candidates: &[spool_domain::LiveWindow],
     ) {
+        self.apply_window_rules(display);
         self.forget_windows_from_other_spaces_and_dismiss(
             &candidates
                 .iter()
@@ -3387,6 +3436,10 @@ where
         {
             return true;
         }
+        // Rules run before the first classification so a rule-floating or
+        // ignored window earns no transient Chain membership or geometry
+        // write on its first appearance.
+        self.apply_window_rules(display);
         let live_windows = match self.current_managed_live_windows(active_space, display, inventory)
         {
             Ok(windows) => windows,
@@ -3415,6 +3468,7 @@ where
         display: &DisplayInfo,
         inventory: &[DisplayInfo],
     ) -> Result<(), String> {
+        self.apply_window_rules(display);
         let current_windows =
             self.current_managed_live_windows(current_space, display, inventory)?;
         let current_ids = current_windows
@@ -3437,6 +3491,10 @@ where
             .iter()
             .map(|window| window.id)
             .collect::<BTreeSet<_>>();
+        // A window that disappeared takes its decision and class override with
+        // it. This inventory succeeded, so absence is a fact here (ADR-0032).
+        self.rule_decisions.retain_open(&all_open_ids);
+        self.engine.retain_rule_class_overrides(&all_open_ids);
         let all_open_live = self
             .desktop
             .live_windows(&all_open.iter().map(|window| window.id).collect::<Vec<_>>())
@@ -3664,6 +3722,12 @@ where
                 if !live.is_layout_writable() {
                     continue;
                 }
+                // A rule-ignored window is deliberately unmanaged. This
+                // membership pass runs outside the current Space's reconcile
+                // and would otherwise re-insert it into the Chain.
+                if self.engine.rule_class_override(window.id) == Some(WindowClass::Ignored) {
+                    continue;
+                }
                 if !live.is_standard_window() || !live.is_resizable {
                     continue;
                 }
@@ -3715,6 +3779,210 @@ where
         for failure in self.observer.observe_applications(&pids) {
             self.report_observation_failure(&failure);
         }
+    }
+
+    /// Evaluate window rules before the classifier sees this display's windows.
+    ///
+    /// Rules act only on windows with no decision yet; a `Deferred` decision is
+    /// retried once the window becomes writable. `NoMatch` and terminal states
+    /// are never re-evaluated, so a user's later manual change is not undone
+    /// (ADR-0032).
+    fn apply_window_rules(&mut self, display: &DisplayInfo) {
+        // The bundled default has no rules: pay no extra fact read then.
+        if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
+            return;
+        }
+        if !self.rule_baseline_ready && !self.ensure_rule_baseline() {
+            return;
+        }
+        for live in self.rule_candidate_live_windows(display) {
+            self.evaluate_rule_for_window(&live);
+        }
+    }
+
+    /// Mark the windows that already exist as not adopted.
+    ///
+    /// `adoptExisting = false` is the safe default: a daemon restart must not
+    /// reorder the desktop. Returns false when the inventory could not be
+    /// read, so rules wait for a readable pass instead of adopting windows
+    /// they should leave alone.
+    fn ensure_rule_baseline(&mut self) -> bool {
+        let Ok(windows) = self.desktop.windows(WindowFilterOptions::all(), None) else {
+            return false;
+        };
+        for window in windows {
+            self.rule_decisions.insert(window.id, RuleDecision::NoMatch);
+        }
+        self.rule_baseline_ready = true;
+        true
+    }
+
+    /// The current facts of every on-screen window a rule could act on.
+    ///
+    /// This intentionally does not require `is_layout_writable`: a fullscreen
+    /// window can still match (Q16), and its `floating`/`ignore` action is
+    /// recorded as deferred until the window is writable. Only current facts
+    /// are used; retained AX facts have no `LiveWindow` entry here (ADR-0034).
+    fn rule_candidate_live_windows(&self, display: &DisplayInfo) -> Vec<spool_domain::LiveWindow> {
+        let Ok(windows) = self.desktop.windows(
+            WindowFilterOptions::on_screen_any_window(),
+            Some(&display.id),
+        ) else {
+            return Vec::new();
+        };
+        let window_ids = windows
+            .into_iter()
+            .filter(|window| window.layer == WindowLayer::Normal)
+            .map(|window| window.id)
+            .collect::<Vec<_>>();
+        self.desktop
+            .live_windows(&window_ids)
+            .into_iter()
+            .filter_map(|(_, live)| match live {
+                Ok(Some(live)) => Some(live),
+                // A failed or vanished read is not evidence for a rule
+                // conclusion; no decision is recorded (ADR-0032).
+                Ok(None) | Err(_) => None,
+            })
+            .collect()
+    }
+
+    fn evaluate_rule_for_window(&mut self, live: &spool_domain::LiveWindow) {
+        let window_id = live.id();
+        if let Some(decision) = self.rule_decisions.get(window_id).cloned() {
+            self.retry_deferred_rule_action(window_id, &decision, live);
+            return;
+        }
+        let first_window = self.note_first_window_observed(live.window.pid, window_id);
+        let bundle_id = match self.desktop.application_bundle_id(live.window.pid) {
+            Ok(bundle_id) => FactValue::Known(bundle_id),
+            Err(_) => FactValue::Unknown,
+        };
+        let facts = RuleFacts::for_live_window(live, bundle_id, first_window);
+        match self.rule_set.evaluate(&facts) {
+            RuleEvaluation::NoMatch => {
+                self.rule_decisions.insert(window_id, RuleDecision::NoMatch);
+            }
+            // A required fact could not be read: no decision this pass; a
+            // later readable pass evaluates again.
+            RuleEvaluation::Unresolved => {}
+            RuleEvaluation::Matched {
+                index,
+                name,
+                action,
+            } => {
+                let rule = RuleRef {
+                    index,
+                    name,
+                    action,
+                };
+                if live.is_layout_writable() {
+                    self.apply_rule_action(window_id, rule);
+                } else {
+                    self.rule_decisions.insert(
+                        window_id,
+                        RuleDecision::Matched {
+                            rule: rule.clone(),
+                            application: RuleApplication::Deferred,
+                            detail: Some("window is not writable yet".into()),
+                        },
+                    );
+                    self.report_rule_decision(window_id, &rule, RuleApplication::Deferred);
+                }
+            }
+        }
+    }
+
+    fn retry_deferred_rule_action(
+        &mut self,
+        window_id: WindowId,
+        decision: &RuleDecision,
+        live: &spool_domain::LiveWindow,
+    ) {
+        let RuleDecision::Matched {
+            rule,
+            application: RuleApplication::Deferred,
+            ..
+        } = decision
+        else {
+            return;
+        };
+        if live.is_layout_writable() {
+            self.apply_rule_action(window_id, rule.clone());
+        }
+    }
+
+    /// Apply a matched action atomically as the session class override the
+    /// classifier reads before its own facts.
+    fn apply_rule_action(&mut self, window_id: WindowId, rule: RuleRef) {
+        let class = RuleFacts::action_override(rule.action);
+        self.engine.set_rule_class_override(window_id, class);
+        self.rule_decisions.insert(
+            window_id,
+            RuleDecision::Matched {
+                rule: rule.clone(),
+                application: RuleApplication::Applied,
+                detail: None,
+            },
+        );
+        self.report_rule_decision(window_id, &rule, RuleApplication::Applied);
+    }
+
+    fn note_first_window_observed(&mut self, pid: ProcessId, window_id: WindowId) -> bool {
+        let first = *self.first_window_by_pid.entry(pid).or_insert(window_id);
+        first == window_id
+    }
+
+    /// The user toggled a window a rule had marked `ignore`.
+    ///
+    /// Only a system-focused window can be toggled, and only while the rule's
+    /// session override is still in place. The override is cleared and the
+    /// window is adopted as user-floating; the decision becomes terminal so
+    /// the rule is never replayed.
+    fn toggle_rule_ignored_window(&mut self) -> Option<WindowClass> {
+        if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
+            return None;
+        }
+        let focused = self.desktop.focused_window().ok().flatten()?;
+        let window_id = focused.id();
+        let ignored_by_rule = matches!(
+            self.rule_decisions.get(window_id),
+            Some(RuleDecision::Matched { rule, .. }) if rule.action == RuleAction::Ignore
+        );
+        if !ignored_by_rule
+            || self.engine.rule_class_override(window_id) != Some(WindowClass::Ignored)
+        {
+            return None;
+        }
+        let layer = self.engine.adopt_rule_ignored_window(window_id)?;
+        self.rule_decisions.mark_user_overridden(window_id);
+        Some(layer)
+    }
+
+    fn report_rule_decision(
+        &self,
+        window_id: WindowId,
+        rule: &RuleRef,
+        application: RuleApplication,
+    ) {
+        let mut fields = BTreeMap::new();
+        fields.insert("rule".into(), rule.index.to_string());
+        if let Some(name) = &rule.name {
+            fields.insert("name".into(), name.clone());
+        }
+        fields.insert("window".into(), window_id.0.to_string());
+        fields.insert("action".into(), rule.action.as_str().into());
+        fields.insert("result".into(), application.as_str().into());
+        // Window titles are private facts: they never enter a diagnostic body.
+        self.diagnostics.report(DiagnosticEvent::new(
+            match application {
+                RuleApplication::Failed => spool_domain::DiagnosticLevel::Error,
+                _ => spool_domain::DiagnosticLevel::Notice,
+            },
+            "window rule decision",
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
     fn apply_current_layout(&mut self) {

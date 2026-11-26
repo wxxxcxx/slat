@@ -13,15 +13,16 @@ use spool_domain::{
     FloatingMoveOutcome, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
     InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
     PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
-    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, SlotDragState,
-    SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
-    SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
-    StandIn, StandInContent, StandInControl, StandInControlCapabilities,
-    StandInControlMenuPresentation, StandInControlState, StandInControlsPresentation,
-    StandInPresenter, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
-    WindowScreenshot, WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError,
-    WindowWriting, frame_is_visible, is_offscreen,
+    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, RuleAction,
+    RuleApplication, RuleDecision, RuleMatch, RuleSet, SlotDragState, SnapshotTarget, SpaceId,
+    SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceType,
+    SplitOrientation, StageManagerObservation, StageManagerObserving, StandIn, StandInContent,
+    StandInControl, StandInControlCapabilities, StandInControlMenuPresentation,
+    StandInControlState, StandInControlsPresentation, StandInPresenter, TitlePattern, Window,
+    WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+    WindowObservationFailure, WindowObserving, WindowReading, WindowRule, WindowScreenshot,
+    WindowSnapshot, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriteError, WindowWriting,
+    frame_is_visible, is_offscreen,
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
@@ -20221,4 +20222,600 @@ fn shutdown_restore_dispatches_to_the_installed_runner() {
         &[(managed, parked)],
         "the runner receives the engine's managed and parked projections"
     );
+}
+
+// ---- Window rules -------------------------------------------------------
+
+fn window_rule(matches: RuleMatch, action: RuleAction) -> WindowRule {
+    WindowRule {
+        name: None,
+        matches,
+        action,
+    }
+}
+
+fn named_rule(name: &str, matches: RuleMatch, action: RuleAction) -> WindowRule {
+    WindowRule {
+        name: Some(name.into()),
+        matches,
+        action,
+    }
+}
+
+fn rule_set(rules: Vec<WindowRule>) -> RuleSet {
+    RuleSet {
+        enabled: true,
+        adopt_existing: false,
+        rules,
+    }
+}
+
+fn host_with_scripted_rules(
+    scenario: ScriptedScenario,
+    rules: RuleSet,
+) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
+    let mut host =
+        host_with_scripted_store(scenario, crate::profile_store::SlotProfileStore::default());
+    host.set_rule_set(rules);
+    host
+}
+
+fn rule_diagnostics(diagnostics: &RecordingDiagnostics) -> Vec<spool_domain::DiagnosticEvent> {
+    diagnostics
+        .events()
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "window rule decision")
+        .cloned()
+        .collect()
+}
+
+fn managed_layers(
+    host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+    window_id: WindowId,
+) -> (bool, bool) {
+    host.engine
+        .current_space_view()
+        .map_or((false, false), |view| {
+            (
+                view.window_chain().contains(window_id),
+                view.floating_layer().contains(window_id),
+            )
+        })
+}
+
+#[test]
+fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "scripted-floats",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+
+    // The window that existed at startup is never adopted (adoptExisting=false).
+    assert!(managed_layers(&host, WindowId(1)).0);
+
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+    let decisions = rule_diagnostics(&diagnostics);
+    assert_eq!(decisions.len(), 1, "{decisions:?}");
+    assert_eq!(
+        decisions[0].fields.get("rule").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        decisions[0].fields.get("name").map(String::as_str),
+        Some("scripted-floats")
+    );
+    assert_eq!(
+        decisions[0].fields.get("action").map(String::as_str),
+        Some("floating")
+    );
+    assert_eq!(
+        decisions[0].fields.get("result").map(String::as_str),
+        Some("applied")
+    );
+    assert!(
+        decisions[0]
+            .fields
+            .values()
+            .all(|value| !value.contains("Scripted 2")),
+        "window titles never enter diagnostic bodies"
+    );
+
+    let dump = host.dump_snapshot();
+    let window = dump
+        .displays
+        .iter()
+        .flat_map(|display| &display.spaces)
+        .flat_map(|space| &space.windows)
+        .find(|window| window.window_id == 2)
+        .expect("the rule-floated window is in the dump");
+    let rule = window.rule.as_ref().expect("dump names the matched rule");
+    assert_eq!(rule.index, 1);
+    assert_eq!(rule.name.as_deref(), Some("scripted-floats"));
+    assert_eq!(rule.action, "floating");
+    assert_eq!(window.rule_application.as_deref(), Some("applied"));
+
+    // Reconciles do not replay the rule.
+    host.sync_windows();
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
+
+    // The user toggles it back to Tiled; the rule must not pull it back.
+    assert!(host.engine.focus_floating_window(WindowId(2)));
+    host.execute(EngineCommand::ToggleFloating);
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
+}
+
+#[test]
+fn an_ignore_rule_leaves_the_window_completely_unmanaged_with_no_geometry_write() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let writes = scenario.writer.writes();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Ignore,
+        )]),
+    );
+    host.start();
+    let writes_before = writes.borrow().len();
+
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
+    assert!(!host.engine.managed_window_ids().contains(&WindowId(2)));
+    assert!(
+        writes.borrow()[writes_before..]
+            .iter()
+            .all(|write| write.window_id != WindowId(2)),
+        "an ignored window is never written: {:?}",
+        &writes.borrow()[writes_before..]
+    );
+    assert_eq!(
+        rule_diagnostics(&diagnostics)[0]
+            .fields
+            .get("action")
+            .map(String::as_str),
+        Some("ignore")
+    );
+
+    // Later reconciles do not let the classifier pull it back in, and the
+    // decision is not replayed.
+    host.sync_windows();
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
+}
+
+#[test]
+fn a_window_with_no_matching_rule_behaves_exactly_like_today() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                bundle_id: Some("com.example.never".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
+    assert!(rule_diagnostics(&diagnostics).is_empty());
+    assert!(
+        host.engine
+            .current_space_view()
+            .unwrap()
+            .window_chain()
+            .contains(WindowId(2))
+    );
+}
+
+#[test]
+fn the_first_matching_rule_wins_and_later_rules_do_not_apply() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let matcher = || RuleMatch {
+        app_name: Some("Scripted".into()),
+        ..Default::default()
+    };
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![
+            named_rule("first-ignores", matcher(), RuleAction::Ignore),
+            named_rule("second-floats", matcher(), RuleAction::Floating),
+        ]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
+    let decisions = rule_diagnostics(&diagnostics);
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(
+        decisions[0].fields.get("rule").map(String::as_str),
+        Some("1")
+    );
+    assert_eq!(
+        decisions[0].fields.get("name").map(String::as_str),
+        Some("first-ignores")
+    );
+}
+
+#[test]
+fn an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                bundle_id: Some("com.example.rules".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    let pid = scripted_window(2).window.pid;
+    desktop
+        .state()
+        .borrow_mut()
+        .bundle_ids
+        .insert(pid, Err(ReadError::Timeout("NSRunningApplication".into())));
+
+    host.sync_windows();
+    assert_eq!(
+        managed_layers(&host, WindowId(2)),
+        (true, false),
+        "an unreadable fact keeps the conservative classification and records no decision"
+    );
+    assert!(!host.rule_decisions.contains(WindowId(2)));
+    assert!(rule_diagnostics(&diagnostics).is_empty());
+
+    desktop
+        .state()
+        .borrow_mut()
+        .bundle_ids
+        .insert(pid, Ok(Some("com.example.rules".into())));
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
+}
+
+#[test]
+fn a_definite_absent_bundle_id_is_a_no_match_and_is_not_retried() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                bundle_id: Some("com.example.rules".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    let pid = scripted_window(2).window.pid;
+    desktop
+        .state()
+        .borrow_mut()
+        .bundle_ids
+        .insert(pid, Ok(None));
+
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
+    assert!(matches!(
+        host.rule_decisions.get(WindowId(2)),
+        Some(RuleDecision::NoMatch)
+    ));
+    assert!(rule_diagnostics(&diagnostics).is_empty());
+}
+
+#[test]
+fn first_window_of_app_is_the_first_window_observed_for_the_pid() {
+    let scenario = scripted_scenario(&[]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                first_window_of_app: Some(true),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    let mut first = scripted_window(3);
+    let mut second = scripted_window(4);
+    second.window.pid = first.window.pid;
+    second.title = Some("Scripted second".into());
+    first.title = Some("Scripted first".into());
+    desktop.state().borrow_mut().windows = vec![first, second];
+
+    host.sync_windows();
+    assert_eq!(
+        managed_layers(&host, WindowId(3)),
+        (false, true),
+        "the first observed window of the pid matches"
+    );
+    assert_eq!(managed_layers(&host, WindowId(4)), (true, false));
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
+}
+
+#[test]
+fn a_vanished_window_drops_its_decision_and_class_override() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Ignore,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert!(host.rule_decisions.contains(WindowId(2)));
+    assert_eq!(
+        host.engine.rule_class_override(WindowId(2)),
+        Some(WindowClass::Ignored)
+    );
+
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .retain(|window| window.id() != WindowId(2));
+    host.sync_windows();
+    assert!(!host.rule_decisions.contains(WindowId(2)));
+    assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
+}
+
+#[test]
+fn a_disabled_rule_set_evaluates_nothing() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        RuleSet {
+            enabled: false,
+            ..rule_set(vec![window_rule(
+                RuleMatch {
+                    app_name: Some("Scripted".into()),
+                    ..Default::default()
+                },
+                RuleAction::Ignore,
+            )])
+        },
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
+    assert!(rule_diagnostics(&diagnostics).is_empty());
+    assert!(host.rule_decisions.get(WindowId(2)).is_none());
+}
+
+#[test]
+fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Ignore,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
+
+    // The user focuses the ignored window and presses the toggle chord.
+    desktop.state().borrow_mut().focused = Some(scripted_window(2));
+    let result = host.execute(EngineCommand::ToggleFloating);
+    assert_eq!(
+        result,
+        EngineCommandResult::ToggledFloating {
+            layer: Some(WindowClass::Floating)
+        }
+    );
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+    assert_eq!(
+        host.engine.rule_class_override(WindowId(2)),
+        None,
+        "the user's toggle clears the rule override"
+    );
+    assert_eq!(
+        host.rule_decisions
+            .get(WindowId(2))
+            .and_then(RuleDecision::application),
+        Some(RuleApplication::UserOverridden)
+    );
+
+    // A later reconcile keeps the user's choice and does not replay the rule.
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
+}
+
+#[test]
+fn a_title_regex_rule_reads_only_current_facts() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                title_regex: Some(TitlePattern::new("^Scripted 2$").unwrap()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+
+    // A different current title stops matching; the recorded decision keeps
+    // the window where the user saw it (rules never replay).
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .title = Some("Renamed".into());
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+}
+
+#[test]
+fn a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writable() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                fullscreen: Some(true),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+
+    let mut fullscreen = scripted_window(2);
+    fullscreen.is_full_screen = true;
+    desktop.state().borrow_mut().windows.push(fullscreen);
+    host.sync_windows();
+
+    // Q16: a fullscreen window can match, but the write waits for a writable
+    // window; Spool never exits full screen on its own.
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
+    assert_eq!(
+        host.rule_decisions
+            .get(WindowId(2))
+            .and_then(RuleDecision::application),
+        Some(RuleApplication::Deferred)
+    );
+    let deferred = rule_diagnostics(&diagnostics);
+    assert_eq!(deferred.len(), 1);
+    assert_eq!(
+        deferred[0].fields.get("result").map(String::as_str),
+        Some("deferred")
+    );
+
+    // Once it is writable, the recorded decision is applied without being
+    // re-evaluated.
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .is_full_screen = false;
+    host.sync_windows();
+    assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
+    assert_eq!(
+        host.rule_decisions
+            .get(WindowId(2))
+            .and_then(RuleDecision::application),
+        Some(RuleApplication::Applied)
+    );
+    assert_eq!(rule_diagnostics(&diagnostics).len(), 2);
 }

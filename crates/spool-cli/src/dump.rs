@@ -134,7 +134,7 @@ fn write_window(output: &mut String, window: &DumpWindow, widths: &WindowWidths)
     .unwrap();
     writeln!(
         output,
-        "{DETAIL_INDENT}pid={}  onscreen={}  {}  visible={}  space=#{}  display={}  owner={}  live={}  standin-real={}  parked-at={}  slot-profile={}  ignored={}",
+        "{DETAIL_INDENT}pid={}  onscreen={}  {}  visible={}  space=#{}  display={}  owner={}  live={}  standin-real={}  parked-at={}  slot-profile={}  ignored={}  {}  {}",
         optional_number(window.pid),
         yes_no(window.onscreen),
         facts_label(window),
@@ -150,8 +150,30 @@ fn write_window(output: &mut String, window: &DumpWindow, widths: &WindowWidths)
         format_rect(window.parked_frame),
         format_ratios(&window.slot_ratios),
         window.ignore_reason.as_deref().unwrap_or("-"),
+        rule_label(window),
+        rule_result_label(window),
     )
     .unwrap();
+}
+
+/// The rule that matched this window, or `rule=-` when none did.
+fn rule_label(window: &DumpWindow) -> String {
+    match &window.rule {
+        Some(rule) => format!(
+            "rule=#{}:{}({})",
+            rule.index,
+            rule.name.as_deref().unwrap_or("-"),
+            rule.action
+        ),
+        None => "rule=-".into(),
+    }
+}
+
+fn rule_result_label(window: &DumpWindow) -> String {
+    format!(
+        "ruleResult={}",
+        window.rule_application.as_deref().unwrap_or("-")
+    )
 }
 
 fn pad(value: impl AsRef<str>, width: usize) -> String {
@@ -351,6 +373,8 @@ mod tests {
             focused,
             slot_ratios: vec![0.618],
             ignore_reason: None,
+            rule: None,
+            rule_application: None,
         }
     }
 
@@ -378,6 +402,8 @@ mod tests {
             focused: false,
             slot_ratios: vec![0.618],
             ignore_reason: None,
+            rule: None,
+            rule_application: None,
         }
     }
 

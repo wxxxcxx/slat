@@ -370,6 +370,20 @@ pub struct DumpWindow {
     pub focused: bool,
     pub slot_ratios: Vec<f64>,
     pub ignore_reason: Option<String>,
+    /// The window rule that matched this window, if any. `index` is the
+    /// 1-based position `spool rules list` prints.
+    pub rule: Option<DumpRule>,
+    /// How far the matched rule's action has progressed: `applied`,
+    /// `deferred`, `failed`, `pending` or `overridden`. `noMatch` means the
+    /// rules were evaluated and none matched; `None` means no decision yet.
+    pub rule_application: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DumpRule {
+    pub index: usize,
+    pub name: Option<String>,
+    pub action: String,
 }
 
 impl DumpSpace {
@@ -424,6 +438,8 @@ mod dump_tests {
             focused: false,
             slot_ratios: Vec::new(),
             ignore_reason: None,
+            rule: None,
+            rule_application: None,
         }
     }
 

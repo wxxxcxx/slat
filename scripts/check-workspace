@@ -9,7 +9,7 @@ import sys
 from pathlib import Path
 
 EXPECTED_DEPS = {
-    "spool-domain": set(),
+    "spool-domain": {("regex", "normal")},
     "spool-config": {
         ("mlua", "normal"),
         ("saphyr-parser", "normal"),
@@ -113,6 +113,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/pointer.rs"),
     Path("crates/spool-domain/src/reconcile.rs"),
     Path("crates/spool-domain/src/restore.rs"),
+    Path("crates/spool-domain/src/rules.rs"),
     Path("crates/spool-domain/src/slot_drag.rs"),
     Path("crates/spool-domain/src/standin.rs"),
     Path("crates/spool-domain/src/standin_controls.rs"),
@@ -158,6 +159,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use presentation::{",
         "pub use reconcile::{",
         "pub use restore::{",
+        "pub use rules::{",
         "pub use slot_drag::{",
         "pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};",
         "pub use standin_controls::{",
@@ -228,6 +230,7 @@ EXPECTED_PUBLIC_FACADE = {
     },
     "spool-cli": {"pub fn run(args: &[String]) -> i32 {"},
     "spool-testkit": {
+        "pub bundle_ids: BTreeMap<ProcessId, Result<Option<String>, ReadError>>,",
         "pub current_space: SpaceId,",
         "pub window_spaces: BTreeMap<WindowId, Vec<SpaceId>>,",
         "pub desktop: ScriptedDesktop,",

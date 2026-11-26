@@ -337,6 +337,22 @@ pub trait WindowReading {
 
     fn size_limits(&self, window_id: WindowId) -> Result<WindowLimits, ReadError>;
 
+    /// One application's bundle identifier, keyed by pid.
+    ///
+    /// This is a per-pid application fact, not a per-window one. Adapters that
+    /// keep a per-pid fact cache must answer from it (the same cache and read
+    /// generation multi-display window ownership uses), never open a second
+    /// `NSRunningApplication` path.
+    ///
+    /// `Err` means the fact could not be established this pass and a rule that
+    /// needs it stays unresolved; `Ok(None)` is the application's definite
+    /// answer that it has no bundle identifier (ADR-0032).
+    fn application_bundle_id(&self, _pid: ProcessId) -> Result<Option<String>, ReadError> {
+        Err(ReadError::Unavailable(
+            "the adapter cannot report per-application bundle identifiers".into(),
+        ))
+    }
+
     /// Which source can answer size limits on this host.
     ///
     /// Used only to record one diagnostic when Accessibility cannot report

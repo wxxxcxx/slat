@@ -148,29 +148,6 @@ impl Default for StandInControlsConfig {
     }
 }
 
-/// Window-rule switches from the canonical config document.
-///
-/// The ordered rule list and its matching semantics arrive with the rules
-/// slice; the config validator currently accepts only an empty `rules` array,
-/// so this type is the complete rule configuration the engine can observe
-/// today.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RuleSet {
-    /// Global kill switch. `false` means no rule is evaluated or applied.
-    pub enabled: bool,
-    /// Whether the daemon evaluates rules for windows that already exist.
-    pub adopt_existing: bool,
-}
-
-impl Default for RuleSet {
-    fn default() -> Self {
-        Self {
-            enabled: true,
-            adopt_existing: false,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct LayoutConfig {
     /// Inset from the display's visible frame to the Space's inner area.
@@ -217,7 +194,7 @@ impl Default for LayoutConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_RATIO_PRESETS, LayoutConfig, RuleSet};
+    use super::{DEFAULT_RATIO_PRESETS, LayoutConfig};
 
     #[test]
     fn layout_defaults_do_not_drift_while_config_is_reworked() {
@@ -231,12 +208,5 @@ mod tests {
         assert_eq!(config.ratio_presets, DEFAULT_RATIO_PRESETS.to_vec());
         assert_eq!(config.ratio_step, 0.05);
         assert!(config.key_bindings.is_empty());
-    }
-
-    #[test]
-    fn window_rules_start_enabled_without_adopting_existing_windows() {
-        let rule_set = RuleSet::default();
-        assert!(rule_set.enabled);
-        assert!(!rule_set.adopt_existing);
     }
 }

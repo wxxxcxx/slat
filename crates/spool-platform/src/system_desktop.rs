@@ -604,6 +604,25 @@ impl WindowReading for SystemDesktop {
         }
     }
 
+    /// Answers from the shared snapshot's per-pid generation.
+    ///
+    /// A pid the readable generation does not describe has no established
+    /// fact, so this answers `Err`; only the application's own answer is
+    /// `Ok(None)`.
+    fn application_bundle_id(&self, pid: ProcessId) -> Result<Option<String>, ReadError> {
+        let snapshot = self.snapshots.current()?;
+        snapshot
+            .bundle_ids_by_pid
+            .get(&pid)
+            .cloned()
+            .unwrap_or_else(|| {
+                Err(ReadError::Unavailable(format!(
+                    "no application fact for pid {}",
+                    pid.0
+                )))
+            })
+    }
+
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
         let snapshot = self.snapshots.current()?;
         let Some(focused) = snapshot.focused.clone()? else {
@@ -863,6 +882,7 @@ mod tests {
             errors_by_pid,
             enumeration_gaps: Vec::new(),
             hidden_by_pid: HashMap::new(),
+            bundle_ids_by_pid: HashMap::new(),
             focused: Ok(None),
             capture_error: None,
         }

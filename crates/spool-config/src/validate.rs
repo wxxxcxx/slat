@@ -11,7 +11,8 @@ use crate::value::{ConfigValue, ObjectEntry, SourceSpan, ValueKind, field_path, 
 use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
     KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleSet, Size, StandInControlsConfig,
+    RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleAction, RuleMatch, RuleSet, Size, StandInControlsConfig,
+    TitlePattern, WindowRule,
 };
 use std::collections::HashMap;
 
@@ -26,6 +27,21 @@ const KEY_FIELDS: [&str; 7] = [
     "follow",
 ];
 const WINDOW_RULE_FIELDS: [&str; 3] = ["enabled", "adoptExisting", "rules"];
+const WINDOW_RULE_ITEM_FIELDS: [&str; 3] = ["name", "match", "action"];
+const RULE_MATCH_FIELDS: [&str; 8] = [
+    "bundleId",
+    "appName",
+    "title",
+    "titleRegex",
+    "subrole",
+    "firstWindowOfApp",
+    "fullscreen",
+    "minimized",
+];
+const RULE_ACTION_FIELDS: [&str; 2] = ["floating", "ignore"];
+/// Fields the canonical schema reserves for a later slice. Naming them
+/// explicitly keeps a written-but-inert rule from being accepted silently.
+const RULE_ACTION_RESERVED_FIELDS: [&str; 3] = ["space", "slot", "follow"];
 
 pub(crate) fn validate_document(
     root: &ConfigValue,
@@ -709,16 +725,167 @@ impl Validator<'_> {
         }
         if let Some(value) = Self::field(fields, "rules") {
             let rules_path = field_path(path, "rules");
-            let rules = self.array(value, &rules_path)?;
-            if let Some(first) = rules.first() {
-                return Err(self.value_error(
-                    first,
-                    &index_path(&rules_path, 1),
-                    "window rules are not available in this build; expected an empty rules list",
+            let items = self.array(value, &rules_path)?;
+            let mut names: HashMap<String, usize> = HashMap::new();
+            rule_set.rules = items
+                .iter()
+                .enumerate()
+                .map(|(offset, item)| {
+                    self.window_rule(item, &index_path(&rules_path, offset + 1), &mut names)
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+        }
+        Ok(rule_set)
+    }
+
+    fn window_rule(
+        &self,
+        value: &ConfigValue,
+        path: &str,
+        names: &mut HashMap<String, usize>,
+    ) -> Result<WindowRule, ConfigError> {
+        let fields = self.object(value, path)?;
+        for entry in fields {
+            if !WINDOW_RULE_ITEM_FIELDS.contains(&entry.key.as_str()) {
+                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
+            }
+        }
+        let name = match Self::field(fields, "name") {
+            Some(value) => {
+                let name_path = field_path(path, "name");
+                let name = self.string(value, &name_path)?;
+                if name.trim().is_empty() {
+                    return Err(self.value_error(
+                        value,
+                        &name_path,
+                        "must be a non-empty string when present",
+                    ));
+                }
+                name
+            }
+            None => String::new(),
+        };
+        if !name.is_empty() {
+            let index = path
+                .rsplit('[')
+                .next()
+                .and_then(|rest| rest.trim_end_matches(']').parse::<usize>().ok())
+                .unwrap_or(0);
+            if let Some(earlier) = names.insert(name.clone(), index) {
+                return Err(self.error(
+                    Self::field(fields, "name").and_then(|value| value.span),
+                    &field_path(path, "name"),
+                    format!(
+                        "found \"{name}\", already used at windowRules.rules[{earlier}]; each rule name must be unique"
+                    ),
                 ));
             }
         }
-        Ok(rule_set)
+        let Some(match_value) = Self::field(fields, "match") else {
+            return Err(self.error(
+                value.span,
+                &field_path(path, "match"),
+                "is missing, expected an object",
+            ));
+        };
+        let Some(action_value) = Self::field(fields, "action") else {
+            return Err(self.error(
+                value.span,
+                &field_path(path, "action"),
+                "is missing, expected an object",
+            ));
+        };
+        Ok(WindowRule {
+            name: (!name.is_empty()).then_some(name),
+            matches: self.rule_match(match_value, &field_path(path, "match"))?,
+            action: self.rule_action(action_value, &field_path(path, "action"))?,
+        })
+    }
+
+    fn rule_match(&self, value: &ConfigValue, path: &str) -> Result<RuleMatch, ConfigError> {
+        let fields = self.object(value, path)?;
+        for entry in fields {
+            if !RULE_MATCH_FIELDS.contains(&entry.key.as_str()) {
+                return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
+            }
+        }
+        let string = |name: &str| self.optional_string(fields, name, path);
+        let title_regex = match Self::field(fields, "titleRegex") {
+            Some(value) => {
+                let regex_path = field_path(path, "titleRegex");
+                let text = self.string(value, &regex_path)?;
+                Some(
+                    TitlePattern::new(&text)
+                        .map_err(|error| self.value_error(value, &regex_path, error.to_string()))?,
+                )
+            }
+            None => None,
+        };
+        let rule_match = RuleMatch {
+            bundle_id: string("bundleId")?,
+            app_name: string("appName")?,
+            title: string("title")?,
+            title_regex,
+            subrole: string("subrole")?,
+            first_window_of_app: self.optional_bool(fields, "firstWindowOfApp", path)?,
+            fullscreen: self.optional_bool(fields, "fullscreen", path)?,
+            minimized: self.optional_bool(fields, "minimized", path)?,
+        };
+        if rule_match.is_empty() {
+            return Err(self.value_error(value, path, "must contain at least one match key"));
+        }
+        Ok(rule_match)
+    }
+
+    fn rule_action(&self, value: &ConfigValue, path: &str) -> Result<RuleAction, ConfigError> {
+        let fields = self.object(value, path)?;
+        for entry in fields {
+            if RULE_ACTION_FIELDS.contains(&entry.key.as_str()) {
+                continue;
+            }
+            if RULE_ACTION_RESERVED_FIELDS.contains(&entry.key.as_str()) {
+                return Err(self.key_error(
+                    entry,
+                    &field_path(path, &entry.key),
+                    "is not available in this build; v1 actions are floating and ignore",
+                ));
+            }
+            return Err(self.key_error(entry, &field_path(path, &entry.key), "unknown field"));
+        }
+        let ignore = self.rule_action_flag(fields, "ignore", path)?;
+        let floating = self.rule_action_flag(fields, "floating", path)?;
+        match (ignore, floating) {
+            (None, None) => Err(self.value_error(
+                value,
+                path,
+                "must contain exactly one of floating or ignore",
+            )),
+            (Some(()), Some(())) => Err(self.value_error(
+                value,
+                path,
+                "ignore and floating are mutually exclusive; a rule action applies atomically",
+            )),
+            (Some(()), None) => Ok(RuleAction::Ignore),
+            (None, Some(())) => Ok(RuleAction::Floating),
+        }
+    }
+
+    /// `true` is the only meaningful value for these flags; accepting `false`
+    /// would let a rule declare an action that does nothing.
+    fn rule_action_flag(
+        &self,
+        fields: &[ObjectEntry],
+        name: &str,
+        path: &str,
+    ) -> Result<Option<()>, ConfigError> {
+        let Some(value) = Self::field(fields, name) else {
+            return Ok(None);
+        };
+        let flag_path = field_path(path, name);
+        if !self.bool(value, &flag_path)? {
+            return Err(self.value_error(value, &flag_path, "must be true when present"));
+        }
+        Ok(Some(()))
     }
 }
 

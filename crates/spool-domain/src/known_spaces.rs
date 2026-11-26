@@ -560,6 +560,13 @@ pub struct KnownSpaces {
     reset_snapshots: BTreeMap<SpaceId, SlotProfile>,
     first_seen: BTreeMap<WindowId, u64>,
     next_first_seen_seq: u64,
+    /// Session-level class overrides written by a matched window rule.
+    ///
+    /// A rule action is intent, not durable classification: the override sits
+    /// in front of the classifier so a re-read cannot undo it, and a user
+    /// toggle clears it so the rule never fights the user (ADR-0032). Dropped
+    /// when the window disappears and never persisted.
+    rule_class_overrides: BTreeMap<WindowId, WindowClass>,
 }
 
 impl KnownSpaces {
@@ -579,6 +586,7 @@ impl KnownSpaces {
             reset_snapshots: BTreeMap::new(),
             first_seen: BTreeMap::new(),
             next_first_seen_seq: 0,
+            rule_class_overrides: BTreeMap::new(),
         }
     }
 
@@ -1128,6 +1136,7 @@ impl KnownSpaces {
             .current_state()
             .is_some_and(|state| state.window_chain.contains(window_id));
         let sequence = (!already_in_chain).then(|| self.assign_first_seen(window_id));
+        let rule_override = self.rule_class_overrides.get(&window_id).copied();
         let Some(state) = self.current_state_mut() else {
             return LiveWindowReconcileOutcome {
                 window_id,
@@ -1136,7 +1145,9 @@ impl KnownSpaces {
             };
         };
         let facts = WindowFacts::from(live);
-        let class = if state.user_floating.contains(&window_id) {
+        let class = if let Some(rule_class) = rule_override {
+            rule_class
+        } else if state.user_floating.contains(&window_id) {
             state.floating_layer.record_class(
                 window_id,
                 WindowClass::Floating,
@@ -1239,6 +1250,7 @@ impl KnownSpaces {
                 .get(&window_id)
                 .copied()
                 .unwrap_or(self.next_first_seen_seq);
+            self.rule_class_overrides.remove(&window_id);
             let state = self.current_state_mut()?;
             if !state.floating_layer.contains(window_id) {
                 state.recover_floating_focus();
@@ -1251,11 +1263,55 @@ impl KnownSpaces {
             return Some(WindowClass::Tiled);
         }
 
+        let window_id = {
+            let state = self.current_state()?;
+            state
+                .focus_owner
+                .tiling_window_id()
+                .or_else(|| state.window_chain.window_ids().first().copied())?
+        };
+        self.rule_class_overrides.remove(&window_id);
         let state = self.current_state_mut()?;
-        let window_id = state
-            .focus_owner
-            .tiling_window_id()
-            .or_else(|| state.window_chain.window_ids().first().copied())?;
+        state.remove_tiling_window(window_id);
+        state.floating_layer.add(window_id);
+        state.user_floating.insert(window_id);
+        state.focus_owner = FocusOwner::Floating(window_id);
+        Some(WindowClass::Floating)
+    }
+
+    /// Records the class a matched rule action asked for. The classifier reads
+    /// it before its own facts, so a re-read cannot pull the window back.
+    pub fn set_rule_class_override(&mut self, window_id: WindowId, class: WindowClass) {
+        self.rule_class_overrides.insert(window_id, class);
+    }
+
+    pub fn clear_rule_class_override(&mut self, window_id: WindowId) -> Option<WindowClass> {
+        self.rule_class_overrides.remove(&window_id)
+    }
+
+    pub fn rule_class_override(&self, window_id: WindowId) -> Option<WindowClass> {
+        self.rule_class_overrides.get(&window_id).copied()
+    }
+
+    /// Drop overrides for windows that no longer exist. Only call this with an
+    /// inventory that was actually read (ADR-0032).
+    pub fn retain_rule_class_overrides(&mut self, open: &BTreeSet<WindowId>) {
+        self.rule_class_overrides
+            .retain(|window_id, _| open.contains(window_id));
+    }
+
+    /// The user toggled a window a rule had marked `ignore`.
+    ///
+    /// The override is cleared and the window is adopted as user-floating: the
+    /// first toggle of an unmanaged window starts managing it, and later
+    /// toggles follow the ordinary tiling/floating cycle. Returns `None` when
+    /// the window was not ignored by a rule or no Space is current.
+    pub fn adopt_rule_ignored_window(&mut self, window_id: WindowId) -> Option<WindowClass> {
+        if self.rule_class_overrides.get(&window_id) != Some(&WindowClass::Ignored) {
+            return None;
+        }
+        self.rule_class_overrides.remove(&window_id);
+        let state = self.current_state_mut()?;
         state.remove_tiling_window(window_id);
         state.floating_layer.add(window_id);
         state.user_floating.insert(window_id);
@@ -1973,6 +2029,71 @@ mod tests {
             is_full_screen: false,
             is_hidden: false,
         }
+    }
+
+    #[test]
+    fn rule_class_overrides_sit_in_front_of_the_classifier_until_the_user_toggles() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+
+        // A floating rule wins over the classifier's Tiled verdict.
+        spaces.set_rule_class_override(WindowId(2), WindowClass::Floating);
+        let outcomes =
+            spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        assert_eq!(
+            outcomes
+                .iter()
+                .find(|outcome| outcome.window_id == WindowId(2))
+                .and_then(|outcome| outcome.class),
+            Some(WindowClass::Floating)
+        );
+        assert!(spaces.contains_window_in_space(SpaceId(1), WindowId(2)));
+
+        // The user's toggle back to Tiled clears the rule override, and the
+        // next classification does not pull the window back to floating.
+        assert!(spaces.focus_floating_window(WindowId(2)));
+        assert_eq!(
+            spaces.toggle_floating(Rect::default()),
+            Some(WindowClass::Tiled)
+        );
+        assert_eq!(spaces.rule_class_override(WindowId(2)), None);
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        let view = spaces.current_view().unwrap();
+        assert!(view.window_chain().contains(WindowId(2)));
+        assert!(!view.floating_layer().contains(WindowId(2)));
+    }
+
+    #[test]
+    fn a_rule_ignored_window_stays_unmanaged_until_the_user_toggle_adopts_it() {
+        let mut spaces = state(SpaceId(1));
+        spaces.reconcile_live_windows(&[live(1, true)], Rect::default());
+        spaces.set_rule_class_override(WindowId(2), WindowClass::Ignored);
+
+        let outcomes =
+            spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        assert_eq!(
+            outcomes
+                .iter()
+                .find(|outcome| outcome.window_id == WindowId(2))
+                .and_then(|outcome| outcome.class),
+            Some(WindowClass::Ignored)
+        );
+        assert!(!spaces.contains_window_in_space(SpaceId(1), WindowId(2)));
+
+        // A second reconcile cannot let the classifier pull it back in.
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        assert!(!spaces.contains_window_in_space(SpaceId(1), WindowId(2)));
+
+        // The user's toggle adopts it as user-floating and clears the rule.
+        assert_eq!(
+            spaces.adopt_rule_ignored_window(WindowId(2)),
+            Some(WindowClass::Floating)
+        );
+        assert_eq!(spaces.rule_class_override(WindowId(2)), None);
+        spaces.reconcile_live_windows(&[live(1, true), live(2, true)], Rect::default());
+        let view = spaces.current_view().unwrap();
+        assert!(view.floating_layer().contains(WindowId(2)));
+        assert!(!view.window_chain().contains(WindowId(2)));
     }
 
     #[test]

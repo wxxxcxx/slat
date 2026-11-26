@@ -136,6 +136,12 @@ pub(crate) struct WindowSnapshot {
     /// inventory still lists a real window. Sorted by PID.
     pub(crate) enumeration_gaps: Vec<WindowEnumerationGap>,
     pub(crate) hidden_by_pid: HashMap<ProcessId, bool>,
+    /// Per-pid application facts read in this generation. `Err` means the read
+    /// could not establish the fact; `Ok(None)` is the application's definite
+    /// answer that it has no bundle identifier. Multi-display window ownership
+    /// and window rules share this one cache and generation instead of opening
+    /// a second `NSRunningApplication` path (ADR-0032: unreadable != absent).
+    pub(crate) bundle_ids_by_pid: HashMap<ProcessId, Result<Option<String>, ReadError>>,
     pub(crate) focused: Result<Option<FocusedWindowSnapshot>, ReadError>,
     pub(crate) capture_error: Option<ReadError>,
 }
@@ -215,6 +221,7 @@ impl WindowSnapshot {
             errors_by_pid: HashMap::new(),
             enumeration_gaps: Vec::new(),
             hidden_by_pid: HashMap::new(),
+            bundle_ids_by_pid: HashMap::new(),
             focused: Ok(None),
             capture_error: Some(error),
         }
@@ -993,6 +1000,7 @@ fn capture(
     let mut errors_by_pid = HashMap::new();
     let mut enumeration_gaps = Vec::new();
     let mut hidden_by_pid = HashMap::new();
+    let mut bundle_ids_by_pid = HashMap::new();
     responsiveness.retain(&pids);
 
     for pid in pids.drain() {
@@ -1002,6 +1010,13 @@ fn capture(
         let real_windows = real_window_counts.get(&pid).copied().unwrap_or(0);
         let on_screen_windows = on_screen_window_counts.get(&pid).copied().unwrap_or(0);
         let appkit_hidden = super::appkit::app_is_hidden(pid.0);
+        // One AppKit read per pid per generation. This is the shared per-pid
+        // application fact cache; rules and multi-display ownership both read
+        // it through the `WindowReading` port (no second read path).
+        bundle_ids_by_pid.insert(
+            pid,
+            super::appkit::bundle_identifier(pid.0).map_err(ReadError::Platform),
+        );
 
         // An application with no Normal-layer window of real extent anywhere
         // in the session has no layout-writable window, so per-window facts
@@ -1116,6 +1131,7 @@ fn capture(
         errors_by_pid,
         enumeration_gaps,
         hidden_by_pid,
+        bundle_ids_by_pid,
         focused,
         capture_error: None,
     })
@@ -1276,6 +1292,7 @@ mod tests {
             errors_by_pid: Default::default(),
             enumeration_gaps: Vec::new(),
             hidden_by_pid: Default::default(),
+            bundle_ids_by_pid: Default::default(),
             focused: Ok(None),
             capture_error: None,
         }

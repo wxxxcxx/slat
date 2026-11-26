@@ -4,6 +4,7 @@
 
 mod config;
 mod dump;
+mod rules;
 mod status;
 
 use spool_domain::{ContainerId, RescueOutcome, RescueSummary};
@@ -42,6 +43,7 @@ pub fn run(args: &[String]) -> i32 {
         "quit" => quit(),
         "rpc" => rpc(&args[1..]),
         "config" => config::run(&args[1..]),
+        "rules" => rules::run(&args[1..]),
         unknown => {
             println!(
                 "Unknown command: '{unknown}'
@@ -1118,6 +1120,9 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   layout undoReset   Restore the profile saved before the latest reset
   quit              Gracefully terminate the running daemon
   rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
+
+Rules Commands (read the same config file, no daemon needed):
+  rules list        Print the window rules in effect, in matching order
 
 Config Commands (read ~/.config/spool/init.lua, config.toml, config.yaml, config.yml or
 config.json, no daemon needed):

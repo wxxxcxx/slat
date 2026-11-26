@@ -844,7 +844,21 @@ mod tests {
     { "chord": "alt+r", "action": "reconcile" },
     { "chord": "alt+1", "action": "switchSpace", "index": 2 }
   ],
-  "windowRules": { "enabled": false, "adoptExisting": true }
+  "windowRules": {
+    "enabled": false,
+    "adoptExisting": true,
+    "rules": [
+      {
+        "name": "finder-floats",
+        "match": { "appName": "Finder", "titleRegex": " - Finder$" },
+        "action": { "floating": true }
+      },
+      {
+        "match": { "bundleId": "com.apple.systempreferences" },
+        "action": { "ignore": true }
+      }
+    ]
+  }
 }
 "##;
         let lua = r##"
@@ -866,18 +880,21 @@ keys = {
   { chord = "alt+r", action = "reconcile" },
   { chord = "alt+1", action = "switchSpace", index = 2 },
 }
-windowRules = { enabled = false, adoptExisting = true }
+windowRules = {
+  enabled = false,
+  adoptExisting = true,
+  rules = {
+    { name = "finder-floats", match = { appName = "Finder", titleRegex = " - Finder$" }, action = { floating = true } },
+    { match = { bundleId = "com.apple.systempreferences" }, action = { ignore = true } },
+  },
+}
 "##;
         let from_json = load_document(json, ConfigFormat::Json, "config.json").unwrap();
         let from_lua = load_document(lua, ConfigFormat::Lua, "config.lua").unwrap();
         assert_eq!(from_json, from_lua);
-        assert_eq!(
-            from_json.rule_set,
-            RuleSet {
-                enabled: false,
-                adopt_existing: true,
-            }
-        );
+        assert!(!from_json.rule_set.enabled);
+        assert!(from_json.rule_set.adopt_existing);
+        assert_eq!(from_json.rule_set.rules.len(), 2);
         assert_eq!(from_json.layout.key_bindings.len(), 2);
     }
 
@@ -1056,16 +1073,126 @@ windowRules = { enabled = false, adoptExisting = true }
             RuleSet {
                 enabled: false,
                 adopt_existing: true,
+                rules: Vec::new(),
             }
         );
+    }
 
-        let non_empty = parse_source(
-            "windowRules = { rules = { { match = { bundleId = 'x' }, action = { floating = true } } } }",
+    #[test]
+    fn window_rules_parse_in_order_with_compiled_regexes_and_names() {
+        let document = load_document(
+            r##"
+windowRules = {
+  rules = {
+    { name = "finder-floats", match = { appName = "Finder", titleRegex = " - Finder$" }, action = { floating = true } },
+    { match = { bundleId = "com.apple.systempreferences" }, action = { ignore = true } },
+  },
+}
+"##,
+            ConfigFormat::Lua,
+            "config.lua",
+        )
+        .unwrap();
+        let rules = &document.rule_set.rules;
+        assert_eq!(rules.len(), 2);
+        assert_eq!(rules[0].name.as_deref(), Some("finder-floats"));
+        assert_eq!(rules[0].matches.app_name.as_deref(), Some("Finder"));
+        assert_eq!(
+            rules[0]
+                .matches
+                .title_regex
+                .as_ref()
+                .map(spool_domain::TitlePattern::as_str),
+            Some(" - Finder$")
+        );
+        assert_eq!(rules[0].action, spool_domain::RuleAction::Floating);
+        assert_eq!(rules[1].name, None);
+        assert_eq!(rules[1].action, spool_domain::RuleAction::Ignore);
+    }
+
+    #[test]
+    fn window_rule_syntax_errors_reject_the_whole_document_with_a_path() {
+        let cases = [
+            (
+                r#"windowRules = { rules = { { match = { typo = "x" }, action = { floating = true } } } }"#,
+                "windowRules.rules[1].match.typo",
+                "unknown field",
+            ),
+            (
+                r#"windowRules = { rules = { { match = {}, action = { floating = true } } } }"#,
+                "windowRules.rules[1].match",
+                "at least one match key",
+            ),
+            (
+                r#"windowRules = { rules = { { match = { appName = "x" }, action = {} } } }"#,
+                "windowRules.rules[1].action",
+                "exactly one of floating or ignore",
+            ),
+            (
+                r#"windowRules = { rules = { { match = { appName = "x" }, action = { floating = false } } } }"#,
+                "windowRules.rules[1].action.floating",
+                "must be true",
+            ),
+            (
+                r#"windowRules = { rules = { { match = { appName = "x" }, action = { ignore = true, floating = true } } } }"#,
+                "windowRules.rules[1].action",
+                "mutually exclusive",
+            ),
+            (
+                r#"windowRules = { rules = { { match = { appName = "x" }, action = { ignore = true, space = { index = 2 } } } } }"#,
+                "windowRules.rules[1].action.space",
+                "not available in this build",
+            ),
+            (
+                r#"windowRules = { rules = { { name = "dup", match = { appName = "a" }, action = { ignore = true } }, { name = "dup", match = { appName = "b" }, action = { floating = true } } } }"#,
+                "windowRules.rules[2].name",
+                "must be unique",
+            ),
+            (
+                r#"windowRules = { rules = { { match = { titleRegex = "([unclosed" }, action = { floating = true } } } }"#,
+                "windowRules.rules[1].match.titleRegex",
+                "invalid titleRegex",
+            ),
+            (
+                r#"windowRules = { rules = { { match = { appName = "x" }, action = { floating = true }, typo = 1 } } }"#,
+                "windowRules.rules[1].typo",
+                "unknown field",
+            ),
+        ];
+        for (source, path, message) in cases {
+            let error = parse_source(source, "config.lua").unwrap_err().to_string();
+            assert!(error.contains(path), "{path}: {error}");
+            assert!(error.contains(message), "{path}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_rule_function_rejects_the_whole_document() {
+        let error = parse_source(
+            r##"
+windowRules = {
+  rules = {
+    { match = { title = function(window) return true end }, action = { floating = true } },
+  },
+}
+"##,
             "config.lua",
         )
         .unwrap_err()
         .to_string();
-        assert!(non_empty.contains("windowRules.rules[1]"), "{non_empty}");
+        assert!(
+            error.contains("windowRules.rules[1].match.title"),
+            "{error}"
+        );
+        assert!(error.contains("not plain data"), "{error}");
+    }
+
+    #[test]
+    fn invalid_rules_fall_back_to_bundled_defaults_as_a_whole() {
+        let source = r#"windowRules = { rules = { { match = { titleRegex = "(" }, action = { floating = true } } } }"#;
+        let config = load_from_source(source, Some(crate::bundled_default()));
+        assert!(config.key_bindings.len() > 1);
+        assert_eq!(config.container_padding, 6.0);
     }
 
     const PARITY_JSON: &str = r##"
@@ -1088,7 +1215,21 @@ windowRules = { enabled = false, adoptExisting = true }
     { "chord": "alt+r", "action": "reconcile" },
     { "chord": "alt+1", "action": "switchSpace", "index": 2 }
   ],
-  "windowRules": { "enabled": false, "adoptExisting": true }
+  "windowRules": {
+    "enabled": false,
+    "adoptExisting": true,
+    "rules": [
+      {
+        "name": "finder-floats",
+        "match": { "appName": "Finder", "titleRegex": " - Finder$" },
+        "action": { "floating": true }
+      },
+      {
+        "match": { "bundleId": "com.apple.systempreferences" },
+        "action": { "ignore": true }
+      }
+    ]
+  }
 }
 "##;
 
@@ -1111,7 +1252,18 @@ keys = [
   { chord = "alt+r", action = "reconcile" },
   { chord = "alt+1", action = "switchSpace", index = 2 },
 ]
-windowRules = { enabled = false, adoptExisting = true }
+[windowRules]
+enabled = false
+adoptExisting = true
+
+[[windowRules.rules]]
+name = "finder-floats"
+match = { appName = "Finder", titleRegex = " - Finder$" }
+action = { floating = true }
+
+[[windowRules.rules]]
+match = { bundleId = "com.apple.systempreferences" }
+action = { ignore = true }
 "##;
 
     const PARITY_YAML: &str = r##"
@@ -1134,7 +1286,15 @@ ratioStep: 0.1
 keys:
   - { chord: alt+r, action: reconcile }
   - { chord: alt+1, action: switchSpace, index: 2 }
-windowRules: { enabled: false, adoptExisting: true }
+windowRules:
+  enabled: false
+  adoptExisting: true
+  rules:
+    - name: finder-floats
+      match: { appName: Finder, titleRegex: " - Finder$" }
+      action: { floating: true }
+    - match: { bundleId: com.apple.systempreferences }
+      action: { ignore: true }
 "##;
 
     const PARITY_LUA: &str = r##"
@@ -1156,7 +1316,14 @@ keys = {
   { chord = "alt+r", action = "reconcile" },
   { chord = "alt+1", action = "switchSpace", index = 2 },
 }
-windowRules = { enabled = false, adoptExisting = true }
+windowRules = {
+  enabled = false,
+  adoptExisting = true,
+  rules = {
+    { name = "finder-floats", match = { appName = "Finder", titleRegex = " - Finder$" }, action = { floating = true } },
+    { match = { bundleId = "com.apple.systempreferences" }, action = { ignore = true } },
+  },
+}
 "##;
 
     #[test]
@@ -1194,12 +1361,28 @@ windowRules = { enabled = false, adoptExisting = true }
             });
             assert_eq!(document, expected, "{}", format.as_str());
         }
+        assert!(!expected.rule_set.enabled);
+        assert!(expected.rule_set.adopt_existing);
+        assert_eq!(expected.rule_set.rules.len(), 2);
         assert_eq!(
-            expected.rule_set,
-            RuleSet {
-                enabled: false,
-                adopt_existing: true,
-            }
+            expected.rule_set.rules[0].name.as_deref(),
+            Some("finder-floats")
+        );
+        assert_eq!(
+            expected.rule_set.rules[0].action,
+            spool_domain::RuleAction::Floating
+        );
+        assert_eq!(
+            expected.rule_set.rules[0]
+                .matches
+                .title_regex
+                .as_ref()
+                .map(spool_domain::TitlePattern::as_str),
+            Some(" - Finder$")
+        );
+        assert_eq!(
+            expected.rule_set.rules[1].action,
+            spool_domain::RuleAction::Ignore
         );
         assert_eq!(expected.layout.key_bindings.len(), 2);
     }

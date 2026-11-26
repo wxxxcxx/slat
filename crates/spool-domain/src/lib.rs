@@ -24,6 +24,7 @@ mod ports;
 mod presentation;
 mod reconcile;
 mod restore;
+mod rules;
 mod slot_drag;
 mod standin;
 mod standin_controls;
@@ -41,7 +42,7 @@ pub use chain::{
 };
 pub use config::{
     BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
-    LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleSet,
+    LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     StandInControlsConfig,
 };
 pub use display::{
@@ -120,6 +121,11 @@ pub use restore::{
     RESTORE_ENUMERATION_ATTEMPTS, RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RESTORE_SIZE,
     RescueOutcome, RescueSummary, RestoreGroup, RestoreService, centered, frame_is_visible,
     group_windows_by_pid, is_offscreen,
+};
+pub use rules::{
+    FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
+    RuleEvaluation, RuleFacts, RuleMatch, RuleRef, RuleSet, TitlePattern, TitlePatternError,
+    WindowRule,
 };
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,

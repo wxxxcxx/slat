@@ -164,7 +164,7 @@ pub fn load_startup(path: &Path) -> LayoutConfig {
     load_startup_document(path).layout
 }
 
-pub(crate) fn load_startup_document(path: &Path) -> ConfigDocument {
+pub fn load_startup_document(path: &Path) -> ConfigDocument {
     // A missing config is a normal state: run on the bundled defaults and never
     // create the file. Only `spool config reset` writes it, because that is the
     // user explicitly asking for it.

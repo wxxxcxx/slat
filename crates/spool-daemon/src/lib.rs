@@ -21,7 +21,7 @@ use level_dispatch::{LevelDispatchBackdrop, SharedInteraction};
 use profile_store::{SlotProfileStore, production_path};
 use serde_json::{Value, json};
 use snapshot_worker::ThreadedSnapshotWorker;
-use spool_config::{discover_user, load_startup, report_discovery};
+use spool_config::{discover_user, load_startup_document, report_discovery};
 use spool_domain::{
     PointerEventObserving, StageManagerObserving, StandInControlsPresentationSpec,
     StandInPresentationSpec, SystemEventObserving, WindowObserving,
@@ -86,7 +86,9 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             discovery.selected_path().to_path_buf()
         }
     };
-    let layout_config: spool_domain::LayoutConfig = load_startup(&config_path);
+    let document = load_startup_document(&config_path);
+    let layout_config: spool_domain::LayoutConfig = document.layout;
+    let rule_set = document.rule_set;
     let profile_path = std::env::var_os("SPOOL_PROFILE_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| production_path(&config_path));
@@ -107,6 +109,8 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             },
             "configContainerPadding": layout_config.container_padding,
             "keyBindings": layout_config.key_bindings.len(),
+            "windowRules": rule_set.rules.len(),
+            "windowRulesEnabled": rule_set.enabled,
         }),
     );
 
@@ -280,6 +284,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 profile_store: SlotProfileStore::at(profile_path),
             },
         );
+        engine.set_rule_set(rule_set);
         // Shutdown restore moves different applications concurrently: each
         // Accessibility request is answered on its owner's main thread, so a
         // pid is the unit that can overlap. Unit tests and probes keep the

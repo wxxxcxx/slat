@@ -108,6 +108,24 @@ pub(crate) fn app_is_active(pid: i32) -> bool {
         .is_some_and(|application| application.isActive())
 }
 
+/// One application's bundle identifier, read from AppKit.
+///
+/// `Err` means the fact could not be established (no running application
+/// record for the pid); `Ok(None)` is the application's definite answer that it
+/// has no bundle identifier. ADR-0032 keeps those two apart so a failed read
+/// never becomes "this application has no id".
+///
+/// Callers share the window snapshot cache's per-pid generation through
+/// `WindowReading::application_bundle_id`; this function is the only AppKit
+/// read behind it.
+pub(crate) fn bundle_identifier(pid: i32) -> Result<Option<String>, String> {
+    let application = NSRunningApplication::runningApplicationWithProcessIdentifier(pid)
+        .ok_or_else(|| format!("no running application for pid {pid}"))?;
+    Ok(application
+        .bundleIdentifier()
+        .map(|identifier| identifier.to_string()))
+}
+
 /// The process identifier of the application the user is looking at.
 ///
 /// AppKit maintains this without Accessibility: it keeps working when the

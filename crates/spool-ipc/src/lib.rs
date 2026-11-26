@@ -9,8 +9,8 @@ mod server;
 pub use client::RpcClient;
 pub use protocol::FloatingMove;
 pub use protocol::{
-    DumpDisplay, DumpFactAge, DumpLayer, DumpOwnerRule, DumpRect, DumpSnapshot, DumpSpace,
-    DumpSpaceKind, DumpWindow,
+    DumpDisplay, DumpFactAge, DumpLayer, DumpOwnerRule, DumpRect, DumpRule, DumpSnapshot,
+    DumpSpace, DumpSpaceKind, DumpWindow,
 };
 pub use protocol::{EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};
 pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};

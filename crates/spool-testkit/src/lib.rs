@@ -21,6 +21,10 @@ pub struct ScriptedDesktopState {
     pub windows: Vec<LiveWindow>,
     pub window_spaces: BTreeMap<WindowId, Vec<SpaceId>>,
     pub limits: BTreeMap<WindowId, WindowLimits>,
+    /// Per-pid application bundle facts. A pid with no entry answers
+    /// `Ok(None)`: the scripted application has no bundle identifier. Insert
+    /// `Err` to script an unreadable fact (rules stay unresolved that pass).
+    pub bundle_ids: BTreeMap<ProcessId, Result<Option<String>, ReadError>>,
     pub displays: Vec<DisplayInfo>,
     pub current_space: SpaceId,
     pub pointer: spool_domain::Point,
@@ -39,6 +43,7 @@ impl Default for ScriptedDesktopState {
             windows: Vec::new(),
             window_spaces: BTreeMap::new(),
             limits: BTreeMap::new(),
+            bundle_ids: BTreeMap::new(),
             displays: vec![DisplayInfo {
                 id: DisplayId("scripted-display".into()),
                 frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
@@ -135,6 +140,15 @@ impl WindowReading for ScriptedDesktop {
             .get(&window_id)
             .copied()
             .unwrap_or_else(WindowLimits::unconstrained))
+    }
+
+    fn application_bundle_id(&self, pid: ProcessId) -> Result<Option<String>, ReadError> {
+        self.0
+            .borrow()
+            .bundle_ids
+            .get(&pid)
+            .cloned()
+            .unwrap_or(Ok(None))
     }
 
     fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
