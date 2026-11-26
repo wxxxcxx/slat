@@ -1,7 +1,7 @@
 # 切 Space 必须走系统真实过渡：私有 set 不留降级路径
 
-> Status: Accepted. 2026-11-25.
-> 实现见 item #56（分支 `wxxxcxx/space-restore-bug`）。
+> Status: Accepted. 2026-11-25. 修订 2026-11-27：新增三种可配置的 Space 过渡模式，并更正两处与真机原型不符的事实。
+> 实现见 item #56（分支 `wxxxcxx/space-restore-bug`）；模式设计见 [spec-108](../../.scratch/space-switch-animation/spec.md) 与 [原型真机证据](../../.scratch/space-switch-animation/prototype.md)。
 
 `crates/spool-platform/src/skylight.rs:225` 的 `switch_space` 目前只调用私有
 `SLSManagedDisplaySetCurrentSpace`。这个调用只改显示器「当前 Space」这一个指针，不维护
@@ -15,14 +15,26 @@ WindowServer 正在合成的 Space 集合；于是源 Space 的整条窗口列�
 
 切 Space 一律走**系统真实过渡**，让 macOS 自己更新显示集合：
 
-- **默认非动画**：合成系统手势事件（私有 CGEvent 字段，`SessionEventTap`）：每一步是
-  `DockControl(30)` 的 began → changed → ended，每个 `DockControl` 事件后面紧跟一个
-  `Gesture(29)` companion 事件，并在 CGEvent 字段 `4205` 里带一份序列化的原始 IOHID
-  payload（28 字节 queue header + 40 字节 fluid-touch gesture，ended 相位再追加 28 字节
-  velocity）。macOS 27 的 Dock 会静默丢弃不带这两样的合成 swipe；payload、progress
-  （±0.1）与 ended 相位的 fling velocity（±9999）取自真机实测通过的构造
-  （`.scratch/space-restore-bug/gesture-landing.md`）。
-- **配置要求动画**：合成 `Ctrl+Fn+←/→` 键盘事件（`HIDEventTap`）。
+- **默认系统动画（`system`）**：合成 `Ctrl+Fn+←/→` 键盘事件（`HIDEventTap`），让 macOS
+  播放自己的 Space 过渡。真机原型实测约 600 ms 的连续动画，菜单栏 distinctX 70–76，
+  delta=2 时系统把两次键击合并成贯穿两个 Space 的一段动画（不叠加时长）。
+- **配置可选拉伸 swipe（`stretch`）**：仍合成系统手势事件（私有 CGEvent 字段，
+  `SessionEventTap`），但把 began → changed → ended 改为 began + N 个带**递增 progress**
+  的 changed + ended，按配置的毫秒数播放（默认 250 ms）。每一步是 `DockControl(30)`，
+  后面紧跟 `Gesture(29)` companion 事件，并在 CGEvent 字段 `4205` 里带一份序列化的原始
+  IOHID payload（28 字节 queue header + 40 字节 fluid-touch gesture，ended 相位再追加
+  28 字节 velocity）。macOS 27 的 Dock 会静默丢弃不带这两样的合成 swipe；payload、ended
+  相位的 fling velocity（±9999）取自真机实测通过的构造
+  （`.scratch/space-restore-bug/gesture-landing.md`）。**progress 必须递增到接近 0.9**
+  （`easeInOut`，16 ms 间隔）；恒定 0.1 只得到静止的中间偏移，不是动画——这是原型的
+  关键发现，取代原文「progress ±0.1」的构造描述。
+- **配置可选瞬时（`instant`）**：沿用原先的单组 began → changed → ended、progress 固定
+  ±0.1（原型 T=0 基线：仅 1 帧瞬态、读回 69–79 ms）。仍走系统过渡与读回判据；
+  「瞬时」只是不刻意拉伸动画，不是绕道私有 set。
+- 三种模式由**一个显式枚举配置键** `spaceSwitchAnimation`（`system` / `stretch` /
+  `instant`）选择，默认 `system`；`spaceStretchDurationMs`（整数 0..=1000，默认 250）只
+  对 `stretch` 生效。默认值从瞬时改为系统动画是有意的行为变更（owner 决定），
+  配置经 ADR-0036 的单一校验器归一（见 spec-108）。
 - **步数**由该显示器自己的 Space 顺序算出：目标下标减当前下标，正数向右、负数向左，
   为 0 时是 `Noop`；目标 Space 不在该显示器的列表里时明确失败。实现取自归档
   `a5be4b71:archive/src/manager.rs:177–276`。
@@ -70,7 +82,13 @@ WindowServer 正在合成的 Space 集合；于是源 Space 的整条窗口列�
 - 切换有过渡成本，比直接 set 慢；换来的是显示状态正确。
 - 每次切换多几条 SLS 读（显示器 Space 列表、current Space、on-screen 窗口列表），
   用于算步数与校验。
-- 动画路径依赖系统「切换左/右一个 Space」的 `Ctrl+Fn+←/→` 快捷键仍可用；用户改键或
-  关闭时读回校验失败，按失败处理。
+- 修订（2026-11-27，原型实测）：把 `com.apple.symbolichotkeys` 的 79/81 `enabled` 改为 0
+  后，合成 chord **仍然成功切换**（603/580 ms、读回 `Switched`、无双菜单栏）。原文
+  「用户关闭快捷键时读回校验失败、按失败处理」的假设不成立，**不能把快捷键关闭当作
+  读回判据能捕获的失败**。可能原因是合成 HID 事件绕过 symbolic hotkey 的 enabled 检查，
+  或 WindowManager 缓存到重新登录；实验设置已逐字节还原。用户**改键**场景未实测，
+  列为待人工验收；不因此新增或放宽读回判据。
+- 拉伸 swipe 的时长可调范围只验证了 120/250/400 ms；上界 1000 ms 与 delta=2 的
+  easeInOut 重复稳定性未经真机确认，见 spec-108 的开放问题。
 - 现有 `RM-SPACE-001` 的 Pass 只读 current/active Space，区分不了指针切换与真实过渡；
   实现票必须把本 ADR 的两条判据带进真机 case，否则用例会继续在坏实现上通过。
