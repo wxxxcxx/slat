@@ -113,6 +113,37 @@ pub(crate) fn field_path(path: &str, name: &str) -> String {
     }
 }
 
+#[cfg(test)]
+impl ConfigValue {
+    /// A span-free, key-order-insensitive description used by cross-format
+    /// parity tests. Object field order is not part of the canonical document.
+    pub(crate) fn canonical_form(&self) -> String {
+        match &self.kind {
+            ValueKind::Null => "null".to_owned(),
+            ValueKind::Bool(value) => format!("bool:{value}"),
+            ValueKind::Number(value) => format!("number:{value:?}"),
+            ValueKind::String(value) => format!("string:{value:?}"),
+            ValueKind::Array(values) => format!(
+                "[{}]",
+                values
+                    .iter()
+                    .map(ConfigValue::canonical_form)
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            ValueKind::Object(entries) => {
+                let mut fields = entries
+                    .iter()
+                    .map(|entry| format!("{}:{}", entry.key, entry.value.canonical_form()))
+                    .collect::<Vec<_>>();
+                fields.sort();
+                format!("{{{}}}", fields.join(","))
+            }
+            ValueKind::EmptyTable => "empty".to_owned(),
+        }
+    }
+}
+
 pub(crate) fn index_path(path: &str, index: usize) -> String {
     if path.is_empty() {
         format!("[{index}]")

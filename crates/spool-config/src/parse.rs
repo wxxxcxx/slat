@@ -1,7 +1,10 @@
 use crate::ConfigError;
 use crate::json::parse_json;
 use crate::lua::lua_document;
+use crate::toml::parse_toml;
 use crate::validate::validate_document;
+use crate::value::ConfigValue;
+use crate::yaml::parse_yaml;
 use spool_domain::{LayoutConfig, RuleSet};
 use std::path::Path;
 
@@ -26,7 +29,11 @@ impl ConfigFormat {
 
     pub fn from_path(path: &Path) -> Option<Self> {
         let extension = path.extension()?.to_str()?.to_ascii_lowercase();
-        match extension.as_str() {
+        Self::from_name(&extension)
+    }
+
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name.to_ascii_lowercase().as_str() {
             "lua" => Some(Self::Lua),
             "json" => Some(Self::Json),
             "toml" => Some(Self::Toml),
@@ -65,17 +72,25 @@ pub fn load_document(
     format: ConfigFormat,
     source_name: &str,
 ) -> Result<ConfigDocument, ConfigError> {
-    let value = match format {
-        ConfigFormat::Lua => lua_document(source, source_name)?,
-        ConfigFormat::Json => parse_json(source, source_name)?,
-        ConfigFormat::Toml | ConfigFormat::Yaml => {
-            return Err(ConfigError::new(format!(
-                "{source_name}: the {} config front-end is not implemented yet; use init.lua or config.json",
-                format.as_str()
-            )));
-        }
-    };
+    let value = load_value(source, format, source_name)?;
     validate_document(&value, source_name)
+}
+
+/// Parse one front-end into the canonical tree without validating it.
+///
+/// `config show --format` uses this to render the bundled Lua default into
+/// another format without a second runtime default.
+pub(crate) fn load_value(
+    source: &str,
+    format: ConfigFormat,
+    source_name: &str,
+) -> Result<ConfigValue, ConfigError> {
+    match format {
+        ConfigFormat::Lua => lua_document(source, source_name),
+        ConfigFormat::Json => parse_json(source, source_name),
+        ConfigFormat::Toml => parse_toml(source, source_name),
+        ConfigFormat::Yaml => parse_yaml(source, source_name),
+    }
 }
 
 pub fn parse_source(source: &str, chunk_name: &str) -> Result<LayoutConfig, ConfigError> {
@@ -118,7 +133,9 @@ pub(crate) fn bundled_document(bundled_source: Option<&str>) -> ConfigDocument {
 
 #[cfg(test)]
 mod tests {
-    use super::{ConfigFormat, load_document, load_from_source, parse_bindings, parse_source};
+    use super::{
+        ConfigFormat, load_document, load_from_source, load_value, parse_bindings, parse_source,
+    };
     use spool_domain::{
         BackdropColor, DisplayId, DisplayTarget, FocusDirection, FocusWrapping, HotkeyCommand,
         KeyModifiers, LayoutConfig, LayoutPadding, PresentationColor, RuleSet, SpaceId, SpaceStep,
@@ -827,7 +844,7 @@ mod tests {
     { "chord": "alt+r", "action": "reconcile" },
     { "chord": "alt+1", "action": "switchSpace", "index": 2 }
   ],
-  "windowRules": { "enabled": false, "adoptExisting": true, "rules": [] }
+  "windowRules": { "enabled": false, "adoptExisting": true }
 }
 "##;
         let lua = r##"
@@ -849,7 +866,7 @@ keys = {
   { chord = "alt+r", action = "reconcile" },
   { chord = "alt+1", action = "switchSpace", index = 2 },
 }
-windowRules = { enabled = false, adoptExisting = true, rules = {} }
+windowRules = { enabled = false, adoptExisting = true }
 "##;
         let from_json = load_document(json, ConfigFormat::Json, "config.json").unwrap();
         let from_lua = load_document(lua, ConfigFormat::Lua, "config.lua").unwrap();
@@ -1023,13 +1040,13 @@ windowRules = { enabled = false, adoptExisting = true, rules = {} }
         for source in [
             "windowRules = {}",
             "windowRules = { rules = {} }",
-            "windowRules = { enabled = false, adoptExisting = true, rules = {} }",
+            "windowRules = { enabled = false, adoptExisting = true }",
         ] {
             parse_source(source, "config.lua").unwrap_or_else(|error| panic!("{source}: {error}"));
         }
 
         let disabled = load_document(
-            "windowRules = { enabled = false, adoptExisting = true, rules = {} }",
+            "windowRules = { enabled = false, adoptExisting = true }",
             ConfigFormat::Lua,
             "config.lua",
         )
@@ -1049,5 +1066,234 @@ windowRules = { enabled = false, adoptExisting = true, rules = {} }
         .unwrap_err()
         .to_string();
         assert!(non_empty.contains("windowRules.rules[1]"), "{non_empty}");
+    }
+
+    const PARITY_JSON: &str = r##"
+{
+  "schemaVersion": 1,
+  "spacePadding": { "top": 4, "bottom": 6, "left": 8, "right": 10 },
+  "containerPadding": 12.5,
+  "loopHz": 30,
+  "floatingMoveStep": 13,
+  "offscreenCorner": "left",
+  "snapshotRefreshIntervalMs": 250,
+  "minContainerSize": { "width": 100, "height": 120 },
+  "windowCornerRadius": 8,
+  "focusWrapping": "workspace",
+  "backdrop": { "enabled": false, "focus": { "background": "#11223344", "border": "accent" } },
+  "standinControls": { "enabled": false, "blur": true },
+  "ratioPresets": [0.2, 0.3333333333333333, 0.5, 0.8],
+  "ratioStep": 0.1,
+  "keys": [
+    { "chord": "alt+r", "action": "reconcile" },
+    { "chord": "alt+1", "action": "switchSpace", "index": 2 }
+  ],
+  "windowRules": { "enabled": false, "adoptExisting": true }
+}
+"##;
+
+    const PARITY_TOML: &str = r##"
+schemaVersion = 1
+spacePadding = { top = 4, bottom = 6, left = 8, right = 10 }
+containerPadding = 12.5
+loopHz = 30
+floatingMoveStep = 13
+offscreenCorner = "left"
+snapshotRefreshIntervalMs = 250
+minContainerSize = { width = 100, height = 120 }
+windowCornerRadius = 8
+focusWrapping = "workspace"
+backdrop = { enabled = false, focus = { background = "#11223344", border = "accent" } }
+standinControls = { enabled = false, blur = true }
+ratioPresets = [0.2, 0.3333333333333333, 0.5, 0.8]
+ratioStep = 0.1
+keys = [
+  { chord = "alt+r", action = "reconcile" },
+  { chord = "alt+1", action = "switchSpace", index = 2 },
+]
+windowRules = { enabled = false, adoptExisting = true }
+"##;
+
+    const PARITY_YAML: &str = r##"
+schemaVersion: 1
+spacePadding: { top: 4, bottom: 6, left: 8, right: 10 }
+containerPadding: 12.5
+loopHz: 30
+floatingMoveStep: 13
+offscreenCorner: left
+snapshotRefreshIntervalMs: 250
+minContainerSize: { width: 100, height: 120 }
+windowCornerRadius: 8
+focusWrapping: workspace
+backdrop:
+  enabled: false
+  focus: { background: "#11223344", border: accent }
+standinControls: { enabled: false, blur: true }
+ratioPresets: [0.2, 0.3333333333333333, 0.5, 0.8]
+ratioStep: 0.1
+keys:
+  - { chord: alt+r, action: reconcile }
+  - { chord: alt+1, action: switchSpace, index: 2 }
+windowRules: { enabled: false, adoptExisting: true }
+"##;
+
+    const PARITY_LUA: &str = r##"
+schemaVersion = 1
+spacePadding = { top = 4, bottom = 6, left = 8, right = 10 }
+containerPadding = 12.5
+loopHz = 30
+floatingMoveStep = 13
+offscreenCorner = "left"
+snapshotRefreshIntervalMs = 250
+minContainerSize = { width = 100, height = 120 }
+windowCornerRadius = 8
+focusWrapping = "workspace"
+backdrop = { enabled = false, focus = { background = "#11223344", border = "accent" } }
+standinControls = { enabled = false, blur = true }
+ratioPresets = { 0.2, 1/3, 0.5, 0.8 }
+ratioStep = 0.1
+keys = {
+  { chord = "alt+r", action = "reconcile" },
+  { chord = "alt+1", action = "switchSpace", index = 2 },
+}
+windowRules = { enabled = false, adoptExisting = true }
+"##;
+
+    #[test]
+    fn json_toml_yaml_and_lua_produce_the_same_config_value_tree() {
+        let expected_value = load_value(PARITY_JSON, ConfigFormat::Json, "config.json")
+            .unwrap()
+            .canonical_form();
+        for (format, source) in [
+            (ConfigFormat::Json, PARITY_JSON),
+            (ConfigFormat::Toml, PARITY_TOML),
+            (ConfigFormat::Yaml, PARITY_YAML),
+            (ConfigFormat::Lua, PARITY_LUA),
+        ] {
+            let value = load_value(source, format, "config").unwrap();
+            assert_eq!(
+                value.canonical_form(),
+                expected_value,
+                "{}",
+                format.as_str()
+            );
+        }
+    }
+
+    #[test]
+    fn json_toml_yaml_and_lua_documents_are_field_for_field_equal() {
+        let expected = load_document(PARITY_JSON, ConfigFormat::Json, "config.json").unwrap();
+        for (format, source) in [
+            (ConfigFormat::Json, PARITY_JSON),
+            (ConfigFormat::Toml, PARITY_TOML),
+            (ConfigFormat::Yaml, PARITY_YAML),
+            (ConfigFormat::Lua, PARITY_LUA),
+        ] {
+            let document = load_document(source, format, "config").unwrap_or_else(|error| {
+                panic!("{}: {error}", format.as_str());
+            });
+            assert_eq!(document, expected, "{}", format.as_str());
+        }
+        assert_eq!(
+            expected.rule_set,
+            RuleSet {
+                enabled: false,
+                adopt_existing: true,
+            }
+        );
+        assert_eq!(expected.layout.key_bindings.len(), 2);
+    }
+
+    #[test]
+    fn toml_errors_carry_line_column_and_field_path() {
+        for (source, position, path) in [
+            (
+                "containerPadding = \"wide\"\n",
+                "config.toml:1:",
+                "containerPadding",
+            ),
+            ("schemaVersion = 2\n", "config.toml:1:", "schemaVersion"),
+            (
+                "[windowRules]\ntypo = 1\n",
+                "config.toml:2:",
+                "windowRules.typo",
+            ),
+        ] {
+            let error = load_document(source, ConfigFormat::Toml, "config.toml")
+                .unwrap_err()
+                .to_string();
+            assert!(error.starts_with(position), "{source}: {error}");
+            assert!(error.contains(path), "{source}: {error}");
+        }
+
+        let syntax = load_document("containerPadding = \n", ConfigFormat::Toml, "config.toml")
+            .unwrap_err()
+            .to_string();
+        assert!(syntax.starts_with("config.toml:1:"), "{syntax}");
+    }
+
+    #[test]
+    fn yaml_errors_carry_line_column_and_field_path() {
+        for (source, position, path) in [
+            (
+                "containerPadding: wide\n",
+                "config.yaml:1:",
+                "containerPadding",
+            ),
+            ("schemaVersion: 2\n", "config.yaml:1:", "schemaVersion"),
+            (
+                "windowRules:\n  typo: 1\n",
+                "config.yaml:2:",
+                "windowRules.typo",
+            ),
+            (
+                "containerPadding: 1\ncontainerPadding: 2\n",
+                "config.yaml:2:",
+                "duplicate object field",
+            ),
+        ] {
+            let error = load_document(source, ConfigFormat::Yaml, "config.yaml")
+                .unwrap_err()
+                .to_string();
+            assert!(error.starts_with(position), "{source}: {error}");
+            assert!(error.contains(path), "{source}: {error}");
+        }
+
+        let syntax = load_document("keys: [\n", ConfigFormat::Yaml, "config.yaml")
+            .unwrap_err()
+            .to_string();
+        assert!(syntax.starts_with("config.yaml:"), "{syntax}");
+    }
+
+    #[test]
+    fn toml_and_yaml_ignore_unknown_top_level_fields() {
+        for (format, source) in [
+            (
+                ConfigFormat::Toml,
+                "future = { nested = true }\ncontainerPadding = 9\n",
+            ),
+            (
+                ConfigFormat::Yaml,
+                "future: { nested: true }\ncontainerPadding: 9\n",
+            ),
+        ] {
+            let document = load_document(source, format, "config").unwrap();
+            assert_eq!(document.layout.container_padding, 9.0);
+            assert_eq!(document.rule_set, RuleSet::default());
+        }
+    }
+
+    #[test]
+    fn empty_toml_and_yaml_documents_keep_every_default() {
+        for format in [ConfigFormat::Toml, ConfigFormat::Yaml] {
+            let document = load_document("", format, "config").unwrap();
+            assert_eq!(
+                document.layout,
+                LayoutConfig::default(),
+                "{}",
+                format.as_str()
+            );
+            assert_eq!(document.rule_set, RuleSet::default(), "{}", format.as_str());
+        }
     }
 }

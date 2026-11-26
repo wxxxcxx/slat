@@ -4,7 +4,7 @@ use std::process::{Command, Output};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const CONFIG_USAGE: &str = "Usage:\n  spool config path      Print the selected config file\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config file, its format and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n";
+const CONFIG_USAGE: &str = "Usage:\n  spool config path      Print the selected config file and its format\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config file, its format and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n  spool config show --format lua|json|toml|yaml\n                         Render the bundled default in that format\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempHome(PathBuf);
@@ -65,7 +65,7 @@ fn path_check_show_and_help_never_require_a_running_daemon() {
     assert!(path_output.status.success());
     assert_eq!(
         String::from_utf8(path_output.stdout).unwrap(),
-        format!("{}\n", path.display())
+        format!("{}\nformat: lua\n", path.display())
     );
     assert!(path_output.stderr.is_empty());
 
@@ -184,7 +184,7 @@ fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
     assert!(path_output.status.success());
     assert_eq!(
         String::from_utf8(path_output.stdout).unwrap(),
-        format!("{}\n", json_path.display())
+        format!("{}\nformat: json\n", json_path.display())
     );
     assert!(path_output.stderr.is_empty());
 
@@ -207,7 +207,7 @@ fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
     let shadowed = run(&home, &["config", "path"]);
     assert_eq!(
         String::from_utf8(shadowed.stdout).unwrap(),
-        format!("{}\n", lua_path.display())
+        format!("{}\nformat: lua\n", lua_path.display())
     );
     let stderr = String::from_utf8(shadowed.stderr).unwrap();
     assert!(
@@ -215,6 +215,81 @@ fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
         "{stderr}"
     );
     assert!(stderr.contains("higher priority"), "{stderr}");
+}
+
+#[test]
+fn show_renders_the_bundled_default_in_every_format() {
+    let home = TempHome::new("show-formats");
+
+    let lua = run(&home, &["config", "show", "--format", "lua"]);
+    assert!(lua.status.success());
+    assert_eq!(String::from_utf8(lua.stdout).unwrap(), bundled_default());
+
+    for (format, marker) in [
+        ("json", "\"spacePadding\""),
+        ("toml", "spacePadding = {"),
+        ("yaml", "spacePadding:"),
+    ] {
+        let output = run(&home, &["config", "show", "--format", format]);
+        assert!(output.status.success(), "{format}");
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains(marker), "{format}: {stdout}");
+        assert!(output.stderr.is_empty(), "{format}");
+    }
+
+    let unknown = run(&home, &["config", "show", "--format", "xml"]);
+    assert_eq!(unknown.status.code(), Some(1));
+    assert!(unknown.stdout.is_empty());
+    assert!(
+        String::from_utf8(unknown.stderr)
+            .unwrap()
+            .contains("unknown config format")
+    );
+}
+
+#[test]
+fn toml_and_yaml_configs_are_discovered_and_checked_with_their_formats() {
+    let home = TempHome::new("toml-yaml");
+    let directory = home.0.join(".config/spool");
+    fs::create_dir_all(&directory).unwrap();
+    let toml_path = directory.join("config.toml");
+    let yaml_path = directory.join("config.yaml");
+
+    fs::write(&toml_path, "containerPadding = 21\n").unwrap();
+    fs::write(&yaml_path, "containerPadding: 22\n").unwrap();
+
+    let path_output = run(&home, &["config", "path"]);
+    assert_eq!(
+        String::from_utf8(path_output.stdout).unwrap(),
+        format!("{}\nformat: toml\n", toml_path.display())
+    );
+    assert!(
+        String::from_utf8(path_output.stderr)
+            .unwrap()
+            .contains(&format!("ignoring {}", yaml_path.display()))
+    );
+
+    let check_output = run(&home, &["config", "check"]);
+    assert!(check_output.status.success());
+    assert_eq!(String::from_utf8(check_output.stdout).unwrap(), "ok\n");
+
+    fs::remove_file(&toml_path).unwrap();
+    let effective = run(&home, &["config", "effective"]);
+    assert!(effective.status.success());
+    assert_eq!(
+        String::from_utf8(effective.stdout).unwrap(),
+        format!("config: {}\nformat: yaml\nkeys: 0\n", yaml_path.display())
+    );
+
+    fs::write(&yaml_path, "containerPadding: wide\n").unwrap();
+    let invalid = run(&home, &["config", "check"]);
+    assert_eq!(invalid.status.code(), Some(1));
+    let stderr = String::from_utf8(invalid.stderr).unwrap();
+    assert!(
+        stderr.starts_with(&format!("spool: {}:1:", yaml_path.display())),
+        "{stderr}"
+    );
+    assert!(stderr.contains("containerPadding"), "{stderr}");
 }
 
 #[test]

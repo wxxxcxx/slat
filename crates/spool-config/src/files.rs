@@ -1,5 +1,6 @@
-use crate::ConfigFileError;
-use crate::parse::{ConfigDocument, ConfigFormat, bundled_document, load_document};
+use crate::parse::{ConfigDocument, ConfigFormat, bundled_document, load_document, load_value};
+use crate::render::render;
+use crate::{ConfigError, ConfigFileError};
 use spool_domain::LayoutConfig;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
@@ -62,6 +63,19 @@ impl ConfigDiscovery {
 
 pub fn bundled_default() -> &'static str {
     DEFAULT_SOURCE
+}
+
+/// The bundled default rendered as `format`.
+///
+/// Lua is the bundled source itself; every other format is rendered from the
+/// same Lua document, so `config show --format` never introduces a second
+/// runtime default.
+pub fn bundled_source(format: ConfigFormat) -> Result<String, ConfigError> {
+    if format == ConfigFormat::Lua {
+        return Ok(bundled_default().to_owned());
+    }
+    let value = load_value(bundled_default(), ConfigFormat::Lua, "default.lua")?;
+    render(&value, format).map_err(|error| ConfigError::new(format!("default.lua: {error}")))
 }
 
 pub fn config_dir() -> PathBuf {
@@ -278,8 +292,8 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{check, discover, load_startup, reset, reset_with_default};
-    use crate::bundled_default;
+    use super::{bundled_source, check, discover, load_startup, reset, reset_with_default};
+    use crate::{ConfigFormat, bundled_default};
     use std::fs;
     use std::path::PathBuf;
 
@@ -479,6 +493,99 @@ mod tests {
             "containerPadding = 40\nwindowCornerRadius = 'round'\n"
         );
         fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn discovery_prefers_toml_over_yaml_and_json() {
+        let directory = temp_dir("discovery-toml");
+        fs::write(directory.join("config.json"), "{}").unwrap();
+        fs::write(directory.join("config.yml"), "{}").unwrap();
+        fs::write(directory.join("config.yaml"), "{}").unwrap();
+        fs::write(directory.join("config.toml"), "").unwrap();
+
+        let discovery = discover(&directory);
+        let selected = discovery.selected.as_ref().unwrap();
+        assert_eq!(selected.path, directory.join("config.toml"));
+        assert_eq!(selected.format, ConfigFormat::Toml);
+        assert_eq!(
+            discovery
+                .shadowed
+                .iter()
+                .map(|candidate| candidate.format)
+                .collect::<Vec<_>>(),
+            vec![ConfigFormat::Yaml, ConfigFormat::Yaml, ConfigFormat::Json]
+        );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_reads_toml_and_yaml_and_reports_type_errors_with_positions() {
+        let directory = temp_dir("check-toml-yaml");
+        for (name, valid) in [
+            ("config.toml", "containerPadding = 21\n"),
+            ("config.yaml", "containerPadding: 21\n"),
+        ] {
+            let path = directory.join(name);
+            fs::write(&path, valid).unwrap();
+            assert_eq!(check(&path).unwrap().container_padding, 21.0);
+            assert_eq!(fs::read_to_string(&path).unwrap(), valid);
+
+            let invalid = valid.replace("21", "\"wide\"");
+            fs::write(&path, &invalid).unwrap();
+            let error = check(&path).unwrap_err().to_string();
+            assert!(
+                error.starts_with(&format!("{}:1:", path.display())),
+                "{name}: {error}"
+            );
+            assert!(error.contains("containerPadding"), "{name}: {error}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), invalid);
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn invalid_toml_and_yaml_fall_back_to_the_whole_bundled_default() {
+        let directory = temp_dir("fallback-toml-yaml");
+        for (name, source) in [
+            (
+                "config.toml",
+                "containerPadding = 40\nwindowCornerRadius = \"round\"\n",
+            ),
+            (
+                "config.yaml",
+                "containerPadding: 40\nwindowCornerRadius: round\n",
+            ),
+        ] {
+            let path = directory.join(name);
+            fs::write(&path, source).unwrap();
+            let config = load_startup(&path);
+            assert_eq!(config.container_padding, 6.0, "{name}");
+            assert_eq!(config.key_bindings.len(), 50, "{name}");
+            assert_eq!(fs::read_to_string(&path).unwrap(), source, "{name}");
+        }
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn bundled_default_renders_to_every_format_and_round_trips() {
+        let lua_source = bundled_default();
+        let lua_document =
+            crate::load_document(lua_source, ConfigFormat::Lua, "default.lua").unwrap();
+        let lua_value =
+            crate::parse::load_value(lua_source, ConfigFormat::Lua, "default.lua").unwrap();
+
+        assert_eq!(bundled_source(ConfigFormat::Lua).unwrap(), lua_source);
+        for format in [ConfigFormat::Json, ConfigFormat::Toml, ConfigFormat::Yaml] {
+            let rendered = bundled_source(format).unwrap();
+            let document = crate::load_document(&rendered, format, "rendered").unwrap();
+            assert_eq!(document, lua_document, "{format:?}");
+            let value = crate::parse::load_value(&rendered, format, "rendered").unwrap();
+            assert_eq!(
+                value.canonical_form(),
+                lua_value.canonical_form(),
+                "{format:?}"
+            );
+        }
     }
 
     #[test]

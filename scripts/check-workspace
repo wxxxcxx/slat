@@ -12,7 +12,9 @@ EXPECTED_DEPS = {
     "spool-domain": set(),
     "spool-config": {
         ("mlua", "normal"),
+        ("saphyr-parser", "normal"),
         ("spool-domain", "normal"),
+        ("toml_edit", "normal"),
     },
     "spool-ipc": {
         ("serde", "normal"),

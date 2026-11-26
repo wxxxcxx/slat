@@ -1119,12 +1119,15 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   quit              Gracefully terminate the running daemon
   rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
 
-Config Commands (read ~/.config/spool/init.lua or config.json, no daemon needed):
-  config path       Print the selected config file
+Config Commands (read ~/.config/spool/init.lua, config.toml, config.yaml, config.yml or
+config.json, no daemon needed):
+  config path       Print the selected config file and its format
   config check      Evaluate the config without touching any file
   config effective  Print the active config file, its format and resolved keybindings
   config reset      Back up the current config and replace it with the bundled default
   config show       Print the bundled default config
+  config show --format lua|json|toml|yaml
+                    Render the bundled default in that format
 
 Application:
   SpoolApp          Run the staged MenuBar status item GUI application:

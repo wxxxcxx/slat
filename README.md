@@ -15,7 +15,7 @@ Spool 用每个 Known Space 的 Window Chain + Slot Profile 保存平铺真值�
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
 - **每 Space 一条链**：每个 Known Space 独立维护 Window Chain、Slot Profile、浮动层、焦点与对账状态。
 - **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有 Window Chain 与 Slot Profile。
-- **Lua 配置**：`~/.config/spool/init.lua`，字段直接写成全局变量，`keys` 表列出快捷键。
+- **多前端配置**：`init.lua`、`config.toml`、`config.yaml`、`config.json` 解析成同一份规范文档，共用同一个校验器；Lua 仍是随包默认与作者前端。
 
 ## 安装与运行
 
@@ -81,11 +81,13 @@ layout swap <dir> 与方向上的 Window Chain 相邻窗口交换内容
 layout insert <id> <slot> 把已有窗口移动到精确槽位
 quit              优雅终止守护进程（先把停放窗口移回屏幕）
 rpc <method> [k:v] 直接发一条 JSON-RPC 请求
-config path       打印配置文件路径
+config path       打印选中的配置文件与格式
 config check      求值配置但不碰任何文件
-config effective  打印当前生效的配置路径与解析后的快捷键
+config effective  打印当前生效的配置路径、格式与解析后的快捷键
 config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
+config show --format lua|json|toml|yaml
+                  把内置默认渲染成指定格式
 ```
 
 地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
@@ -94,7 +96,11 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 
 ## 配置
 
-配置文件是 `~/.config/spool/init.lua`，它是**可选的**：文件不存在时 daemon 直接使用内置默认运行，并且**永远不会自动创建该文件**；想自定义就自己创建它。全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带行号的错误。只有显式执行 `spool config reset` 才会写出默认配置文件。
+配置文件是**可选的**：文件不存在时 daemon 直接使用内置默认运行，并且**永远不会自动创建它**；想自定义就自己创建。配置文件可以是 `~/.config/spool/init.lua`、`config.toml`、`config.yaml`、`config.yml` 或 `config.json`，解析后是同一份规范文档。同时存在多个时按 `init.lua` > `config.toml` > `config.yaml` > `config.yml` > `config.json` 选一个，并在 stderr 说明哪些被忽略；`spool config path` 打印选中的文件与格式。
+
+全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带 `file:line:col` 与字段路径的错误（Lua 求值后只能给 `init.lua:<line>` 与字段路径）。只有显式执行 `spool config reset` 才会写出默认配置文件。
+
+TOML 与 YAML 只是同一份文档的写法：TOML 的日期/时间类型、`inf`/`nan`，以及 YAML 的重复键、合并键 `<<`、非字符串 mapping key、未知标签都会被拒绝；YAML 按 1.2 Core schema 解析，`yes`/`no` 仍是字符串，锚点/别名会展开。想看各格式的起点，用 `spool config show --format toml`（或 `yaml` / `json`）把随包默认渲染出来，不会产生第二份运行时默认。
 
 ```lua
 -- Space / 屏幕边缘的内边距；四边可分别配置。
@@ -288,7 +294,7 @@ Tests/
 
 crates/
 ├── spool-domain/     纯 Rust 领域模型、Window Chain、Slot Profile、布局、焦点、浮动、对账、恢复
-├── spool-config/     Lua 配置与唯一 bundled default
+├── spool-config/     Lua/JSON/TOML/YAML 前端、唯一校验器与 bundled default
 ├── spool-ipc/        Rust Local IPC 协议、client/server、跨语言 fixtures
 ├── spool-platform/   AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit adapters（执行 domain presentation specs）
 ├── spool-daemon/     唯一窗口管理 daemon

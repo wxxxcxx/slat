@@ -8,4 +8,6 @@ publish = false
 
 [dependencies]
 mlua.workspace = true
+saphyr-parser.workspace = true
 spool-domain = { path = "../spool-domain" }
+toml_edit.workspace = true
