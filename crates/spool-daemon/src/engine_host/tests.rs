@@ -23172,6 +23172,51 @@ fn a_platform_that_applies_membership_immediately_confirms_on_the_next_tick() {
 }
 
 #[test]
+fn a_move_recorded_outside_the_sync_pass_marks_the_scheduler_dirty() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    // Establish the baseline with only the startup window present.
+    host.sync_windows();
+    let _ = host.scheduler.take_for_tick();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    let display = desktop.state().borrow().displays[0].clone();
+
+    // The focus-display adoption path evaluates rules without a following
+    // reconcile; the Pending move must still schedule its dispatch pass.
+    host.apply_window_rules(&display);
+
+    assert_eq!(
+        host.rule_decisions
+            .get(WindowId(2))
+            .and_then(RuleDecision::application),
+        Some(RuleApplication::Pending)
+    );
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("a pending move schedules a pass");
+    assert!(
+        mark.contains(spool_domain::DirtyReason::SpaceChanged),
+        "{mark:?}"
+    );
+}
+
+#[test]
 fn an_unreadable_live_window_spends_the_bounded_retry_and_fails() {
     let scenario = scripted_scenario(&[1]);
     let desktop = scenario.desktop.clone();

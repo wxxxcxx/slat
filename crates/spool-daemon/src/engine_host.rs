@@ -4637,6 +4637,10 @@ where
     ) -> Result<(SpaceId, DisplayInfo), RuleTargetError> {
         match target {
             spool_domain::RuleSpaceTarget::Id(space) => {
+                // Mirrors `resolve_space_target`'s Id branch; it cannot reuse
+                // it verbatim because only the rule path must tell an
+                // unreadable inventory (Deferred) from a readable absence
+                // (Failed).
                 if let Some(display) = spool_domain::owner_display(displays, space) {
                     return Ok((space, display.clone()));
                 }
