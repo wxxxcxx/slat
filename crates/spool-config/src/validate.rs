@@ -107,6 +107,10 @@ pub(crate) fn validate_document(
         Some(value) => validator.ratio_step(value)?,
         None => built_in.ratio_step,
     };
+    let window_frame_animation = match Validator::field(entries, "windowFrameAnimation") {
+        Some(value) => validator.bool(value, "windowFrameAnimation")?,
+        None => built_in.window_frame_animation,
+    };
     let space_switch_animation = match Validator::field(entries, "spaceSwitchAnimation") {
         Some(value) => validator.space_switch_animation(value)?,
         None => built_in.space_switch_animation,
@@ -133,6 +137,7 @@ pub(crate) fn validate_document(
             standin_controls,
             ratio_presets,
             ratio_step,
+            window_frame_animation,
             space_switch_animation,
             space_stretch_duration_ms,
             key_bindings,

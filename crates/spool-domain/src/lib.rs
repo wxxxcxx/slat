@@ -82,8 +82,8 @@ pub use known_spaces::{
 pub use layout::{
     FrameTransition, InstantTransition, LayoutMemory, LayoutPass, LayoutPassReport,
     LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
-    MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, TransitionKind,
-    TransitionPolicy, WindowTileState, apply_interactive_layout,
+    MaximizeLayoutContext, ORIGIN_TOLERANCE, OnScreenTransitionPolicy, PlannedWindowWrite,
+    SIZE_TOLERANCE, TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
     apply_interactive_layout_with_policy, apply_layout, apply_maximize_exit_placements,
     apply_maximize_layout, apply_window_state, evaluate_window_state,
     evaluate_window_state_with_frame, planned_window_write, rectangles_within_tolerance,

@@ -84,6 +84,18 @@ impl SystemWindowWriter {
         )
     }
 
+    /// Run a frame protocol under the animation intent the caller selected.
+    /// `guard` is the enhanced-UI suppression scope: park/restore and every
+    /// off-screen leg enter it; an on-screen animated write does not. The
+    /// `size → position → size` protocol itself is unchanged either way.
+    fn apply_animation_intent<T>(
+        animated: bool,
+        guard: impl FnOnce() -> Result<T, WindowWriteError>,
+        write: impl FnOnce() -> Result<T, WindowWriteError>,
+    ) -> Result<T, WindowWriteError> {
+        if animated { write() } else { guard() }
+    }
+
     fn invalidate_snapshot(scope: super::window_snapshot::InvalidationScope) {
         super::window_snapshot::WindowSnapshotCache::shared().invalidate(scope);
     }
@@ -99,9 +111,10 @@ impl SystemWindowWriter {
         frame: Rect,
         clamping: bool,
         allow_off_space: bool,
+        animated: bool,
     ) -> Result<(), WindowWriteError> {
         let pid = Self::window_pid(window_id)?;
-        Self::place_frame_for_pid(pid, window_id, frame, clamping, allow_off_space)
+        Self::place_frame_for_pid(pid, window_id, frame, clamping, allow_off_space, animated)
     }
 
     /// [`Self::place_frame`] with the owning process already known.
@@ -116,6 +129,7 @@ impl SystemWindowWriter {
         frame: Rect,
         clamping: bool,
         allow_off_space: bool,
+        animated: bool,
     ) -> Result<(), WindowWriteError> {
         let element = Self::element_for_pid_anywhere(pid, window_id, allow_off_space)?;
         let target = if clamping {
@@ -132,9 +146,45 @@ impl SystemWindowWriter {
             frame
         };
 
-        let result = super::accessibility::with_enhanced_ui_disabled(pid, || {
-            Self::run_protocol(&element, target)
-        });
+        // `AXEnhancedUserInterface` drives the target application's own frame
+        // animation. Park/restore and every off-screen leg must suppress it;
+        // an on-screen real→real `Animated` write leaves it alone so the
+        // application may interpolate the move/resize. The size→position→size
+        // protocol itself is unchanged.
+        let result = Self::apply_animation_intent(
+            animated,
+            || {
+                super::accessibility::with_enhanced_ui_disabled(pid, || {
+                    Self::run_protocol(&element, target)
+                })
+            },
+            || Self::run_protocol(&element, target),
+        );
+        Self::invalidate_snapshot(Self::window_scope(window_id));
+        result
+    }
+
+    /// The pointer path skips readback for latency. `animated` decides whether
+    /// the enhanced-UI suppression scope is entered: a proxy reveal or a park
+    /// write must pass `false`, while continuous real→real interaction may pass
+    /// `true` to let the application interpolate the frame.
+    fn place_interactive_frame(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        animated: bool,
+    ) -> Result<(), WindowWriteError> {
+        let pid = Self::window_pid(window_id)?;
+        let element = Self::element_for_pid(pid, window_id)?;
+        let result = Self::apply_animation_intent(
+            animated,
+            || {
+                super::accessibility::with_enhanced_ui_disabled(pid, || {
+                    Self::run_protocol(&element, frame)
+                })
+            },
+            || Self::run_protocol(&element, frame),
+        );
         Self::invalidate_snapshot(Self::window_scope(window_id));
         result
     }
@@ -151,7 +201,7 @@ impl WindowWriting for SystemWindowWriter {
         frame: Rect,
         clamping: bool,
     ) -> Result<(), WindowWriteError> {
-        self.place_frame(window_id, frame, clamping, false)
+        self.place_frame(window_id, frame, clamping, false, false)
     }
 
     fn place_for_pid(
@@ -161,7 +211,7 @@ impl WindowWriting for SystemWindowWriter {
         frame: Rect,
         clamping: bool,
     ) -> Result<(), WindowWriteError> {
-        Self::place_frame_for_pid(pid, window_id, frame, clamping, false)
+        Self::place_frame_for_pid(pid, window_id, frame, clamping, false, false)
     }
 
     /// Restore's off-Space path. The ordinary lookup runs first; only when
@@ -176,21 +226,35 @@ impl WindowWriting for SystemWindowWriter {
         frame: Rect,
         clamping: bool,
     ) -> Result<(), WindowWriteError> {
-        self.place_frame(window_id, frame, clamping, true)
+        self.place_frame(window_id, frame, clamping, true, false)
+    }
+
+    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.place_frame(window_id, frame, false, false, true)
+    }
+
+    fn place_animated_for_pid(
+        &self,
+        pid: spool_domain::ProcessId,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        Self::place_frame_for_pid(pid, window_id, frame, false, false, true)
+    }
+
+    fn place_interactive_animated(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        self.place_interactive_frame(window_id, frame, true)
     }
 
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
-        let pid = Self::window_pid(window_id)?;
-        let element = Self::element_for_pid(pid, window_id)?;
-        // The interactive path skips readback for latency, but a proxy reveal
-        // still moves a real window across the display. Keep the same
-        // enhanced-UI no-animation scope as the settled path so AppKit's
-        // automatic animation cannot reintroduce the flicker ADR-0021 forbids.
-        let result = super::accessibility::with_enhanced_ui_disabled(pid, || {
-            Self::run_protocol(&element, frame)
-        });
-        Self::invalidate_snapshot(Self::window_scope(window_id));
-        result
+        // A proxy reveal still moves a real window across the display. Keep the
+        // enhanced-UI no-animation scope so AppKit's automatic animation cannot
+        // reintroduce the flicker ADR-0021 forbids.
+        self.place_interactive_frame(window_id, frame, false)
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
@@ -354,6 +418,49 @@ mod tests {
     /// currently on. The protocol therefore writes size, moves the window, and
     /// writes the same size again so the window reaches its full size on the
     /// display it now occupies (see `run_frame_protocol`).
+    #[test]
+    fn animation_intent_controls_the_guard_without_changing_the_protocol() {
+        let guard = RefCell::new(0);
+        let writes = RefCell::new(0);
+        let run = |animated: bool| {
+            guard.borrow_mut();
+            super::SystemWindowWriter::apply_animation_intent(
+                animated,
+                || {
+                    *guard.borrow_mut() += 1;
+                    run_frame_protocol(
+                        Rect::new(0.0, 0.0, 10.0, 10.0),
+                        |_| {
+                            *writes.borrow_mut() += 1;
+                            Ok(())
+                        },
+                        |_| Ok(()),
+                    )
+                },
+                || {
+                    run_frame_protocol(
+                        Rect::new(0.0, 0.0, 10.0, 10.0),
+                        |_| {
+                            *writes.borrow_mut() += 1;
+                            Ok(())
+                        },
+                        |_| Ok(()),
+                    )
+                },
+            )
+            .unwrap()
+        };
+        run(false);
+        assert_eq!(*guard.borrow(), 1, "park/restore enters the guard");
+        run(true);
+        assert_eq!(
+            *guard.borrow(),
+            1,
+            "on-screen animated write skips the guard"
+        );
+        assert_eq!(*writes.borrow(), 4, "both paths write size twice");
+    }
+
     #[test]
     fn the_frame_protocol_writes_size_position_size() {
         let frame = Rect::new(120.0, 80.0, 900.0, 600.0);

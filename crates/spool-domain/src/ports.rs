@@ -522,6 +522,52 @@ pub trait WindowWriting {
     ) -> Result<(), WindowWriteError> {
         self.place(window_id, frame, clamping)
     }
+    /// Explicit instant write, used by park/restore and other off-screen legs.
+    /// Defaults to ordinary `place`, which suppresses application animation.
+    fn place_instant(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.place(window_id, frame, clamping)
+    }
+
+    /// On-screen real→real write that may use the application's own frame
+    /// animation. The default falls back to the ordinary instant `place` for
+    /// adapters that do not distinguish animation intent; a caller emitting
+    /// `Animated` never asks for an off-screen/park write through this method.
+    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.place(window_id, frame, false)
+    }
+    /// [`Self::place_animated`] with the owning process already known.
+    fn place_animated_for_pid(
+        &self,
+        _pid: ProcessId,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        self.place_animated(window_id, frame)
+    }
+    /// Continuous on-screen real→real write that may use the application's
+    /// own frame animation.
+    fn place_interactive_animated(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        self.place_animated(window_id, frame)
+    }
+    /// Explicit instant variant of [`Self::place_off_space`], used by restore.
+    fn place_off_space_instant(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.place_off_space(window_id, frame, clamping)
+    }
+
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         self.place(window_id, frame, false)
     }
