@@ -563,6 +563,13 @@ impl EngineState {
         self.spaces.clear_all_layout_memory();
     }
 
+    /// Re-arm every Known Space's stalled-write episodes. Manual Reconcile
+    /// calls this so an application-clamped window is rewritten once more on
+    /// explicit user request instead of waiting for its target to change.
+    pub fn rearm_clamped_layout_windows(&mut self) {
+        self.spaces.rearm_clamped_layout_windows();
+    }
+
     /// Layout configuration is engine-level: every Known Space observes the new
     /// configuration, and later Known Spaces inherit it.
     pub fn update_layout_config(&mut self, update: impl FnOnce(&mut LayoutConfig)) {

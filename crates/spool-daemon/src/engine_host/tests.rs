@@ -8559,6 +8559,130 @@ fn manual_reconcile_preserves_tree_ratios_while_correcting_members_and_geometry(
 }
 
 #[test]
+fn a_permanently_clamped_window_stops_being_rewritten_and_reports_once() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let expected = world.borrow().frames[&WindowId(1)];
+    let clamped = Rect::new(
+        expected.origin.x - 100.0,
+        expected.origin.y,
+        expected.size.width,
+        expected.size.height,
+    );
+    world.borrow_mut().frames.insert(WindowId(1), clamped);
+    world.borrow_mut().clamp_frames_to = Some(clamped);
+
+    // Every application answer arrives as a new `Moved` fact, exactly like the
+    // write's own echo does in production, so the engine keeps reconciling.
+    for _ in 0..12 {
+        host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(1)));
+        host.on_tick();
+    }
+    let writes_at_rest = world.borrow().writes;
+
+    for _ in 0..5 {
+        host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(1)));
+        host.on_tick();
+    }
+
+    assert_eq!(
+        world.borrow().writes,
+        writes_at_rest,
+        "a settled clamp must not keep rewriting the same target"
+    );
+    let events = diagnostics.0.borrow();
+    let terminals = events
+        .iter()
+        .filter(|event| event.message == "window frame stays clamped after repeated writes")
+        .collect::<Vec<_>>();
+    assert_eq!(
+        terminals.len(),
+        1,
+        "the give-up is one terminal line, not one per pass: {events:?}"
+    );
+    assert_eq!(
+        terminals[0].fields.get("giveUpReason").map(String::as_str),
+        Some("application-clamped")
+    );
+    assert_eq!(
+        terminals[0].fields.get("retryDecision").map(String::as_str),
+        Some("stop")
+    );
+    assert_eq!(
+        terminals[0].fields.get("window").map(String::as_str),
+        Some("1")
+    );
+    let retries = events
+        .iter()
+        .filter(|event| event.message == "window frame not as requested on consecutive passes")
+        .map(|event| {
+            event
+                .fields
+                .get("retryStreak")
+                .and_then(|streak| streak.parse::<usize>().ok())
+                .expect("every retry names its streak")
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        retries,
+        (1..4).collect::<Vec<_>>(),
+        "the streak is bounded by CLAMPED_RETRY_LIMIT and never reaches the 54 seen on the real machine"
+    );
+    assert!(
+        events
+            .iter()
+            .filter(|event| event.message.contains("frame"))
+            .all(
+                |event| event.message != "window frame stays clamped after repeated writes"
+                    || event.fields.get("retryDecision").map(String::as_str) == Some("stop")
+            ),
+        "no retry line follows the terminal one"
+    );
+}
+
+#[test]
+fn a_queued_manual_reconcile_also_rearms_a_clamped_window() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let expected = world.borrow().frames[&WindowId(1)];
+    let clamped = Rect::new(
+        expected.origin.x + 100.0,
+        expected.origin.y,
+        expected.size.width,
+        expected.size.height,
+    );
+    world.borrow_mut().frames.insert(WindowId(1), clamped);
+    world.borrow_mut().clamp_frames_to = Some(clamped);
+
+    for _ in 0..8 {
+        host.on_window_fact(spool_domain::WindowFactChange::Moved(WindowId(1)));
+        host.on_tick();
+    }
+    let writes_at_rest = world.borrow().writes;
+
+    // The user asks for a reconcile while a gesture gate is closed: the pass
+    // runs on the next engine loop, and it must still be the user's request.
+    host.set_gate(ReconcileGate::Dragging, false);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
+    world.borrow_mut().clamp_frames_to = None;
+    host.set_gate(ReconcileGate::Dragging, true);
+    host.on_tick();
+
+    assert!(
+        world.borrow().writes > writes_at_rest,
+        "the queued manual reconcile rewrites the window the bound had silenced"
+    );
+    assert_eq!(world.borrow().frames[&WindowId(1)], expected);
+    let events = diagnostics.0.borrow();
+    assert!(
+        events.iter().all(|event| event.message
+            != "window frame not as requested on consecutive passes"
+            || event.fields.get("retryStreak").map(String::as_str) != Some("5")),
+        "a re-armed window starts a fresh bounded episode: {events:?}"
+    );
+}
+
+#[test]
 fn manual_reconcile_corrects_geometry_after_a_transient_clamp() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();

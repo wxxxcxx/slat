@@ -1896,6 +1896,16 @@ impl KnownSpaces {
         }
     }
 
+    /// Drop the stalled-write episodes of every Known Space so the next pass
+    /// reads their live frames again. Manual Reconcile owns this: the bounded
+    /// retry stops rewriting a clamped window until its target changes, and an
+    /// explicit user request is the escape hatch (ADR-0006 revision 8).
+    pub fn rearm_clamped_layout_windows(&mut self) {
+        for state in self.spaces.values_mut() {
+            state.layout_memory.rearm_clamped_windows();
+        }
+    }
+
     fn assign_first_seen(&mut self, window_id: WindowId) -> u64 {
         if let Some(sequence) = self.first_seen.get(&window_id) {
             return *sequence;

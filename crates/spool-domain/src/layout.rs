@@ -55,6 +55,10 @@ pub enum LayoutWindowReason {
     WriteRefused,
     WindowUnavailable,
     MaximizeWindowPassedThrough,
+    /// The same target and the same live frame have survived the bounded
+    /// retry: the application is clamping or quantizing the write, so the
+    /// window is left where it is until either side changes.
+    ApplicationClamped,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -348,24 +352,78 @@ struct LayoutWindowFacts {
     live_frame: Option<Rect>,
 }
 
+/// Consecutive settled passes that may answer the same clamp with the same
+/// write before the engine stops. The first pass writes the target, so this
+/// allows three corrective rewrites; after that the application has answered
+/// the identical target with the identical frame four times.
+const CLAMPED_RETRY_LIMIT: usize = 4;
+
+/// One window's stalled write episode. The pair `(effect, observed)` is the
+/// progress signal: when either changes, the episode starts over; when both
+/// repeat, the engine is rewriting a target the application will not accept.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct LayoutMismatch {
+    effect: LayoutEffect,
+    observed: Option<Rect>,
+    streak: usize,
+    /// The terminal diagnostic was already reported for this episode, so later
+    /// passes stay silent until the episode ends.
+    reported_clamp: bool,
+}
+
+/// Whether a pass made no progress on a stalled write.
+///
+/// The comparison mirrors [`in_place`], which is what decides that a window is
+/// done: a parked window is written for its origin only, because its size
+/// belongs to the capture worker, so churn there is not progress on the write
+/// the engine is repeating. Visible windows compare the whole frame within the
+/// layout tolerances, so sub-pixel jitter from the application is not progress
+/// either — otherwise a window the application keeps answering with "about the
+/// same frame" would retry forever.
+fn observation_unchanged(
+    effect: LayoutEffect,
+    previous: Option<Rect>,
+    current: Option<Rect>,
+) -> bool {
+    match (previous, current) {
+        (Some(previous), Some(current)) if effect.parks_real_window() => {
+            (previous.origin.x - current.origin.x).abs() <= ORIGIN_TOLERANCE
+                && (previous.origin.y - current.origin.y).abs() <= ORIGIN_TOLERANCE
+        }
+        (Some(previous), Some(current)) => rectangles_within_tolerance(previous, current),
+        // A missing readback is not "nothing changed" (ADR-0032): the engine
+        // keeps retrying while it cannot see the result.
+        _ => false,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum MismatchProgress {
+    /// The target or the readback moved, or the readback is unavailable: write
+    /// again and report the retry.
+    Retry { streak: usize },
+    /// The same target and readback repeated `CLAMPED_RETRY_LIMIT` times.
+    Clamped { streak: usize, first: bool },
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LayoutMemory {
     last_applied: HashMap<WindowId, LayoutEffect>,
     window_facts: HashMap<WindowId, LayoutWindowFacts>,
-    mismatch_streaks: HashMap<WindowId, usize>,
+    mismatches: HashMap<WindowId, LayoutMismatch>,
 }
 
 impl LayoutMemory {
     pub fn clear(&mut self) {
         self.last_applied.clear();
         self.window_facts.clear();
-        self.mismatch_streaks.clear();
+        self.mismatches.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
         self.last_applied.remove(&window_id);
         self.window_facts.remove(&window_id);
-        self.mismatch_streaks.remove(&window_id);
+        self.mismatches.remove(&window_id);
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -461,14 +519,59 @@ impl LayoutMemory {
         }
     }
 
-    fn record_mismatch(&mut self, window_id: WindowId) -> usize {
-        let streak = self.mismatch_streaks.entry(window_id).or_default();
-        *streak += 1;
-        *streak
+    /// Record one pass that read a frame different from the target it already
+    /// wrote. The episode is identified by `(effect, observed)`: a new target
+    /// or a new readback is progress and resets the streak.
+    ///
+    /// A missing readback never reaches [`MismatchProgress::Clamped`]. A failed
+    /// read is a missing fact, not proof that the application refused the
+    /// write (ADR-0032), so the engine keeps rewriting while it cannot see the
+    /// result.
+    fn record_mismatch(
+        &mut self,
+        window_id: WindowId,
+        effect: LayoutEffect,
+        observed: Option<Rect>,
+    ) -> MismatchProgress {
+        let entry = self.mismatches.entry(window_id).or_insert(LayoutMismatch {
+            effect,
+            observed,
+            streak: 0,
+            reported_clamp: false,
+        });
+        let unchanged =
+            entry.effect == effect && observation_unchanged(effect, entry.observed, observed);
+        if unchanged {
+            // Saturated at the bound: the streak is a diagnostic for "how many
+            // identical answers", and letting it climb past the limit is what
+            // produced the 54 seen on the real machine while nothing changed.
+            entry.streak = (entry.streak + 1).min(CLAMPED_RETRY_LIMIT);
+        } else {
+            entry.effect = effect;
+            entry.observed = observed;
+            entry.streak = 1;
+            entry.reported_clamp = false;
+        }
+        let streak = entry.streak;
+        if observed.is_none() || streak < CLAMPED_RETRY_LIMIT {
+            return MismatchProgress::Retry { streak };
+        }
+        let first = !entry.reported_clamp;
+        entry.reported_clamp = true;
+        MismatchProgress::Clamped { streak, first }
     }
 
     fn clear_mismatch(&mut self, window_id: WindowId) {
-        self.mismatch_streaks.remove(&window_id);
+        self.mismatches.remove(&window_id);
+    }
+
+    /// Drop every stalled-write episode so the next pass reads each live frame
+    /// again. Manual Reconcile calls this: a user asking for a fresh pass must
+    /// be able to recover a window the application clamped without waiting for
+    /// its target to change (ADR-0006 revision 8, restoring revision 4's
+    /// escape hatch for the bounded retry).
+    pub fn rearm_clamped_windows(&mut self) {
+        self.mismatches.clear();
     }
 }
 
@@ -681,6 +784,13 @@ pub struct LayoutPassReport {
     /// when the facts can be read again. Presence here is not a user-visible
     /// failure; it is a deferred write.
     pub unreadable_windows: Vec<WindowId>,
+    /// Windows this pass deliberately left alone because the application
+    /// answered the same target with the same different frame for
+    /// [`CLAMPED_RETRY_LIMIT`] consecutive passes. Unlike a read failure,
+    /// their facts were read and the engine chose not to keep rewriting a
+    /// write the application rejects. Not a user-visible failure either: the
+    /// next target change, new geometry fact, or Manual Reconcile retries.
+    pub clamped_windows: Vec<WindowId>,
 }
 
 /// A settled layout pass with an injectable transition policy. Construct this
@@ -839,17 +949,21 @@ impl<'a> LayoutPass<'a> {
             }
 
             let reason = if already_applied {
-                let retry_streak = memory.record_mismatch(window_id);
-                report_frame_mismatch(
-                    diagnostics,
+                match handle_mismatch(
+                    memory,
                     window_id,
                     effect,
                     live.frame,
-                    diagnostic_limits,
-                    retry_streak,
+                    MismatchReport {
+                        diagnostics,
+                        limits: diagnostic_limits,
+                        transition,
+                    },
                     &mut report,
-                );
-                LayoutWindowReason::GeometryMismatch
+                ) {
+                    MismatchOutcome::Retry(reason) => reason,
+                    MismatchOutcome::Clamped => continue,
+                }
             } else {
                 memory.clear_mismatch(window_id);
                 if last_applied.is_some() {
@@ -1063,17 +1177,21 @@ pub fn apply_maximize_layout(
         }
 
         let reason = if already_applied {
-            let retry_streak = memory.record_mismatch(window_id);
-            report_frame_mismatch(
-                diagnostics,
+            match handle_mismatch(
+                memory,
                 window_id,
                 effect,
                 live_frame,
-                None,
-                retry_streak,
+                MismatchReport {
+                    diagnostics,
+                    limits: None,
+                    transition,
+                },
                 &mut report,
-            );
-            LayoutWindowReason::GeometryMismatch
+            ) {
+                MismatchOutcome::Retry(reason) => reason,
+                MismatchOutcome::Clamped => continue,
+            }
         } else {
             memory.clear_mismatch(window_id);
             if last_applied.is_some() {
@@ -1262,6 +1380,117 @@ pub fn apply_interactive_layout_with_policy(
         }
     }
     report
+}
+
+/// What one settled pass should do after it read a frame the already-applied
+/// target does not match.
+enum MismatchOutcome {
+    /// Rewrite the target: this episode has progress (a new target or a new
+    /// readback) or has not reached the bound yet.
+    Retry(LayoutWindowReason),
+    /// The application answered the same target with the same frame
+    /// [`CLAMPED_RETRY_LIMIT`] times. Leave the window alone until the target
+    /// or the readback changes, or the user asks for a Manual Reconcile.
+    Clamped,
+}
+
+/// The per-pass facts a stalled write needs for its diagnostics and its
+/// skipped-window projection.
+struct MismatchReport<'a> {
+    diagnostics: &'a dyn DiagnosticsReporting,
+    limits: Option<WindowLimits>,
+    transition: FrameTransition,
+}
+
+/// Decide and report one stalled write. Both the settled and the Maximize path
+/// share this so a clamp cannot storm through either one.
+fn handle_mismatch(
+    memory: &mut LayoutMemory,
+    window_id: WindowId,
+    effect: LayoutEffect,
+    live_frame: Option<Rect>,
+    report_context: MismatchReport<'_>,
+    report: &mut LayoutPassReport,
+) -> MismatchOutcome {
+    let MismatchReport {
+        diagnostics,
+        limits,
+        transition,
+    } = report_context;
+    match memory.record_mismatch(window_id, effect, live_frame) {
+        MismatchProgress::Retry { streak } => {
+            report_frame_mismatch(
+                diagnostics,
+                window_id,
+                effect,
+                live_frame,
+                limits,
+                streak,
+                report,
+            );
+            MismatchOutcome::Retry(LayoutWindowReason::GeometryMismatch)
+        }
+        MismatchProgress::Clamped { streak, first } => {
+            if first {
+                report_clamped(
+                    diagnostics,
+                    window_id,
+                    effect,
+                    live_frame,
+                    limits,
+                    streak,
+                    report,
+                );
+            }
+            report.skipped += 1;
+            report.clamped_windows.push(window_id);
+            report.window_results.push(LayoutWindowReport {
+                window_id,
+                transition,
+                status: LayoutWindowStatus::Skipped(LayoutWindowReason::ApplicationClamped),
+            });
+            MismatchOutcome::Clamped
+        }
+    }
+}
+
+/// The one terminal line of a stalled-write episode. Later passes of the same
+/// episode report nothing: the point of the bound is to stop the log noise as
+/// well as the writes.
+fn report_clamped(
+    diagnostics: &dyn DiagnosticsReporting,
+    window_id: WindowId,
+    effect: LayoutEffect,
+    live_frame: Option<Rect>,
+    limits: Option<WindowLimits>,
+    retry_streak: usize,
+    report: &mut LayoutPassReport,
+) {
+    let mut fields = BTreeMap::new();
+    fields.insert("window".into(), window_id.0.to_string());
+    fields.insert("expectedFrame".into(), format_rect(effect.frame()));
+    fields.insert(
+        "actualFrame".into(),
+        live_frame
+            .map(format_rect)
+            .unwrap_or_else(|| "unreadable".into()),
+    );
+    fields.insert(
+        "sizeLimits".into(),
+        limits
+            .map(format_limits)
+            .unwrap_or_else(|| "unreadable".into()),
+    );
+    fields.insert("retryStreak".into(), retry_streak.to_string());
+    fields.insert("giveUpReason".into(), "application-clamped".into());
+    fields.insert("retryDecision".into(), "stop".into());
+    diagnostics.report(DiagnosticEvent::new(
+        DiagnosticLevel::Error,
+        "window frame stays clamped after repeated writes",
+        fields,
+        BTreeMap::new(),
+    ));
+    report.errors += 1;
 }
 
 fn report_frame_mismatch(
@@ -2324,38 +2553,259 @@ mod tests {
     }
 
     #[test]
-    fn a_persistently_mismatched_frame_is_retried_until_the_clamp_clears() {
+    fn a_frame_that_never_matches_is_rewritten_a_bounded_number_of_times() {
         let id = WindowId(5_300_003);
         let mut fixture = fixture(id, WindowLimits::unconstrained());
         fixture.state.borrow_mut().clamped_width = Some(930.0);
         let mut memory = LayoutMemory::default();
 
-        let reports = (0..4)
+        let reports = (0..10)
             .map(|_| run(&mut fixture, &mut memory))
             .collect::<Vec<_>>();
 
-        assert!(reports.iter().all(|report| report.writes == 1));
-        assert_eq!(fixture.state.borrow().writes.len(), 4);
+        assert_eq!(
+            fixture.state.borrow().writes.len(),
+            super::CLAMPED_RETRY_LIMIT,
+            "the initial write plus three corrective rewrites, then nothing"
+        );
+        assert_eq!(
+            reports
+                .iter()
+                .take(super::CLAMPED_RETRY_LIMIT)
+                .filter(|report| report.writes == 1)
+                .count(),
+            super::CLAMPED_RETRY_LIMIT
+        );
+        assert!(
+            reports[super::CLAMPED_RETRY_LIMIT..]
+                .iter()
+                .all(|report| report.writes == 0 && report.skipped == 1),
+            "every pass after the bound leaves the clamped window alone"
+        );
+
         let events = fixture.diagnostics.events.borrow();
         let retries = events
             .iter()
             .filter(|event| event.message == "window frame not as requested on consecutive passes")
             .count();
+        assert_eq!(retries, super::CLAMPED_RETRY_LIMIT - 1);
+        let terminals = events
+            .iter()
+            .filter(|event| event.message == "window frame stays clamped after repeated writes")
+            .collect::<Vec<_>>();
         assert_eq!(
-            retries, 3,
-            "every pass after the initial write retries and remains visible"
+            terminals.len(),
+            1,
+            "the give-up is reported once, not on every later pass: {events:?}"
         );
-        drop(events);
+        let terminal = terminals[0];
+        assert_eq!(
+            terminal.fields.get("retryStreak").map(String::as_str),
+            Some("4")
+        );
+        assert_eq!(
+            terminal.fields.get("giveUpReason").map(String::as_str),
+            Some("application-clamped")
+        );
+        assert_eq!(
+            terminal.fields.get("retryDecision").map(String::as_str),
+            Some("stop")
+        );
+        assert_eq!(
+            terminal.fields.get("expectedFrame").map(String::as_str),
+            Some("12.0,12.0,976.0,776.0")
+        );
+        assert_eq!(
+            terminal.fields.get("actualFrame").map(String::as_str),
+            Some("12.0,12.0,930.0,776.0")
+        );
+    }
+
+    #[test]
+    fn a_mismatch_that_lands_on_the_next_write_stops_without_a_terminal_report() {
+        let id = WindowId(5_300_014);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().clamped_width = Some(930.0);
+        let mut memory = LayoutMemory::default();
+
+        run(&mut fixture, &mut memory);
+        fixture.state.borrow_mut().clamped_width = None;
+        let second = run(&mut fixture, &mut memory);
+
+        assert_eq!(second.writes, 1);
+        assert!(second.clamped_windows.is_empty());
+        let third = run(&mut fixture, &mut memory);
+        assert_eq!(third.writes, 0, "a landed second write stops the episode");
+
+        let events = fixture.diagnostics.events.borrow();
+        assert_eq!(
+            events
+                .iter()
+                .filter(
+                    |event| event.message == "window frame not as requested on consecutive passes"
+                )
+                .count(),
+            1
+        );
+        assert!(
+            !events
+                .iter()
+                .any(|event| event.message == "window frame stays clamped after repeated writes"),
+            "one retry is progress, not a clamp: {events:?}"
+        );
+    }
+
+    #[test]
+    fn manual_reconcile_rearms_a_clamped_window() {
+        let id = WindowId(5_300_003);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().clamped_width = Some(930.0);
+        let mut memory = LayoutMemory::default();
+
+        for _ in 0..=super::CLAMPED_RETRY_LIMIT {
+            run(&mut fixture, &mut memory);
+        }
+        assert_eq!(
+            fixture.state.borrow().writes.len(),
+            super::CLAMPED_RETRY_LIMIT,
+            "the episode has stopped rewriting"
+        );
 
         fixture.state.borrow_mut().clamped_width = None;
+        memory.rearm_clamped_windows();
         let report = run(&mut fixture, &mut memory);
 
         assert_eq!(report.writes, 1);
         assert_eq!(
             fixture.state.borrow().windows[&id].frame,
             Some(Rect::new(12.0, 12.0, 976.0, 776.0)),
-            "the first pass after the transient clamp clears must correct the frame"
+            "the pass after the manual re-arm must correct the frame"
         );
+    }
+
+    #[test]
+    fn a_clamped_window_starts_over_when_its_target_changes() {
+        let id = WindowId(5_300_015);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().clamped_width = Some(930.0);
+        let mut memory = LayoutMemory::default();
+
+        for _ in 0..=super::CLAMPED_RETRY_LIMIT {
+            run(&mut fixture, &mut memory);
+        }
+        let writes_before = fixture.state.borrow().writes.len();
+
+        fixture.screen = Rect::new(0.0, 0.0, 1100.0, 800.0);
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.writes, 1, "a new target is progress and rewrites");
+        assert_eq!(fixture.state.borrow().writes.len(), writes_before + 1);
+        assert!(report.clamped_windows.is_empty());
+    }
+
+    #[test]
+    fn a_clamped_window_starts_over_when_the_application_moves_it() {
+        let id = WindowId(5_300_016);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().clamped_width = Some(930.0);
+        let mut memory = LayoutMemory::default();
+
+        for _ in 0..=super::CLAMPED_RETRY_LIMIT {
+            run(&mut fixture, &mut memory);
+        }
+        let writes_before = fixture.state.borrow().writes.len();
+
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .unwrap()
+            .frame = Some(Rect::new(100.0, 100.0, 930.0, 776.0));
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(
+            report.writes, 1,
+            "a changed readback is a new geometry fact, so the window is retried"
+        );
+        assert_eq!(fixture.state.borrow().writes.len(), writes_before + 1);
+        assert!(report.clamped_windows.is_empty());
+    }
+
+    #[test]
+    fn a_clamped_window_stays_stopped_when_the_readback_only_jitters() {
+        let id = WindowId(5_300_017);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.state.borrow_mut().clamped_width = Some(930.0);
+        let mut memory = LayoutMemory::default();
+        let target = fixture.tree.compute_layout(fixture.screen)[&fixture.tree.all_leaves()[0].0];
+
+        for _ in 0..=super::CLAMPED_RETRY_LIMIT {
+            run(&mut fixture, &mut memory);
+        }
+        let writes_before = fixture.state.borrow().writes.len();
+
+        // The application answers with the same clamp, off by less than the
+        // layout tolerances. That is not a new geometry fact: a window the
+        // application quantizes to its own grid would otherwise restart the
+        // episode on every pass and never reach the bound.
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .unwrap()
+            .frame = Some(Rect::new(
+            target.origin.x + super::ORIGIN_TOLERANCE - 0.5,
+            target.origin.y,
+            930.0 + super::SIZE_TOLERANCE - 0.5,
+            target.size.height,
+        ));
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(
+            report.writes, 0,
+            "sub-tolerance jitter is the same answer, not progress"
+        );
+        assert_eq!(fixture.state.borrow().writes.len(), writes_before);
+        assert_eq!(report.clamped_windows, vec![id]);
+    }
+
+    #[test]
+    fn a_parked_window_stays_stopped_when_only_its_size_changes() {
+        let id = WindowId(5_300_018);
+        let mut memory = LayoutMemory::default();
+        let effect = super::LayoutEffect::ParkedRealWindow {
+            offscreen_rect: Rect::new(-700.0, -600.0, 640.0, 480.0),
+        };
+
+        for _ in 0..super::CLAMPED_RETRY_LIMIT {
+            assert!(matches!(
+                memory.record_mismatch(id, effect, Some(effect.frame())),
+                super::MismatchProgress::Retry { .. } | super::MismatchProgress::Clamped { .. }
+            ));
+        }
+        assert!(matches!(
+            memory.record_mismatch(id, effect, Some(effect.frame())),
+            super::MismatchProgress::Clamped { .. }
+        ));
+
+        // The capture worker owns a parked window's size, so a size-only change
+        // is not progress on the write the engine is repeating.
+        let observed =
+            memory.record_mismatch(id, effect, Some(Rect::new(-700.0, -600.0, 713.0, 624.0)));
+        assert!(
+            matches!(observed, super::MismatchProgress::Clamped { streak, .. } if streak == super::CLAMPED_RETRY_LIMIT),
+            "a size-only change must not restart a parked window's episode, and the streak stays bounded: {observed:?}"
+        );
+
+        // Moving the parked window is progress and starts the episode over.
+        let moved =
+            memory.record_mismatch(id, effect, Some(Rect::new(-650.0, -600.0, 713.0, 624.0)));
+        assert!(matches!(
+            moved,
+            super::MismatchProgress::Retry { streak: 1 }
+        ));
     }
 
     #[test]

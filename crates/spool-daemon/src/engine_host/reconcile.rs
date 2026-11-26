@@ -396,6 +396,18 @@ where
         let outcome = self
             .scheduler
             .request_manual(self.engine.effective_tiling_enabled());
+        if matches!(
+            outcome,
+            ManualReconcileOutcome::Ran | ManualReconcileOutcome::Queued
+        ) {
+            // A bounded retry stops rewriting an application-clamped window
+            // until its target changes. An explicit user request must be able
+            // to re-check it, exactly as ADR-0006 revision 4 required before
+            // the retry limit was removed. A queued request re-arms too: the
+            // pass it hands to the next engine loop is still the user asking,
+            // and by then the episode would otherwise already be silent.
+            self.engine.rearm_clamped_layout_windows();
+        }
         if outcome == ManualReconcileOutcome::Ran {
             self.finish_maximize_lifecycle_exits();
             // A Manual Reconcile is an explicit user request, so it may wait
