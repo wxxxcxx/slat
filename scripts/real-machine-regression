@@ -2529,41 +2529,38 @@ def command_check(args: argparse.Namespace) -> int:
         encoding="utf-8"
     ):
         errors.append("AGENTS.md does not point at docs/agents/real-machine-regression.md")
-    probe_list_command = (
-        [str(PROBE), "--list"]
-        if PROBE.is_file() and os.access(PROBE, os.X_OK)
-        else [
-            "cargo",
-            "run",
-            "-q",
-            "-p",
-            "spool-platform",
-            "--bin",
-            "spool-system-probe",
-            "--",
-            "--list",
-        ]
-    )
-    code, stdout, stderr = command_result(probe_list_command, timeout=180)
-    if code != 0:
-        errors.append(f"spool-system-probe --list failed: {stderr.strip()}")
+    # A stale target/debug/spool-system-probe is a stale artefact, not a code
+    # gap. Always let cargo refresh it before comparing its --list answer with
+    # the runner cases; cargo skips the work when nothing changed.
+    try:
+        ensure_probe_built()
+    except RunnerError as error:
+        errors.append(f"probe build failed: {error}")
     else:
         try:
-            probe_ids = {
-                entry["id"]
-                for entry in json.loads(stdout).get("cases", [])
-                if entry.get("backed") is True
-            }
-        except (json.JSONDecodeError, KeyError, TypeError) as error:
-            errors.append(f"cannot parse spool-system-probe --list: {error}")
+            code, stdout, stderr = command_result([str(PROBE), "--list"], timeout=180)
+        except OSError as error:
+            errors.append(f"spool-system-probe --list failed: {error}")
+            code, stderr = 1, ""
+        if code != 0:
+            errors.append(f"spool-system-probe --list failed: {stderr.strip()}")
         else:
-            runner_probe_ids = {case.case_id for case in CASES if case.runner == "probe"}
-            if probe_ids != runner_probe_ids:
-                errors.append(
-                    "probe-backed case mismatch: "
-                    f"probe-only={sorted(probe_ids - runner_probe_ids)}, "
-                    f"runner-only={sorted(runner_probe_ids - probe_ids)}"
-                )
+            try:
+                probe_ids = {
+                    entry["id"]
+                    for entry in json.loads(stdout).get("cases", [])
+                    if entry.get("backed") is True
+                }
+            except (json.JSONDecodeError, KeyError, TypeError) as error:
+                errors.append(f"cannot parse spool-system-probe --list: {error}")
+            else:
+                runner_probe_ids = {case.case_id for case in CASES if case.runner == "probe"}
+                if probe_ids != runner_probe_ids:
+                    errors.append(
+                        "probe-backed case mismatch: "
+                        f"probe-only={sorted(probe_ids - runner_probe_ids)}, "
+                        f"runner-only={sorted(runner_probe_ids - probe_ids)}"
+                    )
     payload = {
         "event": "check",
         "status": "PASS" if not errors else "FAIL",
