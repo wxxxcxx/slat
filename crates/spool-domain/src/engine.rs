@@ -536,10 +536,6 @@ impl EngineState {
         self.spaces.container_window_ids(space, container_id)
     }
 
-    pub fn container_space(&self, container_id: ContainerId) -> Option<SpaceId> {
-        self.spaces.container_space(container_id)
-    }
-
     pub fn window_space(&self, window_id: WindowId) -> Option<SpaceId> {
         self.spaces.window_space(window_id)
     }

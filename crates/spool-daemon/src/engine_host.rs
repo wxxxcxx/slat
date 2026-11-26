@@ -2207,8 +2207,13 @@ where
         let Some(moving_window_id) = self.focused_window_id() else {
             return ContainerMoveOutcome::NoFocusedContainer;
         };
-        // Space moves retain the established ContainerID source lookup.
-        let Some(source_space) = self.engine.container_space(container_id) else {
+        // Tiling ContainerIDs are Spine ids keyed by slot and therefore repeat
+        // across Known Spaces (`t:1` is slot 0 everywhere). The source Space
+        // must come from the moving window, whose id is globally unique —
+        // exactly how display moves resolve it. Looking it up by container id
+        // answers the lowest known Space, which for a high-to-low move is the
+        // target itself and reads as `Noop` (RM-SPACE-002).
+        let Some(source_space) = self.engine.window_space(moving_window_id) else {
             return ContainerMoveOutcome::Failed;
         };
         self.move_focused_container_to_resolved_space(

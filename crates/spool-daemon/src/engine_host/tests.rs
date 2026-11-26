@@ -7,17 +7,17 @@ use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
 use spool_domain::SystemEvent;
 use spool_domain::{
-    BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerId,
-    ContainerSwapOutcome, ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting,
-    DisplayAndSpaceReading, DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand,
-    EngineCommandResult, EngineState, FloatingMoveOutcome, FocusCommand, FocusDirection,
-    FocusOwner, GeometryOutcome, InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow,
-    ManualReconcileOutcome, PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin,
-    PointerReading, PointerWriting, ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect,
-    RescueOutcome, RuleAction, RuleApplication, RuleDecision, RuleMatch, RuleRef, RuleSet,
-    RuleSpaceTarget, SlotDragState, SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome,
-    SpaceSwitchOutcome, SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation,
-    StageManagerObserving, StandIn, StandInContent, StandInControl, StandInControlCapabilities,
+    BackdropPresenting, BackdropState, BackdropSurface, BackdropSurfaceKey, ContainerSwapOutcome,
+    ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
+    DisplayFocusOutcome, DisplayId, DisplayInfo, EngineCommand, EngineCommandResult, EngineState,
+    FloatingMoveOutcome, FocusCommand, FocusDirection, FocusOwner, GeometryOutcome,
+    InteractionPresenting, KnownSpaceView, LayoutConfig, LiveWindow, ManualReconcileOutcome,
+    PauseReason, Point, PointerCursor, PointerEvent, PointerOrigin, PointerReading, PointerWriting,
+    ProcessId, ReadError, ReconcileGate, Rect, Rect as DomainRect, RescueOutcome, RuleAction,
+    RuleApplication, RuleDecision, RuleMatch, RuleRef, RuleSet, RuleSpaceTarget, SlotDragState,
+    SnapshotTarget, SpaceId, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
+    SpaceSwitching, SpaceType, SplitOrientation, StageManagerObservation, StageManagerObserving,
+    StandIn, StandInContent, StandInControl, StandInControlCapabilities,
     StandInControlMenuPresentation, StandInControlState, StandInControlsPresentation,
     StandInPresenter, TitlePattern, Window, WindowClass, WindowFactChange, WindowFilterOptions,
     WindowId, WindowLayer, WindowLimits, WindowObservationFailure, WindowObserving, WindowReading,
@@ -15008,6 +15008,60 @@ fn a_cross_space_move_keeps_membership_and_layout_facts_straight_on_both_sides()
     );
 }
 
+/// RM-SPACE-002: a move to a *lower* numbered Space must read its source from
+/// the moving window, not from the container id.
+///
+/// Tiling ContainerIDs are Spine leaf ids keyed by slot (`t:1` is slot 0), so
+/// the same id exists in every Space with a window in that slot. Resolving the
+/// source Space by scanning known Spaces in id order answers the lowest Space,
+/// which for a high-to-low move is the target itself and reads as `Noop`.
+#[test]
+fn moving_a_container_to_a_lower_numbered_space_moves_instead_of_noop() {
+    let (mut host, world, _) = host_with_state();
+    let source_space = SpaceId(3987);
+    let target_space = SpaceId(1);
+    {
+        let mut world = world.borrow_mut();
+        world.space = target_space;
+        world.spaces.insert(WindowId(1), vec![target_space]);
+        world.spaces.insert(WindowId(2), vec![target_space]);
+        world.displays = vec![single_display_with_spaces(target_space.0, source_space.0)];
+    }
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    // Ascending move: Space 1 -> Space 3987 leaves one chain member in each
+    // Space, so both now expose the slot-0 Spine leaf id `t:1`.
+    assert_eq!(
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(source_space), false),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+
+    world.borrow_mut().space = source_space;
+    world.borrow_mut().displays[0].current_space = Some(source_space);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let outcome =
+        host.move_focused_container_to_space(spool_domain::SpaceTarget::Id(target_space), false);
+
+    assert_eq!(
+        outcome,
+        spool_domain::ContainerMoveOutcome::Moved,
+        "moving from Space 3987 back to Space 1 must not read as already-in-target"
+    );
+    let mut target_windows = host.engine.window_ids_for_space(target_space);
+    target_windows.sort_unstable();
+    assert_eq!(target_windows, vec![WindowId(1), WindowId(2)]);
+    assert!(
+        host.engine
+            .window_ids_for_space(source_space)
+            .iter()
+            .all(|window_id| *window_id != WindowId(1)),
+        "the moved window left Space 3987"
+    );
+}
+
 #[test]
 fn moving_a_window_submits_exactly_that_window_once() {
     let (mut host, world, _) = host_with_state();
@@ -22428,8 +22482,7 @@ fn a_floating_window_migrates_as_a_floating_container() {
         Some(RuleApplication::Applied)
     );
     assert_eq!(
-        host.engine
-            .container_space(ContainerId::floating(WindowId(2))),
+        host.engine.window_space(WindowId(2)),
         Some(SpaceId(2)),
         "a floating window keeps its layer while changing Space"
     );
