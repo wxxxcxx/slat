@@ -141,7 +141,7 @@ pub fn check(path: &Path) -> Result<LayoutConfig, ConfigFileError> {
     Ok(check_document(path)?.layout)
 }
 
-pub(crate) fn check_document(path: &Path) -> Result<ConfigDocument, ConfigFileError> {
+pub fn check_document(path: &Path) -> Result<ConfigDocument, ConfigFileError> {
     if !path.exists() {
         return Err(ConfigFileError::new(format!(
             "no config file at {}",
@@ -339,6 +339,29 @@ mod tests {
             fs::read_to_string(&path).unwrap(),
             "containerPadding = 'wide'\n"
         );
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn check_document_reads_the_window_rules_kill_switch_from_the_selected_file() {
+        let directory = temp_dir("check-rules");
+        let path = directory.join("config.toml");
+        fs::write(
+            &path,
+            "[windowRules]\nenabled = false\nrules = [{ name = 'x', match = { appName = 'X' }, action = { floating = true } }]\n",
+        )
+        .unwrap();
+
+        // A fresh load is what a daemon restart does: the switch is still off.
+        let document = super::check_document(&path).unwrap();
+        assert!(!document.rule_set.enabled);
+        assert_eq!(document.rule_set.rules.len(), 1);
+
+        fs::write(&path, "[windowRules]\nenabled = true\n").unwrap();
+        let document = super::check_document(&path).unwrap();
+        assert!(document.rule_set.enabled);
+        assert!(document.rule_set.rules.is_empty());
+
         fs::remove_dir_all(directory).unwrap();
     }
 

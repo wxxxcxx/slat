@@ -13,4 +13,7 @@ pub use protocol::{
     DumpSpace, DumpSpaceKind, DumpWindow,
 };
 pub use protocol::{EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse};
+pub use protocol::{
+    RuleDecisionReport, RuleExplainReport, RuleFactReport, RuleFactsReport, RuleUndoReport,
+};
 pub use server::{AfterResponse, ReceiveOutcome, RpcConnection, RpcServer};

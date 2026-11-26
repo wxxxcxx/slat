@@ -1154,11 +1154,11 @@ fn quit() -> i32 {
     0
 }
 
-fn request(method: RPCMethod) -> RPCRequest {
+pub(crate) fn request(method: RPCMethod) -> RPCRequest {
     RPCRequest::with_method(format!("cli-{}", std::process::id()), method)
 }
 
-fn socket_path() -> PathBuf {
+pub(crate) fn socket_path() -> PathBuf {
     std::env::var_os("SPOOL_SOCKET_PATH")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("/tmp/spool.sock"))
@@ -1187,7 +1187,8 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   reconcile         Reconcile system facts without rebuilding the existing layout (default: ⌥⌘R)
   toggle            Toggle tiling on/off (enable / pause)
   toggleFloating    Toggle the focused window between the Window Chain and Floating Layer
-  rescue            Recall all offscreen windows back to screen center
+  rescue            Recall all offscreen windows back to screen center (does not
+                    return a window a rule moved to another Space; use rules undo)
   swap <dir>        Swap the focused tiling container with its nearest directional neighbour
   swap <id1> <id2>  Swap two tiling container subtrees by ContainerID
   tree [--json]     Show initialized Spaces, ContainerIDs, focus, and trees
@@ -1204,8 +1205,13 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   quit              Gracefully terminate the running daemon
   rpc <method> [k:v] Send a custom JSON-RPC request over the local IPC socket
 
-Rules Commands (read the same config file, no daemon needed):
+Rules Commands (list reads the same config file, no daemon needed):
   rules list        Print the window rules in effect, in matching order
+  rules explain <window-id>
+                    Show one window's live facts, matched rule and application state
+  rules undo <window-id>
+                    Move a rule-moved window back to its visible Space and clear
+                    its rule state (also works after a daemon restart)
 
 Config Commands (read ~/.config/spool/init.lua, config.toml, config.yaml, config.yml or
 config.json, no daemon needed):
@@ -1301,6 +1307,16 @@ mod tests {
             "{HELP}"
         );
         assert!(HELP.contains("status [--windows] [--json]"), "{HELP}");
+    }
+
+    #[test]
+    fn help_lists_the_rule_recovery_commands_and_distinguishes_rescue() {
+        assert!(HELP.contains("rules explain <window-id>"), "{HELP}");
+        assert!(HELP.contains("rules undo <window-id>"), "{HELP}");
+        assert!(
+            HELP.contains("does not\n                    return a window a rule moved"),
+            "rescue must not claim rules-undo coverage: {HELP}"
+        );
     }
 
     #[test]

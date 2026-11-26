@@ -23677,6 +23677,362 @@ fn a_follow_verification_failure_restores_the_source_space() {
 }
 
 #[test]
+fn rules_explain_reports_the_matched_rule_and_matches_the_dump() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "scripted-floats",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    let explain = host.explain_rule_window(WindowId(2));
+    assert_eq!(explain.exists, Some(true));
+    assert!(explain.managed);
+    assert!(explain.rules_enabled);
+    assert!(!explain.undone);
+    let decision = explain.decision.expect("a decision was recorded");
+    assert_eq!(
+        decision.rule,
+        Some(spool_ipc::DumpRule {
+            index: 1,
+            name: Some("scripted-floats".into()),
+            action: "floating".into(),
+        })
+    );
+    assert_eq!(decision.application.as_deref(), Some("applied"));
+    let facts = explain.facts.expect("live facts are readable");
+    assert_eq!(facts.app_name.value.as_deref(), Some("Scripted"));
+    assert!(
+        facts.bundle_id.known,
+        "the scripted pid answers a readable (absent) bundle id"
+    );
+    assert_eq!(facts.bundle_id.value, None);
+
+    // The `rule` field in `status --windows` is the same decision.
+    let dump = host.dump_snapshot();
+    let window = dump
+        .displays
+        .iter()
+        .flat_map(|display| &display.spaces)
+        .flat_map(|space| &space.windows)
+        .find(|window| window.window_id == 2)
+        .expect("the floating window is in the dump");
+    assert_eq!(window.rule, decision.rule);
+    assert_eq!(
+        window.rule_application.as_deref(),
+        decision.application.as_deref()
+    );
+}
+
+#[test]
+fn rules_explain_distinguishes_no_match_unmanaged_not_found_and_unreadable() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                bundle_id: Some("com.example.never".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    // A window that existed at startup was never adopted; its NoMatch is the
+    // baseline, not a rule evaluation.
+    let existing = host.explain_rule_window(WindowId(1));
+    assert!(matches!(
+        &existing.decision,
+        Some(report) if report.rule.is_none()
+    ));
+    assert!(
+        existing
+            .notes
+            .iter()
+            .any(|note| note.contains("adoptExisting=false")),
+        "{:?}",
+        existing.notes
+    );
+
+    let evaluated = host.explain_rule_window(WindowId(2));
+    assert!(matches!(
+        &evaluated.decision,
+        Some(report) if report.rule.is_none()
+    ));
+    assert!(
+        !evaluated
+            .notes
+            .iter()
+            .any(|note| note.contains("adoptExisting=false")),
+        "a new window was evaluated normally: {:?}",
+        evaluated.notes
+    );
+
+    let missing = host.explain_rule_window(WindowId(999));
+    assert_eq!(missing.exists, Some(false));
+    assert!(!missing.managed);
+    assert!(missing.facts.is_none());
+
+    desktop
+        .state()
+        .borrow_mut()
+        .unreadable_live_windows
+        .insert(WindowId(2));
+    let unreadable = host.explain_rule_window(WindowId(2));
+    assert_eq!(unreadable.exists, None, "an unreadable read is not absence");
+    assert!(unreadable.facts.is_none());
+    assert!(
+        unreadable
+            .notes
+            .iter()
+            .any(|note| note.contains("unreadable")),
+        "{:?}",
+        unreadable.notes
+    );
+}
+
+fn moved_window_host(
+    scenario: ScriptedScenario,
+    desktop: &ScriptedDesktop,
+) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "send-to-two",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    host.sync_windows();
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(2)),
+        "fixture: the rule move is committed"
+    );
+    host
+}
+
+#[test]
+fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = moved_window_host(scenario, &desktop);
+    assert!(host.rule_decisions.contains(WindowId(2)));
+    desktop.state().borrow_mut().move_applies_membership = true;
+
+    let report = host.undo_rule_window(WindowId(2));
+
+    assert_eq!(report.outcome, "moved");
+    assert_eq!(report.target_space, Some(1));
+    assert_eq!(report.from_space, Some(2));
+    assert!(report.cleared_decision);
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(1)),
+        "engine membership follows the confirmed platform move"
+    );
+    assert_eq!(
+        desktop.state().borrow().window_spaces.get(&WindowId(2)),
+        Some(&vec![SpaceId(1)]),
+        "the platform was asked to move the window back"
+    );
+    assert!(!host.rule_decisions.contains(WindowId(2)));
+    assert!(host.rule_undo_exclusions.contains(&WindowId(2)));
+
+    // A second undo is an explicit no-op instead of a second move.
+    let moves_after_first = desktop.state().borrow().space_moves.len();
+    let second = host.undo_rule_window(WindowId(2));
+    assert_eq!(second.outcome, "alreadyVisible");
+    assert!(!second.cleared_decision);
+    assert_eq!(
+        desktop.state().borrow().space_moves.len(),
+        moves_after_first
+    );
+
+    // The still-matching rule must not move the window straight back.
+    host.sync_windows();
+    host.sync_windows();
+    assert_eq!(
+        desktop.state().borrow().space_moves.len(),
+        moves_after_first
+    );
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+}
+
+#[test]
+fn rules_undo_does_not_need_a_session_decision() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = moved_window_host(scenario, &desktop);
+    // Simulate a daemon restart: the Decision ledger is empty, the window is
+    // still on another Space.
+    host.rule_decisions.remove(WindowId(2));
+    host.rule_move_attempts.remove(&WindowId(2));
+    desktop.state().borrow_mut().move_applies_membership = true;
+
+    let report = host.undo_rule_window(WindowId(2));
+
+    assert_eq!(report.outcome, "moved");
+    assert!(!report.cleared_decision);
+    assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
+}
+
+#[test]
+fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "scripted-floats",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+    assert_eq!(
+        host.engine.rule_class_override(WindowId(2)),
+        Some(WindowClass::Floating)
+    );
+
+    let report = host.undo_rule_window(WindowId(2));
+
+    assert_eq!(report.outcome, "alreadyVisible");
+    assert!(report.cleared_decision);
+    assert!(report.cleared_class_override);
+    assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
+    assert!(!host.rule_decisions.contains(WindowId(2)));
+}
+
+#[test]
+fn rule_diagnostics_emit_one_line_per_episode_and_never_a_title() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![named_rule(
+            "send-to-two",
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+
+    // Episode 1: deferred (fullscreen), then applied once writable.
+    let mut fullscreen = scripted_window(2);
+    fullscreen.is_full_screen = true;
+    desktop.state().borrow_mut().windows.push(fullscreen);
+    host.sync_windows();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .is_full_screen = false;
+    host.sync_windows();
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2)]);
+    host.sync_windows();
+
+    // Episode 2: a move that never confirms ends in exactly one failure.
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(3));
+    for _ in 0..3 {
+        host.sync_windows();
+    }
+    // Repeated ticks add no diagnostic.
+    host.sync_windows();
+    host.sync_windows();
+
+    let decisions = rule_diagnostics(&diagnostics);
+    let rendered = decisions
+        .iter()
+        .map(|event| {
+            (
+                event.fields.get("window").cloned().unwrap_or_default(),
+                event.fields.get("result").cloned().unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        rendered,
+        vec![
+            ("2".into(), "deferred".into()),
+            ("2".into(), "applied".into()),
+            ("3".into(), "failed".into()),
+        ],
+        "{decisions:?}"
+    );
+    for event in &decisions {
+        assert!(
+            event
+                .fields
+                .values()
+                .all(|value| !value.contains("Scripted 2") && !value.contains("Scripted 3")),
+            "window titles never enter diagnostic bodies: {event:?}"
+        );
+    }
+}
+
+#[test]
 fn application_launch_attaches_observation_in_the_launch_batch() {
     let (mut host, _world, _diagnostics, observer) = host_with_state_and_config_and_observer(
         LayoutConfig::default(),

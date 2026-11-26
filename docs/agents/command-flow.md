@@ -138,7 +138,37 @@ spool status --json
 
 `RPCMethod::Dump` is retained even though the CLI has no `dump` subcommand. System probes and the real-machine regression harness send the `dump` RPC directly over Local IPC, and that path must stay a read-only projection of the daemon's cached facts: it must not perform a live AX read or trigger a reconcile. Merging the CLI spelling into `status --windows` removes the second text entry without changing the RPC contract or the rendered layout.
 
-## Pointer and interactive geometry flow
+## Window rules commands
+
+```text
+spool rules list
+  -> spool-config discover + load_startup_document (no daemon)
+  -> canonical match/action order and windowRules.enabled
+
+spool rules explain <window-id>
+  -> RPCMethod::RulesExplain { windowId }
+  -> EngineHost::explain_rule_window: current RuleFacts + session Decision
+  -> read-only; the daemon never records a first-window observation here
+
+spool rules undo <window-id>
+  -> RPCMethod::RulesUndo { windowId }
+  -> EngineHost::undo_rule_window
+     -> visible Space of the window's Owner Display
+     -> WindowSpaceMoving::move_windows_to_space
+     -> live Space membership readback (ADR-0013)
+     -> commit_confirmed_container_move (engine membership)
+     -> clear Decision + rule class override; add a session undo exclusion
+```
+
+`rules undo` is the recovery path for a window a rule moved to another Space.
+`spool rescue` is unchanged: it only recalls off-screen parked windows and must
+not be described as returning another Space's window. Undo depends on live
+window/Space facts, not on the session Decision ledger, so it still works after
+a daemon restart. The undo exclusion keeps a still-matching rule from moving the
+window straight back for the rest of the session (ADR-0032: the user's action
+wins).
+
+
 
 ```text
 SystemPointerInput

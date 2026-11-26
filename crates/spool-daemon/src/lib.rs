@@ -666,6 +666,7 @@ fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
             | RPCMethod::SwitchSpace
             | RPCMethod::MoveContainerToSpace
             | RPCMethod::MoveContainerToDisplay
+            | RPCMethod::RulesUndo
             | RPCMethod::Quit,
         ) => LONG_MAIN_THREAD_RPC_TIMEOUT,
         _ => MAIN_THREAD_RPC_TIMEOUT,
@@ -698,6 +699,7 @@ fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
             | RPCMethod::MoveContainerToSpace
             | RPCMethod::FocusDisplay
             | RPCMethod::MoveContainerToDisplay
+            | RPCMethod::RulesUndo
     )
 }
 
@@ -717,7 +719,7 @@ fn rpc_admission(
     if !settling
         || matches!(
             method,
-            RPCMethod::Status | RPCMethod::Reconcile | RPCMethod::Dump
+            RPCMethod::Status | RPCMethod::Reconcile | RPCMethod::Dump | RPCMethod::RulesExplain
         )
     {
         return RpcAdmission::Handle;
@@ -1081,6 +1083,36 @@ fn dispatch_value(
                 format!("Could not serialize dump snapshot: {error}"),
             ),
         },
+        RPCMethod::RulesExplain => {
+            let Some(window_id) = parse_window_id(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "rulesExplain requires a numeric 'windowId' parameter",
+                );
+            };
+            match serde_json::to_value(engine.explain_rule_window(window_id)) {
+                Ok(report) => RPCResponse::success(request.id.clone(), report),
+                Err(error) => RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Could not serialize rule explanation: {error}"),
+                ),
+            }
+        }
+        RPCMethod::RulesUndo => {
+            let Some(window_id) = parse_window_id(request.params.as_ref()) else {
+                return RPCResponse::failure(
+                    request.id.clone(),
+                    "rulesUndo requires a numeric 'windowId' parameter",
+                );
+            };
+            match serde_json::to_value(engine.undo_rule_window(window_id)) {
+                Ok(report) => RPCResponse::success(request.id.clone(), report),
+                Err(error) => RPCResponse::failure(
+                    request.id.clone(),
+                    format!("Could not serialize rule undo report: {error}"),
+                ),
+            }
+        }
         RPCMethod::SwitchSpace => {
             let Some(target) = parse_space_target(request.params.as_ref(), false) else {
                 return RPCResponse::failure(
@@ -1368,6 +1400,20 @@ fn parse_display_target(
     }
 }
 
+fn parse_window_id(
+    params: Option<&std::collections::HashMap<String, String>>,
+) -> Option<spool_domain::WindowId> {
+    let params = params?;
+    if params.keys().any(|key| key != "windowId") {
+        return None;
+    }
+    params
+        .get("windowId")?
+        .parse::<u32>()
+        .ok()
+        .map(spool_domain::WindowId)
+}
+
 fn parse_follow(params: Option<&std::collections::HashMap<String, String>>) -> Option<bool> {
     match params
         .and_then(|params| params.get("follow"))
@@ -1615,6 +1661,7 @@ mod tests {
             RPCMethod::MoveContainerToSpace,
             RPCMethod::FocusDisplay,
             RPCMethod::MoveContainerToDisplay,
+            RPCMethod::RulesUndo,
         ] {
             assert_eq!(
                 rpc_admission(Some(method), false, reason),
@@ -1627,6 +1674,7 @@ mod tests {
             RPCMethod::Toggle,
             RPCMethod::Tree,
             RPCMethod::Dump,
+            RPCMethod::RulesExplain,
             RPCMethod::Quit,
         ] {
             assert_eq!(
@@ -2054,6 +2102,16 @@ mod tests {
         assert_eq!(
             rpc_admission(Some(RPCMethod::Dump), true, None),
             RpcAdmission::Handle
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::RulesExplain), true, None),
+            RpcAdmission::Handle,
+            "rules explain is a read and stays available while geometry settles"
+        );
+        assert_eq!(
+            rpc_admission(Some(RPCMethod::RulesUndo), true, None),
+            RpcAdmission::Busy,
+            "rules undo writes Space membership and waits for the settle"
         );
         assert_eq!(
             rpc_admission(Some(RPCMethod::Reconcile), true, None),

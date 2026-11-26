@@ -587,6 +587,14 @@ _避免_：rule effect、layout patch（前者与 Layout Effect 混淆，后者�
 引擎对某个窗口评估规则后记录的会话内结果：命中的规则序号与动作，或“未命中”，以及该动作的应用状态。每个窗口只裁决一次，用户后续操作优先；窗口消失或 daemon 重启后失效。
 _避免_：rule match cache、applied rule（前者暗示事实缓存，后者漏掉未命中、延迟与失败）
 
+**Rule Undo（规则撤销）**：
+`spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并清除该窗口的会话内 Rule Decision 与 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；撤销后本会话内规则不再评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue 只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来。
+_避免_：rescue（那只处理离屏停放）、rule rollback（暗示重放规则的其他动作）
+
+**Rule Diagnostics（规则诊断）**：
+Applied / Deferred / Failed 每次状态进入各发一条 `com.spool` / `engine` 诊断，带规则序号与 `name`、窗口 id、动作、结果与可读原因。重复 tick 不重复发同一 episode；窗口标题等私有字段不进正文。
+_避免_：rule log flood（重复 tick 刷屏）、title in log
+
 ### 配置（Configuration）
 
 **init.lua（用户配置）**：

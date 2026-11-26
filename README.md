@@ -71,10 +71,16 @@ resize <dir>      浮动窗口向指定方向扩展/收缩 20px
 reconcile         请求一次 Manual Reconcile，修正系统事实并保留现有布局
 toggle            开启 / 暂停平铺管理
 toggleFloating    焦点窗口在 Window Chain 与 Floating Layer 之间切换
-rescue            把所有离屏窗口召回屏幕中央
+rescue            把所有离屏窗口召回屏幕中央（不处理被规则移到另一个 Space 的窗口，
+                  那种情况用 rules undo）
 swap <dir>        兼容入口：与指定方向上最近的 Tiling Container 交换内容
 swap <id1> <id2>  按 ContainerID 交换两个 Tiling 槽位内容
 tree [--json]     查看 Space、Display、ContainerID、焦点与容器结构
+rules list        打印生效的窗口规则（读同一份配置，不需要 daemon）
+rules explain <window-id>
+                  查看单个窗口的事实、命中的规则与应用状态（需要 daemon）
+rules undo <window-id>
+                  把被规则移到别的 Space 的窗口带回可见 Space 并清除规则状态（需要 daemon）
 space switch <t>  切换 Focus Display 的 Space：next | prev | <space-id>
 space move <t>    把 Focused Container 移到 Space；可选 --follow
 display focus <t> 切换 Focus Display：left | right | up | down | <display-id>
@@ -85,7 +91,7 @@ quit              优雅终止守护进程（先把停放窗口移回屏幕）
 rpc <method> [k:v] 直接发一条 JSON-RPC 请求
 config path       打印选中的配置文件与格式
 config check      求值配置但不碰任何文件
-config effective  打印当前生效的配置路径、格式与解析后的快捷键
+config effective  打印当前生效的配置路径、格式、解析后的快捷键与窗口规则
 config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
 config show --format lua|json|toml|yaml
