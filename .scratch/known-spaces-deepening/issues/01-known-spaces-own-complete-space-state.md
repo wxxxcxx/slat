@@ -81,7 +81,7 @@ pub fn contains_window_in_space(&self, space: SpaceId, window_id: WindowId) -> b
 pub fn managed_window_ids(&self) -> Vec<WindowId>
 pub fn contains_window(&self, window_id: WindowId) -> bool
 pub fn is_floating_container(&self, window_id: WindowId) -> bool
-pub fn container_space(&self, container_id: ContainerId) -> Option<SpaceId>
+pub fn window_container_id(&self, window_id: WindowId) -> Option<(SpaceId, ContainerId)>
 pub fn container_window_ids(&self, space: SpaceId, container_id: ContainerId) -> Option<Vec<WindowId>>
 pub fn focus_owner(&self) -> FocusOwner
 pub fn focused_window_id(&self) -> Option<WindowId>
@@ -129,7 +129,7 @@ pub fn clear_current_layout_memory(&mut self) -> ActiveSpaceOutcome
 pub fn clear_all_layout_memory(&mut self)
 ```
 
-（签名逐字来自源码，仅把 rustfmt 的换行合并成单行。）
+（签名逐字来自源码，仅把 rustfmt 的换行合并成单行。RM-SPACE-002 后原来的 `container_space(container_id)` 已删除：Tiling ContainerID 是 slot 级 Spine id，会跨 Space 重复；Container 与其 Space 改由窗口身份定位，即 `window_space(window_id)` / `window_container_id(window_id)`。）
 
 ### 预先存在的 15 个失败：证据
 
