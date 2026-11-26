@@ -68,6 +68,92 @@ fn shows_any(display: &DisplayInfo, spaces: &[SpaceId]) -> bool {
         .is_some_and(|current| spaces.contains(&current))
 }
 
+/// Which Visible Space may adopt a window, from its live Space list (§2.1).
+///
+/// A Space is Visible when some display reports it as `current_space`. The
+/// window's list and that set are intersected:
+///
+/// - empty: the window is on a Space no display is showing, so no Visible
+///   Space may adopt it;
+/// - one Space: it is the answer;
+/// - more than one (a Space transition can report source and target): the
+///   active display showing one of them decides, then the owning `DisplayId`
+///   order, so two passes agree on the same chain.
+///
+/// Live membership is the only adoption criterion; display geometry is never a
+/// substitute. See [`geometry_hint_display`] for the sole fallback, which
+/// applies when membership cannot be read at all.
+pub fn visible_space_for_window(
+    displays: &[DisplayInfo],
+    window_spaces: &[SpaceId],
+) -> Option<SpaceId> {
+    let mut candidates = window_spaces
+        .iter()
+        .copied()
+        .filter(|space| {
+            displays
+                .iter()
+                .any(|display| display.current_space == Some(*space))
+        })
+        .collect::<Vec<_>>();
+    candidates.sort_unstable();
+    candidates.dedup();
+    match candidates.as_slice() {
+        [] => None,
+        [only] => Some(*only),
+        many => displays
+            .iter()
+            .find(|display| display.is_active && shows_any(display, many))
+            .and_then(|display| display.current_space)
+            .filter(|space| many.contains(space))
+            .or_else(|| {
+                many.iter().copied().min_by(|left, right| {
+                    owning_display_key(displays, *left).cmp(&owning_display_key(displays, *right))
+                })
+            }),
+    }
+}
+
+fn owning_display_key(displays: &[DisplayInfo], space: SpaceId) -> DisplayId {
+    owner_display(displays, space)
+        .map(|display| display.id.clone())
+        .unwrap_or_default()
+}
+
+/// The display whose frame overlaps `bounds` the most.
+///
+/// This is the §2.2 geometry hint, used **only** when live Space membership is
+/// unreadable (ADR-0032: unreadable is not the same as nonexistent). Ties break
+/// by `DisplayId` so repeated passes make the same choice instead of moving a
+/// cross-display window back and forth. Bounds that overlap no display answer
+/// `None`.
+pub fn geometry_hint_display(
+    displays: &[DisplayInfo],
+    bounds: Option<Rect>,
+) -> Option<&DisplayInfo> {
+    let bounds = bounds?;
+    displays
+        .iter()
+        .filter(|display| overlap_area(display.frame, bounds) > 0.0)
+        .max_by(|left, right| {
+            overlap_area(left.frame, bounds)
+                .total_cmp(&overlap_area(right.frame, bounds))
+                .then_with(|| right.id.0.cmp(&left.id.0))
+        })
+}
+
+fn overlap_area(left: Rect, right: Rect) -> f64 {
+    let width = (left.origin.x + left.size.width).min(right.origin.x + right.size.width)
+        - left.origin.x.max(right.origin.x);
+    let height = (left.origin.y + left.size.height).min(right.origin.y + right.size.height)
+        - left.origin.y.max(right.origin.y);
+    if width > 0.0 && height > 0.0 {
+        width * height
+    } else {
+        0.0
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpaceSwitchOutcome {
     Switched,
@@ -185,6 +271,22 @@ mod tests {
         }
     }
 
+    /// A 1000x800 display at `origin_x`, so overlap-based hints are testable.
+    /// It lists only the Space it is currently showing, which is enough for
+    /// every ownership tier that consults a visible Space.
+    fn display_at(id: &str, is_active: bool, current: Option<u64>, origin_x: f64) -> DisplayInfo {
+        DisplayInfo {
+            frame: Rect::new(origin_x, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(origin_x, 25.0, 1000.0, 750.0),
+            ..display_named(
+                id,
+                is_active,
+                current,
+                &current.map(|space| [space]).unwrap_or_default(),
+            )
+        }
+    }
+
     #[test]
     fn owner_display_prefers_the_display_showing_the_space() {
         let displays = [
@@ -285,6 +387,100 @@ mod tests {
             "with no Space shown, the first listing display owns it"
         );
         assert_eq!(super::owner_display_for_any(&displays, &[]), None);
+    }
+
+    #[test]
+    fn visible_space_for_a_window_is_the_only_intersecting_visible_space() {
+        let displays = [
+            display_at("left", true, Some(1), 0.0),
+            display_at("right", false, Some(2), 1000.0),
+        ];
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(2)]),
+            Some(SpaceId(2)),
+            "a window on the inactive display's Space belongs to that Space"
+        );
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(1), SpaceId(2)]),
+            Some(SpaceId(1)),
+            "a transition that reports both Spaces resolves through the active display"
+        );
+    }
+
+    #[test]
+    fn visible_space_for_a_window_is_none_when_no_visible_space_matches() {
+        let displays = [
+            display_at("left", true, Some(1), 0.0),
+            display_at("right", false, Some(2), 1000.0),
+        ];
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(5)]),
+            None,
+            "a window on a background Space has no Visible Space to join"
+        );
+        assert_eq!(super::visible_space_for_window(&displays, &[]), None);
+        assert_eq!(super::visible_space_for_window(&[], &[SpaceId(1)]), None);
+    }
+
+    #[test]
+    fn visible_space_for_a_window_breaks_a_transition_tie_by_display_id() {
+        // Both Spaces are shown, but neither display is active: the winner must
+        // still be the same on every pass, so the owning display id decides.
+        let displays = [
+            display_at("zulu", false, Some(2), 1000.0),
+            display_at("alpha", false, Some(1), 0.0),
+        ];
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(2), SpaceId(1)]),
+            Some(SpaceId(1)),
+            "the alpha display owns Space 1; a stable order beats inventory order"
+        );
+    }
+
+    #[test]
+    fn geometry_hint_is_the_display_with_the_largest_overlap() {
+        let displays = [
+            display_at("left", false, Some(1), 0.0),
+            display_at("right", true, Some(2), 1000.0),
+        ];
+        let mostly_right = Some(Rect::new(900.0, 100.0, 400.0, 300.0));
+        assert_eq!(
+            super::geometry_hint_display(&displays, mostly_right)
+                .map(|display| display.id.0.as_str()),
+            Some("right")
+        );
+        let mostly_left = Some(Rect::new(0.0, 100.0, 400.0, 300.0));
+        assert_eq!(
+            super::geometry_hint_display(&displays, mostly_left)
+                .map(|display| display.id.0.as_str()),
+            Some("left")
+        );
+        assert_eq!(
+            super::geometry_hint_display(&displays, None),
+            None,
+            "no bounds cannot name a display"
+        );
+        assert_eq!(
+            super::geometry_hint_display(&displays, Some(Rect::new(-500.0, 0.0, 10.0, 10.0))),
+            None,
+            "bounds outside every display are not a hint"
+        );
+    }
+
+    #[test]
+    fn geometry_hint_breaks_an_equal_overlap_tie_by_display_id() {
+        let displays = [
+            display_at("zulu", false, Some(2), 1000.0),
+            display_at("alpha", false, Some(1), 0.0),
+        ];
+        // Symmetric across the 1000pt boundary: both displays overlap 200x300.
+        let straddling = Some(Rect::new(800.0, 50.0, 400.0, 300.0));
+        assert_eq!(
+            super::geometry_hint_display(&displays, straddling)
+                .map(|display| display.id.0.as_str()),
+            Some("alpha"),
+            "a tie must not depend on inventory order"
+        );
     }
 
     #[test]

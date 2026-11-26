@@ -5793,6 +5793,278 @@ fn two_display_visible_spaces() -> Vec<DisplayInfo> {
     ]
 }
 
+/// A window whose WindowServer bounds sit on `display`, so the geometry hint
+/// (used only when membership is unreadable) points there.
+fn window_on_display(display: &DisplayInfo, id: WindowId) -> LiveWindow {
+    let mut live = live_window(id);
+    live.window.cg_bounds = Some(display.visible_frame);
+    live.frame = Some(display.visible_frame);
+    live
+}
+
+fn record_frames(world: &Rc<RefCell<TestWorld>>, live: &LiveWindow) {
+    world
+        .borrow_mut()
+        .frames
+        .insert(live.id(), live.frame.unwrap());
+}
+
+/// Adoption is decided by live Space membership: a window that belongs to the
+/// inactive display's Visible Space joins that chain, and the engine's own
+/// Space chain is untouched (§2.1, §2.3).
+#[test]
+fn a_new_window_joins_the_visible_space_its_live_membership_names() {
+    let current = WindowId(41);
+    let new_window = WindowId(42);
+    let (mut host, world, _) = host_with_state();
+    let displays = two_display_visible_spaces();
+    world.borrow_mut().windows = vec![
+        window_on_display(&displays[0], current),
+        window_on_display(&displays[1], new_window),
+    ];
+    let first = world.borrow().windows[0].clone();
+    let second = world.borrow().windows[1].clone();
+    record_frames(&world, &first);
+    record_frames(&world, &second);
+    world.borrow_mut().spaces =
+        HashMap::from([(current, vec![SpaceId(1)]), (new_window, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = displays;
+    // Model the real platform: a display enumerates by CG bounds, not by Space
+    // ownership, so both displays report both windows.
+    world
+        .borrow_mut()
+        .ignore_space_filter_for_display_enumeration = true;
+
+    host.start();
+
+    assert_eq!(
+        host.engine.window_space(new_window),
+        Some(SpaceId(2)),
+        "the new window joins the Visible Space its live membership names"
+    );
+    assert_eq!(
+        host.engine.window_space(current),
+        Some(SpaceId(1)),
+        "the pre-existing window keeps its own chain"
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(1))
+            .map(|tree| tree.all_window_ids()),
+        Some(vec![current]),
+        "the engine's Space chain is unchanged by the new window"
+    );
+    let restored = world.borrow().frames[&new_window];
+    let right = world.borrow().displays[1].visible_frame;
+    assert!(
+        frame_contains_point(
+            right,
+            Point::new(restored.origin.x + 1.0, restored.origin.y + 1.0)
+        ),
+        "the new window is laid out on the display that owns its Space: {restored:?}"
+    );
+}
+
+/// A window whose bounds straddle both displays is reported by both platform
+/// enumerations. Live membership names one Space, so it must appear in exactly
+/// one chain.
+#[test]
+fn a_cross_display_window_joins_only_one_visible_space_chain() {
+    let straddling = WindowId(43);
+    let (mut host, world, _) = host_with_state();
+    let displays = two_display_visible_spaces();
+    let mut live = live_window(straddling);
+    // 800..1400: overlaps the left frame and the right frame.
+    live.window.cg_bounds = Some(Rect::new(800.0, 100.0, 600.0, 400.0));
+    live.frame = live.window.cg_bounds;
+    world.borrow_mut().windows = vec![live.clone()];
+    record_frames(&world, &live);
+    world.borrow_mut().spaces = HashMap::from([(straddling, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = displays;
+    world
+        .borrow_mut()
+        .ignore_space_filter_for_display_enumeration = true;
+
+    host.start();
+
+    assert_eq!(host.engine.window_space(straddling), Some(SpaceId(2)));
+    assert!(
+        !host.engine.contains_window_in_space(SpaceId(1), straddling),
+        "both displays report the window, but only its live Space may hold it"
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(1))
+            .map(|tree| tree.all_window_ids())
+            .unwrap_or_default(),
+        Vec::<WindowId>::new()
+    );
+}
+
+/// A window on a Space no display shows is left to macOS: no chain, no
+/// geometry, and a diagnostic that says why.
+#[test]
+fn a_window_on_an_invisible_space_is_not_adopted_and_is_diagnosed() {
+    let hidden = WindowId(44);
+    let (mut host, world, diagnostics) = host_with_state();
+    let displays = vec![single_display_with_spaces(1, 2)];
+    let live = window_on_display(&displays[0], hidden);
+    world.borrow_mut().windows = vec![live.clone()];
+    record_frames(&world, &live);
+    world.borrow_mut().spaces = HashMap::from([(hidden, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = displays;
+    world
+        .borrow_mut()
+        .ignore_space_filter_for_display_enumeration = true;
+    let frame_before = world.borrow().frames[&hidden];
+
+    host.start();
+
+    assert_eq!(
+        host.engine.window_space(hidden),
+        None,
+        "a background Space's window is not adopted by the visible Space"
+    );
+    assert_eq!(
+        world.borrow().frames[&hidden],
+        frame_before,
+        "Spool does not move a window it did not adopt"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        0,
+        "adoption on an invisible Space writes no geometry"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "window on a Space that is not visible"
+                && event.fields.get("window") == Some(&hidden.0.to_string())
+        }),
+        "the skipped window is diagnosed: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+/// An unreadable membership read is not evidence that the window has no Space
+/// (ADR-0032). Geometry decides, and the diagnostic says it was a fallback.
+#[test]
+fn an_unreadable_membership_falls_back_to_geometry_and_says_so() {
+    let fallback = WindowId(45);
+    let (mut host, world, diagnostics) = host_with_state();
+    let displays = two_display_visible_spaces();
+    let live = window_on_display(&displays[1], fallback);
+    world.borrow_mut().windows = vec![live.clone()];
+    record_frames(&world, &live);
+    world.borrow_mut().spaces = HashMap::from([(fallback, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = displays;
+    world.borrow_mut().fail_spaces_for = Some(fallback);
+    world
+        .borrow_mut()
+        .ignore_space_filter_for_display_enumeration = true;
+
+    host.start();
+
+    assert_eq!(
+        host.engine.window_space(fallback),
+        Some(SpaceId(2)),
+        "the window joins the Visible Space of the display whose bounds hold it"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "window Space membership unreadable"
+                && event.fields.get("window") == Some(&fallback.0.to_string())
+                && event.fields.get("fallback") == Some(&"display geometry".into())
+        }),
+        "the fallback is labelled, not passed off as a membership fact: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+/// First adoption does not correct the user's placement: a new window that
+/// already sits where its owner display's layout puts it is not written, and
+/// the layout is computed from that display's `visibleFrame` (§2.3).
+#[test]
+fn first_adoption_writes_no_geometry_and_uses_the_owner_display_frame() {
+    let new_window = WindowId(46);
+    let (mut host, world, _) = host_with_state();
+    let displays = two_display_visible_spaces();
+    // The owner display's layout target for a single window: its visible frame
+    // inset by the Space padding (6).
+    let right = displays[1].visible_frame;
+    let target = Rect::new(
+        right.origin.x + 6.0,
+        right.origin.y + 6.0,
+        right.size.width - 12.0,
+        right.size.height - 12.0,
+    );
+    let mut live = live_window(new_window);
+    live.window.cg_bounds = Some(right);
+    live.frame = Some(target);
+    world.borrow_mut().windows = vec![live.clone()];
+    record_frames(&world, &live);
+    world.borrow_mut().spaces = HashMap::from([(new_window, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = displays;
+    world
+        .borrow_mut()
+        .ignore_space_filter_for_display_enumeration = true;
+
+    host.start();
+
+    assert_eq!(host.engine.window_space(new_window), Some(SpaceId(2)));
+    assert_eq!(
+        world.borrow().frames[&new_window],
+        target,
+        "the frame stays on the owning display instead of being pulled left"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        0,
+        "a window already at its owner display's layout target is not rewritten"
+    );
+}
+
+/// Two passes over an unchanged owner must not move the window between chains
+/// or write its geometry again.
+#[test]
+fn a_stable_owner_keeps_its_chain_and_geometry_across_passes() {
+    let stable = WindowId(47);
+    let (mut host, world, _) = host_with_state();
+    let displays = two_display_visible_spaces();
+    let live = window_on_display(&displays[1], stable);
+    world.borrow_mut().windows = vec![live.clone()];
+    record_frames(&world, &live);
+    world.borrow_mut().spaces = HashMap::from([(stable, vec![SpaceId(2)])]);
+    world.borrow_mut().displays = displays;
+    world
+        .borrow_mut()
+        .ignore_space_filter_for_display_enumeration = true;
+    host.start();
+    let writes_after_start = world.borrow().writes;
+    let frame_after_start = world.borrow().frames[&stable];
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert_eq!(
+        host.engine.window_space(stable),
+        Some(SpaceId(2)),
+        "a stable owner never flips between the two Visible Spaces"
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(1))
+            .map(|tree| tree.all_window_ids())
+            .unwrap_or_default(),
+        Vec::<WindowId>::new()
+    );
+    assert_eq!(
+        world.borrow().writes,
+        writes_after_start,
+        "two more passes write nothing"
+    );
+    assert_eq!(world.borrow().frames[&stable], frame_after_start);
+}
+
 fn latest_placements(
     placements: &RecordedPlacements,
     space: SpaceId,

@@ -45,8 +45,8 @@ pub use config::{
     StandInControlsConfig,
 };
 pub use display::{
-    DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, owner_display,
-    owner_display_for_any,
+    DisplayInfo, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, geometry_hint_display,
+    owner_display, owner_display_for_any, visible_space_for_window,
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,

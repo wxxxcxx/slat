@@ -29,7 +29,7 @@ use spool_domain::{
     PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect,
     SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
     SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving, SystemEventObserving,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
+    Window, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
     WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
     WindowWriteError, WindowWriting, backdrop_surfaces, resolve_display_target,
     resolve_space_target, split_handle_placements, surface_window,
@@ -1643,7 +1643,9 @@ where
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                 self.engine.ensure_space(resolved.space);
                 self.engine.switch_space(resolved.space);
-                if !self.adopt_space_if_needed(resolved.space, &resolved.display) {
+                let inventory =
+                    self.inventory_after_space_activation(resolved.space, &resolved.display);
+                if !self.adopt_space_if_needed(resolved.space, &resolved.display, &inventory) {
                     self.defer_reconcile_retry();
                 }
                 self.apply_layout_for(&resolved.display);
@@ -2157,7 +2159,13 @@ where
                             self.engine.ensure_space(target.space);
                             self.engine.switch_space(target.space);
                             self.focus_display_id = Some(target.display.id.clone());
-                            if !self.adopt_space_if_needed(target.space, &target.display) {
+                            let inventory = self
+                                .inventory_after_space_activation(target.space, &target.display);
+                            if !self.adopt_space_if_needed(
+                                target.space,
+                                &target.display,
+                                &inventory,
+                            ) {
                                 self.defer_reconcile_retry();
                             }
                             if !self.verify_window_in_confirmed_space(
@@ -2738,17 +2746,140 @@ where
 
     fn current_managed_live_windows(
         &self,
+        space: spool_domain::SpaceId,
         display: &DisplayInfo,
+        inventory: &[DisplayInfo],
     ) -> Result<Vec<spool_domain::LiveWindow>, String> {
-        self.display_live_windows(display, None, true)
+        let candidates = self.display_window_candidates(display)?;
+        let bounds = candidates
+            .iter()
+            .map(|window| (window.id, window.cg_bounds))
+            .collect::<HashMap<_, _>>();
+        let window_ids = candidates
+            .iter()
+            .map(|window| window.id)
+            .collect::<Vec<_>>();
+        let mut live_windows = Vec::new();
+        for (window_id, live) in self.desktop.live_windows(&window_ids) {
+            let live = match live {
+                Ok(Some(live)) => live,
+                Ok(None) => continue,
+                Err(error) => {
+                    self.report_window_error(
+                        "window fact unreadable",
+                        window_id,
+                        error.to_string(),
+                    );
+                    continue;
+                }
+            };
+            if !live.is_layout_writable() {
+                continue;
+            }
+            if self.window_belongs_to_visible_space(
+                window_id,
+                bounds.get(&window_id).copied().flatten(),
+                display,
+                inventory,
+                space,
+            ) {
+                live_windows.push(live);
+            }
+        }
+        Ok(live_windows)
     }
 
-    fn display_live_windows(
+    /// The §2.1 adoption decision for one window.
+    ///
+    /// Live Space membership decides, and only for exactly one Visible Space.
+    /// Geometry is the fallback when membership cannot be read (ADR-0032:
+    /// unreadable is not "nonexistent"), and then only the display with the
+    /// largest overlap may adopt, so the fallback cannot put the same window in
+    /// two chains.
+    fn window_belongs_to_visible_space(
         &self,
+        window_id: WindowId,
+        bounds: Option<Rect>,
         display: &DisplayInfo,
-        required_space: Option<spool_domain::SpaceId>,
-        tolerate_window_errors: bool,
-    ) -> Result<Vec<spool_domain::LiveWindow>, String> {
+        inventory: &[DisplayInfo],
+        space: spool_domain::SpaceId,
+    ) -> bool {
+        match self.desktop.spaces_of_window(window_id) {
+            Ok(Some(spaces)) => match spool_domain::visible_space_for_window(inventory, &spaces) {
+                Some(target) => target == space,
+                None => {
+                    self.report_invisible_space_window(window_id, &spaces);
+                    false
+                }
+            },
+            Ok(None) => self.geometry_claims_window(
+                window_id,
+                bounds,
+                display,
+                inventory,
+                "no Space membership reported",
+            ),
+            Err(error) => self.geometry_claims_window(
+                window_id,
+                bounds,
+                display,
+                inventory,
+                &error.to_string(),
+            ),
+        }
+    }
+
+    /// Whether display geometry makes `display` the hint for an unreadable
+    /// membership read, and the diagnostic that says this was a fallback.
+    fn geometry_claims_window(
+        &self,
+        window_id: WindowId,
+        bounds: Option<Rect>,
+        display: &DisplayInfo,
+        inventory: &[DisplayInfo],
+        reason: &str,
+    ) -> bool {
+        let hint = spool_domain::geometry_hint_display(inventory, bounds);
+        let claims = hint.is_none_or(|hint| hint.id == display.id);
+        if claims {
+            let mut fields = BTreeMap::new();
+            fields.insert("window".into(), window_id.0.to_string());
+            fields.insert("reason".into(), reason.into());
+            fields.insert("fallback".into(), "display geometry".into());
+            self.desktop_diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "window Space membership unreadable",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
+        claims
+    }
+
+    fn report_invisible_space_window(&self, window_id: WindowId, spaces: &[spool_domain::SpaceId]) {
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), window_id.0.to_string());
+        fields.insert(
+            "spaces".into(),
+            spaces
+                .iter()
+                .map(|space| space.0.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            "window on a Space that is not visible",
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// Normal-layer, on-screen windows the platform reports for `display`.
+    ///
+    /// The platform filters by CG-bounds intersection, not by Space ownership
+    /// (spec §2.1), so this list is a candidate set only.
+    fn display_window_candidates(&self, display: &DisplayInfo) -> Result<Vec<Window>, String> {
         let probe_window_ids = crate::debug_seam::system_probe_window_ids();
         let windows = self
             .desktop
@@ -2758,7 +2889,7 @@ where
             )
             .map_err(|error| error.to_string())?;
         let mut seen = BTreeSet::new();
-        let window_ids = windows
+        Ok(windows
             .into_iter()
             .filter(|window| {
                 window.layer == WindowLayer::Normal
@@ -2767,6 +2898,18 @@ where
                         .is_none_or(|ids| ids.contains(&window.id))
                     && seen.insert(window.id)
             })
+            .collect())
+    }
+
+    fn display_live_windows(
+        &self,
+        display: &DisplayInfo,
+        required_space: Option<spool_domain::SpaceId>,
+        tolerate_window_errors: bool,
+    ) -> Result<Vec<spool_domain::LiveWindow>, String> {
+        let window_ids = self
+            .display_window_candidates(display)?
+            .into_iter()
             .map(|window| window.id)
             .collect::<Vec<_>>();
         let mut live_windows = Vec::new();
@@ -2907,10 +3050,10 @@ where
     }
 
     fn sync_visible_spaces_with_snapshot(&mut self, apply_layout: bool) -> VisibleSpaceSync {
-        let visible = match self.visible_spaces() {
-            Ok(visible) => visible,
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
             Err(error) => {
-                self.report_error("visible display Spaces unreadable", error);
+                self.report_error("visible display Spaces unreadable", error.to_string());
                 // A display inventory read is not a membership read. Retrying
                 // it belongs to the display/Space event sources; keeping it
                 // out of the membership retry avoids a stable failure (locked
@@ -2923,6 +3066,7 @@ where
                 };
             }
         };
+        let visible = self.visible_spaces_from(&displays);
         if visible.is_empty() {
             self.report_error(
                 "visible display Spaces unreadable",
@@ -2947,8 +3091,8 @@ where
         self.cancel_pointer_interactions_not_visible(&visible_space_ids);
         let mut complete = true;
         for (space, display) in &visible {
-            complete &= self.adopt_space_if_needed(*space, display);
-            if let Err(error) = self.reconcile_membership(*space, display) {
+            complete &= self.adopt_space_if_needed(*space, display, &displays);
+            if let Err(error) = self.reconcile_membership(*space, display, &displays) {
                 self.report_error("reconcile read failed", error);
                 complete = false;
                 continue;
@@ -3018,12 +3162,23 @@ where
 
     fn visible_spaces(&self) -> Result<Vec<(spool_domain::SpaceId, DisplayInfo)>, String> {
         let displays = self.desktop.displays().map_err(|error| error.to_string())?;
+        Ok(self.visible_spaces_from(&displays))
+    }
+
+    /// The Visible Space inventory implied by one display read.
+    ///
+    /// Split out so a reconcile pass derives its Visible Spaces and the display
+    /// inventory adoption decides against from the same facts.
+    fn visible_spaces_from(
+        &self,
+        displays: &[DisplayInfo],
+    ) -> Vec<(spool_domain::SpaceId, DisplayInfo)> {
         let mut by_space: BTreeMap<spool_domain::SpaceId, DisplayInfo> = BTreeMap::new();
-        for display in &displays {
+        for display in displays {
             let Some(space) = display.current_space else {
                 continue;
             };
-            let owner = spool_domain::owner_display(&displays, space)
+            let owner = spool_domain::owner_display(displays, space)
                 .cloned()
                 .unwrap_or_else(|| display.clone());
             by_space.insert(space, owner);
@@ -3034,7 +3189,37 @@ where
         {
             by_space.insert(space, display);
         }
-        Ok(by_space.into_iter().collect())
+        by_space.into_iter().collect()
+    }
+
+    /// The display inventory adoption decides against immediately after a
+    /// command activated `space` on `display`. The platform inventory can
+    /// still report the Space being left, so this pins the pair the command
+    /// just established instead of adopting against stale facts.
+    fn inventory_after_space_activation(
+        &self,
+        space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+    ) -> Vec<DisplayInfo> {
+        let mut displays = self.desktop.displays().unwrap_or_default();
+        if displays.is_empty() {
+            displays.push(display.clone());
+        }
+        match displays
+            .iter_mut()
+            .find(|candidate| candidate.id == display.id)
+        {
+            Some(pinned) => {
+                pinned.frame = display.frame;
+                pinned.visible_frame = display.visible_frame;
+                pinned.current_space = Some(space);
+            }
+            None => displays.push(DisplayInfo {
+                current_space: Some(space),
+                ..display.clone()
+            }),
+        }
+        displays
     }
 
     fn target_display(&self) -> Option<DisplayInfo> {
@@ -3101,6 +3286,7 @@ where
         &mut self,
         active_space: spool_domain::SpaceId,
         display: &DisplayInfo,
+        inventory: &[DisplayInfo],
     ) -> bool {
         // Stand-ins are transient windows tied to their own Space. Keep them
         // alive while switching so returning to a Space can reuse them; only
@@ -3118,7 +3304,8 @@ where
         {
             return true;
         }
-        let live_windows = match self.current_managed_live_windows(display) {
+        let live_windows = match self.current_managed_live_windows(active_space, display, inventory)
+        {
             Ok(windows) => windows,
             Err(error) => {
                 self.report_error("first visit to Space unreadable", error);
@@ -3143,8 +3330,10 @@ where
         &mut self,
         current_space: spool_domain::SpaceId,
         display: &DisplayInfo,
+        inventory: &[DisplayInfo],
     ) -> Result<(), String> {
-        let current_windows = self.current_managed_live_windows(display)?;
+        let current_windows =
+            self.current_managed_live_windows(current_space, display, inventory)?;
         let current_ids = current_windows
             .iter()
             .map(spool_domain::LiveWindow::id)
@@ -3244,10 +3433,20 @@ where
             }
 
             match self.desktop.spaces_of_window(window_id) {
-                Ok(Some(spaces)) if !spaces.is_empty() && spaces.contains(&current_space) => {}
+                Ok(Some(spaces))
+                    if spool_domain::visible_space_for_window(inventory, &spaces)
+                        == Some(current_space) => {}
+                // A window that left this Space joins the one Visible Space
+                // its live membership names, never `spaces.first()`: a Space
+                // transition can report the source first. With no Visible
+                // Space claiming it, the first listed Space keeps its slot in
+                // the background chain, which the initialized-Space pass then
+                // finds if it already exists.
                 Ok(Some(spaces)) => {
                     let was_floating = self.engine.is_floating_container(window_id);
-                    if let Some(target_space) = spaces.first().copied() {
+                    let target = spool_domain::visible_space_for_window(inventory, &spaces)
+                        .or_else(|| spaces.first().copied());
+                    if let Some(target_space) = target {
                         moves.push((window_id, target_space, was_floating));
                     }
                     removals.push(window_id);
@@ -3274,11 +3473,13 @@ where
                 self.engine
                     .insert_floating_into_initialized_space(target_space, window_id);
             } else {
-                self.engine.insert_into_initialized_space(
-                    target_space,
-                    window_id,
-                    display.visible_frame,
-                );
+                // The layout this window joins belongs to the display showing
+                // the target Space, not the one that just lost it (§2.3).
+                let bounds = spool_domain::owner_display(inventory, target_space)
+                    .map(|owner| owner.visible_frame)
+                    .unwrap_or(display.visible_frame);
+                self.engine
+                    .insert_into_initialized_space(target_space, window_id, bounds);
             }
         }
 
@@ -3320,15 +3521,28 @@ where
                     Some(Ok(Some(_))) | None => {}
                 }
                 match self.desktop.spaces_of_window(window_id) {
-                    Ok(Some(spaces)) if spaces.contains(&space) => {}
                     Ok(Some(spaces)) => {
+                        let visible_target =
+                            spool_domain::visible_space_for_window(inventory, &spaces);
+                        let belongs = match visible_target {
+                            Some(target) => target == space,
+                            // No Visible Space claims it, so an initialized
+                            // background Space keeps the window it holds.
+                            None => spaces.contains(&space),
+                        };
+                        if belongs {
+                            continue;
+                        }
                         let was_floating = self.engine.is_floating_container(window_id);
-                        if was_floating
-                            && let Some(target_space) = spaces
-                                .iter()
-                                .copied()
-                                .find(|candidate| initialized_spaces_now.contains(candidate))
-                        {
+                        let target = visible_target
+                            .filter(|target| initialized_spaces_now.contains(target))
+                            .or_else(|| {
+                                spaces
+                                    .iter()
+                                    .copied()
+                                    .find(|candidate| initialized_spaces_now.contains(candidate))
+                            });
+                        if was_floating && let Some(target_space) = target {
                             floating_moves.push((window_id, target_space));
                         }
                         removals.push(window_id);
@@ -3360,7 +3574,6 @@ where
         // intentionally deferred until that Space becomes visible.
         let initialized = self.engine.initialized_spaces();
         if !initialized.is_empty() {
-            let displays = self.desktop.displays().unwrap_or_default();
             for window in &all_open {
                 let Some(Ok(Some(live))) = all_open_live.get(&window.id) else {
                     continue;
@@ -3374,10 +3587,11 @@ where
                 let Ok(Some(spaces)) = self.desktop.spaces_of_window(window.id) else {
                     continue;
                 };
-                for target_space in spaces
-                    .into_iter()
-                    .filter(|space| initialized.contains(space))
-                {
+                let visible_target = spool_domain::visible_space_for_window(inventory, &spaces);
+                for target_space in spaces.into_iter().filter(|space| {
+                    initialized.contains(space)
+                        && visible_target.is_none_or(|target| target == *space)
+                }) {
                     if self
                         .engine
                         .contains_window_in_space(target_space, window.id)
@@ -3389,14 +3603,8 @@ where
                             .insert_floating_into_initialized_space(target_space, window.id);
                         continue;
                     }
-                    let bounds = displays
-                        .iter()
-                        .find(|candidate| {
-                            candidate.spaces.as_ref().is_some_and(|spaces| {
-                                spaces.iter().any(|space| space.id == target_space)
-                            })
-                        })
-                        .map(|candidate| candidate.visible_frame)
+                    let bounds = spool_domain::owner_display(inventory, target_space)
+                        .map(|owner| owner.visible_frame)
                         .unwrap_or(display.visible_frame);
                     self.engine
                         .insert_into_initialized_space(target_space, window.id, bounds);
