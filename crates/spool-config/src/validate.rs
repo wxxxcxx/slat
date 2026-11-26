@@ -11,8 +11,9 @@ use crate::value::{ConfigValue, ObjectEntry, SourceSpan, ValueKind, field_path, 
 use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
     KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleAction, RuleMatch, RuleSet, RuleSpaceTarget, Size,
-    SpaceId, StandInControlsConfig, TitlePattern, WindowRule,
+    RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleAction, RuleMatch, RuleSet, RuleSpaceTarget,
+    SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceId, SpaceSwitchAnimation, StandInControlsConfig,
+    TitlePattern, WindowRule,
 };
 use std::collections::HashMap;
 
@@ -106,6 +107,14 @@ pub(crate) fn validate_document(
         Some(value) => validator.ratio_step(value)?,
         None => built_in.ratio_step,
     };
+    let space_switch_animation = match Validator::field(entries, "spaceSwitchAnimation") {
+        Some(value) => validator.space_switch_animation(value)?,
+        None => built_in.space_switch_animation,
+    };
+    let space_stretch_duration_ms = match Validator::field(entries, "spaceStretchDurationMs") {
+        Some(value) => validator.space_stretch_duration_ms(value)?,
+        None => built_in.space_stretch_duration_ms,
+    };
     let key_bindings = validator.key_bindings(entries)?;
     let rule_set = validator.window_rules(entries)?;
 
@@ -124,6 +133,8 @@ pub(crate) fn validate_document(
             standin_controls,
             ratio_presets,
             ratio_step,
+            space_switch_animation,
+            space_stretch_duration_ms,
             key_bindings,
         },
         rule_set,
@@ -554,6 +565,37 @@ impl Validator<'_> {
             ));
         }
         Ok(number)
+    }
+
+    fn space_switch_animation(
+        &self,
+        value: &ConfigValue,
+    ) -> Result<SpaceSwitchAnimation, ConfigError> {
+        let path = "spaceSwitchAnimation";
+        let text = self.string(value, path)?;
+        SpaceSwitchAnimation::parse(&text).ok_or_else(|| {
+            self.value_error(
+                value,
+                path,
+                format!("expected one of system, stretch, instant, found \"{text}\""),
+            )
+        })
+    }
+
+    fn space_stretch_duration_ms(&self, value: &ConfigValue) -> Result<u32, ConfigError> {
+        let path = "spaceStretchDurationMs";
+        let number = self.whole_number(value, path)?;
+        if number < 0 || number > SPACE_STRETCH_DURATION_MAX_MS as i64 {
+            return Err(self.value_error(
+                value,
+                path,
+                format!(
+                    "expected an integer from 0 through {}, found {number}",
+                    SPACE_STRETCH_DURATION_MAX_MS
+                ),
+            ));
+        }
+        Ok(number as u32)
     }
 
     fn loop_hz(&self, value: &ConfigValue) -> Result<u32, ConfigError> {

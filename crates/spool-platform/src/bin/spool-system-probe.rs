@@ -584,7 +584,11 @@ fn run_space_request(request: SpaceRequest) -> ! {
                 std::process::exit(3);
             }
             let display_id = DisplayId(display.clone());
-            let outcome = desktop.switch_space(space, &display_id);
+            let outcome = desktop.switch_space(
+                space,
+                &display_id,
+                spool_domain::SpaceSwitchAnimation::System,
+            );
             let (after_displays, after_active, after_error) = match read_space_state(&desktop) {
                 Ok((displays, active)) => (displays, active, None),
                 Err(error) => (Vec::new(), None, Some(error)),
@@ -2031,7 +2035,11 @@ fn probe_space_switch(
         return Ok(false);
     };
 
-    let outcome = desktop.switch_space(target, &display.id);
+    let outcome = desktop.switch_space(
+        target,
+        &display.id,
+        spool_domain::SpaceSwitchAnimation::System,
+    );
     pump_main_loop(Duration::from_millis(700));
     let target_observed = desktop
         .current_space(&display.id)
@@ -2042,7 +2050,11 @@ fn probe_space_switch(
             .map_err(|error| ProbeFailure::Failed(format!("target active Space: {error}")))?
             == Some(target);
 
-    let restore = desktop.switch_space(original, &display.id);
+    let restore = desktop.switch_space(
+        original,
+        &display.id,
+        spool_domain::SpaceSwitchAnimation::System,
+    );
     pump_main_loop(Duration::from_millis(700));
     let original_observed = desktop
         .current_space(&display.id)

@@ -239,7 +239,11 @@ const SWIPE_PROGRESS: objc2_core_graphics::CGEventField = objc2_core_graphics::C
 const SWIPE_POSITION_X: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(125);
 const SWIPE_VELOCITY_X: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(129);
 const GESTURE_PHASE: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(132);
+// The system-transport chord helpers below stay unused until the `system`
+// mode lands in the next slice; keep them compiled rather than deleting them.
+#[allow(dead_code)]
 const LEFT_ARROW_KEYCODE: u16 = 0x7b;
+#[allow(dead_code)]
 const RIGHT_ARROW_KEYCODE: u16 = 0x7c;
 
 /// `kCGSEventDockControl`: the event the Dock reads the swipe from.
@@ -293,16 +297,23 @@ const MENU_BAR_LAYER: i32 = 24;
 /// bookkeeping, and the WindowServer keeps compositing the departed Space next
 /// to the new one. A failure is reported as a failure; there is no quiet
 /// fallback that could leave that state behind (ADR-0033, pending).
-pub(crate) fn switch_space(space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
-    switch_space_with_transport(space, display, false)
+/// `mode` is the configured transition; the mode-specific event sequences
+/// arrive in later slices, so this seam currently posts the same swipe for all
+/// three values.
+pub(crate) fn switch_space(
+    space: SpaceId,
+    display: &DisplayId,
+    mode: spool_domain::SpaceSwitchAnimation,
+) -> SpaceSwitchOutcome {
+    switch_space_with_transport(space, display, mode)
 }
 
-/// `animate` selects the archived animated transport (`Ctrl+Fn+←/→`). No config
-/// option is wired to it yet; the product always uses the non-animated swipe.
+/// All modes share inventory, delta and readback; only step 3 (the synthesized
+/// events) will diverge once the system and stretch transports land.
 fn switch_space_with_transport(
     space: SpaceId,
     display: &DisplayId,
-    animate: bool,
+    _mode: spool_domain::SpaceSwitchAnimation,
 ) -> SpaceSwitchOutcome {
     let inventory = match managed_display_spaces() {
         Ok(inventory) => inventory,
@@ -343,11 +354,7 @@ fn switch_space_with_transport(
     if !crate::accessibility::accessibility_granted() {
         return SpaceSwitchOutcome::Unsupported;
     }
-    let posted = if animate {
-        post_animated_space_shortcut(delta)
-    } else {
-        post_native_space_gesture(delta)
-    };
+    let posted = post_native_space_gesture(delta);
     if !posted {
         return SpaceSwitchOutcome::Unsupported;
     }
@@ -589,6 +596,7 @@ impl LeBytes for i32 {
 }
 
 /// The animated transport's key chord for one step.
+#[allow(dead_code)]
 fn space_shortcut(delta: isize) -> Option<(u16, CGEventFlags)> {
     if delta == 0 {
         return None;
@@ -604,6 +612,7 @@ fn space_shortcut(delta: isize) -> Option<(u16, CGEventFlags)> {
     ))
 }
 
+#[allow(dead_code)]
 fn post_animated_space_shortcut(delta: isize) -> bool {
     let Some((keycode, flags)) = space_shortcut(delta) else {
         return true;

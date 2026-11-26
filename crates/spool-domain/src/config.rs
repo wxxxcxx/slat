@@ -12,6 +12,40 @@ pub const DEFAULT_RATIO_STEP: f64 = 0.05;
 /// Default cycle presets, expressed as the focused window's own share.
 pub const DEFAULT_RATIO_PRESETS: [f64; 7] = [0.2, 1.0 / 3.0, 0.382, 0.5, 0.618, 2.0 / 3.0, 0.8];
 
+/// How a Space Switch synthesizes its system transition.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpaceSwitchAnimation {
+    System,
+    Stretch,
+    Instant,
+}
+
+impl SpaceSwitchAnimation {
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "system" => Some(Self::System),
+            "stretch" => Some(Self::Stretch),
+            "instant" => Some(Self::Instant),
+            _ => None,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::System => "system",
+            Self::Stretch => "stretch",
+            Self::Instant => "instant",
+        }
+    }
+}
+
+/// The mode in force when no `spaceSwitchAnimation` is configured.
+pub const SPACE_SWITCH_ANIMATION_DEFAULT: SpaceSwitchAnimation = SpaceSwitchAnimation::System;
+/// The single runtime default for `spaceStretchDurationMs`.
+pub const SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS: u32 = 250;
+/// Inclusive upper bound for `spaceStretchDurationMs`.
+pub const SPACE_STRETCH_DURATION_MAX_MS: u32 = 1000;
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutPadding {
     pub top: f64,
@@ -168,6 +202,10 @@ pub struct LayoutConfig {
     pub ratio_presets: Vec<f64>,
     /// Focused-share delta applied by the grow/shrink shortcuts.
     pub ratio_step: f64,
+    /// Which synthesized transition a Space Switch uses.
+    pub space_switch_animation: SpaceSwitchAnimation,
+    /// Milliseconds of Stretched Swipe; only used by `Stretch`.
+    pub space_stretch_duration_ms: u32,
     pub key_bindings: Vec<KeyBinding>,
 }
 
@@ -187,6 +225,8 @@ impl Default for LayoutConfig {
             standin_controls: StandInControlsConfig::default(),
             ratio_presets: DEFAULT_RATIO_PRESETS.to_vec(),
             ratio_step: DEFAULT_RATIO_STEP,
+            space_switch_animation: SPACE_SWITCH_ANIMATION_DEFAULT,
+            space_stretch_duration_ms: SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
             key_bindings: Vec::new(),
         }
     }
@@ -194,7 +234,41 @@ impl Default for LayoutConfig {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_RATIO_PRESETS, LayoutConfig};
+    use super::{
+        DEFAULT_RATIO_PRESETS, LayoutConfig, SPACE_STRETCH_DURATION_MAX_MS,
+        SPACE_SWITCH_ANIMATION_DEFAULT, SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        SpaceSwitchAnimation,
+    };
+
+    #[test]
+    fn space_switch_animation_modes_round_trip_their_config_strings() {
+        for (mode, text) in [
+            (SpaceSwitchAnimation::System, "system"),
+            (SpaceSwitchAnimation::Stretch, "stretch"),
+            (SpaceSwitchAnimation::Instant, "instant"),
+        ] {
+            assert_eq!(mode.as_str(), text);
+            assert_eq!(SpaceSwitchAnimation::parse(text), Some(mode));
+        }
+        assert_eq!(SpaceSwitchAnimation::parse("System"), None);
+        assert_eq!(SpaceSwitchAnimation::parse("animated"), None);
+    }
+
+    #[test]
+    fn space_switch_animation_defaults_and_range_do_not_drift() {
+        assert_eq!(SPACE_SWITCH_ANIMATION_DEFAULT, SpaceSwitchAnimation::System);
+        assert_eq!(SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, 250);
+        assert_eq!(SPACE_STRETCH_DURATION_MAX_MS, 1000);
+        let config = LayoutConfig::default();
+        assert_eq!(
+            config.space_switch_animation,
+            SPACE_SWITCH_ANIMATION_DEFAULT
+        );
+        assert_eq!(
+            config.space_stretch_duration_ms,
+            SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS
+        );
+    }
 
     #[test]
     fn layout_defaults_do_not_drift_while_config_is_reworked() {

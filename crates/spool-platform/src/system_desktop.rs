@@ -884,8 +884,13 @@ impl WindowSpaceMoving for SystemDesktop {
 }
 
 impl SpaceSwitching for SystemDesktop {
-    fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
-        let outcome = super::skylight::switch_space(space, display);
+    fn switch_space(
+        &self,
+        space: SpaceId,
+        display: &DisplayId,
+        mode: spool_domain::SpaceSwitchAnimation,
+    ) -> SpaceSwitchOutcome {
+        let outcome = super::skylight::switch_space(space, display, mode);
         self.invalidate_window_snapshot(InvalidationScope::Inventory);
         outcome
     }

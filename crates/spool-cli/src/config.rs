@@ -11,7 +11,10 @@ const CONFIG_USAGE: &str = "Usage:
   spool config reset     Back up the current config and replace it with the bundled default
   spool config show      Print the bundled default config
   spool config show --format lua|json|toml|yaml
-                         Render the bundled default in that format";
+                         Render the bundled default in that format
+
+Top-level keys that are misspelled are ignored (their defaults stay in
+effect). Check `spool config effective` after editing a key name.";
 
 pub(crate) fn run(args: &[String]) -> i32 {
     let Some(command) = args.first().map(String::as_str) else {
@@ -56,6 +59,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
                     let format = discovery.selected_format();
                     println!("config: {}", path.display());
                     println!("format: {}", format.as_str());
+                    println!(
+                        "spaceSwitchAnimation: {}",
+                        document.layout.space_switch_animation.as_str()
+                    );
+                    println!(
+                        "spaceStretchDurationMs: {}",
+                        document.layout.space_stretch_duration_ms
+                    );
                     println!("keys: {}", document.layout.key_bindings.len());
                     for binding in document.layout.key_bindings {
                         println!("  {} -> {}", binding.chord, binding.command.summary());

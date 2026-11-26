@@ -936,7 +936,11 @@ fn restore_probe_window(
             }
         }
     }
-    match desktop.switch_space(source_space, &source_display.id) {
+    match desktop.switch_space(
+        source_space,
+        &source_display.id,
+        spool_domain::SpaceSwitchAnimation::System,
+    ) {
         spool_domain::SpaceSwitchOutcome::Switched | spool_domain::SpaceSwitchOutcome::Noop => {}
         spool_domain::SpaceSwitchOutcome::Unsupported
         | spool_domain::SpaceSwitchOutcome::Failed => {

@@ -45,6 +45,8 @@ pub struct ScriptedDesktopState {
     /// One outcome per `switch_space` call, consumed in order; the call after
     /// the script runs out answers `Switched`.
     pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
+    /// Transition modes passed to `switch_space`, in call order.
+    pub space_switch_modes: Vec<spool_domain::SpaceSwitchAnimation>,
     /// When true the display-scoped `windows` query ignores Space membership,
     /// like a platform adapter that enumerates every window and leaves the
     /// Space decision to the caller.
@@ -74,6 +76,7 @@ impl Default for ScriptedDesktopState {
             unreadable_window_spaces: std::collections::BTreeSet::new(),
             unreadable_live_windows: std::collections::BTreeSet::new(),
             space_switch_outcomes: std::collections::VecDeque::new(),
+            space_switch_modes: Vec::new(),
             ignore_display_space_filter: false,
             displays: vec![DisplayInfo {
                 id: DisplayId("scripted-display".into()),
@@ -202,8 +205,14 @@ impl PointerWriting for ScriptedDesktop {
 }
 
 impl SpaceSwitching for ScriptedDesktop {
-    fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
+    fn switch_space(
+        &self,
+        space: SpaceId,
+        display: &DisplayId,
+        mode: spool_domain::SpaceSwitchAnimation,
+    ) -> SpaceSwitchOutcome {
         let mut state = self.0.borrow_mut();
+        state.space_switch_modes.push(mode);
         let outcome = state
             .space_switch_outcomes
             .pop_front()

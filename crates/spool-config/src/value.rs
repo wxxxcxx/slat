@@ -86,7 +86,7 @@ impl ConfigValue {
 
 /// Top-level config names. Unknown Lua globals are ignored so that helper
 /// variables and future fields never make an otherwise valid file fail.
-pub(crate) const KNOWN_TOP_LEVEL_FIELDS: [&str; 16] = [
+pub(crate) const KNOWN_TOP_LEVEL_FIELDS: [&str; 18] = [
     "schemaVersion",
     "spacePadding",
     "containerPadding",
@@ -101,6 +101,8 @@ pub(crate) const KNOWN_TOP_LEVEL_FIELDS: [&str; 16] = [
     "focusWrapping",
     "ratioPresets",
     "ratioStep",
+    "spaceSwitchAnimation",
+    "spaceStretchDurationMs",
     "keys",
     "windowRules",
 ];

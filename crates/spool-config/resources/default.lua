@@ -46,6 +46,13 @@ ratioPresets = { 0.2, 1/3, 0.382, 0.5, 0.618, 2/3, 0.8 }
 -- Focused-share delta applied by the ratio grow/shrink shortcuts.
 ratioStep = 0.05
 
+-- Space Switch transition. `system` plays macOS's own transition; `stretch`
+-- plays a controllable swipe of spaceStretchDurationMs milliseconds (0..1000);
+-- `instant` uses the original single-step swipe. Misspelled top-level keys are
+-- ignored, so check `spool config effective` after editing these names.
+spaceSwitchAnimation = "system"
+spaceStretchDurationMs = 250
+
 -- Keybindings. Change the chords, or delete an entry to drop that binding.
 -- Set keys = {} to have no global hotkeys at all.
 keys = {

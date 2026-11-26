@@ -43,7 +43,8 @@ pub use chain::{
 pub use config::{
     BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
     LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
-    StandInControlsConfig,
+    SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
+    SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, SpaceSwitchAnimation, StandInControlsConfig,
 };
 pub use display::{
     DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,

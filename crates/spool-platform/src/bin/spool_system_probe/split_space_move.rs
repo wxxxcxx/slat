@@ -214,7 +214,11 @@ pub(super) fn probe_window_chain_space_move(
         let _ = child.wait();
     }
     restore_window_membership_if_needed(desktop, &[first, second, anchor], source_space);
-    let _ = desktop.switch_space(source_space, &display.id);
+    let _ = desktop.switch_space(
+        source_space,
+        &display.id,
+        spool_domain::SpaceSwitchAnimation::System,
+    );
     let _ = fs::remove_file(&socket);
     result.map(|_| ProbeOutcome::Passed)
 }

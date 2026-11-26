@@ -1,8 +1,9 @@
 //! Capability ports for read-only desktop facts.
 
 use crate::{
-    DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, SpaceSwitchOutcome,
-    Window, WindowFilterOptions, WindowId, WindowLimits, WindowLimitsAvailability,
+    DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, Rect, SpaceId, SpaceSwitchAnimation,
+    SpaceSwitchOutcome, Window, WindowFilterOptions, WindowId, WindowLimits,
+    WindowLimitsAvailability,
 };
 use std::collections::BTreeMap;
 
@@ -442,7 +443,13 @@ pub trait PointerWriting {
 }
 
 pub trait SpaceSwitching {
-    fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome;
+    /// Switch `display` to `space` using the configured transition mode.
+    fn switch_space(
+        &self,
+        space: SpaceId,
+        display: &DisplayId,
+        mode: SpaceSwitchAnimation,
+    ) -> SpaceSwitchOutcome;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

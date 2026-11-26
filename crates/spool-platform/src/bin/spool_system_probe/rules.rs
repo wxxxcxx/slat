@@ -85,7 +85,11 @@ pub(super) fn prepare_probe_space(
         );
         return Ok(ProbeSpacePrep::Ready { original });
     }
-    let outcome = desktop.switch_space(prepared, &display.id);
+    let outcome = desktop.switch_space(
+        prepared,
+        &display.id,
+        spool_domain::SpaceSwitchAnimation::System,
+    );
     pump_main_loop(Duration::from_millis(700));
     let landed = desktop.current_space(&display.id).ok().flatten() == Some(prepared)
         && desktop.active_space().ok().flatten() == Some(prepared);
@@ -153,7 +157,11 @@ pub(super) fn restore_probe_space(desktop: &SystemDesktop, original: SpaceId) {
     if display.current_space == Some(original) {
         return;
     }
-    let outcome = desktop.switch_space(original, &display.id);
+    let outcome = desktop.switch_space(
+        original,
+        &display.id,
+        spool_domain::SpaceSwitchAnimation::System,
+    );
     pump_main_loop(Duration::from_millis(700));
     probe_log!(
         "space_restored=space:{} outcome:{outcome:?} observed:{:?}",

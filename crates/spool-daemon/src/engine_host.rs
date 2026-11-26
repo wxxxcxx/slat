@@ -28,12 +28,13 @@ use spool_domain::{
     LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
     PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, RuleAction,
     RuleApplication, RuleDecision, RuleDecisionLedger, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
-    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
-    SpaceSwitching, SpaceTarget, SplitHandleDrag, StageManagerObserving, SystemEventObserving,
-    Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId, WindowLayer,
-    WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, backdrop_surfaces,
-    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
+    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    StageManagerObserving, SystemEventObserving, Window, WindowClass, WindowFactChange,
+    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
+    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState, WindowWriteError,
+    WindowWriting, backdrop_surfaces, resolve_display_target, resolve_space_target,
+    split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -438,6 +439,9 @@ where
     controls: StandInControlsState,
     /// The window-rule configuration this daemon started with.
     rule_set: RuleSet,
+    /// The configured Space Switch transition mode, passed to the platform at
+    /// every switch entry point.
+    space_switch_animation: SpaceSwitchAnimation,
     /// Session-level rule decisions: one per window, never persisted.
     rule_decisions: RuleDecisionLedger,
     /// Session-level pid -> first window observed. `firstWindowOfApp` is
@@ -671,6 +675,7 @@ where
     G: DiagnosticsReporting,
 {
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
+        let space_switch_animation = config.space_switch_animation;
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
@@ -745,6 +750,7 @@ where
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
             rule_set: RuleSet::default(),
+            space_switch_animation,
             rule_decisions: RuleDecisionLedger::new(),
             first_window_by_pid: BTreeMap::new(),
             rule_baseline_ready: false,
@@ -2431,7 +2437,11 @@ where
         source_space: spool_domain::SpaceId,
         source_display: &DisplayInfo,
     ) {
-        match self.desktop.switch_space(source_space, &source_display.id) {
+        match self.desktop.switch_space(
+            source_space,
+            &source_display.id,
+            self.space_switch_animation,
+        ) {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
             SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
                 self.report_error(
@@ -4982,7 +4992,10 @@ where
         target_space: SpaceId,
         display: &DisplayInfo,
     ) -> Result<(), SpaceSwitchOutcome> {
-        match self.desktop.switch_space(target_space, &display.id) {
+        match self
+            .desktop
+            .switch_space(target_space, &display.id, self.space_switch_animation)
+        {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                 self.engine.ensure_space(target_space);
                 self.engine.switch_space(target_space);

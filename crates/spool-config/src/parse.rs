@@ -166,6 +166,16 @@ mod tests {
         assert_eq!(config.backdrop, defaults.backdrop);
         assert_eq!(config.ratio_presets, defaults.ratio_presets);
         assert_eq!(config.ratio_step, 0.05);
+        assert_eq!(
+            config.space_switch_animation,
+            defaults.space_switch_animation
+        );
+        assert_eq!(
+            config.space_stretch_duration_ms,
+            defaults.space_stretch_duration_ms
+        );
+        assert_eq!(config.space_switch_animation.as_str(), "system");
+        assert_eq!(config.space_stretch_duration_ms, 250);
         assert_eq!(config.key_bindings.len(), 50);
         let chords = config
             .key_bindings
@@ -522,7 +532,53 @@ mod tests {
         );
         assert_eq!(config.container_padding, 10.0);
         assert_eq!(config.focus_wrapping, FocusWrapping::Off);
+        assert_eq!(config.space_switch_animation.as_str(), "system");
+        assert_eq!(config.space_stretch_duration_ms, 250);
         assert!(config.key_bindings.is_empty());
+    }
+
+    #[test]
+    fn space_switch_animation_and_duration_accept_boundary_values() {
+        for (mode, duration) in [("system", 0), ("stretch", 1000), ("instant", 250)] {
+            let source =
+                format!("spaceSwitchAnimation = '{mode}'\nspaceStretchDurationMs = {duration}\n");
+            let config = parse_source(&source, "config.lua").unwrap_or_else(|error| {
+                panic!("{source}: {error}");
+            });
+            assert_eq!(config.space_switch_animation.as_str(), mode);
+            assert_eq!(config.space_stretch_duration_ms, duration);
+        }
+    }
+
+    #[test]
+    fn invalid_space_switch_values_reject_the_whole_chunk_with_field_and_position() {
+        for (source, path, message) in [
+            (
+                "spaceSwitchAnimation = 'animated'\ncontainerPadding = 12\n",
+                "spaceSwitchAnimation",
+                "expected one of system, stretch, instant, found \"animated\"",
+            ),
+            (
+                "spaceStretchDurationMs = 1.5\ncontainerPadding = 12\n",
+                "spaceStretchDurationMs",
+                "expected a whole number, found 1.5",
+            ),
+            (
+                "spaceStretchDurationMs = -1\ncontainerPadding = 12\n",
+                "spaceStretchDurationMs",
+                "expected an integer from 0 through 1000, found -1",
+            ),
+            (
+                "spaceStretchDurationMs = 1001\ncontainerPadding = 12\n",
+                "spaceStretchDurationMs",
+                "expected an integer from 0 through 1000, found 1001",
+            ),
+        ] {
+            let error = parse_source(source, "config.lua").unwrap_err().to_string();
+            assert!(error.starts_with("config.lua:"), "{source}: {error}");
+            assert!(error.contains(path), "{source}: {error}");
+            assert!(error.contains(message), "{source}: {error}");
+        }
     }
 
     #[test]
@@ -1334,6 +1390,8 @@ windowRules = {
   "standinControls": { "enabled": false, "blur": true },
   "ratioPresets": [0.2, 0.3333333333333333, 0.5, 0.8],
   "ratioStep": 0.1,
+  "spaceSwitchAnimation": "stretch",
+  "spaceStretchDurationMs": 120,
   "keys": [
     { "chord": "alt+r", "action": "reconcile" },
     { "chord": "alt+1", "action": "switchSpace", "index": 2 }
@@ -1371,6 +1429,8 @@ backdrop = { enabled = false, focus = { background = "#11223344", border = "acce
 standinControls = { enabled = false, blur = true }
 ratioPresets = [0.2, 0.3333333333333333, 0.5, 0.8]
 ratioStep = 0.1
+spaceSwitchAnimation = "stretch"
+spaceStretchDurationMs = 120
 keys = [
   { chord = "alt+r", action = "reconcile" },
   { chord = "alt+1", action = "switchSpace", index = 2 },
@@ -1406,6 +1466,8 @@ backdrop:
 standinControls: { enabled: false, blur: true }
 ratioPresets: [0.2, 0.3333333333333333, 0.5, 0.8]
 ratioStep: 0.1
+spaceSwitchAnimation: stretch
+spaceStretchDurationMs: 120
 keys:
   - { chord: alt+r, action: reconcile }
   - { chord: alt+1, action: switchSpace, index: 2 }
@@ -1435,6 +1497,8 @@ backdrop = { enabled = false, focus = { background = "#11223344", border = "acce
 standinControls = { enabled = false, blur = true }
 ratioPresets = { 0.2, 1/3, 0.5, 0.8 }
 ratioStep = 0.1
+spaceSwitchAnimation = "stretch"
+spaceStretchDurationMs = 120
 keys = {
   { chord = "alt+r", action = "reconcile" },
   { chord = "alt+1", action = "switchSpace", index = 2 },
@@ -1508,6 +1572,127 @@ windowRules = {
             spool_domain::RuleAction::Ignore
         );
         assert_eq!(expected.layout.key_bindings.len(), 2);
+        assert_eq!(expected.layout.space_switch_animation.as_str(), "stretch");
+        assert_eq!(expected.layout.space_stretch_duration_ms, 120);
+    }
+
+    #[test]
+    fn invalid_space_switch_values_reject_each_format_and_fall_back_to_the_bundled_default() {
+        for (format, prefix, bad_mode, bad_duration) in [
+            (
+                ConfigFormat::Json,
+                "{\"containerPadding\": 12, ",
+                "\"animated\"",
+                "1001",
+            ),
+            (
+                ConfigFormat::Toml,
+                "containerPadding = 12\n",
+                "\"animated\"",
+                "1001",
+            ),
+            (
+                ConfigFormat::Yaml,
+                "containerPadding: 12\n",
+                "animated",
+                "1001",
+            ),
+            (
+                ConfigFormat::Lua,
+                "containerPadding = 12\n",
+                "'animated'",
+                "1001",
+            ),
+        ] {
+            for (key, value, path, message) in [
+                (
+                    "spaceSwitchAnimation",
+                    bad_mode,
+                    "spaceSwitchAnimation",
+                    "expected one of system, stretch, instant, found \"animated\"",
+                ),
+                (
+                    "spaceStretchDurationMs",
+                    bad_duration,
+                    "spaceStretchDurationMs",
+                    "expected an integer from 0 through 1000, found 1001",
+                ),
+            ] {
+                let source = match format {
+                    ConfigFormat::Json => format!("{prefix}\"{key}\": {value}}}"),
+                    ConfigFormat::Yaml => format!("{prefix}{key}: {value}\n"),
+                    _ => format!("{prefix}{key} = {value}\n"),
+                };
+                let error = load_document(&source, format, "config")
+                    .unwrap_err()
+                    .to_string();
+                assert!(error.contains(path), "{source}: {error}");
+                assert!(error.contains(message), "{source}: {error}");
+
+                // The real startup seam falls back to the whole bundled
+                // document, not to a document with just this field defaulted.
+                let directory = std::env::temp_dir().join(format!(
+                    "spool-animation-fallback-{}-{}-{path}",
+                    std::process::id(),
+                    format.as_str()
+                ));
+                std::fs::create_dir_all(&directory).unwrap();
+                let file = directory.join(format!("config.{}", format.as_str()));
+                std::fs::write(&file, &source).unwrap();
+                let config = crate::load_startup_document(&file).layout;
+                std::fs::remove_dir_all(&directory).unwrap();
+                assert_eq!(config.container_padding, 6.0, "{source}");
+                assert_eq!(config.space_switch_animation.as_str(), "system", "{source}");
+                assert_eq!(config.space_stretch_duration_ms, 250, "{source}");
+            }
+        }
+    }
+
+    #[test]
+    fn canonical_format_space_switch_errors_carry_line_column_and_path() {
+        for (format, source, position, path) in [
+            (
+                ConfigFormat::Json,
+                "{\n  \"spaceSwitchAnimation\": \"animated\"\n}\n",
+                "config.json:2:",
+                "spaceSwitchAnimation",
+            ),
+            (
+                ConfigFormat::Toml,
+                "spaceStretchDurationMs = 1001\n",
+                "config.toml:1:",
+                "spaceStretchDurationMs",
+            ),
+            (
+                ConfigFormat::Yaml,
+                "spaceStretchDurationMs: -1\n",
+                "config.yaml:1:",
+                "spaceStretchDurationMs",
+            ),
+        ] {
+            let name = format!("config.{}", format.as_str());
+            let error = load_document(source, format, &name)
+                .unwrap_err()
+                .to_string();
+            assert!(error.starts_with(position), "{source}: {error}");
+            assert!(error.contains(path), "{source}: {error}");
+        }
+    }
+
+    #[test]
+    fn misspelled_top_level_space_switch_key_is_ignored_and_defaults() {
+        for (format, source) in [
+            (ConfigFormat::Json, "{\"spaceSwitchAnimaton\": \"instant\"}"),
+            (ConfigFormat::Toml, "spaceSwitchAnimaton = 'instant'\n"),
+            (ConfigFormat::Yaml, "spaceSwitchAnimaton: instant\n"),
+            (ConfigFormat::Lua, "spaceSwitchAnimaton = 'instant'\n"),
+        ] {
+            let config = load_document(source, format, "config").unwrap_or_else(|error| {
+                panic!("{}: {error}", format.as_str());
+            });
+            assert_eq!(config.layout.space_switch_animation.as_str(), "system");
+            assert_eq!(config.layout.space_stretch_duration_ms, 250);
+        }
     }
 
     #[test]

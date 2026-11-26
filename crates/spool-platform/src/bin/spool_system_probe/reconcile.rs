@@ -178,7 +178,11 @@ fn normalize_reconcile_space(
                 current.0,
                 target.0
             );
-            match desktop.switch_space(target, &display.id) {
+            match desktop.switch_space(
+                target,
+                &display.id,
+                spool_domain::SpaceSwitchAnimation::System,
+            ) {
                 SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
                 outcome => {
                     return Err(ProbeFailure::Failed(format!(
