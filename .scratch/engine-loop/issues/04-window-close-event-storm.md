@@ -91,3 +91,73 @@ Runtime commit（实际验证）：`6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b`（
 
 - 未被证明的部分：`RM-RECON-001` 的 drift→收敛断言、`RM-PERF-003` 的 real-drag 与 IME 阶段指标、本票的 TextEdit save sheet 场景都没有拿到完整结果；没有把 deterministic 测试或 11-19/11-22 的历史数字写成当前 commit 的证据。
 - 清理：每个 case 后 `./scripts/real-machine-regression cleanup` PASS，并按 `pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 复核，无残留 helper。
+
+### 2026-11-24 真机重跑 #2（probe 修复 `11bf0d61` 后）
+
+Runtime commit（实际验证）：`11bf0d61a54d147e864afc50f59b092708588496`（clean worktree），macOS `27.0.1` / `26A434`，arm64，单显示器，2 个 ordinary Space。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`），跑完按原命令重启（`Managed Windows: 4`、`Current: #1`；Space 变化由探针激活 helper 导致，切换后的 4 个窗口都是 owner 的真实窗口 182650/156772/74/98）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-RECON-001`（第 1 次，起点 Space #3794） | `20261124T141222-55304` | FAIL：`daemon never adopted reconcile helper windows`。helper 窗口被分散到 Space 3794 / Space 1，temp daemon 只看到 3 个；run 结束后系统 active Space 变成 #1 |
+| `RM-RECON-001`（第 2 次，Space #1，最后一次） | `20261124T141355-56206` | FAIL：`reconcile helper frame did not settle before timeout: Rect { 12,145 889x700 }`。`profileSet`/`insert` 期间 daemon 日志出现 `window facts unreadable: AX window snapshot was invalidated`（窗口 184934/935/936），目标布局没有把窗口移出初始 frame；quit 时 restore 报 184936 停在 `(1469,924)` |
+| `RM-PERF-003`（第 1 次） | `20261124T141450-56641` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark` |
+| `RM-PERF-003`（第 2 次，flake check） | `20261124T141522-56977` | FAIL：`read IME fixture window: AX window snapshot was invalidated is unavailable`；但 idle PASS（`59.57 Hz`、`completed:+122`、`reconciles:+0`、无 appeared/vanished）、**real_drag PASS**（`59.63 Hz`、`last 1.41 ms`、`reconciles:+0`、窗口 `12,145→14,162`）、overrun 注入 PASS（`20.17 Hz`、`last 43.74 ms`、lifetime growth `179.41 ms`） |
+
+结论：本票仍 **FAIL**。`11bf0d61` 的 WindowServer-bounds-first 修复确实消掉了以前真实拖动阶段的 AX invalidation（`engine_loop_real_drag=pass` 首次出现），但：
+- `RM-RECON-001` 现在暴露的是**几何不收敛**：`profileSet`/`insert` 之后目标 frame 没有生效，窗口停在初始 frame；同一时刻 daemon 记录 `window facts unreadable: AX window snapshot was invalidated`。需要区分是探针“等待与初始 frame 不同”的判据过严，还是 daemon 在快照失效时没有应用目标布局。
+- `RM-PERF-003` 的 IME 阶段还有一处未改走 bounds 的读取：`engine_loop.rs:464-466` 的 `desktop.windows(all_filter, None)` 仍走 `snapshots.current()`，因此报 `read IME fixture window: ... invalidated`。
+- idle 的 `+1 reconcile without a Dirty Mark` 本次两次 run 中出现一次（11-24 上一轮也出现过一次），仍是间歇签名，不是稳定复现。
+- 本票的 TextEdit save sheet 场景仍未执行；没有把 deterministic 测试或历史 run 写成当前 commit 的 PASS。
+- 清理：每个 case 后 `cleanup` PASS，`pgrep -f 'SpoolSystemProbe|window-helper|\./helper'` 无残留。
+
+### 2026-11-24 真机重跑 #3（命令路径重试 `91879ee8` + 探针 Space 归一化 `31640a3e` 后）
+
+Runtime main：`a98d85997edabe99d220c2c1984b0c4148393508`；实际 run 树：`e9a01e187067c5718ead6d58e808aaa12d872ed1`（main + 仅 docs 提交，clean）。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`，quit 无 unrestored 警告），跑完按原命令重启（`Managed Windows: 5`、`Current: #1`，5 个都是 owner 真实窗口 182650/156772/74/98/31415）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-RECON-001` | `20261124T150259-88073` | FAIL：`Manual Reconcile left window #185561 at Rect { 614,639 820x276 } instead of Rect { 554,609 900x336 }`；新增 `evidence/reconcile-failure-dump.json` |
+| `RM-PERF-003`（第 1 次） | `20261124T150415-88725` | FAIL：`idle Engine Loop completed 1 reconciles without a Dirty Mark`（探针在 daemon 首次 reconcile 之前开始 idle 窗口，见下） |
+| `RM-PERF-003`（第 2 次，flake check） | `20261124T150507-89170` | FAIL：`read IME fixture window: AX window snapshot was invalidated is unavailable`；idle PASS（`59.54 Hz`、`reconciles:+0`）、real_drag PASS（`58.91 Hz`、`last 2.86 ms`、`reconciles:+0`）、overrun 注入 PASS（`20.08 Hz`、`46.34 ms`、lifetime growth `191.21 ms`） |
+
+#### `91879ee8` 已验证有效的部分
+
+`reconcile-failure-dump.json` 关键字段（窗口 185561）：
+
+- `slot: 2`，`slot_ratios: [0.37, 0.618, 0.618]` → `profileSet` / `insert` 已在模型里生效（上一轮卡在 setup 的问题消失）。
+- `layout: { x: 551.46, y: 608.41, w: 906.54, h: 335.59 }`（目标），`real: { x: 614, y: 639, w: 820, h: 276 }`（探针写入的 drift）。
+- `focused: true`、`visible: true`、`layer: "tiling"`。
+
+daemon 日志同时出现 `engine loop reconcile reasons: LayoutFactsUnreadable`（`791.894`），证明命令路径遇到不可读事实时确实按新逻辑置脏重试了。
+
+#### 仍未通过的部分
+
+- `RM-RECON-001` 现在卡在 **Manual Reconcile 的成员读取**：`792.766` 收到 `reconcile-first`，`793.524` 记录 `reconcile read failed: AX window snapshot was invalidated is unavailable`（约 758ms，正好是 `ensure_window_snapshot` 的 750ms 上界），随后没有任何 `engine loop reconcile`，窗口停在 drift。也就是说 `request_reconcile` 返回 `ran`，但成员读取失败→布局没有执行→没有像命令路径那样标脏重试。
+- 同一 run 里命令路径的 AX 读取还出现 `AX attribute AXWindows timed out`（四个 helper 窗口，`790.66–790.96`）；这是本机 AX 慢/超时的环境因素，不是 `91879ee8` 能消除的。
+- `RM-PERF-003` 的 IME 读取仍未修：`31640a3e` 只改了 `reconcile.rs`，`engine_loop.rs:464-466` 的 `desktop.windows(all_filter, None)` 仍走 AX 快照且没有重试。
+- `RM-PERF-003` 第 1 次的 idle 失败是探针时序：`wait_for_stable_reconciles`（`engine_loop.rs:836-859`）只要求 `completedReconciles` 稳定 1s，不要求它 ≥1；本机首次 reconcile 约在 daemon 启动后 3.3s，落在 idle 的 2s 窗口内 → `+1`。
+- 清理：每个 case 后 `cleanup` PASS；`RM-PERF-002` 那次 runner 的 cleanup 额外发现一个 orphan probe daemon 并强制清理，最终 `pgrep` 无 probe/helper 残留。
+- 安全副作用（非本票结论）：orphan 诊断把 probe daemon 的完整环境（含 token）打印进了 run 的 `stdout.log`；建议后续脱敏。
+
+### 2026-11-24 真机重跑 #4（Manual Reconcile 重读 `7f856b6f` + 探针 IME/重试预算后）
+
+Runtime main（rebase 时）：`7dcd4b07f126e4f869bcb457ee76a7b78fe85144`；实际 run 树 `f51fdb407caa0de883d1378ab1058cdf3cf61fcb`（main + docs，clean）。owner daemon 先 `.quit`（停前 `Managed Windows: 0`、`Current: #3794`，quit 干净），跑完按原命令重启（`Managed Windows: 5`、`Current: #1`）。
+
+| 命令 | run ID | 结果 |
+| --- | --- | --- |
+| `RM-RECON-001` | `20261124T221733-21008` | FAIL：`second Manual Reconcile did not report ran: {"data":{"status":"retrying"},"success":true}` |
+| `RM-PERF-003`（第 1 次） | `20261124T221951-22879` | FAIL：`read managed IME candidates: Accessibility permission is not granted`；idle/real_drag/overrun 全 PASS |
+| `RM-PERF-003`（第 2 次，确认非 flake） | `20261124T222213-23899` | FAIL：同一签名 |
+
+#### `7f856b6f` 已验证有效的部分
+
+- 第一次 Manual Reconcile 的 bounded re-read 生效：`reconcile-failure-dump.json` 显示窗口 `187677` 的 `real { 863,684 900x384 }` 已等于 `layout { 717.96,683.90 1190.04x384.10 }` 在 max-size 900x700 下的夹取结果；`187678`/`187679` 同样落在 layout 目标（分别被 max 高度/宽度夹取）。
+- 日志里 `LayoutFactsUnreadable` 重试和 `reconcile-first` 都发生了；第一次 reconcile 纠正了探针写入的 drift。
+
+#### 仍然 FAIL 的原因
+
+- 第二次 Manual Reconcile 返回 `retrying` 而不是 `ran`。这是 `7f856b6f` 的新语义：`MANUAL_RECONCILE_SYNC_ATTEMPTS=2` 次内部重读仍不可读时返回 `ManualReconcileOutcome::Retrying` 并标脏（`crates/spool-domain/src/reconcile.rs:99-104`、`engine_host/reconcile.rs:260-278`）。本机第一次 reconcile 的写入回声使第二次读取再次 `invalidated`（`867.426`/`868.852`/`869.625` 三次 `reconcile read failed`），所以返回 `retrying`。
+- **探针/runbook 的期望过期**：`RM-RECON-001` 的 `require_reconcile_ran` 只接受 `ran`，runbook Pass 也写“两次 Manual Reconcile 都返回 `ran`”。建议探针接受 `retrying` 并等待被 defer 的那次 retry 完成（或等待 quiescence 后再发第二次），runbook 同步说明 `retrying` 是“未完成、已排队重试”，不是几何失败。
+- `RM-PERF-003`：`49a83057` 修好了 idle 时序（本次第一次就 PASS），`ae4223eb` 修好了 IME fixture 的 WindowServer 可见性（`ime_fixture_inventory=visible window:187773 records:597`）；剩下的失败在 `read managed IME candidates`：`SystemDesktop::windows` 的 `standard_windows_only` 分支只要快照里**任一** PID 是 `AccessibilityDenied` 就整体返回 `AccessibilityDenied`（`system_desktop.rs:112-124`），而 `read_windows_settled` 把 `AccessibilityDenied` 当作不可重试（`focus_floating.rs:86-88`）。两次 run 都是同一签名，不是 flake。建议把单个 PID 的 denial 当作该窗口不可读、而不是全局权限失败，或让该读取可重试。
+- idle/real_drag/overrun 指标（run `20261124T222213-23899`）：idle `59.50 Hz`、`reconciles:+0`；real_drag `58.19 Hz`、`last 4.60 ms`、`reconciles:+0`；overrun 注入 `20.33 Hz`、`50.81 ms`、lifetime growth `126.25 ms`。
+- 清理：每个 case 后 `cleanup` PASS，无 probe/helper 残留。

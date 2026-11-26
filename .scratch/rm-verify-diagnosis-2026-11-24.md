@@ -230,3 +230,74 @@ RM-RECON-001 / RM-PERF-003 的“改探针读取后应变绿”这一条回路�
 - **正确的 seam**：RM-PERF-002 的回归测试应直接断言 `InteractionPresentationSpec::default().collection_behavior.ignores_cycle`（现有 `presentation.rs` 测试只断言了 `slot_drag_target`，所以漏了这个分叉）。
 - RM-RECON-001 / RM-PERF-003 的正确 seam 在 **probe**（`observed_frame` / `wait_for_frame` / `held drag read`），不在产品；在这些位置补“`Unavailable` 有界重试 + 读前 `ensure_window_snapshot()`”（或改 CG bounds）后重跑原 case，是最终验证。
 - **反证/否证方式**：若按上述修好探针读取后 case 仍报 warming/invalidated，则本诊断的“探针 bug”定性错误，应转向快照 starvation/捕获的产品侧修复；若把 `presentation.rs:220` 改 true 后 `RM-PERF-002` 仍失败，则“产品缺陷”定性错误。
+
+---
+
+## RM-RECON-001 两种失败签名（2026-11-24 追加，只读）
+
+调用：`Skill(w-diagnosing-bugs)`。阶段 1 的回路是 `real-machine-regression run --case RM-RECON-001`（本轮不重跑，按只读约束复用两次既有 run 的原始产物）；阶段 2 用两次 run 做差分最小化；阶段 3 给排序假设；阶段 4 只做只读实验与两个确定性测试；阶段 5–6 不适用（不改代码）。
+
+### 定性表
+
+| 签名 | 定性 | 结论 | 归属 |
+| --- | --- | --- | --- |
+| 1. `daemon never adopted reconcile helper windows`（run `20261124T141222-55304`） | **探针 bug（前置条件）**，环境触发 | 桌面起始在 Space #3794，helper 窗口被分到 Space 3794/1；daemon 只把 **当前 Space** 的窗口放进 chain，缺的那个窗口在非当前 Space。不是 daemon 接管缺陷 | probe（`spool-platform` 的 helper/reconcile 前置） |
+| 2. `reconcile helper frame did not settle`（run `20261124T141355-56206`） | **产品缺陷** | `layout profileSet` / `layout insert` 走同步命令路径；该路径直接对当前 AX 快照做布局，读到 `Unavailable` 时**静默跳过窗口、不写、也不排下一次 reconcile**，但 RPC 仍返回 `applied`/`inserted`。目标 frame 一次都没被写 | daemon 产品（`engine_host.rs`），需要回归测试 |
+
+### 签名 1：helper 窗口跨 Space
+
+证据链：
+
+- helper 启动：`crates/spool-platform/src/bin/spool-system-probe.rs:659-686` 用 `open -n` 拉起 AppKit helper，等它把 4 个 window ID 写进文件；helper 自己在 `:2089-2148` 建 3 个 titled + 1 个 fixed 窗口，逐个 `orderFrontRegardless()`，最后 `application.activate()`。
+- probe 期望：`crates/spool-platform/src/bin/spool_system_probe/reconcile.rs:229-248` 的 `wait_for_chain` 轮询 temp daemon 的 `tree`，要求 **4 个 ID 全部出现**。
+- daemon 语义：`tree` 只包含 daemon 当前 Space 的 chain（本次 payload 只有 `spaceId:"1"`、`current:true`）；非当前 Space 的窗口不会进入当前 chain。这是 per-Space ownership，不是接管失败。
+- run 1 时间线：daemon `start 1795500751.069` → 首次 reconcile `754.209` → probe 看到 `completedReconciles>0` `754.343` → `tree` 轮询 `754.357–760.341` 共 6s，payload 始终只有 `184898/184899/184900`；probe 的 AX 匹配窗口是 `184897`（第一个 helper 窗口），整 6s 不在 tree 里。
+- 环境差分：run 1 之前 `preflight` 报 `active_space: 3794`；run 1 之后报 `active_space: 1`。run 2 **起始就在 Space #1**，`wait_for_chain` 成功（随后能发 `profileSet`/`insert`）。同一个 probe、同一个 daemon，只有起始 Space 不同 → 接管本身正常。
+
+机制（推断，证据是上面的差分）：helper 的 `orderFrontRegardless()`/激活把桌面从 #3794 切到 #1；第一个窗口留在 #3794，后三个落在 #1。daemon 只建立当前 Space 的 view，所以 #3794 的窗口不出现。
+
+反证：若是 daemon 接管缺陷，run 2（helper 全在 #1）也应该缺窗口；实际 run 2 的 `wait_for_chain` 通过了。
+
+**最小修法（probe）**：
+1. helper 侧先 `activate()` 并等桌面稳定，再一次性创建 4 个窗口；或创建后把 4 个窗口都移到当前 Space。
+2. probe 侧在 `wait_for_chain` 前读取活动 Space 与每个 helper 窗口的 Space；不一致时明确切到 helper 所在 Space，或直接报 `BLOCKED (helper space split)`，而不是等 6s 后报“never adopted”。
+3. `wait_for_chain` 失败时把“缺失窗口的 Space 归属”写进错误，便于下一位区分前置与接管。
+
+### 签名 2：目标 frame 没被写
+
+证据链：
+
+- 命令入口：`crates/spool-daemon/src/lib.rs:837-880` 的 `RPCMethod::Layout` → `engine.execute(command)`。
+- 命令成功后：`crates/spool-daemon/src/engine_host.rs:506-507`（`Inserted(Ok)` / `SlotProfileEdited(Applied)`）→ `apply_current_layout()`；`:2687-2692` → `apply_layout_for()`。
+- 关键缺口：`crates/spool-daemon/src/engine_host.rs:2755-2772` 的 `apply_layout_for` 直接把 `&self.desktop` 传给 `engine.apply_layout`，**没有** `ensure_window_snapshot()` / `prepare_window_snapshot()` / `commit_window_snapshot()`。对比：settled tick 在 `engine_host/reconcile.rs:124-133` 用 `prepare` 未就绪就 `requeue_for_tick`；`sync_visible_spaces_with_snapshot_pipeline`（`engine_host.rs:2204-2215`）也有 ensure/commit。
+- 布局 pass 对读取失败的处理：`crates/spool-domain/src/layout.rs:620-662`，`desktop.live_window(window_id)` 返回 `Err` 时报 `window facts unreadable`，然后 `LayoutWindowStatus::Skipped(WindowUnavailable)` + `continue`，**不调用 writer**；只有读取成功后才在 `layout.rs:747-760` `report.writes += 1` / `apply_effect`。
+- 读取实现：`crates/spool-platform/src/system_desktop.rs:171-186` 的 `live_window` → `snapshots.current()`（AX 快照）。
+- run 2 时间线：daemon `start 1795500842.719` → 首次 reconcile `845.894` → probe `tree 846.136` → `profileSet 846.270`，daemon 立即记录 3 条 `window facts unreadable: AX window snapshot was invalidated is unavailable`（184934/935/936）→ `insert 846.287`，同样 3 条 → 之后到 `quit 852.337` **没有任何 `engine loop reconcile`**。probe 报告的 frame `12,145 889x700` 就是默认三窗布局的初始 frame，说明目标 layout 没有写。
+- 写入次数：0。日志没有 `window write refused`、没有 `window frame not as requested`；`LayoutPass` 在读取失败分支就 `continue` 了。`spool dump` 没有被 probe 采集，时间线来自 daemon 日志 + `tree` 应答；如果下一轮需要 dump 证据，probe 应在 case 内加一次 `dump` RPC 产物。
+
+排序假设与结果：
+
+1. **命令路径在 AX 不可用时静默跳过且不排重试**（预测：给命令路径加 ensure/commit 或标脏重试后目标会生效）。代码 + 日志支持 → **成立**。
+2. 探针等待太短（预测：再等应有一次 reconcile 应用目标）。**反证：846.287 之后 6s 内没有任何 reconcile**；等待更久也没用 → 排除。
+3. 写入发出但被应用拒绝/夹取（预测：有 `window write refused` 或 frame mismatch 诊断，且 CG frame 变化）。**反证：无写入诊断，frame 未变** → 排除。
+4. 目标 frame 算错（预测：`tree`/profile 与期望不符）。**反证：`profileSet` 返回 `applied`、`insert` 返回 `inserted`，tree 链路已改；目标 frame 是初始 frame** → 排除。
+5. 快照一直不恢复（预测：即使空闲也不会 reconcile）。**反证：846.287 后没有新的窗口事件；真正缺的是 dirty mark/tick，不是快照永不恢复** → 排除（不能完全排除慢捕获，但它不是唯一原因）。
+
+**普通使用何时触发**：任何走 `apply_current_layout` 的命令（Slot Profile 编辑/`layout profile set`、`layout insert`、`layout swap`）如果落在一次布局写入的 moved/resized 回声之后（快照刚被 invalidate），就会更新引擎状态但不移动窗口、不报错、不排重试；桌面空闲时窗口可能一直停在旧位置，直到下一个脏事实触发 settled reconcile。`Toggle` 不受影响，因为它走 `retile_and_apply → sync_visible_spaces(true)`，带 ensure/commit。
+
+**最小修法（产品）**：
+1. 在 `EngineHost::execute` 的 `apply_current_layout` 前包一层 `ensure_window_snapshot()` + `commit_window_snapshot()`（与 `sync_visible_spaces_with_snapshot_pipeline` 一致）；但本机全量捕获 >750ms，单次 ensure 可能仍超时，所以还需要第 2 条。
+2. 如果 `LayoutPassReport` 里有任何 `Skipped(WindowUnavailable)`，给 scheduler 标脏（或 `requeue`），让 settled tick 在快照就绪后重做；这能覆盖慢捕获。
+3. 回归测试：在 `engine_host::tests` 用现有 fake 的 `fail_live_window_for` + `EngineCommand::SetSlotProfileRatio` / `Insert`，断言“读取失败时不写，但会排一次重试并在可读后写入目标”。现有 `focus_command_presents_tree_geometry_while_snapshot_is_pending_and_live_read_fails` 证明这个 seam 已存在；`scripted_profile_commands_reflow_persist_and_enforce_reset_undo_lifecycle` 证明可读路径正常。两者本轮均 PASS。
+
+### 需要 coordinator 拍板的点
+
+1. 签名 2 按**产品缺陷**处理（推荐），还是把命令路径的静默跳过当成已知取舍、只加 probe 重试？前者会改 `engine_host.rs` + 加测试；后者会让用户侧命令继续静默失败。
+2. 签名 1 的修法归 probe（推荐：先激活再建窗 / 校验 helper Space），还是让 runner 在跑 `RM-RECON-001` 前强制“活动 Space 为普通 Space 且无未完成的 Space 切换”？probe 归一化更通用，runner 前置更便宜。
+3. 是否要求 probe 在 case 内采集 `dump` RPC 产物，作为下次“目标 frame 有没有被写”的直接证据。
+
+### 本轮执行纪律
+
+- 未改任何 `crates/`、`scripts/`、`Sources/`；未跑真机 case。
+- 只读实验：解析两次 run 的 daemon 日志；运行两个既有确定性测试（均 PASS）。
+- 没有新增 `[DEBUG-…]` 插桩；没有临时支架残留。

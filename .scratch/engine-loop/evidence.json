@@ -1,7 +1,7 @@
 {
   "schema": "spool-feature-evidence-v1",
   "outcome": "FAIL",
-  "runtime_commit": "6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b",
+  "runtime_commit": "f51fdb407caa0de883d1378ab1058cdf3cf61fcb",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
@@ -193,7 +193,7 @@
     ],
     "note": "Ticket 04 needs per-reconcile dirty reasons and live frames from a working AX observer; the shared AX notification precondition fails on this commit, so the TextEdit sheet scenario could not be executed. Deterministic tests are not a substitute."
   },
-  "previous_runtime_commit": "2180695caa41b4f1454b1a8490d9e9a3d85a6fe9",
+  "previous_runtime_commit": "e9a01e187067c5718ead6d58e808aaa12d872ed1",
   "real_machine_attempts_2026_11_24": {
     "commit": "6ca4c3c43fa402d40f1ac1906ee2677fb5ffec9b",
     "dirty": false,
@@ -267,5 +267,174 @@
       }
     ],
     "note": "The AX notification precondition is fixed: all six window notification kinds are observed. RM-RECON-001 fails deterministically (two attempts) while reading the ManualReconcile target frame because the AX snapshot is warming. RM-PERF-003 fails during the real-drag reads because the AX snapshot is invalidated; its idle and overrun-injection phases pass in the third run. The TextEdit save-sheet scenario was not reached, so ticket 04 remains FAIL, not PASS."
+  },
+  "real_machine_attempts_2026_11_24_11bf0d61": {
+    "commit": "11bf0d61a54d147e864afc50f59b092708588496",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_ordinary_spaces": 2,
+      "active_space_at_start": 3794,
+      "active_space_before_restart_after_runs": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid": 36506,
+      "command": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (no SIGTERM); restarted afterwards with the original command as pid 57468",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 4,
+      "space_before": 3794,
+      "space_after_restart": 1,
+      "quit_result": "clean: Spool daemon terminated (no unrestored warning)",
+      "note": "The active Space changed from #3794 to #1 because the probe activated its helper app; the four windows adopted after restart are the owner's real windows 182650/156772/74/98."
+    },
+    "runs": [
+      {
+        "run_id": "20261124T141222-55304",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "daemon never adopted reconcile helper windows",
+        "notes": "the desktop started on Space #3794 and the helper windows were split across Spaces 3794 and 1; the run left the active Space on #1"
+      },
+      {
+        "run_id": "20261124T141355-56206",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "reconcile helper frame did not settle before timeout: Rect { origin: Point { x: 12.0, y: 145.0 }, size: Size { width: 889.0, height: 700.0 } }",
+        "notes": "second and final attempt; profileSet/insert logged 'window facts unreadable: AX window snapshot was invalidated' for 184934/935/936 and the target frame never applied"
+      },
+      {
+        "run_id": "20261124T141450-56641",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "idle Engine Loop completed 1 reconciles without a Dirty Mark"
+      },
+      {
+        "run_id": "20261124T141522-56977",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read IME fixture window: AX window snapshot was invalidated is unavailable",
+        "notes": "idle PASS (59.57 Hz, completed:+122, reconciles:+0, no appeared/vanished); real_drag PASS (59.63 Hz, last 1.41 ms, reconciles:+0, window 12,145 -> 14,162); overrun injection PASS (20.17 Hz, last 43.74 ms, lifetime growth 179.41 ms)"
+      }
+    ],
+    "note": "The 11bf0d61 WindowServer-bounds-first fix removed the real-drag AX invalidation failure: engine_loop_real_drag passed for the first time. RM-RECON-001 now exposes a geometry non-convergence (the target frame never applied while the daemon logged invalidated AX facts), and RM-PERF-003 still fails on an unpatched AX read in the IME phase (engine_loop.rs:464-466 desktop.windows). Ticket 04 remains FAIL, not PASS; the TextEdit save-sheet scenario was not executed."
+  },
+  "real_machine_attempts_2026_11_24_retry_fix": {
+    "commit": "e9a01e187067c5718ead6d58e808aaa12d872ed1",
+    "runtime_main_commit": "a98d85997edabe99d220c2c1984b0c4148393508",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_space_at_start": 3794,
+      "active_space_after_restart": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid_before": 57468,
+      "command_before": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (clean, no unrestored warning); restarted afterwards with the original command as pid 90042",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 5,
+      "space_before": 3794,
+      "space_after_restart": 1,
+      "note": "The active Space moved to #1 during the probe runs; the five windows adopted after restart are the owner's real windows 182650/156772/74/98/31415."
+    },
+    "runs": [
+      {
+        "run_id": "20261124T150259-88073",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "Manual Reconcile left window #185561 at Rect { origin: Point { x: 614.0, y: 639.0 }, size: Size { width: 820.0, height: 276.0 } } instead of Rect { origin: Point { x: 554.0, y: 609.0 }, size: Size { width: 900.0, height: 336.0 } }",
+        "failure_dump": "evidence/reconcile-failure-dump.json",
+        "dump_fields": "window 185561 slot 2 slot_ratios [0.37,0.618,0.618] layout 551.46,608.41 906.54x335.59 real 614,639 820x276 focused true visible true layer tiling",
+        "notes": "the command-path retry fired (engine loop reconcile reasons LayoutFactsUnreadable at 791.894); the manual reconcile then logged 'reconcile read failed: AX window snapshot was invalidated is unavailable' at 793.524 and never applied the layout"
+      },
+      {
+        "run_id": "20261124T150415-88725",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "idle Engine Loop completed 1 reconciles without a Dirty Mark",
+        "notes": "probe started the idle window before the daemon's first reconcile; wait_for_stable_reconciles only checks stability, not a positive count"
+      },
+      {
+        "run_id": "20261124T150507-89170",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read IME fixture window: AX window snapshot was invalidated is unavailable",
+        "notes": "idle PASS (59.54 Hz, reconciles:+0), real_drag PASS (58.91 Hz, last 2.86 ms), overrun injection PASS (20.08 Hz, last 46.34 ms, lifetime growth 191.21 ms); only the IME snapshot read failed"
+      }
+    ],
+    "note": "91879ee8 is verified for the command path: profileSet/insert now reach the model and the run passed setup into the Manual Reconcile drift check. The remaining RM-RECON-001 failure is the manual reconcile membership read timing out on the 750ms ensure bound with no retry, visible in reconcile-failure-dump.json. RM-PERF-003's IME read is still an unpatched desktop.windows snapshot read; 31640a3e only changed reconcile.rs. Ticket 04 remains FAIL and the TextEdit save-sheet scenario was not executed."
+  },
+  "real_machine_attempts_2026_11_24_round4": {
+    "commit": "f51fdb407caa0de883d1378ab1058cdf3cf61fcb",
+    "runtime_main_commit": "7dcd4b07f126e4f869bcb457ee76a7b78fe85144",
+    "dirty": false,
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
+    "environment": {
+      "display_count": 1,
+      "active_space_at_start": 3794,
+      "active_space_after_restart": 1,
+      "accessibility": "granted",
+      "screen_recording": "granted"
+    },
+    "outcome": "FAIL",
+    "external_daemon": {
+      "pid_before": 65002,
+      "command_before": ".build/product/spool run",
+      "cwd": "/Users/W/Workspace/Personal/spool",
+      "action": "quit via .quit RPC before the runs (clean, no unrestored warning); restarted afterwards with the original command",
+      "managed_windows_before": 0,
+      "managed_windows_after_restart": 5,
+      "space_before": 3794,
+      "space_after_restart": 1
+    },
+    "runs": [
+      {
+        "run_id": "20261124T221733-21008",
+        "case": "RM-RECON-001",
+        "status": "FAIL",
+        "reason": "second Manual Reconcile did not report ran: {\"data\":{\"status\":\"retrying\"},\"id\":\"reconcile-second\",\"success\":true}",
+        "failure_dump": "evidence/reconcile-failure-dump.json",
+        "dump_fields": "window 187677 real 863,684 900x384 == layout 717.96,683.90 1190.04x384.10 clamped to max 900x700; 187678/187679 also at their clamped layout targets; first reconcile corrected the drift",
+        "notes": "7f856b6f works: the first Manual Reconcile re-read and corrected the drift. The second returns the new ManualReconcileOutcome::Retrying because the first pass's write echo invalidates the snapshot again; the probe/runbook still require 'ran'."
+      },
+      {
+        "run_id": "20261124T221951-22879",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read managed IME candidates: Accessibility permission is not granted",
+        "notes": "idle 59.50 Hz/reconciles:+0, real_drag 58.19 Hz/last 4.60 ms, overrun 20.33 Hz/last 50.81 ms; ime_fixture_inventory=visible window:187773 records:597"
+      },
+      {
+        "run_id": "20261124T222213-23899",
+        "case": "RM-PERF-003",
+        "status": "FAIL",
+        "reason": "read managed IME candidates: Accessibility permission is not granted",
+        "notes": "second run reproduces the same signature; not a flake"
+      }
+    ],
+    "note": "7f856b6f is verified for the first Manual Reconcile (drift corrected; dump shows the clamped layout targets) but the probe rejects the new Retrying outcome of the second reconcile. 49a83057 and ae4223eb are verified (idle passes first try; IME fixture inventory is visible); the remaining PERF-003 failure is the standard_windows_only AccessibilityDenied check in system_desktop.rs. Ticket 04 remains FAIL."
   }
 }
