@@ -487,7 +487,7 @@ _避免_：测试通过、绿色（两者都会把未观察或证据缺失吞掉
 
 **System Capability Layer / 系统能力层（`spool-platform`）**：
 Rust crate，只装操作系统能力 adapter 与这些能力返回的值类型。AX / CoreGraphics / SkyLight / AppKit /
-ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `spool-domain`。不含 Lua、Local IPC
+ScreenCaptureKit framework 类型只能留在这里；纯 domain port 在 `spool-domain`。不含配置解析、Local IPC
 协议或产品视觉；私有 WindowSpace worker 的 one-shot wire contract 位于专用 internal
 `spool-window-space-worker-protocol` crate，`spool-platform` 只能消费该边界。
 _避免_：SpoolOS、基础库、SpoolKit、工具库（`SpoolOS` 是已删除的 Swift 历史实现）
@@ -605,33 +605,30 @@ _避免_：rule log flood（重复 tick 刷屏）、title in log
 
 ### 配置（Configuration）
 
-**init.lua（用户配置）**：
-`~/.config/spool/init.lua`。Lua 前端：一段把配置写成全局变量的脚本，也是默认文件格式。
-_避免_：the config（暗示只有一份 Lua 文件；JSON 也是受支持的前端）
+**config.toml（用户配置）**：
+`~/.config/spool/config.toml`。默认的用户配置：一份纯数据文档；`config.yaml` / `config.yml` / `config.json` 是等价的候选。旧的 `init.lua` 不再被读取。
+_避免_：the config（暗示只有一份文件；三种数据格式都是受支持的前端）
 
 **Config File Discovery（配置文件发现）**：
-在 `~/.config/spool/` 下按 `init.lua` > `config.toml` > `config.yaml` > `config.yml` > `config.json` 选择**第一个存在**的文件；其余存在但优先级低的候选只打印诊断并被忽略，多份配置不会合并。`spool config path` 打印选中的文件。
+在 `~/.config/spool/` 下按 `config.toml` > `config.yaml` > `config.yml` > `config.json` 选择**第一个存在**的文件；其余存在但优先级低的候选只打印诊断并被忽略，多份配置不会合并。`init.lua` 不参与发现，只在存在时打印一次诊断。`spool config path` 打印选中的文件。
 _避免_：config merge、config fallback chain（前者暗示合并，后者暗示逐级读取）
 
 **Bundled Default（随包默认）**：
-`crates/spool-config/resources/default.lua`。首次启动时被复制成 `init.lua`，也是"整份回退"时使用的值；仓库只保留这一份 default。
+`crates/spool-config/resources/default.toml`。"整份回退"时使用的值，也是 `spool config show` 默认打印的内容；仓库只保留这一份 default，永不自动写入用户目录。
 
 **All-or-Nothing Fallback（整份回退）**：
-配置里任何一处非法（语法、运行时错误、超时、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。
-
-**Lua Sandbox（配置沙箱）**：
-求值用户配置时清掉 `coroutine` / `pcall` / `xpcall` / `error`，并施加 instruction 与墙钟双预算。
+配置里任何一处非法（语法、类型不符、非法 chord、重复 chord），都放弃整份配置改用内置默认，而不是只忽略出错的那个字段。
 
 **KeyChord（键位组合）**：
 `"cmd+alt+h"` 这样的字符串，解析成修饰键加虚拟键码。
 
 **KeyBinding（键位绑定）**：
-一个 KeyChord 加一个 action 名。全部来自 `init.lua` 的 `keys` 表。
+一个 KeyChord 加一个 action 名。来自用户配置或随包默认的 `keys` 数组。
 
 **Canonical Config Document（规范配置文档）**：
-JSON、TOML、YAML 或 Lua 前端解析后得到的同一个纯数据结构；它是唯一校验器的输入，也是“同一份配置可用任意格式表达”的契约。
+JSON、TOML、YAML 前端解析后得到的同一个纯数据结构；它是唯一校验器的输入，也是“同一份配置可用任意格式表达”的契约。
 _避免_：config schema、raw config（前者是类型定义，后者没有说明已归一）
 
 **Config Front-end（配置前端）**：
-把一种文件格式（JSON/TOML/YAML/Lua）解析成规范配置文档的适配层；它只负责解析，不做语义校验。
+把一种文件格式（JSON/TOML/YAML）解析成规范配置文档的适配层；它只负责解析，不做语义校验。
 _避免_：config parser、config loader（两者容易被误读为包含校验与回退）

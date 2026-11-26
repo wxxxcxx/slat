@@ -2,7 +2,7 @@
 
 > Status: Proposed. 2026-11-26.
 > 修订：ADR-0005（用户配置是一段 Lua 脚本）。规格：`.scratch/window-rules/spec.md`。
-> **后续修订：ADR-0037（移除 Lua 配置前端）**——owner 于 2026-11-27 决定只保留 JSON/TOML/YAML；本文保留当时的四前端推理，Lua 相关的「仍受支持」表述以 ADR-0037 为准。
+> **后续修订：[ADR-0037（移除 Lua 配置前端）](0037-remove-the-lua-config-front-end.md)**——owner 于 2026-11-27 决定只保留 JSON/TOML/YAML；本文保留当时的四前端推理作为历史记录，Lua 相关的「仍受支持」表述以 ADR-0037 为准，当前口径见 [ADR-0037](0037-remove-the-lua-config-front-end.md) 与 [drop-lua-config spec](../../.scratch/drop-lua-config/spec.md)。
 
 ADR-0005 把配置定成 Lua 脚本，理由是「纯声明式 JSON 装不下快捷键动作表，也装不下任何条件逻辑」。事后看，这个理由只证明了**作者前端**需要注释、算值与复用，没有证明**运行时契约**必须是 Lua。运行时实际读到的已经是一棵纯数据：`keys` 是 `{ chord, action, … }` 的列表，padding/backdrop 都是表。窗口规则进一步要求配置可移植、可静态校验、能被非 Lua 工具生成；如果规则只能写成 Lua 函数或闭包，这些性质就不成立。
 

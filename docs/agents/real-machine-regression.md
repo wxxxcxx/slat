@@ -17,7 +17,7 @@
 - `spool-domain::presentation` 的视觉与 interaction spec；
 - App 启动/退出 daemon、staged App 行为或 Local IPC 生命周期。
 
-用户显式要求时，完整回归运行 `core`。只改文档、Lua 配置解析或纯 domain 逻辑时，运行对应普通测试，并按需选择受影响的真机 case。
+用户显式要求时，完整回归运行 `core`。只改文档、配置解析或纯 domain 逻辑时，运行对应普通测试，并按需选择受影响的真机 case。
 
 ## 执行契约
 
@@ -26,7 +26,7 @@
 以下保护始终生效：
 
 - 只使用临时 socket、临时配置、临时日志与测试自有窗口；
-- 不修改 `~/.config/spool/init.lua`；
+- 不修改 `~/.config/spool/config.toml` 或其它用户配置；
 - 不终止非本次 run 拉起的用户 daemon；
 - 不修改 TCC、显示器配置或系统设置；
 - 每个 case 有超时；
@@ -405,7 +405,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Granularity：Success and failure share one rule configuration, daemon and helper fixture; the failure phase is the same target-resolution path with an out-of-range ordinal, so a second daemon startup would duplicate the fixture without proving an independent capability.
 - Spec basis：`.scratch/window-rules/spec.md` 的「动作」「动作的应用路径」「失败、重试与降级」要求规则把新窗口落到指定 Space/Slot、读回后才提交、失败时窗口留在原地并留下可读诊断；`space.index` 复用多屏的 Owner Display 推导。
 
-- Method：写一份临时 `init.lua`，两条规则都按窗口标题匹配：一条 `space = { index = N }, slot = 1`（N 是活动显示器上第一个非当前 user Space 的序号），另一条 `space = { index = 99 }`。用临时 daemon 管理 helper pid（启动后才创建窗口也能纳管），在 daemon 跑完 baseline reconcile 后让 helper 先创建成功窗口、再创建失败窗口；轮询 `dump`/`status` 读 `ruleApplication`、`spaceId`、`slot` 与 `ruleDetail`，并用 `spaces_of_window` 读真实窗口的 live Space 归属和活动 Space。
+- Method：写一份临时 `config.toml`（`[windowRules] rules = [...]`，TOML inline table），两条规则都按窗口标题匹配：一条 `space = { index = N }, slot = 1`（N 是活动显示器上第一个非当前 user Space 的序号），另一条 `space = { index = 99 }`。用临时 daemon 管理 helper pid（启动后才创建窗口也能纳管），在 daemon 跑完 baseline reconcile 后让 helper 先创建成功窗口、再创建失败窗口；轮询 `dump`/`status` 读 `ruleApplication`、`spaceId`、`slot` 与 `ruleDetail`，并用 `spaces_of_window` 读真实窗口的 live Space 归属和活动 Space。
 - Pass：成功窗口最终 `ruleApplication=applied`、`spaceId` 为目标 Space、`slot=0`（1-based slot 1），真实 live membership 只含目标 Space；`follow` 默认 false，活动 Space 不变。失败窗口 `ruleApplication=failed`、`ruleDetail` 含 `out of range`，且真实 live membership 仍含源 Space、不含目标 Space。显示器没有第二个 user Space 时是 `BLOCKED`，不是 `PASS`。
 - Evidence boundary：缺少 accessibility、没有至少两个 managed Space、helper 窗口无法创建、外部 daemon 占用 socket/全局热键、或 `dump` 始终读不到窗口时为 `BLOCKED`/`UNVERIFIED`；不得把规则 daemon 的 deterministic 测试当作本 case 的 `PASS`。
 
@@ -415,7 +415,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、gui-session
 - Capability：Window rules ignore a real window
 
-- Method：写一份临时 `init.lua`，规则用 `bundleId = "com.example.spool.system.probe"` 与窗口标题匹配并执行 `ignore = true`。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建一个带该标题的真实 helper 窗口；从 daemon 日志读到 applied 的 ignore 裁决，并轮询 `dump` 确认该窗口从未成为受管行，同时用 live facts 证明窗口仍然存在。
+- Method：写一份临时 `config.toml`：`keys = []`，`[windowRules]` 下规则的 `match` / `action` 写成 inline table，用 `bundleId = "com.example.spool.system.probe"` 与窗口标题匹配并执行 `ignore = true`。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建一个带该标题的真实 helper 窗口；从 daemon 日志读到 applied 的 ignore 裁决，并轮询 `dump` 确认该窗口从未成为受管行，同时用 live facts 证明窗口仍然存在。
 - Pass：daemon 记录该窗口的 `action=ignore`、`result=applied` 裁决；窗口在轮询期间从未出现在 `dump` 的受管窗口里；窗口的 live facts 仍可读（没有消失）。bundle id 读取失败会让规则 unresolved、裁决不出现，从而判为 FAIL。
 - Evidence boundary：缺少 accessibility、helper 无法创建窗口、外部 daemon 占用 socket/热键、或 live facts 始终读不到时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
 
@@ -436,7 +436,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、gui-session、active_multi_space、window_space_write
 - Capability：Window rules undo returns a rule-moved window
 
-- Method：写一份临时 `init.lua`，规则按窗口标题匹配，把 helper 窗口以 `space = { index = N }, slot = 1` 移到活动显示器上第一个非当前 user Space（N 是该显示器自己的序号）。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建窗口，轮询 `dump` 直到 `ruleApplication=applied` 且 `spaceId` 是目标 Space；随后发送 `rulesUndo { windowId }`，用 `spaces_of_window` 读真实窗口的 live Space 归属，并检查 `dump` 行的 `space_id`、`rule` 与 `ruleApplication`，以及活动 Space。
+- Method：写一份临时 `config.toml`（`[windowRules]`），规则按窗口标题匹配，把 helper 窗口以 `space = { index = N }, slot = 1` 移到活动显示器上第一个非当前 user Space（N 是该显示器自己的序号）。用临时 daemon 管理 helper pid，在 baseline reconcile 之后创建窗口，轮询 `dump` 直到 `ruleApplication=applied` 且 `spaceId` 是目标 Space；随后发送 `rulesUndo { windowId }`，用 `spaces_of_window` 读真实窗口的 live Space 归属，并检查 `dump` 行的 `space_id`、`rule` 与 `ruleApplication`，以及活动 Space。
 - Pass：规则先把窗口移到目标 Space；`rulesUndo` 返回 `outcome=moved`、`target_space` 等于源可见 Space、`clearedDecision=true`；窗口 live membership 只含源 Space（不含目标 Space），dump 行回到源 Space 且 `ruleApplication=undone`、不再带 `rule`，活动 Space 未改变。显示器没有第二个 user Space 时是 `BLOCKED`，不是 `PASS`。
 - Evidence boundary：缺少 accessibility、没有至少两个 managed Space、helper 窗口无法创建、外部 daemon 占用 socket/热键、或 `dump` 始终读不到窗口时为 `BLOCKED`/`UNVERIFIED`；不得把 deterministic 测试当作本 case 的 `PASS`。
 - Cleanup：通过 Local IPC 退出临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。
@@ -449,7 +449,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Granularity：All three startup windows share one adoption pass and one daemon: adoption, the off-Space boundary and the deferred retry are phases of the same Decision lifecycle, so a second daemon startup would duplicate the fixture without proving an independent capability.
 - Spec basis：`.scratch/window-rules/spec.md` 的「时机与 Decision 生命周期」「失败、重试与降级」与 ADR-0034 要求 `adoptExisting` 只收编启动时可见的窗口、非显示 Space 的窗口没有 current AX 事实因而不得收编、全屏/最小化/隐藏窗口只匹配并在恢复可写后重试，规则永不退出全屏或唤醒窗口。
 
-- Method：写一份临时 `init.lua`，`windowRules.adoptExisting = true`，三条按窗口标题匹配的 `space` 规则。在临时 daemon 启动**之前**让 helper 创建三个窗口：一个保持可见、一个由 helper 最小化、一个由 probe 用真实 Space move 送到另一个 user Space；随后用临时 daemon 管理 helper pid 并等 baseline reconcile。轮询 `dump` 读可见窗口的 `ruleApplication`、`spaceId`、`rule_source` 与 live membership；用 `rulesExplain` 读非显示 Space 窗口与最小化窗口的 decision、`source` 与 note；最后由 helper 恢复最小化窗口，等规则落地一次。
+- Method：写一份临时 `config.toml`，`[windowRules] adoptExisting = true`，三条按窗口标题匹配的 `space` 规则。在临时 daemon 启动**之前**让 helper 创建三个窗口：一个保持可见、一个由 helper 最小化、一个由 probe 用真实 Space move 送到另一个 user Space；随后用临时 daemon 管理 helper pid 并等 baseline reconcile。轮询 `dump` 读可见窗口的 `ruleApplication`、`spaceId`、`rule_source` 与 live membership；用 `rulesExplain` 读非显示 Space 窗口与最小化窗口的 decision、`source` 与 note；最后由 helper 恢复最小化窗口，等规则落地一次。
 - Pass：可见的启动窗口被移到目标 Space，`ruleSource=startup`，live membership 只含目标 Space。非显示 Space 的窗口保持 `notAdopted`、`source=startup`，note 含 ADR-0034 原因，真实 live membership 不变，稍后复查仍是 `notAdopted`。最小化窗口 `deferred`、detail 含 `not writable`、`source=startup`，在 probe 恢复它之前一直保持最小化（daemon 不唤醒）；恢复后只派发一次并落到目标 Space。显示器没有第二个 user Space、helper 无法创建窗口或无法最小化时是 `BLOCKED`，不是 `PASS`。
 - Evidence boundary：本 case 用最小化窗口证明不可写延迟与恢复；全屏与隐藏窗口的同样语义由 deterministic daemon 测试证明，不得把 deterministic 测试当作本 case 的 `PASS`。
 - Cleanup：通过 Local IPC 退出临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。
@@ -460,7 +460,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、gui-session、active_multi_space、window_space_write
 - Capability：Window rules stay disabled across a restart
 
-- Method：写一份临时 `init.lua`，`windowRules.enabled = false`，并保留两条按标题匹配的 `ignore` 规则。启动一个临时 daemon 并在 baseline reconcile 之后创建第一个 helper 窗口；轮询 `dump` 确认它成为受管行，再检查 daemon 日志没有该窗口的规则裁决。随后通过 Local IPC 退出 daemon，用同一份配置重启一个新 daemon，创建第二个 helper 窗口并重复同样的检查。
+- Method：写一份临时 `config.toml`，`[windowRules] enabled = false`，并保留两条按标题匹配的 `ignore` 规则。启动一个临时 daemon 并在 baseline reconcile 之后创建第一个 helper 窗口；轮询 `dump` 确认它成为受管行，再检查 daemon 日志没有该窗口的规则裁决。随后通过 Local IPC 退出 daemon，用同一份配置重启一个新 daemon，创建第二个 helper 窗口并重复同样的检查。
 - Pass：两次运行中，新窗口都成为受管 `dump` 行（若 `ignore` 规则生效则会消失），且各自的 daemon 日志没有对应窗口的规则裁决；真实窗口仍然存在。缺少 accessibility、helper 无法创建窗口、或外部 daemon 占用 socket/热键时为 `BLOCKED`/`UNVERIFIED`，不是 `PASS`。
 - Evidence boundary：本 case 只证明开关关闭时新窗口不经过规则；规则开启后的行为由 `RM-RULES-002` 与 deterministic 测试证明。不得把 deterministic 测试当作本 case 的 `PASS`。
 - Cleanup：通过 Local IPC 退出两个临时 daemon，删除临时 socket 与配置，结束 helper app 并执行 probe cleanup。

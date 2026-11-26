@@ -15,7 +15,7 @@ Spool 用每个 Known Space 的 Window Chain + Slot Profile 保存平铺真值�
 - **浮动层**：与容器树并列的扁平列表，左右导航、`AXRaise` 倒序抬升的 Z 序、独立于平铺层的焦点归属。
 - **每 Space 一条链**：每个 Known Space 独立维护 Window Chain、Slot Profile、浮动层、焦点与对账状态。
 - **Manual Reconcile**：执行 `spool reconcile` 或按 `⌥R`，对所有 Known Space 做内存成员对账，并对全部 Visible Space 完成布局与真实窗口写入，同时保留现有 Window Chain 与 Slot Profile。
-- **多前端配置**：`init.lua`、`config.toml`、`config.yaml`、`config.json` 解析成同一份规范文档，共用同一个校验器；Lua 仍是随包默认与作者前端。
+- **纯数据配置**：`config.toml`、`config.yaml`、`config.yml`、`config.json` 解析成同一份规范文档，共用同一个校验器；随包默认是 `config.toml`。
 
 ## 安装与运行
 
@@ -94,10 +94,8 @@ config check      求值配置但不碰任何文件
 config effective  打印当前生效的配置路径、格式、解析后的快捷键与窗口规则
 config reset      备份当前配置并替换为内置默认
 config show       打印内置默认配置
-config show --format lua|json|toml|yaml
+config show --format json|toml|yaml
                   把内置默认渲染成指定格式
-config migrate    过渡命令：把旧 init.lua 求值后写成 config.toml
-                  （支持 --from/--to/--force/--json，删除 Lua 时一并移除）
 ```
 
 地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
@@ -108,54 +106,53 @@ Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 
 
 ## 配置
 
-配置文件是**可选的**：文件不存在时 daemon 直接使用内置默认运行，并且**永远不会自动创建它**；想自定义就自己创建。配置文件可以是 `~/.config/spool/init.lua`、`config.toml`、`config.yaml`、`config.yml` 或 `config.json`，解析后是同一份规范文档。同时存在多个时按 `init.lua` > `config.toml` > `config.yaml` > `config.yml` > `config.json` 选一个，并在 stderr 说明哪些被忽略；`spool config path` 打印选中的文件与格式。
+配置文件是**可选的**：文件不存在时 daemon 直接使用内置默认运行，并且**永远不会自动创建它**；想自定义就自己创建。配置文件可以是 `~/.config/spool/config.toml`、`config.yaml`、`config.yml` 或 `config.json`，解析后是同一份规范文档。同时存在多个时按 `config.toml` > `config.yaml` > `config.yml` > `config.json` 选一个，并在 stderr 说明哪些被忽略；`spool config path` 打印选中的文件与格式。旧的 `init.lua` 不再参与发现、不再被读取；存在时只打印一次诊断，文件不会被修改。
 
-全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带 `file:line:col` 与字段路径的错误（Lua 求值后只能给 `init.lua:<line>` 与字段路径）。只有显式执行 `spool config reset` 才会写出默认配置文件。
+全部字段都可以省略，省略的取内置默认；顶层未知字段被忽略，但 `keys` 条目里的未知字段会报错；任何一处的值非法都会让**整份配置**回退到内置默认，并在 stderr 打一行带 `file:line:col` 与字段路径的错误。只有显式执行 `spool config reset` 才会写出默认配置文件。
 
-TOML 与 YAML 只是同一份文档的写法：TOML 的日期/时间类型、`inf`/`nan`，以及 YAML 的重复键、合并键 `<<`、非字符串 mapping key、未知标签都会被拒绝；YAML 按 1.2 Core schema 解析，`yes`/`no` 仍是字符串，锚点/别名会展开。想看各格式的起点，用 `spool config show --format toml`（或 `yaml` / `json`）把随包默认渲染出来，不会产生第二份运行时默认。
+TOML / YAML / JSON 只是同一份文档的写法：TOML 的日期/时间类型、`inf`/`nan`，以及 YAML 的重复键、合并键 `<<`、非字符串 mapping key、未知标签都会被拒绝；YAML 按 1.2 Core schema 解析，`yes`/`no` 仍是字符串，锚点/别名会展开。想看各格式的起点，用 `spool config show --format toml`（或 `yaml` / `json`）把随包默认渲染出来，不会产生第二份运行时默认。
 
-**过渡期迁移命令 `spool config migrate`**：把旧的 `~/.config/spool/init.lua` 求值成规范配置文档，渲染成 TOML 并写到 `~/.config/spool/config.toml`；它是一次性过渡命令，删除 Lua 前端时会一并移除。可以传 `--from <path>` / `--to <path>` 指定路径，`--force` 才覆盖已存在的目标（先把旧文件备份成 `.bak`），`--json` 输出机器可读摘要。它只读 `init.lua`（不改、不删、不重命名），摘要给出来源、目标与保留的顶层键数；Lua 语法/运行时/预算错误会给出带 `init.lua:<line>` 的诊断且不写目标文件。求值 + 渲染保住配置值（如 `1/3` 变成 `0.3333333333333333`），但会丢掉 Lua 注释与中间算式；空的 Lua 表因为 `{}`/`[]` 歧义会被明确拒绝，迁移前请把它写成具体的数组或对象。
+**从旧 `init.lua` 手动迁移**：Lua 前端与一次性命令 `config migrate` 都已移除。Spool 只会对仍存在的 `init.lua` 打印一次诊断，不会读取或改写它；请按下面的 TOML 结构把旧配置里的字段逐项搬到一个新的 `~/.config/spool/config.toml`：
 
-```lua
--- Space / 屏幕边缘的内边距；四边可分别配置。
+1. 用 `spool config show --format toml > ~/.config/spool/config.toml` 拿到随包默认作为起点（若目标文件已存在，先自己备份）。
+2. 把旧 `init.lua` 里的字段逐个搬过去：`keys` 的每条记录写成 `{ chord = "...", action = "..." }`，嵌套表写成 TOML inline table（如 `spacePadding = { top = 6, ... }`）。
+3. 算术要写成字面量：Lua 的 `1/3` / `2/3` 在 `ratioPresets` 里变成 `0.3333333333333333` / `0.6666666666666666`；注释用 TOML 自己的 `#`，表复用改成复制数据。Spool 不再解析表达式。
+4. 用 `spool config check` 校验语法与字段，再用 `spool config effective` 核对快捷键、动画字段与规则；最后重启 daemon。空列表写 `keys = []`，不要留 `{}`。
+
+迁移依据与历史决定见 [ADR-0037](docs/adr/0037-remove-the-lua-config-front-end.md) 与 [spec](.scratch/drop-lua-config/spec.md)。
+
+```toml
+# Space / 屏幕边缘的内边距；四边可分别配置。
 spacePadding = { top = 6, bottom = 6, left = 6, right = 6 }
 
--- 每个容器自己的内边距，四边统一。窗口可用区域 = 容器矩形 − containerPadding；
--- 相邻窗口之间的视觉距离 = 2 × containerPadding。
+# 每个容器自己的内边距，四边统一。窗口可用区域 = 容器矩形 − containerPadding；
+# 相邻窗口之间的视觉距离 = 2 × containerPadding。
 containerPadding = 6
 
-loopHz = 60                        -- target loop cadence, 1-120 integer; default 60
+loopHz = 60                        # target loop cadence, 1-120 integer; default 60
 windowCornerRadius = 10
 
--- 状态底板：只在焦点、拖动、调整比例、最大化时出现，不是每个窗口常驻的边框。
--- 每个状态只配两个颜色；"none" 表示不画这一项。backdrop 侧两个都是 "none"
--- 时该状态视为未配置，优先级下沉到下一个适用状态。
--- 拖动三态的 border 保留给后续 Floating overlay 阶段绘制，backdrop 不使用。
-backdrop = {
-  enabled            = true,
-  focus              = { background = "none", border = "white" },
-  dragSource         = { background = "none", border = "white" },
-  dragTarget         = { background = "none", border = "accent" },
-  dragTargetActive   = { background = "none", border = "white" },
-  splitResize        = { background = "accent", border = "accent" },
-  maximized          = { background = "none", border = "accent" },
-}
+# 状态底板：只在焦点、拖动、调整比例、最大化时出现，不是每个窗口常驻的边框。
+# 每个状态只配两个颜色；"none" 表示不画这一项。backdrop 侧两个都是 "none"
+# 时该状态视为未配置，优先级下沉到下一个适用状态。
+# 拖动三态的 border 保留给后续 Floating overlay 阶段绘制，backdrop 不使用。
+backdrop = { enabled = true, focus = { background = "none", border = "white" }, dragSource = { background = "none", border = "white" }, dragTarget = { background = "none", border = "accent" }, dragTargetActive = { background = "none", border = "white" }, splitResize = { background = "accent", border = "accent" }, maximized = { background = "none", border = "accent" } }
 
-focusWrapping = "off"            -- off | on | force | workspace
-offscreenCorner = "bottomRight"  -- bottomLeft | bottomRight | left | right
+focusWrapping = "off"            # off | on | force | workspace
+offscreenCorner = "bottomRight"  # bottomLeft | bottomRight | left | right
 snapshotRefreshIntervalMs = 500
 
--- 比例快捷键：循环预设是「焦点窗口自己的份额」，必须严格递增且在 0.1..0.9。
-ratioPresets = { 0.2, 1/3, 0.382, 0.5, 0.618, 2/3, 0.8 }
-ratioStep = 0.05                 -- 步进增减，0 < ratioStep < 1
+# 比例快捷键：循环预设是「焦点窗口自己的份额」，必须严格递增且在 0.1..0.9。
+ratioPresets = [0.2, 0.3333333333333333, 0.382, 0.5, 0.618, 0.6666666666666666, 0.8]
+ratioStep = 0.05                 # 步进增减，0 < ratioStep < 1
 
 minContainerSize = { width = 80, height = 80 }
 
--- Set keys = {} to have no global hotkeys at all.
-keys = {
+# 设 keys = [] 可完全关闭全局热键。
+keys = [
   { chord = "alt+r", action = "reconcile" },
 
-  -- Focus within the current Window Chain.
+  # Focus within the current Window Chain.
   { chord = "alt+h", action = "focusLeft" },
   { chord = "alt+l", action = "focusRight" },
   { chord = "alt+k", action = "focusUp" },
@@ -163,17 +160,17 @@ keys = {
   { chord = "alt+home", action = "focusFirst" },
   { chord = "alt+end", action = "focusLast" },
 
-  -- Toggle the focused window between layers and move focus between layers.
+  # Toggle the focused window between layers and move focus between layers.
   { chord = "alt+f", action = "toggleWindowLayer" },
   { chord = "alt+g", action = "focusOtherLayer" },
   { chord = "alt+enter", action = "maximize" },
 
-  -- 调整焦点窗口与直接邻居之间那条分割线；比例表示焦点窗口自己的份额。
+  # 调整焦点窗口与直接邻居之间那条分割线；比例表示焦点窗口自己的份额。
   { chord = "alt+0", action = "layoutRatioCycle" },
-  { chord = "alt+equal", action = "layoutRatioGrow" },   -- ⌥=
-  { chord = "alt+minus", action = "layoutRatioShrink" }, -- ⌥-
+  { chord = "alt+equal", action = "layoutRatioGrow" },    # ⌥=
+  { chord = "alt+minus", action = "layoutRatioShrink" },  # ⌥-
 
-  -- Move a focused floating window one step, or swap its tiling neighbour.
+  # Move a focused floating window one step, or swap its tiling neighbour.
   { chord = "alt+shift+h", action = "swap", direction = "left" },
   { chord = "alt+shift+l", action = "swap", direction = "right" },
   { chord = "alt+shift+k", action = "swap", direction = "up" },
@@ -181,7 +178,7 @@ keys = {
   { chord = "alt+shift+home", action = "insertFirst" },
   { chord = "alt+shift+end", action = "insertLast" },
 
-  -- Switch and move between ordinary desktop Spaces.
+  # Switch and move between ordinary desktop Spaces.
   { chord = "alt+[", action = "switchSpace", direction = "prev" },
   { chord = "alt+]", action = "switchSpace", direction = "next" },
   { chord = "alt+shift+[", action = "moveContainerToSpace", direction = "prev" },
@@ -206,20 +203,20 @@ keys = {
   { chord = "alt+shift+8", action = "moveContainerToSpace", index = 8 },
   { chord = "alt+shift+9", action = "moveContainerToSpace", index = 9 },
 
-  -- Move keyboard focus between displays.
+  # Move keyboard focus between displays.
   { chord = "ctrl+alt+h", action = "focusDisplay", direction = "left" },
   { chord = "ctrl+alt+l", action = "focusDisplay", direction = "right" },
   { chord = "ctrl+alt+k", action = "focusDisplay", direction = "up" },
   { chord = "ctrl+alt+j", action = "focusDisplay", direction = "down" },
 
-  -- Move the focused container to another display without following it.
+  # Move the focused container to another display without following it.
   { chord = "ctrl+alt+shift+h", action = "moveContainerToDisplay", direction = "left" },
   { chord = "ctrl+alt+shift+l", action = "moveContainerToDisplay", direction = "right" },
   { chord = "ctrl+alt+shift+k", action = "moveContainerToDisplay", direction = "up" },
   { chord = "ctrl+alt+shift+j", action = "moveContainerToDisplay", direction = "down" },
 
   { chord = "ctrl+alt+shift+cmd+q", action = "quit" },
-}
+]
 ```
 
 **`index` 是序号，`spaceId` 是真实 id。** `switchSpace` / `moveContainerToSpace` 的目标
@@ -292,7 +289,7 @@ backdrop 不画它们的轮廓；backdrop 只负责 padding 带里的 `backgroun
 - 方向聚焦、焦点栈、回环策略：`.scratch/focus-navigation/spec.md`
 - 浮动层的分类、导航、几何命令、Z 序：`.scratch/floating-layer/spec.md`
 - 每 Space 独立树、对账、代理窗口、崩溃安全：`.scratch/space-isolation/spec.md`
-- 配置的路径、沙箱、回退、CLI 子命令：`.scratch/lua-config/spec.md`
+- 配置的三种数据前端、发现顺序、回退与 CLI 子命令：`.scratch/drop-lua-config/spec.md`（历史四前端决定见 `.scratch/lua-config/spec.md`）
 
 `loopHz` 是 daemon Engine Loop 的目标频率，不是硬实时保证：空闲 Loop 仍会运行以吸收事实并检查 Dirty Mark，但只有 Dirty Mark 存在且 Gate 开放时才执行完整 AX reconcile。主线程被 reconcile 或系统工作阻塞时，实际频率会下降；Spool 不补帧、不拆分 reconcile，也不积压待执行 Loop。修改后需重启 daemon。
 
@@ -308,7 +305,7 @@ Tests/
 
 crates/
 ├── spool-domain/     纯 Rust 领域模型、Window Chain、Slot Profile、布局、焦点、浮动、对账、恢复
-├── spool-config/     Lua/JSON/TOML/YAML 前端、唯一校验器与 bundled default
+├── spool-config/     JSON/TOML/YAML 前端、唯一校验器与 bundled default.toml
 ├── spool-ipc/        Rust Local IPC 协议、client/server、跨语言 fixtures
 ├── spool-platform/   AX / CoreGraphics / SkyLight / AppKit / ScreenCaptureKit adapters（执行 domain presentation specs）
 ├── spool-daemon/     唯一窗口管理 daemon

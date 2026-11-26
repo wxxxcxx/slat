@@ -4,7 +4,7 @@
 
 ## Architecture
 
-Rust 是唯一的非 App production 实现：`spool` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、Lua 配置、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
+Rust 是唯一的非 App production 实现：`spool` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、纯数据配置（JSON/TOML/YAML）、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
 
 产品视觉与策略（替身、焦点气泡、拖拽光圈、分割把手的材质、层级、颜色、尺寸与 collection behavior）定义在 `spool-domain::presentation`；`spool-platform` 只把显式 `PresentationSpec` 映射成 AppKit 原语，不得重新硬编码视觉常量。诊断按 `com.spool` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
 
@@ -76,7 +76,7 @@ swift test --package-path .
 
 ## Engineering rules
 
-1. 探针与测试的配置走临时目录或显式传入路径，不依赖 `~/.config/spool/profiles.json`、`init.lua`。配置永不自动创建，依赖真实用户目录的测试在干净机器上必红（`RM-INPUT-001`）。
+1. 探针与测试的配置走临时目录或显式传入路径，不依赖 `~/.config/spool/profiles.json`、`config.toml`。配置永不自动创建，依赖真实用户目录的测试在干净机器上必红（`RM-INPUT-001`）。
 2. 单窗断言读 WindowServer bounds 与 live facts，不等共享快照发布。读不到记 `UNVERIFIED`（exit 2），不假 FAIL 也不静默通过；共享快照会因通知风暴整代丢弃（`warming`），拿它当单窗事实来源必然抖动。
 3. 提交前 `cargo fmt --all`；票内提交只跑相关 crate，可用 `--no-verify`。本条收窄 `## Verification` 的提交门禁：全量（workspace / swift / `./scripts/check`）只在 spec 收尾提交时跑一次——护栏在合并点跑一次就够，票内全量既慢又贵。
 4. 合并前 agent 自己 `git rebase main` 并重跑相关 crate 测试，把 rebase 结果与测试计数写进汇报；合入 main 由编排者做——冲突由写代码的人解决最便宜。

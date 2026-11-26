@@ -45,7 +45,7 @@ Important distinctions:
 ## Keybinding and RPC command flow
 
 ```text
-crates/spool-config/resources/default.lua
+crates/spool-config/resources/default.toml
   -> crates/spool-config/src/parse.rs
   -> crates/spool-domain/src/keybinding.rs        # action validation + typed HotkeyCommand
   -> crates/spool-daemon/src/hotkey_router.rs     # HotkeyCommand -> internal RPCRequest

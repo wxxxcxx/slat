@@ -11,6 +11,6 @@ Spool 默认改为 `off`：到边即停。
 
 ## 后果
 
-`on` / `force` / `workspace` 三档都保留，可通过 `~/.config/spool/init.lua` 的 `focusWrapping` 切回。同时也接受 i3 的布尔拼写（`yes`/`no`，或 `true`/`false`）。
+`on` / `force` / `workspace` 三档都保留，可通过 `~/.config/spool/config.toml` 的 `focusWrapping` 切回。同时也接受 i3 的布尔拼写（`yes`/`no`，或 `true`/`false`）。
 
 这是本仓库唯一一处**有意**与上游默认值不同的地方。它与 `.scratch/focus-navigation/spec.md` §2 的记录一致，改动其中一方时必须同步另一方。
