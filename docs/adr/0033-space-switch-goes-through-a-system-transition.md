@@ -3,8 +3,8 @@
 > Status: Accepted. 2026-11-25. 修订 2026-11-27：新增三种可配置的 Space 过渡模式，并更正两处与真机原型不符的事实。
 > 实现见 item #56（分支 `wxxxcxx/space-restore-bug`）；模式设计见 [spec-108](../../.scratch/space-switch-animation/spec.md) 与 [原型真机证据](../../.scratch/space-switch-animation/prototype.md)。
 
-`crates/spool-platform/src/skylight.rs:225` 的 `switch_space` 目前只调用私有
-`SLSManagedDisplaySetCurrentSpace`。这个调用只改显示器「当前 Space」这一个指针，不维护
+（历史背景）`switch_space` 曾经只调用私有
+`SLSManagedDisplaySetCurrentSpace`（截至 2026-11-25）。这个调用只改显示器「当前 Space」这一个指针，不维护
 WindowServer 正在合成的 Space 集合；于是源 Space 的整条窗口列表（连同它自己的 WindowServer
 菜单栏）继续被合成到当前屏上，目标 Space 的窗口也同时显示。owner 用 `alt+1`
 （`switchSpace` 热键，默认绑定 Space 1）确定性复现了「两个 Space 的窗口全叠在一起」。
