@@ -199,6 +199,12 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 3. 外部 daemon 阻断时仍会只读记录 Space 拓扑，但**不会**切换桌面。
 4. 只有以上两项通过后，才执行原有的 `RM-ENV-001` 权限/环境 preflight。
 
+验收判据（真机对照时直接照判）：
+
+- **必须切**：起始 Space 的 `kind` 不是 `user`（例如 fullscreen）。判 `preflight.space.switched == true`、`startSpace.kind != "user"`、`endSpace.kind == "user"`、`target.space` 是活动显示器上的 user Space；`run_result.preflight.spaceNormalized == true`。
+- **不该切**：起始 Space 本身是 user（例如 3987）。判 `preflight.space.switched == false`、`target == null`、`startSpace == {"id": 3987, "kind": "user"}`；后续 case 照常执行。把 user Space 当成「必须切」是错的。
+- **整轮阻断**：外部 daemon 占用 socket。判退出码 `3`、所有选中 case 为 `BLOCKED`、`preflight.externalDaemon` 带 pid 与 socket、reason 含 `spool quit`，并且 `manifest.json`、`cases.jsonl`、`stdout.log` 与 `preflight` 命令的 `preflight.json` 都已落盘。`BLOCKED` 不允许只留在终端里。
+
 ## 按改动选择 case（`--changed`）
 
 `--changed [<base-ref>]`（默认 `main`）用 `git diff --name-only <base>...HEAD` 取本分支的改动，只跑受影响的 case。`--dry-run` 只打印选中的 case 与理由，不构建 probe、不取 run lock、不碰桌面。
