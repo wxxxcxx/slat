@@ -794,11 +794,11 @@ impl<'a> RestoreCore<'a> {
         on_visible_space: bool,
     ) -> Result<(), WindowWriteError> {
         if !on_visible_space {
-            return self.writer.place_off_space(window_id, target, true);
+            return self.writer.place_off_space_instant(window_id, target, true);
         }
-        match self.writer.place(window_id, target, true) {
+        match self.writer.place_instant(window_id, target, true) {
             Err(WindowWriteError::WindowNotFound(_)) => {
-                self.writer.place_off_space(window_id, target, true)
+                self.writer.place_off_space_instant(window_id, target, true)
             }
             other => other,
         }

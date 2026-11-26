@@ -202,6 +202,9 @@ pub struct LayoutConfig {
     pub ratio_presets: Vec<f64>,
     /// Focused-share delta applied by the grow/shrink shortcuts.
     pub ratio_step: f64,
+    /// Whether an on-screen real→real frame write may use the application's
+    /// own animation. Park/restore and any off-screen leg always stay instant.
+    pub window_frame_animation: bool,
     /// Which synthesized transition a Space Switch uses.
     pub space_switch_animation: SpaceSwitchAnimation,
     /// Milliseconds of Stretched Swipe; only used by `Stretch`.
@@ -225,6 +228,7 @@ impl Default for LayoutConfig {
             standin_controls: StandInControlsConfig::default(),
             ratio_presets: DEFAULT_RATIO_PRESETS.to_vec(),
             ratio_step: DEFAULT_RATIO_STEP,
+            window_frame_animation: true,
             space_switch_animation: SPACE_SWITCH_ANIMATION_DEFAULT,
             space_stretch_duration_ms: SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
             key_bindings: Vec::new(),
@@ -239,6 +243,11 @@ mod tests {
         SPACE_SWITCH_ANIMATION_DEFAULT, SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         SpaceSwitchAnimation,
     };
+
+    #[test]
+    fn window_frame_animation_defaults_to_on() {
+        assert!(LayoutConfig::default().window_frame_animation);
+    }
 
     #[test]
     fn space_switch_animation_modes_round_trip_their_config_strings() {

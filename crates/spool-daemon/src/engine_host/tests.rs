@@ -797,6 +797,56 @@ impl WindowWriting for TestWriter {
         Ok(())
     }
 
+    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.writes += 1;
+        world
+            .events
+            .borrow_mut()
+            .push(format!("animated-write:{}", window_id.0));
+        if world.reject_writes_for == Some(window_id) {
+            return Err(WindowWriteError::Platform("synthetic refusal".into()));
+        }
+        if !world.ignore_writes {
+            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
+            world.frames.insert(window_id, stored_frame);
+        }
+        if world.fail_live_after_write_for == Some(window_id) {
+            world.fail_live_window_for = Some(window_id);
+        }
+        Ok(())
+    }
+
+    fn place_animated_for_pid(
+        &self,
+        _pid: spool_domain::ProcessId,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        self.place_animated(window_id, frame)
+    }
+
+    fn place_interactive_animated(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        let mut world = self.0.borrow_mut();
+        world.interactive_writes += 1;
+        world
+            .events
+            .borrow_mut()
+            .push(format!("animated-write:{}", window_id.0));
+        if world.reject_writes_for == Some(window_id) {
+            return Err(WindowWriteError::Platform("synthetic refusal".into()));
+        }
+        if !world.ignore_writes {
+            let stored_frame = world.clamp_frames_to.unwrap_or(frame);
+            world.frames.insert(window_id, stored_frame);
+        }
+        Ok(())
+    }
+
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         let mut world = self.0.borrow_mut();
         world.interactive_writes += 1;
@@ -7793,7 +7843,7 @@ fn manual_reconcile_retries_when_membership_facts_are_unreadable() {
             .events
             .borrow()
             .iter()
-            .any(|event| event == "write:1"),
+            .any(|event| event == "write:1" || event == "animated-write:1"),
         "the retry reconciles membership and writes the displaced window"
     );
 }
@@ -12418,6 +12468,109 @@ fn move_and_resize_echo() -> LayoutGeometryEcho {
 }
 
 #[test]
+fn a_settled_on_screen_write_uses_animation_but_a_park_stays_instant() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().events.borrow_mut().clear();
+    // Both windows start on-screen inside the display; a settled layout writes
+    // them through the animated port when the switch is on.
+    let display = host.target_display().expect("a target display");
+    let screen = display.visible_frame;
+    for id in [WindowId(1), WindowId(2)] {
+        world.borrow_mut().frames.insert(
+            id,
+            Rect::new(screen.origin.x, screen.origin.y, 200.0, 150.0),
+        );
+    }
+
+    let report = host.engine.apply_layout(
+        screen,
+        &host.desktop,
+        &host.writer,
+        &host.desktop_diagnostics,
+        host.standins.as_mut(),
+    );
+    assert!(
+        report
+            .window_results
+            .iter()
+            .any(|result| result.transition.kind == spool_domain::TransitionKind::Animated),
+        "an on-screen real→real settled write carries animated intent"
+    );
+    assert!(
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("animated-write:")),
+        "the animated port is used for the on-screen write"
+    );
+
+    // A window with a known off-screen frame is parked through the ordinary
+    // instant port even with animation enabled.
+    world.borrow_mut().events.borrow_mut().clear();
+    world.borrow_mut().frames.insert(
+        WindowId(1),
+        Rect::new(screen.origin.x - 500.0, screen.origin.y, 200.0, 150.0),
+    );
+    let report = host.engine.apply_layout(
+        screen,
+        &host.desktop,
+        &host.writer,
+        &host.desktop_diagnostics,
+        host.standins.as_mut(),
+    );
+    assert!(
+        report
+            .window_results
+            .iter()
+            .any(|result| result.transition.kind == spool_domain::TransitionKind::Instant),
+        "a park is never animated"
+    );
+}
+
+#[test]
+fn an_animated_echo_absorbs_an_intermediate_frame_and_outlives_an_instant_burst() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    // An intermediate frame of the application's own animation: it contradicts
+    // the requested final frame, so an instant round would call it a real move.
+    world
+        .borrow_mut()
+        .window_server_frames
+        .insert(WindowId(1), Rect::new(10.0, 0.0, 120.0, 100.0));
+    host.layout_geometry_echoes.insert(
+        WindowId(1),
+        LayoutGeometryEcho::for_transition(
+            Instant::now(),
+            WindowId(1),
+            1,
+            spool_domain::FrameTransition {
+                from: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+                to: Rect::new(20.0, 0.0, 140.0, 100.0),
+                kind: spool_domain::TransitionKind::Animated,
+            },
+        )
+        .expect("an animated move arms a move echo"),
+    );
+    let echo = host.layout_geometry_echoes.get(&WindowId(1)).unwrap();
+    assert!(
+        echo.animated && echo.suppress_until > Instant::now() + LAYOUT_GEOMETRY_ECHO_BURST,
+        "an animated round suppresses intermediate frames for longer"
+    );
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "an intermediate animation frame must not mark the layout dirty"
+    );
+}
+
+#[test]
 fn an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round() {
     let (mut host, world, diagnostics) = host_with_state();
     host.start();
@@ -12704,6 +12857,7 @@ fn an_echo_without_a_recorded_expectation_is_absorbed_with_a_diagnostic() {
             expects_resized: true,
             expected_frame: None,
             diagnosed: false,
+            animated: false,
         },
     );
 

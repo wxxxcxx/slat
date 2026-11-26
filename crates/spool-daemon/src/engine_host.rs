@@ -42,6 +42,12 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::time::{Duration, Instant};
 
 const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
+/// An application animating an on-screen frame emits intermediate geometry
+/// facts for longer than an instant AX write's echo. Suppress those facts for
+/// the animation's duration so they neither mark the layout dirty nor get
+/// mistaken for a user drag, while still treating a settled mismatch after the
+/// burst as a real change.
+const ANIMATED_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(400);
 
 /// A newly launched application animates its first window into place. The
 /// appeared fast path can win that race by writing the tiled frame while the
@@ -141,6 +147,10 @@ struct LayoutGeometryEcho {
     /// pass can write many windows, and each write can echo back both a
     /// `Moved` and a `Resized`, so per-fact logging would flood the file.
     diagnosed: bool,
+    /// Animated rounds absorb intermediate frames instead of comparing every
+    /// fact against the final target; an instant round keeps the strict
+    /// WindowServer comparison.
+    animated: bool,
 }
 
 /// What one geometry fact means for the suppression round it arrived in.
@@ -193,14 +203,20 @@ impl LayoutGeometryEcho {
                 )
             })
             .unwrap_or((true, true));
+        let burst = if transition.kind == spool_domain::TransitionKind::Animated {
+            ANIMATED_GEOMETRY_ECHO_BURST
+        } else {
+            LAYOUT_GEOMETRY_ECHO_BURST
+        };
         let echo = Self {
-            suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
+            suppress_until: now + burst,
             window,
             generation,
             expects_moved: moved,
             expects_resized: resized,
             expected_frame: Some(transition.to),
             diagnosed: false,
+            animated: transition.kind == spool_domain::TransitionKind::Animated,
         };
         (moved || resized).then_some(echo)
     }
@@ -224,6 +240,12 @@ impl LayoutGeometryEcho {
         if !self.expects_fact(change) {
             return EchoDecision::NotAnEcho;
         }
+        if self.animated {
+            // An intermediate frame of the application's animation is not a
+            // user action. Absorb it; the next settled pass checks where the
+            // window actually landed once the burst expires.
+            return EchoDecision::Absorbed;
+        }
         match (self.expected_frame, observed) {
             (Some(expected), Some(observed))
                 if !spool_domain::rectangles_within_tolerance(expected, observed) =>
@@ -243,6 +265,7 @@ impl LayoutGeometryEcho {
             expects_resized: true,
             expected_frame: Some(expected),
             diagnosed: false,
+            animated: false,
         }
     }
 }
@@ -289,8 +312,20 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
         self.0.place_interactive(window_id, frame)
     }
 
+    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.0.place_interactive_animated(window_id, frame)
+    }
+
     fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         self.0.place_interactive(window_id, frame)
+    }
+
+    fn place_interactive_animated(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        self.0.place_interactive_animated(window_id, frame)
     }
 
     fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
@@ -445,6 +480,9 @@ where
     /// The configured stretch duration in milliseconds, passed alongside the
     /// mode for the `stretch` transport.
     space_stretch_duration_ms: u32,
+    /// Whether an on-screen real→real frame write may use the application's
+    /// own animation; layout passes read the same switch from their tree.
+    window_frame_animation: bool,
     /// Session-level rule decisions: one per window, never persisted.
     rule_decisions: RuleDecisionLedger,
     /// Session-level pid -> first window observed. `firstWindowOfApp` is
@@ -680,6 +718,7 @@ where
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
         let space_switch_animation = config.space_switch_animation;
         let space_stretch_duration_ms = config.space_stretch_duration_ms;
+        let window_frame_animation = config.window_frame_animation;
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
@@ -756,6 +795,7 @@ where
             rule_set: RuleSet::default(),
             space_switch_animation,
             space_stretch_duration_ms,
+            window_frame_animation,
             rule_decisions: RuleDecisionLedger::new(),
             first_window_by_pid: BTreeMap::new(),
             rule_baseline_ready: false,
@@ -883,7 +923,7 @@ where
                     let fallback = self.target_display().map(|display| display.visible_frame);
                     for (window_id, restore_rect) in toggle_parked_restore {
                         if let Some(rect) = restore_rect.or(fallback) {
-                            let _ = self.writer.place(window_id, rect, true);
+                            let _ = self.writer.place_instant(window_id, rect, true);
                         }
                     }
                 }
@@ -904,7 +944,7 @@ where
                     && let Some(rect) = restore_rect
                         .or_else(|| self.target_display().map(|display| display.visible_frame))
                 {
-                    let _ = self.writer.place(window_id, rect, true);
+                    let _ = self.writer.place_instant(window_id, rect, true);
                 }
                 self.apply_reflow_layout();
                 self.retain_managed_standins();
@@ -1659,7 +1699,14 @@ where
     ) -> Result<(), WindowWriteError> {
         self.floating_geometry_settling = true;
         self.scheduler.set_gate(ReconcileGate::Settling, false);
-        let result = self.writer.place(window_id, requested, false);
+        // Floating Move is an on-screen real→real write, so it follows the
+        // same animation switch as layout. The bounded settle readback below
+        // still observes the frame the application actually applied.
+        let result = if self.window_frame_animation {
+            self.writer.place_animated(window_id, requested)
+        } else {
+            self.writer.place(window_id, requested, false)
+        };
         self.scheduler.set_gate(ReconcileGate::Settling, true);
         self.floating_geometry_settling = false;
         result

@@ -9,7 +9,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// updates all three format checks together.
 const NO_RULES_SUMMARY: &str = "\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n";
 
-const CONFIG_USAGE: &str = "Usage:\n  spool config path      Print the selected config file and its format\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config file, its format and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n  spool config show --format lua|json|toml|yaml\n                         Render the bundled default in that format\n";
+const CONFIG_USAGE: &str = "Usage:\n  spool config path      Print the selected config file and its format\n  spool config check     Evaluate the config without touching any file\n  spool config effective Print the active config file, its format and resolved keybindings\n  spool config reset     Back up the current config and replace it with the bundled default\n  spool config show      Print the bundled default config\n  spool config show --format lua|json|toml|yaml\n                         Render the bundled default in that format\n
+Top-level keys that are misspelled are ignored (their defaults stay in\neffect). Check `spool config effective` after editing a key name.\n";
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 struct TempHome(PathBuf);
@@ -124,7 +125,7 @@ keys = {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nformat: lua\nkeys: 1\n  alt+shift+h -> swap direction=left\n{NO_RULES_SUMMARY}",
+            "config: {}\nformat: lua\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+shift+h -> swap direction=left\n{NO_RULES_SUMMARY}",
             path.display()
         )
     );
@@ -202,7 +203,7 @@ fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nformat: json\nkeys: 1\n  alt+r -> reconcile\n{NO_RULES_SUMMARY}",
+            "config: {}\nformat: json\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+r -> reconcile\n{NO_RULES_SUMMARY}",
             json_path.display()
         )
     );
@@ -284,7 +285,7 @@ fn toml_and_yaml_configs_are_discovered_and_checked_with_their_formats() {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nformat: yaml\nkeys: 0\n{NO_RULES_SUMMARY}",
+            "config: {}\nformat: yaml\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 0\n{NO_RULES_SUMMARY}",
             yaml_path.display()
         )
     );

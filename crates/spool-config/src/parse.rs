@@ -538,6 +538,47 @@ mod tests {
     }
 
     #[test]
+    fn window_frame_animation_defaults_on_and_accepts_both_booleans() {
+        assert!(
+            parse_source("", "config.lua")
+                .unwrap()
+                .window_frame_animation
+        );
+        for source in [
+            "windowFrameAnimation = false",
+            "windowFrameAnimation = true",
+        ] {
+            let config = parse_source(source, "config.lua").unwrap_or_else(|error| {
+                panic!("{source}: {error}");
+            });
+            assert_eq!(
+                config.window_frame_animation,
+                source.ends_with("true"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn invalid_window_frame_animation_rejects_the_whole_chunk() {
+        let error = parse_source(
+            "windowFrameAnimation = 'false'\ncontainerPadding = 12\n",
+            "config.lua",
+        )
+        .unwrap_err();
+        assert!(
+            error.to_string().contains("windowFrameAnimation"),
+            "{error}"
+        );
+        assert!(
+            parse_source("containerPadding = 12", "config.lua")
+                .unwrap()
+                .container_padding
+                == 12.0
+        );
+    }
+
+    #[test]
     fn space_switch_animation_and_duration_accept_boundary_values() {
         for (mode, duration) in [("system", 0), ("stretch", 1000), ("instant", 250)] {
             let source =

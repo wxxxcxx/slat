@@ -12,12 +12,16 @@ pub const SIZE_TOLERANCE: f64 = 2.0;
 const MAX_CONSTRAINT_SENTINEL: f64 = 50_000.0;
 const MINIMUM_SIZE_SHRINK_SLACK: f64 = 8.0;
 
-/// The transition strategy selected for one window frame change. Animation is
-/// deliberately outside this slice; the result shape can carry a future kind
-/// without changing the layout/diff seam.
+/// The transition strategy selected for one window frame change.
+///
+/// `Instant` suppresses the target application's own frame animation (the
+/// enhanced-UI guard). `Animated` leaves the guard off for an on-screen
+/// real→real write so the application may interpolate the move/resize. A
+/// park, a restore, or any off-screen leg is always `Instant`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionKind {
     Instant,
+    Animated,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -28,7 +32,8 @@ pub struct FrameTransition {
 }
 
 /// Converts a window's current fact and target frame into the transition that
-/// layout reports. The current product policy is instant and never animates.
+/// layout reports. The policy is the only place that decides whether a write
+/// may use the application's own animation.
 pub trait TransitionPolicy {
     fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition;
 }
@@ -43,6 +48,42 @@ impl TransitionPolicy for InstantTransition {
             to,
             kind: TransitionKind::Instant,
         }
+    }
+}
+
+/// Policy for settled and interactive layout passes.
+///
+/// A frame change is animated only when both endpoints lie fully inside the
+/// target display and the configured switch is on. A missing or off-screen
+/// endpoint is a park, a restore, or a proxy reveal, all of which stay instant
+/// (ADR-0021 and the proxy→real restore fix must keep their no-flash contract).
+#[derive(Debug, Clone, Copy)]
+pub struct OnScreenTransitionPolicy {
+    screen_bounds: Rect,
+    animated: bool,
+}
+
+impl OnScreenTransitionPolicy {
+    pub fn new(screen_bounds: Rect, config: &LayoutConfig) -> Self {
+        Self {
+            screen_bounds,
+            animated: config.window_frame_animation,
+        }
+    }
+}
+
+impl TransitionPolicy for OnScreenTransitionPolicy {
+    fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition {
+        let on_screen_both_sides = from
+            .map(|from| crate::restore::frame_is_visible(from, &[self.screen_bounds]))
+            .unwrap_or(false)
+            && crate::restore::frame_is_visible(to, &[self.screen_bounds]);
+        let kind = if self.animated && on_screen_both_sides {
+            TransitionKind::Animated
+        } else {
+            TransitionKind::Instant
+        };
+        FrameTransition { from, to, kind }
     }
 }
 
@@ -591,7 +632,17 @@ pub fn apply_window_state(
     prepare_effect(window_id, effect, standins);
     report.writes += 1;
     report.written_windows.push(window_id);
-    let result = write_effect(window_id, None, effect, writer, diagnostics, report);
+    let result = write_effect(
+        window_id,
+        effect,
+        WriteIntent {
+            title: None,
+            kind: TransitionKind::Instant,
+        },
+        writer,
+        diagnostics,
+        report,
+    );
     if result.is_ok() {
         finish_effect(window_id, effect, standins);
         memory.record_applied(window_id, effect);
@@ -653,7 +704,10 @@ pub fn apply_maximize_exit_placements(
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
-            None,
+            WriteIntent {
+                title: None,
+                kind: TransitionKind::Instant,
+            },
             effect,
             writer,
             diagnostics,
@@ -705,23 +759,37 @@ fn finish_effect(window_id: WindowId, effect: LayoutEffect, standins: &mut dyn S
     }
 }
 
+/// Diagnostic title and animation intent for one frame write.
+#[derive(Debug, Clone, Copy)]
+struct WriteIntent<'a> {
+    title: Option<&'a str>,
+    kind: TransitionKind,
+}
+
 fn write_effect(
     window_id: WindowId,
-    title: Option<&str>,
     effect: LayoutEffect,
+    intent: WriteIntent<'_>,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     report: &mut LayoutPassReport,
 ) -> Result<(), WindowWriteError> {
     match effect {
         LayoutEffect::PlaceRealWindow(frame) => {
-            writer.place(window_id, frame, false).inspect_err(|error| {
+            // Animated writes are only ever selected by the policy for
+            // on-screen real→real changes. A park, a restore, or a proxy
+            // reveal remains instant and keeps the enhanced-UI guard.
+            let result = match intent.kind {
+                TransitionKind::Instant => writer.place(window_id, frame, false),
+                TransitionKind::Animated => writer.place_animated(window_id, frame),
+            };
+            result.inspect_err(|error| {
                 report_error(
                     diagnostics,
                     "window write refused",
                     window_id,
                     error.to_string(),
-                    title,
+                    intent.title,
                     report,
                 );
             })
@@ -734,7 +802,7 @@ fn write_effect(
                     "window write refused",
                     window_id,
                     error.to_string(),
-                    title,
+                    intent.title,
                     report,
                 );
             })
@@ -744,7 +812,7 @@ fn write_effect(
 
 fn apply_effect(
     window_id: WindowId,
-    title: Option<&str>,
+    intent: WriteIntent<'_>,
     effect: LayoutEffect,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
@@ -752,7 +820,7 @@ fn apply_effect(
     report: &mut LayoutPassReport,
 ) -> Result<(), WindowWriteError> {
     prepare_effect(window_id, effect, standins);
-    let result = write_effect(window_id, title, effect, writer, diagnostics, report);
+    let result = write_effect(window_id, effect, intent, writer, diagnostics, report);
     if result.is_ok() {
         finish_effect(window_id, effect, standins);
     }
@@ -977,7 +1045,10 @@ impl<'a> LayoutPass<'a> {
             report.written_windows.push(window_id);
             let result = apply_effect(
                 window_id,
-                live.title.as_deref(),
+                WriteIntent {
+                    title: live.title.as_deref(),
+                    kind: transition.kind,
+                },
                 effect,
                 writer,
                 diagnostics,
@@ -1125,7 +1196,17 @@ pub fn apply_maximize_layout(
             prepare_effect(target, effect, standins);
             report.writes += 1;
             report.written_windows.push(target);
-            let result = write_effect(target, None, effect, writer, diagnostics, &mut report);
+            let result = write_effect(
+                target,
+                effect,
+                WriteIntent {
+                    title: None,
+                    kind: transition.kind,
+                },
+                writer,
+                diagnostics,
+                &mut report,
+            );
             match result {
                 Ok(()) => {
                     report.accepted_windows.push(target);
@@ -1205,7 +1286,10 @@ pub fn apply_maximize_layout(
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
-            None,
+            WriteIntent {
+                title: None,
+                kind: TransitionKind::Instant,
+            },
             effect,
             writer,
             diagnostics,
@@ -1245,6 +1329,7 @@ pub fn apply_layout(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
+    let policy = OnScreenTransitionPolicy::new(screen_bounds, &tree.config);
     LayoutPass::new(
         tree,
         screen_bounds,
@@ -1252,7 +1337,7 @@ pub fn apply_layout(
         writer,
         diagnostics,
         standins,
-        &InstantTransition,
+        &policy,
     )
     .apply(memory)
 }
@@ -1268,6 +1353,7 @@ pub fn apply_interactive_layout(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
+    let policy = OnScreenTransitionPolicy::new(screen_bounds, &tree.config);
     apply_interactive_layout_with_policy(
         tree,
         screen_bounds,
@@ -1275,7 +1361,7 @@ pub fn apply_interactive_layout(
         diagnostics,
         standins,
         memory,
-        &InstantTransition,
+        &policy,
     )
 }
 
@@ -1347,7 +1433,10 @@ pub fn apply_interactive_layout_with_policy(
         report.written_windows.push(window_id);
         let result = apply_effect(
             window_id,
-            None,
+            WriteIntent {
+                title: None,
+                kind: transition.kind,
+            },
             effect,
             writer,
             diagnostics,
@@ -1729,6 +1818,7 @@ mod tests {
         windows: HashMap<WindowId, LiveWindow>,
         limits: HashMap<WindowId, WindowLimits>,
         writes: Vec<(WindowId, Rect)>,
+        animated_writes: Vec<(WindowId, Rect)>,
         events: Vec<String>,
         reject_writes: bool,
         rejected_window: Option<WindowId>,
@@ -1802,6 +1892,27 @@ mod tests {
     struct FakeWriter(Rc<RefCell<DesktopState>>);
 
     impl WindowWriting for FakeWriter {
+        fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+            let mut state = self.0.borrow_mut();
+            state.animated_writes.push((window_id, frame));
+            state.writes.push((window_id, frame));
+            state.events.push(format!("animated-write:{}", window_id.0));
+            let mut applied = frame;
+            if let Some(width) = state.clamped_width {
+                applied.size.width = width;
+            }
+            state.windows.get_mut(&window_id).unwrap().frame = Some(applied);
+            Ok(())
+        }
+
+        fn place_interactive_animated(
+            &self,
+            window_id: WindowId,
+            frame: Rect,
+        ) -> Result<(), WindowWriteError> {
+            self.place_animated(window_id, frame)
+        }
+
         fn place(
             &self,
             window_id: WindowId,
@@ -1932,6 +2043,9 @@ mod tests {
                 right: 6.0,
             },
             container_padding: 6.0,
+            // Existing layout assertions describe the instant baseline; the
+            // animated policy has its own dedicated tests below.
+            window_frame_animation: false,
             ..LayoutConfig::default()
         };
         let mut tree = ContainerTree::new(config);
@@ -3660,5 +3774,112 @@ mod tests {
             &config,
         );
         assert!(!matches!(clamped, WindowTileState::Normal { .. }));
+    }
+    /// A continuous on-screen real→real move uses the application's own
+    /// animation when the switch is on; the same write stays instant with the
+    /// switch off. Park and proxy→real legs must never animate.
+    #[test]
+    fn on_screen_real_to_real_writes_follow_the_animation_switch() {
+        let id = WindowId(5_400_001);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        fixture.tree.config.window_frame_animation = true;
+        // The fixture's default live frame overhangs the display; put it fully
+        // on-screen so this is a genuinely real→real on-screen move.
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .unwrap()
+            .frame = Some(Rect::new(100.0, 100.0, 300.0, 200.0));
+        let mut memory = LayoutMemory::default();
+
+        let animated = run(&mut fixture, &mut memory);
+        assert_eq!(
+            animated.window_results[0].transition.kind,
+            TransitionKind::Animated
+        );
+        assert_eq!(fixture.state.borrow().animated_writes.len(), 1);
+        assert!(
+            fixture
+                .state
+                .borrow()
+                .events
+                .contains(&format!("animated-write:{}", id.0))
+        );
+
+        // Move the target frame inside the display, then re-run the pass: the
+        // write must remain animated as long as both endpoints are on-screen.
+        fixture.screen = Rect::new(0.0, 0.0, 1200.0, 900.0);
+        fixture.tree = ContainerTree::new(LayoutConfig {
+            window_frame_animation: true,
+            ..LayoutConfig::default()
+        });
+        fixture.tree.insert_dwindle(&[id], fixture.screen);
+        fixture.state.borrow_mut().events.clear();
+        let moved = run(&mut fixture, &mut memory);
+        assert_eq!(
+            moved.window_results[0].transition.kind,
+            TransitionKind::Animated
+        );
+        assert_eq!(fixture.state.borrow().animated_writes.len(), 2);
+
+        // With the switch off the same on-screen change is instant.
+        fixture.tree.config.window_frame_animation = false;
+        fixture.state.borrow_mut().events.clear();
+        let count = fixture.state.borrow().animated_writes.len();
+        fixture.screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        fixture.tree = ContainerTree::new(LayoutConfig {
+            window_frame_animation: false,
+            ..LayoutConfig::default()
+        });
+        fixture.tree.insert_dwindle(&[id], fixture.screen);
+        let instant = run(&mut fixture, &mut memory);
+        assert_eq!(
+            instant.window_results[0].transition.kind,
+            TransitionKind::Instant
+        );
+        assert_eq!(fixture.state.borrow().animated_writes.len(), count);
+    }
+
+    /// A park (real→off-screen) and a proxy→real reveal stay instant even with
+    /// the animation switch on. The historical no-flash contract is red line.
+    #[test]
+    fn park_and_proxy_reveal_stay_instant_with_animation_enabled() {
+        let id = WindowId(5_400_002);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(1500.0),
+                min_height: Some(1200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        fixture.tree.config.window_frame_animation = true;
+        let mut memory = LayoutMemory::default();
+
+        run(&mut fixture, &mut memory);
+        assert_eq!(
+            fixture.state.borrow().animated_writes.len(),
+            0,
+            "parking an oversized window must not animate"
+        );
+        assert_eq!(fixture.state.borrow().writes.len(), 1);
+
+        fixture
+            .state
+            .borrow_mut()
+            .limits
+            .insert(id, WindowLimits::unconstrained());
+        let reveal = run(&mut fixture, &mut memory);
+        assert_eq!(
+            reveal.window_results[0].transition.kind,
+            TransitionKind::Instant
+        );
+        assert_eq!(
+            fixture.state.borrow().animated_writes.len(),
+            0,
+            "proxy→real restore must never animate"
+        );
     }
 }

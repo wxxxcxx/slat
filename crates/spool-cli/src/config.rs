@@ -60,6 +60,10 @@ pub(crate) fn run(args: &[String]) -> i32 {
                     println!("config: {}", path.display());
                     println!("format: {}", format.as_str());
                     println!(
+                        "windowFrameAnimation: {}",
+                        document.layout.window_frame_animation
+                    );
+                    println!(
                         "spaceSwitchAnimation: {}",
                         document.layout.space_switch_animation.as_str()
                     );

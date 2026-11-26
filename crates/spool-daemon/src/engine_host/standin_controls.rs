@@ -1602,6 +1602,29 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
         self.inner.place(window_id, frame, clamping)
     }
 
+    fn place_animated(
+        &self,
+        window_id: WindowId,
+        frame: spool_domain::Rect,
+    ) -> Result<(), WindowWriteError> {
+        if self.pending.contains_key(&window_id) {
+            return Ok(());
+        }
+        self.inner.place_animated(window_id, frame)
+    }
+
+    fn place_animated_for_pid(
+        &self,
+        pid: spool_domain::ProcessId,
+        window_id: WindowId,
+        frame: spool_domain::Rect,
+    ) -> Result<(), WindowWriteError> {
+        if self.pending.contains_key(&window_id) {
+            return Ok(());
+        }
+        self.inner.place_animated_for_pid(pid, window_id, frame)
+    }
+
     fn place_interactive(
         &self,
         window_id: WindowId,
@@ -1611,6 +1634,17 @@ impl<W: WindowWriting> WindowWriting for ControlGraceWriter<'_, W> {
             return Ok(());
         }
         self.inner.place_interactive(window_id, frame)
+    }
+
+    fn place_interactive_animated(
+        &self,
+        window_id: WindowId,
+        frame: spool_domain::Rect,
+    ) -> Result<(), WindowWriteError> {
+        if self.pending.contains_key(&window_id) {
+            return Ok(());
+        }
+        self.inner.place_interactive_animated(window_id, frame)
     }
 
     fn park(&self, window_id: WindowId, frame: spool_domain::Rect) -> Result<(), WindowWriteError> {
@@ -1724,6 +1758,7 @@ mod tests {
     #[derive(Default)]
     struct RecordingWriter {
         places: RefCell<Vec<WindowId>>,
+        animated_places: RefCell<Vec<WindowId>>,
         parks: RefCell<Vec<WindowId>>,
         closes: RefCell<Vec<WindowId>>,
     }
@@ -1736,6 +1771,22 @@ mod tests {
             _clamping: bool,
         ) -> Result<(), WindowWriteError> {
             self.places.borrow_mut().push(window_id);
+            Ok(())
+        }
+        fn place_animated(
+            &self,
+            window_id: WindowId,
+            _frame: Rect,
+        ) -> Result<(), WindowWriteError> {
+            self.animated_places.borrow_mut().push(window_id);
+            Ok(())
+        }
+        fn place_interactive_animated(
+            &self,
+            window_id: WindowId,
+            _frame: Rect,
+        ) -> Result<(), WindowWriteError> {
+            self.animated_places.borrow_mut().push(window_id);
             Ok(())
         }
         fn park(&self, window_id: WindowId, _frame: Rect) -> Result<(), WindowWriteError> {
@@ -1782,7 +1833,14 @@ mod tests {
         grace
             .park_interactive(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
             .unwrap();
+        grace
+            .place_animated(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
+            .unwrap();
+        grace
+            .place_interactive_animated(WindowId(1), Rect::new(0.0, 0.0, 10.0, 10.0))
+            .unwrap();
         assert!(writer.places.borrow().is_empty());
+        assert!(writer.animated_places.borrow().is_empty());
         assert!(writer.parks.borrow().is_empty());
 
         grace
@@ -1791,7 +1849,11 @@ mod tests {
         grace
             .park(WindowId(2), Rect::new(0.0, 0.0, 10.0, 10.0))
             .unwrap();
+        grace
+            .place_animated(WindowId(2), Rect::new(0.0, 0.0, 10.0, 10.0))
+            .unwrap();
         assert_eq!(writer.places.borrow().as_slice(), &[WindowId(2)]);
+        assert_eq!(writer.animated_places.borrow().as_slice(), &[WindowId(2)]);
         assert_eq!(writer.parks.borrow().as_slice(), &[WindowId(2)]);
 
         // Non-layout operations still reach the real writer, so the press and
