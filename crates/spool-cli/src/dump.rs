@@ -359,6 +359,26 @@ pub(crate) mod tests {
         );
     }
 
+    #[test]
+    fn rule_renders_the_matched_rule_and_its_application() {
+        let mut window = tiling_window(7, 0, false);
+        assert_eq!(super::rule_label(&window), "rule=-");
+        window.rule = Some(spool_ipc::DumpRule {
+            index: 2,
+            name: Some("send-to-two".into()),
+            action: "space".into(),
+        });
+        window.rule_application = Some("deferred".into());
+        window.rule_detail = Some("window is not writable yet".into());
+        assert_eq!(super::rule_label(&window), "rule=#2:send-to-two(space)");
+        let output = render_dump(&single_space(vec![window]));
+        assert!(output.contains("rule=#2:send-to-two(space)"), "{output}");
+        assert!(
+            output.contains("ruleResult=deferred (window is not writable yet)"),
+            "{output}"
+        );
+    }
+
     fn rect(x: f64, y: f64, width: f64, height: f64) -> DumpRect {
         DumpRect::new(x, y, width, height)
     }

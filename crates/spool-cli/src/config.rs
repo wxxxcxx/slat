@@ -1,5 +1,6 @@
 use spool_config::{
-    ConfigFormat, bundled_source, check, discover_user, report_discovery, reset, user_config_path,
+    ConfigFormat, bundled_source, check, check_document, discover_user, report_discovery, reset,
+    user_config_path,
 };
 use std::io::{self, Write};
 
@@ -50,15 +51,17 @@ pub(crate) fn run(args: &[String]) -> i32 {
         }
         "effective" => {
             report_discovery(&discovery);
-            match check(&path) {
-                Ok(config) => {
+            match check_document(&path) {
+                Ok(document) => {
                     let format = discovery.selected_format();
                     println!("config: {}", path.display());
                     println!("format: {}", format.as_str());
-                    println!("keys: {}", config.key_bindings.len());
-                    for binding in config.key_bindings {
+                    println!("keys: {}", document.layout.key_bindings.len());
+                    for binding in document.layout.key_bindings {
                         println!("  {} -> {}", binding.chord, binding.command.summary());
                     }
+                    println!();
+                    print!("{}", crate::rules::render_rules(&document.rule_set));
                     0
                 }
                 Err(error) => {

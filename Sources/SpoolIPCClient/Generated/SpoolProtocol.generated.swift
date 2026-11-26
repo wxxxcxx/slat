@@ -60,4 +60,6 @@ public enum RPCMethod: String, Codable, Sendable, CaseIterable {
 	case moveContainerToDisplay
 	case maximize
 	case dump
+	case rulesExplain
+	case rulesUndo
 }

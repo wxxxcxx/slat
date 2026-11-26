@@ -1,0 +1,78 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "7e85551da5dcb567bd7fbf1115d91a31ea51ec32",
+  "outcome": "PASS",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "gui-session": "PASS",
+    "active_multi_space": "PASS",
+    "window_space_write": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli -p spool-ipc",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo fmt --all -- --check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-RULES-003 --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-RULES-004 --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-RULES-006 --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261126T212951-51027",
+      "case": "RM-RULES-003",
+      "status": "PASS",
+      "dirty": false,
+      "duration_seconds": 0.873,
+      "window_ids": []
+    },
+    {
+      "run_id": "20261126T212957-51178",
+      "case": "RM-RULES-004",
+      "status": "PASS",
+      "dirty": false,
+      "duration_seconds": 11.858,
+      "window_ids": [207342]
+    },
+    {
+      "run_id": "20261126T213019-51410",
+      "case": "RM-RULES-006",
+      "status": "PASS",
+      "dirty": false,
+      "duration_seconds": 13.299,
+      "window_ids": [207376, 207385]
+    }
+  ],
+  "manual_observations": [
+    {
+      "check": "RM-RULES-003: the daemon rejected the whole TOML document with `config.toml:12:31: windowRules.rules[2].match.typo: unknown field; using bundled defaults.` and status targetHz was the default 60, so the same document's loopHz=30 and its valid ignore rule did not take effect",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-RULES-004: window 207342 was rule-moved to Space 3987 (index 2, slot 0), rulesUndo returned moved to Space 1 with clearedDecision=true, live membership returned to [1] only, the dump row reported ruleApplication=undone with no rule, and the active Space (6162) was unchanged; the probe restored the original Space",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-RULES-006: windows 207376 (first start) and 207385 (after daemon restart) both became managed tiling dump rows, and both daemon logs contained zero `window rule decision` lines with windowRules.enabled=false",
+      "status": "PASS"
+    }
+  ]
+}
