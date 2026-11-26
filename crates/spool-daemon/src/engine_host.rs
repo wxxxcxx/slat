@@ -442,6 +442,9 @@ where
     /// The configured Space Switch transition mode, passed to the platform at
     /// every switch entry point.
     space_switch_animation: SpaceSwitchAnimation,
+    /// The configured stretch duration in milliseconds, passed alongside the
+    /// mode for the `stretch` transport.
+    space_stretch_duration_ms: u32,
     /// Session-level rule decisions: one per window, never persisted.
     rule_decisions: RuleDecisionLedger,
     /// Session-level pid -> first window observed. `firstWindowOfApp` is
@@ -676,6 +679,7 @@ where
 {
     pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
         let space_switch_animation = config.space_switch_animation;
+        let space_stretch_duration_ms = config.space_stretch_duration_ms;
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
@@ -751,6 +755,7 @@ where
             controls: StandInControlsState::new(controls_presentation),
             rule_set: RuleSet::default(),
             space_switch_animation,
+            space_stretch_duration_ms,
             rule_decisions: RuleDecisionLedger::new(),
             first_window_by_pid: BTreeMap::new(),
             rule_baseline_ready: false,
@@ -2441,6 +2446,7 @@ where
             source_space,
             &source_display.id,
             self.space_switch_animation,
+            self.space_stretch_duration_ms,
         ) {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
             SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
@@ -4992,10 +4998,12 @@ where
         target_space: SpaceId,
         display: &DisplayInfo,
     ) -> Result<(), SpaceSwitchOutcome> {
-        match self
-            .desktop
-            .switch_space(target_space, &display.id, self.space_switch_animation)
-        {
+        match self.desktop.switch_space(
+            target_space,
+            &display.id,
+            self.space_switch_animation,
+            self.space_stretch_duration_ms,
+        ) {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                 self.engine.ensure_space(target_space);
                 self.engine.switch_space(target_space);

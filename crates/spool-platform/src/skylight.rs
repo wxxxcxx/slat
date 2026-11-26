@@ -263,8 +263,17 @@ const SWIPE_PHASE_ENDED: u8 = 4;
 /// The progress and fling values from the construction measured on macOS 27
 /// (`.scratch/space-restore-bug/gesture-landing.md`): 10/10 switches in
 /// 56–80 ms with no double-Space composite. The progress is deliberately not
-/// near zero: `1e-4` switches but lands on a black Space.
+/// near zero: `1e-4` switches but lands on a black Space. Only `instant` uses
+/// this flat value; `stretch` must run an increasing curve instead.
 const SWIPE_PROGRESS_VALUE: f64 = 0.1;
+/// Peak amplitude of the stretch curve (prototype §推荐参数). A constant 0.1
+/// produces a stationary offset, not an animation.
+const STRETCH_PROGRESS_AMPLITUDE: f64 = 0.9;
+/// Interval between stretch events, about 60 Hz (prototype §推荐参数).
+const STRETCH_STEP_INTERVAL: Duration = Duration::from_millis(16);
+/// Pause between the full sequences of two Spaces in one switch. The duration
+/// is not multiplied by `delta`; the prototype measured T=250/delta=2 at 344 ms.
+const STRETCH_GROUP_GAP: Duration = Duration::from_millis(30);
 const SWIPE_POSITION_VALUE: f64 = 0.1;
 const SWIPE_FLING_VELOCITY: f64 = 9999.0;
 
@@ -297,23 +306,24 @@ const MENU_BAR_LAYER: i32 = 24;
 /// bookkeeping, and the WindowServer keeps compositing the departed Space next
 /// to the new one. A failure is reported as a failure; there is no quiet
 /// fallback that could leave that state behind (ADR-0033, pending).
-/// `mode` is the configured transition; the mode-specific event sequences
-/// arrive in later slices, so this seam currently posts the same swipe for all
-/// three values.
+/// `mode` selects the synthesized transition; `duration_ms` is the configured
+/// length of the `stretch` animation and is ignored by the other modes.
 pub(crate) fn switch_space(
     space: SpaceId,
     display: &DisplayId,
     mode: spool_domain::SpaceSwitchAnimation,
+    duration_ms: u32,
 ) -> SpaceSwitchOutcome {
-    switch_space_with_transport(space, display, mode)
+    switch_space_with_transport(space, display, mode, duration_ms)
 }
 
 /// All modes share inventory, delta and readback; only step 3 (the synthesized
-/// events) will diverge once the system and stretch transports land.
+/// events) diverges between `stretch` and the single-group `instant` swipe.
 fn switch_space_with_transport(
     space: SpaceId,
     display: &DisplayId,
-    _mode: spool_domain::SpaceSwitchAnimation,
+    mode: spool_domain::SpaceSwitchAnimation,
+    duration_ms: u32,
 ) -> SpaceSwitchOutcome {
     let inventory = match managed_display_spaces() {
         Ok(inventory) => inventory,
@@ -354,7 +364,13 @@ fn switch_space_with_transport(
     if !crate::accessibility::accessibility_granted() {
         return SpaceSwitchOutcome::Unsupported;
     }
-    let posted = post_native_space_gesture(delta);
+    let posted = match mode {
+        spool_domain::SpaceSwitchAnimation::Stretch => {
+            post_native_space_gesture(delta, duration_ms)
+        }
+        spool_domain::SpaceSwitchAnimation::Instant
+        | spool_domain::SpaceSwitchAnimation::System => post_native_space_gesture_instant(delta),
+    };
     if !posted {
         return SpaceSwitchOutcome::Unsupported;
     }
@@ -396,56 +412,170 @@ struct DockSwipeStep {
     velocity_x: f64,
 }
 
-/// The full event sequence for a switch of `delta` Spaces: for every step a
-/// began → changed → ended triplet, each phase posted as a DockControl event
-/// immediately followed by its Gesture companion.
-///
-/// Direction is stated for natural scrolling on (the system default): moving
-/// right in this display's Space order posts negative progress and velocity.
-/// The measured construction did not flip that sign when natural scrolling is
-/// off; such a machine steps the other way, fails the readback, and the switch
-/// reports `Failed` instead of reporting a backwards switch as success.
-fn dock_swipe_steps(delta: isize) -> Vec<DockSwipeStep> {
-    let direction = if delta > 0 { -1.0 } else { 1.0 };
+/// Direction of the synthetic swipe, stated for natural scrolling on (the
+/// system default): moving right in this display's Space order posts negative
+/// progress and velocity. The measured construction did not flip that sign
+/// when natural scrolling is off; such a machine fails the readback instead of
+/// reporting a backwards switch as success.
+fn swipe_direction(delta: isize) -> f64 {
+    if delta > 0 { -1.0 } else { 1.0 }
+}
+
+/// The flat-progress triplet preserved exactly from the original construction:
+/// one began → changed → ended group per Space (`instant`, and a zero-duration
+/// `stretch`).
+fn instant_swipe_steps(delta: isize) -> Vec<DockSwipeStep> {
+    let direction = swipe_direction(delta);
     let progress = direction * SWIPE_PROGRESS_VALUE;
-    let mut steps = Vec::with_capacity(delta.unsigned_abs() * 3);
+    let mut steps = Vec::with_capacity(3 * delta.unsigned_abs());
     for _ in 0..delta.unsigned_abs() {
-        steps.push(DockSwipeStep {
-            phase: SWIPE_PHASE_BEGAN,
-            progress,
-            velocity_x: 0.0,
-        });
-        steps.push(DockSwipeStep {
-            phase: SWIPE_PHASE_CHANGED,
-            progress,
-            velocity_x: 0.0,
-        });
-        steps.push(DockSwipeStep {
-            phase: SWIPE_PHASE_ENDED,
-            progress,
-            velocity_x: direction * SWIPE_FLING_VELOCITY,
-        });
+        for phase in [SWIPE_PHASE_BEGAN, SWIPE_PHASE_CHANGED, SWIPE_PHASE_ENDED] {
+            steps.push(DockSwipeStep {
+                phase,
+                progress,
+                velocity_x: if phase == SWIPE_PHASE_ENDED {
+                    direction * SWIPE_FLING_VELOCITY
+                } else {
+                    0.0
+                },
+            });
+        }
     }
     steps
 }
 
-fn post_native_space_gesture(delta: isize) -> bool {
+/// Number of changed-phase ticks for a stretch duration: `round(T / 16 ms)`.
+/// Zero duration means no stretch at all (the caller falls back to one instant
+/// group), but the mode itself is unchanged.
+fn stretch_step_count(duration_ms: u32) -> usize {
+    let interval = STRETCH_STEP_INTERVAL.as_millis() as u32;
+    ((duration_ms as f64 / interval as f64).round()) as usize
+}
+
+/// Ease-in-out progress for tick `i` of `steps` (prototype §推荐参数):
+/// `direction * 0.9 * (0.5 - 0.5 * cos(pi * i / steps))`.
+fn stretch_progress(direction: f64, i: usize, steps: usize) -> f64 {
+    if steps == 0 {
+        return 0.0;
+    }
+    let u = i as f64 / steps as f64;
+    direction * STRETCH_PROGRESS_AMPLITUDE * (0.5 - 0.5 * (std::f64::consts::PI * u).cos())
+}
+
+/// One full stretch sequence: began at progress(0), then `steps` changed
+/// events with increasing progress, then ended carrying the last progress and
+/// the direction's fling velocity. `delta > 1` repeats this sequence once per
+/// Space with a 30 ms gap between groups, never a longer per-group duration.
+fn stretch_swipe_steps(delta: isize, duration_ms: u32) -> Vec<DockSwipeStep> {
+    let direction = swipe_direction(delta);
+    let steps = stretch_step_count(duration_ms);
+    let groups = delta.unsigned_abs();
+    let mut events = Vec::with_capacity(groups * (steps + 2));
+    for _ in 0..groups {
+        events.extend(stretch_group_steps_for_direction(direction, steps));
+    }
+    events
+}
+
+/// One stretch group's events for a known direction and tick count.
+fn stretch_group_steps_for_direction(direction: f64, steps: usize) -> Vec<DockSwipeStep> {
+    let mut events = Vec::with_capacity(steps + 2);
+    events.push(DockSwipeStep {
+        phase: SWIPE_PHASE_BEGAN,
+        progress: stretch_progress(direction, 0, steps),
+        velocity_x: 0.0,
+    });
+    for i in 0..steps {
+        events.push(DockSwipeStep {
+            phase: SWIPE_PHASE_CHANGED,
+            progress: stretch_progress(direction, i, steps),
+            velocity_x: 0.0,
+        });
+    }
+    events.push(DockSwipeStep {
+        phase: SWIPE_PHASE_ENDED,
+        progress: stretch_progress(direction, steps, steps),
+        velocity_x: direction * SWIPE_FLING_VELOCITY,
+    });
+    events
+}
+
+/// The full event sequence for one switch. `instant` (and a zero-duration
+/// `stretch`) keeps the original began → changed → ended triplet per Space.
+#[cfg(test)]
+fn dock_swipe_steps(
+    delta: isize,
+    mode: spool_domain::SpaceSwitchAnimation,
+    duration_ms: u32,
+) -> Vec<DockSwipeStep> {
+    if delta == 0 {
+        return Vec::new();
+    }
+    if mode == spool_domain::SpaceSwitchAnimation::Stretch && duration_ms > 0 {
+        stretch_swipe_steps(delta, duration_ms)
+    } else {
+        instant_swipe_steps(delta)
+    }
+}
+
+/// Pre-build and augment every event before posting any: construction failure
+/// must not leave the Dock inside a partial gesture.
+fn build_gesture_pairs(
+    steps: Vec<DockSwipeStep>,
+) -> Option<Vec<(CFRetained<CGEvent>, CFRetained<CGEvent>)>> {
+    let mut pairs = Vec::with_capacity(steps.len());
+    for step in steps {
+        let dock = augmented_dock_swipe(&step)?;
+        let companion = companion_gesture_event()?;
+        pairs.push((dock, companion));
+    }
+    Some(pairs)
+}
+
+fn post_pairs(pairs: Vec<(CFRetained<CGEvent>, CFRetained<CGEvent>)>) {
+    for (dock, companion) in pairs {
+        CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&dock));
+        CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&companion));
+    }
+}
+
+/// The original instant switch: one flat triplet per Space, posted back to
+/// back.
+fn post_native_space_gesture_instant(delta: isize) -> bool {
     if delta == 0 {
         return true;
     }
-    // Build and augment every event before posting any: a sequence cut short
-    // half-way would leave the Dock inside a partial gesture.
-    let mut pairs = Vec::with_capacity(delta.unsigned_abs() * 3);
-    for step in dock_swipe_steps(delta) {
-        let Some(dock) = augmented_dock_swipe(&step) else {
-            return false;
-        };
-        let Some(companion) = companion_gesture_event() else {
-            return false;
-        };
-        pairs.push((dock, companion));
+    let Some(pairs) = build_gesture_pairs(instant_swipe_steps(delta)) else {
+        return false;
+    };
+    post_pairs(pairs);
+    true
+}
+
+/// A stretch switch: every Space gets its own full sequence, paced at 16 ms
+/// per step and separated from the next group by 30 ms.
+fn post_native_space_gesture(delta: isize, duration_ms: u32) -> bool {
+    if delta == 0 {
+        return true;
     }
-    for (dock, companion) in pairs {
+    if duration_ms == 0 {
+        return post_native_space_gesture_instant(delta);
+    }
+    let Some(built) = build_gesture_pairs(stretch_swipe_steps(delta, duration_ms)) else {
+        return false;
+    };
+    let steps = stretch_step_count(duration_ms);
+    for (index, (dock, companion)) in built.into_iter().enumerate() {
+        let in_group = index % (steps + 2);
+        if in_group == 0 && index > 0 {
+            // Each Space gets its own full sequence, with a 30 ms gap between
+            // groups; the configured duration is not multiplied by delta.
+            std::thread::sleep(STRETCH_GROUP_GAP);
+        } else if in_group > 0 {
+            // The prototype paced each event at i * T / (steps + 1); with
+            // steps = round(T / 16) this is ~16 ms per step.
+            std::thread::sleep(STRETCH_STEP_INTERVAL);
+        }
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&dock));
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&companion));
     }
@@ -752,9 +882,10 @@ fn constraint_maximum(value: f64) -> (Option<f64>, bool) {
 #[cfg(test)]
 mod tests {
     use super::{
-        DockSwipeStep, LEFT_ARROW_KEYCODE, RIGHT_ARROW_KEYCODE, SWIPE_PHASE_BEGAN,
-        SWIPE_PHASE_CHANGED, SWIPE_PHASE_ENDED, dock_swipe_steps, fixed_16_16, menu_bar_is_stale,
-        native_space_gesture_delta, raw_iohid_payload, readback_settled, space_shortcut,
+        DockSwipeStep, LEFT_ARROW_KEYCODE, RIGHT_ARROW_KEYCODE, STRETCH_GROUP_GAP,
+        STRETCH_STEP_INTERVAL, SWIPE_PHASE_BEGAN, SWIPE_PHASE_CHANGED, SWIPE_PHASE_ENDED,
+        dock_swipe_steps, fixed_16_16, menu_bar_is_stale, native_space_gesture_delta,
+        raw_iohid_payload, readback_settled, space_shortcut, stretch_step_count,
     };
     use objc2_core_graphics::CGEventFlags;
     use spool_domain::{
@@ -870,14 +1001,14 @@ mod tests {
         );
     }
 
-    /// Each step is began → changed → ended, and each step repeats the same
-    /// direction. Only the ended phase carries the fling velocity. Whether the
-    /// Dock accepts this sequence, how long it takes to land, and that it
-    /// leaves a single menu bar are real-machine facts only
-    /// (`./scripts/real-machine-regression run --suite core --json`).
+    /// `instant` is today's flat triplet, unchanged value by value. A
+    /// zero-duration `stretch` degrades to the same group without switching
+    /// modes; whether the Dock accepts it and where it lands are real-machine
+    /// facts only (`./scripts/real-machine-regression run --suite core --json`).
     #[test]
-    fn swipe_sequence_is_one_began_changed_ended_triplet_per_step() {
-        let forward = dock_swipe_steps(2);
+    fn instant_swipe_keeps_the_original_flat_triplet_and_zero_stretch_matches_it() {
+        use spool_domain::SpaceSwitchAnimation;
+        let forward = dock_swipe_steps(2, SpaceSwitchAnimation::Instant, 250);
         assert_eq!(forward.len(), 6);
         assert_eq!(
             forward.iter().map(|step| step.phase).collect::<Vec<_>>(),
@@ -895,12 +1026,104 @@ mod tests {
         assert_eq!(forward[1].velocity_x, 0.0);
         assert_eq!(forward[2].velocity_x, -9999.0);
 
-        let back = dock_swipe_steps(-1);
+        let back = dock_swipe_steps(-1, SpaceSwitchAnimation::Instant, 250);
         assert_eq!(back.len(), 3);
         assert!(back.iter().all(|step| step.progress == 0.1));
         assert_eq!(back[2].velocity_x, 9999.0);
 
-        assert!(dock_swipe_steps(0).is_empty());
+        // A stretch duration of zero is the same one-group event sequence.
+        assert_eq!(
+            dock_swipe_steps(2, SpaceSwitchAnimation::Stretch, 0),
+            forward
+        );
+        assert!(dock_swipe_steps(0, SpaceSwitchAnimation::Instant, 250).is_empty());
+        assert!(dock_swipe_steps(0, SpaceSwitchAnimation::Stretch, 250).is_empty());
+    }
+
+    /// Table-driven stretch curve: T/16 rounded to 8/16/25/0 ticks; each
+    /// group is began + N changing phases + ended, amplitude near 0.9, and the
+    /// direction flips with the sign of delta (natural scrolling on).
+    #[test]
+    fn stretch_swipe_steps_follow_the_measured_duration_and_direction() {
+        use spool_domain::SpaceSwitchAnimation;
+        for (duration_ms, expected_steps) in [(0, 0), (120, 8), (250, 16), (400, 25)] {
+            assert_eq!(stretch_step_count(duration_ms), expected_steps);
+            for (delta, direction) in [(2, -1.0), (-1, 1.0)] {
+                let steps = dock_swipe_steps(delta, SpaceSwitchAnimation::Stretch, duration_ms);
+                if duration_ms == 0 {
+                    assert_eq!(
+                        steps,
+                        dock_swipe_steps(delta, SpaceSwitchAnimation::Instant, 250)
+                    );
+                    continue;
+                }
+                let group_size = expected_steps + 2;
+                assert_eq!(steps.len(), delta.unsigned_abs() * group_size);
+                assert_eq!(steps[0].phase, SWIPE_PHASE_BEGAN);
+                assert_eq!(steps[group_size - 1].phase, SWIPE_PHASE_ENDED);
+                let changed = &steps[1..group_size - 1];
+                assert_eq!(changed.len(), expected_steps);
+                assert!(
+                    changed.iter().all(|step| step.phase == SWIPE_PHASE_CHANGED),
+                    "every middle event is a changed phase"
+                );
+                // `direction = -1` makes the signed progress decrease; the
+                // magnitude must still grow monotonically every tick.
+                let progresses = changed.iter().map(|step| step.progress).collect::<Vec<_>>();
+                for pair in progresses.windows(2) {
+                    assert!(
+                        pair[0].abs() < pair[1].abs(),
+                        "progress magnitude must increase each tick"
+                    );
+                }
+                let final_progress = steps[group_size - 1].progress;
+                assert!((final_progress - direction * 0.9).abs() < 1e-9);
+                // The last changed tick is i = steps - 1; the ended phase uses
+                // progress(steps), one cosine increment further along.
+                assert!(progresses.last().unwrap().abs() < final_progress.abs());
+                assert_eq!(steps[group_size - 1].velocity_x, direction * 9999.0);
+                assert!(
+                    steps[..group_size - 1]
+                        .iter()
+                        .all(|step| step.velocity_x == 0.0)
+                );
+                assert!(
+                    progresses
+                        .iter()
+                        .all(|progress| progress.signum() == direction)
+                );
+                assert!(
+                    progresses
+                        .iter()
+                        .any(|progress| (progress.abs() - 0.1).abs() > 1e-6),
+                    "a constant 0.1 is not a stretch curve"
+                );
+            }
+        }
+    }
+
+    /// delta=2, T=250 sends two complete 18-event groups, not one sequence
+    /// with double the steps or twice the duration. The 30 ms gap between
+    /// groups and the ~16 ms per-step pacing are delivery conventions.
+    #[test]
+    fn stretch_delta_two_sends_two_full_groups_with_a_thirty_millisecond_gap() {
+        use spool_domain::SpaceSwitchAnimation;
+        let steps = dock_swipe_steps(2, SpaceSwitchAnimation::Stretch, 250);
+        assert_eq!(
+            steps.len(),
+            36,
+            "two groups of 16 changed ticks + began/ended"
+        );
+        assert_eq!(steps[17].phase, SWIPE_PHASE_ENDED);
+        assert_eq!(steps[18].phase, SWIPE_PHASE_BEGAN);
+        assert_eq!(steps[35].phase, SWIPE_PHASE_ENDED);
+        for group in steps.chunks(18) {
+            assert_eq!(group[0].progress, 0.0, "each group starts at 0");
+            assert!((group[17].progress + 0.9).abs() < 1e-9);
+            assert_eq!(group[17].velocity_x, -9999.0);
+        }
+        assert_eq!(STRETCH_STEP_INTERVAL, std::time::Duration::from_millis(16));
+        assert_eq!(STRETCH_GROUP_GAP, std::time::Duration::from_millis(30));
     }
 
     /// The queue header, the fluid-touch gesture record and the `event_count`

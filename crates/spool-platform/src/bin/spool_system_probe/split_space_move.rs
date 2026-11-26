@@ -218,6 +218,7 @@ pub(super) fn probe_window_chain_space_move(
         source_space,
         &display.id,
         spool_domain::SpaceSwitchAnimation::System,
+        spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
     );
     let _ = fs::remove_file(&socket);
     result.map(|_| ProbeOutcome::Passed)

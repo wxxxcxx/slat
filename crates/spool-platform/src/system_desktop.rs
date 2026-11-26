@@ -889,8 +889,9 @@ impl SpaceSwitching for SystemDesktop {
         space: SpaceId,
         display: &DisplayId,
         mode: spool_domain::SpaceSwitchAnimation,
+        duration_ms: u32,
     ) -> SpaceSwitchOutcome {
-        let outcome = super::skylight::switch_space(space, display, mode);
+        let outcome = super::skylight::switch_space(space, display, mode, duration_ms);
         self.invalidate_window_snapshot(InvalidationScope::Inventory);
         outcome
     }

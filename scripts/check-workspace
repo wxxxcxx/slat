@@ -263,6 +263,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub pointer: spool_domain::Point,",
         "pub reads: usize,",
         "pub space_moves: Vec<(Vec<WindowId>, SpaceId)>,",
+        "pub space_switch_durations_ms: Vec<u32>,",
         "pub space_switch_modes: Vec<spool_domain::SpaceSwitchAnimation>,",
         "pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,",
         "pub stage_manager: FakeStageManager,",

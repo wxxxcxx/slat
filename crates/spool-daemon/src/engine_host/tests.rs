@@ -121,6 +121,7 @@ struct TestWorld {
     space_switch_requests: Vec<(SpaceId, DisplayId)>,
     /// The transition mode the daemon passed to the platform for each request.
     space_switch_modes: Vec<spool_domain::SpaceSwitchAnimation>,
+    space_switch_durations_ms: Vec<u32>,
     /// Ordered desktop actions so a test can prove a Space switch happened
     /// before the activation that followed it.
     activation_order: Vec<String>,
@@ -218,6 +219,7 @@ impl Default for TestWorld {
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
@@ -605,10 +607,12 @@ impl SpaceSwitching for TestDesktop {
         space: SpaceId,
         display: &DisplayId,
         mode: spool_domain::SpaceSwitchAnimation,
+        duration_ms: u32,
     ) -> SpaceSwitchOutcome {
         let mut world = self.0.borrow_mut();
         world.space_switch_requests.push((space, display.clone()));
         world.space_switch_modes.push(mode);
+        world.space_switch_durations_ms.push(duration_ms);
         world
             .activation_order
             .push(format!("switch_space:{}", space.0));
@@ -1563,6 +1567,7 @@ fn host_with_state_and_config_and_observer(
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
@@ -2857,6 +2862,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
@@ -3389,6 +3395,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
@@ -4105,6 +4112,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
@@ -9464,6 +9472,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
@@ -9607,6 +9616,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
         snapshot_pending: false,
@@ -9816,6 +9826,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
             snapshot_pending: false,
@@ -15289,7 +15300,16 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
             },
             spool_domain::SpaceSwitchAnimation::Instant,
         ),
+        (
+            LayoutConfig {
+                space_switch_animation: spool_domain::SpaceSwitchAnimation::Stretch,
+                space_stretch_duration_ms: 120,
+                ..LayoutConfig::default()
+            },
+            spool_domain::SpaceSwitchAnimation::Stretch,
+        ),
     ] {
+        let expected_duration_ms = config.space_stretch_duration_ms;
         let (mut host, world, _) = host_with_state_and_config(
             config,
             Box::new(TestStandIns::default()),
@@ -15305,6 +15325,10 @@ fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_st
         );
         assert_eq!(world.borrow().space_switch_requests.len(), 1);
         assert_eq!(world.borrow().space_switch_modes, vec![expected_mode]);
+        assert_eq!(
+            world.borrow().space_switch_durations_ms,
+            vec![expected_duration_ms]
+        );
         assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
         assert_eq!(world.borrow().displays[0].current_space, Some(SpaceId(8)));
         assert_eq!(

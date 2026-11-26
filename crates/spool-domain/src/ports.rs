@@ -443,12 +443,14 @@ pub trait PointerWriting {
 }
 
 pub trait SpaceSwitching {
-    /// Switch `display` to `space` using the configured transition mode.
+    /// Switch `display` to `space` using the configured transition mode and
+    /// stretch duration in milliseconds.
     fn switch_space(
         &self,
         space: SpaceId,
         display: &DisplayId,
         mode: SpaceSwitchAnimation,
+        duration_ms: u32,
     ) -> SpaceSwitchOutcome;
 }
 

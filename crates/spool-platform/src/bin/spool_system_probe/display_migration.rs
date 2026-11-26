@@ -940,6 +940,7 @@ fn restore_probe_window(
         source_space,
         &source_display.id,
         spool_domain::SpaceSwitchAnimation::System,
+        spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
     ) {
         spool_domain::SpaceSwitchOutcome::Switched | spool_domain::SpaceSwitchOutcome::Noop => {}
         spool_domain::SpaceSwitchOutcome::Unsupported
