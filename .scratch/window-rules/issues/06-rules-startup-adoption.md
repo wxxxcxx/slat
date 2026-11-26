@@ -1,8 +1,9 @@
 # 06: 窗口规则 —— 启动收编与不可写窗口的边界
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 04（窗口规则 —— Space 与 Slot 动作、读回提交与有界重试）, 05（窗口规则安全阀 —— 全局开关、explain 与 undo）
 Requires: macos-27, accessibility, gui-session, active_multi_space, window_space_write
+Evidence: .scratch/window-rules/evidence-06.json
 
 **解除条件：** spec 的 Q7（startup 收编默认）与 Q16（全屏/最小化）拍板后转 `ready-for-agent`。
 
@@ -40,7 +41,7 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 ## 真机项
 
-- [ ] `RM-RULES-005`（`adoptExisting` 与不可写窗口的延迟/恢复）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
+- [x] `RM-RULES-005`（`adoptExisting` 与不可写窗口的延迟/恢复）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`；run `20261126T223627-92108` PASS（16.558s，窗口 `207797, 207798, 207799`）
 
 ## Answer
 
@@ -58,6 +59,9 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 **确定性证据。** 新增 daemon 测试：`adopt_existing_true_adopts_a_visible_startup_window_once`、`adopt_existing_false_leaves_startup_windows_to_the_classifier`、`adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space`、`adopt_existing_true_defers_a_minimized_startup_window_without_waking_it`、`adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it`、`a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space`、`adopt_existing_true_defers_a_hidden_startup_window_until_it_is_unhidden`、`a_startup_window_with_unreadable_membership_resolves_against_the_visible_space`、`a_user_move_during_a_deferred_startup_adoption_wins`；改写 `a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_full_screen` 覆盖新的 class-override 语义。CLI 新增 `rule_source_renders_startup_adoption_and_new_windows` 与 explain `source:` 断言。`cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli -p spool-ipc` 全绿（286 / 86 / 519 / 55 / 17），`swift test --package-path .`（15 tests），`./scripts/check` 通过。
 
-**真机证据。** `RM-RULES-005` 已注册进 probe（`ProbeCase::RulesAdopt`）与 `scripts/real-machine-regression` 的 core 集合，runbook 也有对应条目；等待协调者确认桌面空闲后执行，当前**未运行**，因此真机项保持未勾选。`./scripts/real-machine-regression check` 通过（38 cases，probe/runner 两处集合自洽）。
+**真机证据（runtime commit `1e883dda`，dirty=false）。** `RM-RULES-005` run `20261126T223627-92108` PASS，16.558s，窗口 `207797`（可见）、`207798`（启动前最小化）、`207799`（启动前移到 Space 3987）：
+可见窗口被收编并移到 Space `#3987`（index 2, slot 0），`ruleSource=startup`，live membership 只含目标 Space；启动诊断 `adoptExisting=true evaluated=4 notAdopted=5 membershipUnreadable=0`。
+非显示 Space 的窗口 `207799` 保持 `notAdopted`、`source=startup`、带 ADR-0034 note，500ms 后复查仍是 `notAdopted`，live membership 仍是 `[3987]`。
+最小化窗口 `207798` 先 `deferred`（detail `window is not writable yet`，且恢复前一直保持最小化），fixture 恢复后规则只应用一次并落到 Space `#3987`。probe 结束后恢复原全屏 Space `#6627`，cleanup 无残留。证据文件 [`evidence-06.json`](../evidence-06.json)。
 
-**无关异常（不在本票修复）。** `cargo test --workspace` / `./scripts/test-fast` 的 3 条 `crates/spool/tests/config_cli.rs` 断言，以及 `./scripts/test-contract` 的 `RPCMethod.allCases.count == 19`，都因票 05 改动输出/新增 RPC 方法后没有同步测试预期而失败，在 `9f2b58b2` 上已存在。详情见 `/tmp/handoff-rules-06-config-cli-tests.md`；本票未修改它们。
+**全量闸门。** 协调者指出票 05 合入后遗留的测试期望漂移也属于本轮功能：本票已把 `crates/spool/tests/config_cli.rs` 的 `windowRules` 汇总期望集中到 `NO_RULES_SUMMARY` 并更新，把 `fixtures/ipc/ContractCheck.swift` 的 `RPCMethod.allCases.count == 19` 改成对 `rulesExplain`/`rulesUndo` 的存在断言（不再每加一个方法就手改数字）。`cargo test --workspace`、`./scripts/test-fast`、`./scripts/test-contract` 现在全绿。
