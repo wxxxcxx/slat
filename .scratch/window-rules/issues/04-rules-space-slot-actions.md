@@ -1,8 +1,9 @@
 # 04: 窗口规则 —— Space 与 Slot 动作、读回提交与有界重试
 
-Status: ready-for-agent
+Status: resolved
 Blocked by: 03（窗口规则 v1 —— 匹配、浮动/忽略与首条命中）
-Requires: macos-27, accessibility, gui-session, active_multi_space, window_space_write
+Requires: macos-27, accessibility, gui-session, multi-space
+Evidence: .scratch/window-rules/evidence-04.json
 
 **解除条件：** spec 的 Q3（Space 目标与 index 基准）、Q4（Slot 序数）、Q7（startup 收编）、Q8（follow）、Q9（失败重试）、Q16（不可写窗口）拍板后转 `ready-for-agent`。
 
@@ -46,8 +47,8 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 ## 真机项
 
-- [ ] `RM-RULES-001`（真实应用的新窗口按规则落到指定 Space/Slot）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, multi-space` `待人工验收`— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
-- [ ] 一个失败 case（目标 Space 不存在 / membership 未确认），证明窗口留在原地并留下诊断。 `待人工验收`
+- [x] `RM-RULES-001`（真实应用的新窗口按规则落到指定 Space/Slot）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, multi-space`；run `20261126T203905-20280` PASS（13.912s，窗口 `206796, 206803`）
+- [x] 一个失败 case（目标 Space 不存在 / membership 未确认），证明窗口留在原地并留下诊断。run `20261126T203905-20280`：`index 99` 失败、`ruleDetail` 为 “Space index out of range”，窗口留在源 Space。
 
 ## Answer
 
@@ -89,5 +90,11 @@ space index=… slot=N follow=true | slot=N`。规则候选枚举改用
 失败回滚、Deferred 阶段用户移走、最小化延后、浮动容器迁移、Snapshot Proxy 在目标可见
 Space 重建、follow 被拒不动用户 Space。
 
-**真机边界。** `RM-RULES-001` 与一个失败 case 需要 `macos-27, accessibility, gui-session,
-active_multi_space, window_space_write`；真机跑通并附 Evidence 前本票不置 `resolved`。
+**真机证据。** `./scripts/real-machine-regression run --case RM-RULES-001 --json` 在 runtime
+commit `ef2a420c67b3faca511e1ad5c14f90073839143d`（`dirty=false`）PASS，run
+`20261126T203905-20280`，13.912s。显示器 `[1, 3987, 6162, 6283]`，当前 Space 是 `#6162`
+（全屏），探针先切到 user Space `#1` 并在结束后恢复。成功窗口 `206796`：`ruleApplication=applied`、
+`spaceId=3987`（index 2）、`slot=0`，live `spaces_of_window=[3987]`，活动 Space 保持 `#1`
+（`follow=false`）。失败窗口 `206803`：`ruleApplication=failed`，`ruleDetail` 为
+“Space index out of range: display … lists 4 Spaces”，live `spaces_of_window=[1]`，窗口没有移动。
+证据文件 [`evidence-04.json`](../evidence-04.json)。

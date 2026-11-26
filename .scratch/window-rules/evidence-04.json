@@ -1,0 +1,49 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "runtime_commit": "ef2a420c67b3faca511e1ad5c14f90073839143d",
+  "outcome": "PASS",
+  "profiles": {
+    "macos-27": "PASS",
+    "accessibility": "PASS",
+    "gui-session": "PASS",
+    "multi-space": "PASS"
+  },
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-RULES-001 --json",
+      "status": "PASS"
+    }
+  ],
+  "runs": [
+    {
+      "run_id": "20261126T203905-20280",
+      "case": "RM-RULES-001",
+      "status": "PASS",
+      "dirty": false,
+      "duration_seconds": 13.912,
+      "window_ids": [206796, 206803]
+    }
+  ],
+  "manual_observations": [
+    {
+      "check": "RM-RULES-001 success window 206796 applied to Space 3987 (index 2) at slot 0 with live Spaces [3987] only; the active Space stayed 1 (follow=false)",
+      "status": "PASS"
+    },
+    {
+      "check": "RM-RULES-001 failure window 206803 reported failed with detail \"Space index out of range: display E92F715F-CCDC-44E8-9CFF-F80F7B16005A lists 4 Spaces\" and stayed on source Space 1",
+      "status": "PASS"
+    }
+  ]
+}

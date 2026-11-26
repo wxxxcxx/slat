@@ -1,10 +1,9 @@
 # 03: 窗口规则 v1 —— 匹配、浮动/忽略与首条命中
 
-Status: ready-for-human
+Status: resolved
 Blocked by: 01（配置归一为规范文档，并提供 JSON 前端）
 Requires: macos-27, accessibility, gui-session
-
-**待办：** 确定性实现已交付；两条真机项仍未验收，因此本票不标记 `resolved`——`Requires` 指定了环境 profile 的票在关闭前必须附真机 Evidence（`scripts/check-doc-contracts`）。
+Evidence: .scratch/window-rules/evidence-03.json
 
 **解除条件：** spec 的 Q1（一次裁决）、Q2（首条命中）、Q6（bundle id 事实）、Q10（ignore 语义）、Q15（首窗定义）、Q16（全屏/最小化）拍板后转 `ready-for-agent`。
 
@@ -48,8 +47,8 @@ Requires: macos-27, accessibility, gui-session
 
 ## 真机项
 
-- [ ] `RM-RULES-002`（`ignore` 让真实窗口保持不受管）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session` `待人工验收`
-- [ ] bundle id 真机读取（作为 `RM-RULES-002` 的夹具或独立 system probe 断言） `待人工验收`
+- [x] `RM-RULES-002`（`ignore` 让真实窗口保持不受管）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session`；run `20261126T203926-20623` PASS（12.67s）
+- [x] bundle id 真机读取（作为 `RM-RULES-002` 的夹具或独立 system probe 断言）：该 case 的 ignore 规则以 `bundleId = "com.example.spool.system.probe"` + 标题匹配并成功 applied。
 
 ## Answer
 
@@ -65,5 +64,11 @@ bundle id，`Err` 与 `Ok(None)` 分开；`spool-daemon` 在分类前裁决、�
 `the_first_matching_rule_wins_and_later_rules_do_not_apply`、
 `an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass`、
 `a_fullscreen_window_matches_now_and_the_action_applies_when_it_becomes_writable` 等覆盖了
-时序与用户覆盖。两条真机项按 `AGENTS.md` 保持未勾选并标记 `待人工验收`；确定性实现已交付，
-但本票保持 `ready-for-human`，真机项通过并附 Evidence 后再置 `resolved`。
+时序与用户覆盖。
+
+**真机证据。** `./scripts/real-machine-regression run --case RM-RULES-002 --json` 在 runtime
+commit `ef2a420c67b3faca511e1ad5c14f90073839143d`（`dirty=false`）PASS，run
+`20261126T203926-20623`，12.67s。窗口 `206843` 由 `bundleId = "com.example.spool.system.probe"`
++ 标题命中 `ignore` 规则，daemon 记录 applied 裁决，窗口从未出现在 `dump` 的受管行里，
+且 WindowServer inventory 仍列出该窗口（没有被隐藏或关闭）。这同时证明按 pid 的真实
+bundle id 读取可用。证据文件 [`evidence-03.json`](../evidence-03.json)。
