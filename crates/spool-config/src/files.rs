@@ -37,6 +37,9 @@ pub struct ConfigDiscovery {
     pub selected: Option<ConfigCandidate>,
     /// Existing candidates with lower priority than the selected one.
     pub shadowed: Vec<ConfigCandidate>,
+    /// The removed Lua front-end file, when present. It is never read and
+    /// never participates in discovery; it only drives a one-shot diagnostic.
+    pub legacy_init_lua: Option<PathBuf>,
 }
 
 impl ConfigDiscovery {
@@ -106,10 +109,12 @@ pub fn discover(dir: &Path) -> ConfigDiscovery {
             shadowed.push(candidate);
         }
     }
+    let legacy_path = dir.join("init.lua");
     ConfigDiscovery {
         primary,
         selected,
         shadowed,
+        legacy_init_lua: legacy_path.exists().then_some(legacy_path),
     }
 }
 
@@ -118,7 +123,17 @@ pub fn discover_user() -> ConfigDiscovery {
 }
 
 /// Print one diagnostic for each existing candidate that lost on priority.
+///
+/// A legacy `init.lua` is reported once as well, whether or not a data
+/// candidate exists. The file is only checked for presence: Spool never
+/// reads, rewrites or removes it, and one call never repeats the notice.
 pub fn report_discovery(discovery: &ConfigDiscovery) {
+    if let Some(path) = &discovery.legacy_init_lua {
+        eprintln!(
+            "spool: config: {} is a legacy Lua config; Lua config support was removed and the file was not read or modified. Rewrite it as TOML/JSON/YAML (start from `spool config show --format toml`) to keep your settings.",
+            path.display()
+        );
+    }
     let Some(selected) = &discovery.selected else {
         return;
     };
@@ -409,10 +424,37 @@ mod tests {
             directory.join("config.yaml")
         );
         assert_eq!(discovery.shadowed.len(), 1);
+        assert_eq!(discovery.legacy_init_lua, None);
 
         let empty = discover(&directory.join("missing"));
         assert!(empty.selected.is_none());
         assert_eq!(empty.selected_path(), directory.join("missing/config.toml"));
+        assert_eq!(empty.legacy_init_lua, None);
+        fs::remove_dir_all(directory).unwrap();
+    }
+
+    #[test]
+    fn legacy_init_lua_is_detected_without_joining_discovery() {
+        let directory = temp_dir("legacy-lua");
+        let legacy = directory.join("init.lua");
+        let source = "containerPadding = 9\n";
+        fs::write(&legacy, source).unwrap();
+
+        let discovery = discover(&directory);
+        assert_eq!(discovery.legacy_init_lua, Some(legacy.clone()));
+        assert!(discovery.selected.is_none());
+        assert!(discovery.shadowed.is_empty());
+        assert_eq!(discovery.selected_path(), directory.join("config.toml"));
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), source);
+
+        fs::write(directory.join("config.toml"), "containerPadding = 6\n").unwrap();
+        let discovery = discover(&directory);
+        assert_eq!(discovery.legacy_init_lua, Some(legacy.clone()));
+        assert_eq!(
+            discovery.selected.as_ref().unwrap().path,
+            directory.join("config.toml")
+        );
+        assert_eq!(fs::read_to_string(&legacy).unwrap(), source);
         fs::remove_dir_all(directory).unwrap();
     }
 

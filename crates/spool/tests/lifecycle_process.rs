@@ -1,4 +1,5 @@
 use spool_ipc::{RPCRequest, RpcClient};
+use std::fs;
 use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -183,4 +184,55 @@ fn quit_without_a_connected_reader_still_cleans_up_and_exits() {
     let log_text = std::fs::read_to_string(&log).unwrap();
     assert!(log_text.contains("\"stage\":\"stopped\""));
     assert!(log_text.contains("\"reason\":\"quit_rpc\""));
+}
+
+#[test]
+fn daemon_start_reports_a_legacy_init_lua_once_without_reading_or_rewriting_it() {
+    let (socket, log) = temp_paths("legacy-lua-startup");
+    let home = socket.parent().unwrap().join("home");
+    let config_dir = home.join(".config/spool");
+    fs::create_dir_all(&config_dir).unwrap();
+    let legacy = config_dir.join("init.lua");
+    let legacy_source = "keys = { { chord = \"alt+p\", action = \"quit\" } }\n";
+    fs::write(&legacy, legacy_source).unwrap();
+
+    let client = RpcClient::new(&socket);
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_spool"))
+        .arg("run")
+        .env("CFFIXED_USER_HOME", &home)
+        .env("HOME", &home)
+        .env("SPOOL_SOCKET_PATH", &socket)
+        .env("SPOOL_DAEMON_LOG", &log)
+        .env("SPOOL_E2E_EMPTY_DESKTOP", "1")
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    assert!(
+        wait_for(|| client.is_live()),
+        "daemon with a legacy init.lua never became live"
+    );
+    let quit = client
+        .call(request("quit-legacy-lua", "quit"), Duration::from_secs(30))
+        .unwrap();
+    assert!(quit.success);
+    assert!(wait_for_exit(&mut daemon).success());
+
+    let stderr = String::from_utf8(daemon.wait_with_output().unwrap().stderr).unwrap();
+    assert!(
+        stderr.contains("Lua config support was removed"),
+        "{stderr}"
+    );
+    assert!(stderr.contains(&legacy.display().to_string()), "{stderr}");
+    assert_eq!(
+        stderr
+            .lines()
+            .filter(|line| line.contains("Lua config support was removed"))
+            .count(),
+        1,
+        "{stderr}"
+    );
+    assert_eq!(fs::read_to_string(&legacy).unwrap(), legacy_source);
+    let _ = fs::remove_dir_all(socket.parent().unwrap());
 }

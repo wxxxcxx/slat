@@ -31,60 +31,54 @@ pub(crate) fn run(args: &[String]) -> i32 {
     }
 
     let discovery = discover_user();
+    report_discovery(&discovery);
     let path = discovery.selected_path().to_path_buf();
     match command {
         "path" => {
-            report_discovery(&discovery);
             println!("{}", path.display());
             println!("format: {}", discovery.selected_format().as_str());
             0
         }
-        "check" => {
-            report_discovery(&discovery);
-            match check(&path) {
-                Ok(_config) => {
-                    println!("ok");
-                    0
-                }
-                Err(error) => {
-                    print_error(&error);
-                    1
-                }
+        "check" => match check(&path) {
+            Ok(_config) => {
+                println!("ok");
+                0
             }
-        }
-        "effective" => {
-            report_discovery(&discovery);
-            match check_document(&path) {
-                Ok(document) => {
-                    let format = discovery.selected_format();
-                    println!("config: {}", path.display());
-                    println!("format: {}", format.as_str());
-                    println!(
-                        "windowFrameAnimation: {}",
-                        document.layout.window_frame_animation
-                    );
-                    println!(
-                        "spaceSwitchAnimation: {}",
-                        document.layout.space_switch_animation.as_str()
-                    );
-                    println!(
-                        "spaceStretchDurationMs: {}",
-                        document.layout.space_stretch_duration_ms
-                    );
-                    println!("keys: {}", document.layout.key_bindings.len());
-                    for binding in document.layout.key_bindings {
-                        println!("  {} -> {}", binding.chord, binding.command.summary());
-                    }
-                    println!();
-                    print!("{}", crate::rules::render_rules(&document.rule_set));
-                    0
-                }
-                Err(error) => {
-                    print_error(&error);
-                    1
-                }
+            Err(error) => {
+                print_error(&error);
+                1
             }
-        }
+        },
+        "effective" => match check_document(&path) {
+            Ok(document) => {
+                let format = discovery.selected_format();
+                println!("config: {}", path.display());
+                println!("format: {}", format.as_str());
+                println!(
+                    "windowFrameAnimation: {}",
+                    document.layout.window_frame_animation
+                );
+                println!(
+                    "spaceSwitchAnimation: {}",
+                    document.layout.space_switch_animation.as_str()
+                );
+                println!(
+                    "spaceStretchDurationMs: {}",
+                    document.layout.space_stretch_duration_ms
+                );
+                println!("keys: {}", document.layout.key_bindings.len());
+                for binding in document.layout.key_bindings {
+                    println!("  {} -> {}", binding.chord, binding.command.summary());
+                }
+                println!();
+                print!("{}", crate::rules::render_rules(&document.rule_set));
+                0
+            }
+            Err(error) => {
+                print_error(&error);
+                1
+            }
+        },
         "reset" => match reset(&user_config_path()) {
             Ok(report) => {
                 println!(
