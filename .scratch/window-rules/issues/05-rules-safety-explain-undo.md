@@ -42,3 +42,4 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 - [ ] `RM-RULES-003`（非法规则整份回退）— `agent-safe`，profile `macos-27`
 - [ ] `RM-RULES-004`（`rules undo` 把窗口带回可见 Space）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
+- [ ] `RM-RULES-006`（`windowRules.enabled = false` 端到端，重启前后各一次）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`

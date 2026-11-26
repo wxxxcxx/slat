@@ -11,6 +11,7 @@ import re
 import runpy
 import shutil
 import signal
+import socket as socket_module
 import subprocess
 import sys
 import time
@@ -316,11 +317,24 @@ CASES: Tuple[RegressionCase, ...] = (
     ),
     RegressionCase(
         "RM-RULES-003",
+        "Invalid window rules fall back to the whole default config",
+        "core",
+        "agent-safe",
+        "config-fallback",
+        ("macos-27",),
+        "Prove a configuration containing an invalid rule is rejected as a whole and the daemon runs the bundled defaults with a readable diagnostic.",
+        ("Write a temporary config with a valid ignore rule, a non-default loopHz, and an invalid rule field.", "Start a daemon against it with an isolated socket, log, and profile path.", "Read the daemon's status targetHz and its startup diagnostic."),
+        ("The daemon starts and answers status.", "targetHz is the default 60, proving the same document's loopHz=30 did not take effect and its valid rule was discarded with the invalid one.", "Startup output carries a readable config error naming the invalid field and says bundled defaults are in use.", "A daemon that fails to start or leaks loopHz=30 is FAIL."),
+        ("Quit the temporary daemon through Local IPC.", "Remove the temporary socket, config, log and profile file."),
+        60,
+    ),
+    RegressionCase(
+        "RM-RULES-004",
         "Window rules undo returns a rule-moved window",
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "accessibility", "gui-session", "multi-space"),
+        ("macos-27", "accessibility", "gui-session", "active_multi_space", "window_space_write"),
         "Prove `rules undo` returns a window a rule moved to another Space back to the visible Space and clears its Decision.",
         ("Write a temporary config whose rule sends a titled helper window to the second user Space.", "Start a temporary daemon that manages the fixture helper pid and create the window after startup.", "Call rulesUndo for the applied window and read back its live Space membership, dump state, Decision, and the active Space."),
         ("The rule move applies to the target Space first.", "rulesUndo reports moved to the source visible Space and clearedDecision=true.", "The window's live membership is the source Space only, its dump row has no rule or ruleApplication, and the active Space is unchanged.", "A display without a second user Space is BLOCKED, not PASS."),
@@ -328,12 +342,12 @@ CASES: Tuple[RegressionCase, ...] = (
         120,
     ),
     RegressionCase(
-        "RM-RULES-004",
+        "RM-RULES-006",
         "Window rules stay disabled across a restart",
         "core",
         "desktop-disruptive",
         "probe",
-        ("macos-27", "accessibility", "gui-session"),
+        ("macos-27", "accessibility", "gui-session", "active_multi_space", "window_space_write"),
         "Prove `windowRules.enabled = false` keeps a new window out of the rule pipeline, including after a daemon restart.",
         ("Write a temporary config with enabled=false and an ignore rule for two titled helper windows.", "Start a temporary daemon, create the first window, and verify it becomes a managed dump row with no rule decision.", "Quit and restart the daemon against the same config, create the second window, and repeat the check."),
         ("Both windows become managed dump rows instead of disappearing as an ignore rule would make them.", "Neither daemon run records a rule decision for its window.", "The real windows stay open.", "Missing Accessibility, a helper that cannot create windows, or an external daemon is BLOCKED/UNVERIFIED, not PASS."),
@@ -837,6 +851,175 @@ def run_probe_case(
     return record, events, stdout, stderr
 
 
+CONFIG_FALLBACK_CONFIG = """\
+loopHz = 30
+
+[windowRules]
+
+[[windowRules.rules]]
+name = "valid-ignore"
+match = { appName = "Finder" }
+action = { ignore = true }
+
+[[windowRules.rules]]
+name = "invalid"
+match = { appName = "Safari", typo = true }
+action = { floating = true }
+"""
+CONFIG_FALLBACK_TARGET_HZ = 60
+CONFIG_FALLBACK_TIMEOUT = 15
+
+
+def send_local_rpc(socket_path: Path, method: str, timeout: float = 5.0) -> Dict[str, Any]:
+    request = json.dumps(
+        {"id": f"config-fallback-{method}", "method": method}
+    ).encode("utf-8")
+    with socket_module.socket(socket_module.AF_UNIX, socket_module.SOCK_STREAM) as client:
+        client.settimeout(timeout)
+        client.connect(str(socket_path))
+        client.sendall(request)
+        chunks: List[bytes] = []
+        while True:
+            chunk = client.recv(65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    return json.loads(b"".join(chunks))
+
+
+def run_config_fallback_case(
+    case: RegressionCase, evidence_dir: Path, log_path: Path
+) -> Dict[str, Any]:
+    """RM-RULES-003: an invalid rule rejects the whole document.
+
+    No helper window is involved: the observable proof is the daemon's default
+    loopHz (the same document asked for 30) plus the startup diagnostic naming
+    the invalid field. A whole-document rejection is also what guarantees the
+    document's valid rule was discarded with it.
+    """
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    started = time.time()
+    socket_path = Path("/tmp") / (
+        f"{case.case_id.lower().replace('-', '')}-{os.getpid()}-{int(time.time() * 1000)}.sock"
+    )
+    config_path = evidence_dir / "config.toml"
+    config_path.write_text(CONFIG_FALLBACK_CONFIG, encoding="utf-8")
+    out_path = evidence_dir / "daemon.out"
+    daemon_log_path = evidence_dir / "daemon.log"
+    profile_path = evidence_dir / "profiles.json"
+    environment = probe_environment()
+    environment.update(
+        {
+            "SPOOL_SOCKET_PATH": str(socket_path),
+            "SPOOL_CONFIG_PATH": str(config_path),
+            "SPOOL_DAEMON_LOG": str(daemon_log_path),
+            "SPOOL_PROFILE_PATH": str(profile_path),
+            # Keep this daemon off every real window: it only proves config
+            # loading, so its probe filter names an impossible window/pid.
+            "SPOOL_SYSTEM_PROBE_WINDOW_IDS": "4294967295",
+            "SPOOL_SYSTEM_PROBE_HELPER_PID": "2147483647",
+        }
+    )
+    record: Dict[str, Any] = {
+        "event": "case_result",
+        "case": case.case_id,
+        "title": case.title,
+        "status": "FAIL",
+        "reason": None,
+        "execution_class": case.execution_class,
+        "exit_code": None,
+        "evidence": [],
+    }
+    process: Optional[subprocess.Popen] = None
+    status: Optional[Dict[str, Any]] = None
+    try:
+        if not DAEMON.is_file():
+            record["reason"] = f"daemon binary missing: {DAEMON}"
+            return record
+        with out_path.open("w", encoding="utf-8") as output:
+            process = subprocess.Popen(
+                [str(DAEMON), "run"],
+                cwd=REPO_ROOT,
+                env=environment,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            deadline = time.time() + CONFIG_FALLBACK_TIMEOUT
+            while time.time() < deadline:
+                if process.poll() is not None:
+                    break
+                if socket_path.exists():
+                    try:
+                        status = send_local_rpc(socket_path, "status")
+                        break
+                    except (OSError, json.JSONDecodeError):
+                        pass
+                time.sleep(0.1)
+        output_text = out_path.read_text(encoding="utf-8", errors="replace")
+        if status is None:
+            record["reason"] = (
+                "the daemon did not answer status; see evidence/daemon.out "
+                "and evidence/daemon.log"
+            )
+        else:
+            data = status.get("data") or {}
+            target_hz = (data.get("engineLoop") or {}).get("targetHz")
+            if target_hz != CONFIG_FALLBACK_TARGET_HZ:
+                record["reason"] = (
+                    "the bundled default loopHz is not in effect: "
+                    f"targetHz={target_hz!r}; the rejected document's loopHz=30 "
+                    "may have leaked"
+                )
+            elif (
+                "config error" not in output_text
+                or "using bundled defaults" not in output_text
+            ):
+                record["reason"] = (
+                    "startup output has no whole-document fallback diagnostic: "
+                    f"{output_text[-800:]!r}"
+                )
+            elif "typo" not in output_text:
+                record["reason"] = (
+                    "the fallback diagnostic does not name the invalid field: "
+                    f"{output_text[-800:]!r}"
+                )
+            else:
+                record["status"] = "PASS"
+    finally:
+        if process is not None and process.poll() is None:
+            try:
+                send_local_rpc(socket_path, "quit", timeout=30.0)
+            except OSError:
+                pass
+            try:
+                process.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                try:
+                    os.killpg(process.pid, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+                process.wait()
+        try:
+            socket_path.unlink()
+        except FileNotFoundError:
+            pass
+    if process is not None:
+        record["exit_code"] = process.returncode
+    record["evidence"] = sorted(
+        str(path.relative_to(evidence_dir.parent))
+        for path in evidence_dir.rglob("*")
+        if path.is_file() and path.stat().st_mtime >= started - 1.0
+    )
+    with log_path.open("a", encoding="utf-8") as handle:
+        handle.write(f"\n===== {case.case_id} config fallback =====\n")
+        handle.write(out_path.read_text(encoding="utf-8", errors="replace") + "\n")
+        if status is not None:
+            handle.write(json.dumps(status, sort_keys=True) + "\n")
+    return record
+
+
 def execute_case(
     case: RegressionCase,
     run_dir: Path,
@@ -868,6 +1051,8 @@ def execute_case(
         }
         with log_path.open("a", encoding="utf-8") as handle:
             handle.write(f"\n===== {case.case_id} cleanup =====\n{detail}\n")
+    elif case.runner == "config-fallback":
+        return_record = run_config_fallback_case(case, run_dir / "evidence", log_path)
     elif case.runner == "human":
         return_record = {
             "event": "case_result",
@@ -1149,7 +1334,7 @@ def command_run(args: argparse.Namespace) -> int:
             append_jsonl(cases_path, record)
             update_manifest_case(manifest, record)
             print_case_line(record, args.json)
-            if case.runner in {"probe", "local-cleanup"}:
+            if case.runner in {"probe", "local-cleanup", "config-fallback"}:
                 cleanup_ok, cleanup_detail = cleanup_probes(check_only=True)
                 with log_path.open("a", encoding="utf-8") as handle:
                     handle.write(

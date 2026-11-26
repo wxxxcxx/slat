@@ -190,8 +190,8 @@ impl ProbeCase {
             Self::FocusDisplay => "RM-FOCUS-002",
             Self::Rules => "RM-RULES-001",
             Self::RulesIgnore => "RM-RULES-002",
-            Self::RulesUndo => "RM-RULES-003",
-            Self::RulesDisabled => "RM-RULES-004",
+            Self::RulesUndo => "RM-RULES-004",
+            Self::RulesDisabled => "RM-RULES-006",
         }
     }
 
