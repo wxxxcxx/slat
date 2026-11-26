@@ -347,9 +347,17 @@ impl<'a> RestoreService<'a> {
         let areas = self.core.screen_areas(self.diagnostics);
         let parked = parked.iter().copied().collect::<BTreeSet<_>>();
         let Some(plan) = self.core.plan(managed, &parked, &areas, self.diagnostics) else {
-            return self
-                .core
-                .restore_without_inventory(&parked, &areas, self.diagnostics, None);
+            // The fallback restores the windows this engine knows by identity,
+            // but the pass still lacks the inventory needed to know whether
+            // every managed window was handled. Count the failed read itself
+            // so a quit can never print a clean exit for an incomplete pass
+            // (ADR-0032 — a failed read is not "nothing left to restore").
+            return 1 + self.core.restore_without_inventory(
+                &parked,
+                &areas,
+                self.diagnostics,
+                None,
+            );
         };
         let mut unrestored = 0;
         for window_id in plan.candidates {
@@ -996,7 +1004,11 @@ impl<'a> ParallelRestoreService<'a> {
         let parked = parked.iter().copied().collect::<BTreeSet<_>>();
         let deadline = RestoreDeadline::new(started, self.deadline);
         let Some(plan) = core.plan(managed, &parked, &areas, self.diagnostics) else {
-            return core.restore_without_inventory(
+            // As in the sequential service: the identity-only fallback can
+            // still move parked windows, but the unreadable inventory leaves
+            // the pass incomplete. One count for the failed read keeps that
+            // fact visible to `spool quit` (ADR-0032).
+            return 1 + core.restore_without_inventory(
                 &parked,
                 &areas,
                 self.diagnostics,
@@ -1956,8 +1968,8 @@ mod tests {
             .graceful_restore(&managed, &parked);
 
         assert_eq!(
-            unrestored, 2,
-            "an unreadable inventory is not a clean quit: every refused parked window is counted"
+            unrestored, 3,
+            "the failed inventory read counts too: every refused parked window plus one incomplete pass"
         );
         assert_eq!(
             desktop.0.lock().unwrap().writes.len(),
@@ -1983,11 +1995,66 @@ mod tests {
             .with_policy(1, Duration::ZERO)
             .graceful_restore(&managed, &parked);
 
-        assert_eq!(unrestored, 0);
+        assert_eq!(
+            unrestored, 1,
+            "the parked window landed, but the unreadable inventory is still one unfinished pass"
+        );
         assert!(super::frame_is_visible(
             desktop.0.lock().unwrap().frames[&WindowId(10)],
             &[VISIBLE]
         ));
+    }
+
+    /// A pass that could not enumerate cannot claim it restored everything:
+    /// managed windows may still be offscreen and unknown to the pass, and a
+    /// parked window that "landed" is only a readback, not a complete plan.
+    /// The failed read itself must therefore count toward `unrestored`, even
+    /// when no parked window was refused (ADR-0032 — a failed read is not
+    /// "nothing left to restore").
+    #[test]
+    fn an_unreadable_inventory_is_never_a_clean_restore_pass() {
+        let windows = [(10, 1), (20, 2), (30, 3)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 10, 1);
+        let (managed, _) = managed_and_parked(&windows);
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &[]);
+
+        assert!(
+            unrestored > 0,
+            "a pass with an unreadable inventory must not report a clean quit: {unrestored}"
+        );
+        assert!(
+            diagnostics
+                .events()
+                .iter()
+                .any(|event| event.message == "restore window enumeration failed"),
+            "the read failure is diagnosed"
+        );
+    }
+
+    #[test]
+    fn an_unreadable_inventory_is_never_a_clean_parallel_restore_pass() {
+        let windows = [(10, 1), (20, 2), (30, 3)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 10, 3);
+        let (managed, _) = managed_and_parked(&windows);
+
+        let unrestored = ParallelRestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &[]);
+
+        assert!(
+            unrestored > 0,
+            "a parallel pass with an unreadable inventory must not report a clean quit: {unrestored}"
+        );
+        assert!(
+            diagnostics
+                .events()
+                .iter()
+                .any(|event| event.message == "restore window enumeration failed"),
+            "the read failure is diagnosed"
+        );
     }
 
     #[test]
@@ -2071,8 +2138,8 @@ mod tests {
             .graceful_restore(&managed, &parked);
 
         assert_eq!(
-            unrestored, 2,
-            "the no-inventory fallback counts what the deadline left unattempted"
+            unrestored, 3,
+            "the no-inventory fallback counts the two unattempted windows plus the failed read"
         );
         assert!(
             desktop.0.lock().unwrap().writes.is_empty(),

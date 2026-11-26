@@ -1141,17 +1141,27 @@ fn quit() -> i32 {
         .and_then(|data| data.get("unrestored"))
         .and_then(serde_json::Value::as_u64)
         .unwrap_or(0);
+    println!("{}", quit_message(unrestored));
+    quit_exit_code(unrestored)
+}
+
+/// What `spool quit` prints for one shutdown result. The `unrestored` count
+/// also includes a restore pass whose window inventory was unreadable, so a
+/// failed enumeration shows up here instead of only in the daemon log.
+fn quit_message(unrestored: u64) -> String {
     if unrestored > 0 {
-        println!(
-            "⚠️  Spool daemon terminated, but {unrestored} window(s) could not be moved back on screen."
-        );
-        println!(
-            "   See `log show --predicate 'subsystem == \"com.spool\"'` for which ones and why."
-        );
+        format!(
+            "⚠️  Spool daemon terminated, but {unrestored} window(s) could not be moved back on screen.\n   See `log show --predicate 'subsystem == \"com.spool\"'` for which ones and why."
+        )
     } else {
-        println!("✅ Spool daemon terminated.");
+        "✅ Spool daemon terminated.".into()
     }
-    0
+}
+
+/// A clean quit is exit 0; an incomplete restore is exit 1 so scripts and
+/// shell callers can see the failure the warning text describes.
+fn quit_exit_code(unrestored: u64) -> i32 {
+    i32::from(unrestored > 0)
 }
 
 pub(crate) fn request(method: RPCMethod) -> RPCRequest {
@@ -1234,6 +1244,28 @@ fn print_help() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The sample output from a run where the inventory read failed: the CLI
+    /// reports the failed pass as a warning and a non-zero exit, never the
+    /// clean "terminated" text with exit 0.
+    #[test]
+    fn quit_reports_an_incomplete_restore_as_a_failure() {
+        assert_eq!(quit_exit_code(0), 0);
+        assert_eq!(quit_exit_code(8), 1);
+        assert_eq!(quit_exit_code(u64::MAX), 1);
+    }
+
+    #[test]
+    fn quit_output_names_the_unrestored_count_and_not_a_clean_exit() {
+        let failed = quit_message(8);
+        assert_eq!(quit_exit_code(8), 1);
+        assert_eq!(
+            failed,
+            "⚠️  Spool daemon terminated, but 8 window(s) could not be moved back on screen.\n   See `log show --predicate 'subsystem == \"com.spool\"'` for which ones and why."
+        );
+        assert!(!failed.contains("✅"));
+        assert_eq!(quit_message(0), "✅ Spool daemon terminated.");
+    }
 
     #[test]
     fn status_options_accept_each_flag_once_in_any_order() {

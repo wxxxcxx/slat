@@ -10868,6 +10868,38 @@ fn shutdown_restores_once_and_reuses_the_same_result() {
     assert_eq!(diagnostics.0.borrow().len(), diagnostics_after_first);
 }
 
+/// A quit with an unreadable window inventory cannot claim a clean restore,
+/// even when the engine has no parked windows to fall back on: the pass never
+/// learned which managed windows still need moving. The failure must reach
+/// `ShutdownReport`, which is the value the quit RPC hands to the CLI.
+#[test]
+fn shutdown_reports_an_unreadable_restore_inventory_as_incomplete() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    {
+        let mut world = world.borrow_mut();
+        // Snapshot waits cannot rescue this generation: the inventory stays
+        // invalid for the whole pass, the way it did in the 0.77s quit run.
+        world.fail_windows = true;
+        world.fail_windows_until_snapshot_ensured = true;
+    }
+
+    let report = host.shutdown();
+
+    assert!(report.restore_executed);
+    assert!(
+        report.unrestored > 0,
+        "an unreadable inventory must not produce a clean quit: {report:?}"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().any(|event| {
+            event.message == "restore window enumeration failed"
+                || event.message == "graceful restore incomplete"
+        }),
+        "the failure is visible in diagnostics as well as the RPC payload"
+    );
+}
+
 #[test]
 fn focus_command_activates_the_winner_and_presents_the_same_owner() {
     let (mut host, world, _) = host_with_state();

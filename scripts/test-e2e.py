@@ -899,7 +899,22 @@ def command_surface(binary: Path, root: Path) -> None:
         stdout="Nothing to rescue",
     )
     check("quit restored", ["quit"], {"status": "shutting_down", "unrestored": 0}, stdout="terminated")
-    check("quit incomplete", ["quit"], {"status": "shutting_down", "unrestored": 2}, stdout="2 window(s)")
+    check(
+        "quit incomplete",
+        ["quit"],
+        {"status": "shutting_down", "unrestored": 2},
+        stdout="2 window(s)",
+        expected_code=1,
+    )
+    # The #77 failure run: an unreadable restore inventory leaves windows
+    # parked, so quit must not exit cleanly even though the RPC succeeded.
+    check(
+        "quit enumeration failure",
+        ["quit"],
+        {"status": "shutting_down", "unrestored": 8},
+        stdout="⚠️  Spool daemon terminated, but 8 window(s) could not be moved back on screen.",
+        expected_code=1,
+    )
     check("reconcile ran", ["reconcile"], {"status": "ran"}, stdout="Reconcile ran")
     check("reconcile queued", ["reconcile"], {"status": "queued"}, stdout="Reconcile queued")
     check("reconcile disabled", ["reconcile"], {"status": "disabled"}, stdout="Reconcile disabled")
