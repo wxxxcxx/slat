@@ -409,7 +409,7 @@ else
   say "本项改用一次性注入式 fixture：用产品自己的 WindowServer worker，把已经呈现的替身移入另一个 Space，"
   say "制造与线上事故相同的条件——替身实际所在 Space ≠ engine 记录的 window_space。"
   warn "worker（__spool-window-space-worker-v1）是产品内部的私有 wire 契约，不是支持的 API；只在验收时手工用一次。"
-  step "在 Space A 让一个受管平铺窗口进入替身态（把容器缩小到装不下真实窗口），确认替身可见；用 spool dump 找到它，记下真实窗口号（standin=yes>#N）。"
+  step "在 Space A 让一个受管平铺窗口进入替身态（把容器缩小到装不下真实窗口），确认替身可见；用 spool status --windows 找到它，记下真实窗口号（standin=yes>#N）。"
   step "确认当前 Space 是 Space A；Space B 的 ID 用第 2 阶段记下的那个。"
   log_mark
   step "在另一个终端粘贴下面的片段，把 SPACE_B 换成 Space B 的 ID。"

@@ -16,7 +16,7 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 2. `spool rules explain <window-id>`（daemon RPC）：输出该窗口的 RuleFacts、命中的规则序号/`name`、动作、Decision 与应用状态、最后错误；窗口不存在/未纳管时明确说明。
 3. `spool rules undo <window-id>`（daemon RPC）：把窗口移回焦点/可见 Space（走 ADR-0033 的切换或现有移动路径），清除该窗口的 Decision 与 class override；即使 daemon 已重启、Decision 已丢失也能用。
 4. 诊断：Applied/Deferred/Failed 各一条，subsystem `com.spool`、category `engine`，带规则序号/`name`、窗口 id、动作、结果/原因；标题不进日志正文。
-5. `spool dump`：每个窗口条目增加 `rule`（命中的规则）与 `ruleApplication`（Pending/Applied/Deferred/Failed + 原因）。
+5. `spool status --windows`：每个窗口条目增加 `rule`（命中的规则）与 `ruleApplication`（Pending/Applied/Deferred/Failed + 原因）。
 6. `spool config effective` / `rules list`：显示生效的 `windowRules.enabled` 与规范化后的规则。
 7. 文档：说明 `rescue` 与 `rules undo` 的分工——`rescue` 只召回离屏停放的窗口，不处理被规则移到另一个 Space 的窗口。
 
@@ -27,7 +27,7 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 - [ ] `rules undo` 把被规则移到另一 Space 的窗口带回当前可见 Space，并清除 Decision；再执行一次是 no-op 或明确说明。
 - [ ] daemon 重启后 `rules undo` 仍能把窗口带回（不依赖会话内 Decision）。
 - [ ] 每条 Applied/Deferred/Failed 诊断恰好一条；重复 tick 不重复刷屏（每个 episode 一条）。
-- [ ] `dump` 的规则字段与 `explain` 一致。
+- [ ] `spool status --windows` 的规则字段与 `explain` 一致。
 - [ ] 诊断正文不出现窗口标题；私有字段按既有诊断约束处理。
 - [ ] `cargo test -p spool-daemon`、`-p spool-cli`、`-p spool-ipc` 通过；`cargo fmt --all` 已运行。
 

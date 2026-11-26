@@ -101,3 +101,7 @@ Displays and Spaces:
 - `dump_snapshot_groups_tiling_and_floating_windows_without_live_reads` 继续断言 `dump` 不触发 live AX 读或写。
 
 **结果。** `cargo test -p spool-domain -p spool-ipc -p spool-cli -p spool-daemon` 全绿（257 / 16 / 24 / 427），`cargo fmt --all` 已跑。按派工要求未跑全量 `cargo test --workspace`、真机与 `./scripts/check`；本票 `Requires: none`，双屏结论均为确定性 fake 证据，真机归属仍由 `RM-DISPLAY-*` 覆盖。
+
+## Comments
+
+- 2026-11-26: CLI 入口已合并为 `spool status --windows`（`--json` 与 `--windows` 组合时布局快照在 `windows` 键下）。RPC 方法 `dump` 保留给系统探针与 real-machine regression；本票正文的历史命令拼写不改。

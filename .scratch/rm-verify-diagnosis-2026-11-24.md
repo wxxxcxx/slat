@@ -1,5 +1,7 @@
 # 四个 probe 失败的只读诊断（2026-11-24）
 
+> **2026-11-26 注：** CLI 入口已合并为 `spool status --windows`；RPC 方法 `dump` 保留。下文命令拼写为当时记录。
+
 - 诊断基线：`6ca4c3c4`（main）+ 本分支 docs 提交；**未改代码、未跑 probe**。
 - 只读命令：`spool status` ×3、`spool dump --json`；并复用 `.build/real-machine-regression/` 里已有的 run 原始日志。
 - owner daemon 未停：`.build/product/spool run`（pid 29421，之后由上一轮任务按原命令重启）。

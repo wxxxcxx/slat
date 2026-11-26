@@ -386,7 +386,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 - **全局 kill switch**：`windowRules.enabled = false` 时所有规则不裁决、不应用；配置仍是 all-or-nothing，写错整份回退默认。配置只在启动时读（现有模型），所以改开关需要重启 daemon；热重载是独立票（Q12）。
 - **静态校验**：`match`/`action` 的未知字段、互斥字段、非法正则、空动作、重复 `name` 都在加载时拒绝整份配置；`spool config check` 输出带文件/行列与字段路径的错误。一个拼错的规则不会「静默不生效」。
 - **诊断**：每次 Applied / Deferred / Failed 发一条诊断（subsystem `com.spool`，category `engine`），带规则序号与 `name`、窗口 id、动作、结果/失败原因；窗口标题等私有字段不进日志正文（沿用 GLOSSARY 的诊断约束）。
-- **查看**：`spool rules list` 显示生效顺序与规范化后的 `match`/`action`（不需要 daemon，读同一份配置）；`spool rules explain <window-id>` 显示该窗口的 facts、命中的规则、Decision 与应用状态、最后错误（需要 daemon）；`spool dump` 的窗口条目增加 `rule`/`ruleApplication` 字段。
+- **查看**：`spool rules list` 显示生效顺序与规范化后的 `match`/`action`（不需要 daemon，读同一份配置）；`spool rules explain <window-id>` 显示该窗口的 facts、命中的规则、Decision 与应用状态、最后错误（需要 daemon）；`spool status --windows` 的窗口条目增加 `rule`/`ruleApplication` 字段。
 - **恢复**：`spool rules undo <window-id>` 把该窗口移回焦点/可见 Space 并清除其 Decision（需要 daemon）；即使 daemon 已重启、Decision 已丢失也能用。`spool rescue` 语义不变（只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来）。
 - **默认无规则**：随包默认 `windowRules.rules = []`，`enabled = true`，`adoptExisting = false`。升级不会移动任何现有窗口；用户必须显式写规则。
 
@@ -413,7 +413,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 19. 作为一个用户，我想要我手动移动/切换窗口后规则不再把它拉回去，以便窗口管理器不和我抢。
 20. 作为一个用户，我想要规则到不了目标 Space 时窗口留在原地并留下诊断，以便窗口不会消失。
 21. 作为一个用户，我想要一个全局开关关掉所有规则，以便我能快速恢复。
-22. 作为一个用户，我想要 `spool rules explain` 与 `dump` 显示延迟/失败的裁决，以便我知道窗口为什么没动。
+22. 作为一个用户，我想要 `spool rules explain` 与 `spool status --windows` 显示延迟/失败的裁决，以便我知道窗口为什么没动。
 23. 作为一个用户，我想要 `spool rules undo` 把被规则移走的窗口带回可见 Space，以便从坏规则中恢复。
 24. 作为一个用户，我想要规则默认不碰启动前就存在的窗口，以便升级不会重排我的桌面。
 25. 作为一个用户，我想要显式选择「收编现有窗口」，以便把规则应用到当前会话。
@@ -435,7 +435,7 @@ Decision 是**会话内状态**，不持久化；daemon 重启后清空。配合
 - **`spool-config`**：规范配置文档模型、格式前端（JSON/TOML/YAML/Lua）、唯一校验器、带位置的错误。产出 `LayoutConfig` + `RuleSet`，不接触引擎。
 - **`spool-platform`**：新增按 pid 读 `bundleIdentifier` 的能力（`DesktopReading` 的只读 port），返回 `Result<Option<String>, ReadError>`；AX/CG/AppKit 类型只留在这里。该读取与多屏票 01/02 的 per-pid 应用事实读取共用同一缓存/代次（见「事实与新鲜度」），不新增第二个 `NSRunningApplication` 读取路径。
 - **`spool-daemon`**：在 reconcile 管线中求值规则、维护 Decision 账本与应用状态、调用现有移动/分类路径、发诊断。规则动作跨 Loop 时受 Gate/ADR-0032 约束。
-- **`spool-ipc` / `spool-cli`**：`rules list` / `rules explain <window-id>` / `rules undo <window-id>`；`dump` 增加规则字段；`config check/effective` 覆盖新格式。
+- **`spool-ipc` / `spool-cli`**：`rules list` / `rules explain <window-id>` / `rules undo <window-id>`；`spool status --windows` 增加规则字段；`config check/effective` 覆盖新格式。
 - **`spool-testkit`**：scripted desktop 增加 bundle id 事实、可控的 membership 读回失败、按窗口的第一次出现时序。
 
 ### 配置与校验

@@ -2,6 +2,8 @@
 
 Status: root-caused；实现已落（手势路径，无私有降级）；真机复验待 owner 安排
 Date: 2026-11-25
+
+> **2026-11-26 注：** CLI 入口已合并为 `spool status --windows`；RPC 方法 `dump` 保留。下文命令拼写为当时记录。
 Branch: `wxxxcxx/space-restore-bug`
 范围：只读诊断 + `switch_space` 实现。诊断阶段未启动 daemon、未写桌面。
 

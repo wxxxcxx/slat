@@ -6,7 +6,7 @@ Requires: macos-27, accessibility, gui-session
 
 **解除条件：** spec 的 Q1（一次裁决）、Q2（首条命中）、Q6（bundle id 事实）、Q10（ignore 语义）、Q15（首窗定义）、Q16（全屏/最小化）拍板后转 `ready-for-agent`。
 
-**用户可见结果：** 用户写下 `windowRules` 后，新出现的匹配窗口会自动浮动或被 Spool 完全忽略；没有规则命中的窗口行为与今天完全一致；`spool rules list` 能看到生效顺序，`spool dump` 能看到某个窗口命中了哪条规则。
+**用户可见结果：** 用户写下 `windowRules` 后，新出现的匹配窗口会自动浮动或被 Spool 完全忽略；没有规则命中的窗口行为与今天完全一致；`spool rules list` 能看到生效顺序，`spool status --windows` 能看到某个窗口命中了哪条规则。
 
 **依据：** spec 的「匹配键」「优先级与合并」「时机与 Decision 生命周期」「动作的应用路径」；ADR-0032、ADR-0034。
 
@@ -21,7 +21,7 @@ Requires: macos-27, accessibility, gui-session
 5. Decision 账本：Matched/NoMatch/Deferred/Applied/Failed；窗口消失时丢弃；不持久化。
 6. `match` v1 支持 `bundleId`、`appName`、`title`、`titleRegex`、`subrole`、`firstWindowOfApp`、`fullscreen`、`minimized`；正则加载时编译并缓存。
 7. 诊断：Applied/Deferred/Failed 各一条，带规则序号/`name`、窗口 id、动作、结果；标题不进日志正文。
-8. `spool rules list`（不需 daemon，读同一份配置）与 `spool dump` 的 `rule` 字段。
+8. `spool rules list`（不需 daemon，读同一份配置）与 `spool status --windows` 的 `rule` 字段。
 
 ## 验收
 

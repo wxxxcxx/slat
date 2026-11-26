@@ -25,11 +25,10 @@ pub fn run(args: &[String]) -> i32 {
             println!("{BUILD_NAME} {}", env!("CARGO_PKG_VERSION"));
             0
         }
-        "status" => status(),
+        "status" => status(&args[1..]),
         "focus" => focus(&args[1..]),
         "swap" => swap(&args[1..]),
         "tree" => tree(&args[1..]),
-        "dump" => dump(&args[1..]),
         "space" => space(&args[1..]),
         "display" => display(&args[1..]),
         "floating" => floating(&args[1..]),
@@ -414,65 +413,6 @@ fn tree(args: &[String]) -> i32 {
     0
 }
 
-fn print_dump_usage() {
-    println!("Usage: spool dump [--json]");
-    println!();
-    println!("Window detail separates two visibility facts:");
-    println!("  onscreen=  WindowServer's on-screen fact; it is not Space-scoped, so a");
-    println!("             window on another Space can still print onscreen=yes.");
-    println!("  visible=   Space-scoped: yes only when the window belongs to a Visible");
-    println!("             Space and is on screen; unknown when the Space facts could");
-    println!("             not be read.");
-}
-
-fn dump(args: &[String]) -> i32 {
-    if requests_help(args) {
-        print_dump_usage();
-        return 0;
-    }
-    if args.len() > 1 || args.first().is_some_and(|arg| arg != "--json") {
-        print_dump_usage();
-        return 1;
-    }
-    let response = match RpcClient::new(socket_path())
-        .call(request(RPCMethod::Dump), Duration::from_secs(3))
-    {
-        Ok(response) => response,
-        Err(_) => {
-            println!(
-                "❌ Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
-            );
-            return 1;
-        }
-    };
-    if !response.success {
-        println!(
-            "❌ Failed: {}",
-            response.error.unwrap_or_else(|| "Unknown error".into())
-        );
-        return 1;
-    }
-    let data = response.data.unwrap_or_default();
-    if args.first().is_some_and(|arg| arg == "--json") {
-        match serde_json::to_string_pretty(&data) {
-            Ok(json) => println!("{json}"),
-            Err(error) => {
-                println!("❌ Failed to render dump JSON: {error}");
-                return 1;
-            }
-        }
-        return 0;
-    }
-    match serde_json::from_value::<spool_ipc::DumpSnapshot>(data) {
-        Ok(snapshot) => print!("{}", dump::render_dump(&snapshot)),
-        Err(error) => {
-            println!("❌ Failed to decode dump snapshot: {error}");
-            return 1;
-        }
-    }
-    0
-}
-
 fn print_container(container: &serde_json::Value, depth: usize) {
     let indent = "  ".repeat(depth);
     let container_id = container
@@ -687,24 +627,166 @@ fn toggle_floating() -> i32 {
     0
 }
 
-fn status() -> i32 {
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+struct StatusOptions {
+    json: bool,
+    windows: bool,
+}
+
+fn parse_status_options(args: &[String]) -> Option<StatusOptions> {
+    let mut options = StatusOptions::default();
+    for arg in args {
+        match arg.as_str() {
+            "--json" if !options.json => options.json = true,
+            "--windows" if !options.windows => options.windows = true,
+            _ => return None,
+        }
+    }
+    Some(options)
+}
+
+fn print_status_usage() {
+    println!("Usage: spool status [--json] [--windows]");
+    println!();
+    println!("  (no flags)  Summarize the daemon, permissions, displays/Spaces, and");
+    println!("              visible system windows.");
+    println!("  --windows   Print the full cached display/Space/window layout (the");
+    println!("              former standalone layout command); read-only, no AX refresh.");
+    println!("  --json      Print a machine-readable status payload. With --windows it");
+    println!("              also carries the layout snapshot under the 'windows' key.");
+    println!();
+    println!("Window detail separates two visibility facts:");
+    println!("  onscreen=  WindowServer's on-screen fact; it is not Space-scoped, so a");
+    println!("             window on another Space can still print onscreen=yes.");
+    println!("  visible=   Space-scoped: yes only when the window belongs to a Visible");
+    println!("             Space and is on screen; unknown when the Space facts could");
+    println!("             not be read.");
+}
+
+fn status(args: &[String]) -> i32 {
+    if requests_help(args) {
+        print_status_usage();
+        return 0;
+    }
+    let Some(options) = parse_status_options(args) else {
+        print_status_usage();
+        return 1;
+    };
+
     let socket = socket_path();
-    let desktop = SystemDesktop::new();
-    let local = collect_local(&desktop);
     let client = RpcClient::new(&socket);
-    let daemon = if client.is_live() {
+
+    // `--windows` text output is the layout snapshot alone: it is the removed
+    // standalone command's output, and it must stay a read-only view of cached
+    // facts, so it never asks the daemon for the status payload or reads AX.
+    if options.windows && !options.json {
+        return match fetch_dump_snapshot(&client) {
+            Ok(snapshot) => {
+                print!("{}", status::render_windows(&snapshot));
+                0
+            }
+            Err(error) => {
+                println!("❌ {error}");
+                1
+            }
+        };
+    }
+
+    let daemon_live = client.is_live();
+    let mut daemon_payload = None;
+    let daemon = if daemon_live {
         match client.call(request(RPCMethod::Status), Duration::from_secs(3)) {
-            Ok(response) => daemon_from_response(response),
+            Ok(response) => {
+                if response.success {
+                    daemon_payload = response.data.clone();
+                }
+                daemon_from_response(response)
+            }
             Err(error) => DaemonStatus::Active(Err(error.to_string())),
         }
     } else {
         DaemonStatus::NotRunning
     };
+
+    let windows = if options.windows {
+        match fetch_dump_snapshot(&client) {
+            Ok(snapshot) => Some(snapshot),
+            Err(error) => {
+                if options.json {
+                    print_status_error_json(daemon_payload, &daemon, &error);
+                } else {
+                    println!("❌ {error}");
+                }
+                return 1;
+            }
+        }
+    } else {
+        None
+    };
+
+    if options.json {
+        return match status::render_status_json(daemon_payload, &daemon, windows.as_ref()) {
+            Ok(payload) => match serde_json::to_string_pretty(&payload) {
+                Ok(json) => {
+                    println!("{json}");
+                    0
+                }
+                Err(error) => {
+                    println!("❌ Failed to render status JSON: {error}");
+                    1
+                }
+            },
+            Err(error) => {
+                println!("❌ Failed to render status JSON: {error}");
+                1
+            }
+        };
+    }
+
+    let desktop = SystemDesktop::new();
+    let local = collect_local(&desktop);
     print!(
         "{}",
         render_status(&local, &daemon, &socket.display().to_string())
     );
     0
+}
+
+/// The `dump` RPC stays for probes and real-machine regression even though the
+/// CLI no longer exposes a `dump` subcommand. It reads only cached daemon
+/// facts: this helper must never fall back to a live AX read or a reconcile.
+fn fetch_dump_snapshot(client: &RpcClient) -> Result<spool_ipc::DumpSnapshot, String> {
+    let response = client
+        .call(request(RPCMethod::Dump), Duration::from_secs(3))
+        .map_err(|_| {
+            "Could not connect to Spool daemon via Local IPC socket. Is 'spool run' running?"
+                .to_string()
+        })?;
+    if !response.success {
+        return Err(format!(
+            "Failed: {}",
+            response.error.unwrap_or_else(|| "Unknown error".into())
+        ));
+    }
+    serde_json::from_value::<spool_ipc::DumpSnapshot>(response.data.unwrap_or_default())
+        .map_err(|error| format!("Failed to decode dump snapshot: {error}"))
+}
+
+/// A `--json` invocation must stay parseable even when the layout snapshot is
+/// unreachable; the failure is reported as an `error` key next to the status
+/// payload rather than as plain text.
+fn print_status_error_json(
+    daemon_payload: Option<serde_json::Value>,
+    daemon: &DaemonStatus,
+    error: &str,
+) {
+    let mut payload = status::render_status_json(daemon_payload, daemon, None)
+        .unwrap_or_else(|_| serde_json::json!({"daemon": "unknown"}));
+    payload["error"] = serde_json::Value::String(error.into());
+    match serde_json::to_string_pretty(&payload) {
+        Ok(json) => println!("{json}"),
+        Err(_) => println!("{{\"error\":\"Failed to render status JSON\"}}"),
+    }
 }
 
 fn toggle() -> i32 {
@@ -1084,9 +1166,7 @@ fn socket_path() -> PathBuf {
 
 const BUILD_NAME: &str = "Spool (i3wm-style Tiling Window Manager for macOS)";
 
-fn print_help() {
-    println!(
-        r#"Spool - Modern macOS Tiling Window Manager (Rust + i3wm)
+const HELP: &str = r#"Spool - Modern macOS Tiling Window Manager (Rust + i3wm)
 
 Usage: spool <command> [arguments]
 
@@ -1094,7 +1174,11 @@ Daemon Commands:
   run               Start the Spool core daemon with Local IPC / RPC server (default)
 
 CLI -> Local IPC / RPC Commands (interacts with running daemon):
-  status            Check daemon status, system permissions, and managed window constraints
+  status [--windows] [--json]
+                    Check daemon status, system permissions, and managed window constraints.
+                    --windows prints the full display/Space/window layout (the former
+                    standalone layout command); --json emits a machine-readable payload
+                    and, with --windows, includes the layout snapshot.
   focus <dir>       Move focus: left | right | up | down | first | last | next | prev
   focus floating    Move focus into the floating layer (most recently used float)
   focus tiling      Move focus back to the tiling layer
@@ -1107,7 +1191,6 @@ CLI -> Local IPC / RPC Commands (interacts with running daemon):
   swap <dir>        Swap the focused tiling container with its nearest directional neighbour
   swap <id1> <id2>  Swap two tiling container subtrees by ContainerID
   tree [--json]     Show initialized Spaces, ContainerIDs, focus, and trees
-  dump [--json]     Print the cached display/Space/window layout state for debugging (visible= is Space-scoped; onscreen= is the WindowServer fact)
   space switch <t>  Switch Focus Display Space: next | prev | <space-id>
   space move <t>    Move Focused Container to a Space; optional --follow
   display focus <t> Focus a Display: left | right | up | down | <display-id>
@@ -1136,13 +1219,89 @@ config.json, no daemon needed):
 
 Application:
   SpoolApp          Run the staged MenuBar status item GUI application:
-                    $ ./scripts/build && .build/product/SpoolApp"#
-    );
+                    $ ./scripts/build && .build/product/SpoolApp"#;
+
+fn print_help() {
+    println!("{HELP}");
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_options_accept_each_flag_once_in_any_order() {
+        let args = |raw: &[&str]| raw.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            parse_status_options(&args(&[])),
+            Some(StatusOptions::default())
+        );
+        assert_eq!(
+            parse_status_options(&args(&["--json"])),
+            Some(StatusOptions {
+                json: true,
+                windows: false,
+            })
+        );
+        assert_eq!(
+            parse_status_options(&args(&["--windows"])),
+            Some(StatusOptions {
+                json: false,
+                windows: true,
+            })
+        );
+        let combined = Some(StatusOptions {
+            json: true,
+            windows: true,
+        });
+        assert_eq!(
+            parse_status_options(&args(&["--json", "--windows"])),
+            combined
+        );
+        assert_eq!(
+            parse_status_options(&args(&["--windows", "--json"])),
+            combined
+        );
+    }
+
+    #[test]
+    fn status_options_reject_unknown_and_repeated_flags() {
+        let args = |raw: &[&str]| raw.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
+        for invalid in [
+            vec!["--json", "--json"],
+            vec!["--windows", "--windows"],
+            vec!["--json", "extra"],
+            vec!["--windows", "--json", "--json"],
+            vec!["--dump"],
+        ] {
+            assert_eq!(parse_status_options(&args(&invalid)), None, "{invalid:?}");
+        }
+    }
+
+    #[test]
+    fn status_help_and_argument_errors_do_not_need_a_daemon() {
+        assert_eq!(status(&["--help".into()]), 0);
+        for invalid in [vec!["--json", "--json"], vec!["unexpected"]] {
+            let args = invalid
+                .iter()
+                .map(|arg| arg.to_string())
+                .collect::<Vec<_>>();
+            assert_eq!(status(&args), 1, "{invalid:?}");
+        }
+    }
+
+    /// The standalone `dump` subcommand is gone; its layout output is reached
+    /// through `status --windows`, and the help text must not offer `dump`.
+    #[test]
+    fn help_no_longer_lists_a_dump_subcommand() {
+        assert!(
+            !HELP
+                .lines()
+                .any(|line| line.trim_start().starts_with("dump")),
+            "{HELP}"
+        );
+        assert!(HELP.contains("status [--windows] [--json]"), "{HELP}");
+    }
 
     #[test]
     fn nested_space_and_display_help_do_not_require_a_daemon() {

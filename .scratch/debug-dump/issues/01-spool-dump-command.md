@@ -54,3 +54,5 @@ swift test --package-path .
 ```
 
 结果：全部通过。`cargo test --workspace` 最终在 escalation 下通过（注入 3 条 lifecycle 用例的 daemon/socket 需要访问沙箱外资源）；`swift test`、`./scripts/check`、`test-fast`、`test-contract`、`test-e2e` 与 `build` 均通过。相关 seam 测试覆盖单屏 tiling + floating、停放窗口、替身窗口、缺失字段与 JSON 排序。`Requires: none`，无真机验收项。
+
+- 2026-11-26: CLI 入口已合并为 `spool status --windows`（`--json` 与 `--windows` 组合时布局快照在 `windows` 键下）。RPC 方法 `dump` 保留给系统探针与 real-machine regression；本票正文的历史命令拼写不改。

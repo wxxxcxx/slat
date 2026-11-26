@@ -341,7 +341,7 @@ fn visibility_label(value: Option<bool>) -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use spool_ipc::DumpSpace;
 
@@ -349,7 +349,7 @@ mod tests {
         DumpRect::new(x, y, width, height)
     }
 
-    fn tiling_window(window_id: u32, slot: usize, focused: bool) -> DumpWindow {
+    pub(crate) fn tiling_window(window_id: u32, slot: usize, focused: bool) -> DumpWindow {
         DumpWindow {
             window_id,
             space_id: 1,
@@ -378,7 +378,7 @@ mod tests {
         }
     }
 
-    fn floating_window(window_id: u32) -> DumpWindow {
+    pub(crate) fn floating_window(window_id: u32) -> DumpWindow {
         DumpWindow {
             window_id,
             space_id: 1,
@@ -407,7 +407,7 @@ mod tests {
         }
     }
 
-    fn single_space(windows: Vec<DumpWindow>) -> DumpSnapshot {
+    pub(crate) fn single_space(windows: Vec<DumpWindow>) -> DumpSnapshot {
         let mut space = DumpSpace {
             id: 1,
             current: true,
@@ -627,7 +627,7 @@ mod tests {
         }
     }
 
-    fn dual_display_snapshot() -> DumpSnapshot {
+    pub(crate) fn dual_display_snapshot() -> DumpSnapshot {
         let mut left_window = tiling_window(4, 0, true);
         left_window.space_id = 1;
         left_window.display_id = Some("left".into());

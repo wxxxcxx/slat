@@ -1,5 +1,7 @@
 # AXWindows 对 Orca / Ghostty 返回空数组：诊断
 
+> **2026-11-26 注：** CLI 入口已合并为 `spool status --windows`；RPC 方法 `dump` 保留。下文命令拼写为当时记录。
+
 > 2026-11-25 13:38–13:58 CST。分支 `wxxxcxx/axwindows-empty`，基 main `55f8c0d2`。
 > 机器：macOS 27.0.1（26A434），arm64，单显示器 1920×1080（Mi Monitor）。
 > 方法：只读。只用 AX 读、`CGWindowListCopyWindowInfo`、SkyLight 的 Space 查询与 `spool dump/tree/status`；

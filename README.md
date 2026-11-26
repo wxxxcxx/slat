@@ -60,7 +60,9 @@ Agent 执行真机回归、选择单例或处理必须人工观察的 case 时�
 
 ```text
 run               启动核心守护进程（默认）
-status            查看 daemon version/schema、权限、显示器/Space 与受管窗口事实
+status [--windows] [--json]
+                  查看 daemon version/schema、权限、显示器/Space 与受管窗口事实；
+                  --windows 打印完整显示器/Space/窗口布局，--json 输出机器可读 JSON
 focus <dir>       left | right | up | down | first | last | next | prev
 focus floating    焦点移入浮动层（最近使用的那一个）
 focus tiling      焦点移回平铺层
@@ -91,6 +93,8 @@ config show --format lua|json|toml|yaml
 ```
 
 地址是本地 Unix Domain Socket；`rpc` 是逃生口，也是补命令之前的临时手段。`spool reconcile` 与默认的 `⌥R` 请求同一次 Manual Reconcile。
+
+`spool status --windows` 是展示完整布局的唯一 CLI 入口；`--json` 保留 RPC `status` 的既有键，并在与 `--windows` 组合时把布局快照放在 `windows` 键下。RPC 方法 `dump` 仍然存在，因为系统探针与 real-machine regression 直接走 Local IPC；只有 CLI 子命令被合并，避免维护两条文本入口。
 
 Manual Reconcile 分两段执行：**Global Membership Reconcile** 遍历全部 Known Space，只修正树、浮动层与缓存成员，不写不可见 Space 的真实窗口；**Visible Full Reconcile** 再对每块显示器当前显示的 Space 计算并写入几何。暂停平铺时不会运行这两段，Session Window Set 轮询也会停止；恢复时先重新建树，再重新启动轮询。
 

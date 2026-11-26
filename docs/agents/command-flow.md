@@ -117,6 +117,27 @@ cargo test -p spool-config -p spool-domain -p spool-daemon
 
 Use the repository verification commands from `AGENTS.md` for the actual gate.
 
+## Read-only status and layout inspection
+
+There is one CLI entry for both the status summary and the layout view:
+
+```text
+spool status
+  -> local reads (permissions, display/Space inventory, visible windows)
+  -> RPCMethod::Status
+  -> text summary
+
+spool status --windows
+  -> RPCMethod::Dump
+  -> dump::render_dump (display -> Space -> window, ownership fields included)
+
+spool status --json
+  -> RPCMethod::Status payload keys unchanged at the top level
+  -> with --windows: the same DumpSnapshot under the "windows" key
+```
+
+`RPCMethod::Dump` is retained even though the CLI has no `dump` subcommand. System probes and the real-machine regression harness send the `dump` RPC directly over Local IPC, and that path must stay a read-only projection of the daemon's cached facts: it must not perform a live AX read or trigger a reconcile. Merging the CLI spelling into `status --windows` removes the second text entry without changing the RPC contract or the rendered layout.
+
 ## Pointer and interactive geometry flow
 
 ```text

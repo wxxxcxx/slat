@@ -19,7 +19,7 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 3. 不可写窗口（全屏、最小化、隐藏）：匹配可以发生（用于 `ignore`/`floating` 判断），但 `space`/`slot` 动作 Deferred；窗口恢复可写后只重试一次。
 4. 永不强制退出全屏、永不唤醒最小化窗口、永不改变隐藏状态来「凑」规则。
 5. 收编窗口的规则移动同样走读回提交、有界重试与用户覆盖保护；不得在启动阶段 park/hide 窗口。
-6. `dump`/`explain` 标出「启动收编」与「不可写延迟」的来源，便于区分新窗口与已有窗口。
+6. `spool status --windows`/`explain` 标出「启动收编」与「不可写延迟」的来源，便于区分新窗口与已有窗口。
 
 ## 验收
 
@@ -29,7 +29,7 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 - [ ] 全屏窗口匹配到 `space` 规则时 Deferred，不退出全屏；退出全屏变为可写后重试一次并落地。
 - [ ] 最小化窗口匹配到 `space` 规则时 Deferred，不被唤醒；恢复后重试一次。
 - [ ] 用户在全屏/最小化期间手动操作窗口 → 规则放弃，不覆盖用户结果。
-- [ ] `dump`/`explain` 能区分「启动收编」与「新窗口」。
+- [ ] `spool status --windows`/`explain` 能区分「启动收编」与「新窗口」。
 - [ ] `cargo test -p spool-daemon`、`-p spool-domain` 通过；`cargo fmt --all` 已运行。
 
 ## 测试范围

@@ -23,7 +23,7 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 7. 有界重试：按 Q9 的裁决设上限；每个 episode 至多一条诊断；终态 `Failed` 后本会话不再重试。
 8. Pending 动作跨 Loop 提交前，确认窗口没有被用户移走/切换层；用户操作优先（ADR-0032）。
 9. Stand-in：移动前销毁、目标可见 Space 重建（ADR-0024）。
-10. `dump` 暴露 Space/Slot 应用状态与最后错误。
+10. `spool status --windows` 暴露 Space/Slot 应用状态与最后错误。
 
 ## 验收
 
