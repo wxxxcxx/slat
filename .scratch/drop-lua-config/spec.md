@@ -120,6 +120,12 @@
 - 三种前端仍各自解析成同一棵 `ConfigValue`，共用同一个校验器；`schemaVersion` 语义不变（见下）。
 - 最终 `ConfigFormat` 只保留 `Json`/`Toml`/`Yaml`；`from_name("lua")` 返回 `None`，`.lua` 文件不再是可识别候选。过渡版本内 `ConfigFormat::Lua` 仍可存在以支撑 `migrate`。
 
+### 空表（`EmptyTable`）：迁移拒绝，删除前需补 schema-aware 映射
+
+Lua 的 `keys = {}`（`default.lua` 文档化的合法写法）求值后是 `ConfigValue::EmptyTable`，而 `render` 刻意拒绝空表（`{}` 与 `[]` 歧义，`render.rs`）。票 01 的处理是**带字段路径报错、不写目标文件**，不改渲染器契约；owner 的 `init.lua` 里没有空表，实际迁移不受影响。
+
+删除 Lua 之前必须补一张票：按字段的 schema 把已知空表映射成确定的形状（`keys = {}` → `[]`，`windowRules = {}` → `{}`…），未知路径的空表仍然拒绝迁移。否则 `keys = {}` 这类合法配置永远迁不过来。
+
 ### 旧 `init.lua`：`init.lua` 诊断是兜底，不是唯一出路
 
 - 事实：owner 的 `~/.config/spool/init.lua` 是 2748 字节真实配置，另有多个 `.bak`。硬断会让它立即失效，所以票 01 先交付能保住值的 `migrate`。
