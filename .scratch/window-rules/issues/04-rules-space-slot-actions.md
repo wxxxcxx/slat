@@ -46,7 +46,7 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 ## 真机项
 
-- [ ] `RM-RULES-001`（真实应用的新窗口按规则落到指定 Space/Slot） `待人工验收`— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
+- [ ] `RM-RULES-001`（真实应用的新窗口按规则落到指定 Space/Slot）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, multi-space` `待人工验收`— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
 - [ ] 一个失败 case（目标 Space 不存在 / membership 未确认），证明窗口留在原地并留下诊断。 `待人工验收`
 
 ## Answer
@@ -82,7 +82,7 @@ space index=… slot=N follow=true | slot=N`。规则候选枚举改用
 新增测试覆盖。
 
 **确定性证据。** `cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli`
-（285 / 85 / 498 / 38 全绿）、`cargo check --workspace --all-targets`、`./scripts/check`、
+（285 / 85 / 502 / 39 全绿）、`cargo check --workspace --all-targets`、`./scripts/check`、
 `cargo fmt --all`。新增测试覆盖：`space.id` 成功路径、Owner Display index、显示器不可读回退
 焦点显示器并保持 Deferred、可读但不存在才 `Failed`、读回前三分支各自 3 tick 到 `Failed`、
 平台 `Failed`/`Unsupported`/`Indeterminate`、平台自行应用 membership、`space + floating`

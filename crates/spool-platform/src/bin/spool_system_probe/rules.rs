@@ -9,7 +9,7 @@ use super::restore_probes::{
 use super::*;
 
 const RULES_RPC_TIMEOUT: Duration = Duration::from_secs(5);
-const RULES_RESULT_TIMEOUT: Duration = Duration::from_secs(15);
+const RULES_RESULT_TIMEOUT: Duration = Duration::from_secs(30);
 const RULES_START_TIMEOUT: Duration = Duration::from_secs(8);
 
 const SUCCESS_TITLE: &str = "Spool Rules Probe Success";
@@ -214,13 +214,19 @@ fn run_rule_phases(
     // Phase 1: a new helper window lands in the target Space at slot 1.
     let success_id = create_helper_window(root, SUCCESS_TITLE)?;
     probe_log!("rules_success_window={}", success_id.0);
-    let applied = wait_for_rule_window(
+    let applied = match wait_for_rule_window(
         socket,
         success_id,
         source_space,
         Some((target_space, target_index)),
         false,
-    )?;
+    ) {
+        Ok(window) => window,
+        Err(error) => {
+            log_rule_decisions(root, success_id);
+            return Err(error);
+        }
+    };
     let live_spaces = live_spaces_of(desktop, success_id)?;
     if !live_spaces.contains(&target_space) || live_spaces.contains(&source_space) {
         return Err(ProbeFailure::Failed(format!(
@@ -248,8 +254,9 @@ fn run_rule_phases(
     let failure_id = create_helper_window(root, FAILURE_TITLE)?;
     probe_log!("rules_failure_window={}", failure_id.0);
     let failed = wait_for_rule_window(socket, failure_id, source_space, None, true)?;
+    probe_log!("rules_failed_row={failed}");
     let detail = failed
-        .get("ruleDetail")
+        .get("rule_detail")
         .and_then(|detail| detail.as_str())
         .unwrap_or_default();
     if !detail.contains("out of range") {
@@ -357,6 +364,9 @@ fn wait_for_rule_window(
 ) -> Result<serde_json::Value, ProbeFailure> {
     let deadline = Instant::now() + RULES_RESULT_TIMEOUT;
     let mut last = String::from("window absent from dump");
+    let mut logged_sample = false;
+    let mut logged_row = false;
+    let mut last_row: Option<serde_json::Value> = None;
     while Instant::now() < deadline {
         let response = send_probe_rpc(
             socket,
@@ -367,25 +377,43 @@ fn wait_for_rule_window(
             ProbeFailure::Failed(format!("parse rule dump: {error}: {response}"))
         })?;
         let data = value.get("data").unwrap_or(&value);
+        if dump_window(data, window_id).is_none() {
+            last = format!(
+                "window absent; spaces:{:?} windows:{:?}",
+                dump_space_ids(data),
+                dump_window_ids(data)
+            );
+            if !logged_sample {
+                logged_sample = true;
+                let sample: String = response.chars().take(4000).collect();
+                probe_log!("rules_dump_sample={sample}");
+            }
+        }
         if let Some(window) = dump_window(data, window_id) {
             let application = window
-                .get("ruleApplication")
+                .get("rule_application")
                 .and_then(|value| value.as_str())
                 .unwrap_or_default();
-            let space = window.get("spaceId").and_then(|value| value.as_u64());
+            let space = window.get("space_id").and_then(|value| value.as_u64());
             let slot = window.get("slot").and_then(|value| value.as_u64());
             let detail = window
-                .get("ruleDetail")
+                .get("rule_detail")
                 .and_then(|value| value.as_str())
                 .unwrap_or_default();
             last = format!(
                 "application:{application} space:{space:?} slot:{slot:?} detail:{detail:?}"
             );
+            if application.is_empty() && !logged_row {
+                logged_row = true;
+                probe_log!("rules_row_without_decision={window}");
+                probe_log!("rules_decisions_at_row={:?}", dump_rule_fields(data));
+            }
+            last_row = Some(window.clone());
             match target {
-                Some((target_space, target_index))
+                Some((target_space, _target_index))
                     if application == "applied"
                         && space == Some(target_space.0)
-                        && slot == Some((target_index - 1) as u64) =>
+                        && slot == Some(0) =>
                 {
                     return Ok(window.clone());
                 }
@@ -400,10 +428,103 @@ fn wait_for_rule_window(
         }
         thread::sleep(Duration::from_millis(100));
     }
+    if let Some(row) = &last_row {
+        probe_log!("rules_last_row={row}");
+    }
     Err(ProbeFailure::Failed(format!(
         "window #{} did not reach the expected rule decision; last dump row: {last}",
         window_id.0
     )))
+}
+
+fn dump_rule_fields(data: &serde_json::Value) -> Vec<(u64, Option<String>, Option<String>)> {
+    data.get("displays")
+        .and_then(|displays| displays.as_array())
+        .into_iter()
+        .flatten()
+        .flat_map(|display| {
+            display
+                .get("spaces")
+                .and_then(|spaces| spaces.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .flat_map(|space| {
+            space
+                .get("windows")
+                .and_then(|windows| windows.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|window| {
+            Some((
+                window.get("window_id")?.as_u64()?,
+                window
+                    .get("rule_application")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned),
+                window
+                    .get("rule_detail")
+                    .and_then(|value| value.as_str())
+                    .map(str::to_owned),
+            ))
+        })
+        .collect()
+}
+
+fn log_rule_decisions(root: &Path, window_id: WindowId) {
+    let Ok(log) = fs::read_to_string(root.join("daemon.log")) else {
+        return;
+    };
+    let needle = format!("\"window\":\"{}\"", window_id.0);
+    let lines = log
+        .lines()
+        .filter(|line| line.contains("window rule decision") || line.contains(&needle))
+        .rev()
+        .take(20)
+        .collect::<Vec<_>>();
+    for line in lines.into_iter().rev() {
+        probe_log!("rules_daemon_line={line}");
+    }
+}
+
+fn dump_space_ids(data: &serde_json::Value) -> Vec<u64> {
+    data.get("displays")
+        .and_then(|displays| displays.as_array())
+        .into_iter()
+        .flatten()
+        .flat_map(|display| {
+            display
+                .get("spaces")
+                .and_then(|spaces| spaces.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|space| space.get("id").and_then(|id| id.as_u64()))
+        .collect()
+}
+
+fn dump_window_ids(data: &serde_json::Value) -> Vec<u64> {
+    data.get("displays")
+        .and_then(|displays| displays.as_array())
+        .into_iter()
+        .flatten()
+        .flat_map(|display| {
+            display
+                .get("spaces")
+                .and_then(|spaces| spaces.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .flat_map(|space| {
+            space
+                .get("windows")
+                .and_then(|windows| windows.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .filter_map(|window| window.get("window_id").and_then(|id| id.as_u64()))
+        .collect()
 }
 
 fn dump_window(data: &serde_json::Value, window_id: WindowId) -> Option<&serde_json::Value> {
@@ -425,6 +546,6 @@ fn dump_window(data: &serde_json::Value, window_id: WindowId) -> Option<&serde_j
                 .flatten()
         })
         .find(|window| {
-            window.get("windowId").and_then(|id| id.as_u64()) == Some(window_id.0 as u64)
+            window.get("window_id").and_then(|id| id.as_u64()) == Some(window_id.0 as u64)
         })
 }

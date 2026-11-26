@@ -3540,12 +3540,6 @@ where
             .iter()
             .map(|window| window.id)
             .collect::<BTreeSet<_>>();
-        // A window that disappeared takes its decision and class override with
-        // it. This inventory succeeded, so absence is a fact here (ADR-0032).
-        self.rule_decisions.retain_open(&all_open_ids);
-        self.rule_move_attempts
-            .retain(|window_id, _| all_open_ids.contains(window_id));
-        self.engine.retain_rule_class_overrides(&all_open_ids);
         let all_open_live = self
             .desktop
             .live_windows(&all_open.iter().map(|window| window.id).collect::<Vec<_>>())
@@ -3820,9 +3814,24 @@ where
             }
         }
 
+        // Decisions and class overrides live exactly as long as the engine
+        // still manages the window. The platform inventory is Space-scoped
+        // and can miss a window the rule just moved to a background Space
+        // (ADR-0034), so absence is judged after this pass's engine removals
+        // and against the engine roster as well as the inventory.
+        self.retain_rule_ledgers(&all_open_ids);
         let managed_ids = self.engine.managed_window_ids();
         self.observe_managed_applications(&managed_ids);
         Ok(())
+    }
+
+    fn retain_rule_ledgers(&mut self, inventory: &BTreeSet<WindowId>) {
+        let mut open = inventory.clone();
+        open.extend(self.engine.managed_window_ids());
+        self.rule_decisions.retain_open(&open);
+        self.rule_move_attempts
+            .retain(|window_id, _| open.contains(window_id));
+        self.engine.retain_rule_class_overrides(&open);
     }
 
     fn observe_managed_applications(&mut self, window_ids: &[WindowId]) {
