@@ -123,13 +123,49 @@ keys = {
     let effective = run(&home, &["config", "effective"]);
     assert!(effective.status.success());
     assert_eq!(
-        String::from_utf8(effective.stdout).unwrap(),
+        String::from_utf8(effective.stdout.clone()).unwrap(),
         format!(
             "config: {}\nformat: lua\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+shift+h -> swap direction=left\n{NO_RULES_SUMMARY}",
             path.display()
         )
     );
     assert!(effective.stderr.is_empty());
+
+    // Explicit modes are visible in the effective configuration too; a user
+    // returning to the old feel can confirm `instant` without reading source.
+    for (value, duration) in [("instant", 250), ("stretch", 120), ("system", 400)] {
+        fs::write(
+            &path,
+            format!("spaceSwitchAnimation = '{value}'\nspaceStretchDurationMs = {duration}\n"),
+        )
+        .unwrap();
+        let explicit = run(&home, &["config", "effective"]);
+        assert!(explicit.status.success());
+        let output = String::from_utf8(explicit.stdout).unwrap();
+        assert!(
+            output.contains(&format!("spaceSwitchAnimation: {value}\n")),
+            "{value}: {output}"
+        );
+        assert!(
+            output.contains(&format!("spaceStretchDurationMs: {duration}\n")),
+            "{value}: {output}"
+        );
+    }
+
+    // The bundled default stays in effect for a file that does not mention
+    // the keys, including a misspelled top-level key (ADR-0036).
+    fs::write(&path, "spaceSwitchAnimaton = 'instant'\n").unwrap();
+    let ignored = run(&home, &["config", "effective"]);
+    assert!(ignored.status.success());
+    let ignored = String::from_utf8(ignored.stdout).unwrap();
+    assert!(
+        ignored.contains("spaceSwitchAnimation: system\n"),
+        "{ignored}"
+    );
+    assert!(
+        ignored.contains("spaceStretchDurationMs: 250\n"),
+        "{ignored}"
+    );
 
     let invalid_source = "containerPadding = 'wide'\n";
     fs::write(&path, invalid_source).unwrap();

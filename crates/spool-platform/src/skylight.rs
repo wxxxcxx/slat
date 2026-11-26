@@ -239,11 +239,9 @@ const SWIPE_PROGRESS: objc2_core_graphics::CGEventField = objc2_core_graphics::C
 const SWIPE_POSITION_X: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(125);
 const SWIPE_VELOCITY_X: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(129);
 const GESTURE_PHASE: objc2_core_graphics::CGEventField = objc2_core_graphics::CGEventField(132);
-// The system-transport chord helpers below stay unused until the `system`
-// mode lands in the next slice; keep them compiled rather than deleting them.
-#[allow(dead_code)]
+/// Animated transport keycodes (virtual key 0x7b/0x7c). Values and flags are
+/// the ones measured in `.scratch/space-switch-animation/prototype.md`.
 const LEFT_ARROW_KEYCODE: u16 = 0x7b;
-#[allow(dead_code)]
 const RIGHT_ARROW_KEYCODE: u16 = 0x7c;
 
 /// `kCGSEventDockControl`: the event the Dock reads the swipe from.
@@ -318,7 +316,8 @@ pub(crate) fn switch_space(
 }
 
 /// All modes share inventory, delta and readback; only step 3 (the synthesized
-/// events) diverges between `stretch` and the single-group `instant` swipe.
+/// events) diverges: `system` posts the Ctrl+Fn chord on the HID tap, `stretch`
+/// posts the timed gesture, and `instant` posts the single-group swipe.
 fn switch_space_with_transport(
     space: SpaceId,
     display: &DisplayId,
@@ -365,11 +364,11 @@ fn switch_space_with_transport(
         return SpaceSwitchOutcome::Unsupported;
     }
     let posted = match mode {
+        spool_domain::SpaceSwitchAnimation::System => post_animated_space_shortcut(delta),
         spool_domain::SpaceSwitchAnimation::Stretch => {
             post_native_space_gesture(delta, duration_ms)
         }
-        spool_domain::SpaceSwitchAnimation::Instant
-        | spool_domain::SpaceSwitchAnimation::System => post_native_space_gesture_instant(delta),
+        spool_domain::SpaceSwitchAnimation::Instant => post_native_space_gesture_instant(delta),
     };
     if !posted {
         return SpaceSwitchOutcome::Unsupported;
@@ -726,7 +725,6 @@ impl LeBytes for i32 {
 }
 
 /// The animated transport's key chord for one step.
-#[allow(dead_code)]
 fn space_shortcut(delta: isize) -> Option<(u16, CGEventFlags)> {
     if delta == 0 {
         return None;
@@ -742,7 +740,10 @@ fn space_shortcut(delta: isize) -> Option<(u16, CGEventFlags)> {
     ))
 }
 
-#[allow(dead_code)]
+/// The `system` transport: one Ctrl+Fn+arrow down/up pair per Space on the HID
+/// tap. Flags are replaced, never merged, so a held `alt` from `switchSpace`
+/// cannot ride along. `delta > 1` is left to the system to merge into one
+/// animation; it is not split into separate posts with pauses.
 fn post_animated_space_shortcut(delta: isize) -> bool {
     let Some((keycode, flags)) = space_shortcut(delta) else {
         return true;
@@ -1215,10 +1216,47 @@ mod tests {
     fn animated_transport_uses_control_fn_arrows() {
         let (forward, flags) = space_shortcut(2).unwrap();
         assert_eq!(forward, RIGHT_ARROW_KEYCODE);
+        assert_eq!(forward, 0x7c);
         assert!(flags.contains(CGEventFlags::MaskControl));
         assert!(flags.contains(CGEventFlags::MaskSecondaryFn));
-        let (back, _) = space_shortcut(-1).unwrap();
+        assert_eq!(
+            flags,
+            CGEventFlags::MaskControl | CGEventFlags::MaskSecondaryFn,
+            "flags are set, never merged with the caller's modifiers"
+        );
+        let (back, back_flags) = space_shortcut(-1).unwrap();
         assert_eq!(back, LEFT_ARROW_KEYCODE);
+        assert_eq!(back, 0x7b);
+        assert_eq!(back_flags, flags);
+        assert_eq!(space_shortcut(0), None);
+    }
+
+    /// The chord and the two swipe sequences are three distinct transports.
+    /// The real posts need Accessibility and a live WindowServer (ticket 04),
+    /// so this table pins their observable parameters: keycode/flags for the
+    /// default system chord, event curves for stretch and instant.
+    #[test]
+    fn each_transition_mode_selects_its_own_transport() {
+        use spool_domain::SpaceSwitchAnimation;
+        for (delta, keycode) in [
+            (1, RIGHT_ARROW_KEYCODE),
+            (-1, LEFT_ARROW_KEYCODE),
+            (2, RIGHT_ARROW_KEYCODE),
+        ] {
+            let (chosen, flags) = space_shortcut(delta).unwrap();
+            assert_eq!(chosen, keycode);
+            assert_eq!(
+                flags,
+                CGEventFlags::MaskControl | CGEventFlags::MaskSecondaryFn,
+                "flags are set, never merged with the caller's modifiers"
+            );
+            let stretch = dock_swipe_steps(delta, SpaceSwitchAnimation::Stretch, 250);
+            let instant = dock_swipe_steps(delta, SpaceSwitchAnimation::Instant, 250);
+            assert_eq!(stretch.len(), delta.unsigned_abs() * 18);
+            assert_eq!(instant.len(), delta.unsigned_abs() * 3);
+            assert!(stretch.iter().any(|step| step.progress.abs() > 0.5));
+            assert!(instant.iter().all(|step| step.progress.abs() == 0.1));
+        }
         assert_eq!(space_shortcut(0), None);
     }
 
