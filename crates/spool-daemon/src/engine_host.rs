@@ -4395,6 +4395,37 @@ where
         }
     }
 
+    /// Whether a deferred window's live membership already names the Space the
+    /// rule wants.
+    ///
+    /// A minimized window becomes writable again without this rule writing
+    /// anything. The app (or the WindowServer) may restore it straight into a
+    /// different Space, including the rule's own target. That is the action
+    /// succeeding without a dispatch, not a user move: the origin check would
+    /// otherwise mark the Decision `UserOverridden` even though the window sits
+    /// exactly where the rule asked it to go.
+    fn deferred_live_space_is_rule_target(
+        &self,
+        rule: &RuleRef,
+        displays: &[DisplayInfo],
+        origin: SpaceId,
+        live_spaces: &[SpaceId],
+    ) -> bool {
+        let Some(target) = rule.action.space_target() else {
+            return false;
+        };
+        // Resolve the index on the display the rule was decided on, not on
+        // wherever the window sits now: a user drag to another display must not
+        // turn that display's matching ordinal into the rule's target.
+        let Some(window_display) = spool_domain::owner_display(displays, origin) else {
+            return false;
+        };
+        matches!(
+            self.resolve_rule_space_target(target, window_display, displays),
+            Ok((target_space, _)) if live_spaces.contains(&target_space)
+        )
+    }
+
     /// Record `Deferred` without repeating the same diagnostic every pass.
     fn defer_rule_action(&mut self, window_id: WindowId, rule: &RuleRef, detail: &str) {
         let already_deferred = matches!(
@@ -4577,7 +4608,9 @@ where
                     attempt.container = None;
                     attempt.deferred_fullscreen = false;
                 }
-            } else {
+            } else if !self.deferred_live_space_is_rule_target(rule, displays, origin, &spaces) {
+                // The window left the Space the rule was decided in without
+                // reaching the rule's target: the user moved it.
                 self.abandon_rule_action(window_id, rule);
                 return None;
             }
