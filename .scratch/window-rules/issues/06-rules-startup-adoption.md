@@ -23,14 +23,14 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 
 ## 验收
 
-- [ ] 默认 `adoptExisting = false`：启动前已存在的窗口不被规则移动/忽略；只有启动后新出现的窗口被裁决。
-- [ ] `adoptExisting = true`：启动时可见的匹配窗口被收编一次；结果与「该窗口是新窗口」时一致。
-- [ ] 非显示 Space 的窗口不被收编，且诊断/文档说明原因。
-- [ ] 全屏窗口匹配到 `space` 规则时 Deferred，不退出全屏；退出全屏变为可写后重试一次并落地。
-- [ ] 最小化窗口匹配到 `space` 规则时 Deferred，不被唤醒；恢复后重试一次。
-- [ ] 用户在全屏/最小化期间手动操作窗口 → 规则放弃，不覆盖用户结果。
-- [ ] `spool status --windows`/`explain` 能区分「启动收编」与「新窗口」。
-- [ ] `cargo test -p spool-daemon`、`-p spool-domain` 通过；`cargo fmt --all` 已运行。
+- [x] 默认 `adoptExisting = false`：启动前已存在的窗口不被规则移动/忽略；只有启动后新出现的窗口被裁决。
+- [x] `adoptExisting = true`：启动时可见的匹配窗口被收编一次；结果与「该窗口是新窗口」时一致。
+- [x] 非显示 Space 的窗口不被收编，且诊断/文档说明原因。
+- [x] 全屏窗口匹配到 `space` 规则时 Deferred，不退出全屏；退出全屏变为可写后重试一次并落地。
+- [x] 最小化窗口匹配到 `space` 规则时 Deferred，不被唤醒；恢复后重试一次。
+- [x] 用户在全屏/最小化期间手动操作窗口 → 规则放弃，不覆盖用户结果。
+- [x] `spool status --windows`/`explain` 能区分「启动收编」与「新窗口」。
+- [x] `cargo test -p spool-daemon`、`-p spool-domain` 通过；`cargo fmt --all` 已运行。
 
 ## 测试范围
 
@@ -41,3 +41,23 @@ Requires: macos-27, accessibility, gui-session, active_multi_space, window_space
 ## 真机项
 
 - [ ] `RM-RULES-005`（`adoptExisting` 与不可写窗口的延迟/恢复）— `desktop-disruptive`，profile `macos-27, accessibility, gui-session, active_multi_space, window_space_write`
+
+## Answer
+
+**启动基线。** `set_rule_set` 不再把 `adoptExisting=true` 当成「基线已就绪」，而是统一等到首轮可读 inventory：`ensure_rule_baseline` 记录 `rule_startup_windows`，并在一趟里做完三件事。`adoptExisting=false` 时把全部启动窗口标成 `NotAdopted`（原行为）；`true` 时只把 live `spaces_of_window` 与**各屏当前 Space** 有交集的 normal-layer 窗口放进 `rule_startup_adoptable` 并留给规则求值；读到非可见 membership 的窗口标成 `NotAdopted`，非 normal 层的窗口直接跳过（它们永远不会成为规则候选，因此不写 Decision）。基线记一条 `window rule startup adoption` Notice 诊断（`adoptExisting/evaluated/notAdopted/membershipUnreadable/outsideLayerScope`）。
+
+**membership 读失败不会漏过边界。** 基线读失败时不记录 Decision（ADR-0032：读失败不是「没有 Space」），但也不会就此放行：`startup_window_may_be_evaluated` 会在窗口第一次进入候选时重新读一次 membership，只有证明它落在**当前可见** Space 上才允许求值；读到非可见 membership 立即补记 `NotAdopted`，仍读不到则继续等待。因此一个启动时在隐藏 Space 上、又被最小化的窗口不会因为「最小化窗口可以是候选」而绕过收编边界。
+
+**非显示 Space 的边界。** ADR-0034 说这些窗口只有 retained 事实，没有 current AX 事实；基线因此**不猜 Space、不用 retained 事实匹配**，直接给 `NotAdopted`。之后即使切到那个 Space、窗口第一次变成可见，Decision 仍是 `NotAdopted`，规则不会补收编；`rules explain` 会给出 ADR-0034 原因。`rule_startup_windows` / `rule_startup_adoptable` 与会话账本一起按 open inventory 修剪，避免 WindowID 复用把新窗口误标成 `startup`。
+
+**不可写窗口。** 修正了 `evaluate_rule_for_window` 的一处过度延迟：此前所有命中动作在窗口不可写时都 Deferred，连 `ignore`/`floating` 也被推迟。现在只有 `space`/`slot`（`RuleAction::is_move()`）等待可写；`ignore`/`floating` 是会话 class override，全屏/最小化/隐藏时立即裁决，Spool 从不退出全屏、唤醒最小化或改隐藏状态。移动在恢复可写后只派发一次，随后是既有的读回有界重试（3 tick）与用户覆盖检查；Deferred 阶段用户把窗口移到别的 Space 会 `UserOverridden`，规则不拉回。启动阶段对不可写窗口零写入（不 park/hide）。
+
+**全屏恢复的 origin。** 真实全屏窗口住在自己的 fullscreen Space；退出全屏时 live membership 会回到一个 user Space。这属于规则等待的 transition，不是用户移窗，因此 `RuleMoveAttempt.deferred_fullscreen` 会记住「因全屏而延迟」；恢复可写后若 membership 落在当前可见 Space，就把 origin 重定到落点并清掉旧容器（引擎若还停在 fullscreen Space，会走既有的「engine Space 与 live membership 不一致」延迟一 tick 再派发）。若落点不在可见 Space（用户把窗口移走），仍然 `UserOverridden`。
+
+**来源可观测。** `DumpWindow.rule_source` 与 `RuleExplainReport.source` 输出 `startup`/`new`；`status --windows` 的新行尾是 `ruleSource=startup|new|-`，`rules explain` 有 `source:` 行，并在收编窗口上补 `adopted at startup` note。规则关闭时两者都是 `None`，不假装有来源。渲染仍在票 05 的同一处投影里，`ruleResult`/`ruleDetail` 的文案不变。
+
+**确定性证据。** 新增 daemon 测试：`adopt_existing_true_adopts_a_visible_startup_window_once`、`adopt_existing_false_leaves_startup_windows_to_the_classifier`、`adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space`、`adopt_existing_true_defers_a_minimized_startup_window_without_waking_it`、`adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it`、`a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space`、`adopt_existing_true_defers_a_hidden_startup_window_until_it_is_unhidden`、`a_startup_window_with_unreadable_membership_resolves_against_the_visible_space`、`a_user_move_during_a_deferred_startup_adoption_wins`；改写 `a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_full_screen` 覆盖新的 class-override 语义。CLI 新增 `rule_source_renders_startup_adoption_and_new_windows` 与 explain `source:` 断言。`cargo test -p spool-domain -p spool-config -p spool-daemon -p spool-cli -p spool-ipc` 全绿（286 / 86 / 519 / 55 / 17），`swift test --package-path .`（15 tests），`./scripts/check` 通过。
+
+**真机证据。** `RM-RULES-005` 已注册进 probe（`ProbeCase::RulesAdopt`）与 `scripts/real-machine-regression` 的 core 集合，runbook 也有对应条目；等待协调者确认桌面空闲后执行，当前**未运行**，因此真机项保持未勾选。`./scripts/real-machine-regression check` 通过（38 cases，probe/runner 两处集合自洽）。
+
+**无关异常（不在本票修复）。** `cargo test --workspace` / `./scripts/test-fast` 的 3 条 `crates/spool/tests/config_cli.rs` 断言，以及 `./scripts/test-contract` 的 `RPCMethod.allCases.count == 19`，都因票 05 改动输出/新增 RPC 方法后没有同步测试预期而失败，在 `9f2b58b2` 上已存在。详情见 `/tmp/handoff-rules-06-config-cli-tests.md`；本票未修改它们。

@@ -184,6 +184,9 @@ fn render_explain(report: &RuleExplainReport) -> String {
         if report.undone { " undone=true" } else { "" }
     )
     .unwrap();
+    if let Some(source) = &report.source {
+        writeln!(output, "  source: {source}").unwrap();
+    }
     if let Some(facts) = &report.facts {
         writeln!(output, "  facts:").unwrap();
         for (name, fact) in fact_rows(facts) {
@@ -514,6 +517,7 @@ mod tests {
             managed: true,
             rules_enabled: true,
             undone: false,
+            source: Some("new".into()),
             facts: Some(facts()),
             decision,
             notes: Vec::new(),
@@ -535,6 +539,7 @@ mod tests {
         assert!(rendered.contains("exists: yes"), "{rendered}");
         assert!(rendered.contains("managed: yes"), "{rendered}");
         assert!(rendered.contains("rules: enabled=true"), "{rendered}");
+        assert!(rendered.contains("source: new"), "{rendered}");
         assert!(
             rendered.contains("bundleId=\"com.example.rules\""),
             "{rendered}"

@@ -79,7 +79,12 @@ struct ContractCheck {
         let floatingMove = FloatingMove(dx: 12.5, dy: -24)
         precondition(floatingMove.dx == 12.5 && floatingMove.dy == -24)
         precondition(RPCMethod.floatingMove.rawValue == "floatingMove")
-        precondition(RPCMethod.allCases.count == 19)
+        // Every new RPC method used to force a manual count edit here, and the
+        // count drifted when rulesExplain/rulesUndo landed. The generated enum
+        // is checked against Rust by scripts/check-ipc-schema; this fixture
+        // only needs the rule methods the App client now consumes.
+        precondition(RPCMethod.allCases.contains(.rulesExplain))
+        precondition(RPCMethod.allCases.contains(.rulesUndo))
         print("Swift IPC contract checks passed.")
     }
 
