@@ -201,6 +201,18 @@ impl ProbeCase {
     fn parse(value: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|case| case.id() == value)
     }
+
+    /// Whether the case puts a fixture on the desktop and therefore needs the
+    /// canonical user Space first. `RM-AX-001` and `RM-DESKTOP-001` only read
+    /// system facts, so they must not switch the user's Space.
+    const fn prepares_user_space(self) -> bool {
+        !matches!(self, Self::Env | Self::Ax | Self::Desktop)
+    }
+
+    /// Whether the case also needs a second user Space to move a window into.
+    const fn needs_target_user_space(self) -> bool {
+        matches!(self, Self::Rules | Self::RulesUndo | Self::RulesAdopt)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -269,10 +281,10 @@ use engine_loop::probe_engine_loop_diagnostics;
 use focus_display_probes::probe_focus_display;
 use focus_floating_probes::{
     assert_eq_rect, container_geometry_for, live_frame, observed_frame, observed_window,
-    probe_floating, probe_focus, read_live_ax_facts_settled, read_live_ax_limits_settled,
-    read_live_window_fact, read_on_screen_windows, read_windows_settled,
-    request_write_until_applied, retry_ax_action, wait_for_live_fact, wait_for_live_frame,
-    wait_for_settled_live_frame, windows_under_point_in_order,
+    probe_floating, probe_focus, probe_space, read_live_ax_facts_settled,
+    read_live_ax_limits_settled, read_live_window_fact, read_on_screen_windows,
+    read_windows_settled, request_write_until_applied, retry_ax_action, wait_for_live_fact,
+    wait_for_live_frame, wait_for_settled_live_frame, windows_under_point_in_order,
 };
 use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
@@ -285,9 +297,9 @@ use restore_probes::{
     ProbeDiagnostics, probe_restore_skip_boundaries, probe_shutdown_restore_paths,
 };
 use rules::{
-    RuleSpacePrep, prepare_rule_space, probe_window_rule_adopt_existing,
+    ProbeSpacePrep, prepare_probe_space, probe_window_rule_adopt_existing,
     probe_window_rule_disabled, probe_window_rule_ignore, probe_window_rule_undo,
-    probe_window_rules, restore_rule_space,
+    probe_window_rules, restore_probe_space,
 };
 use split_space_move_probes::probe_window_chain_space_move;
 
@@ -670,24 +682,20 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
         probe_environment(&desktop)?;
         return Ok(ProbeOutcome::Passed);
     }
-    // A fullscreen Space makes AXWindows list only that Space; a rule case
-    // must run from a user Space before the helper windows are created.
-    let rule_original_space = match case {
-        Some(ProbeCase::Rules)
-        | Some(ProbeCase::RulesIgnore)
-        | Some(ProbeCase::RulesUndo)
-        | Some(ProbeCase::RulesDisabled)
-        | Some(ProbeCase::RulesAdopt) => {
-            let require_target = matches!(
-                case,
-                Some(ProbeCase::Rules | ProbeCase::RulesUndo | ProbeCase::RulesAdopt)
-            );
-            match prepare_rule_space(&desktop, require_target)? {
-                RuleSpacePrep::Ready { original } => Some(original),
-                RuleSpacePrep::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
+    // Every fixture case must create its helper windows on the same canonical
+    // user Space: AXWindows lists only the active Space, and a per-Space AppKit
+    // surface binds to whichever Space is frontmost when it first orders in.
+    // The read-only cases keep their agent-safe promise and do not touch the
+    // desktop.
+    let prepared_space = match case {
+        Some(case) if !case.prepares_user_space() => None,
+        _ => {
+            let require_target = case.is_some_and(ProbeCase::needs_target_user_space);
+            match prepare_probe_space(&desktop, require_target)? {
+                ProbeSpacePrep::Ready { original, .. } => Some(original),
+                ProbeSpacePrep::Skip(reason) => return Ok(ProbeOutcome::Skipped(reason)),
             }
         }
-        _ => None,
     };
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
@@ -1029,8 +1037,8 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
             pointer_events: &pointer_events,
         };
         let outcome = run_selected_case(case, &fixture);
-        if let Some(original) = rule_original_space {
-            restore_rule_space(&desktop, original);
+        if let Some(original) = prepared_space {
+            restore_probe_space(&desktop, original);
         }
         event_source.stop();
         return outcome;
@@ -1097,6 +1105,9 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
 
     observer.stop();
     event_source.stop();
+    if let Some(original) = prepared_space {
+        restore_probe_space(&desktop, original);
+    }
     result.map(|()| ProbeOutcome::Passed)
 }
 
@@ -2365,6 +2376,7 @@ fn probe_window_writes(
     limits: spool_domain::WindowLimits,
 ) -> Result<(), ProbeFailure> {
     let writer = SystemWindowWriter::new();
+    let space = probe_space(desktop)?;
     let normal_container = Rect::new(
         visible_frame.origin.x + 40.0,
         visible_frame.origin.y + 40.0,
@@ -2409,7 +2421,7 @@ fn probe_window_writes(
         centered_width,
         centered_height,
     );
-    let before = container_geometry_for(window_id, centered_container);
+    let before = container_geometry_for(space, window_id, centered_container);
     assert_eq_rect(
         before,
         centered_container,
@@ -2431,7 +2443,7 @@ fn probe_window_writes(
         ));
     }
     request_write_until_applied(desktop, &writer, window_id, frame, "Centered")?;
-    let after = container_geometry_for(window_id, centered_container);
+    let after = container_geometry_for(space, window_id, centered_container);
     assert_eq_rect(after, before, "Centered container after write")?;
     probe_log!(
         "write_state=Centered window:{:.0}x{:.0} container:{:.0}x{:.0}",
@@ -2447,7 +2459,7 @@ fn probe_window_writes(
         MIN_SIZE - 5.0,
         300.0,
     );
-    let minimum_before = container_geometry_for(window_id, minimum_container);
+    let minimum_before = container_geometry_for(space, window_id, minimum_container);
     let minimum_state = evaluate_window_state(limits, minimum_container, visible_frame, &config);
     let WindowTileState::Centered { frame, .. } = minimum_state else {
         return Err(ProbeFailure::Failed(format!(
@@ -2462,7 +2474,7 @@ fn probe_window_writes(
             clamped.size
         )));
     }
-    let minimum_after = container_geometry_for(window_id, minimum_container);
+    let minimum_after = container_geometry_for(space, window_id, minimum_container);
     assert_eq_rect(
         minimum_after,
         minimum_before,

@@ -17,24 +17,30 @@ const RULES_START_TIMEOUT: Duration = Duration::from_secs(8);
 const SUCCESS_TITLE: &str = "Spool Rules Probe Success";
 const FAILURE_TITLE: &str = "Spool Rules Probe Failure";
 
-/// The Space preparation a rule case needs before the fixture launches.
-pub(super) enum RuleSpacePrep {
-    /// The desktop is on a readable user Space; `original` is where it was.
+/// The Space preparation every fixture case needs before it launches.
+pub(super) enum ProbeSpacePrep {
+    /// The desktop is on the canonical user Space; `original` is where it was.
     Ready { original: SpaceId },
     /// The environment cannot host the case; the runner records BLOCKED.
     Skip(String),
 }
 
-/// Leave a fullscreen Space and require two user Spaces.
+/// Put the desktop on a deterministic user Space before the fixture launches.
 ///
-/// `AXWindows` only lists the active Space, so a helper window created on a
-/// user Space is unreadable while a fullscreen Space is current. The case
-/// switches to a user Space first (restoring the original afterwards) and
-/// records BLOCKED when the display cannot offer a source and a target.
-pub(super) fn prepare_rule_space(
+/// `AXWindows` only lists the active Space, and every per-Space AppKit surface
+/// binds to whichever Space is frontmost when it first orders in (ADR-0024).
+/// A case that creates helper windows therefore has to start from a known user
+/// Space, and choosing "whatever Space the user left open" makes the core
+/// suite's result depend on that starting Space. The canonical Space is the
+/// active display's first user Space in its managed-Space order, so every run
+/// begins from the same Space; the original is restored afterwards.
+///
+/// A display that cannot offer that Space, or a switch that does not read back,
+/// is `Skip` — the runner records BLOCKED, never PASS.
+pub(super) fn prepare_probe_space(
     desktop: &SystemDesktop,
     require_target: bool,
-) -> Result<RuleSpacePrep, ProbeFailure> {
+) -> Result<ProbeSpacePrep, ProbeFailure> {
     let displays = desktop
         .displays()
         .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
@@ -43,56 +49,93 @@ pub(super) fn prepare_rule_space(
         .find(|display| display.is_active)
         .or_else(|| displays.first())
     else {
-        return Ok(RuleSpacePrep::Skip(
-            "multi-space: no active display reported".into(),
+        return Ok(ProbeSpacePrep::Skip(
+            "space-prep: no active display reported".into(),
         ));
     };
     let Some(spaces) = display.spaces.as_ref() else {
-        return Ok(RuleSpacePrep::Skip(
-            "multi-space: the active display's Space inventory is unreadable".into(),
+        return Ok(ProbeSpacePrep::Skip(
+            "space-prep: the active display's Space inventory is unreadable".into(),
         ));
     };
     let Some(original) = display.current_space else {
-        return Ok(RuleSpacePrep::Skip(
-            "multi-space: the active display reported no current Space".into(),
+        return Ok(ProbeSpacePrep::Skip(
+            "space-prep: the active display reported no current Space".into(),
         ));
     };
-    let user_spaces = spaces
-        .iter()
-        .filter(|space| space.kind == SpaceType::UserDesktop)
-        .collect::<Vec<_>>();
     let required = if require_target { 2 } else { 1 };
-    if user_spaces.len() < required {
-        return Ok(RuleSpacePrep::Skip(format!(
-            "multi-space: display {} lists {} user Space(s); {required} required",
-            display.id.0,
-            user_spaces.len()
-        )));
-    }
-    let on_user_space = user_spaces.iter().any(|space| space.id == original);
-    if !on_user_space {
-        let target = user_spaces[0].id;
-        let outcome = desktop.switch_space(target, &display.id);
-        pump_main_loop(Duration::from_millis(700));
-        let landed = desktop.current_space(&display.id).ok().flatten() == Some(target)
-            && desktop.active_space().ok().flatten() == Some(target);
-        if !landed {
-            return Ok(RuleSpacePrep::Skip(format!(
-                "multi-space: could not leave the non-user Space #{} for #{} (switch {outcome:?})",
-                original.0, target.0
+    let prepared = match canonical_user_space(spaces, required) {
+        Ok(prepared) => prepared,
+        Err(reason) => {
+            return Ok(ProbeSpacePrep::Skip(format!(
+                "space-prep: display {} {reason}",
+                display.id.0
             )));
         }
+    };
+    if original == prepared {
+        emit_probe_event(&format!(
+            "{{\"event\":\"space_preparation\",\"status\":\"PASS\",\"original\":{},\"prepared\":{},\"switched\":false}}",
+            original.0, prepared.0
+        ));
         probe_log!(
-            "rules_space_prepared=switched original:{} prepared:{} outcome:{outcome:?}",
-            original.0,
-            target.0
+            "space_prepared=already space:{} user_spaces:{:?}",
+            prepared.0,
+            user_space_ids(spaces)
         );
+        return Ok(ProbeSpacePrep::Ready { original });
     }
-    Ok(RuleSpacePrep::Ready { original })
+    let outcome = desktop.switch_space(prepared, &display.id);
+    pump_main_loop(Duration::from_millis(700));
+    let landed = desktop.current_space(&display.id).ok().flatten() == Some(prepared)
+        && desktop.active_space().ok().flatten() == Some(prepared);
+    if !landed {
+        return Ok(ProbeSpacePrep::Skip(format!(
+            "space-prep: could not switch from Space #{} to canonical user Space #{} (switch {outcome:?})",
+            original.0, prepared.0
+        )));
+    }
+    emit_probe_event(&format!(
+        "{{\"event\":\"space_preparation\",\"status\":\"PASS\",\"original\":{},\"prepared\":{},\"switched\":true}}",
+        original.0, prepared.0
+    ));
+    probe_log!(
+        "space_prepared=switched original:{} prepared:{} outcome:{outcome:?}",
+        original.0,
+        prepared.0
+    );
+    Ok(ProbeSpacePrep::Ready { original })
+}
+
+/// The user Spaces a display manages, in the display's own managed-Space order.
+pub(super) fn user_space_ids(spaces: &[spool_domain::SpaceInfo]) -> Vec<SpaceId> {
+    spaces
+        .iter()
+        .filter(|space| space.kind == SpaceType::UserDesktop)
+        .map(|space| space.id)
+        .collect()
+}
+
+/// The canonical fixture Space: the first user Space in managed-Space order.
+///
+/// The order is the display's, not a sorted id list, so the choice is the same
+/// on every run without assuming low Space ids are user desktops.
+pub(super) fn canonical_user_space(
+    spaces: &[spool_domain::SpaceInfo],
+    required: usize,
+) -> Result<SpaceId, String> {
+    let user_spaces = user_space_ids(spaces);
+    if user_spaces.len() < required {
+        return Err(format!(
+            "lists {} user Space(s); {required} required",
+            user_spaces.len()
+        ));
+    }
+    Ok(user_spaces[0])
 }
 
 /// Best-effort return to the Space the user was on before the case.
-pub(super) fn restore_rule_space(desktop: &SystemDesktop, original: SpaceId) {
+pub(super) fn restore_probe_space(desktop: &SystemDesktop, original: SpaceId) {
     let Ok(displays) = desktop.displays() else {
         return;
     };
@@ -109,7 +152,7 @@ pub(super) fn restore_rule_space(desktop: &SystemDesktop, original: SpaceId) {
     let outcome = desktop.switch_space(original, &display.id);
     pump_main_loop(Duration::from_millis(700));
     probe_log!(
-        "rules_space_restored=space:{} outcome:{outcome:?} observed:{:?}",
+        "space_restored=space:{} outcome:{outcome:?} observed:{:?}",
         original.0,
         desktop.current_space(&display.id).ok().flatten()
     );
@@ -1541,4 +1584,57 @@ fn rule_decision_logged(root: &Path, window_id: WindowId, action: &str) -> bool 
             && line.contains(&window_needle)
             && line.contains(&action_needle)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{canonical_user_space, user_space_ids};
+    use spool_domain::{SpaceId, SpaceInfo, SpaceType};
+
+    fn space(id: u64, kind: SpaceType) -> SpaceInfo {
+        SpaceInfo {
+            id: SpaceId(id),
+            kind,
+        }
+    }
+
+    #[test]
+    fn user_spaces_keep_managed_order_and_skip_fullscreen_spaces() {
+        let spaces = [
+            space(6627, SpaceType::FullscreenApp),
+            space(3987, SpaceType::UserDesktop),
+            space(1, SpaceType::UserDesktop),
+        ];
+        assert_eq!(user_space_ids(&spaces), vec![SpaceId(3987), SpaceId(1)]);
+    }
+
+    /// The canonical Space is the first user Space in the display's own order,
+    /// not the lowest id: otherwise a Space-installation order change would
+    /// silently move the fixture to a different desktop.
+    #[test]
+    fn the_canonical_space_is_the_first_user_space_not_the_lowest_id() {
+        let spaces = [
+            space(3987, SpaceType::UserDesktop),
+            space(1, SpaceType::UserDesktop),
+        ];
+        assert_eq!(canonical_user_space(&spaces, 1), Ok(SpaceId(3987)));
+    }
+
+    #[test]
+    fn the_canonical_space_requires_enough_user_spaces() {
+        let spaces = [
+            space(1, SpaceType::UserDesktop),
+            space(2, SpaceType::FullscreenApp),
+        ];
+        assert_eq!(canonical_user_space(&spaces, 1), Ok(SpaceId(1)));
+        let reason = canonical_user_space(&spaces, 2).unwrap_err();
+        assert!(reason.contains("1 user Space(s); 2 required"), "{reason}");
+    }
+
+    #[test]
+    fn the_canonical_space_needs_at_least_one_user_space() {
+        let spaces = [space(2, SpaceType::FullscreenApp)];
+        let reason = canonical_user_space(&spaces, 1).unwrap_err();
+        assert!(reason.contains("0 user Space(s)"), "{reason}");
+    }
 }

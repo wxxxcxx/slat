@@ -1,20 +1,54 @@
 use super::*;
 
+/// The Space the desktop is actually showing on its active display.
+///
+/// A per-Space AppKit surface orders in only while its own Space is visible
+/// (ADR-0024/0028). A probe engine on any other Space would lay out a focus
+/// bubble the WindowServer refuses to show, and the visibility assertion would
+/// fail for a reason the production path never exhibits. Reading the space the
+/// desktop shows keeps the probe's local Engine aligned with the surfaces it
+/// presents.
+pub(super) fn probe_space(desktop: &SystemDesktop) -> Result<SpaceId, ProbeFailure> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+    active_display_space(&displays).map_err(ProbeFailure::Failed)
+}
+
+/// The current Space of the active display, from an already-read inventory.
+pub(super) fn active_display_space(
+    displays: &[spool_domain::DisplayInfo],
+) -> Result<SpaceId, String> {
+    let display = displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+        .ok_or_else(|| "no display reported".to_string())?;
+    display
+        .current_space
+        .ok_or_else(|| format!("display #{} reported no current Space", display.id.0))
+}
+
 /// A probe engine that owns one current Known Space.
 ///
 /// Member operations are no-ops without an active Space, so the probe creates and
 /// selects its Space first instead of writing into a Space-less engine and then
-/// reading an empty projection back.
-pub(super) fn probe_engine(config: LayoutConfig) -> EngineState {
+/// reading an empty projection back. Callers pass the Space the desktop actually
+/// shows ([`probe_space`]); a fixed id would only work while the desktop happens
+/// to sit on that Space.
+pub(super) fn probe_engine(config: LayoutConfig, space: SpaceId) -> EngineState {
     let mut engine = EngineState::new(config);
-    let space = spool_domain::SpaceId(1);
     engine.ensure_space(space);
     engine.switch_space(space);
     engine
 }
 
 /// The container rect a single window would occupy in `screen_bounds`.
-pub(super) fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -> Rect {
+pub(super) fn container_geometry_for(
+    space: SpaceId,
+    window_id: WindowId,
+    screen_bounds: Rect,
+) -> Rect {
     let config = LayoutConfig {
         space_padding: LayoutPadding {
             top: 0.0,
@@ -25,7 +59,7 @@ pub(super) fn container_geometry_for(window_id: WindowId, screen_bounds: Rect) -
         container_padding: 0.0,
         ..LayoutConfig::default()
     };
-    let mut engine = probe_engine(config);
+    let mut engine = probe_engine(config, space);
     engine.retile(&[window_id], screen_bounds);
     engine
         .current_space_view()
@@ -858,7 +892,8 @@ pub(super) fn probe_focus(
     // split of `window_b` over `window_c` on any display, because focus
     // navigation walks structure and the probe places no window from this layout.
     let focus_bounds = Rect::new(screen.origin.x, screen.origin.y, 1_200.0, 800.0);
-    let mut engine = probe_engine(LayoutConfig::default());
+    let space = probe_space(desktop)?;
+    let mut engine = probe_engine(LayoutConfig::default(), space);
     engine.retile(&[window_a, window_b, window_c], focus_bounds);
     let writer = SystemWindowWriter::new();
     let mut backdrop = SystemBackdrop::new(BackdropPresentationSpec::default())
@@ -1036,7 +1071,8 @@ pub(super) fn probe_floating(
         [window_a, window_b, window_c]
     );
 
-    let mut engine = probe_engine(LayoutConfig::default());
+    let space = probe_space(desktop)?;
+    let mut engine = probe_engine(LayoutConfig::default(), space);
     engine.retile(&[window_a, window_b], screen);
     engine.add_floating_window(window_c);
     engine.add_floating_window(fixed_window);
@@ -1085,7 +1121,7 @@ pub(super) fn probe_floating(
     }
     probe_log!("floating_focus_activation=surviving_float:{}", window_c.0);
 
-    let mut conversion = probe_engine(LayoutConfig::default());
+    let mut conversion = probe_engine(LayoutConfig::default(), space);
     conversion.retile(&[window_a, window_b], screen);
     if !matches!(
         conversion.execute(EngineCommand::ToggleFloating),
@@ -1482,14 +1518,14 @@ fn present_and_verify_bubble(
 mod tests {
     use super::{
         AX_ACTION_ATTEMPTS, DIRECT_AX_ATTEMPTS, ENUMERATION_ATTEMPTS, FrameInventory,
-        LiveAxReading, ProbeFailure, frame_from_window_server, live_frame, live_frame_with,
-        observed_window, read_is_retryable, read_live_ax_facts_with, read_live_ax_limits_with,
-        read_on_screen_windows, read_windows_settled, retry_ax_action_with,
-        windows_under_point_in_order,
+        LiveAxReading, ProbeFailure, active_display_space, frame_from_window_server, live_frame,
+        live_frame_with, observed_window, read_is_retryable, read_live_ax_facts_with,
+        read_live_ax_limits_with, read_on_screen_windows, read_windows_settled,
+        retry_ax_action_with, windows_under_point_in_order,
     };
     use spool_domain::{
-        DisplayId, LiveWindow, Point, ProcessId, ReadError, Rect, Window, WindowFilterOptions,
-        WindowId, WindowLayer, WindowLimits, WindowReading,
+        DisplayId, DisplayInfo, LiveWindow, Point, ProcessId, ReadError, Rect, SpaceId, Window,
+        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
     };
     use std::cell::Cell;
 
@@ -2053,5 +2089,49 @@ mod tests {
         )
         .expect("the second attempt answers");
         assert_eq!(attempts, 2);
+    }
+
+    fn display(id: &str, active: bool, current_space: Option<u64>) -> DisplayInfo {
+        DisplayInfo {
+            id: DisplayId(id.into()),
+            frame: Rect::new(0.0, 0.0, 1_920.0, 1_080.0),
+            visible_frame: Rect::new(0.0, 0.0, 1_920.0, 1_055.0),
+            menu_bar_height: 25.0,
+            spaces: None,
+            current_space: current_space.map(SpaceId),
+            name: format!("Display {id}"),
+            is_active: active,
+        }
+    }
+
+    /// The local probe Engine must model the Space the desktop is actually
+    /// showing. A constant made `RM-FOCUS-001` pass only while the desktop
+    /// happened to sit on that Space: the per-Space backdrop never ordered in.
+    #[test]
+    fn the_probe_space_is_the_active_displays_current_space() {
+        let displays = [
+            display("secondary", false, Some(1)),
+            display("active", true, Some(3987)),
+        ];
+        assert_eq!(active_display_space(&displays), Ok(SpaceId(3987)));
+    }
+
+    #[test]
+    fn the_probe_space_falls_back_to_the_first_display() {
+        let displays = [display("only", false, Some(6283))];
+        assert_eq!(active_display_space(&displays), Ok(SpaceId(6283)));
+    }
+
+    #[test]
+    fn the_probe_space_reports_an_unreadable_current_space() {
+        let displays = [display("active", true, None)];
+        let reason = active_display_space(&displays).unwrap_err();
+        assert!(reason.contains("no current Space"), "{reason}");
+    }
+
+    #[test]
+    fn the_probe_space_reports_an_empty_display_inventory() {
+        let reason = active_display_space(&[]).unwrap_err();
+        assert!(reason.contains("no display reported"), "{reason}");
     }
 }
