@@ -518,7 +518,7 @@ impl EngineState {
         &mut self,
         space: SpaceId,
         window_id: WindowId,
-        slot: usize,
+        slot: std::num::NonZeroUsize,
     ) -> Option<usize> {
         self.spaces.insert_window_at_slot(space, window_id, slot)
     }

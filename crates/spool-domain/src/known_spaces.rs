@@ -1628,7 +1628,7 @@ impl KnownSpaces {
         &mut self,
         space: SpaceId,
         window_id: WindowId,
-        slot: usize,
+        slot: std::num::NonZeroUsize,
     ) -> Option<usize> {
         let state = self.spaces.get_mut(&space)?;
         let entry = *state
@@ -1636,7 +1636,7 @@ impl KnownSpaces {
             .entries()
             .iter()
             .find(|entry| entry.window_id == window_id)?;
-        let index = state.window_chain.insert_at(entry, slot.max(1) - 1);
+        let index = state.window_chain.insert_at(entry, slot.get() - 1);
         state.ensure_profile_for_chain();
         Some(index)
     }
@@ -2111,6 +2111,10 @@ mod tests {
         RATIO_SHARE_MIN, Rect, SpaceId, Window, WindowClass, WindowId, WindowLayer,
     };
 
+    fn slot(value: usize) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(value).expect("test slots are 1-based")
+    }
+
     fn state(space: SpaceId) -> KnownSpaces {
         let mut spaces = KnownSpaces::new(LayoutConfig::default());
         spaces.ensure_space(space);
@@ -2476,7 +2480,7 @@ mod tests {
         );
 
         assert_eq!(
-            spaces.insert_window_at_slot(SpaceId(1), WindowId(3), 1),
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(3), slot(1)),
             Some(0)
         );
         assert_eq!(
@@ -2484,7 +2488,7 @@ mod tests {
             vec![WindowId(3), WindowId(1), WindowId(2)]
         );
         assert_eq!(
-            spaces.insert_window_at_slot(SpaceId(1), WindowId(3), 99),
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(3), slot(99)),
             Some(2),
             "a slot past the chain end clamps to the tail"
         );
@@ -2499,13 +2503,13 @@ mod tests {
         );
 
         assert_eq!(
-            spaces.insert_window_at_slot(SpaceId(1), WindowId(99), 1),
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(99), slot(1)),
             None,
             "only chain members can take a slot"
         );
         spaces.add_floating_window(WindowId(4));
         assert_eq!(
-            spaces.insert_window_at_slot(SpaceId(1), WindowId(4), 1),
+            spaces.insert_window_at_slot(SpaceId(1), WindowId(4), slot(1)),
             None,
             "a floating window has no chain slot"
         );

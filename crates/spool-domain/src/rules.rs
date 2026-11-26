@@ -7,6 +7,7 @@
 use crate::{LiveWindow, SpaceId, WindowClass, WindowId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::num::NonZeroUsize;
 
 /// Longest accepted `titleRegex` pattern.
 pub const MAX_TITLE_REGEX_LEN: usize = 1024;
@@ -301,27 +302,37 @@ impl RuleSpaceTarget {
 
 /// The v1 actions. An action applies atomically; there is no field merge with
 /// any other rule.
+///
+/// The move variants keep the illegal combinations out of the type: `floating`
+/// can only accompany a `space` target without a slot, and `slot` always
+/// carries a `space` target or stands alone. A 1-based ordinal is a
+/// [`NonZeroUsize`], so slot 0 is unrepresentable rather than something a
+/// downstream clamp has to hide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RuleAction {
     /// Force the window into the Floating Layer.
     Floating,
     /// Stop managing the window entirely.
     Ignore,
-    /// Move the window to another Space, optionally inserting it at a 1-based
-    /// slot in that Space's Window Chain. The window is first classified into
-    /// its current Space, then migrated, so a successful action leaves no
-    /// half container behind (spec §动作的应用路径).
+    /// Move the window to another Space, optionally keeping it floating. The
+    /// window is first classified into its current Space, then migrated, so a
+    /// successful action leaves no half container behind (spec §动作的应用路径).
     Space {
         target: RuleSpaceTarget,
-        /// 1-based Window Chain slot; `None` keeps the arrival order.
-        slot: Option<usize>,
         follow: bool,
         /// `floating: true` combined with `space`: keep the window in the
         /// Floating Layer while migrating it.
         floating: bool,
     },
+    /// Move the window to another Space and insert it at a 1-based slot in
+    /// that Space's Window Chain.
+    SpaceAtSlot {
+        target: RuleSpaceTarget,
+        slot: NonZeroUsize,
+        follow: bool,
+    },
     /// Insert the window at a 1-based slot in its current Space's chain.
-    Slot { index: usize },
+    Slot { index: NonZeroUsize },
 }
 
 impl RuleAction {
@@ -329,18 +340,26 @@ impl RuleAction {
         match self {
             Self::Floating => "floating",
             Self::Ignore => "ignore",
-            Self::Space { slot: None, .. } => "space",
-            Self::Space { slot: Some(_), .. } => "space+slot",
+            Self::Space { .. } => "space",
+            Self::SpaceAtSlot { .. } => "space+slot",
             Self::Slot { .. } => "slot",
         }
     }
 
     /// The 1-based chain slot this action asks for, if any.
-    pub const fn slot(self) -> Option<usize> {
+    pub const fn slot(self) -> Option<NonZeroUsize> {
         match self {
-            Self::Space { slot, .. } => slot,
+            Self::SpaceAtSlot { slot, .. } => Some(slot),
             Self::Slot { index } => Some(index),
-            Self::Floating | Self::Ignore => None,
+            Self::Floating | Self::Ignore | Self::Space { .. } => None,
+        }
+    }
+
+    /// The Space target, if the action moves the window.
+    pub const fn space_target(self) -> Option<RuleSpaceTarget> {
+        match self {
+            Self::Space { target, .. } | Self::SpaceAtSlot { target, .. } => Some(target),
+            Self::Floating | Self::Ignore | Self::Slot { .. } => None,
         }
     }
 
@@ -351,14 +370,10 @@ impl RuleAction {
             Self::Ignore => "ignore".into(),
             Self::Space {
                 target,
-                slot,
                 follow,
                 floating,
             } => {
                 let mut summary = format!("space {}", target.summary());
-                if let Some(slot) = slot {
-                    summary.push_str(&format!(" slot={slot}"));
-                }
                 if follow {
                     summary.push_str(" follow=true");
                 }
@@ -367,7 +382,18 @@ impl RuleAction {
                 }
                 summary
             }
-            Self::Slot { index } => format!("slot={index}"),
+            Self::SpaceAtSlot {
+                target,
+                slot,
+                follow,
+            } => {
+                let mut summary = format!("space {} slot={}", target.summary(), slot.get());
+                if follow {
+                    summary.push_str(" follow=true");
+                }
+                summary
+            }
+            Self::Slot { index } => format!("slot={}", index.get()),
         }
     }
 
@@ -376,7 +402,10 @@ impl RuleAction {
     /// `floating`/`ignore` are class overrides the classifier reads; the move
     /// actions act on the container identity classification establishes.
     pub const fn is_move(self) -> bool {
-        matches!(self, Self::Space { .. } | Self::Slot { .. })
+        matches!(
+            self,
+            Self::Space { .. } | Self::SpaceAtSlot { .. } | Self::Slot { .. }
+        )
     }
 }
 
@@ -726,6 +755,7 @@ impl RuleFacts {
             RuleAction::Space {
                 floating: false, ..
             }
+            | RuleAction::SpaceAtSlot { .. }
             | RuleAction::Slot { .. } => None,
         }
     }
@@ -1070,6 +1100,10 @@ mod tests {
         assert!(ledger.get(WindowId(2)).is_none());
     }
 
+    fn slot(value: usize) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(value).expect("test slots are 1-based")
+    }
+
     #[test]
     fn actions_map_to_the_engine_class_override() {
         assert_eq!(
@@ -1081,14 +1115,13 @@ mod tests {
             Some(WindowClass::Ignored)
         );
         assert_eq!(
-            RuleFacts::action_override(RuleAction::Slot { index: 1 }),
+            RuleFacts::action_override(RuleAction::Slot { index: slot(1) }),
             None,
             "a slot action leaves the classifier in charge"
         );
         assert_eq!(
             RuleFacts::action_override(RuleAction::Space {
                 target: super::RuleSpaceTarget::Id(crate::SpaceId(3)),
-                slot: None,
                 follow: false,
                 floating: false,
             }),
@@ -1097,11 +1130,18 @@ mod tests {
         assert_eq!(
             RuleFacts::action_override(RuleAction::Space {
                 target: super::RuleSpaceTarget::Index(2),
-                slot: None,
                 follow: false,
                 floating: true,
             }),
             Some(WindowClass::Floating)
+        );
+        assert_eq!(
+            RuleFacts::action_override(RuleAction::SpaceAtSlot {
+                target: super::RuleSpaceTarget::Index(2),
+                slot: slot(1),
+                follow: false,
+            }),
+            None
         );
     }
 
@@ -1110,7 +1150,6 @@ mod tests {
         assert_eq!(
             RuleAction::Space {
                 target: super::RuleSpaceTarget::Id(crate::SpaceId(3987)),
-                slot: None,
                 follow: false,
                 floating: false,
             }
@@ -1118,36 +1157,47 @@ mod tests {
             "space id=3987"
         );
         assert_eq!(
-            RuleAction::Space {
+            RuleAction::SpaceAtSlot {
                 target: super::RuleSpaceTarget::Index(2),
-                slot: Some(1),
+                slot: slot(1),
                 follow: true,
-                floating: false,
             }
             .summary(),
             "space index=2 slot=1 follow=true"
         );
-        assert_eq!(RuleAction::Slot { index: 3 }.summary(), "slot=3");
+        assert_eq!(RuleAction::Slot { index: slot(3) }.summary(), "slot=3");
         assert_eq!(
-            RuleAction::Space {
+            RuleAction::SpaceAtSlot {
                 target: super::RuleSpaceTarget::Index(2),
-                slot: Some(1),
+                slot: slot(1),
                 follow: false,
-                floating: false,
             }
             .as_str(),
             "space+slot"
         );
-        assert_eq!(RuleAction::Slot { index: 3 }.as_str(), "slot");
+        assert_eq!(RuleAction::Slot { index: slot(3) }.as_str(), "slot");
+        assert_eq!(
+            RuleAction::SpaceAtSlot {
+                target: super::RuleSpaceTarget::Index(2),
+                slot: slot(1),
+                follow: false,
+            }
+            .slot(),
+            Some(slot(1))
+        );
         assert_eq!(
             RuleAction::Space {
                 target: super::RuleSpaceTarget::Index(2),
-                slot: Some(1),
                 follow: false,
                 floating: false,
             }
             .slot(),
-            Some(1)
+            None
+        );
+        assert_eq!(
+            RuleAction::Slot { index: slot(2) }.space_target(),
+            None,
+            "a slot without a space target stays in the current Space"
         );
     }
 
@@ -1160,7 +1210,7 @@ mod tests {
                 rule: super::RuleRef {
                     index: 1,
                     name: None,
-                    action: RuleAction::Slot { index: 1 },
+                    action: RuleAction::Slot { index: slot(1) },
                 },
                 application: super::RuleApplication::Pending,
                 detail: None,

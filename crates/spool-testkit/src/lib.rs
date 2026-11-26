@@ -39,6 +39,12 @@ pub struct ScriptedDesktopState {
     /// Windows whose live Space membership read fails, for the "readback
     /// unreadable" branch.
     pub unreadable_window_spaces: std::collections::BTreeSet<WindowId>,
+    /// Windows whose live fact read fails, for the "window facts unreadable"
+    /// branch.
+    pub unreadable_live_windows: std::collections::BTreeSet<WindowId>,
+    /// One outcome per `switch_space` call, consumed in order; the call after
+    /// the script runs out answers `Switched`.
+    pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
     pub displays: Vec<DisplayInfo>,
     pub current_space: SpaceId,
     pub pointer: spool_domain::Point,
@@ -62,6 +68,8 @@ impl Default for ScriptedDesktopState {
             space_moves: Vec::new(),
             move_applies_membership: false,
             unreadable_window_spaces: std::collections::BTreeSet::new(),
+            unreadable_live_windows: std::collections::BTreeSet::new(),
+            space_switch_outcomes: std::collections::VecDeque::new(),
             displays: vec![DisplayInfo {
                 id: DisplayId("scripted-display".into()),
                 frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
@@ -141,9 +149,11 @@ impl WindowReading for ScriptedDesktop {
     }
 
     fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
-        Ok(self
-            .0
-            .borrow()
+        let state = self.0.borrow();
+        if state.unreadable_live_windows.contains(&window_id) {
+            return Err(ReadError::Timeout("live_window".into()));
+        }
+        Ok(state
             .windows
             .iter()
             .find(|window| window.id() == window_id)
@@ -188,6 +198,13 @@ impl PointerWriting for ScriptedDesktop {
 impl SpaceSwitching for ScriptedDesktop {
     fn switch_space(&self, space: SpaceId, display: &DisplayId) -> SpaceSwitchOutcome {
         let mut state = self.0.borrow_mut();
+        let outcome = state
+            .space_switch_outcomes
+            .pop_front()
+            .unwrap_or(SpaceSwitchOutcome::Switched);
+        if outcome != SpaceSwitchOutcome::Switched && outcome != SpaceSwitchOutcome::Noop {
+            return outcome;
+        }
         if let Some(target) = state
             .displays
             .iter_mut()
@@ -196,7 +213,7 @@ impl SpaceSwitching for ScriptedDesktop {
             target.current_space = Some(space);
         }
         state.current_space = space;
-        SpaceSwitchOutcome::Switched
+        outcome
     }
 }
 

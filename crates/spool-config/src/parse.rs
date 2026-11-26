@@ -1047,6 +1047,10 @@ windowRules = {
         assert_eq!(ignored_unknown.layout.container_padding, 12.0);
     }
 
+    fn slot(value: usize) -> std::num::NonZeroUsize {
+        std::num::NonZeroUsize::new(value).expect("test slots are 1-based")
+    }
+
     #[test]
     fn window_rules_accept_an_empty_list_and_default_their_switches() {
         let defaults = parse_source("", "config.lua").unwrap();
@@ -1134,7 +1138,6 @@ windowRules = {
             rules[0].action,
             spool_domain::RuleAction::Space {
                 target: spool_domain::RuleSpaceTarget::Id(spool_domain::SpaceId(3987)),
-                slot: None,
                 follow: false,
                 floating: false,
             }
@@ -1143,26 +1146,26 @@ windowRules = {
             rules[1].action,
             spool_domain::RuleAction::Space {
                 target: spool_domain::RuleSpaceTarget::Index(2),
-                slot: None,
                 follow: true,
                 floating: false,
             }
         );
-        assert_eq!(rules[2].action, spool_domain::RuleAction::Slot { index: 1 });
+        assert_eq!(
+            rules[2].action,
+            spool_domain::RuleAction::Slot { index: slot(1) }
+        );
         assert_eq!(
             rules[3].action,
-            spool_domain::RuleAction::Space {
+            spool_domain::RuleAction::SpaceAtSlot {
                 target: spool_domain::RuleSpaceTarget::Index(2),
-                slot: Some(1),
+                slot: slot(1),
                 follow: false,
-                floating: false,
             }
         );
         assert_eq!(
             rules[4].action,
             spool_domain::RuleAction::Space {
                 target: spool_domain::RuleSpaceTarget::Id(spool_domain::SpaceId(7)),
-                slot: None,
                 follow: false,
                 floating: true,
             }
@@ -1177,11 +1180,10 @@ windowRules = {
         .unwrap();
         assert_eq!(
             document.rule_set.rules[0].action,
-            spool_domain::RuleAction::Space {
+            spool_domain::RuleAction::SpaceAtSlot {
                 target: spool_domain::RuleSpaceTarget::Id(spool_domain::SpaceId(3987)),
-                slot: Some(2),
+                slot: slot(2),
                 follow: false,
-                floating: false,
             }
         );
     }
@@ -1256,6 +1258,11 @@ windowRules = {
             ),
             (
                 r#"windowRules = { rules = { { match = { appName = "x" }, action = { follow = true } } } }"#,
+                "windowRules.rules[1].action",
+                "follow requires space",
+            ),
+            (
+                r#"windowRules = { rules = { { match = { appName = "x" }, action = { slot = 1, follow = false } } } }"#,
                 "windowRules.rules[1].action",
                 "follow requires space",
             ),

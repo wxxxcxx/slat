@@ -852,13 +852,15 @@ impl Validator<'_> {
             Some(value) => Some(self.rule_slot(value, &field_path(path, "slot"))?),
             None => None,
         };
+        // `follow` is only meaningful with `space`; its presence is the fact,
+        // so `follow = false` without a space is just as invalid.
         let follow = match Self::field(fields, "follow") {
-            Some(value) => self.bool(value, &field_path(path, "follow"))?,
-            None => false,
+            Some(value) => Some(self.bool(value, &field_path(path, "follow"))?),
+            None => None,
         };
 
         if ignore.is_some() {
-            if floating.is_some() || space.is_some() || slot.is_some() || follow {
+            if floating.is_some() || space.is_some() || slot.is_some() || follow.is_some() {
                 return Err(self.value_error(
                     value,
                     path,
@@ -874,13 +876,14 @@ impl Validator<'_> {
                 "slot cannot be combined with floating; a floating window has no chain slot",
             ));
         }
-        if follow && space.is_none() {
+        if follow.is_some() && space.is_none() {
             return Err(self.value_error(
                 value,
                 path,
                 "follow requires space; it selects the Space to switch to",
             ));
         }
+        let follow = follow.unwrap_or(false);
         match (space, slot) {
             (None, None) if floating.is_some() => Ok(RuleAction::Floating),
             (None, None) => Err(self.value_error(
@@ -889,9 +892,13 @@ impl Validator<'_> {
                 "must contain at least one of space, slot, floating, or ignore",
             )),
             (None, Some(index)) => Ok(RuleAction::Slot { index }),
-            (Some(target), slot) => Ok(RuleAction::Space {
+            (Some(target), Some(slot)) => Ok(RuleAction::SpaceAtSlot {
                 target,
                 slot,
+                follow,
+            }),
+            (Some(target), None) => Ok(RuleAction::Space {
+                target,
                 follow,
                 floating: floating.is_some(),
             }),
@@ -958,8 +965,14 @@ impl Validator<'_> {
         }
     }
 
-    fn rule_slot(&self, value: &ConfigValue, path: &str) -> Result<usize, ConfigError> {
-        self.rule_positive_index(value, path)
+    fn rule_slot(
+        &self,
+        value: &ConfigValue,
+        path: &str,
+    ) -> Result<std::num::NonZeroUsize, ConfigError> {
+        let index = self.rule_positive_index(value, path)?;
+        std::num::NonZeroUsize::new(index)
+            .ok_or_else(|| self.value_error(value, path, "expected a 1-based index"))
     }
 
     /// `slot` and `space.index` are 1-based ordinals (spec Q3/Q4).

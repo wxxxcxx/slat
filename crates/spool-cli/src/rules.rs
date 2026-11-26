@@ -155,11 +155,10 @@ mod tests {
                         app_name: Some("Slack".into()),
                         ..Default::default()
                     },
-                    RuleAction::Space {
+                    RuleAction::SpaceAtSlot {
                         target: spool_domain::RuleSpaceTarget::Index(2),
-                        slot: Some(1),
+                        slot: std::num::NonZeroUsize::new(1).unwrap(),
                         follow: true,
-                        floating: false,
                     },
                 ),
                 rule(
@@ -168,7 +167,9 @@ mod tests {
                         app_name: Some("Code".into()),
                         ..Default::default()
                     },
-                    RuleAction::Slot { index: 1 },
+                    RuleAction::Slot {
+                        index: std::num::NonZeroUsize::new(1).unwrap(),
+                    },
                 ),
                 rule(
                     Some("browser-desk"),
@@ -178,7 +179,6 @@ mod tests {
                     },
                     RuleAction::Space {
                         target: spool_domain::RuleSpaceTarget::Id(spool_domain::SpaceId(3987)),
-                        slot: None,
                         follow: false,
                         floating: false,
                     },

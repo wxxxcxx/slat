@@ -170,10 +170,11 @@ fn rule_label(window: &DumpWindow) -> String {
 }
 
 fn rule_result_label(window: &DumpWindow) -> String {
-    format!(
-        "ruleResult={}",
-        window.rule_application.as_deref().unwrap_or("-")
-    )
+    let result = window.rule_application.as_deref().unwrap_or("-");
+    match window.rule_detail.as_deref() {
+        Some(detail) => format!("ruleResult={result} ({detail})"),
+        None => format!("ruleResult={result}"),
+    }
 }
 
 fn pad(value: impl AsRef<str>, width: usize) -> String {
@@ -375,6 +376,7 @@ pub(crate) mod tests {
             ignore_reason: None,
             rule: None,
             rule_application: None,
+            rule_detail: None,
         }
     }
 
@@ -404,6 +406,7 @@ pub(crate) mod tests {
             ignore_reason: None,
             rule: None,
             rule_application: None,
+            rule_detail: None,
         }
     }
 
