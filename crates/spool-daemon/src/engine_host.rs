@@ -4190,9 +4190,10 @@ where
             _ => return None,
         };
 
-        // Ticket 05 (multi-display) owns cross-display move targets, insertion
-        // and readback. Until it lands, a rule move stays on the window's own
-        // display instead of inventing a second window→display rule here.
+        // TODO(multi-display ticket 05): ticket 05 owns cross-display move
+        // targets, insertion and readback. Until it lands, a rule move stays on
+        // the window's own display instead of inventing a second
+        // window→display rule here.
         let source_display = match self.rule_display_for_space(displays, source_space, window_id) {
             Some(display) => display,
             None => {
