@@ -827,6 +827,14 @@ def run_probe_case(
         ),
         None,
     )
+    # Which Space the fixture case actually ran from. The probe puts the desktop
+    # on a canonical user Space before launching helper windows and restores the
+    # original afterwards, so this is the fact that makes a case result
+    # independent of the Space the run started on.
+    preparation_event = next(
+        (event for event in events if event.get("event") == "space_preparation"),
+        None,
+    )
     if timed_out:
         status = "FAIL"
         reason = f"timeout after {timeout}s"
@@ -857,6 +865,12 @@ def run_probe_case(
     }
     if metrics_event is not None and "metrics" in metrics_event:
         record["metrics"] = metrics_event["metrics"]
+    if preparation_event is not None:
+        record["spacePreparation"] = {
+            key: value
+            for key, value in preparation_event.items()
+            if key != "event"
+        }
     with log_path.open("a", encoding="utf-8") as handle:
         handle.write(f"\n===== {case.case_id} command =====\n")
         handle.write(" ".join(command) + "\n")

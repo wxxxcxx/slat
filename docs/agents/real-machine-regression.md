@@ -66,6 +66,17 @@
 
 环境不满足时，必需 case 是 `BLOCKED`，不是 `PASS`。可选条件只有在 run manifest 明确记录原因时才允许 `SKIPPED`。
 
+## 前置桌面状态
+
+`core` 里创建 helper 窗口的 case 需要一个可读的 user Space：`AXWindows` 只枚举活动 Space，per-Space AppKit 表面在首次 order-in 时绑定当时最前的 Space（ADR-0024、ADR-0028）。`spool-system-probe` 因此在启动 helper 之前把活动显示器切到**规范 user Space**——该显示器 managed Space 顺序中的第一个 `UserDesktop`——并在 case 结束后切回原 Space。探针发出 `space_preparation` 事件（`status`、`original`、`prepared`、`switched`），runner 把它作为 `spacePreparation` 写进 `cases.jsonl` 与 `manifest.json` 的 case 记录，作为本次 case 实际起跑 Space 的证据。
+
+因此 `core` 的结果不再取决于运行前桌面停在哪个 Space：从 Space 1 与从另一个 user Space 起跑应得到相同的 PASS/FAIL 集合，两次 run 证据里的 `original` 不同是预期的。
+
+- `RM-AX-001` 与 `RM-DESKTOP-001` 只读系统事实，保持 `agent-safe`，不切换 Space；它们的结果本来就不依赖活动 Space。
+- 活动显示器没有 user Space、Space 清单不可读、或切换后 current/active readback 不一致时，需要 fixture 的 case 以 `space-prep:` 开头的 reason 记为 `BLOCKED`，不得记 `PASS`。
+- 只有一个 user Space 时，`multi-space`/`active_multi_space` 的 core case 为 `BLOCKED` 而不是 `PASS`：`RM-FOCUS-002`、`RM-SPACE-001`、`RM-SPACE-002`、`RM-RULES-001`、`RM-RULES-004`、`RM-RULES-005`、`RM-RULES-006`、`RM-DISPLAY-003`、`RM-DISPLAY-004`。
+- 只有一台显示器时，`multi-display` 的 core case 为 `BLOCKED`：`RM-FOCUS-002`、`RM-DISPLAY-001`、`RM-DISPLAY-003`、`RM-DISPLAY-004`。这是环境边界，不是基础设施故障。
+
 ## Agent 流程
 
 ### 1. 检查当前状态
@@ -75,7 +86,7 @@
 ./scripts/real-machine-regression preflight --json
 ```
 
-完成标准：`check` 为 `PASS`，preflight 记录 commit、OS build、架构、Accessibility/Screen Recording 状态、显示器数量、活动 Space 与 Space 数。Accessibility 缺失时自动 case 为 `BLOCKED`；Screen Recording 缺失时 `RM-CAPTURE-001` 为 `BLOCKED`，其他不依赖截图权限的 case 仍可执行。
+完成标准：`check` 为 `PASS`，preflight 记录 commit、OS build、架构、Accessibility/Screen Recording 状态、显示器数量、活动 Space 与 Space 数。活动 Space 只是起始状态的事实记录；fixture case 会自行切到规范 user Space（见“前置桌面状态”），结果不依赖它。Accessibility 缺失时自动 case 为 `BLOCKED`；Screen Recording 缺失时 `RM-CAPTURE-001` 为 `BLOCKED`，其他不依赖截图权限的 case 仍可执行。
 
 ### 2. 运行自动 case
 
@@ -264,8 +275,8 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Profile：macos-27、accessibility、skylight
 - Capability：Focus, focus backdrop, and floating layer
 
-- Method：按已知树执行方向焦点、AX activate/raise，呈现 focus bubble，再执行 floating raise、fallback、move、resize、clamp 与 tree/floating conversion。
-- Pass：焦点窗口和 helper 层成员关系符合目标；bubble frame、level、collection behavior、radius、border 符合 presentation spec；AXRaise 被接受，focus fallback 选中存活浮窗，floating 操作 readback 一致。
+- Method：先把桌面切到规范 user Space 再启动 helper（见“前置桌面状态”）；按已知树执行方向焦点、AX activate/raise，呈现 focus bubble，再执行 floating raise、fallback、move、resize、clamp 与 tree/floating conversion。探针的本地 Engine 使用桌面实际可见的 Space，不能硬编码 SpaceId；backdrop 的 per-Space affinity 只在那个 Space 可见时 order-in。
+- Pass：焦点窗口和 helper 层成员关系符合目标；bubble frame、level、collection behavior、radius、border 符合 presentation spec；AXRaise 被接受，focus fallback 选中存活浮窗，floating 操作 readback 一致；从不同起始 Space 运行得到同一结果。
 - Evidence boundary：同 App helper 的 `AXRaise` 返回成功但 WindowServer 前后顺序不会稳定改变；真实可见层级由 `RM-VISUAL-002` 人工观察，不能从本 case 冒充。
 
 ### RM-FOCUS-002 — Focus Display cross-display command

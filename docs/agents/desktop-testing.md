@@ -7,6 +7,11 @@ Resolved tickets use `Evidence:` to point at a `spool-feature-evidence-v1` JSON 
 A runtime code commit is the manifest's clean `git.commit`. Later evidence-only descendants may update ticket `Status`, `Evidence`, acceptance boxes, `## Answer`, `## Comments`, the structured evidence JSON, and the runbook `## Current HEAD Evidence`. Product code and other runtime/test behavior require a new runtime commit and fresh real-machine evidence.
 
 
+## Space preparation evidence
+
+Fixture cases create their helper windows on a canonical user Space: the probe switches the active display to its first `UserDesktop` in managed order before launch and restores the original afterwards. The probe emits `space_preparation` (`status`, `original`, `prepared`, `switched`) and `run_probe_case` copies it onto the case record as `spacePreparation` in `cases.jsonl` and `manifest.json`. A case that cannot reach the canonical Space reports `SKIPPED` with a `space-prep:` reason and the runner records `BLOCKED`; never read that as `PASS`.
+
+
 ## Synthetic pointer gestures
 
 Run one synthetic pointer gesture at a time. A gesture includes its own down, drag, up, and any post-up observation. Do not start a second async gesture until the first gesture's handle, overlay, or tree fact is observable; otherwise event order becomes nondeterministic and the probe can report a false failure.
