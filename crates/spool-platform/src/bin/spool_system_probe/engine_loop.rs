@@ -126,7 +126,7 @@ pub(super) fn probe_engine_loop_diagnostics(
     let normal_root = root.join("engine-loop-normal");
     fs::create_dir_all(&normal_root)
         .map_err(|error| ProbeFailure::Failed(format!("create engine-loop fixture: {error}")))?;
-    fs::write(normal_root.join("init.lua"), "keys = {}\n")
+    fs::write(normal_root.join("config.toml"), "keys = []\n")
         .map_err(|error| ProbeFailure::Failed(format!("write engine-loop config: {error}")))?;
     let normal_socket = probe_socket_path("engine-loop-normal");
     let normal_result = (|| {
@@ -149,7 +149,7 @@ pub(super) fn probe_engine_loop_diagnostics(
     let overrun_root = root.join("engine-loop-overrun");
     fs::create_dir_all(&overrun_root)
         .map_err(|error| ProbeFailure::Failed(format!("create overrun fixture: {error}")))?;
-    fs::write(overrun_root.join("init.lua"), "keys = {}\nloopHz = 60\n")
+    fs::write(overrun_root.join("config.toml"), "keys = []\nloopHz = 60\n")
         .map_err(|error| ProbeFailure::Failed(format!("write overrun config: {error}")))?;
     let overrun_socket = probe_socket_path("engine-loop-overrun");
     let overrun_result = (|| {

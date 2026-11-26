@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_KEYS = ROOT / "crates/spool-config/resources/default.lua"
+DEFAULT_KEYS = ROOT / "crates/spool-config/resources/default.toml"
 ADR_KEYS = ROOT / "docs/adr/0005-user-config-is-a-lua-script.md"
 LUA_SPEC = ROOT / ".scratch/lua-config/spec.md"
 RM_RUNNER = ROOT / "scripts/real-machine-regression"
@@ -51,7 +51,7 @@ def check_default_key_contract() -> None:
     text = DEFAULT_KEYS.read_text(encoding="utf-8")
     count = len(re.findall(r"\{\s*chord\s*=", text))
     if count == 0:
-        fail("default.lua contains no key bindings")
+        fail("default.toml contains no key bindings")
     for path in (ADR_KEYS, LUA_SPEC):
         source = path.read_text(encoding="utf-8")
         numbers = {

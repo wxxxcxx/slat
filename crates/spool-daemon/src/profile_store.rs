@@ -230,9 +230,9 @@ mod tests {
     }
 
     #[test]
-    fn production_path_is_adjacent_to_the_lua_config() {
+    fn production_path_is_adjacent_to_the_toml_config() {
         assert_eq!(
-            production_path(std::path::Path::new("/tmp/home/.config/spool/init.lua")),
+            production_path(std::path::Path::new("/tmp/home/.config/spool/config.toml")),
             std::path::PathBuf::from("/tmp/home/.config/spool/profiles.json")
         );
     }

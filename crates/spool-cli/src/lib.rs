@@ -1223,18 +1223,15 @@ Rules Commands (list reads the same config file, no daemon needed):
                     Move a rule-moved window back to its visible Space and clear
                     its rule state (also works after a daemon restart)
 
-Config Commands (read ~/.config/spool/init.lua, config.toml, config.yaml, config.yml or
+Config Commands (read ~/.config/spool/config.toml, config.yaml, config.yml or
 config.json, no daemon needed):
   config path       Print the selected config file and its format
-  config check      Evaluate the config without touching any file
+  config check      Validate the config without touching any file
   config effective  Print the active config file, its format and resolved keybindings
   config reset      Back up the current config and replace it with the bundled default
   config show       Print the bundled default config
-  config show --format lua|json|toml|yaml
+  config show --format json|toml|yaml
                     Render the bundled default in that format
-  config migrate [--from PATH] [--to PATH] [--force] [--json]
-                    Transitional: move init.lua values into config.toml;
-                    removed together with Lua support
 
 Application:
   SpoolApp          Run the staged MenuBar status item GUI application:

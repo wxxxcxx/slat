@@ -2,8 +2,8 @@
 //!
 //! Front-ends only produce this tree. The validator in `validate.rs` is the
 //! single place that gives it meaning. Spans are present for structured
-//! front-ends (JSON) and absent for Lua, whose tables do not carry source
-//! positions.
+//! front-ends (JSON/TOML/YAML) when the parser can locate a value, and absent
+//! when it cannot.
 
 /// A 1-based source position. Only structured front-ends can provide one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -27,8 +27,9 @@ pub(crate) enum ValueKind {
     String(String),
     Array(Vec<ConfigValue>),
     Object(Vec<ObjectEntry>),
-    /// An empty Lua table. It can mean `{}` or `[]`, so the validator may read
-    /// it as either an empty object or an empty array.
+    /// An empty table with ambiguous shape. No remaining data front-end
+    /// produces it, but `render` and `validate` keep refusing it defensively.
+    #[cfg_attr(not(test), allow(dead_code))]
     EmptyTable,
 }
 
@@ -43,6 +44,7 @@ impl ConfigValue {
         Self { kind, span }
     }
 
+    #[cfg(test)]
     pub(crate) fn null() -> Self {
         Self::new(ValueKind::Null, None)
     }
@@ -67,6 +69,7 @@ impl ConfigValue {
         Self::new(ValueKind::Object(entries), span)
     }
 
+    #[cfg(test)]
     pub(crate) fn empty_table() -> Self {
         Self::new(ValueKind::EmptyTable, None)
     }
@@ -84,30 +87,6 @@ impl ConfigValue {
     }
 }
 
-/// Top-level config names. Unknown Lua globals are ignored so that helper
-/// variables and future fields never make an otherwise valid file fail.
-pub(crate) const KNOWN_TOP_LEVEL_FIELDS: [&str; 19] = [
-    "schemaVersion",
-    "spacePadding",
-    "containerPadding",
-    "loopHz",
-    "floatingMoveStep",
-    "offscreenCorner",
-    "snapshotRefreshIntervalMs",
-    "minContainerSize",
-    "windowCornerRadius",
-    "backdrop",
-    "standinControls",
-    "focusWrapping",
-    "ratioPresets",
-    "ratioStep",
-    "windowFrameAnimation",
-    "spaceSwitchAnimation",
-    "spaceStretchDurationMs",
-    "keys",
-    "windowRules",
-];
-
 pub(crate) fn field_path(path: &str, name: &str) -> String {
     if path.is_empty() {
         name.to_owned()
@@ -118,8 +97,9 @@ pub(crate) fn field_path(path: &str, name: &str) -> String {
 
 impl ConfigValue {
     /// A span-free, key-order-insensitive description used by cross-format
-    /// parity tests and by `config migrate`'s render round-trip check. Object
-    /// field order is not part of the canonical document.
+    /// parity tests and render round-trip checks. Object field order is not
+    /// part of the canonical document.
+    #[cfg(test)]
     pub(crate) fn canonical_form(&self) -> String {
         match &self.kind {
             ValueKind::Null => "null".to_owned(),
@@ -143,31 +123,6 @@ impl ConfigValue {
                 format!("{{{}}}", fields.join(","))
             }
             ValueKind::EmptyTable => "empty".to_owned(),
-        }
-    }
-
-    /// First path at which this tree contains an ambiguous empty Lua table.
-    /// TOML cannot express whether it means `{}` or `[]`, so callers that
-    /// render into a data format must reject rather than guess.
-    pub(crate) fn empty_table_path(&self, path: &str) -> Option<String> {
-        match &self.kind {
-            ValueKind::EmptyTable => Some(path.to_owned()),
-            ValueKind::Object(entries) => entries
-                .iter()
-                .find_map(|entry| entry.value.empty_table_path(&field_path(path, &entry.key))),
-            ValueKind::Array(values) => values
-                .iter()
-                .enumerate()
-                .find_map(|(index, value)| value.empty_table_path(&index_path(path, index + 1))),
-            _ => None,
-        }
-    }
-
-    /// Top-level field count of a canonical object document.
-    pub(crate) fn top_level_field_count(&self) -> usize {
-        match &self.kind {
-            ValueKind::Object(entries) => entries.len(),
-            _ => 0,
         }
     }
 }

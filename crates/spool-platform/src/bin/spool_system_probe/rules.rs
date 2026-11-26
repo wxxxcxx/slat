@@ -184,15 +184,14 @@ pub(super) fn probe_window_rule_ignore(
     root: &Path,
 ) -> Result<ProbeOutcome, ProbeFailure> {
     let config = format!(
-        r#"keys = {{}}
-windowRules = {{
-  rules = {{
+        r#"keys = []
+[windowRules]
+  rules = [
     {{ name = "rules-ignore", match = {{ bundleId = "{IGNORE_BUNDLE_ID}", title = "{IGNORE_TITLE}" }}, action = {{ ignore = true }} }},
-  }},
-}}
+  ]
 "#
     );
-    fs::write(root.join("init.lua"), config)
+    fs::write(root.join("config.toml"), config)
         .map_err(|error| format!("write ignore rule config: {error}"))?;
     let socket = probe_socket_path("rules-ignore");
     let daemon_path = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
@@ -334,16 +333,15 @@ pub(super) fn probe_window_rules(
     );
 
     let config = format!(
-        r#"keys = {{}}
-windowRules = {{
-  rules = {{
+        r#"keys = []
+[windowRules]
+  rules = [
     {{ name = "rules-success", match = {{ title = "{SUCCESS_TITLE}" }}, action = {{ space = {{ index = {target_index} }}, slot = 1 }} }},
     {{ name = "rules-failure", match = {{ title = "{FAILURE_TITLE}" }}, action = {{ space = {{ index = 99 }} }} }},
-  }},
-}}
+  ]
 "#
     );
-    fs::write(root.join("init.lua"), config)
+    fs::write(root.join("config.toml"), config)
         .map_err(|error| format!("write rule probe config: {error}"))?;
 
     let socket = probe_socket_path("rules");
@@ -793,15 +791,14 @@ pub(super) fn probe_window_rule_undo(
         source_space.0
     );
     let config = format!(
-        r#"keys = {{}}
-windowRules = {{
-  rules = {{
+        r#"keys = []
+[windowRules]
+  rules = [
     {{ name = "rules-undo", match = {{ title = "{UNDO_TITLE}" }}, action = {{ space = {{ index = {target_index} }}, slot = 1 }} }},
-  }},
-}}
+  ]
 "#
     );
-    fs::write(root.join("init.lua"), config)
+    fs::write(root.join("config.toml"), config)
         .map_err(|error| format!("write rules-undo config: {error}"))?;
     let socket = probe_socket_path("rules-undo");
     let daemon_path = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
@@ -1043,18 +1040,17 @@ pub(super) fn probe_window_rule_adopt_existing(
     );
 
     let config = format!(
-        r#"keys = {{}}
-windowRules = {{
-  adoptExisting = true,
-  rules = {{
+        r#"keys = []
+[windowRules]
+  adoptExisting = true
+  rules = [
     {{ name = "adopt-visible", match = {{ title = "{ADOPT_VISIBLE_TITLE}" }}, action = {{ space = {{ index = {target_index} }}, slot = 1 }} }},
     {{ name = "adopt-deferred", match = {{ title = "{ADOPT_DEFERRED_TITLE}" }}, action = {{ space = {{ index = {target_index} }} }} }},
     {{ name = "adopt-offspace", match = {{ title = "{ADOPT_OFFSPACE_TITLE}" }}, action = {{ space = {{ index = {source_index} }} }} }},
-  }},
-}}
+  ]
 "#
     );
-    fs::write(root.join("init.lua"), config)
+    fs::write(root.join("config.toml"), config)
         .map_err(|error| format!("write adoptExisting config: {error}"))?;
 
     let socket = probe_socket_path("rules-adopt");
@@ -1431,17 +1427,16 @@ pub(super) fn probe_window_rule_disabled(
     root: &Path,
 ) -> Result<ProbeOutcome, ProbeFailure> {
     let config = format!(
-        r#"keys = {{}}
-windowRules = {{
-  enabled = false,
-  rules = {{
+        r#"keys = []
+[windowRules]
+  enabled = false
+  rules = [
     {{ name = "rules-disabled-one", match = {{ title = "{DISABLED_TITLE_ONE}" }}, action = {{ ignore = true }} }},
     {{ name = "rules-disabled-two", match = {{ title = "{DISABLED_TITLE_TWO}" }}, action = {{ ignore = true }} }},
-  }},
-}}
+  ]
 "#
     );
-    fs::write(root.join("init.lua"), config)
+    fs::write(root.join("config.toml"), config)
         .map_err(|error| format!("write rules-disabled config: {error}"))?;
     let daemon_path = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
@@ -1465,7 +1460,7 @@ windowRules = {{
     let restart_root = root.join("restart");
     fs::create_dir_all(&restart_root)
         .map_err(|error| format!("create rules-disabled restart dir: {error}"))?;
-    fs::copy(root.join("init.lua"), restart_root.join("init.lua"))
+    fs::copy(root.join("config.toml"), restart_root.join("config.toml"))
         .map_err(|error| format!("copy rules-disabled config: {error}"))?;
     run_disabled_phase(
         desktop,

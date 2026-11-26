@@ -15,9 +15,6 @@ pub(crate) fn render(value: &ConfigValue, format: ConfigFormat) -> Result<String
         ConfigFormat::Json => json_document(value),
         ConfigFormat::Toml => toml_document(value),
         ConfigFormat::Yaml => yaml_document(value),
-        ConfigFormat::Lua => Err(ConfigError::new(
-            "the Lua front-end renders the bundled source itself",
-        )),
     }
 }
 
@@ -48,8 +45,8 @@ fn number(value: f64) -> Result<String, ConfigError> {
     Ok(format!("{value:?}"))
 }
 
-/// Render object fields in a stable order. Rust's Lua tables iterate in hash
-/// order, which would otherwise make `config show` output vary run to run.
+/// Render object fields in a stable order. Hash-map-backed front-ends iterate
+/// in unspecified order, which would otherwise make `config show` vary run to run.
 fn sorted(entries: &[ObjectEntry]) -> Vec<&ObjectEntry> {
     let mut entries: Vec<&ObjectEntry> = entries.iter().collect();
     entries.sort_by(|left, right| left.key.cmp(&right.key));
@@ -58,7 +55,7 @@ fn sorted(entries: &[ObjectEntry]) -> Vec<&ObjectEntry> {
 
 fn empty_table_error() -> ConfigError {
     ConfigError::new(
-        "cannot render an empty Lua table; it is ambiguous between an empty array and an empty object",
+        "cannot render an empty table; it is ambiguous between an empty array and an empty object",
     )
 }
 

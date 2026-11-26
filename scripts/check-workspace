@@ -11,7 +11,6 @@ from pathlib import Path
 EXPECTED_DEPS = {
     "spool-domain": {("regex", "normal")},
     "spool-config": {
-        ("mlua", "normal"),
         ("saphyr-parser", "normal"),
         ("spool-domain", "normal"),
         ("toml_edit", "normal"),
@@ -90,7 +89,6 @@ FORBIDDEN_SWIFT_TEST_ROOTS = {"SpoolOSTests"}
 PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-config/src/error.rs"),
     Path("crates/spool-config/src/files.rs"),
-    Path("crates/spool-config/src/migrate.rs"),
     Path("crates/spool-config/src/parse.rs"),
     Path("crates/spool-domain/src/backdrop.rs"),
     Path("crates/spool-domain/src/capture.rs"),
@@ -170,7 +168,6 @@ EXPECTED_PUBLIC_FACADE = {
     "spool-config": {
         "pub use error::{ConfigError, ConfigFileError};",
         "pub use files::{",
-        "pub use migrate::{MigrationReport, migrate};",
         "pub use parse::{",
     },
     "spool-ipc": {

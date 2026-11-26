@@ -129,9 +129,8 @@ mod tests {
     }
 
     #[test]
-    fn lua_configuration_reaches_the_canonical_command_request() {
-        let binding =
-            binding(r#"keys = { { chord = "ctrl+alt+grave", action = "toggleTiling" } }"#);
+    fn toml_configuration_reaches_the_canonical_command_request() {
+        let binding = binding(r#"keys = [{ chord = "ctrl+alt+grave", action = "toggleTiling" }]"#);
         let chord = KeyChord::parse("ctrl+alt+grave").unwrap();
         assert_eq!(binding.chord, chord);
 

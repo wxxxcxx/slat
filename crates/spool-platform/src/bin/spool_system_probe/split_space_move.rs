@@ -66,7 +66,7 @@ pub(super) fn probe_window_chain_space_move(
     let probe_root = root.join("split-container-space-move");
     fs::create_dir_all(&probe_root)
         .map_err(|error| format!("create split Container Space move dir: {error}"))?;
-    fs::write(probe_root.join("init.lua"), "keys = {}\n")
+    fs::write(probe_root.join("config.toml"), "keys = []\n")
         .map_err(|error| format!("write split move probe config: {error}"))?;
     let socket = probe_socket_path("split-space-move");
     let mut child = spawn_split_space_daemon(
@@ -241,7 +241,7 @@ fn spawn_split_space_daemon(
         .arg("run")
         .env("SPOOL_SOCKET_PATH", socket)
         .env("SPOOL_DAEMON_LOG", root.join("daemon.log"))
-        .env("SPOOL_CONFIG_PATH", root.join("init.lua"))
+        .env("SPOOL_CONFIG_PATH", root.join("config.toml"))
         .env(
             "SPOOL_SYSTEM_PROBE_WINDOW_IDS",
             window_ids

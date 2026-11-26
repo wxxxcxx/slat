@@ -771,7 +771,7 @@ pub struct KeyBinding {
 /// An immutable, exact-match table assembled from configured key bindings.
 ///
 /// Configuration order is preserved. A repeated chord keeps its first
-/// binding, matching the programmatic-list contract; the Lua parser still
+/// binding, matching the programmatic-list contract; the config parser still
 /// rejects duplicate chords before this table is constructed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyBindingTable {

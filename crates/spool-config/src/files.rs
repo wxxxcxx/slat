@@ -9,16 +9,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 pub(crate) const BACKUP_SUFFIX: &str = ".bak";
-const DEFAULT_SOURCE: &str = include_str!("../resources/default.lua");
-/// Candidate files in the single-file discovery order (Q12). The first
+const DEFAULT_SOURCE: &str = include_str!("../resources/default.toml");
+/// Candidate files in the single-file discovery order. The first
 /// existing candidate wins; later ones are reported and ignored.
-pub const CONFIG_FILE_NAMES: [&str; 5] = [
-    "init.lua",
-    "config.toml",
-    "config.yaml",
-    "config.yml",
-    "config.json",
-];
+pub const CONFIG_FILE_NAMES: [&str; 4] =
+    ["config.toml", "config.yaml", "config.yml", "config.json"];
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -36,7 +31,7 @@ pub struct ConfigCandidate {
 /// The result of looking at one config directory in priority order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfigDiscovery {
-    /// `init.lua` in the searched directory. Printed by `config path` when no
+    /// `config.toml` in the searched directory. Printed by `config path` when no
     /// candidate exists, because that is where `config reset` writes.
     pub primary: PathBuf,
     pub selected: Option<ConfigCandidate>,
@@ -52,12 +47,12 @@ impl ConfigDiscovery {
             .map_or(self.primary.as_path(), |candidate| candidate.path.as_path())
     }
 
-    /// The selected front-end. Falls back to Lua so a missing config is
+    /// The selected front-end. Falls back to TOML so a missing config is
     /// described as the default format rather than an unknown one.
     pub fn selected_format(&self) -> ConfigFormat {
         self.selected
             .as_ref()
-            .map_or(ConfigFormat::Lua, |candidate| candidate.format)
+            .map_or(ConfigFormat::Toml, |candidate| candidate.format)
     }
 }
 
@@ -67,15 +62,15 @@ pub fn bundled_default() -> &'static str {
 
 /// The bundled default rendered as `format`.
 ///
-/// Lua is the bundled source itself; every other format is rendered from the
-/// same Lua document, so `config show --format` never introduces a second
+/// TOML is the bundled source itself; every other format is rendered from the
+/// same TOML document, so `config show --format` never introduces a second
 /// runtime default.
 pub fn bundled_source(format: ConfigFormat) -> Result<String, ConfigError> {
-    if format == ConfigFormat::Lua {
+    if format == ConfigFormat::Toml {
         return Ok(bundled_default().to_owned());
     }
-    let value = load_value(bundled_default(), ConfigFormat::Lua, "default.lua")?;
-    render(&value, format).map_err(|error| ConfigError::new(format!("default.lua: {error}")))
+    let value = load_value(bundled_default(), ConfigFormat::Toml, "default.toml")?;
+    render(&value, format).map_err(|error| ConfigError::new(format!("default.toml: {error}")))
 }
 
 pub fn config_dir() -> PathBuf {
@@ -87,13 +82,13 @@ pub fn config_dir() -> PathBuf {
 }
 
 pub fn user_config_path() -> PathBuf {
-    config_dir().join("init.lua")
+    config_dir().join("config.toml")
 }
 
 /// Find the single config file that wins in `dir`, plus the candidates it
 /// shadows. Discovery never reads or creates a file.
 pub fn discover(dir: &Path) -> ConfigDiscovery {
-    let primary = dir.join("init.lua");
+    let primary = dir.join("config.toml");
     let mut selected: Option<ConfigCandidate> = None;
     let mut shadowed = Vec::new();
     for name in CONFIG_FILE_NAMES {
@@ -201,7 +196,7 @@ pub fn load_startup_document(path: &Path) -> ConfigDocument {
 fn format_for_file(path: &Path) -> Result<ConfigFormat, ConfigFileError> {
     ConfigFormat::from_path(path).ok_or_else(|| {
         ConfigFileError::new(format!(
-            "unsupported config file {}; expected a .lua, .json, .toml, .yaml or .yml file",
+            "unsupported config file {}; expected a .json, .toml, .yaml or .yml file",
             path.display()
         ))
     })
@@ -263,7 +258,7 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let file_name = path
         .file_name()
         .and_then(|name| name.to_str())
-        .unwrap_or("init.lua");
+        .unwrap_or("config.toml");
     let nonce = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -320,7 +315,7 @@ mod tests {
     #[test]
     fn check_is_read_only_and_distinguishes_missing_and_invalid_files() {
         let directory = temp_dir("check");
-        let path = directory.join("init.lua");
+        let path = directory.join("config.toml");
         let missing = check(&path).unwrap_err().to_string();
         assert_eq!(missing, format!("no config file at {}", path.display()));
         assert!(!path.exists());
@@ -332,12 +327,12 @@ mod tests {
             "containerPadding = 21\n"
         );
 
-        fs::write(&path, "containerPadding = 'wide'\n").unwrap();
+        fs::write(&path, "containerPadding = \"wide\"\n").unwrap();
         let error = check(&path).unwrap_err().to_string();
         assert!(error.contains("containerPadding"), "{error}");
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
-            "containerPadding = 'wide'\n"
+            "containerPadding = \"wide\"\n"
         );
         fs::remove_dir_all(directory).unwrap();
     }
@@ -391,7 +386,7 @@ mod tests {
     }
 
     #[test]
-    fn discovery_prefers_init_lua_and_reports_shadowed_candidates() {
+    fn discovery_ignores_init_lua_and_reports_shadowed_candidates() {
         let directory = temp_dir("discovery");
         fs::write(directory.join("config.json"), "{}").unwrap();
         fs::write(directory.join("config.yaml"), "{}").unwrap();
@@ -407,24 +402,24 @@ mod tests {
             }]
         );
 
-        fs::write(directory.join("init.lua"), "").unwrap();
+        fs::write(directory.join("legacy.lua"), "").unwrap();
         let discovery = discover(&directory);
         assert_eq!(
             discovery.selected.as_ref().unwrap().path,
-            directory.join("init.lua")
+            directory.join("config.yaml")
         );
-        assert_eq!(discovery.shadowed.len(), 2);
+        assert_eq!(discovery.shadowed.len(), 1);
 
         let empty = discover(&directory.join("missing"));
         assert!(empty.selected.is_none());
-        assert_eq!(empty.selected_path(), directory.join("missing/init.lua"));
+        assert_eq!(empty.selected_path(), directory.join("missing/config.toml"));
         fs::remove_dir_all(directory).unwrap();
     }
 
     #[test]
     fn reset_backs_up_existing_bytes_and_writes_the_single_bundled_default() {
         let directory = temp_dir("reset");
-        let path = directory.join("spool/init.lua");
+        let path = directory.join("spool/config.toml");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, "containerPadding = 99\n").unwrap();
         fs::write(format!("{}.bak", path.display()), "stale\n").unwrap();
@@ -447,7 +442,7 @@ mod tests {
     #[test]
     fn reset_without_existing_config_creates_only_the_file() {
         let directory = temp_dir("reset-new");
-        let path = directory.join("nested/spool/init.lua");
+        let path = directory.join("nested/spool/config.toml");
         let report = reset(&path).unwrap();
         assert_eq!(report.backup_path, None);
         assert!(path.exists());
@@ -458,7 +453,7 @@ mod tests {
     #[test]
     fn missing_default_or_failed_backup_touches_nothing() {
         let directory = temp_dir("reset-failure");
-        let path = directory.join("init.lua");
+        let path = directory.join("config.toml");
         fs::write(&path, "containerPadding = 42\n").unwrap();
         assert!(reset_with_default(&path, None, None).is_err());
         assert_eq!(
@@ -468,7 +463,7 @@ mod tests {
 
         let blocker = directory.join("blocked");
         fs::write(&blocker, "not a directory").unwrap();
-        let bad_backup = blocker.join("init.lua.bak");
+        let bad_backup = blocker.join("config.toml.bak");
         assert!(reset_with_default(&path, Some(&bad_backup), Some(bundled_default())).is_err());
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
@@ -480,7 +475,7 @@ mod tests {
     #[test]
     fn startup_uses_bundled_defaults_without_creating_a_missing_file() {
         let directory = temp_dir("startup");
-        let path = directory.join("spool/init.lua");
+        let path = directory.join("spool/config.toml");
         let config = load_startup(&path);
         assert_eq!(config.key_bindings.len(), 50);
         assert_eq!(config.container_padding, 6.0);
@@ -502,7 +497,7 @@ mod tests {
     #[test]
     fn startup_invalid_file_uses_the_whole_bundled_default() {
         let directory = temp_dir("fallback");
-        let path = directory.join("init.lua");
+        let path = directory.join("config.toml");
         fs::write(
             &path,
             "containerPadding = 40\nwindowCornerRadius = 'round'\n",
@@ -591,21 +586,21 @@ mod tests {
 
     #[test]
     fn bundled_default_renders_to_every_format_and_round_trips() {
-        let lua_source = bundled_default();
-        let lua_document =
-            crate::load_document(lua_source, ConfigFormat::Lua, "default.lua").unwrap();
-        let lua_value =
-            crate::parse::load_value(lua_source, ConfigFormat::Lua, "default.lua").unwrap();
+        let toml_source = bundled_default();
+        let toml_document =
+            crate::load_document(toml_source, ConfigFormat::Toml, "default.toml").unwrap();
+        let toml_value =
+            crate::parse::load_value(toml_source, ConfigFormat::Toml, "default.toml").unwrap();
 
-        assert_eq!(bundled_source(ConfigFormat::Lua).unwrap(), lua_source);
-        for format in [ConfigFormat::Json, ConfigFormat::Toml, ConfigFormat::Yaml] {
+        assert_eq!(bundled_source(ConfigFormat::Toml).unwrap(), toml_source);
+        for format in [ConfigFormat::Json, ConfigFormat::Yaml] {
             let rendered = bundled_source(format).unwrap();
             let document = crate::load_document(&rendered, format, "rendered").unwrap();
-            assert_eq!(document, lua_document, "{format:?}");
+            assert_eq!(document, toml_document, "{format:?}");
             let value = crate::parse::load_value(&rendered, format, "rendered").unwrap();
             assert_eq!(
                 value.canonical_form(),
-                lua_value.canonical_form(),
+                toml_value.canonical_form(),
                 "{format:?}"
             );
         }

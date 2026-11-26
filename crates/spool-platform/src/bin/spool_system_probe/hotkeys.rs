@@ -220,7 +220,7 @@ fn probe_all_default_hotkeys() -> Result<(), ProbeFailure> {
 }
 
 /// Independent expected table for the real event-tap probe. The default-file
-/// contract test separately parses `bundled_default.lua` and proves the same
+/// contract test separately parses `bundled_default.toml` and proves the same
 /// 47 routes, so neither source can drift without failing one of the pair.
 fn expected_default_hotkey_oracle() -> Vec<KeyBinding> {
     let mut bindings = Vec::with_capacity(47);
@@ -402,15 +402,15 @@ pub(super) fn probe_daemon_only_hotkeys(root: &Path) -> Result<(), ProbeFailure>
     let probe_root = root.join("hotkey-daemon");
     fs::create_dir_all(&probe_root)
         .map_err(|error| format!("create hotkey daemon probe dir: {error}"))?;
-    let config_path = probe_root.join("init.lua");
+    let config_path = probe_root.join("config.toml");
     fs::write(
         &config_path,
-        r#"keys = {
+        r#"keys = [
   { chord = "ctrl+alt+grave", action = "toggleTiling" },
   { chord = "ctrl+alt+minus", action = "reconcile" },
   { chord = "ctrl+alt+equal", action = "focusLeft" },
   { chord = "ctrl+alt+rightbracket", action = "quit" },
-}
+]
 "#,
     )
     .map_err(|error| format!("write hotkey daemon config: {error}"))?;

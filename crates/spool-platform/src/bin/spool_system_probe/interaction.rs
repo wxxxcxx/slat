@@ -266,7 +266,7 @@ pub(super) fn probe_native_input_pass_through(
     let probe_root = root.join("native-input-daemon");
     fs::create_dir_all(&probe_root)
         .map_err(|error| ProbeFailure::Failed(format!("create native input dir: {error}")))?;
-    fs::write(probe_root.join("init.lua"), "keys = {}\n")
+    fs::write(probe_root.join("config.toml"), "keys = []\n")
         .map_err(|error| ProbeFailure::Failed(format!("write native input config: {error}")))?;
     let socket = probe_socket_path("native-input");
     let mut child = spawn_probe_daemon_with_windows(&daemon, window_ids, &probe_root, &socket)?;
@@ -630,7 +630,7 @@ pub(super) fn probe_slot_drag_swap(
     let probe_root = root.join("slot-drag-daemon");
     fs::create_dir_all(&probe_root)
         .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag daemon dir: {error}")))?;
-    fs::write(probe_root.join("init.lua"), "keys = {}\n")
+    fs::write(probe_root.join("config.toml"), "keys = []\n")
         .map_err(|error| ProbeFailure::Failed(format!("write Slot Drag daemon config: {error}")))?;
     let socket = probe_socket_path("slot-drag");
     let mut child = spawn_probe_daemon_with_windows(&daemon, window_ids, &probe_root, &socket)?;
@@ -1806,7 +1806,7 @@ fn probe_real_daemon_interactions(
     let probe_root = root.join("split-handle-daemon");
     fs::create_dir_all(&probe_root)
         .map_err(|error| ProbeFailure::Failed(format!("create handle daemon dir: {error}")))?;
-    fs::write(probe_root.join("init.lua"), "keys = {}\n")
+    fs::write(probe_root.join("config.toml"), "keys = []\n")
         .map_err(|error| ProbeFailure::Failed(format!("write handle daemon config: {error}")))?;
     let socket = probe_socket_path("split-handle");
     let mut child = spawn_probe_daemon_with_windows(&daemon, window_ids, &probe_root, &socket)?;

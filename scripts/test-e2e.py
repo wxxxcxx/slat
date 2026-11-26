@@ -155,7 +155,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     env["SPOOL_E2E_QUIT_RESPONSE_DELAY_MS"] = "400"
     no_daemon = run([str(binary), "status"], env=env)
@@ -172,12 +172,12 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert status["data"]["managedWindows"] == "0"
         assert status["data"]["tilingEnabled"] is True
         # A missing config is a supported state: the daemon runs on the bundled
-        # defaults and never creates init.lua. Assert the defaults actually
+        # defaults and never creates config.toml. Assert the defaults actually
         # reached the engine instead of asserting a file exists.
-        config_path = root / "init.lua"
+        config_path = root / "config.toml"
         if config_path.exists():
             raise AssertionError(
-                "the Rust daemon must not create init.lua for a missing config"
+                "the Rust daemon must not create config.toml for a missing config"
             )
         if (
             "using built-in defaults (the file is not created automatically)"
@@ -234,7 +234,7 @@ def lifecycle_round_trip(binary: Path, root: Path) -> None:
         assert quit_response["data"] == {"status": "shutting_down", "unrestored": 0}
         wait_exit(daemon, 0)
         assert not config_path.exists(), (
-            "a full daemon lifecycle must never create init.lua"
+            "a full daemon lifecycle must never create config.toml"
         )
         assert not socket_path.exists(), "quit must remove the socket"
         assert_log_stages(log_path)
@@ -253,7 +253,7 @@ def quit_survives_client_disconnect(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
@@ -280,7 +280,7 @@ def sigkill_recovery(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     first = spawn([str(binary), "run"], env, root / "sigkill-first.out")
     wait_until(lambda: is_live(socket_path), "daemon before SIGKILL")
@@ -305,7 +305,7 @@ def signal_shutdown(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
@@ -336,7 +336,7 @@ def instance_lock(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
 
     lock_path = Path(str(socket_path) + ".lock")
@@ -364,7 +364,7 @@ def real_app_autolaunch(root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     app = spawn([str(STAGE / "SpoolApp")], env, root / "SpoolApp.out")
     try:
@@ -389,7 +389,7 @@ def real_app_exit_owned_daemon_over_ipc(root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     env["SPOOL_E2E_APP_SCENARIO"] = "app-exit"
     env["SPOOL_E2E_APP_REPORT"] = str(report_path)
@@ -419,7 +419,7 @@ def real_app_exit_preserves_external_daemon(root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(STAGE / "spool"), "run"], env, root / "daemon.out")
     app = None
@@ -462,7 +462,7 @@ def real_app_menu_all_actions(root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_FLOATING_TREE"] = "1"
     env["SPOOL_E2E_APP_SCENARIO"] = "menu-all"
     env["SPOOL_E2E_APP_REPORT"] = str(report_path)
@@ -747,7 +747,7 @@ def rust_stage_manager_pause(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     env["SPOOL_E2E_STAGE_MANAGER"] = "on"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
@@ -847,7 +847,7 @@ def fake_rpc_round_trip(
 def command_surface(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(root / "fake.sock")
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
 
     def check(
@@ -1199,7 +1199,7 @@ def command_surface(binary: Path, root: Path) -> None:
 def cli_surface(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(root / "not-running.sock")
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
 
     for args in (["--help"], ["-h"], ["help"]):
@@ -1259,7 +1259,7 @@ def rpc_matrix(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
@@ -1330,7 +1330,7 @@ def rust_engine_uds_round_trip(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
     try:
@@ -1443,7 +1443,7 @@ def rust_queued_reconcile(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     env["SPOOL_E2E_QUEUE_RECONCILE"] = "1"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
@@ -1470,7 +1470,7 @@ def rust_focus_uds_round_trip(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_PROFILE_PATH"] = str(profile_path)
     env["SPOOL_E2E_EMPTY_DESKTOP"] = "1"
     env["SPOOL_E2E_FOCUS_TREE"] = "1"
@@ -1724,7 +1724,7 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
     env = os.environ.copy()
     env["SPOOL_SOCKET_PATH"] = str(socket_path)
     env["SPOOL_DAEMON_LOG"] = str(log_path)
-    env["SPOOL_CONFIG_PATH"] = str(root / "init.lua")
+    env["SPOOL_CONFIG_PATH"] = str(root / "config.toml")
     env["SPOOL_E2E_FLOATING_TREE"] = "1"
     env["SPOOL_E2E_FLOATING_GEOMETRY"] = "applied,refused,applied,applied,applied,applied"
     daemon = spawn([str(binary), "run"], env, root / "daemon.out")
@@ -1830,13 +1830,13 @@ def rust_floating_uds_round_trip(binary: Path, root: Path) -> None:
 def config_surface(binary: Path, root: Path) -> None:
     home = root / "config-home"
     home.mkdir()
-    config_path = home / ".config/spool/init.lua"
+    config_path = home / ".config/spool/config.toml"
     dead_socket = root / "daemon-not-running.sock"
     env = os.environ.copy()
     env["HOME"] = str(home)
     env["CFFIXED_USER_HOME"] = str(home)
     env["SPOOL_SOCKET_PATH"] = str(dead_socket)
-    default_path = ROOT / "crates/spool-config/resources/default.lua"
+    default_path = ROOT / "crates/spool-config/resources/default.toml"
 
     def check(args: list[str], expected_code: int, stdout: str | None = None) -> tuple[int, str, str]:
         result = capture([str(binary), *args], env)
@@ -1856,7 +1856,7 @@ def config_surface(binary: Path, root: Path) -> None:
     path_lines = path_result[1].strip().splitlines()
     if not path_lines or path_lines[0] != str(config_path):
         raise AssertionError(f"config path mismatch: {path_result!r}")
-    if path_lines[1:] != ["format: lua"]:
+    if path_lines[1:] != ["format: toml"]:
         raise AssertionError(f"config path format line mismatch: {path_result!r}")
     missing_check = check(["config", "check"], 1)
     if "no config file" not in missing_check[2]:
@@ -1867,20 +1867,18 @@ def config_surface(binary: Path, root: Path) -> None:
     check(["config"], 1)
     check(["config", "unknown"], 1)
     if config_path.exists():
-        raise AssertionError("read-only config commands must not create init.lua")
+        raise AssertionError("read-only config commands must not create config.toml")
 
     config_path.parent.mkdir(parents=True)
-    config_path.write_text("gap = 21\n")
+    config_path.write_text("containerPadding = 21\n")
     check(["config", "check"], 0, "ok")
-    if config_path.read_text() != "gap = 21\n":
+    if config_path.read_text() != "containerPadding = 21\n":
         raise AssertionError("config check rewrote a valid file")
 
     for label, source in (
-        ("type error", "containerPadding = 'wide'\n"),
-        ("syntax error", "gap = = 3\n"),
-        ("runtime error", "assert(false, 'boom')\n"),
-        ("budget error", "while true do end\n"),
-        ("binding error", "keys = { { chord = 'cmd+alt+h', action = 'retile' } }\n"),
+        ("type error", 'containerPadding = "wide"\n'),
+        ("syntax error", "containerPadding = = 3\n"),
+        ("binding error", 'keys = [ { chord = "cmd+alt+h", action = "retile" } ]\n'),
     ):
         config_path.write_text(source)
         result = check(["config", "check"], 1)
@@ -1889,7 +1887,7 @@ def config_surface(binary: Path, root: Path) -> None:
         if config_path.read_text() != source:
             raise AssertionError(f"config check rewrote an invalid file during {label}")
 
-    original = "gap = 99\n"
+    original = "containerPadding = 99\n"
     config_path.write_text(original)
     reset = check(["config", "reset"], 0, "Restart the daemon")
     backup = Path(str(config_path) + ".bak").read_bytes()
@@ -1940,7 +1938,7 @@ def deterministic_standin_slices() -> None:
 
 
 def deterministic_hotkey_slices() -> None:
-    """Exercise Lua configuration, exact action routing, and tap fallback wiring.
+    """Exercise TOML configuration, exact action routing, and tap fallback wiring.
 
     Real CGEventTap creation, event consumption, re-enable, and daemon-only
     operation belong to `./scripts/test-system`.
@@ -2026,11 +2024,11 @@ def main() -> int:
         rust_floating_uds_round_trip(binary, directories["floating"])
         print("Rust daemon reconcile queued behind closed gate: ok")
         rust_queued_reconcile(binary, directories["queued"])
-        print("Rust Lua config command surface without a daemon: ok")
+        print("Rust TOML config command surface without a daemon: ok")
         config_surface(binary, directories["config"])
         print("Deterministic drag/swap/split-handle/three-state slices: ok")
         deterministic_standin_slices()
-        print("Deterministic Lua-to-hotkey command and tap fallback slices: ok")
+        print("Deterministic TOML-to-hotkey command and tap fallback slices: ok")
         deterministic_hotkey_slices()
 
     print("Rust-only lifecycle E2E checks passed.")

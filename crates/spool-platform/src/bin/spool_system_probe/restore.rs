@@ -185,7 +185,7 @@ fn spawn_probe_daemon(
         .arg("run")
         .env("SPOOL_SOCKET_PATH", socket)
         .env("SPOOL_DAEMON_LOG", root.join("daemon.log"))
-        .env("SPOOL_CONFIG_PATH", root.join("init.lua"))
+        .env("SPOOL_CONFIG_PATH", root.join("config.toml"))
         .env(
             "SPOOL_SYSTEM_PROBE_WINDOW_IDS",
             window_ids

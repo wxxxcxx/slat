@@ -19,7 +19,7 @@ const MAX_NESTING_DEPTH: usize = 64;
 pub(crate) fn parse_yaml(source: &str, source_name: &str) -> Result<ConfigValue, ConfigError> {
     // An empty YAML document is `null` per the spec, but an absent config is a
     // normal state for Spool. Treat blank input like an empty TOML file or an
-    // empty Lua chunk: an empty document that keeps every built-in default.
+    // empty TOML document: an empty document that keeps every built-in default.
     if source.trim().is_empty() {
         return Ok(ConfigValue::object(Vec::new(), None));
     }
@@ -91,7 +91,7 @@ impl<'a> Builder<'a> {
         match self.peek() {
             Some((Event::StreamEnd, _)) | None => {
                 // A document that is only comments or `null` has no config
-                // fields, like an empty TOML file or an empty Lua chunk.
+                // fields, like an empty TOML file.
                 if matches!(value.kind, ValueKind::Null) {
                     return Ok(ConfigValue::object(Vec::new(), None));
                 }
