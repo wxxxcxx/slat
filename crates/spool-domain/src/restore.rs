@@ -580,7 +580,7 @@ impl<'a> RestoreCore<'a> {
         areas: &ScreenAreas,
         diagnostics: &dyn DiagnosticsReporting,
     ) -> bool {
-        let live = self.fresh_live_window(window_id).ok().flatten();
+        let live = self.restore_live_window(window_id);
         match live.as_ref() {
             // A window the application itself is keeping out of the way is
             // not ours to move.
@@ -860,6 +860,36 @@ impl<'a> RestoreCore<'a> {
         let live = self.desktop.live_window(window_id);
         self.desktop.commit_window_snapshot();
         live
+    }
+
+    /// The facts the restore decision stands on.
+    ///
+    /// The shared snapshot carries Accessibility facts only for windows its
+    /// generation enumerated, and `AXWindows` is scoped to the displayed
+    /// Space's on-screen windows (ADR-0034). A parked, minimized or hidden
+    /// window can therefore arrive with `facts: None`, and every AX field at
+    /// its default — including `is_minimized == false`, `is_hidden == false`
+    /// and `is_movable == false`. Those defaults are a failed read, not the
+    /// application's answer (ADR-0032): reading them as facts both skipped
+    /// parked windows silently and rewrote the frame of a minimized window.
+    ///
+    /// When the snapshot cannot describe the window, name it directly:
+    /// [`WindowReading::live_window_read_now`] bypasses the snapshot
+    /// generation and asks only this window's owner. A direct read that fails
+    /// falls back to the snapshot's shape so the caller still attempts the
+    /// write and counts a real failure instead of skipping the window.
+    fn restore_live_window(&self, window_id: WindowId) -> Option<LiveWindow> {
+        let snapshot = self.fresh_live_window(window_id).ok().flatten();
+        match snapshot {
+            Some(window) if !window.has_accessibility_facts() => {
+                match self.desktop.live_window_read_now(window_id) {
+                    Ok(Some(read)) => Some(read.live),
+                    Ok(None) => None,
+                    Err(_) => Some(window),
+                }
+            }
+            other => other,
+        }
     }
 }
 

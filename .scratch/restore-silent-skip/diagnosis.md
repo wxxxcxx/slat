@@ -139,3 +139,27 @@ system_probe=passed
   `launch registration did not report existing windows as appeared: missing [...]`，
   重跑即过；与 restore 无关（失败发生在 case 之前）。
 - `RM-WRITE-001` 偶发 `AX attribute AXWindows timed out`，重跑即过。
+
+## 8. 收尾验证暴露的回归：最小化窗口被移动（49760c23 引入，已修）
+
+在 `49760c23` 上跑 `real-machine-regression run --suite core` 时，RM-RESTORE-001 在
+`probe_restore_skip_boundaries` 的最小化边界失败：
+
+```
+minimized helper was treated as unrestored or moved:
+before=(1919,256) 600x600  after=(610,306) 700x550  count=0
+```
+
+`must_leave_alone` 依赖 `is_minimized`，而它同样来自快照里的 AX 事实。最小化窗口不在
+`AXWindows` 的「在屏」子集里，快照于是 `facts: None`、`is_minimized=false`；
+§4 的修复让它从「被静默跳过」变成「被写入」，于是被搬到居中恢复帧。
+（此前该边界只是**碰巧**通过：旧代码把同一缺失读成 `is_movable=false` 而跳过。）
+
+修法：`restore_window` 先用 `restore_live_window` 取事实——快照没有 AX 事实时，
+用 `WindowReading::live_window_read_now` 按窗口身份直读该应用（绕过快照代次，
+ADR-0032 的 Live Fact）。直读失败才退回快照形状，仍然尝试写入并计真实失败。
+
+确定性测试：`graceful_restore_leaves_a_minimized_window_the_snapshot_cannot_describe`
+（fake 的 `ax_facts_missing` + `is_minimized=true` 同时模拟「快照读不到 / 应用说自己最小化」），
+先红（`writes` 3 vs 2）后绿。
+

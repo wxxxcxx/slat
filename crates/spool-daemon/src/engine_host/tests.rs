@@ -10236,6 +10236,55 @@ fn graceful_restore_counts_a_managed_offscreen_window_whose_write_does_not_land(
     );
 }
 
+/// A minimized window is not restore's to move, but the shared snapshot can
+/// stop describing it: `AXWindows` is scoped to the displayed Space's
+/// on-screen windows, and a minimized window is not on-screen. Its AX fields
+/// then sit at their defaults, so `is_minimized` reads false. Restore must ask
+/// the window's owner directly before rewriting the frame — RM-RESTORE-001
+/// caught this when the minimized boundary helper was moved to the centered
+/// restore frame instead of being left alone.
+#[test]
+fn graceful_restore_leaves_a_minimized_window_the_snapshot_cannot_describe() {
+    let (mut host, world, diagnostics) = host_with_state();
+    host.start();
+    let parked = Rect::new(2_000.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        world.frames.insert(WindowId(1), parked);
+        let window = world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap();
+        window.frame = Some(parked);
+        window.window.cg_bounds = Some(parked);
+        // The application reports the window minimized; the snapshot cannot
+        // enumerate it, so its AX defaults say otherwise.
+        window.is_minimized = true;
+        world.ax_facts_missing.insert(WindowId(1));
+    }
+    let writes = world.borrow().writes;
+    let before = diagnostics.0.borrow().len();
+
+    assert_eq!(host.graceful_restore(), 0);
+
+    assert_eq!(
+        world.borrow().writes,
+        writes,
+        "a minimized window must not be written"
+    );
+    assert_eq!(
+        world.borrow().frames[&WindowId(1)],
+        parked,
+        "a minimized window must keep the frame its application owns"
+    );
+    assert_eq!(
+        diagnostics.0.borrow().len(),
+        before,
+        "leaving a minimized window alone is not a failure"
+    );
+}
+
 #[test]
 fn a_managed_window_visible_on_a_secondary_display_is_left_alone() {
     let (mut host, world, diagnostics) = host_with_state();
