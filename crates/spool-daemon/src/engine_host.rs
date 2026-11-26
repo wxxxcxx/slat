@@ -3065,7 +3065,6 @@ where
     /// The platform filters by CG-bounds intersection, not by Space ownership
     /// (spec §2.1), so this list is a candidate set only.
     fn display_window_candidates(&self, display: &DisplayInfo) -> Result<Vec<Window>, String> {
-        let probe_window_ids = crate::debug_seam::system_probe_window_ids();
         let windows = self
             .desktop
             .windows(
@@ -3078,9 +3077,7 @@ where
             .into_iter()
             .filter(|window| {
                 window.layer == WindowLayer::Normal
-                    && probe_window_ids
-                        .as_ref()
-                        .is_none_or(|ids| ids.contains(&window.id))
+                    && crate::debug_seam::system_probe_allows_window(window)
                     && seen.insert(window.id)
             })
             .collect())
@@ -3532,17 +3529,12 @@ where
             .iter()
             .map(spool_domain::LiveWindow::id)
             .collect::<BTreeSet<_>>();
-        let probe_window_ids = crate::debug_seam::system_probe_window_ids();
         let all_open = self
             .desktop
             .windows(WindowFilterOptions::all(), None)
             .map_err(|error| error.to_string())?
             .into_iter()
-            .filter(|window| {
-                probe_window_ids
-                    .as_ref()
-                    .is_none_or(|ids| ids.contains(&window.id))
-            })
+            .filter(crate::debug_seam::system_probe_allows_window)
             .collect::<Vec<_>>();
         let all_open_ids = all_open
             .iter()
@@ -3880,7 +3872,7 @@ where
             return;
         }
         for live in self.rule_candidate_live_windows(display) {
-            self.evaluate_rule_for_window(&live);
+            self.evaluate_rule_for_window(&live, display.current_space);
         }
         self.schedule_pending_rule_moves();
     }
@@ -3939,9 +3931,13 @@ where
         };
         let window_ids = windows
             .into_iter()
-            .filter(|window| window.layer == WindowLayer::Normal)
+            .filter(|window| {
+                window.layer == WindowLayer::Normal
+                    && crate::debug_seam::system_probe_allows_window(window)
+            })
             .map(|window| window.id)
             .collect::<Vec<_>>();
+        let visible_space = display.current_space;
         self.desktop
             .live_windows(&window_ids)
             .into_iter()
@@ -3951,10 +3947,26 @@ where
                 // conclusion; no decision is recorded (ADR-0032).
                 Ok(None) | Err(_) => None,
             })
+            // Only this Visible Space's windows are rule candidates; a
+            // minimized window stays one wherever it lives (Q16). A window on
+            // another Space must not earn a Decision or enter the session
+            // first-seen ledger: that semantic is settled elsewhere
+            // (Q15/ADR-0017).
+            .filter(|live| match self.desktop.spaces_of_window(live.id()) {
+                Ok(Some(spaces)) if !spaces.is_empty() => {
+                    live.is_minimized || visible_space.is_some_and(|space| spaces.contains(&space))
+                }
+                Ok(Some(_)) => live.is_minimized,
+                Ok(None) | Err(_) => live.is_minimized || live.window.is_on_screen,
+            })
             .collect()
     }
 
-    fn evaluate_rule_for_window(&mut self, live: &spool_domain::LiveWindow) {
+    fn evaluate_rule_for_window(
+        &mut self,
+        live: &spool_domain::LiveWindow,
+        visible_space: Option<SpaceId>,
+    ) {
         let window_id = live.id();
         if let Some(decision) = self.rule_decisions.get(window_id).cloned() {
             self.retry_deferred_rule_action(window_id, &decision, live);
@@ -3984,8 +3996,9 @@ where
                     action,
                 };
                 if live.is_layout_writable() {
-                    self.apply_rule_action(window_id, rule);
+                    self.apply_rule_action(window_id, rule, visible_space);
                 } else {
+                    self.remember_rule_move_origin(window_id, visible_space);
                     self.defer_rule_action(window_id, &rule, RULE_WINDOW_NOT_WRITABLE);
                 }
             }
@@ -4015,7 +4028,7 @@ where
                 self.apply_action_class_override(window_id, rule.action);
                 self.rule_decisions.mark_pending(window_id, None);
             } else {
-                self.apply_rule_action(window_id, rule.clone());
+                self.apply_rule_action(window_id, rule.clone(), None);
             }
         }
     }
@@ -4034,12 +4047,18 @@ where
     /// container identity classification establishes: it is recorded as
     /// `Pending` and dispatched by [`Self::apply_pending_rule_actions`] after
     /// the pass has adopted every Visible Space (spec §动作的应用路径).
-    fn apply_rule_action(&mut self, window_id: WindowId, rule: RuleRef) {
+    fn apply_rule_action(
+        &mut self,
+        window_id: WindowId,
+        rule: RuleRef,
+        visible_space: Option<SpaceId>,
+    ) {
         self.apply_action_class_override(window_id, rule.action);
         if rule.action.is_move() {
-            // The Space the window is in now is the origin every later tick
-            // compares against: a user move during Deferred must win.
-            self.remember_rule_move_origin(window_id);
+            // The Visible Space the rule was decided in is the origin every
+            // later tick compares against: a user move during Deferred must
+            // win, while a Space transition's leaving Space must not.
+            self.remember_rule_move_origin(window_id, visible_space);
             self.rule_decisions.insert(
                 window_id,
                 RuleDecision::Matched {
@@ -4066,7 +4085,7 @@ where
     /// A Deferred action can wait across many ticks. Recording the window's
     /// live Space and engine container here is what lets the eventual apply
     /// notice that the user moved the window in the meantime (ADR-0032).
-    fn remember_rule_move_origin(&mut self, window_id: WindowId) {
+    fn remember_rule_move_origin(&mut self, window_id: WindowId, visible_space: Option<SpaceId>) {
         if self
             .rule_move_attempts
             .get(&window_id)
@@ -4074,19 +4093,13 @@ where
         {
             return;
         }
-        let origin = self
-            .desktop
-            .spaces_of_window(window_id)
-            .ok()
-            .flatten()
-            .and_then(|spaces| spaces.first().copied());
         let container = self
             .engine
             .window_container_id(window_id)
             .map(|(_, container)| container);
         let attempt = self.rule_move_attempts.entry(window_id).or_default();
         if attempt.source_space.is_none() {
-            attempt.source_space = origin;
+            attempt.source_space = visible_space;
         }
         if attempt.container.is_none() {
             attempt.container = container;
@@ -4095,9 +4108,6 @@ where
 
     /// Record `Deferred` without repeating the same diagnostic every pass.
     fn defer_rule_action(&mut self, window_id: WindowId, rule: &RuleRef, detail: &str) {
-        if rule.action.is_move() {
-            self.remember_rule_move_origin(window_id);
-        }
         let already_deferred = matches!(
             self.rule_decisions.get(window_id),
             Some(RuleDecision::Matched {
@@ -4333,7 +4343,13 @@ where
 
         let attempt = match self.rule_move_attempts.get(&window_id).copied() {
             Some(attempt) if attempt.source_space.is_some() => {
-                let source_matches = attempt.source_space == Some(source_space);
+                // Once the platform write is dispatched, the engine source is
+                // the Space the write started from and must still match. A
+                // Deferred attempt only records the Visible Space it was
+                // decided in; the engine may still be reclassifying after a
+                // Space transition, which is not a user action.
+                let source_matches =
+                    !attempt.dispatched || attempt.source_space == Some(source_space);
                 let layer_matches = attempt
                     .container
                     .is_none_or(|stored| same_container_kind(stored, container));
@@ -4396,10 +4412,22 @@ where
             }
             return None;
         }
-        if !live_spaces.contains(&source_space) {
-            // Neither the target nor the recorded source: the user moved the
-            // window while the rule was waiting, deferred or dispatched.
+        let origin = attempt.source_space.unwrap_or(source_space);
+        if !live_spaces.contains(&origin) {
+            // Neither the target nor the Space the rule was decided in: the
+            // user moved the window while the rule was waiting, deferred or
+            // dispatched.
             self.abandon_rule_action(window_id, rule);
+            return None;
+        }
+        if !live_spaces.contains(&source_space) {
+            // The engine still models the old Space after a transition. Let
+            // the next pass reclassify it instead of overriding the user.
+            self.defer_rule_action(
+                window_id,
+                rule,
+                "engine Space does not match live membership yet",
+            );
             return None;
         }
 

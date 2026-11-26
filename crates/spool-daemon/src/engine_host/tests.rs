@@ -23524,6 +23524,159 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
 }
 
 #[test]
+fn a_background_space_window_never_gets_a_decision_or_first_seen_claim() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                first_window_of_app: Some(true),
+                ..Default::default()
+            },
+            RuleAction::Floating,
+        )]),
+    );
+    host.start();
+    let background = scripted_window(2);
+    let shared_pid = background.window.pid;
+    let mut visible = scripted_window(3);
+    visible.window.pid = shared_pid;
+    {
+        let desktop_state = desktop.state();
+        let mut state = desktop_state.borrow_mut();
+        // A platform adapter that enumerates every window and leaves the
+        // Space decision to the caller.
+        state.ignore_display_space_filter = true;
+        state.windows.push(background);
+        state.windows.push(visible);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(2)]);
+        state.window_spaces.insert(WindowId(3), vec![SpaceId(1)]);
+    }
+    host.sync_windows();
+
+    assert!(
+        !host.rule_decisions.contains(WindowId(2)),
+        "a window on a background Space is not a rule candidate"
+    );
+    assert_eq!(
+        host.first_window_by_pid.get(&shared_pid),
+        Some(&WindowId(3)),
+        "the background window never claims first-seen only to make the visible one miss"
+    );
+    assert_eq!(managed_layers(&host, WindowId(3)), (false, true));
+}
+
+#[test]
+fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(
+        scenario,
+        rule_set(vec![window_rule(
+            RuleMatch {
+                app_name: Some("Scripted".into()),
+                ..Default::default()
+            },
+            space_index_action(2),
+        )]),
+    );
+    host.start();
+    let mut fullscreen = scripted_window(2);
+    fullscreen.is_full_screen = true;
+    desktop.state().borrow_mut().windows.push(fullscreen);
+    // A transition reports the leaving Space first, then the visible one.
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![SpaceId(2), SpaceId(1)]);
+    host.sync_windows();
+    assert_eq!(
+        host.rule_decisions
+            .get(WindowId(2))
+            .and_then(RuleDecision::application),
+        Some(RuleApplication::Deferred)
+    );
+
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .is_full_screen = false;
+    host.sync_windows();
+
+    assert_ne!(
+        host.rule_decisions
+            .get(WindowId(2))
+            .and_then(RuleDecision::application),
+        Some(RuleApplication::UserOverridden),
+        "the leaving Space in a transition is not a user move"
+    );
+}
+
+#[test]
+fn a_follow_verification_failure_restores_the_source_space() {
+    let scenario = scripted_scenario(&[1]);
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_rules(scenario, RuleSet::empty());
+    host.start();
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .push(scripted_window(2));
+    host.sync_windows();
+
+    // A confirmed move is already committed; only the follow verification
+    // fails because the live membership read does not answer.
+    let source_space = SpaceId(1);
+    let target_space = SpaceId(2);
+    host.engine.ensure_space(target_space);
+    let (_, container) = host
+        .engine
+        .window_container_id(WindowId(2))
+        .expect("the classified window has a container");
+    let _ = host.engine.move_container_to_space(
+        source_space,
+        target_space,
+        container,
+        Rect::default(),
+        false,
+    );
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(2), vec![target_space]);
+    desktop
+        .state()
+        .borrow_mut()
+        .unreadable_window_spaces
+        .insert(WindowId(2));
+    let display = desktop.state().borrow().displays[0].clone();
+
+    let followed =
+        host.follow_rule_move(WindowId(2), source_space, &display, target_space, &display);
+
+    assert!(!followed, "the verification did not confirm the window");
+    assert_eq!(
+        desktop.state().borrow().current_space,
+        source_space,
+        "a failed follow verification restores the source display"
+    );
+    assert_eq!(host.engine.current_space(), Some(source_space));
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(target_space),
+        "restoring the display never undoes the confirmed move"
+    );
+}
+
+#[test]
 fn application_launch_attaches_observation_in_the_launch_batch() {
     let (mut host, _world, _diagnostics, observer) = host_with_state_and_config_and_observer(
         LayoutConfig::default(),

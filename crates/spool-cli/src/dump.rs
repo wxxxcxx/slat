@@ -346,6 +346,19 @@ pub(crate) mod tests {
     use super::*;
     use spool_ipc::DumpSpace;
 
+    #[test]
+    fn rule_result_renders_the_failure_detail() {
+        let mut window = tiling_window(7, 0, false);
+        assert_eq!(super::rule_result_label(&window), "ruleResult=-");
+        window.rule_application = Some("failed".into());
+        assert_eq!(super::rule_result_label(&window), "ruleResult=failed");
+        window.rule_detail = Some("Space index out of range: display owns 2 Spaces".into());
+        assert_eq!(
+            super::rule_result_label(&window),
+            "ruleResult=failed (Space index out of range: display owns 2 Spaces)"
+        );
+    }
+
     fn rect(x: f64, y: f64, width: f64, height: f64) -> DumpRect {
         DumpRect::new(x, y, width, height)
     }

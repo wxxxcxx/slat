@@ -116,7 +116,27 @@ pub(super) fn spawn_probe_daemon_with_windows(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
-    spawn_probe_daemon(daemon, window_ids, root, socket, false, None)
+    spawn_probe_daemon(daemon, window_ids, root, socket, false, None, None)
+}
+
+/// Spawn a probe daemon that also manages windows the helper creates after
+/// startup, identified by the helper pid rather than by a startup id set.
+pub(super) fn spawn_rule_probe_daemon(
+    daemon: &Path,
+    window_ids: &[WindowId],
+    helper_pid: spool_domain::ProcessId,
+    root: &Path,
+    socket: &Path,
+) -> Result<Child, ProbeFailure> {
+    spawn_probe_daemon(
+        daemon,
+        window_ids,
+        root,
+        socket,
+        false,
+        None,
+        Some(helper_pid),
+    )
 }
 
 pub(super) fn spawn_probe_daemon_with_engine_loop_stall(
@@ -133,6 +153,7 @@ pub(super) fn spawn_probe_daemon_with_engine_loop_stall(
         socket,
         false,
         Some(stall_milliseconds),
+        None,
     )
 }
 
@@ -142,7 +163,7 @@ pub(super) fn spawn_focus_display_probe_daemon(
     root: &Path,
     socket: &Path,
 ) -> Result<Child, ProbeFailure> {
-    spawn_probe_daemon(daemon, window_ids, root, socket, true, None)
+    spawn_probe_daemon(daemon, window_ids, root, socket, true, None, None)
 }
 
 fn spawn_probe_daemon(
@@ -152,6 +173,7 @@ fn spawn_probe_daemon(
     socket: &Path,
     focus_display_probe: bool,
     engine_loop_stall_milliseconds: Option<u64>,
+    helper_pid: Option<spool_domain::ProcessId>,
 ) -> Result<Child, ProbeFailure> {
     let output = std::fs::File::create(root.join("daemon.out"))
         .map_err(|error| format!("create daemon output: {error}"))?;
@@ -174,6 +196,9 @@ fn spawn_probe_daemon(
         );
     if focus_display_probe {
         command.env("SPOOL_FOCUS_DISPLAY_PROBE", "1");
+    }
+    if let Some(helper_pid) = helper_pid {
+        command.env("SPOOL_SYSTEM_PROBE_HELPER_PID", helper_pid.0.to_string());
     }
     if let Some(milliseconds) = engine_loop_stall_milliseconds {
         command.env(

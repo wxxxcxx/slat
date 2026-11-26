@@ -45,6 +45,10 @@ pub struct ScriptedDesktopState {
     /// One outcome per `switch_space` call, consumed in order; the call after
     /// the script runs out answers `Switched`.
     pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
+    /// When true the display-scoped `windows` query ignores Space membership,
+    /// like a platform adapter that enumerates every window and leaves the
+    /// Space decision to the caller.
+    pub ignore_display_space_filter: bool,
     pub displays: Vec<DisplayInfo>,
     pub current_space: SpaceId,
     pub pointer: spool_domain::Point,
@@ -70,6 +74,7 @@ impl Default for ScriptedDesktopState {
             unreadable_window_spaces: std::collections::BTreeSet::new(),
             unreadable_live_windows: std::collections::BTreeSet::new(),
             space_switch_outcomes: std::collections::VecDeque::new(),
+            ignore_display_space_filter: false,
             displays: vec![DisplayInfo {
                 id: DisplayId("scripted-display".into()),
                 frame: Rect::new(0.0, 0.0, 1440.0, 900.0),
@@ -137,12 +142,13 @@ impl WindowReading for ScriptedDesktop {
             .iter()
             .filter(|window| {
                 filter.allows_metadata(&window.window, ProcessId(i32::MAX))
-                    && display_space.is_none_or(|space| {
-                        state
-                            .window_spaces
-                            .get(&window.id())
-                            .is_none_or(|spaces| spaces.contains(&space))
-                    })
+                    && (state.ignore_display_space_filter
+                        || display_space.is_none_or(|space| {
+                            state
+                                .window_spaces
+                                .get(&window.id())
+                                .is_none_or(|spaces| spaces.contains(&space))
+                        }))
             })
             .map(|window| window.window.clone())
             .collect())

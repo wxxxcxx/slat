@@ -187,7 +187,7 @@ where
         // rule's floating/ignore verdict must never be pre-empted by a tiled
         // write. Evaluating them here keeps the order the reconcile uses; a
         // policy that could not answer defers the whole window to the pass.
-        if !self.evaluate_appeared_window_rules(window_id, &read.live) {
+        if !self.evaluate_appeared_window_rules(window_id, space, &read.live) {
             return;
         }
         let Some(class) =
@@ -277,6 +277,7 @@ where
     fn evaluate_appeared_window_rules(
         &mut self,
         window_id: WindowId,
+        visible_space: spool_domain::SpaceId,
         live: &spool_domain::LiveWindow,
     ) -> bool {
         // The bundled default has no rules, and the settled pass then pays no
@@ -294,7 +295,7 @@ where
         // The pass evaluates the whole display; this path evaluates only the
         // window it holds. Any other window keeps its existing decision and is
         // reached by the pass, so nothing is skipped, only reordered.
-        self.evaluate_rule_for_window(live);
+        self.evaluate_rule_for_window(live, Some(visible_space));
         // An unresolved rule (a required fact unreadable) records no decision.
         // The fast path must not guess one from a write.
         self.rule_decisions.get(window_id).is_some()

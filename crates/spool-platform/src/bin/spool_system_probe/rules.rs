@@ -1,0 +1,430 @@
+//! RM-RULES-001: a real window rule places a newly created helper window into
+//! a target Space and slot, and a rule that cannot resolve its target leaves
+//! the window in place with a readable failure.
+
+use super::restore_probes::{
+    probe_socket_path, send_probe_rpc, spawn_rule_probe_daemon, wait_for_child_exit,
+    wait_for_live_socket, wait_for_log_stage,
+};
+use super::*;
+
+const RULES_RPC_TIMEOUT: Duration = Duration::from_secs(5);
+const RULES_RESULT_TIMEOUT: Duration = Duration::from_secs(15);
+const RULES_START_TIMEOUT: Duration = Duration::from_secs(8);
+
+const SUCCESS_TITLE: &str = "Spool Rules Probe Success";
+const FAILURE_TITLE: &str = "Spool Rules Probe Failure";
+
+/// The Space preparation a rule case needs before the fixture launches.
+pub(super) enum RuleSpacePrep {
+    /// The desktop is on a readable user Space; `original` is where it was.
+    Ready { original: SpaceId },
+    /// The environment cannot host the case; the runner records BLOCKED.
+    Skip(String),
+}
+
+/// Leave a fullscreen Space and require two user Spaces.
+///
+/// `AXWindows` only lists the active Space, so a helper window created on a
+/// user Space is unreadable while a fullscreen Space is current. The case
+/// switches to a user Space first (restoring the original afterwards) and
+/// records BLOCKED when the display cannot offer a source and a target.
+pub(super) fn prepare_rule_space(desktop: &SystemDesktop) -> Result<RuleSpacePrep, ProbeFailure> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+    let Some(display) = displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+    else {
+        return Ok(RuleSpacePrep::Skip(
+            "multi-space: no active display reported".into(),
+        ));
+    };
+    let Some(spaces) = display.spaces.as_ref() else {
+        return Ok(RuleSpacePrep::Skip(
+            "multi-space: the active display's Space inventory is unreadable".into(),
+        ));
+    };
+    let Some(original) = display.current_space else {
+        return Ok(RuleSpacePrep::Skip(
+            "multi-space: the active display reported no current Space".into(),
+        ));
+    };
+    let user_spaces = spaces
+        .iter()
+        .filter(|space| space.kind == SpaceType::UserDesktop)
+        .collect::<Vec<_>>();
+    if user_spaces.len() < 2 {
+        return Ok(RuleSpacePrep::Skip(format!(
+            "multi-space: display {} lists {} user Space(s); a source and a target are required",
+            display.id.0,
+            user_spaces.len()
+        )));
+    }
+    let on_user_space = user_spaces.iter().any(|space| space.id == original);
+    if !on_user_space {
+        let target = user_spaces[0].id;
+        let outcome = desktop.switch_space(target, &display.id);
+        pump_main_loop(Duration::from_millis(700));
+        let landed = desktop.current_space(&display.id).ok().flatten() == Some(target)
+            && desktop.active_space().ok().flatten() == Some(target);
+        if !landed {
+            return Ok(RuleSpacePrep::Skip(format!(
+                "multi-space: could not leave the non-user Space #{} for #{} (switch {outcome:?})",
+                original.0, target.0
+            )));
+        }
+        probe_log!(
+            "rules_space_prepared=switched original:{} prepared:{} outcome:{outcome:?}",
+            original.0,
+            target.0
+        );
+    }
+    Ok(RuleSpacePrep::Ready { original })
+}
+
+/// Best-effort return to the Space the user was on before the case.
+pub(super) fn restore_rule_space(desktop: &SystemDesktop, original: SpaceId) {
+    let Ok(displays) = desktop.displays() else {
+        return;
+    };
+    let Some(display) = displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+    else {
+        return;
+    };
+    if display.current_space == Some(original) {
+        return;
+    }
+    let outcome = desktop.switch_space(original, &display.id);
+    pump_main_loop(Duration::from_millis(700));
+    probe_log!(
+        "rules_space_restored=space:{} outcome:{outcome:?} observed:{:?}",
+        original.0,
+        desktop.current_space(&display.id).ok().flatten()
+    );
+}
+
+pub(super) fn probe_window_rules(
+    desktop: &SystemDesktop,
+    fixture_window_ids: &[WindowId],
+    helper_pid: ProcessId,
+    root: &Path,
+) -> Result<ProbeOutcome, ProbeFailure> {
+    let displays = desktop
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("display enumeration: {error}")))?;
+    let display = displays
+        .iter()
+        .find(|display| display.is_active)
+        .or_else(|| displays.first())
+        .ok_or_else(|| ProbeFailure::Failed("no active display reported".into()))?;
+    let source_space = display.current_space.ok_or_else(|| {
+        ProbeFailure::Failed("the active display reported no current Space".into())
+    })?;
+    let Some(spaces) = display.spaces.as_ref() else {
+        return Ok(ProbeOutcome::Skipped(
+            "multi-space: the active display's Space inventory is unreadable".into(),
+        ));
+    };
+    // The first user desktop that is not the current Space, with its 1-based
+    // ordinal in this display's own list. The rule's `index` resolves on the
+    // window's Owner Display, so this is exactly the target it will name.
+    let Some((target_index, target_space)) = spaces
+        .iter()
+        .enumerate()
+        .find(|(_, space)| space.kind == SpaceType::UserDesktop && space.id != source_space)
+        .map(|(position, space)| (position + 1, space.id))
+    else {
+        return Ok(ProbeOutcome::Skipped(format!(
+            "multi-space: display {} lists no non-current user Space (source #{})",
+            display.id.0, source_space.0
+        )));
+    };
+    probe_log!(
+        "rules_target=index:{target_index} space:{} source:{} display:{} spaces:{:?}",
+        target_space.0,
+        source_space.0,
+        display.id.0,
+        spaces.iter().map(|space| space.id.0).collect::<Vec<_>>()
+    );
+
+    let config = format!(
+        r#"keys = {{}}
+windowRules = {{
+  rules = {{
+    {{ name = "rules-success", match = {{ title = "{SUCCESS_TITLE}" }}, action = {{ space = {{ index = {target_index} }}, slot = 1 }} }},
+    {{ name = "rules-failure", match = {{ title = "{FAILURE_TITLE}" }}, action = {{ space = {{ index = 99 }} }} }},
+  }},
+}}
+"#
+    );
+    fs::write(root.join("init.lua"), config)
+        .map_err(|error| format!("write rule probe config: {error}"))?;
+
+    let socket = probe_socket_path("rules");
+    let daemon_path = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
+        .map(PathBuf::from)
+        .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
+    let mut daemon =
+        spawn_rule_probe_daemon(&daemon_path, fixture_window_ids, helper_pid, root, &socket)?;
+
+    let result = run_rule_phases(
+        desktop,
+        root,
+        &socket,
+        source_space,
+        target_space,
+        target_index,
+        helper_pid,
+    );
+
+    let _ = send_probe_rpc(
+        &socket,
+        r#"{"id":"rules-quit","method":"quit"}"#,
+        RULES_RPC_TIMEOUT,
+    );
+    let _ = wait_for_child_exit(&mut daemon, Duration::from_secs(8));
+    let _ = fs::remove_file(&socket);
+    result
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_rule_phases(
+    desktop: &SystemDesktop,
+    root: &Path,
+    socket: &Path,
+    source_space: SpaceId,
+    target_space: SpaceId,
+    target_index: usize,
+    _helper_pid: ProcessId,
+) -> Result<ProbeOutcome, ProbeFailure> {
+    wait_for_live_socket(socket, RULES_START_TIMEOUT)?;
+    wait_for_log_stage(
+        &root.join("daemon.log"),
+        "run_loop_enter",
+        RULES_START_TIMEOUT,
+    )?;
+    wait_for_initial_reconcile(socket)?;
+
+    // Phase 1: a new helper window lands in the target Space at slot 1.
+    let success_id = create_helper_window(root, SUCCESS_TITLE)?;
+    probe_log!("rules_success_window={}", success_id.0);
+    let applied = wait_for_rule_window(
+        socket,
+        success_id,
+        source_space,
+        Some((target_space, target_index)),
+        false,
+    )?;
+    let live_spaces = live_spaces_of(desktop, success_id)?;
+    if !live_spaces.contains(&target_space) || live_spaces.contains(&source_space) {
+        return Err(ProbeFailure::Failed(format!(
+            "rule-moved window #{} reports live Spaces {live_spaces:?}; expected #{} and not #{}",
+            success_id.0, target_space.0, source_space.0
+        )));
+    }
+    let active = desktop
+        .active_space()
+        .map_err(|error| ProbeFailure::Failed(format!("active Space read: {error}")))?;
+    if active != Some(source_space) {
+        return Err(ProbeFailure::Failed(format!(
+            "a follow=false rule move changed the active Space: expected #{}, got {active:?}",
+            source_space.0
+        )));
+    }
+    probe_log!(
+        "rules_success=applied space:{} slot:{:?} live_spaces:{live_spaces:?} active_space:{}",
+        target_space.0,
+        applied.get("slot").and_then(|slot| slot.as_u64()),
+        source_space.0
+    );
+
+    // Phase 2: an out-of-range index fails, and the window stays put.
+    let failure_id = create_helper_window(root, FAILURE_TITLE)?;
+    probe_log!("rules_failure_window={}", failure_id.0);
+    let failed = wait_for_rule_window(socket, failure_id, source_space, None, true)?;
+    let detail = failed
+        .get("ruleDetail")
+        .and_then(|detail| detail.as_str())
+        .unwrap_or_default();
+    if !detail.contains("out of range") {
+        return Err(ProbeFailure::Failed(format!(
+            "failed rule decision did not carry the readable out-of-range reason: {detail:?}"
+        )));
+    }
+    let failure_spaces = live_spaces_of(desktop, failure_id)?;
+    if !failure_spaces.contains(&source_space) {
+        return Err(ProbeFailure::Failed(format!(
+            "a failed rule move took window #{} off its source Space: live {failure_spaces:?}",
+            failure_id.0
+        )));
+    }
+    if failure_spaces.contains(&target_space) {
+        return Err(ProbeFailure::Failed(format!(
+            "a failed rule move still reached the target Space: live {failure_spaces:?}"
+        )));
+    }
+    probe_log!(
+        "rules_failure=failed space:{} detail:{detail:?} live_spaces:{failure_spaces:?}",
+        source_space.0
+    );
+
+    Ok(ProbeOutcome::Passed)
+}
+
+fn wait_for_initial_reconcile(socket: &Path) -> Result<(), ProbeFailure> {
+    let deadline = Instant::now() + RULES_RESULT_TIMEOUT;
+    while Instant::now() < deadline {
+        let response = send_probe_rpc(
+            socket,
+            r#"{"id":"rules-initial-status","method":"status"}"#,
+            RULES_RPC_TIMEOUT,
+        )?;
+        let value: serde_json::Value = serde_json::from_str(&response).map_err(|error| {
+            ProbeFailure::Failed(format!("parse initial status: {error}: {response}"))
+        })?;
+        let data = value.get("data").unwrap_or(&value);
+        let completed = data
+            .pointer("/engineLoop/completedReconciles")
+            .or_else(|| data.get("completedReconciles"))
+            .and_then(|count| count.as_u64())
+            .unwrap_or(0);
+        if completed >= 1 {
+            return Ok(());
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Err(ProbeFailure::Failed(
+        "the rule daemon never completed its baseline reconcile".into(),
+    ))
+}
+
+/// Ask the helper to create one window titled `title` and return its id.
+fn create_helper_window(root: &Path, title: &str) -> Result<WindowId, ProbeFailure> {
+    let trigger = root.join("rule-create-window");
+    let id_path = root.join("rule-new-window-id");
+    let _ = fs::remove_file(&id_path);
+    fs::write(&trigger, format!("{title}\n"))
+        .map_err(|error| format!("write rule fixture trigger: {error}"))?;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while Instant::now() < deadline {
+        if let Ok(text) = fs::read_to_string(&id_path) {
+            let raw = text.trim();
+            if let Ok(id) = raw.parse::<u32>() {
+                let _ = fs::remove_file(&id_path);
+                return Ok(WindowId(id));
+            }
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    let _ = fs::remove_file(&trigger);
+    Err(ProbeFailure::Failed(format!(
+        "the rule fixture helper did not create {title:?}"
+    )))
+}
+
+fn live_spaces_of(
+    desktop: &SystemDesktop,
+    window_id: WindowId,
+) -> Result<Vec<SpaceId>, ProbeFailure> {
+    match desktop.spaces_of_window(window_id) {
+        Ok(Some(spaces)) => Ok(spaces),
+        Ok(None) => Err(ProbeFailure::Failed(format!(
+            "window #{} reported no Space membership",
+            window_id.0
+        ))),
+        Err(error) => Err(ProbeFailure::Failed(format!(
+            "window #{} Space membership read: {error}",
+            window_id.0
+        ))),
+    }
+}
+
+/// Poll the daemon dump until the rule decision reaches the expected terminal
+/// state. `target` is `(space, index)` for the success phase and `None` for
+/// the failure phase, which only checks the decision and its detail.
+fn wait_for_rule_window(
+    socket: &Path,
+    window_id: WindowId,
+    source_space: SpaceId,
+    target: Option<(SpaceId, usize)>,
+    expect_failed: bool,
+) -> Result<serde_json::Value, ProbeFailure> {
+    let deadline = Instant::now() + RULES_RESULT_TIMEOUT;
+    let mut last = String::from("window absent from dump");
+    while Instant::now() < deadline {
+        let response = send_probe_rpc(
+            socket,
+            r#"{"id":"rules-dump","method":"dump"}"#,
+            RULES_RPC_TIMEOUT,
+        )?;
+        let value: serde_json::Value = serde_json::from_str(&response).map_err(|error| {
+            ProbeFailure::Failed(format!("parse rule dump: {error}: {response}"))
+        })?;
+        let data = value.get("data").unwrap_or(&value);
+        if let Some(window) = dump_window(data, window_id) {
+            let application = window
+                .get("ruleApplication")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            let space = window.get("spaceId").and_then(|value| value.as_u64());
+            let slot = window.get("slot").and_then(|value| value.as_u64());
+            let detail = window
+                .get("ruleDetail")
+                .and_then(|value| value.as_str())
+                .unwrap_or_default();
+            last = format!(
+                "application:{application} space:{space:?} slot:{slot:?} detail:{detail:?}"
+            );
+            match target {
+                Some((target_space, target_index))
+                    if application == "applied"
+                        && space == Some(target_space.0)
+                        && slot == Some((target_index - 1) as u64) =>
+                {
+                    return Ok(window.clone());
+                }
+                None if expect_failed
+                    && application == "failed"
+                    && space == Some(source_space.0) =>
+                {
+                    return Ok(window.clone());
+                }
+                Some(_) | None => {}
+            }
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Err(ProbeFailure::Failed(format!(
+        "window #{} did not reach the expected rule decision; last dump row: {last}",
+        window_id.0
+    )))
+}
+
+fn dump_window(data: &serde_json::Value, window_id: WindowId) -> Option<&serde_json::Value> {
+    data.get("displays")?
+        .as_array()?
+        .iter()
+        .flat_map(|display| {
+            display
+                .get("spaces")
+                .and_then(|spaces| spaces.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .flat_map(|space| {
+            space
+                .get("windows")
+                .and_then(|windows| windows.as_array())
+                .into_iter()
+                .flatten()
+        })
+        .find(|window| {
+            window.get("windowId").and_then(|id| id.as_u64()) == Some(window_id.0 as u64)
+        })
+}

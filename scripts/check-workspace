@@ -265,6 +265,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub space_moves: Vec<(Vec<WindowId>, SpaceId)>,",
         "pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,",
         "pub stage_manager: FakeStageManager,",
+        "pub ignore_display_space_filter: bool,",
         "pub unreadable_live_windows: std::collections::BTreeSet<WindowId>,",
         "pub unreadable_window_spaces: std::collections::BTreeSet<WindowId>,",
         "pub struct FakeStageManager {",
