@@ -17,7 +17,7 @@
     {
       "command": "cargo test -p spool-platform",
       "status": "PASS",
-      "detail": "lib 187 passed, probe/bin 91 passed, standin_first_present_band harness PASS (unchanged from ticket 01)"
+      "detail": "lib 194 passed (main's Underlay merge added 7), probe/bin 91 passed, standin_first_present_band harness PASS"
     },
     {
       "command": "./scripts/check",
@@ -30,8 +30,9 @@
     "spool-daemon_tests_base_07859ff1": 527,
     "spool-daemon_tests_now": 531,
     "spool-platform_tests_base_07859ff1": 278,
-    "spool-platform_tests_now": 278,
-    "explanation": "Only additions. No existing test was removed, renamed or merged, so the test ledger needs no update."
+    "spool-platform_tests_now": 285,
+    "explanation": "Only additions. No existing test was removed, renamed or merged, so the test ledger needs no update.",
+    "spool-platform_note": "counted after rebasing onto 95066364 (main's Underlay work added 7 declarations); spool-platform has no declaration change from this ticket"
   },
   "real_machine": "pending: target window on another Space / minimized / off screen keeps the proxy after a presentation ends. Deferred to ticket 07."
 }
