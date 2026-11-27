@@ -174,10 +174,15 @@ where
             .target_display_in(&displays)
             .map(|display| self.split_handle_placements_for(&display))
             .unwrap_or_default();
-        if self
-            .engine
-            .current_space()
-            .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
+        // The Underlay panel sits below normal windows, so only a click that
+        // actually reached a Spool window (Local) is a handle click. A click
+        // on a handle pixel covered by a window is delivered to that window
+        // and must not start a Split Handle drag (ADR-0038).
+        if origin == spool_domain::PointerOrigin::Local
+            && self
+                .engine
+                .current_space()
+                .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
         {
             self.split_handle_profile_changed = false;
             self.scheduler.set_gate(ReconcileGate::Dragging, false);

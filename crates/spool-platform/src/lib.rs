@@ -5,6 +5,7 @@ mod appkit;
 mod cg;
 mod hotkeys;
 mod input_shape;
+mod interaction_input;
 mod overlay;
 mod presentation;
 mod proxy;

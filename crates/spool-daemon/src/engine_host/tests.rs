@@ -12967,6 +12967,72 @@ fn a_rejected_layout_write_does_not_seed_geometry_echo() {
     );
 }
 
+/// ADR-0038 accepted that a handle pixel covered by a normal window is
+/// neither visible nor clickable. The panel's input shape no longer decides
+/// that alone: a click the WindowServer delivers to a covering window arrives
+/// as a Global event, and must not arm a Split Handle or Slot Drag gesture.
+/// Only a click that actually reached Spool (Local) may start one.
+#[test]
+fn a_click_delivered_elsewhere_does_not_start_a_handle_gesture() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    install_drag_tree(&mut host);
+    host.engine
+        .update_layout_config(|config| config.container_padding = 5.0);
+    let _ = host.scheduler.take_for_tick();
+
+    let split_point = Point::new(500.0, 400.0);
+    let writes_before = world.borrow().writes;
+    let interactive_before = world.borrow().interactive_writes;
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point: split_point,
+    });
+    assert!(
+        !host.split_handle_drag.is_active(),
+        "a click the WindowServer delivered to another window must not arm the Split Handle"
+    );
+    assert!(
+        host.slot_drag.is_none(),
+        "a click the WindowServer delivered to another window must not arm the Slot Drag"
+    );
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: split_point,
+    });
+    assert_eq!(
+        world.borrow().writes,
+        writes_before,
+        "a refused handle click must write no geometry"
+    );
+    assert_eq!(
+        world.borrow().interactive_writes,
+        interactive_before,
+        "a refused handle click must not take the interactive write path"
+    );
+
+    // The same pixel through Spool still arms the handle.
+    let slot_rect = slot_drag_handle(&host).handle_rect;
+    let slot_point = Point::new(
+        slot_rect.origin.x + slot_rect.size.width / 2.0,
+        slot_rect.origin.y + slot_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: slot_point,
+    });
+    assert!(
+        host.slot_drag.is_some(),
+        "a Local click on a visible handle still starts the Slot Drag"
+    );
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: slot_point,
+    });
+}
+
 #[test]
 fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mouse_up() {
     let (mut host, world, _) = host_with_state();

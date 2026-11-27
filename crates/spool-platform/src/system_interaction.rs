@@ -1,22 +1,22 @@
-//! Per-Space Floating interaction overlay adapter.
+//! Per-Space Floating Overlay adapter: transient feedback and the cursor.
 //!
-//! Every interactive handle (one Slot Drag Handle and every Split Handle
-//! boundary) is a `CALayer` in the same resident full-screen panel. The private
-//! input shape is the static union of those handle rectangles; the rest of the
-//! screen passes clicks through. All Apple objects stay in this crate.
+//! The Overlay panel carries only pure-drawing feedback (drag outlines, the
+//! maximized border, the split resize highlight). It owns no handles and
+//! installs no input shape; it is ordered in above normal windows and ignores
+//! the mouse, so every click passes through. Resident members — backdrop
+//! bands, the Slot Drag Handle and every Split Handle — live in the Underlay
+//! panel (ADR-0038). All Apple objects stay in this crate.
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSCursor, NSWindow, NSWindowStyleMask};
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
-    DiagnosticsReporting, DisplayAndSpaceReading, InteractionPresentationSpec,
-    InteractionPresenting, PointerCursor, Rect, SlotDragHandlePlacement, SpaceId,
-    SplitHandlePlacement, WindowId,
+    DiagnosticsReporting, DisplayAndSpaceReading, InteractionPresentationSpec, PointerCursor, Rect,
+    SpaceId, WindowId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
-use super::input_shape;
 use super::overlay::{
     AffinityVerdict, OverlayWindow, SpaceAffinity, visible_space_set, window_spaces,
 };
@@ -37,25 +37,13 @@ pub struct InteractionWindowAttributes {
     pub transient: bool,
     pub can_join_all_spaces: bool,
     pub ignores_cycle: bool,
-    /// The installed window-local shape in top-left points. Empty means every
-    /// click passes through.
-    pub input_shape_rects: Vec<Rect>,
-    /// Handle pills that contribute to the input shape.
-    pub interactive_layer_count: usize,
     /// Pure-drawing layers (drag outlines, maximized border); never clickable.
     pub decoration_layer_count: usize,
     /// Theoretical backing-store size of this full-screen surface.
     pub estimated_surface_bytes: u64,
 }
 
-/// The private input shape capability, proven once for the process.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum InputShapeCapability {
-    Supported,
-    Unsupported(String),
-}
-
-/// Production overlays for the Slot Drag Handle and every split handle.
+/// Production overlays for transient feedback, plus cursor coordination.
 pub struct SystemInteraction {
     marker: MainThreadMarker,
     /// One resident Floating overlay per Known Space. Space switches never
@@ -69,10 +57,11 @@ pub struct SystemInteraction {
     presentation: InteractionPresentationSpec,
     backdrop_presentation: BackdropPresentationSpec,
     diagnostics: Option<Box<dyn DiagnosticsReporting>>,
-    capability: InputShapeCapability,
-    /// A shape installed after the self-check failed. The overlay is retired
-    /// and never recreated: a stale region could eat clicks.
-    shape_failure: Option<String>,
+    /// The last overlay-creation failure. Drawing feedback is not allowed to
+    /// fail silently, but it also cannot block the Underlay's bands, so it is
+    /// reported on the daemon's `desktop` diagnostics instead of stopping the
+    /// presenter.
+    last_error: Option<String>,
     legacy_split_update_reported: bool,
 }
 
@@ -81,8 +70,6 @@ impl SystemInteraction {
         Self::create(presentation, BackdropPresentationSpec::default(), None)
     }
 
-    /// Composition-root entry: the same probe, recorded once on the daemon's
-    /// `desktop` diagnostics, and the backdrop spec the Floating surfaces use.
     pub fn new_with_diagnostics(
         presentation: InteractionPresentationSpec,
         backdrop_presentation: BackdropPresentationSpec,
@@ -99,13 +86,6 @@ impl SystemInteraction {
         let marker = MainThreadMarker::new().ok_or_else(|| {
             "interaction overlays must be created on the AppKit main thread".to_string()
         })?;
-        let capability = match &diagnostics {
-            Some(diagnostics) => capability(input_shape::ensure_supported_with_diagnostics(
-                marker,
-                diagnostics.as_ref(),
-            )),
-            None => capability(input_shape::ensure_supported(marker)),
-        };
         Ok(Self {
             marker,
             overlays: BTreeMap::new(),
@@ -114,20 +94,17 @@ impl SystemInteraction {
             presentation,
             backdrop_presentation,
             diagnostics,
-            capability,
-            shape_failure: None,
+            last_error: None,
             legacy_split_update_reported: false,
         })
     }
 
-    /// Per-Space overlay diagnostics: window, shape, and layer counts.
+    /// Per-Space overlay diagnostics: window facts and pure-drawing count.
     pub fn overlay_attributes(&self) -> Vec<InteractionWindowAttributes> {
         self.overlays
             .values()
             .map(|overlay| {
                 let mut attributes = window_attributes(overlay.window());
-                attributes.input_shape_rects = overlay.shape_rects().to_vec();
-                attributes.interactive_layer_count = overlay.interactive_layer_count();
                 attributes.decoration_layer_count = overlay.decoration_layer_count();
                 attributes.estimated_surface_bytes = overlay.estimated_surface_bytes();
                 attributes
@@ -153,8 +130,7 @@ impl SystemInteraction {
         )
     }
 
-    /// The daemon process's physical footprint, sampled on demand. The overlay
-    /// estimate is per Space; this is the real cost those estimates sit in.
+    /// The daemon process's physical footprint, sampled on demand.
     pub fn resident_memory_bytes(&self) -> Option<u64> {
         let mut info = std::mem::MaybeUninit::<libc::rusage_info_v4>::uninit();
         let status = unsafe {
@@ -167,28 +143,21 @@ impl SystemInteraction {
         (status == 0).then(|| unsafe { info.assume_init() }.ri_phys_footprint)
     }
 
-    fn input_shape_ready(&self) -> bool {
-        matches!(self.capability, InputShapeCapability::Supported) && self.shape_failure.is_none()
-    }
-
-    /// Fail closed: retire every overlay and never build another one. A stale
-    /// input shape is the dangerous direction (it eats clicks), so the window
-    /// must disappear rather than keep a region that no longer matches.
-    fn fail_input_shape(&mut self, error: String) {
-        if self.shape_failure.is_none() {
-            self.shape_failure = Some(error.clone());
-            if let Some(diagnostics) = &self.diagnostics {
-                let mut fields = BTreeMap::new();
-                fields.insert("reason".into(), error);
-                diagnostics.report(DiagnosticEvent::new(
-                    DiagnosticLevel::Error,
-                    "interaction overlay input shape failed",
-                    fields,
-                    BTreeMap::new(),
-                ));
-            }
+    /// A failed feedback window must be visible in diagnostics instead of
+    /// silently leaving the Outlines out of the picture.
+    fn record_overlay_failure(&mut self, space: SpaceId, error: String) {
+        if let Some(diagnostics) = &self.diagnostics {
+            let mut fields = BTreeMap::new();
+            fields.insert("space".into(), space.0.to_string());
+            fields.insert("reason".into(), error.clone());
+            diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Error,
+                "interaction overlay unavailable",
+                fields,
+                BTreeMap::new(),
+            ));
         }
-        self.overlays.clear();
+        self.last_error = Some(error);
     }
 
     fn report_overlay_memory(
@@ -234,7 +203,7 @@ impl SystemInteraction {
     /// Overlay creation is a Visible Space path: a Space no display currently
     /// shows has no owner, so it never gets a window from a background
     /// reconcile. Resolving on every pass also moves the overlay and
-    /// recomputes its window-local shape when the display topology or
+    /// recomputes its decoration frames when the display topology or
     /// resolution changes.
     ///
     /// `None` for visibility means the inventory was unreadable: the existing
@@ -256,16 +225,13 @@ impl SystemInteraction {
             return Some((display.frame, visible));
         }
         // A transient inventory failure must not freeze an existing overlay
-        // on its old shape: keep its frame and let the caller recompute.
+        // on its old frame: keep its frame and let the caller re-layout.
         self.overlays
             .get(&space)
             .map(|overlay| (overlay.display_frame(), visible))
     }
 
     fn ensure_overlay(&mut self, space: SpaceId) -> Option<&mut OverlayWindow> {
-        if !self.input_shape_ready() {
-            return None;
-        }
         let (display_frame, visible) = self.overlay_context(space)?;
         let now = Instant::now();
         {
@@ -293,7 +259,7 @@ impl SystemInteraction {
                     self.overlays.insert(space, overlay);
                 }
                 Err(error) => {
-                    self.fail_input_shape(error);
+                    self.record_overlay_failure(space, error);
                     return None;
                 }
             }
@@ -302,7 +268,7 @@ impl SystemInteraction {
             && overlay.display_frame() != display_frame
             && let Err(error) = overlay.set_display_frame(display_frame)
         {
-            self.fail_input_shape(error);
+            self.record_overlay_failure(space, error);
             return None;
         }
         self.apply_overlay_affinity(space, visible, now);
@@ -372,72 +338,19 @@ impl SystemInteraction {
             overlay.present_decorations(Some(surfaces), &presentation);
         }
     }
-}
 
-impl InteractionPresenting for SystemInteraction {
-    fn update_slot_drag_handle(&mut self, placement: Option<SlotDragHandlePlacement>) {
-        match placement {
-            Some(placement) => {
-                let space = placement.space_id;
-                self.update_slot_drag_handle_for_space(space, Some(placement));
-            }
-            // Legacy entry point without a Space: hide every resident handle
-            // without destroying any overlay. The daemon uses the per-Space
-            // entry.
-            None => {
-                let mut error = None;
-                for overlay in self.overlays.values_mut() {
-                    if let Err(failure) = overlay.present_slot_handle(None) {
-                        error = Some(failure);
-                        break;
-                    }
-                }
-                if let Some(error) = error {
-                    self.fail_input_shape(error);
-                }
-            }
-        }
-    }
-
-    fn update_slot_drag_handle_for_space(
-        &mut self,
-        space: SpaceId,
-        placement: Option<SlotDragHandlePlacement>,
-    ) {
-        let Some(placement) = placement else {
-            let error = self
-                .overlays
-                .get_mut(&space)
-                .and_then(|overlay| overlay.present_slot_handle(None).err());
-            if let Some(error) = error {
-                self.fail_input_shape(error);
-            }
-            return;
-        };
-        debug_assert_eq!(
-            placement.space_id, space,
-            "the Slot Drag Handle placement must belong to the updated Space"
-        );
-        let error = match self.ensure_overlay(space) {
-            Some(overlay) => overlay.present_slot_handle(Some(placement)).err(),
-            None => None,
-        };
-        if let Some(error) = error {
-            self.fail_input_shape(error);
-        }
-    }
-
-    /// The legacy Space-less entry cannot name a resident overlay, so it is a
-    /// no-op instead of guessing a Space. The daemon always calls the per-Space
-    /// method; report a one-time warning if some other caller still uses it.
-    fn update_split_handles(&mut self, placements: &[SplitHandlePlacement]) {
-        if placements.is_empty() || self.legacy_split_update_reported {
+    /// The legacy Space-less Split Handle entry cannot name a resident
+    /// overlay, so it is a no-op instead of guessing a Space. The daemon always
+    /// calls the per-Space method; report a one-time warning if some other
+    /// caller still uses it.
+    pub fn report_legacy_split_update(&mut self, placements: usize) {
+        if placements == 0 || self.legacy_split_update_reported {
             return;
         }
         self.legacy_split_update_reported = true;
         if let Some(diagnostics) = &self.diagnostics {
             let mut fields = BTreeMap::new();
-            fields.insert("placements".into(), placements.len().to_string());
+            fields.insert("placements".into(), placements.to_string());
             diagnostics.report(DiagnosticEvent::new(
                 DiagnosticLevel::Notice,
                 "legacy update_split_handles ignored",
@@ -447,38 +360,25 @@ impl InteractionPresenting for SystemInteraction {
         }
     }
 
-    fn update_split_handles_for_space(
-        &mut self,
-        space: SpaceId,
-        placements: &[SplitHandlePlacement],
-    ) {
-        let error = match self.ensure_overlay(space) {
-            Some(overlay) => overlay.present_split_handles(placements).err(),
-            None => None,
-        };
-        if let Some(error) = error {
-            self.fail_input_shape(error);
+    /// Cursor coordination. Handle visibility is decided by the daemon's
+    /// pointer hit test against the Underlay's handle rectangles; this only
+    /// installs the resulting cursor.
+    pub fn set_cursor(&mut self, cursor: PointerCursor) {
+        self.cursor = cursor;
+        #[allow(deprecated)]
+        match cursor {
+            PointerCursor::Arrow => NSCursor::arrowCursor().set(),
+            PointerCursor::OpenHand => NSCursor::openHandCursor().set(),
+            PointerCursor::ClosedHand => NSCursor::closedHandCursor().set(),
+            PointerCursor::HorizontalResize => NSCursor::resizeLeftRightCursor().set(),
+            PointerCursor::VerticalResize => NSCursor::resizeUpDownCursor().set(),
         }
     }
 
-    fn clear_interaction_presentation(&mut self) {
-        // Global pause keeps every window resident; only the layers and the
-        // input shape go away so nothing stays clickable.
-        let mut error = None;
-        for overlay in self.overlays.values_mut() {
-            if let Err(failure) = overlay.clear() {
-                error = Some(failure);
-                break;
-            }
-        }
-        if let Some(error) = error {
-            self.fail_input_shape(error);
-        }
-    }
-
-    fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
-        // This is the only bulk destruction path for interaction windows.
-        // Callers pass the Known Space set; an empty set retires everything.
+    /// Retire every overlay whose Space is not in `spaces`. The Underlay owns
+    /// the resident handle panels; this only drops the transient feedback
+    /// window.
+    pub fn retain_overlay_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
         let retired: Vec<_> = self
             .overlays
             .keys()
@@ -492,40 +392,6 @@ impl InteractionPresenting for SystemInteraction {
             }
             self.affinity.remove(&space);
         }
-    }
-
-    fn set_cursor(&mut self, cursor: PointerCursor) {
-        self.cursor = cursor;
-        // The daemon cancels gestures by setting the arrow cursor. That is the
-        // one signal that a frozen drag shape must be released even if the
-        // matching mouse up never arrived (Space switch, pause, lost display).
-        if cursor == PointerCursor::Arrow {
-            let mut error = None;
-            for overlay in self.overlays.values_mut() {
-                if let Err(failure) = overlay.release_drag_freeze() {
-                    error = Some(failure);
-                    break;
-                }
-            }
-            if let Some(error) = error {
-                self.fail_input_shape(error);
-            }
-        }
-        #[allow(deprecated)]
-        match cursor {
-            PointerCursor::Arrow => NSCursor::arrowCursor().set(),
-            PointerCursor::OpenHand => NSCursor::openHandCursor().set(),
-            PointerCursor::ClosedHand => NSCursor::closedHandCursor().set(),
-            PointerCursor::HorizontalResize => NSCursor::resizeLeftRightCursor().set(),
-            PointerCursor::VerticalResize => NSCursor::resizeUpDownCursor().set(),
-        }
-    }
-}
-
-fn capability(result: Result<(), String>) -> InputShapeCapability {
-    match result {
-        Ok(()) => InputShapeCapability::Supported,
-        Err(error) => InputShapeCapability::Unsupported(error),
     }
 }
 
@@ -575,8 +441,6 @@ pub(crate) fn window_attributes(window: &NSWindow) -> InteractionWindowAttribute
         ignores_cycle: window
             .collectionBehavior()
             .contains(objc2_app_kit::NSWindowCollectionBehavior::IgnoresCycle),
-        input_shape_rects: Vec::new(),
-        interactive_layer_count: 0,
         decoration_layer_count: 0,
         estimated_surface_bytes: 0,
     }

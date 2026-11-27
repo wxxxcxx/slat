@@ -7,9 +7,9 @@ use super::*;
 use objc2_app_kit::NSScreen;
 use spool_domain::{
     BackdropColor, BackdropSurface, BackdropSurfaceKey, ContainerId, ContainerNode, ContainerTree,
-    DEFAULT_SLOT_RATIO, InteractionPresentationSpec, InteractionPresenting, LayoutConfig,
-    ProcessId, SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement,
-    SplitOrientation, WindowId, WindowLayer, WindowTileState, evaluate_window_state_with_frame,
+    DEFAULT_SLOT_RATIO, InteractionPresentationSpec, LayoutConfig, ProcessId,
+    SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement, SplitOrientation,
+    WindowId, WindowLayer, WindowTileState, evaluate_window_state_with_frame,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -622,7 +622,7 @@ pub(super) fn probe_slot_drag_swap(
             fixture.excluded
         );
     }
-    verify_interaction_overlay_contract()?;
+    verify_underlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
@@ -1229,16 +1229,16 @@ fn parse_container_node(value: &serde_json::Value) -> Result<ContainerNode, Prob
 /// The window a WindowServer hit test must report for one probe point.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ExpectedHit {
-    /// A point inside the overlay's input shape: the overlay itself wins.
-    Overlay,
-    /// A point outside the shape: any window but the overlay wins.
+    /// A point inside the panel's input shape: the panel itself wins.
+    Panel,
+    /// A point outside the shape: any window but the panel wins.
     AnythingElse,
 }
 
 /// Whether `hit` already reflects the committed input shape.
 fn hit_is_settled(window_number: isize, expected: ExpectedHit, hit: isize) -> bool {
     match expected {
-        ExpectedHit::Overlay => hit == window_number,
+        ExpectedHit::Panel => hit == window_number,
         ExpectedHit::AnythingElse => hit != window_number,
     }
 }
@@ -1249,7 +1249,7 @@ fn hit_is_settled(window_number: isize, expected: ExpectedHit, hit: isize) -> bo
 ///
 /// `windowserver_is_onscreen` is `None` while the window is absent from the
 /// CoreGraphics list or unreadable; only an explicit `false` blocks the read.
-fn overlay_read_settled(
+fn panel_read_settled(
     window_number: isize,
     expected: ExpectedHit,
     windowserver_is_onscreen: Option<bool>,
@@ -1286,8 +1286,9 @@ fn hit_test_at(marker: MainThreadMarker, rect: Rect, primary_height: f64) -> isi
     )
 }
 
-/// Wait for WindowServer to commit the overlay frame and input shape that the
-/// preceding presentation pass installed, then assert the hit test at `rect`.
+/// Wait for WindowServer to commit the Underlay panel's frame and input shape
+/// that the preceding presentation pass installed, then assert the hit test at
+/// `rect`.
 ///
 /// `NSWindow.windowNumber(at:)` is answered by the WindowServer, so reading it
 /// in the same run loop turn as `orderFrontRegardless` or a shape install can
@@ -1295,9 +1296,9 @@ fn hit_test_at(marker: MainThreadMarker, rect: Rect, primary_height: f64) -> isi
 /// is the minimum wait that makes the read truthful: a fixed sleep would be
 /// both slower and no more correct, and skipping the assertion would hide a
 /// real shape regression.
-fn wait_for_overlay_hit(
+fn wait_for_panel_hit(
     marker: MainThreadMarker,
-    interaction: &spool_platform::SystemInteraction,
+    underlay: &spool_platform::SystemUnderlay,
     window_number: isize,
     rect: Rect,
     primary_height: f64,
@@ -1309,13 +1310,13 @@ fn wait_for_overlay_hit(
     let settled = retry_settled(
         OVERLAY_HIT_ATTEMPTS,
         || {
-            last_onscreen = interaction
-                .overlay_attributes()
+            last_onscreen = underlay
+                .panel_attributes()
                 .iter()
                 .find(|attributes| attributes.window_number == window_number)
                 .and_then(|attributes| attributes.windowserver_is_onscreen);
             last_hit = hit_test_at(marker, rect, primary_height);
-            overlay_read_settled(window_number, expected, last_onscreen, last_hit).then_some(())
+            panel_read_settled(window_number, expected, last_onscreen, last_hit).then_some(())
         },
         || pump_main_loop(OVERLAY_HIT_INTERVAL),
     );
@@ -1323,41 +1324,50 @@ fn wait_for_overlay_hit(
         return Ok(());
     }
     let expectation = match expected {
-        ExpectedHit::Overlay => format!("overlay #{window_number}"),
-        ExpectedHit::AnythingElse => format!("any window other than overlay #{window_number}"),
+        ExpectedHit::Panel => format!("underlay panel #{window_number}"),
+        ExpectedHit::AnythingElse => {
+            format!("any window other than underlay panel #{window_number}")
+        }
     };
     Err(ProbeFailure::Failed(format!(
-        "overlay probe: {label} at {:?} expected {expectation}, got window #{last_hit} \
+        "underlay panel probe: {label} at {:?} expected {expectation}, got window #{last_hit} \
          after {OVERLAY_HIT_ATTEMPTS} pumped attempts
-         (overlay #{window_number} windowserver_is_onscreen={last_onscreen:?})",
+         (panel #{window_number} windowserver_is_onscreen={last_onscreen:?})",
         center(rect)
     )))
 }
 
-/// The per-Space Floating overlay contract: one resident full-screen panel,
-/// a static input shape equal to the Slot Drag Handle plus every Split Handle
-/// rectangle, layers that survive pause without a window rebuild, and a hit
-/// test that follows the shape.
-fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
+/// The per-Space Underlay contract: one resident `BelowNormal(1)` panel that
+/// draws backdrop bands and every handle, and installs an input shape equal to
+/// the handle rectangles only.
+///
+/// Layer counts, the installed shape, the resident-pause behaviour and the
+/// window facts are deterministic AppKit reads. The hit tests are answered by
+/// the WindowServer and are the only part that proves the private shape really
+/// takes effect on a `BelowNormal` window; they need a live GUI session.
+fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     let marker = MainThreadMarker::new()
-        .ok_or_else(|| ProbeFailure::Failed("overlay contract needs the main thread".into()))?;
+        .ok_or_else(|| ProbeFailure::Failed("underlay contract needs the main thread".into()))?;
     let presentation = spool_domain::InteractionPresentationSpec::default();
-    let mut interaction = spool_platform::SystemInteraction::new(presentation)
-        .map_err(|error| ProbeFailure::Failed(format!("create overlay probe: {error}")))?;
+    let mut underlay = spool_platform::SystemUnderlay::new_with_handles(
+        BackdropPresentationSpec::default(),
+        presentation,
+        true,
+        None,
+    )
+    .map_err(|error| ProbeFailure::Failed(format!("create underlay probe: {error}")))?;
     let displays = SystemDesktop::new()
         .displays()
-        .map_err(|error| ProbeFailure::Failed(format!("read overlay probe displays: {error}")))?;
+        .map_err(|error| ProbeFailure::Failed(format!("read underlay probe displays: {error}")))?;
     let display = displays
         .iter()
         .find(|display| display.current_space.is_some())
         .ok_or_else(|| {
-            ProbeFailure::Failed("overlay probe found no display showing a Space".into())
+            ProbeFailure::Failed("underlay probe found no display showing a Space".into())
         })?;
-    // The overlay is only created from a Visible Space path; a Space no
-    // display currently shows has no owner display.
-    let space = display
-        .current_space
-        .ok_or_else(|| ProbeFailure::Failed("overlay probe display had no current Space".into()))?;
+    let space = display.current_space.ok_or_else(|| {
+        ProbeFailure::Failed("underlay probe display had no current Space".into())
+    })?;
     let slot_handle = Rect::new(
         display.frame.origin.x + 100.0,
         display.frame.origin.y + 100.0,
@@ -1393,237 +1403,210 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
             rect.size.height,
         )
     };
-    let show_handles = |interaction: &mut spool_platform::SystemInteraction| {
-        interaction.update_slot_drag_handle_for_space(space, Some(slot_placement.clone()));
-        interaction.update_split_handles_for_space(space, std::slice::from_ref(&split_placement));
+    // Bands and handles travel through the same panel; a band that covers the
+    // handles keeps the panel frame large enough to draw them.
+    let band = BackdropSurface {
+        key: BackdropSurfaceKey::Window(WindowId(1)),
+        state: spool_domain::BackdropState::Focus,
+        rect: display.visible_frame,
+        corner_radius: 16.0,
+    };
+    let show_handles = |underlay: &mut spool_platform::SystemUnderlay| {
+        underlay.present(Some(space), std::slice::from_ref(&band));
+        underlay.update_slot_drag_handle_for_space(space, Some(slot_placement.clone()));
+        underlay.update_split_handles_for_space(space, std::slice::from_ref(&split_placement));
     };
 
-    show_handles(&mut interaction);
-    let attributes = interaction.overlay_attributes();
-    let [overlay] = attributes.as_slice() else {
+    show_handles(&mut underlay);
+    let attributes = underlay.panel_attributes();
+    let [panel] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(format!(
-            "overlay probe expected one resident overlay, got {}",
+            "underlay probe expected one resident panel, got {}",
             attributes.len()
         )));
     };
-    if !overlay.is_visible
-        || overlay.ignores_mouse_events
-        || !overlay.nonactivating_panel
-        || !overlay.accepts_first_mouse
-        || !overlay.transient
-        || overlay.can_join_all_spaces
-        || !overlay.ignores_cycle
+    if !panel.is_visible
+        || panel.ignores_mouse_events
+        || !panel.nonactivating_panel
+        || !panel.becomes_key_only_if_needed
+        || !panel.accepts_first_mouse
+        || !panel.transient
+        || panel.can_join_all_spaces
+        || !panel.ignores_cycle
     {
         return Err(ProbeFailure::Failed(format!(
-            "interaction overlay window contract mismatch: {overlay:?}"
+            "underlay panel window contract mismatch: {panel:?}"
         )));
     }
-    if overlay.input_shape_rects != [local(slot_handle), local(split_handle)]
-        || overlay.interactive_layer_count != 2
-        || overlay.decoration_layer_count != 0
-        || overlay.estimated_surface_bytes == 0
+    if panel.level != NSNormalWindowLevel - 1 {
+        return Err(ProbeFailure::Failed(format!(
+            "the underlay panel must sit below normal windows, got level {}",
+            panel.level
+        )));
+    }
+    if panel.input_shape_rects != [local(slot_handle), local(split_handle)]
+        || panel.handle_layer_count != 2
+        || panel.layer_count != 1
     {
         return Err(ProbeFailure::Failed(format!(
-            "interaction overlay shape/layers mismatch: shape={:?} interactive={} decoration={} estimated={}",
-            overlay.input_shape_rects,
-            overlay.interactive_layer_count,
-            overlay.decoration_layer_count,
-            overlay.estimated_surface_bytes
+            "underlay shape/layer mismatch: bands={} handles={} shape={:?}",
+            panel.layer_count, panel.handle_layer_count, panel.input_shape_rects
         )));
     }
-    if (overlay.frame.origin.x - display.frame.origin.x).abs() > 0.5
-        || (overlay.frame.origin.y - display.frame.origin.y).abs() > 0.5
-        || (overlay.frame.size.width - display.frame.size.width).abs() > 0.5
-        || (overlay.frame.size.height - display.frame.size.height).abs() > 0.5
-    {
-        return Err(ProbeFailure::Failed(format!(
-            "interaction overlay frame {:?} is not the owner display frame {:?}",
-            overlay.frame, display.frame
-        )));
-    }
-    let window_number = overlay.window_number;
-    let estimated_bytes = overlay.estimated_surface_bytes;
+    let window_number = panel.window_number;
     let primary_height = NSScreen::screens(marker)
         .objectAtIndex(0)
         .frame()
         .size
         .height;
 
-    // A Known Space set that still contains the Space must keep the window.
-    interaction.retain_split_handle_spaces(&BTreeSet::from([space]));
-    if interaction.overlay_attributes().len() != 1 {
-        return Err(ProbeFailure::Failed(
-            "retaining the Known Space set destroyed a resident overlay".into(),
-        ));
-    }
-
-    // Pause keeps the window but drops every layer and the shape; resume
-    // repopulates the same window without a rebuild.
-    interaction.clear_interaction_presentation();
-    let attributes = interaction.overlay_attributes();
+    // Pause keeps the panel resident and drops handles plus the shape; resume
+    // repopulates the same panel without a rebuild.
+    underlay.clear_interaction_presentation();
+    let attributes = underlay.panel_attributes();
     let [paused] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(
-            "pausing destroyed the resident overlay".into(),
+            "clearing handle input dropped the resident panel".into(),
         ));
     };
-    if !paused.is_visible
-        || !paused.input_shape_rects.is_empty()
-        || paused.interactive_layer_count != 0
-        || paused.decoration_layer_count != 0
+    if !paused.input_shape_rects.is_empty()
+        || paused.handle_layer_count != 0
         || paused.window_number != window_number
     {
         return Err(ProbeFailure::Failed(format!(
-            "paused overlay must stay resident and click-through: {paused:?}"
+            "paused underlay must stay resident and click-through: {paused:?}"
         )));
     }
-    show_handles(&mut interaction);
-    let attributes = interaction.overlay_attributes();
+    show_handles(&mut underlay);
+    let attributes = underlay.panel_attributes();
     let [resumed] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(
-            "resuming lost the resident overlay".into(),
+            "resuming handle input lost the resident panel".into(),
         ));
     };
     if resumed.window_number != window_number
         || resumed.input_shape_rects != [local(slot_handle), local(split_handle)]
-        || resumed.interactive_layer_count != 2
+        || resumed.handle_layer_count != 2
     {
         return Err(ProbeFailure::Failed(format!(
-            "resume rebuilt or mis-shaped the overlay: {resumed:?}"
+            "resume rebuilt or mis-shaped the underlay panel: {resumed:?}"
         )));
     }
 
-    // Pure-drawing surfaces become layers but never grow the input shape, and
-    // a click on them still passes through.
-    let decoration = Rect::new(
-        display.frame.origin.x + 400.0,
-        display.frame.origin.y + 150.0,
-        200.0,
-        150.0,
+    // A handle the band does not contain grows the panel; a band rectangle
+    // never joins the shape.
+    let outside_handle = Rect::new(
+        display.frame.origin.x + 700.0,
+        display.frame.origin.y + 600.0,
+        8.0,
+        64.0,
     );
-    let maximized = Rect::new(
-        display.visible_frame.origin.x,
-        display.visible_frame.origin.y,
-        display.visible_frame.size.width,
-        display.visible_frame.size.height,
-    );
-    interaction.present_overlay_surfaces(
-        Some(space),
-        &[
-            BackdropSurface {
-                key: BackdropSurfaceKey::Window(WindowId(2)),
-                state: spool_domain::BackdropState::DragTarget,
-                rect: decoration,
-                corner_radius: 16.0,
-            },
-            BackdropSurface {
-                key: BackdropSurfaceKey::Window(WindowId(1)),
-                state: spool_domain::BackdropState::Maximized,
-                rect: maximized,
-                corner_radius: 10.0,
-            },
-        ],
-    );
-    let attributes = interaction.overlay_attributes();
-    let [overlay] = attributes.as_slice() else {
+    let outside_split = SplitHandlePlacement {
+        split_id: spool_domain::NodeId(2),
+        left_child_index: 0,
+        orientation: SplitOrientation::Vertical,
+        handle_rect: outside_handle,
+        parent_rect: display.visible_frame,
+        available_length: display.visible_frame.size.width,
+    };
+    underlay
+        .update_split_handles_for_space(space, &[split_placement.clone(), outside_split.clone()]);
+    let attributes = underlay.panel_attributes();
+    let [grown] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(
-            "presenting decorations destroyed the resident overlay".into(),
+            "adding a Split Handle changed the panel count".into(),
         ));
     };
-    if overlay.decoration_layer_count != 2
-        || overlay.interactive_layer_count != 2
-        || overlay.input_shape_rects != [local(slot_handle), local(split_handle)]
+    if grown.input_shape_rects
+        != [
+            local(slot_handle),
+            local(split_handle),
+            local(outside_handle),
+        ]
+        || grown.handle_layer_count != 3
     {
         return Err(ProbeFailure::Failed(format!(
-            "pure drawing layers changed the input shape or counts: {overlay:?}"
+            "adding a Split Handle did not grow the shape: {grown:?}"
         )));
     }
+    let contains_handle = grown.frame.origin.x <= outside_handle.origin.x
+        && grown.frame.origin.y <= outside_handle.origin.y
+        && grown.frame.origin.x + grown.frame.size.width
+            >= outside_handle.origin.x + outside_handle.size.width
+        && grown.frame.origin.y + grown.frame.size.height
+            >= outside_handle.origin.y + outside_handle.size.height;
+    if !contains_handle {
+        return Err(ProbeFailure::Failed(format!(
+            "the panel frame {:?} does not contain the handle {outside_handle:?}",
+            grown.frame
+        )));
+    }
+    underlay.update_split_handles_for_space(space, std::slice::from_ref(&split_placement));
 
     let outside = Rect::new(
-        display.frame.origin.x + 700.0,
-        display.frame.origin.y + 700.0,
+        display.frame.origin.x + 900.0,
+        display.frame.origin.y + 150.0,
         1.0,
         1.0,
     );
-    // Every check below is answered by WindowServer. `show_handles` ordered the
-    // panel in and installed the shape in this same run loop turn, so the
-    // surface may not be committed yet; each assertion waits for its own
-    // commit instead of reading a stale frame. The in-shape handles are
-    // asserted first so the shared commit is proven before the pass-through
-    // points are read.
-    wait_for_overlay_hit(
+    // Every check below is answered by WindowServer. `show_handles` presented
+    // and installed the shape in this same run loop turn, so the surface may
+    // not be committed yet; each assertion waits for its own commit. In-shape
+    // handles are asserted first so the shared commit is proven before the
+    // pass-through points are read.
+    wait_for_panel_hit(
         marker,
-        &interaction,
+        &underlay,
         window_number,
         slot_handle,
         primary_height,
-        ExpectedHit::Overlay,
+        ExpectedHit::Panel,
         "the Slot Drag Handle center",
     )?;
-    wait_for_overlay_hit(
+    wait_for_panel_hit(
         marker,
-        &interaction,
+        &underlay,
         window_number,
         split_handle,
         primary_height,
-        ExpectedHit::Overlay,
+        ExpectedHit::Panel,
         "the Split Handle center",
     )?;
-    wait_for_overlay_hit(
+    wait_for_panel_hit(
         marker,
-        &interaction,
+        &underlay,
         window_number,
         outside,
         primary_height,
         ExpectedHit::AnythingElse,
         "a point outside every handle",
     )?;
-    wait_for_overlay_hit(
+    wait_for_panel_hit(
         marker,
-        &interaction,
+        &underlay,
         window_number,
-        decoration,
+        display.visible_frame,
         primary_height,
         ExpectedHit::AnythingElse,
-        "a pure drawing layer",
+        "the band rectangle",
     )?;
-    wait_for_overlay_hit(
-        marker,
-        &interaction,
-        window_number,
-        maximized,
-        primary_height,
-        ExpectedHit::AnythingElse,
-        "the maximized surface",
-    )?;
-    interaction.present_overlay_surfaces(Some(space), &[]);
-    let attributes = interaction.overlay_attributes();
-    let [overlay] = attributes.as_slice() else {
-        return Err(ProbeFailure::Failed(
-            "clearing decorations destroyed the resident overlay".into(),
-        ));
-    };
-    if overlay.decoration_layer_count != 0 {
-        return Err(ProbeFailure::Failed(format!(
-            "cancelled decorations left layers behind: {overlay:?}"
-        )));
-    }
 
     // Removing the boundary must shrink the shape in the same pass.
-    interaction.update_split_handles_for_space(space, &[]);
-    let attributes = interaction.overlay_attributes();
-    let [overlay] = attributes.as_slice() else {
+    underlay.update_split_handles_for_space(space, &[]);
+    let attributes = underlay.panel_attributes();
+    let [shrunk] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(
-            "removing every Split Handle destroyed the resident overlay".into(),
+            "removing every Split Handle dropped the resident panel".into(),
         ));
     };
-    if overlay.input_shape_rects != [local(slot_handle)] || overlay.interactive_layer_count != 1 {
+    if shrunk.input_shape_rects != [local(slot_handle)] || shrunk.handle_layer_count != 1 {
         return Err(ProbeFailure::Failed(format!(
-            "removing the Split Handle left a stale shape: {overlay:?}"
+            "removing the Split Handle left a stale shape: {shrunk:?}"
         )));
     }
-    wait_for_overlay_hit(
+    wait_for_panel_hit(
         marker,
-        &interaction,
+        &underlay,
         window_number,
         split_handle,
         primary_height,
@@ -1631,43 +1614,66 @@ fn verify_interaction_overlay_contract() -> Result<(), ProbeFailure> {
         "the removed Split Handle center",
     )?;
 
-    interaction.update_slot_drag_handle_for_space(space, None);
-    let attributes = interaction.overlay_attributes();
-    let [overlay] = attributes.as_slice() else {
+    underlay.update_slot_drag_handle_for_space(space, None);
+    let attributes = underlay.panel_attributes();
+    let [cleared] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(
-            "clearing the Slot Drag Handle destroyed the resident overlay".into(),
+            "clearing the Slot Drag Handle dropped the resident panel".into(),
         ));
     };
-    if !overlay.is_visible
-        || !overlay.input_shape_rects.is_empty()
-        || overlay.interactive_layer_count != 0
-    {
+    if !cleared.input_shape_rects.is_empty() || cleared.handle_layer_count != 0 {
         return Err(ProbeFailure::Failed(format!(
-            "cleared overlay must stay resident with an empty shape: {overlay:?}"
+            "cleared handles left a shape: {cleared:?}"
         )));
     }
-    wait_for_overlay_hit(
+    wait_for_panel_hit(
         marker,
-        &interaction,
+        &underlay,
         window_number,
         slot_handle,
         primary_height,
         ExpectedHit::AnythingElse,
         "the cleared Slot Drag Handle center",
     )?;
-    let (overlay_count, estimated_total, resident) = interaction.overlay_memory_report();
-    let resident = resident.ok_or_else(|| {
-        ProbeFailure::Failed("overlay probe could not sample the process footprint".into())
-    })?;
-    interaction.retain_split_handle_spaces(&BTreeSet::new());
-    interaction.retain_split_handle_spaces(&BTreeSet::new());
-    if !interaction.overlay_attributes().is_empty() {
+
+    // Fail closed: a presenter told the capability is unavailable keeps
+    // painting bands, draws no handle, installs no shape, and takes no clicks.
+    let mut disabled = spool_platform::SystemUnderlay::new_with_handles(
+        BackdropPresentationSpec::default(),
+        presentation,
+        false,
+        None,
+    )
+    .map_err(|error| ProbeFailure::Failed(format!("create disabled underlay: {error}")))?;
+    disabled.present(Some(space), std::slice::from_ref(&band));
+    disabled.update_slot_drag_handle_for_space(space, Some(slot_placement.clone()));
+    let attributes = disabled.panel_attributes();
+    let [disabled] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(
-            "retiring the Known Space set kept an overlay window".into(),
+            "the disabled presenter lost its band panel".into(),
+        ));
+    };
+    if disabled.handle_layer_count != 0
+        || !disabled.input_shape_rects.is_empty()
+        || !disabled.ignores_mouse_events
+        || disabled.layer_count != 1
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "an unavailable input shape must fail closed: {disabled:?}"
+        )));
+    }
+
+    underlay.retain_handle_spaces(&BTreeSet::new());
+    underlay.retain_handle_spaces(&BTreeSet::new());
+    if !underlay.panel_attributes().is_empty() {
+        return Err(ProbeFailure::Failed(
+            "retiring the Known Space set kept an underlay panel".into(),
         ));
     }
     probe_log!(
-        "interaction_overlay_contract=pass window:{window_number} space:{} shape_hit:true split_union:true empty_shape_passthrough:true resident_pause:true overlay_estimated_bytes:{estimated_bytes} overlay_count:{overlay_count} estimated_total:{estimated_total} resident_bytes:{resident}",
+        "underlay_contract=pass window:{window_number} space:{} level:below_normal \
+         shape_hit:true handle_only_shape:true band_passthrough:true empty_shape_passthrough:true \
+         resident_pause:true fail_closed:true",
         space.0
     );
     Ok(())
@@ -1810,7 +1816,7 @@ fn probe_real_daemon_interactions(
     root: &Path,
     profile_lifecycle: bool,
 ) -> Result<(), ProbeFailure> {
-    verify_interaction_overlay_contract()?;
+    verify_underlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
@@ -2604,15 +2610,15 @@ pub(super) fn post_mouse_drag_hold_async(
 mod tests {
     use super::{
         ExpectedHit, OverlayHitVerdict, ProbeFailure, classify_overlay_hit,
-        effective_profile_ratios, hit_is_settled, overlay_read_settled, persisted_profile_ratios,
+        effective_profile_ratios, hit_is_settled, panel_read_settled, persisted_profile_ratios,
         required_profile_ratios, retry_settled, slot_drag_fixture, unsettled_overlay_hit,
     };
     use spool_domain::{DEFAULT_SLOT_RATIO, ProcessId, SpaceId, Window, WindowId, WindowLayer};
 
     #[test]
     fn overlay_hit_expectation_is_direction_sensitive() {
-        assert!(hit_is_settled(42, ExpectedHit::Overlay, 42));
-        assert!(!hit_is_settled(42, ExpectedHit::Overlay, 7));
+        assert!(hit_is_settled(42, ExpectedHit::Panel, 42));
+        assert!(!hit_is_settled(42, ExpectedHit::Panel, 7));
 
         assert!(hit_is_settled(42, ExpectedHit::AnythingElse, 7));
         assert!(hit_is_settled(42, ExpectedHit::AnythingElse, 0));
@@ -2621,13 +2627,8 @@ mod tests {
 
     #[test]
     fn an_overlay_reported_off_screen_never_counts_as_settled() {
-        assert!(!overlay_read_settled(
-            42,
-            ExpectedHit::Overlay,
-            Some(false),
-            42
-        ));
-        assert!(!overlay_read_settled(
+        assert!(!panel_read_settled(42, ExpectedHit::Panel, Some(false), 42));
+        assert!(!panel_read_settled(
             42,
             ExpectedHit::AnythingElse,
             Some(false),
@@ -2640,8 +2641,8 @@ mod tests {
         // `None` means the window is missing from the CoreGraphics list or the
         // list is unreadable; only an explicit `false` blocks the read.
         for onscreen in [None, Some(true)] {
-            assert!(overlay_read_settled(42, ExpectedHit::Overlay, onscreen, 42));
-            assert!(!overlay_read_settled(42, ExpectedHit::Overlay, onscreen, 7));
+            assert!(panel_read_settled(42, ExpectedHit::Panel, onscreen, 42));
+            assert!(!panel_read_settled(42, ExpectedHit::Panel, onscreen, 7));
         }
     }
 

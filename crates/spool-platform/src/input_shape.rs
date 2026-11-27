@@ -1,12 +1,16 @@
-//! Private WindowServer input shape for the Floating overlay.
+//! Private WindowServer input shape for the BelowNormal Underlay panel.
 //!
-//! A full-screen overlay must receive clicks only on its interactive handles;
-//! every other pixel has to reach the application below. AppKit has no public
-//! per-region mouse shape, so this module wraps the private
-//! `SLSSetWindowEventShape` plus the CoreGraphics region constructors. The
-//! capability is probed once, verified with a real hit test, and fails closed:
-//! an unavailable or misbehaving symbol never produces a window that could eat
-//! a click.
+//! One panel per Space receives clicks only on its interactive handles; every
+//! other pixel, and every handle pixel a normal window covers, has to reach the
+//! application below. AppKit has no public per-region mouse shape, so this
+//! module wraps the private `SLSSetWindowEventShape` plus the CoreGraphics
+//! region constructors. The capability is probed once, verified with a real hit
+//! test, and fails closed: an unavailable or misbehaving symbol never produces
+//! a window that could eat a click.
+//!
+//! [`ShapeModel`] holds the freeze rules as plain data;
+//! `super::interaction_input::ShapeState` is the only part that touches a
+//! window number.
 
 use libloading::Library;
 use objc2::{MainThreadMarker, MainThreadOnly};
@@ -84,6 +88,94 @@ pub(crate) fn window_local_rects(rects: &[Rect], display_frame: Rect) -> Vec<Rec
         }
     }
     local
+}
+
+/// The pure state behind one window's installed shape.
+///
+/// A mouse down freezes the shape until the matching mouse up, so a drag that
+/// leaves the handle keeps working. The freeze lives here, away from AppKit, so
+/// the freeze/recompute rules are testable without a WindowServer: the AppKit
+/// wrapper only installs whatever [`ShapeModel::desired`] reports.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ShapeModel {
+    window_frame: Rect,
+    handles: Vec<Rect>,
+    /// The engine-space handle set captured at mouse down. While a gesture owns
+    /// the shape, the union stays this set even if placements change; the
+    /// panel may still move, so the frozen set is re-expressed against the
+    /// current window frame.
+    frozen_handles: Option<Vec<Rect>>,
+    applied: Vec<Rect>,
+}
+
+impl ShapeModel {
+    pub(crate) fn new(window_frame: Rect) -> Self {
+        Self {
+            window_frame,
+            handles: Vec::new(),
+            frozen_handles: None,
+            applied: Vec::new(),
+        }
+    }
+
+    /// Move the origin the shape is expressed against. Called when the panel
+    /// is resized or moved: the pinned screen rectangles (the frozen ones
+    /// during a gesture, the current placements otherwise) are re-expressed
+    /// against the new origin, so a visible handle never slides with the panel.
+    pub(crate) fn set_window_frame(&mut self, window_frame: Rect) {
+        self.window_frame = window_frame;
+    }
+
+    pub(crate) fn set_handles(&mut self, handles: Vec<Rect>) {
+        self.handles = handles;
+    }
+
+    pub(crate) fn begin_drag(&mut self) {
+        if self.frozen_handles.is_none() {
+            self.frozen_handles = Some(self.handles.clone());
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn is_frozen(&self) -> bool {
+        self.frozen_handles.is_some()
+    }
+
+    /// Finish a frozen gesture. Returns whether a freeze was actually active,
+    /// which is the only case that needs a fresh install.
+    pub(crate) fn end_drag(&mut self) -> bool {
+        self.frozen_handles.take().is_some()
+    }
+
+    /// The window-local shape to install right now. A frozen gesture keeps the
+    /// handle set captured at mouse down; an empty vector means the whole
+    /// window passes clicks through.
+    pub(crate) fn desired(&self) -> Vec<Rect> {
+        let handles = self.frozen_handles.as_ref().unwrap_or(&self.handles);
+        window_local_rects(handles, self.window_frame)
+    }
+
+    /// The engine-space handles the shape is frozen to, if a gesture owns it.
+    #[cfg(test)]
+    pub(crate) fn frozen_handles(&self) -> Option<&[Rect]> {
+        self.frozen_handles.as_deref()
+    }
+
+    /// Remember what is actually installed. macOS owns hide/show across Spaces
+    /// and may drop the private region, so callers reinstall even when the
+    /// logical set is unchanged.
+    pub(crate) fn note_applied(&mut self, rects: Vec<Rect>) {
+        self.applied = rects;
+    }
+
+    pub(crate) fn applied(&self) -> &[Rect] {
+        &self.applied
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handles(&self) -> &[Rect] {
+        &self.handles
+    }
 }
 
 /// Convert a window-local top-left rectangle into an AppKit layer rect.
@@ -365,8 +457,93 @@ fn release_region(region: RegionRef) {
 
 #[cfg(test)]
 mod tests {
-    use super::{appkit_layer_rect, record_capability, window_local_rect, window_local_rects};
+    use super::{
+        ShapeModel, appkit_layer_rect, record_capability, window_local_rect, window_local_rects,
+    };
     use spool_domain::{DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, Rect};
+
+    #[test]
+    fn no_handles_produce_an_empty_shape_that_passes_every_click_through() {
+        let model = ShapeModel::new(Rect::new(10.0, 20.0, 800.0, 600.0));
+        assert_eq!(model.desired(), Vec::<Rect>::new());
+        assert_eq!(
+            window_local_rects(&[], Rect::new(10.0, 20.0, 800.0, 600.0)),
+            []
+        );
+    }
+
+    #[test]
+    fn a_drag_freezes_the_shape_and_mouse_up_uses_the_latest_placements() {
+        let frame = Rect::new(100.0, 50.0, 800.0, 600.0);
+        let slot = Rect::new(200.0, 150.0, 24.0, 18.0);
+        let split = Rect::new(400.0, 300.0, 8.0, 64.0);
+        let mut model = ShapeModel::new(frame);
+        model.set_handles(vec![slot]);
+        assert_eq!(model.desired(), vec![Rect::new(100.0, 100.0, 24.0, 18.0)]);
+
+        model.begin_drag();
+        assert!(model.is_frozen());
+        model.set_handles(vec![slot, split]);
+        assert_eq!(
+            model.desired(),
+            vec![Rect::new(100.0, 100.0, 24.0, 18.0)],
+            "a frozen gesture keeps the mouse-down union even when placements change"
+        );
+
+        assert!(model.end_drag());
+        assert_eq!(
+            model.desired(),
+            vec![
+                Rect::new(100.0, 100.0, 24.0, 18.0),
+                Rect::new(300.0, 250.0, 8.0, 64.0),
+            ],
+            "mouse up recomputes from the placements that arrived during the drag"
+        );
+        assert!(!model.end_drag(), "a second mouse up is not another freeze");
+    }
+
+    #[test]
+    fn moving_the_window_re_expresses_the_same_handles_locally() {
+        let mut model = ShapeModel::new(Rect::new(100.0, 50.0, 800.0, 600.0));
+        model.set_handles(vec![Rect::new(200.0, 150.0, 8.0, 64.0)]);
+        assert_eq!(model.desired(), vec![Rect::new(100.0, 100.0, 8.0, 64.0)]);
+        model.set_window_frame(Rect::new(150.0, 25.0, 800.0, 600.0));
+        assert_eq!(
+            model.desired(),
+            vec![Rect::new(50.0, 125.0, 8.0, 64.0)],
+            "the installed region is relative to the panel, not the display"
+        );
+    }
+
+    #[test]
+    fn a_frozen_gesture_follows_the_panel_and_still_ends_on_the_latest_placements() {
+        let mut model = ShapeModel::new(Rect::new(100.0, 50.0, 800.0, 600.0));
+        let handle = Rect::new(200.0, 150.0, 24.0, 18.0);
+        model.set_handles(vec![handle]);
+        model.begin_drag();
+        // The panel may move or grow while a gesture is in flight (a band
+        // appears, a handle disappears). The frozen screen rectangle must not
+        // move with it, so it is re-expressed against the new origin.
+        model.set_window_frame(Rect::new(150.0, 25.0, 900.0, 700.0));
+        assert_eq!(
+            model.desired(),
+            vec![Rect::new(50.0, 125.0, 24.0, 18.0)],
+            "the frozen handle keeps its screen position"
+        );
+        assert_eq!(model.frozen_handles(), Some(&[handle][..]));
+        assert!(model.end_drag());
+        assert!(model.frozen_handles().is_none());
+    }
+
+    #[test]
+    fn the_applied_set_is_only_what_the_model_was_told_was_installed() {
+        let mut model = ShapeModel::new(Rect::new(0.0, 0.0, 10.0, 10.0));
+        model.set_handles(vec![Rect::new(1.0, 2.0, 3.0, 4.0)]);
+        assert!(model.applied().is_empty());
+        model.note_applied(vec![Rect::new(1.0, 2.0, 3.0, 4.0)]);
+        assert_eq!(model.applied(), [Rect::new(1.0, 2.0, 3.0, 4.0)]);
+        assert_eq!(model.handles(), [Rect::new(1.0, 2.0, 3.0, 4.0)]);
+    }
 
     #[test]
     fn window_local_rect_only_translates_the_display_origin() {

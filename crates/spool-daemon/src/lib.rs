@@ -194,23 +194,38 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         })));
         let backdrop_presentation =
             spool_domain::BackdropPresentationSpec::from_config(&engine_config.backdrop);
-        let band = SystemUnderlay::new(backdrop_presentation).map_err(|error| {
-            log_event(
-                &run_config.log_path,
-                &run_config.version,
-                "backdrop_failed",
-                json!({"error": error}),
-            );
-            format!("create backdrop: {error}")
-        })?;
+        let interaction_presentation = spool_domain::InteractionPresentationSpec::default();
+        let desktop_diagnostics = || {
+            FileDiagnostics::new(
+                run_config.log_path.clone(),
+                spool_domain::DiagnosticCategory::Desktop,
+            )
+        };
+        // The private input shape is proven once for the process. Its
+        // conclusion decides whether the Underlay draws handles at all: without
+        // it the panel still paints bands but draws no handle and installs no
+        // shape, so no invisible hit area and no second presenter exists.
+        let band = Rc::new(RefCell::new(
+            SystemUnderlay::new_with_diagnostics(
+                backdrop_presentation,
+                interaction_presentation,
+                Box::new(desktop_diagnostics()),
+            )
+            .map_err(|error| {
+                log_event(
+                    &run_config.log_path,
+                    &run_config.version,
+                    "backdrop_failed",
+                    json!({"error": error}),
+                );
+                format!("create underlay panels: {error}")
+            })?,
+        ));
         let interaction = Rc::new(RefCell::new(
             SystemInteraction::new_with_diagnostics(
-                spool_domain::InteractionPresentationSpec::default(),
+                interaction_presentation,
                 backdrop_presentation,
-                Box::new(FileDiagnostics::new(
-                    run_config.log_path.clone(),
-                    spool_domain::DiagnosticCategory::Desktop,
-                )),
+                Box::new(desktop_diagnostics()),
             )
             .map_err(|error| {
                 log_event(
@@ -222,7 +237,10 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 format!("create interaction overlays: {error}")
             })?,
         ));
-        let interaction_port = Box::new(SharedInteraction(Rc::clone(&interaction)));
+        let interaction_port = Box::new(SharedInteraction::new(
+            Rc::clone(&band),
+            Rc::clone(&interaction),
+        ));
         // The composition root owns both presenters and dispatches each
         // backdrop surface by its presentation level (D2). The daemon call
         // sites stay `present(space, surfaces)`.
