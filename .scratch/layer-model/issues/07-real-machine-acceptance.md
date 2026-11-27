@@ -41,7 +41,7 @@ Evidence: `.scratch/layer-model/evidence/real-machine-acceptance.json`
 - [ ] `RM-FOCUS-001`、`RM-CAPTURE-001`、`RM-INPUT-001`、`RM-INPUT-002`、`RM-SPACE-001`、`RM-SPACE-002`、`RM-SPACE-003` 的结果按 evidence 契约记录；缺少 multi-space/multi-display 时按文档记 `BLOCKED`，不写成 `PASS`。
       — 已记录：FOCUS-001 PASS、CAPTURE-001 PASS、INPUT-001 PASS、SPACE-001 PASS、INPUT-002 `BLOCKED`（owner Chrome 遮挡 fixture handle）、SPACE-002 `FAIL`（daemon `switchSpace` 原生手势未落地）、SPACE-003 `BLOCKED`（拓扑不足）。因存在 `FAIL` 与非 `PASS`，本项整体未通过，保持未勾选。
 - [ ] 遮挡行为符合「常驻物可被遮挡」的预期，且没有残留的不可见命中区。`待人工验收`（自动侧证据：Input-002/Perf-002/Profile-001 中覆盖窗口占据 handle 点后点击穿透到覆盖窗口；第一轮是 Google Chrome #203532，第二轮换成 Ghostty #223834 占据同一矩形 `12,43 1163x1025`，说明这是对任意普通层窗口都成立的限制，不是某一个应用的特例）
-- [ ] 可见把手点击/拖动、被遮把手穿透、其余像素穿透与光标行为均通过人工观察。`待人工验收`
+- [ ] 可见把手点击/拖动、被遮把手穿透、其余像素穿透与光标行为均通过人工观察。`待人工验收`；2026-11-27 `RM-VISUAL-002` 部分观察：光标方向两项 **FAIL**（纵向与横向 Split Handle 均未出现正确方向光标），材质/闪烁/层级一项 PASS（owner 原话「一二 失败，三成功」）。未记录实际出现的光标形状。见 `.scratch/layer-model/evidence/human-observations.json`。其余各项仍未观察，本框保持未勾选。
 - [ ] maximized ring 的观感、边框可见性、cover-first、全屏 Space/菜单栏/Stage Manager 行为均通过人工观察。`待人工验收`
 - [ ] Space 切换与错位重建不重绑、不闪空白。`待人工验收`；自动侧 `RM-SPACE-002` 当前为 `FAIL`，见上。
 - [x] 所有未执行的真机项保持未勾选并标 `待人工验收`/`BLOCKED`；Evidence 文件属于本 feature 目录。
