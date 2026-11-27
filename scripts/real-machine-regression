@@ -642,7 +642,7 @@ CASES: Tuple[RegressionCase, ...] = (
         ("macos-27", "multi-display", "physical-input"),
         "Verify real display hot-plug, cross-display focus transfer, window ownership, and recovery from display disappearance.",
         ("Prepare two displays and distinct Spaces.", "A human unplugs and replugs a display while the Agent records Spool facts.", "Verify focus and window visibility after each transition."),
-        ("No window is stranded off-screen.", "The remaining display does not absorb another display's windows.", "Focus and active Space recover after replug."),
+        ("No window is stranded off-screen.", "The remaining display does not absorb another display's windows.", "After replug Spool switches no Space, changes no focus, and reorders no window; any re-anchored parked window keeps its landing and no window is left outside every display."),
         ("Reconnect the display.", "Run Manual Reconcile only after recording pre-reconcile facts."),
         300,
         areas=("display",),

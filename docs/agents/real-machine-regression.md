@@ -607,7 +607,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Capability：Physical display plug, unplug, and cross-display focus
 
 - Method：人类拔插副屏，Agent 在每次变化前后记录 display、Space、window membership、focus 与最终可见性。
-- Pass：无窗口滞留屏外；副屏窗口不被错误吸到主屏；replug 后 Space 与焦点可恢复。
+- Pass：无窗口滞留屏外；副屏窗口不被错误吸到主屏；replug 后 Spool 不切换任何 Space、不改变焦点、不重排窗口，被重锚的停放窗口保持落点，且没有窗口留在所有屏之外。缺少 `multi-display` 或 `physical-input` 时记录 `BLOCKED`，不得写成 `PASS`。
 
 ### RM-DISPLAY-005 — Multi-display owner-screen split handles
 
