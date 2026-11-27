@@ -18715,6 +18715,73 @@ fn externally_moved_user_floating_container_stays_floating_in_known_space() {
     );
 }
 
+/// RM-RECON-001, second admission path: a window that leaves the current
+/// Space is re-inserted into the target Space's membership. A readable read
+/// that says it cannot tile must send it to that Space's Floating Layer, not
+/// its Window Chain.
+///
+/// Inserting it into the chain would grow the target chain by a Slot that a
+/// later classification demotes, so the chain length would change twice for a
+/// window that was never eligible. This is the release-build analogue of the
+/// probe seed's boot-time defect.
+#[test]
+fn a_non_resizable_window_moving_to_another_space_joins_its_floating_layer() {
+    let moved = WindowId(9);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    world.borrow_mut().windows.push(live_window(moved));
+    world.borrow_mut().spaces.insert(moved, vec![SpaceId(7)]);
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    assert_eq!(host.engine.window_space(moved), Some(SpaceId(7)));
+    assert!(
+        host.engine
+            .current_space_view()
+            .unwrap()
+            .window_chain()
+            .contains(moved),
+        "the fixture starts as a chain member"
+    );
+
+    // The window leaves for Space 8 and reports that it cannot be resized.
+    world.borrow_mut().spaces.insert(moved, vec![SpaceId(8)]);
+    world
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|live| live.id() == moved)
+        .unwrap()
+        .is_resizable = false;
+
+    let _ = host.request_reconcile();
+
+    assert_eq!(host.engine.window_space(moved), Some(SpaceId(8)));
+    assert!(
+        host.engine
+            .floating_layer_for_space(SpaceId(8))
+            .unwrap()
+            .contains(moved),
+        "a non-resizable window joins the target's Floating Layer"
+    );
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids()
+            .is_empty(),
+        "it earns no Window Chain slot in the target Space"
+    );
+    assert_eq!(
+        host.engine
+            .slot_profile_for_space(SpaceId(8))
+            .unwrap()
+            .ratios()
+            .len(),
+        0,
+        "the target chain never grows a ratio for the moved window"
+    );
+}
+
 #[test]
 fn dirty_tick_waits_for_window_snapshot_without_losing_or_recounting_dirty_reasons() {
     let (mut host, world, _) = host_with_state();
@@ -27026,4 +27093,122 @@ fn a_fullscreen_active_display_never_becomes_the_engine_current_space() {
         "the engine leaves the fullscreen Space for a Managed one"
     );
     assert_eq!(host.engine.window_space(tiled), Some(SpaceId(1)));
+}
+
+/// RM-RECON-001: a Fixed Floating Window (no `AXSize`) must never enter the
+/// Window Chain.
+///
+/// The probe daemon seeds its chain from a named id set before any window
+/// facts are read. When that set names a non-resizable window, the old seed
+/// put it in a Slot: the chain was one slot long at boot, the first layout pass
+/// wrote `AXSize` to it (refused with `AXError(-25200)`), and the reconcile that
+/// followed demoted it. The chain length therefore changed mid-case, which is
+/// the deterministic RM-RECON-001 failure. A non-resizable window is a Floating
+/// Layer member from the first read, never a chain member.
+#[test]
+fn a_non_resizable_window_never_enters_the_window_chain() {
+    let resizable = WindowId(41);
+    let fixed = WindowId(42);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(1, 2)];
+    // The active-Space reader must name the Space the display shows, or the
+    // seed would build its chain somewhere the assertions never look.
+    world.borrow_mut().space = SpaceId(1);
+    let fixed_live = LiveWindow {
+        is_resizable: false,
+        ..live_window(fixed)
+    };
+    world.borrow_mut().windows = vec![live_window(resizable), fixed_live];
+    world.borrow_mut().spaces =
+        HashMap::from([(resizable, vec![SpaceId(1)]), (fixed, vec![SpaceId(1)])]);
+
+    host.seed_restore_probe_windows(&[resizable, fixed]);
+
+    assert_eq!(
+        host.engine.window_ids_for_space(SpaceId(1)),
+        vec![resizable, fixed],
+        "the seed accounts for every named window"
+    );
+    assert_eq!(
+        host.engine
+            .current_space_view()
+            .unwrap()
+            .window_chain()
+            .window_ids(),
+        vec![resizable],
+        "only the resizable window earns a Window Chain slot"
+    );
+    assert_eq!(
+        host.engine
+            .floating_layer_for_space(SpaceId(1))
+            .unwrap()
+            .order(),
+        &[fixed],
+        "a non-resizable window is a Floating Layer member"
+    );
+    assert_eq!(
+        host.engine
+            .slot_profile_for_space(SpaceId(1))
+            .unwrap()
+            .ratios()
+            .len(),
+        0,
+        "a one-slot chain has no slot ratios to grow"
+    );
+
+    // A real seeded Space is laid out next; the fixed window must receive no
+    // write, and the chain must not shrink when classification reads it.
+    host.sync_windows();
+
+    assert_eq!(
+        host.engine
+            .current_space_view()
+            .unwrap()
+            .window_chain()
+            .window_ids(),
+        vec![resizable],
+        "classification keeps the fixed window out of the chain"
+    );
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == &format!("write:{}", fixed.0)),
+        "a non-resizable window is never written by a layout pass"
+    );
+}
+
+/// The seed's demotion needs a readable fact. A window whose AX element could
+/// not be read is a missing fact, not a window saying it cannot tile
+/// (ADR-0032), so the seed keeps the chain membership the fixture was built
+/// around and the next readable reconcile decides.
+#[test]
+fn an_unreadable_seed_window_keeps_its_chain_slot() {
+    let resizable = WindowId(41);
+    let unreadable = WindowId(42);
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(1, 2)];
+    world.borrow_mut().space = SpaceId(1);
+    world.borrow_mut().windows = vec![live_window(resizable), live_window(unreadable)];
+    world.borrow_mut().spaces = HashMap::from([
+        (resizable, vec![SpaceId(1)]),
+        (unreadable, vec![SpaceId(1)]),
+    ]);
+    // Every AX-derived field is a default, the shape a failed element read
+    // produces.
+    world.borrow_mut().ax_facts_missing.insert(unreadable);
+
+    host.seed_restore_probe_windows(&[resizable, unreadable]);
+
+    assert_eq!(
+        host.engine
+            .current_space_view()
+            .unwrap()
+            .window_chain()
+            .window_ids(),
+        vec![resizable, unreadable],
+        "a seed cannot demote a window on a missing read"
+    );
 }
