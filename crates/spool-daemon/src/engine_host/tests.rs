@@ -17585,6 +17585,228 @@ fn focus_display_activates_the_focused_window_in_the_target_chain() {
     assert_eq!(world.borrow().activated, vec![WindowId(2)]);
 }
 
+/// Ticket 04, spec §3.3: `display focus` changes which display has the
+/// keyboard, never which Space any display shows. Both target paths (a
+/// direction and an exact DisplayID) must leave every display's
+/// `current_space` equal item by item and issue no platform Space switch.
+#[test]
+fn focus_display_never_switches_any_display_space() {
+    let (mut host, world, _) = host_with_state();
+    let mut displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    // Give each display a second Space so a hidden switch would be visible.
+    displays[0].spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(17),
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    displays[1].spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(8),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(18),
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    world.borrow_mut().displays = displays;
+    host.start();
+    world.borrow_mut().activated.clear();
+
+    let targets = [
+        spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+        spool_domain::DisplayTarget::Id(DisplayId("left".into())),
+        spool_domain::DisplayTarget::Id(DisplayId("right".into())),
+    ];
+    for target in targets {
+        let before = world
+            .borrow()
+            .displays
+            .iter()
+            .map(|display| (display.id.clone(), display.current_space))
+            .collect::<Vec<_>>();
+        let switches_before = world.borrow().space_switch_requests.len();
+
+        let outcome = host.focus_display_target(target.clone());
+
+        assert_eq!(
+            outcome,
+            DisplayFocusOutcome::Focused,
+            "{target:?} focuses a display"
+        );
+        assert_eq!(
+            world
+                .borrow()
+                .displays
+                .iter()
+                .map(|display| (display.id.clone(), display.current_space))
+                .collect::<Vec<_>>(),
+            before,
+            "{target:?} must not change any display's current Space"
+        );
+        assert_eq!(
+            world.borrow().space_switch_requests.len(),
+            switches_before,
+            "{target:?} must not call the platform Space switch"
+        );
+    }
+}
+
+/// Ticket 04: with a managed window on the target display, activation happens
+/// and the engine's current Space points at the Space that display is showing
+/// — the same Space the platform was left on, so nothing visibly switched.
+#[test]
+fn focus_display_activates_the_target_window_without_moving_the_space() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![live_window(WindowId(1)), live_window(WindowId(2))];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    host.start();
+    world.borrow_mut().activated.clear();
+    let display_spaces_before = world
+        .borrow()
+        .displays
+        .iter()
+        .map(|display| display.current_space)
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert_eq!(world.borrow().activated.last(), Some(&WindowId(2)));
+    assert_eq!(host.focused_window_id(), Some(WindowId(2)));
+    assert_eq!(
+        host.engine.current_space(),
+        Some(SpaceId(8)),
+        "the engine points at the Space the target display is showing"
+    );
+    assert_eq!(
+        world
+            .borrow()
+            .displays
+            .iter()
+            .map(|display| display.current_space)
+            .collect::<Vec<_>>(),
+        display_spaces_before
+    );
+    assert!(
+        world.borrow().space_switch_requests.is_empty(),
+        "activation is not a Space switch"
+    );
+}
+
+/// Ticket 04: a target display showing nothing Spool manages gets the pointer
+/// at its visible-frame centre, and the engine's current Space still points at
+/// the Space that display is showing (not at a Space nobody shows).
+#[test]
+fn focus_display_on_an_empty_display_moves_only_the_pointer() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = Vec::new();
+    world.borrow_mut().spaces = HashMap::new();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    host.start();
+    world.borrow_mut().activated.clear();
+    let switches_before = world.borrow().space_switch_requests.len();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Focused
+    );
+    assert!(world.borrow().activated.is_empty());
+    assert_eq!(
+        world.borrow().pointer,
+        Point::new(1600.0, 450.0),
+        "the pointer lands at the target display's visible-frame centre"
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+    assert_eq!(host.engine.focus_owner(), FocusOwner::None);
+    assert_eq!(world.borrow().space_switch_requests.len(), switches_before);
+}
+
+/// Ticket 04: an unreadable target Space is an explicit failure, never a
+/// guess. Nothing may be activated, warped, or recorded as the focus display.
+#[test]
+fn focus_display_fails_when_the_target_space_is_unreadable() {
+    let (mut host, world, diagnostics) = host_with_state();
+    let mut displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    displays[1].current_space = None;
+    world.borrow_mut().displays = displays;
+    host.start();
+    world.borrow_mut().activated.clear();
+    let current_space = host.engine.current_space();
+    let focus_owner = host.engine.focus_owner();
+    let pointer = world.borrow().pointer;
+    let writes = world.borrow().writes;
+    let switches_before = world.borrow().space_switch_requests.len();
+
+    assert_eq!(
+        host.focus_display_target(spool_domain::DisplayTarget::Direction(
+            FocusDirection::Right,
+        )),
+        DisplayFocusOutcome::Failed
+    );
+    assert_eq!(host.engine.current_space(), current_space);
+    assert_eq!(host.engine.focus_owner(), focus_owner);
+    assert!(world.borrow().activated.is_empty());
+    assert_eq!(world.borrow().pointer, pointer);
+    assert_eq!(world.borrow().writes, writes);
+    assert_eq!(host.focus_display_id, None);
+    assert_eq!(world.borrow().space_switch_requests.len(), switches_before);
+    let events = diagnostics.0.borrow().clone();
+    assert!(
+        events.iter().any(
+            |event| event.message == "display focus target Space unreadable"
+                && event
+                    .fields
+                    .get("reason")
+                    .is_some_and(|reason| reason.contains("right"))
+        ),
+        "the failure names the display it could not read: {events:?}"
+    );
+}
+
+/// Ticket 04, spec §3.5: the focus-display chain is fixed. With no readable
+/// focused window the remembered display answers over the active one, and the
+/// role of "active" is never played by a display merely because it is first.
+#[test]
+fn focus_display_remembered_display_wins_over_the_active_one() {
+    let (mut host, world, _) = host_with_state();
+    let mut displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    displays[0].is_active = false;
+    displays[1].is_active = false;
+    world.borrow_mut().displays = displays.clone();
+    host.start();
+    host.engine.set_focused_window(None);
+    host.focus_display_id = Some(DisplayId("right".into()));
+
+    assert_eq!(
+        host.focus_display(&displays).map(|display| display.id),
+        Some(DisplayId("right".into())),
+        "the remembered display answers before the inventory head"
+    );
+
+    // The remembered display disappears from inventory: the chain falls to
+    // the first entry, which is the only remaining tier.
+    assert_eq!(
+        host.focus_display(&displays[..1]).map(|display| display.id),
+        Some(DisplayId("left".into())),
+        "an unplugged remembered display is not the focus display"
+    );
+}
+
 #[test]
 fn externally_moved_user_floating_container_stays_floating_in_known_space() {
     let (mut host, world, _) = host_with_state();

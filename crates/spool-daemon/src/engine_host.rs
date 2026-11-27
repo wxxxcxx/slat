@@ -2173,6 +2173,16 @@ where
             return DisplayFocusOutcome::Noop;
         }
         let Some(target_space) = target_display.current_space else {
+            // Guessing a Space here would point the engine at a desktop the
+            // user is not looking at. Report the unreadable fact and stop
+            // (ticket 04: an unreadable target Space is an explicit failure).
+            self.report_error(
+                "display focus target Space unreadable",
+                format!(
+                    "display {} reports no current Space; refusing to guess one",
+                    target_display.id.0
+                ),
+            );
             return DisplayFocusOutcome::Failed;
         };
         let candidates = match self.focus_display_candidates(&target_display, target_space) {
@@ -2585,26 +2595,16 @@ where
             }
             FocusOwner::None => None,
         };
-        focused_spaces
-            .as_deref()
-            .and_then(|spaces| {
-                // One rule names the owner display (ADR-0035); the focus
-                // display additionally has to be showing the window, so a
-                // window parked in a background Space does not claim focus.
-                spool_domain::owner_display_for_any(displays, spaces).filter(|display| {
-                    display
-                        .current_space
-                        .is_some_and(|space| spaces.contains(&space))
-                })
-            })
-            .or_else(|| {
-                self.focus_display_id
-                    .as_ref()
-                    .and_then(|id| displays.iter().find(|display| &display.id == id))
-            })
-            .or_else(|| displays.iter().find(|display| display.is_active))
-            .or_else(|| displays.first())
-            .cloned()
+        // One chain, in the spec §3.5 order: the focused window's live Space,
+        // the last focus display, the system active display, the inventory
+        // head. `spool_domain::focus_display` owns it so display focus, Space
+        // index/step resolution and window rules all agree on the answer.
+        spool_domain::focus_display(
+            displays,
+            focused_spaces.as_deref(),
+            self.focus_display_id.as_ref(),
+        )
+        .cloned()
     }
 
     pub(crate) fn tree_payload(&self) -> serde_json::Value {
