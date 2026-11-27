@@ -1,10 +1,11 @@
 //! Rescue and graceful-restore policy shared by the daemon and system probe.
 
 use crate::display::owner_display_for_any;
+use crate::layout::calculate_offscreen_rect;
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo,
-    LiveWindow, ProcessId, ReadError, Rect, Size, SpaceId, Window, WindowFilterOptions, WindowId,
-    WindowLayer, WindowReading, WindowWriteError, WindowWriting,
+    LiveWindow, OffscreenCorner, ProcessId, ReadError, Rect, Size, SpaceId, Window,
+    WindowFilterOptions, WindowId, WindowLayer, WindowReading, WindowWriteError, WindowWriting,
 };
 use std::cell::RefCell;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -175,6 +176,44 @@ fn is_outside(frame: Rect, screen: Rect) -> bool {
     frame.origin.x >= screen.origin.x + screen.size.width - EDGE_SLOP
         || frame.origin.y >= screen.origin.y + screen.size.height - EDGE_SLOP
         || frame.origin.x + frame.size.width <= screen.origin.x + EDGE_SLOP
+}
+
+/// Where a parked window has to be written after a display topology change.
+///
+/// The park frames come from `calculate_offscreen_rect`, i.e. the edge of the
+/// display that owned the window's Space at park time. Once that display is
+/// gone, those frames sit outside every remaining display (Spec §5.2). This is
+/// the one place the hot-plug path may write geometry, and it only ever
+/// re-anchors a window this engine parked itself.
+///
+/// `None` means the window needs no write: its parked frame still lies outside
+/// at least one current display, or there is no display to anchor to.
+///
+/// The target display is the one that owns the window's Space when that
+/// display is still in the current inventory (ADR-0035); otherwise the active
+/// display, because the owner — and the Space with it — is on the display that
+/// just disappeared. The frame keeps its size and only moves to that display's
+/// offscreen corner: the parked frame is never user-visible, so no content is
+/// lost, and rewriting its *size* would corrupt the restore back to a real
+/// frame.
+pub fn reanchored_park_frame(
+    parked: Rect,
+    displays: &[DisplayInfo],
+    spaces: &[SpaceId],
+    corner: OffscreenCorner,
+) -> Option<Rect> {
+    let screens = displays
+        .iter()
+        .map(|display| display.visible_frame)
+        .collect::<Vec<_>>();
+    if screens.is_empty() || !is_offscreen(parked, &screens) {
+        return None;
+    }
+    let display = owner_display_for_any(displays, spaces)
+        .or_else(|| displays.iter().find(|display| display.is_active))
+        .or_else(|| displays.first())?;
+    let frame = calculate_offscreen_rect(parked.size, display.visible_frame, corner);
+    (frame != parked).then_some(frame)
 }
 
 /// Restore success follows the user-visible outcome, not equality to the
@@ -1259,7 +1298,9 @@ fn describe_rect(rect: Rect) -> String {
 #[cfg(test)]
 mod tests {
     use super::{RescueOutcome, RescueSummary, centered, is_offscreen};
-    use crate::{Rect, Size};
+    use crate::{
+        DisplayId, DisplayInfo, OffscreenCorner, Rect, Size, SpaceId, SpaceInfo, SpaceType,
+    };
 
     #[test]
     fn rescue_summary_never_reports_complete_when_a_write_was_refused() {
@@ -1319,12 +1360,180 @@ mod tests {
         );
     }
 
+    use super::reanchored_park_frame;
+    use crate::layout::calculate_offscreen_rect;
+
+    fn display(id: &str, frame: Rect, current: Option<SpaceId>, active: bool) -> DisplayInfo {
+        DisplayInfo {
+            id: DisplayId(id.into()),
+            frame,
+            visible_frame: frame,
+            menu_bar_height: 0.0,
+            spaces: current.map(|space| {
+                vec![SpaceInfo {
+                    id: space,
+                    kind: SpaceType::UserDesktop,
+                }]
+            }),
+            current_space: current,
+            name: id.into(),
+            is_active: active,
+        }
+    }
+
+    fn two_displays() -> Vec<DisplayInfo> {
+        vec![
+            display(
+                "main",
+                Rect::new(0.0, 0.0, 1000.0, 800.0),
+                Some(SpaceId(7)),
+                true,
+            ),
+            display(
+                "second",
+                Rect::new(1000.0, 0.0, 1200.0, 900.0),
+                Some(SpaceId(9)),
+                false,
+            ),
+        ]
+    }
+
+    #[test]
+    fn a_parked_frame_on_a_vanished_display_moves_to_the_owner_display_edge() {
+        let before = two_displays();
+        let parked = calculate_offscreen_rect(
+            Size::new(640.0, 480.0),
+            before[1].visible_frame,
+            OffscreenCorner::BottomRight,
+        );
+        // Space 9 belongs to the display that appeared, so it is still listed;
+        // the frame has to stay on that display's edge.
+        let still_two =
+            reanchored_park_frame(parked, &before, &[SpaceId(9)], OffscreenCorner::BottomRight);
+        assert_eq!(still_two, None, "no topology change, no write");
+
+        // After the unplug only the main display remains. The window's Space 9
+        // has no owner any more, so the active display anchors it.
+        let after = vec![before[0].clone()];
+        let reanchored =
+            reanchored_park_frame(parked, &after, &[SpaceId(9)], OffscreenCorner::BottomRight)
+                .expect("a parked frame outside every remaining display must be re-anchored");
+        assert_eq!(
+            reanchored,
+            calculate_offscreen_rect(
+                Size::new(640.0, 480.0),
+                after[0].visible_frame,
+                OffscreenCorner::BottomRight
+            )
+        );
+        assert!(
+            is_offscreen(reanchored, &[after[0].visible_frame]),
+            "the new park frame is outside the remaining display, not inside it"
+        );
+        assert_eq!(
+            reanchored.size, parked.size,
+            "re-anchoring keeps the parked size so the restore target is preserved"
+        );
+    }
+
+    #[test]
+    fn a_parked_frame_still_outside_a_current_display_is_left_alone() {
+        let displays = two_displays();
+        let parked = calculate_offscreen_rect(
+            Size::new(400.0, 300.0),
+            displays[1].visible_frame,
+            OffscreenCorner::BottomRight,
+        );
+        assert_eq!(
+            reanchored_park_frame(
+                parked,
+                &displays,
+                &[SpaceId(9)],
+                OffscreenCorner::BottomRight
+            ),
+            None,
+            "a park edge that still belongs to a current display is not rewritten"
+        );
+    }
+
+    #[test]
+    fn the_owner_display_anchors_the_rescue_when_it_still_lists_the_space() {
+        // Three displays: drop the middle one. The window's Space belongs to a
+        // display that is still present, so it — not the active one — anchors.
+        let displays = vec![
+            display(
+                "main",
+                Rect::new(0.0, 0.0, 1000.0, 800.0),
+                Some(SpaceId(7)),
+                true,
+            ),
+            display(
+                "third",
+                Rect::new(4000.0, 0.0, 800.0, 600.0),
+                Some(SpaceId(9)),
+                false,
+            ),
+        ];
+        let gone = display(
+            "second",
+            Rect::new(1000.0, 0.0, 1400.0, 900.0),
+            Some(SpaceId(8)),
+            false,
+        );
+        let parked = calculate_offscreen_rect(
+            Size::new(500.0, 400.0),
+            gone.visible_frame,
+            OffscreenCorner::Right,
+        );
+        let reanchored =
+            reanchored_park_frame(parked, &displays, &[SpaceId(9)], OffscreenCorner::Right)
+                .expect("the window was parked on the gone display");
+        assert_eq!(
+            reanchored.origin,
+            crate::Point::new(
+                displays[1].visible_frame.origin.x + displays[1].visible_frame.size.width - 1.0,
+                displays[1].visible_frame.origin.y + displays[1].visible_frame.size.height / 2.0
+                    - 200.0
+            ),
+            "the owner display wins over the active display (ADR-0035)"
+        );
+    }
+
+    #[test]
+    fn no_display_to_anchor_to_leaves_the_park_frame_alone() {
+        let deserted = vec![display(
+            "second",
+            Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            None,
+            false,
+        )];
+        let parked = calculate_offscreen_rect(
+            Size::new(400.0, 300.0),
+            Rect::new(0.0, 0.0, 1000.0, 800.0),
+            OffscreenCorner::BottomRight,
+        );
+        assert_eq!(
+            reanchored_park_frame(
+                parked,
+                &deserted,
+                &[SpaceId(9)],
+                OffscreenCorner::BottomRight
+            ),
+            None,
+            "with no display there is no active one to fall back to"
+        );
+        assert_eq!(
+            reanchored_park_frame(parked, &[], &[SpaceId(9)], OffscreenCorner::BottomRight),
+            None,
+            "an empty inventory is not an anchor"
+        );
+    }
+
     use super::{ParallelRestoreService, RestoreGroup, RestoreService, group_windows_by_pid};
     use crate::{
-        DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayId,
-        DisplayInfo, LiveWindow, Point, ProcessId, ReadError, SpaceId, SpaceInfo, SpaceType,
-        Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading,
-        WindowWriteError, WindowWriting,
+        DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, LiveWindow,
+        Point, ProcessId, ReadError, Window, WindowFilterOptions, WindowId, WindowLayer,
+        WindowLimits, WindowReading, WindowWriteError, WindowWriting,
     };
     use std::collections::{BTreeMap, BTreeSet};
     use std::sync::{Arc, Condvar, Mutex};

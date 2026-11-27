@@ -124,7 +124,7 @@ pub use restore::{
     ParallelRestoreService, RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE,
     RESTORE_ENUMERATION_ATTEMPTS, RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RESTORE_SIZE,
     RescueOutcome, RescueSummary, RestoreGroup, RestoreService, centered, frame_is_visible,
-    group_windows_by_pid, is_offscreen,
+    group_windows_by_pid, is_offscreen, reanchored_park_frame,
 };
 pub use rules::{
     FactValue, MAX_TITLE_REGEX_LEN, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,

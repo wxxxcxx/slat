@@ -2,7 +2,7 @@ use super::{EngineHost, MaximizeExitAttempt};
 use spool_domain::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayInfo, FrameTransition,
     ManualReconcileOutcome, PauseReason, PlannedWindowWrite, SpaceId, SystemEvent, TransitionKind,
-    WindowClass, WindowFactChange, WindowId, WindowWriting,
+    WindowClass, WindowFactChange, WindowId, WindowWriteError, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -468,6 +468,15 @@ where
                 self.maximize_exits.pending_spaces =
                     self.engine.maximizing_spaces().into_iter().collect();
                 self.maximize_exits.reported_failures.clear();
+                // The topology change also owes a rescue for the windows this
+                // engine parked outside a display that may no longer exist
+                // (Spec §5.2). Only the intent is recorded here: the exit
+                // above moves parked windows back into their Space, so the
+                // set to judge is whatever is still parked when the pass runs.
+                self.parked_rescue = super::ParkedRescue {
+                    pending: true,
+                    reported_failure: false,
+                };
                 self.cancel_slot_drag();
                 self.cancel_pointer_interactions_outside_visible_spaces();
                 self.clear_standin_controls();
@@ -697,6 +706,11 @@ where
         self.refresh_hovered_standin_control_capabilities();
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.finish_maximize_lifecycle_exits();
+            // A display change's parked rescue runs after those exits: the
+            // exit rebuilds each maximizing Space from its chain, which is how
+            // most parked windows come back on screen. What is left parked
+            // afterwards is what the new display set has to be judged against.
+            self.finish_parked_rescue();
             if !self.desktop.prepare_window_snapshot() {
                 self.adopt_focus_from_background_fact();
                 self.scheduler.requeue_for_tick(mark);
@@ -882,6 +896,114 @@ where
             self.completed_reconciles += 1;
         }
         outcome
+    }
+
+    /// Re-anchor every window this engine parked outside a display that the
+    /// current topology no longer has (Spec §5.2).
+    ///
+    /// Only the engine's own parked windows are candidates. A user window on
+    /// the display that just disappeared is macOS's to move, and this pass
+    /// never writes its frame (Spec §5.1). A parked window that is still
+    /// outside *some* current display needs no write, so a topology change
+    /// that leaves the parking edge intact writes nothing.
+    ///
+    /// The write is a single instant attempt through the locator the window is
+    /// reachable by. Unlike restore, it runs inside a dirty tick and must not
+    /// hold the loop on an AX snapshot. A refused write is diagnosed and keeps
+    /// its memory entry unchanged, which is still outside every display, so
+    /// the next topology change judges the same frame again. An unreadable
+    /// display inventory is not "nothing to rescue": the intent stays pending
+    /// and the retry is diagnosed once.
+    fn finish_parked_rescue(&mut self) {
+        if !self.parked_rescue.pending {
+            return;
+        }
+        if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+            self.parked_rescue = super::ParkedRescue::default();
+            return;
+        }
+        let displays = match self.desktop.displays() {
+            Ok(displays) if !displays.is_empty() => displays,
+            Ok(_) => {
+                self.defer_parked_rescue("no display reported an inventory");
+                return;
+            }
+            Err(error) => {
+                self.defer_parked_rescue(&error.to_string());
+                return;
+            }
+        };
+        let corner = self.engine.offscreen_corner();
+        for (window_id, parked, space) in self.engine.parked_frames() {
+            // The owner is resolved from the window's live Spaces; an
+            // unreadable membership still has the active display to fall back
+            // to, which is what Spec §5.2 step 2 asks for, so it does not stop
+            // the rescue.
+            let spaces = match self.desktop.spaces_of_window(window_id) {
+                Ok(spaces) => spaces.unwrap_or_else(|| vec![space]),
+                Err(_) => vec![space],
+            };
+            let Some(target) =
+                spool_domain::reanchored_park_frame(parked, &displays, &spaces, corner)
+            else {
+                continue;
+            };
+            match self.write_reanchored_park(window_id, target) {
+                Ok(()) => {
+                    self.engine.reanchor_parked_window(window_id, target);
+                }
+                // A refused write leaves the window outside every display, so
+                // it is reported rather than dropped.
+                Err(error) => {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), window_id.0.to_string());
+                    fields.insert("space".into(), space.0.to_string());
+                    fields.insert("target".into(), super::describe_rect(target));
+                    fields.insert("reason".into(), error.to_string());
+                    self.desktop_diagnostics.report(DiagnosticEvent::new(
+                        DiagnosticLevel::Error,
+                        "parked window rescue refused",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
+            }
+        }
+        self.parked_rescue = super::ParkedRescue::default();
+    }
+
+    /// Keeps the rescue pending and diagnoses the retry once per episode. No
+    /// window is written from an inventory that could not be read.
+    fn defer_parked_rescue(&mut self, reason: &str) {
+        if self.parked_rescue.reported_failure {
+            return;
+        }
+        self.parked_rescue.reported_failure = true;
+        let mut fields = BTreeMap::new();
+        fields.insert("reason".into(), reason.into());
+        self.desktop_diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Error,
+            "parked rescue deferred",
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
+    /// One parked frame write. A window of a background Space is absent from
+    /// `AXWindows`, so the ordinary attempt's `WindowNotFound` falls back to
+    /// the bounded off-Space locator the restore path uses.
+    fn write_reanchored_park(
+        &self,
+        window_id: WindowId,
+        target: spool_domain::Rect,
+    ) -> Result<(), WindowWriteError> {
+        match self.writer.place_instant(window_id, target, false) {
+            Ok(()) => Ok(()),
+            Err(WindowWriteError::WindowNotFound(_)) => self
+                .writer
+                .place_off_space_instant(window_id, target, false),
+            Err(error) => Err(error),
+        }
     }
 
     /// Run the lifecycle exits a display topology change left pending, limited
