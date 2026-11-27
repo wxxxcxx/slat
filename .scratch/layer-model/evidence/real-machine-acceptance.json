@@ -3,7 +3,12 @@
   "ticket": ".scratch/layer-model/issues/07-real-machine-acceptance.md",
   "outcome": "BLOCKED",
   "runtime_commit": "a79641747a7c17e89aca729c393668e6f11e494f",
-  "dirty": false,
+  "worktree_state": {
+    "code_commit": "a79641747a7c17e89aca729c393668e6f11e494f",
+    "dirty": "mixed",
+    "detail": "Every run reported git.commit = a7964174. Four runs recorded dirty=false: RM-FOCUS-001 (182226), RM-CAPTURE-001 (182307), RM-INPUT-001 (182407) and the first RM-INPUT-002 (182455). The remaining 30 runs recorded dirty=true because, from 18:30 onward, the approved probe-only change to crates/spool-platform/src/bin/spool_system_probe/interaction.rs was present uncommitted in the worktree; it was committed as 4c5d8b3c at 18:47:21, after the last case run. Those runs therefore executed against a7964174 plus an uncommitted change to the probe's own source, which `./scripts/real-machine-regression run` rebuilt into the probe binary.",
+    "effect": "The dirty runs are still valid evidence for the product, because the change touched only the system probe binary and no product crate: EngineHost, spool-platform library code, the daemon and the CLI were byte-identical to a7964174. The affected claim is only 'clean checkout', which is why the four clean runs are the ones that matter for a closeout. A CONFIRMATORY CLEAN RE-RUN IS REQUIRED before this ticket can ever be marked resolved: re-run the PASS set from a clean 4c5d8b3c/57ebabcf checkout. That was not done here and is not claimed."
+  },
   "run_date": "2026-11-27",
   "host": {
     "macos_version": "27.0.1",
