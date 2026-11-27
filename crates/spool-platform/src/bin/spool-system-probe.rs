@@ -2353,6 +2353,35 @@ impl From<&spool_platform::StandInWindowAttributes> for StandInPresentationField
     }
 }
 
+/// The proxy inventory is the only fact that separates "the proxy window
+/// exists" from "the proxy is presented": every presented set stays keyed by
+/// the presentation, so a hidden-but-resident proxy appears here and nowhere
+/// else (ADR-0038 §5). The probe asserts the two counts agree with the live
+/// presenter instead of trusting the retirement policy of the day.
+fn assert_proxy_inventory(
+    presenter: &SystemStandInPresenter,
+    stage: &str,
+) -> Result<(), ProbeFailure> {
+    let inventory = presenter.proxy_inventory();
+    let shown_from_states = inventory.proxies.iter().filter(|proxy| proxy.shown).count();
+    if inventory.resident != inventory.proxies.len()
+        || inventory.shown != shown_from_states
+        || inventory.shown != presenter.presented_count()
+        || inventory.resident < inventory.shown
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "stand-in proxy inventory disagrees with its states at `{stage}`: {inventory:?} presented:{}",
+            presenter.presented_count()
+        )));
+    }
+    probe_log!(
+        "standin_proxies=pass stage:{stage} resident:{} shown:{}",
+        inventory.resident,
+        inventory.shown
+    );
+    Ok(())
+}
+
 fn standin_attributes(
     presenter: &SystemStandInPresenter,
     stand_in: WindowId,
@@ -2565,6 +2594,7 @@ fn probe_capture_and_standin(
         standin_rect,
         StandInContent::Snapshot(None),
     );
+    assert_proxy_inventory(&presenter, "production")?;
     let before_snapshot = standin_attributes(&presenter, helper_window_id, "production")?;
     assert_standin_badge(
         &before_snapshot,
@@ -2653,6 +2683,7 @@ fn probe_capture_and_standin(
             "stand-in dismissal did not destroy the window exactly once".into(),
         ));
     }
+    assert_proxy_inventory(&presenter, "dismissed")?;
     // Recreate the production stand-in and re-read the same attributes. A
     // one-shot check could pass while later windows silently fall back to the
     // AppKit default animation behavior.
@@ -2661,6 +2692,7 @@ fn probe_capture_and_standin(
         standin_rect,
         StandInContent::Snapshot(Some(screenshot)),
     );
+    assert_proxy_inventory(&presenter, "recreated")?;
     let recreated = standin_attributes(&presenter, helper_window_id, "recreated")?;
     if StandInPresentationFields::from(&recreated) != StandInPresentationFields::from(&attributes) {
         return Err(ProbeFailure::Failed(format!(

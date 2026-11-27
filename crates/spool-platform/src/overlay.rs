@@ -18,8 +18,9 @@ use objc2_app_kit::{NSBackingStoreType, NSColor, NSPanel, NSView, NSWindowStyleM
 use objc2_foundation::{NSPoint, NSRect, NSSize};
 use objc2_quartz_core::{CALayer, CATransaction};
 use spool_domain::{
-    BackdropPresentationSpec, BackdropSurface, BackdropSurfaceKey, DisplayAndSpaceReading,
-    DisplayInfo, InteractionPresentationSpec, Rect, SpaceId, WindowId,
+    BackdropOverlayPaint, BackdropPresentationSpec, BackdropState, BackdropSurface,
+    BackdropSurfaceKey, DisplayAndSpaceReading, DisplayInfo, InteractionPresentationSpec, Rect,
+    SpaceId, WindowId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{Duration, Instant};
@@ -203,6 +204,78 @@ pub(crate) struct OverlayWindow {
     decorations: BTreeMap<BackdropSurfaceKey, DecorationLayer>,
 }
 
+/// One decoration layer the overlay currently draws.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OverlayLayerFacts {
+    pub key: BackdropSurfaceKey,
+    pub state: BackdropState,
+    /// Engine-space rectangle the layer covers.
+    pub rect: Rect,
+    /// `None` when the layer is drawn but hidden.
+    pub hidden: bool,
+}
+
+/// Idle-state facts for one resident Overlay panel.
+///
+/// The invariant is stated in ADR-0038 §2: with no gesture and no animation the
+/// Overlay has zero visible layers. These facts make that checkable from the
+/// presenter rather than from a screenshot: `visible_layer_count` is the number
+/// whose `hidden` is false and `input_shape_rects` is always empty because the
+/// Overlay never installs a shape.
+#[derive(Debug, Clone, PartialEq)]
+pub struct OverlayPanelFacts {
+    pub space: SpaceId,
+    pub window_number: isize,
+    pub frame: Rect,
+    pub level: isize,
+    pub is_visible: bool,
+    /// Always true: the Overlay only draws and every click reaches the
+    /// application below (ADR-0038 §2).
+    pub ignores_mouse_events: bool,
+    /// Every decoration layer the panel owns, drawn or hidden.
+    pub layers: Vec<OverlayLayerFacts>,
+    /// Decorations with `hidden == false`. Zero at idle.
+    pub visible_layer_count: usize,
+    /// Always empty; kept as a fact so a probe can assert the invariant
+    /// directly instead of inferring it from the window flag.
+    pub input_shape_rects: Vec<Rect>,
+    pub windowserver_is_onscreen: Option<bool>,
+}
+
+impl OverlayPanelFacts {
+    /// Assemble the facts from raw panel data. Pure, so a deterministic test
+    /// can build the same shape without AppKit.
+    pub(crate) fn from_parts(
+        space: SpaceId,
+        window_number: isize,
+        frame: Rect,
+        level: isize,
+        is_visible: bool,
+        ignores_mouse_events: bool,
+        layers: Vec<OverlayLayerFacts>,
+    ) -> Self {
+        Self {
+            space,
+            window_number,
+            frame,
+            level,
+            is_visible,
+            ignores_mouse_events,
+            visible_layer_count: layers.iter().filter(|layer| !layer.hidden).count(),
+            layers,
+            input_shape_rects: Vec::new(),
+            windowserver_is_onscreen: (window_number > 0)
+                .then(|| {
+                    super::cg::window_by_id(WindowId(window_number as u32))
+                        .ok()
+                        .flatten()
+                        .map(|window| window.is_on_screen)
+                })
+                .flatten(),
+        }
+    }
+}
+
 impl OverlayWindow {
     pub(crate) fn new(
         marker: MainThreadMarker,
@@ -268,7 +341,46 @@ impl OverlayWindow {
 
 struct DecorationLayer {
     layer: Retained<CALayer>,
+    state: BackdropState,
     rect: Rect,
+}
+
+/// One transient decoration resolved from a surface: the outline paint, the
+/// engine-space rectangle and its corner radius.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DecorationSpec {
+    pub(crate) state: BackdropState,
+    pub(crate) rect: Rect,
+    pub(crate) corner_radius: f64,
+    pub(crate) paint: BackdropOverlayPaint,
+}
+
+/// The decorations one presentation should draw, keyed by surface.
+///
+/// Pure, so "no surfaces means no Overlay layer" is a deterministic fact rather
+/// than an AppKit observation. Band-only states (focus, split resize, the
+/// maximized border) resolve to nothing: they belong to the Underlay. Drag
+/// states resolve to their outline.
+pub(crate) fn overlay_decorations(
+    presentation: &BackdropPresentationSpec,
+    surfaces: &[BackdropSurface],
+) -> BTreeMap<BackdropSurfaceKey, DecorationSpec> {
+    let mut plan = BTreeMap::new();
+    for surface in surfaces {
+        let Some(paint) = presentation.overlay_paint(surface.state) else {
+            continue;
+        };
+        plan.insert(
+            surface.key,
+            DecorationSpec {
+                state: surface.state,
+                rect: surface.rect,
+                corner_radius: surface.corner_radius,
+                paint,
+            },
+        );
+    }
+    plan
 }
 
 impl OverlayWindow {
@@ -289,13 +401,11 @@ impl OverlayWindow {
             }
             return;
         };
-        let mut active = Vec::with_capacity(surfaces.len());
-        for surface in surfaces {
-            let Some(paint) = presentation.overlay_paint(surface.state) else {
-                continue;
-            };
-            let layer = match self.decorations.get(&surface.key) {
-                Some(decoration) => Retained::clone(&decoration.layer),
+        let plan = overlay_decorations(presentation, surfaces);
+        let mut next = BTreeMap::new();
+        for (key, spec) in &plan {
+            let layer = match self.decorations.remove(key) {
+                Some(decoration) => decoration.layer,
                 None => {
                     let layer = CALayer::new();
                     layer.setBackgroundColor(None);
@@ -305,31 +415,27 @@ impl OverlayWindow {
                     layer
                 }
             };
-            let frame = self.layer_frame(surface.rect);
+            let frame = self.layer_frame(spec.rect);
             place_layer(&layer, frame);
-            layer.setCornerRadius(surface.corner_radius);
-            layer.setBorderWidth(paint.border_width);
+            layer.setCornerRadius(spec.corner_radius);
+            layer.setBorderWidth(spec.paint.border_width);
             layer.setBorderColor(Some(
-                &super::presentation::backdrop_color(paint.border).CGColor(),
+                &super::presentation::backdrop_color(spec.paint.border).CGColor(),
             ));
             layer.setHidden(false);
-            active.push((
-                surface.key,
+            next.insert(
+                *key,
                 DecorationLayer {
                     layer,
-                    rect: surface.rect,
+                    state: spec.state,
+                    rect: spec.rect,
                 },
-            ));
+            );
         }
-        let active_keys: Vec<_> = active.iter().map(|(key, _)| *key).collect();
-        for (key, decoration) in std::mem::take(&mut self.decorations) {
-            if !active_keys.contains(&key) {
-                decoration.layer.removeFromSuperlayer();
-            }
+        for (_, leftover) in std::mem::take(&mut self.decorations) {
+            leftover.layer.removeFromSuperlayer();
         }
-        for (key, decoration) in active {
-            self.decorations.insert(key, decoration);
-        }
+        self.decorations = next;
     }
 
     pub(crate) fn estimated_surface_bytes(&self) -> u64 {
@@ -355,6 +461,29 @@ impl OverlayWindow {
 
     pub(crate) fn decoration_layer_count(&self) -> usize {
         self.decorations.len()
+    }
+
+    /// Idle-state facts for this panel. `visible_layer_count` counts the
+    /// decorations the panel is actually drawing right now; the input shape is
+    /// reported empty because the Overlay never installs one.
+    pub(crate) fn panel_facts(&self, space: SpaceId) -> OverlayPanelFacts {
+        OverlayPanelFacts::from_parts(
+            space,
+            self.window.windowNumber(),
+            self.display_frame,
+            self.window.level(),
+            self.window.isVisible(),
+            self.window.ignoresMouseEvents(),
+            self.decorations
+                .iter()
+                .map(|(key, decoration)| OverlayLayerFacts {
+                    key: *key,
+                    state: decoration.state,
+                    rect: decoration.rect,
+                    hidden: decoration.layer.isHidden(),
+                })
+                .collect(),
+        )
     }
 
     fn layout_layers(&mut self) {
@@ -443,12 +572,74 @@ pub(crate) fn interaction_panel(
 
 #[cfg(test)]
 mod tests {
-    use super::{AffinityVerdict, SpaceAffinity, without_implicit_animations};
-    use spool_domain::Rect;
+    use super::{AffinityVerdict, SpaceAffinity, overlay_decorations, without_implicit_animations};
+    use spool_domain::{
+        BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, Rect,
+        WindowId,
+    };
     use std::time::{Duration, Instant};
 
     /// Long enough for the deferred affinity read to be due.
     const SETTLED: Duration = Duration::from_secs(1);
+
+    fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
+        BackdropSurface {
+            key,
+            state,
+            rect: Rect::new(10.0, 20.0, 100.0, 50.0),
+            corner_radius: 12.0,
+        }
+    }
+
+    /// The idle invariant as data: with no surfaces there is nothing to draw,
+    /// so a resident Overlay panel owns zero decoration layers.
+    #[test]
+    fn no_surfaces_means_no_overlay_layers() {
+        let presentation = BackdropPresentationSpec::default();
+        assert!(overlay_decorations(&presentation, &[]).is_empty());
+    }
+
+    /// The focus band, the split resize highlight and the maximized border are
+    /// resident members of the Underlay (ADR-0038 §2/§6). Presenting them to the
+    /// Overlay must not produce a single decoration, or the "zero visible
+    /// layers at rest" invariant could not hold while a focus band is on screen.
+    #[test]
+    fn resident_band_states_never_reach_the_overlay() {
+        let presentation = BackdropPresentationSpec::default();
+        let surfaces = [
+            surface(
+                BackdropSurfaceKey::Window(WindowId(1)),
+                BackdropState::Focus,
+            ),
+            surface(BackdropSurfaceKey::SplitResize, BackdropState::SplitResize),
+            surface(
+                BackdropSurfaceKey::Window(WindowId(2)),
+                BackdropState::Maximized,
+            ),
+        ];
+        let plan = overlay_decorations(&presentation, &surfaces);
+        assert!(
+            plan.is_empty(),
+            "resident members must not draw on the transient Overlay: {plan:?}"
+        );
+    }
+
+    /// A gesture is the only thing the Overlay draws, and it stops drawing the
+    /// moment the gesture's surfaces are gone.
+    #[test]
+    fn drag_states_draw_an_outline_and_their_removal_leaves_none() {
+        let presentation = BackdropPresentationSpec::default();
+        let key = BackdropSurfaceKey::Window(WindowId(3));
+        let dragging = [surface(key, BackdropState::DragTarget)];
+        let plan = overlay_decorations(&presentation, &dragging);
+        let spec = plan.get(&key).expect("a drag target draws its outline");
+        assert_eq!(spec.state, BackdropState::DragTarget);
+        assert_eq!(spec.rect, Rect::new(10.0, 20.0, 100.0, 50.0));
+        assert!(spec.paint.border_width > 0.0);
+
+        let after = overlay_decorations(&presentation, &[]);
+        assert!(after.is_empty(), "the gesture ended; nothing is left");
+    }
 
     #[test]
     fn a_window_orders_in_only_while_its_own_space_is_visible() {
@@ -599,6 +790,48 @@ mod tests {
             unexplained.is_empty(),
             "layer geometry must go through `place_layer` so it lands in the \
              current frame instead of animating; raw writes found: {unexplained:?}"
+        );
+    }
+
+    /// The Overlay never installs the private input shape: its empty
+    /// `input_shape_rects` fact and `ignores_mouse_events` flag are the
+    /// behavioural half, and this guard is the structural half. A decoration
+    /// presenter that reached for `SLSSetWindowEventShape` would turn a
+    /// full-screen transparent panel into a click trap, which the idle
+    /// invariant (ADR-0038 §2) forbids.
+    #[test]
+    fn the_overlay_never_installs_an_input_shape() {
+        for (name, source) in [
+            ("overlay.rs", include_str!("overlay.rs")),
+            (
+                "system_interaction.rs",
+                include_str!("system_interaction.rs"),
+            ),
+        ] {
+            let production = source
+                .split("#[cfg(test)]")
+                .next()
+                .expect("the module has a production part");
+            for needle in [
+                "input_shape::apply",
+                "apply_to_window",
+                "ShapeState",
+                "set_window_event_shape",
+                "SLSSetWindowEventShape",
+            ] {
+                assert!(
+                    !production.contains(needle),
+                    "{name} must not install an input shape; found `{needle}`"
+                );
+            }
+        }
+        let production = include_str!("overlay.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .expect("the module has a production part");
+        assert!(
+            production.contains("window.setIgnoresMouseEvents(true)"),
+            "the Overlay panel must be mouse-transparent at creation"
         );
     }
 }

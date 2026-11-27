@@ -8,15 +8,15 @@ use objc2_app_kit::{
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
 use spool_domain::{
-    DisplayAndSpaceReading, ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInControl, StandInControlMenuPresentation, StandInControlsPresentation,
-    StandInControlsPresentationSpec, StandInLanding, StandInPresentationSpec, StandInPresenter,
-    WindowId, WindowReading,
+    DisplayAndSpaceReading, ProcessId, ProxyFacts, ProxyInventory, ReadError, Rect, SnapshotTarget,
+    StandIn, StandInContent, StandInControl, StandInControlMenuPresentation,
+    StandInControlsPresentation, StandInControlsPresentationSpec, StandInLanding,
+    StandInPresentationSpec, StandInPresenter, WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
 
-use super::proxy::{ProxyRegistry, ProxyWindow, ProxyWindowSpec};
+use super::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandInWindowAttributes {
@@ -389,6 +389,41 @@ impl SystemStandInPresenter {
         self.proxies.resident_count()
     }
 
+    /// Every resident proxy with its presence and window number.
+    ///
+    /// This is the fact that separates "the proxy exists" from "the proxy is
+    /// `Shown`": a `Hidden` proxy stays resident but must not appear in
+    /// `presented_*`, `stand_in_at` or the Space reconciliation set. A proxy
+    /// that is on screen but has no window number yet reports `None` there
+    /// rather than disappearing from the inventory.
+    pub fn proxy_inventory(&self) -> ProxyInventory {
+        let proxies: Vec<ProxyFacts> = self
+            .proxies
+            .states()
+            .map(|(id, state)| {
+                let shown = state == ProxyState::Shown;
+                ProxyFacts {
+                    window_id: id,
+                    shown,
+                    window_number: shown
+                        .then(|| {
+                            self.proxies
+                                .get(id)
+                                .map(|proxy| proxy.window().windowNumber())
+                        })
+                        .flatten()
+                        .filter(|number| *number > 0)
+                        .map(|number| WindowId(number as u32)),
+                }
+            })
+            .collect();
+        ProxyInventory {
+            resident: proxies.len(),
+            shown: proxies.iter().filter(|proxy| proxy.shown).count(),
+            proxies,
+        }
+    }
+
     /// Keep a settled stand-in on screen. Called by `settle` for
     /// the `KeepShown` branch, and observable so the system probe can tell a
     /// retained cover from a fresh presentation.
@@ -728,6 +763,10 @@ impl StandInPresenter for SystemStandInPresenter {
     /// pause and Stage Manager only dismiss (hide) them.
     fn retire_all(&mut self) {
         SystemStandInPresenter::retire_all(self);
+    }
+
+    fn proxy_inventory(&self) -> ProxyInventory {
+        SystemStandInPresenter::proxy_inventory(self)
     }
 }
 

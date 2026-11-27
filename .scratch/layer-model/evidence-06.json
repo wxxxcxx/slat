@@ -1,0 +1,71 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/layer-model/issues/06-idle-invariants-and-diagnostics.md",
+  "outcome": "PASS",
+  "runtime_commit": "__RUNTIME_COMMIT__",
+  "note": "Deterministic only; no desktop run and no ./scripts/check (this dispatch restricted the gate to cargo test on the affected crates plus cargo fmt). No product behaviour changed: ticket 06 turns the already-landed layering into presenter facts plus one pure invariant checker, adds deterministic coverage, and rewrites the probe's stale per-window/overlay-handle wording. The real-machine item stays 待人工验收 for ticket 07.",
+  "commands": [
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "lib 219 passed (base 205; +7 layers::tests, +3 underlay, +4 overlay), probe/bin 91 passed, standin_first_present_band harness PASS"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "534 passed (base 533; +1 standin_host::a_hidden_proxy_is_resident_but_present_nowhere_else)"
+    },
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "305 passed, unchanged (only ProxyFacts/ProxyInventory data + a defaulted trait method)"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS",
+      "detail": "clean (checked with -- --check)"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "NOT_RUN",
+      "detail": "excluded by this dispatch's hard constraint; the coordinator runs it at merge. This ticket adds tests only, so .scratch/rust-core-rewrite/test-ledger.toml did not change."
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base_78a54b8f": 305,
+    "spool-domain_tests_now": 305,
+    "spool-platform_tests_base_78a54b8f": 296,
+    "spool-platform_tests_now": 310,
+    "spool-daemon_tests_base_78a54b8f": 533,
+    "spool-daemon_tests_now": 534,
+    "explanation": "spool-platform 296/310 = lib + 91 probe/bin. The 14 new platform tests are 7 in the new layers module, 3 underlay (idle zero layer/shape, band-set identity, maximized-border disappearance) and 4 overlay (empty surfaces, resident band states never reach the overlay, drag outline appears/disappears, structural no-input-shape guard). No test was deleted, merged or renamed.",
+    "spool-platform_note": "310 = 219 lib + 91 probe/bin"
+  },
+  "observable_facts": [
+    "UnderlayPanelAttributes gains layers: Vec<UnderlayLayerFacts{key,state,rect,hidden,z_position}> and visible_layer_count; window number, level, collection behaviour, frame, is_visible, handle_layer_count and input_shape_rects were already present per resident Space panel (underlay::panel_attributes)",
+    "OverlayPanelFacts{space,window_number,frame,level,is_visible,ignores_mouse_events,layers,visible_layer_count,input_shape_rects,windowserver_is_onscreen} via SystemInteraction::overlay_panel_facts; input_shape_rects is always empty because the Overlay never installs a shape",
+    "ProxyFacts{window_id,shown,window_number} and ProxyInventory{resident,shown,proxies} via StandInPresenter::proxy_inventory (SystemStandInPresenter) and EngineStandIns::proxy_inventory (ManagedStandIns); resident counts existence, shown counts presentation",
+    "layer_violations(LayerFacts) names every broken rule (OverlayIdleLayers, OverlayInputShape, OverlayMouseTransparent, UnderlayBandMembers, UnderlayHandleMembers, UnderlayInputShape, HiddenProxyNotPresented, ProxyCounts); no AppKit, usable from tests and the probe"
+  ],
+  "deterministic_assertions": [
+    "idle facts break no rule: zero Overlay layers, empty shape, mouse-transparent, empty Underlay member set (layers::an_idle_space_breaks_no_rule)",
+    "a visible Overlay decoration, an installed Overlay shape, a click-accepting Overlay, an Underlay band set that differs from the engine's set, a missing panel with non-empty members, a hidden proxy in a presented set and inconsistent proxy counts each produce their named rule (layers::* tests)",
+    "no surfaces means no Overlay decoration; focus, split-resize and maximized never reach the Overlay; a drag outline appears for its gesture and disappears with it (overlay::{no_surfaces_means_no_overlay_layers, resident_band_states_never_reach_the_overlay, drag_states_draw_an_outline_and_their_removal_leaves_none})",
+    "the Overlay never installs a private input shape and is created mouse-transparent (overlay::the_overlay_never_installs_an_input_shape, a structural source guard over overlay.rs and system_interaction.rs)",
+    "an idle Space has no Underlay layer, no panel frame and no desired shape (underlay::an_idle_space_draws_no_layer_and_installs_no_shape)",
+    "the Underlay layer set is exactly the resident surface set, one layer per key (underlay::the_band_layer_set_is_exactly_the_surface_set)",
+    "the maximized border layer exists only while the mode's surface exists and is gone in the first replace after it ends (underlay::the_maximized_border_disappears_when_the_mode_ends)",
+    "a proxy hidden by settle(Hide) leaves presented_windows, presented_standins, stand_in_rect/stand_in_at and the reconciliation set while remaining resident (standin_host::a_hidden_proxy_is_resident_but_present_nowhere_else)"
+  ],
+  "probe_updates": [
+    "interaction::verify_idle_layer_contract drives an empty presentation pass through the production SystemInteraction, asserts one resident Overlay panel with zero visible layers, an empty shape and ignores_mouse_events, then retires the panel",
+    "verify_slot_drag_backdrop_contract asserts the still-resident Underlay panel is idle after cancellation (zero layers, empty shape) through layer_violations",
+    "assert_proxy_inventory asserts resident/shown counts agree with per-proxy states and with presented_count at production, dismissed and recreated stages",
+    "stale wording calling the Slot Drag Handle an overlay layer and asserting an 'overlay' panel contract was rewritten to the Underlay panel and Floating Overlay; the native pass-through hit test now says no resident Spool board may win outside a handle"
+  ],
+  "needs_real_machine": [
+    "run the updated interaction probe on a live desktop: at rest no residual visible layer and no swallowed click (the WindowServer hit test outside handles still reaches the app)",
+    "the resident Underlay panel's private input shape and the mouse-transparent Overlay behave as asserted on real Spaces (already ticket 05's real-machine items, re-observed through the new idle assertions)"
+  ],
+  "real_machine": "pending: the probe code can run on a live desktop but was not executed here. The deterministic suite proves the facts, the member sets, the rule checker and the probe's control flow; only a real session can prove that no pixel remains and no click is swallowed."
+}

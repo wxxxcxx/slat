@@ -227,6 +227,11 @@ impl<P: Proxy> ProxyRegistry<P> {
             .filter(|proxy| proxy.state() == ProxyState::Shown)
             .count()
     }
+
+    /// Every resident proxy with its state, in id order.
+    pub(crate) fn states(&self) -> impl Iterator<Item = (WindowId, ProxyState)> + '_ {
+        self.entries.iter().map(|(id, proxy)| (*id, proxy.state()))
+    }
 }
 
 #[cfg(test)]

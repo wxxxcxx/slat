@@ -7,9 +7,12 @@ use super::*;
 use objc2_app_kit::NSScreen;
 use spool_domain::{
     BackdropColor, BackdropSurface, BackdropSurfaceKey, ContainerId, ContainerNode, ContainerTree,
-    DEFAULT_SLOT_RATIO, InteractionPresentationSpec, LayoutConfig, ProcessId,
+    DEFAULT_SLOT_RATIO, InteractionPresentationSpec, LayoutConfig, ProcessId, ProxyInventory,
     SlotDragHandlePlacement, SlotDragState, SpaceId, SplitHandlePlacement, SplitOrientation,
     WindowId, WindowLayer, WindowTileState, evaluate_window_state_with_frame,
+};
+use spool_platform::{
+    ExpectedMembers, LayerFacts, SpaceLayerFacts, SystemInteraction, layer_violations,
 };
 
 static POINTER_SEQUENCE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -466,10 +469,11 @@ enum OverlayHitVerdict {
 
 /// Classify a WindowServer hit-test answer against the bounds inventory.
 ///
-/// The resident overlay covers the whole display, so finding it in the
-/// inventory proves nothing; only winning the hit test does. A hit the
-/// inventory cannot identify is `Unidentified`, never `Clear`: the probe must
-/// not pass because it failed to read its evidence.
+/// The resident Floating Overlay covers the whole display and is
+/// mouse-transparent, so finding it in the inventory proves nothing; only
+/// winning the hit test does. A hit the inventory cannot identify is
+/// `Unidentified`, never `Clear`: the probe must not pass because it failed to
+/// read its evidence.
 fn classify_overlay_hit(
     hit: isize,
     windows: &[Window],
@@ -547,7 +551,7 @@ fn assert_no_probe_overlay(
             Ok(OverlayHitVerdict::Clear { .. }) => return Ok(()),
             Ok(OverlayHitVerdict::DaemonOverlay { window }) => {
                 return Err(ProbeFailure::Failed(format!(
-                    "a daemon window #{} (layer {:?}) won the hit test at {point:?}; a daemon overlay must not receive the mouse-down outside its handles",
+                    "a daemon window #{} (layer {:?}) won the hit test at {point:?}; no resident Spool board may receive the mouse-down outside a handle",
                     window.id.0, window.layer
                 )));
             }
@@ -624,6 +628,7 @@ pub(super) fn probe_slot_drag_swap(
     }
     verify_underlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
+    verify_idle_layer_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
         .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
@@ -1064,9 +1069,9 @@ fn describe_slots(slots: &[SlotObservation], focus: WindowId, focus_slot: usize)
     format!("focus:{} focus_slot:{focus_slot} {rows}", focus.0)
 }
 
-/// The Slot Drag Handle is now a layer inside the daemon's overlay, so it has
-/// no window size to discover. Rebuild the same inputs the daemon used: the
-/// current space tree, the focused tiled WindowID and the owner display's
+/// The Slot Drag Handle is now a layer inside the daemon's Underlay panel, so
+/// it has no window size to discover. Rebuild the same inputs the daemon used:
+/// the current space tree, the focused tiled WindowID and the owner display's
 /// visible frame.
 fn slot_handle_rect_from_tree(
     desktop: &SystemDesktop,
@@ -1243,9 +1248,9 @@ fn hit_is_settled(window_number: isize, expected: ExpectedHit, hit: isize) -> bo
     }
 }
 
-/// Whether WindowServer has committed the overlay state the probe installed:
-/// the overlay is not reported off screen, and the hit test agrees with the
-/// expected shape.
+/// Whether WindowServer has committed the Underlay panel state the probe
+/// installed: the panel is not reported off screen, and the hit test agrees
+/// with the expected shape.
 ///
 /// `windowserver_is_onscreen` is `None` while the window is absent from the
 /// CoreGraphics list or unreadable; only an explicit `false` blocks the read.
@@ -1787,6 +1792,34 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
             "Slot Drag underlay panel kept drawing after cancellation: {cleared:?}"
         )));
     }
+    // Idle invariant on the live facts: a resident panel with no members draws
+    // zero layers, installs an empty input shape, and stays mouse-inert. The
+    // panel window is still present, which is the part a screenshot cannot
+    // distinguish from absence.
+    let idle_proxies = ProxyInventory::default();
+    let idle_presented = BTreeSet::new();
+    for panel in &cleared {
+        let violations = layer_violations(&LayerFacts {
+            space: SpaceLayerFacts {
+                space,
+                underlay: Some(panel),
+                overlay: None,
+                expected: ExpectedMembers::default(),
+            },
+            proxies: &idle_proxies,
+            presented: &idle_presented,
+        });
+        if !violations.is_empty() {
+            return Err(ProbeFailure::Failed(format!(
+                "the resident Underlay panel is not idle after cancellation: {violations:?}"
+            )));
+        }
+    }
+    probe_log!(
+        "idle_underlay=pass space:{} panels:{} zero_visible_layers:true empty_input_shape:true resident_window:true",
+        space.0,
+        cleared.len()
+    );
     // A border-only drag state belongs to the Floating overlay; the band must
     // not open an outline layer for it.
     let mut outline_only = spool_platform::SystemUnderlay::new(BackdropPresentationSpec::default())
@@ -1813,6 +1846,59 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     Ok(())
 }
 
+/// `ADR-0038 §2` at rest, on the real desktop: the resident Floating Overlay
+/// draws zero layers, installs an empty input shape, and is mouse-transparent.
+/// The probe drives the same empty presentation pass the daemon makes when no
+/// gesture is active, so the assertion covers the production presenter, not a
+/// synthetic fact set.
+fn verify_idle_layer_contract() -> Result<(), ProbeFailure> {
+    MainThreadMarker::new()
+        .ok_or_else(|| ProbeFailure::Failed("the idle layer probe needs the main thread".into()))?;
+    let space = SystemDesktop::new()
+        .displays()
+        .map_err(|error| ProbeFailure::Failed(format!("read idle layer probe displays: {error}")))?
+        .iter()
+        .find_map(|display| display.current_space)
+        .ok_or_else(|| {
+            ProbeFailure::Failed("the idle layer probe found no display showing a Space".into())
+        })?;
+    let mut overlay = SystemInteraction::new(InteractionPresentationSpec::default())
+        .map_err(|error| ProbeFailure::Failed(format!("create idle overlay probe: {error}")))?;
+    overlay.present_overlay_surfaces(Some(space), &[]);
+    let facts = overlay.overlay_panel_facts();
+    let [panel] = facts.as_slice() else {
+        return Err(ProbeFailure::Failed(format!(
+            "the idle overlay probe expected one resident panel, got {}",
+            facts.len()
+        )));
+    };
+    let proxies = ProxyInventory::default();
+    let presented = BTreeSet::new();
+    let violations = layer_violations(&LayerFacts {
+        space: SpaceLayerFacts {
+            space,
+            underlay: None,
+            overlay: Some(panel),
+            expected: ExpectedMembers::default(),
+        },
+        proxies: &proxies,
+        presented: &presented,
+    });
+    if !violations.is_empty() {
+        return Err(ProbeFailure::Failed(format!(
+            "the Overlay is not idle after an empty presentation: {violations:?}"
+        )));
+    }
+    probe_log!(
+        "idle_overlay=pass space:{} window:{} visible_layers:{} input_shape:empty mouse_transparent:true resident_window:true",
+        space.0,
+        panel.window_number,
+        panel.visible_layer_count
+    );
+    overlay.retain_overlay_spaces(&BTreeSet::new());
+    Ok(())
+}
+
 fn probe_real_daemon_interactions(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],
@@ -1822,6 +1908,7 @@ fn probe_real_daemon_interactions(
 ) -> Result<(), ProbeFailure> {
     verify_underlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
+    verify_idle_layer_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
         .map(PathBuf::from)
         .ok_or_else(|| ProbeFailure::Failed("SPOOL_RUST_DAEMON_PATH is not set".into()))?;
@@ -1840,8 +1927,8 @@ fn probe_real_daemon_interactions(
     )?;
     pump_main_loop(Duration::from_millis(350));
 
-    // Handles are overlay layers now, so their rectangles come from the same
-    // tree geometry the daemon lays out, not from a window inventory.
+    // Handles are Underlay panel layers now, so their rectangles come from the
+    // same tree geometry the daemon lays out, not from a window inventory.
     let read_placements = || -> Result<Vec<SplitHandlePlacement>, ProbeFailure> {
         let tree = send_probe_rpc(
             &socket,

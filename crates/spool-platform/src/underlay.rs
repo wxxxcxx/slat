@@ -253,6 +253,17 @@ pub(crate) fn panel_layer_rect(rect: Rect, panel: Rect) -> Rect {
     )
 }
 
+/// One drawn band layer and the facts a probe may assert about it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UnderlayLayerFacts {
+    pub key: BackdropSurfaceKey,
+    pub state: BackdropState,
+    /// Engine-space rectangle this layer covers.
+    pub rect: Rect,
+    pub hidden: bool,
+    pub z_position: f64,
+}
+
 /// Panel-level facts for diagnostics and the system probe.
 #[derive(Debug, Clone, PartialEq)]
 pub struct UnderlayPanelAttributes {
@@ -271,6 +282,12 @@ pub struct UnderlayPanelAttributes {
     /// Backdrop band layers (not handles).
     pub layer_count: usize,
     pub layer_keys: Vec<BackdropSurfaceKey>,
+    /// Each band layer with its state and rectangle. This is the set the
+    /// resident-member invariant is stated over: it must equal the Space's
+    /// current band set, which is empty, the focus band, or the maximized ring.
+    pub layers: Vec<UnderlayLayerFacts>,
+    /// Band layers whose `hidden` is false.
+    pub visible_layer_count: usize,
     /// Drawn Slot Drag Handle plus Split Handle layers.
     pub handle_layer_count: usize,
     /// The installed window-local input shape in top-left points. Empty means
@@ -878,6 +895,17 @@ impl UnderlayPanel {
     fn attributes(&self, space: SpaceId, handles_enabled: bool) -> UnderlayPanelAttributes {
         let behavior = self.window.collectionBehavior();
         let window_number = self.window.windowNumber();
+        let layers: Vec<UnderlayLayerFacts> = self
+            .layers
+            .iter()
+            .map(|(key, layer)| UnderlayLayerFacts {
+                key: *key,
+                state: layer.surface.state,
+                rect: layer.surface.rect,
+                hidden: layer.layer.isHidden(),
+                z_position: layer.layer.zPosition(),
+            })
+            .collect();
         UnderlayPanelAttributes {
             space,
             window_number,
@@ -896,6 +924,8 @@ impl UnderlayPanel {
             can_join_all_spaces: behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
             layer_count: self.layers.len(),
             layer_keys: self.layers.keys().copied().collect(),
+            visible_layer_count: layers.iter().filter(|layer| !layer.hidden).count(),
+            layers,
             handle_layer_count: self.handle_layer_count(),
             input_shape_rects: if handles_enabled {
                 self.shape.applied()
@@ -1528,6 +1558,96 @@ mod tests {
             ),
             Rect::new(20.0, 300.0 - 30.0 - 50.0, 100.0, 50.0)
         );
+    }
+
+    #[test]
+    fn an_idle_space_draws_no_layer_and_installs_no_shape() {
+        // No surfaces, no handles: the panel frame is empty, so `refresh`
+        // clears the resident panel instead of drawing. The same pure facts
+        // that drive that path are asserted here.
+        let presentation = BackdropPresentationSpec::default();
+        let mut plan = UnderlayPlan::default();
+        let handles = HandlePlan::default();
+        assert!(!plan.replace(&presentation, &[]));
+        assert!(plan.is_empty());
+        assert_eq!(panel_frame(&plan, &handles), None);
+        assert_eq!(handles.input_rects(), Vec::new());
+
+        // The shape model agrees: no handles is an empty desired shape, which
+        // the installer turns into "every click passes through".
+        let shape = crate::input_shape::ShapeModel::new(Rect::new(0.0, 0.0, 100.0, 100.0));
+        assert_eq!(shape.desired(), Vec::<Rect>::new());
+    }
+
+    #[test]
+    fn the_band_layer_set_is_exactly_the_surface_set() {
+        let presentation = BackdropPresentationSpec::default();
+        let focus_key = BackdropSurfaceKey::Window(WindowId(1));
+        let resize_key = BackdropSurfaceKey::SplitResize;
+        let mut plan = UnderlayPlan::default();
+        plan.replace(
+            &presentation,
+            &[
+                focus(1, Rect::new(0.0, 0.0, 100.0, 100.0)),
+                surface(
+                    resize_key,
+                    BackdropState::SplitResize,
+                    Rect::new(100.0, 0.0, 50.0, 100.0),
+                ),
+            ],
+        );
+        let drawn: Vec<(BackdropSurfaceKey, BackdropState)> = plan
+            .iter()
+            .map(|(key, layer)| (*key, layer.surface.state))
+            .collect();
+        assert_eq!(
+            drawn,
+            vec![
+                (focus_key, BackdropState::Focus),
+                (resize_key, BackdropState::SplitResize),
+            ],
+            "one layer per resident member, with no extra or missing key"
+        );
+    }
+
+    #[test]
+    fn the_maximized_border_disappears_when_the_mode_ends() {
+        let presentation = BackdropPresentationSpec::default();
+        let window_key = BackdropSurfaceKey::Window(WindowId(7));
+        let mut plan = UnderlayPlan::default();
+        assert!(plan.replace(
+            &presentation,
+            &[surface(
+                window_key,
+                BackdropState::Maximized,
+                Rect::new(0.0, 25.0, 1000.0, 750.0),
+            )],
+        ));
+        assert!(
+            plan.iter()
+                .any(|(_, layer)| layer.surface.state == BackdropState::Maximized),
+            "maximize draws its border layer"
+        );
+
+        // The first layout pass after maximize ends presents the same key in a
+        // band state: the border layer must be gone from that pass's set.
+        assert!(plan.replace(
+            &presentation,
+            &[surface(
+                window_key,
+                BackdropState::Focus,
+                Rect::new(0.0, 25.0, 500.0, 400.0),
+            )],
+        ));
+        assert!(
+            plan.iter()
+                .all(|(_, layer)| layer.surface.state != BackdropState::Maximized),
+            "the maximized border layer must disappear as soon as the mode ends"
+        );
+
+        // A fully empty pass leaves no layer at all.
+        assert!(plan.replace(&presentation, &[]));
+        assert!(plan.is_empty());
     }
 
     #[test]

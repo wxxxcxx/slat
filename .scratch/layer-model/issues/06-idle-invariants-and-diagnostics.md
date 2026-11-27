@@ -29,13 +29,20 @@ Type: task
 
 ## 验收
 
-- [ ] 静止态下 Overlay 可见 layer 数为 0、input shape 为空；有确定性测试。
-- [ ] Underlay 的 layer 集合与当前 Space 的常驻成员一一对应；无成员时 0 个可见 layer，窗口可仍在场。
-- [ ] `maximized` 边框 layer 只在 maximize 模式存在；退出后立即消失。
-- [ ] 隐藏的 proxy 不出现在 `presented_*`、`stand_in_at`、点击路由或 Space 对账集合中；常驻数单独暴露。
-- [ ] system probe 的三层模型断言可在真机运行；旧断言不再引用已删除的窗口形态。
+- [x] 静止态下 Overlay 可见 layer 数为 0、input shape 为空；有确定性测试。
+  - `OverlayPanelFacts`（`visible_layer_count` / `layers` / `input_shape_rects` / `ignores_mouse_events`）+ 纯函数 `overlay_decorations`；测试 `overlay::{no_surfaces_means_no_overlay_layers, resident_band_states_never_reach_the_overlay, drag_states_draw_an_outline_and_their_removal_leaves_none, the_overlay_never_installs_an_input_shape}` 与 `layers::an_idle_space_breaks_no_rule`。
+- [x] Underlay 的 layer 集合与当前 Space 的常驻成员一一对应；无成员时 0 个可见 layer，窗口可仍在场。
+  - `UnderlayPanelAttributes.layers`（key/state/rect/hidden/z）与 `visible_layer_count`；`layers::the_underlay_band_set_must_match_the_engine_members`、`underlay::{an_idle_space_draws_no_layer_and_installs_no_shape, the_band_layer_set_is_exactly_the_surface_set}`。
+- [x] `maximized` 边框 layer 只在 maximize 模式存在；退出后立即消失。
+  - `underlay::the_maximized_border_disappears_when_the_mode_ends`（同一次 `replace` 里边框消失）。
+- [x] 隐藏的 proxy 不出现在 `presented_*`、`stand_in_at`、点击路由或 Space 对账集合中；常驻数单独暴露。
+  - `ProxyFacts` / `ProxyInventory`（`resident` vs `shown`，逐 proxy 状态与窗口号）经 `StandInPresenter::proxy_inventory`、`EngineStandIns::proxy_inventory` 暴露；`standin_host::a_hidden_proxy_is_resident_but_present_nowhere_else`。
+- [x] system probe 的三层模型断言可在真机运行；旧断言不再引用已删除的窗口形态。
+  - 新增 `interaction::verify_idle_layer_contract`（Overlay idle）与 `verify_slot_drag_backdrop_contract` 内的 Underlay idle 断言；`assert_proxy_inventory` 断言 stand-in 常驻数；旧的「overlay 承载把手 / Slot Drag 手柄是 overlay layer」注释改写为 Underlay 面板。真机执行仍待 07。
 - [ ] 测试账本在删除/合并/改名时同步；`./scripts/check` 通过。
-- [ ] 不新增运行时高频日志；诊断字段命名与既有 `desktop`/`engine` 类别一致。
+  - 本票只新增测试，无删除/合并/改名，`test-ledger.toml` 无需改动；`./scripts/check` 按派发约束未在本票运行，留给合入时的全量。
+- [x] 不新增运行时高频日志；诊断字段命名与既有 `desktop`/`engine` 类别一致。
+  - 只新增按需读取的 presenter 事实（probe 读取时读），未新增运行期诊断事件；既有 `desktop` 类别事件不变。
 
 ## 测试范围
 
@@ -43,7 +50,7 @@ Type: task
 cargo test -p spool-platform
 cargo test -p spool-daemon
 cargo test -p spool-domain
-./scripts/check
+./scripts/check   # 派发约束：本票不跑，合入时全量跑
 ```
 
 ## 真机项

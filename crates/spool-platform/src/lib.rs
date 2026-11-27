@@ -6,6 +6,7 @@ mod cg;
 mod hotkeys;
 mod input_shape;
 mod interaction_input;
+mod layers;
 mod overlay;
 mod presentation;
 mod proxy;
@@ -36,6 +37,10 @@ use std::time::Duration;
 
 pub use appkit::{ExitSignalSources, install_exit_signal_sources};
 pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};
+pub use layers::{
+    ExpectedMembers, LayerFacts, LayerRule, LayerViolation, SpaceLayerFacts, layer_violations,
+};
+pub use overlay::{OverlayLayerFacts, OverlayPanelFacts};
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::{SystemEventSources, SystemPointerInput};
@@ -46,7 +51,7 @@ pub use system_standin::{
     StandInBadgeAttributes, StandInBandAttributes, StandInWindowAttributes, SystemStandInPresenter,
 };
 pub use system_window_writer::SystemWindowWriter;
-pub use underlay::{SystemUnderlay, UnderlayPanelAttributes};
+pub use underlay::{SystemUnderlay, UnderlayLayerFacts, UnderlayPanelAttributes};
 
 /// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.
 pub fn run_window_space_worker_if_requested() -> Option<u8> {

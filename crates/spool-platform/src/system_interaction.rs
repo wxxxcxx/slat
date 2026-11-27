@@ -18,7 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
 
 use super::overlay::{
-    AffinityVerdict, OverlayWindow, SpaceAffinity, visible_space_set, window_spaces,
+    AffinityVerdict, OverlayPanelFacts, OverlayWindow, SpaceAffinity, visible_space_set,
+    window_spaces,
 };
 
 #[derive(Debug, Clone, PartialEq)]
@@ -114,6 +115,19 @@ impl SystemInteraction {
 
     pub const fn current_cursor(&self) -> PointerCursor {
         self.cursor
+    }
+
+    /// One entry per resident Overlay panel with its layer and shape facts.
+    ///
+    /// This is the diagnostic side of ADR-0038 §2: at idle every entry reports
+    /// `visible_layer_count == 0`, an empty `input_shape_rects`, and
+    /// `ignores_mouse_events == true`. The panel itself may stay resident
+    /// (ADR-0028), which is why presence and visibility are separate facts.
+    pub fn overlay_panel_facts(&self) -> Vec<OverlayPanelFacts> {
+        self.overlays
+            .iter()
+            .map(|(space, overlay)| overlay.panel_facts(*space))
+            .collect()
     }
 
     /// `(overlay count, estimated total surface bytes, process footprint)`.

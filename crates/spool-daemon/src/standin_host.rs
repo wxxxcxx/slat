@@ -2,8 +2,8 @@
 
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent, ThreadedSnapshotWorker};
 use spool_domain::{
-    Capture, DiagnosticsReporting, DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn,
-    StandInContent, StandInControlsPresentation, StandInLanding, StandInLandingFacts,
+    Capture, DiagnosticsReporting, DisplayAndSpaceReading, ProxyInventory, Rect, SnapshotTarget,
+    StandIn, StandInContent, StandInControlsPresentation, StandInLanding, StandInLandingFacts,
     StandInPresenter, StandInWrite, WindowId, WindowReading, WindowWriting, stand_in_landing,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,6 +109,14 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     #[allow(dead_code)]
     fn standin_window_frame(&self, _window_id: WindowId) -> Option<Rect> {
         None
+    }
+    /// Every resident proxy, shown or hidden, with its presence and platform
+    /// window number. This is the diagnostic counterpart of
+    /// `presented_windows`: a hidden proxy is counted here and appears nowhere
+    /// in `presented_*` (ADR-0038 §5).
+    #[allow(dead_code)]
+    fn proxy_inventory(&self) -> ProxyInventory {
+        ProxyInventory::default()
     }
 }
 
@@ -478,6 +486,10 @@ impl EngineStandIns for ManagedStandIns {
     fn standin_window_frame(&self, window_id: WindowId) -> Option<Rect> {
         self.presenter.stand_in_window_frame(window_id)
     }
+
+    fn proxy_inventory(&self) -> ProxyInventory {
+        self.presenter.proxy_inventory()
+    }
 }
 
 #[cfg(test)]
@@ -485,13 +497,13 @@ mod tests {
     use super::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
     use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
     use spool_domain::{
-        LiveWindow, ProcessId, Rect, Size, SnapshotTarget, SpaceId, StandIn, StandInContent,
-        StandInControl, StandInControlState, StandInControlsPresentation, StandInLanding,
-        StandInPresenter, StandInWrite, Window, WindowId, WindowLayer, WindowScreenshot,
-        WindowWriteError, WindowWriting,
+        LiveWindow, Point, ProcessId, ProxyFacts, ProxyInventory, Rect, Size, SnapshotTarget,
+        SpaceId, StandIn, StandInContent, StandInControl, StandInControlState,
+        StandInControlsPresentation, StandInLanding, StandInPresenter, StandInWrite, Window,
+        WindowId, WindowLayer, WindowScreenshot, WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
-    use std::collections::BTreeSet;
+    use std::collections::{BTreeMap, BTreeSet};
     use std::rc::Rc;
 
     /// Build the wrapper with scripted facts that never decide a landing:
@@ -516,11 +528,16 @@ mod tests {
         dismissed: Rc<RefCell<Vec<WindowId>>>,
         controls_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
         controls: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
+        /// Resident proxies with their presence. `dismiss` keeps the entry and
+        /// clears presence, which is the `settle(Hide)` shape the resident
+        /// proxy model needs (ADR-0038 §5).
+        proxies: Rc<RefCell<BTreeMap<WindowId, bool>>>,
     }
 
     impl StandInPresenter for Presenter {
         fn present(&mut self, stand_in: StandIn, _rect: Rect, content: StandInContent) {
             self.events.borrow_mut().push((stand_in, content));
+            self.proxies.borrow_mut().insert(stand_in, true);
         }
 
         fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
@@ -529,6 +546,7 @@ mod tests {
 
         fn dismiss(&mut self, stand_in: StandIn) {
             self.dismissed.borrow_mut().push(stand_in);
+            self.proxies.borrow_mut().insert(stand_in, false);
         }
 
         fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
@@ -540,7 +558,27 @@ mod tests {
         fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
             self.controls.borrow_mut().push((stand_in, controls));
         }
+
+        fn proxy_inventory(&self) -> ProxyInventory {
+            let proxies: Vec<ProxyFacts> = self
+                .proxies
+                .borrow()
+                .iter()
+                .map(|(window_id, shown)| ProxyFacts {
+                    window_id: *window_id,
+                    shown: *shown,
+                    window_number: shown.then(|| WindowId(window_id.0 + 1_000)),
+                })
+                .collect();
+            ProxyInventory {
+                resident: proxies.len(),
+                shown: proxies.iter().filter(|proxy| proxy.shown).count(),
+                proxies,
+            }
+        }
     }
+
+    type RecordedResizeResult = (WindowId, u64, ResizeCompletion);
 
     #[derive(Default)]
     struct Runtime {
@@ -549,8 +587,6 @@ mod tests {
         unregistered: RefCell<Vec<WindowId>>,
         resize_results: RefCell<Vec<RecordedResizeResult>>,
     }
-
-    type RecordedResizeResult = (WindowId, u64, ResizeCompletion);
 
     impl SnapshotRuntime for Rc<RefCell<Runtime>> {
         fn start(&mut self) {}
@@ -1431,5 +1467,70 @@ mod tests {
         );
         assert!(dismissed.borrow().is_empty());
         assert!(events.borrow().is_empty());
+    }
+
+    /// A `Hidden` proxy is resident but absent from every fact that decides
+    /// visibility or clicks (ADR-0038 §5): `presented_windows`,
+    /// `presented_standins`, `stand_in_at` and the Space reconciliation set all
+    /// read the presentation set, and the inventory is the only place the
+    /// resident proxy still appears.
+    #[test]
+    fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
+        let window_id = WindowId(84);
+        let desktop = spool_testkit::ScriptedDesktop::new(scripted_state(Some(live_window(
+            window_id, COVER,
+        ))));
+        let presenter = Presenter::default();
+        let proxies = presenter.proxies.clone();
+        let (mut managed, _dismissed, _events) = settle_fixture(&desktop, presenter);
+
+        managed.present(
+            window_id,
+            COVER,
+            StandInContent::Snapshot(Some(screenshot(7))),
+        );
+        let rect = managed.stand_in_rect(window_id).expect("presented rect");
+        assert_eq!(managed.presented_windows(), vec![window_id]);
+        assert_eq!(
+            managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
+            Some(window_id)
+        );
+        assert_eq!(EngineStandIns::proxy_inventory(&managed).shown, 1);
+
+        // Settling by live facts hides the proxy but keeps it resident; the
+        // fake presenter models that by clearing presence, not existence.
+        assert_eq!(
+            EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+            StandInLanding::Hide
+        );
+        assert!(proxies.borrow().contains_key(&window_id));
+
+        assert!(managed.presented_windows().is_empty());
+        assert!(managed.presented_standins().is_empty());
+        assert!(managed.stand_in_rect(window_id).is_none());
+        assert_eq!(
+            managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
+            None,
+            "a hidden proxy must not win the stand-in hit test"
+        );
+        let inventory = EngineStandIns::proxy_inventory(&managed);
+        assert_eq!(
+            inventory.resident, 1,
+            "the proxy is still resident; only its presentation is gone"
+        );
+        assert_eq!(inventory.shown, 0);
+        assert!(
+            inventory.proxies.iter().all(|proxy| !proxy.shown),
+            "per-proxy state must agree with the count"
+        );
+
+        // The Space reconciliation set is `presented_standins`, which is empty:
+        // a hidden proxy is never rebuilt or re-bound from here.
+        let reconciliation: BTreeSet<WindowId> = managed
+            .presented_standins()
+            .into_iter()
+            .map(|(window_id, _)| window_id)
+            .collect();
+        assert!(reconciliation.is_empty());
     }
 }
