@@ -1460,7 +1460,8 @@ where
         let (display, space_visible) = match self.desktop.displays() {
             Ok(displays) => {
                 // One read answers both: where to restore the windows, and
-                // whether this Space's resident overlay may be repopulated.
+                // whether this Space's resident Underlay panel may be
+                // repopulated.
                 // A background Space's handles stay retracted until a pass
                 // that presents it does the work (ADR-0028).
                 let space_visible = displays
@@ -5769,17 +5770,16 @@ where
 
     /// Whether the Space is in transient Maximize. A maximizing Space presents
     /// no Tiled controls: its Split Handles, Slot Drag Handle and focus band
-    /// all describe container geometry the maximized window covers, and the
-    /// handles are Floating overlay layers that would draw on top of it
-    /// (ADR-0023, ADR-0029). The state is per Known Space, so other Spaces and
-    /// displays keep their own presentation.
+    /// all describe container geometry the maximized window covers (ADR-0023,
+    /// ADR-0029). The state is per Known Space, so other Spaces and displays
+    /// keep their own presentation.
     fn space_is_maximizing(&self, space: spool_domain::SpaceId) -> bool {
         self.engine.maximize_for_space(space).is_some()
     }
 
     /// Present one Space's Split Handles from its current spine tree. While the
     /// Space maximizes the placement list is empty, which retracts the layers
-    /// without destroying the resident overlay (ADR-0028).
+    /// without destroying the resident Underlay panel (ADR-0028).
     fn present_split_handles_for_space(
         &mut self,
         space: spool_domain::SpaceId,
