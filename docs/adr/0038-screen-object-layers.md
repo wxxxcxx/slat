@@ -1,0 +1,157 @@
+# 屏幕对象分三层：下方 Underlay、上方 Overlay 与常驻 Proxy
+
+> Status: Accepted. 2026-11-27.
+> 模型依据：`.scratch/layer-model/model.md`（已合入 `faac67ec`）。owner 于 2026-11-27 拍板本文列出的全部取舍。
+> 修订：ADR-0029（`maximized` 的层级与 Backdrop Surface 的窗口形态）、ADR-0024（代理窗口的销毁重建收敛）、ADR-0028（把手的承载画板）、ADR-0023（maximize 目标铺满 `visibleFrame` 的几何）。
+> 保留：ADR-0021、ADR-0025、ADR-0027、ADR-0031。
+
+当前屏幕上有三套互不统一的表达：每 `(Space, surface key)` 一个 `BelowNormal(1)` 底板窗口（`crates/spool-platform/src/backdrop.rs:29-40`）、每个 Space 一个承载全部把手与 `maximized` 边框的 Floating overlay（`crates/spool-platform/src/overlay.rs:1-8`）、以及按需创建又销毁的替身窗口（`crates/spool-platform/src/system_standin.rs:406-509`、`:571-580`）。结果是「常驻物」与「瞬态反馈」被混在同一个 Floating overlay 里，`maximized` 边框为了不被窗口遮住只能画在窗口之上，替身窗口则在每次 `dismiss` 时消失。
+
+本决定把屏幕对象收敛成三类，并用一条规则决定每个成员放在哪一层。
+
+## 决策
+
+### 1. 三类对象
+
+| 对象 | 数量 | 层级 | 成员 | 输入 |
+| --- | --- | --- | --- | --- |
+| **Underlay 画板** | 每 Space 一块 | `BelowNormal(1)` | backdrop band（focus / drag / splitResize）、Split Handle、Slot Drag Handle、`maximized` 边框 | 只有把手需要；只手在未被窗口覆盖的像素上可达 |
+| **Overlay 画板** | 每 Space 一块 | `Floating` | 拖拽轮廓、目标高亮、split resize 高亮等**瞬态反馈** | 无；它不承载把手 |
+| **Proxy 窗口** | 每受管理窗口一个 | `Normal`（`Shown` 时） | `Hidden` / `Shown` 两状态加属性 | 按现有替身控件路径 |
+
+两块画板都遵守同一条结构约束：**一块面板 + 若干 `CALayer`，不得用子 `NSWindow` 承载成员**。每块画板以 Space 为键常驻；Space 显隐交给 macOS 的 collection affinity，daemon 只在 Known Space 集合收缩或停止时退休窗口（ADR-0028 的结论）。
+
+### 2. 核心规则：常驻 → 下面，瞬态 → 上面
+
+这是本次决定的核心，其他取舍都由它推出。
+
+- **常驻物**：只要它描述的对象/模式还存在，就应该一直可见或可用。backdrop band、两个把手、`maximized` 边框都属于此类。
+- **瞬态反馈**：只属于一次手势或一次过渡，手势结束就应消失。拖拽轮廓、目标高亮、split resize 高亮都属于此类。
+
+规则：**常驻物放普通窗口下方的 Underlay；瞬态反馈放普通窗口上方的 Overlay。** 因此没有手势、没有动画时，Overlay 没有任何可见图层；Underlay 只剩它当前真正需要画的常驻成员。
+
+「常驻」描述的是**画板成员资格与生命周期**，不是「永远画着」。`maximized` 边框只在 maximize 模式成立时绘制，但它属于 Underlay 这块常驻画板，而不是某次手势的反馈；maximize 模式本身仍是 ADR-0023 的瞬时布局模式，二者的生命周期不冲突。
+
+这条规则替代了今天「谁需要盖住窗口谁就上 Floating」的隐式排序。它带来两个直接后果：
+
+1. 常驻物可以被普通窗口和浮动窗口遮挡，这是 owner 明确接受的取舍（见第 4 节）。
+2. Overlay 从「承载一切」退化为「只在交互中短暂出现」，静止时为零可见图层、零输入形状。
+
+### 3. Underlay 合并现有 backdrop
+
+现在每个 `BackdropSurface` 是一个独立 `NSWindow`（`backdrop.rs:3-5` 的模块注释写明 “One borderless window per `(Space, surface key)`”）。目标改为**每个 Space 一块 Underlay 面板**，所有 band、把手与 `maximized` 边框都是这块面板里的 layer。
+
+取舍与代价：
+
+- **窗口数从 N 降到 1**：Space 亲和状态从每 surface 一份变成每 Space 一份；`retain_spaces`、Space 绑定与重建的失败面显著缩小。
+- **材质表达变弱**：今天每个 band 窗口可以各自选择 material/plain（`BackdropContent::Material` / `Plain`，`backdrop.rs:41-49`），焦点 band 用 `NSVisualEffectView` 的 `HudWindow` 材质。一块面板内的 `CALayer` 不能逐层复用 `NSVisualEffectView`；要么整块面板取一种材质，要么全部用 CALayer 绘制。**这是合并的主要视觉风险，必须由实现的视觉对照覆盖，不能假设逐像素等价。**
+- **单点失败面变大**：一块面板的 Space 错位或 order-out 会影响该 Space 的全部常驻物；换来的是只有一条绑定路径，而不是 N 条各自可能错位的路径。
+- **输入形状集中**：把手迁入后，输入形状只需装在一处；但 Underlay 位于普通窗口下方，点击只在未被窗口覆盖的像素上到达它（见第 4、5 节）。
+- **迁移面大**：`BackdropPresenting`（`crates/spool-domain/src/backdrop.rs:186-195`）、`SystemBackdrop`、部分 `InteractionPresenting` 与 `level_dispatch`（`crates/spool-daemon/src/level_dispatch.rs:1-8`）都要跟着改；迁移期间不允许同时存在两套绘制路径。
+
+### 4. 接受把手被遮挡
+
+把手从 Floating overlay 移到普通窗口下方的 Underlay 后，**被窗口盖住的像素不再可见，也不再可点**。owner 明确接受这一点：它换来分层规则统一，且把手只在 padding 带/接缝附近出现，正常布局下大部分区域可见。
+
+这条取舍把「把手输入」从「Floating 窗口上的静态 input shape」变成「Underlay 窗口上、只对未覆盖像素生效的 input shape」。实现必须显式证明：
+
+- 把手可见像素上的点击仍会开始原有拖动；
+- 被窗口覆盖的把手像素不再吃掉窗口的点击；
+- 屏幕其余像素继续穿透到下面的应用。
+
+这是模型层与现行输入的冲突，单独立票验证（见后果中的实现票）。
+
+### 5. Proxy 窗口：两状态 + 属性，落点由事实决定
+
+`StandInWindow` 的窗口壳子抽成通用 **Proxy 窗口**：每个受管理窗口懒创建后**常驻**，不再因为 `dismiss` 而销毁。替身只是 Proxy 的一个调用方/内容形态。
+
+只有两个状态：
+
+| 状态 | 含义 |
+| --- | --- |
+| `Hidden` | 窗口存在但不在场上；`orderOut`，截图与控件都不显示。 |
+| `Shown` | 窗口在场上，显示替身截图（可叠加控件）。 |
+
+**「动画中」不是第三个状态**，而是 `Shown` 的属性组合：控件关闭 + frame 跟随中间帧。属性还包括位置/尺寸、层级（`Normal`，当前 `StandInPresentationSpec::default().window_level`，`crates/spool-domain/src/presentation.rs:74-80`）与内容（截图或毛玻璃底板加徽标，`crates/spool-domain/src/standin.rs:11-14`）。
+
+**结束状态由事实决定**：一次替身呈现结束时，看目标位置能否显示真实窗口：
+
+1. 目标 Space 是否可见（`spaces_of_window` 与 Visible Space 集合相交，`crates/spool-domain/src/ports.rs:434`）；
+2. 目标 frame 是否在 owner display 的 `visible_frame` 内（`crates/spool-domain/src/restore.rs:183-190` 的 `frame_is_visible`）；
+3. 窗口是否最小化/隐藏（`LiveWindow::is_minimized` / `is_hidden`，`crates/spool-domain/src/window.rs:36-38`；快照侧同名事实见 `crates/spool-domain/src/ports.rs:87-89`）；
+4. 写入是否落地：`WindowWriteError`、`ApplicationClamped`，以及下一次 live frame 是否等于目标。
+
+全部说「能」才 `Hidden`；任一说「不能」或读不到事实，就留在 `Shown` 占位。读不到事实按「不能」处理是仓库的保守规则，不能静默当作成功。
+
+**与 ADR-0024 的边界**：ADR-0024 的事实结论仍然成立——一个窗口的 Space 归属由它第一次 `orderFrontRegardless()` 时的前台 Space 决定，之后重新 order-in 不会重新绑定；错位只能销毁重建。Proxy 常驻不改变这个事实，因此：
+
+- 同一 Space 内的 `Hidden`/`Shown` 切换只改属性，窗口常驻；
+- 一旦发现代理窗口绑在错误的 Space，它必须被退休并在目标 Space 重建——这是常驻规则的**唯一例外**，也是 ADR-0024 的收敛路径；
+- 不能靠把常驻窗口搬到另一个 Space 来「复用」它。
+
+`Shown` 的层级取 `Normal`，参与普通窗口遮挡，不浮到最上层。owner 的理由是真实窗口移动时并不浮到最上层；代理在动画中也不应假装置顶。
+
+### 6. `maximized` 边框进 Underlay，并给最大化窗口留一圈外沿（ring）
+
+`maximized` 边框是**常驻物**，按第 2 节放进 Underlay。但今天它被特意画在窗口之上，原因写在 `GLOSSARY.md:260-262`：最大化窗口铺满 `visibleFrame`，band 会被完全遮住。直接搬进下方的 Underlay 会让边框**必然不可见**。
+
+owner 2026-11-27 的最终选择是：**最大化窗口不再铺满整个 `visibleFrame`，而是向内缩一圈 ring；边框画在这圈里，所以从下方仍然可见。** 他先说过「最大化算瞬时状态」，随后改成这个方案；本文以「留一圈外沿」为最终决定。
+
+机制：
+
+- maximize 模式的布局目标从 `visibleFrame` 改为 `visibleFrame` 向内缩 `ring` 后的矩形（今天是 `PlaceRealWindow(screen_bounds)`，`crates/spool-domain/src/layout.rs:1180`；`screen_bounds` 来自 `display.visible_frame`，`crates/spool-daemon/src/engine_host.rs:1197`）。
+- 边框 layer 与 band 一起画在 Underlay 的 ring 区域内，层级 `BelowNormal(1)`。
+- 退出 maximize 时仍按现有返回 frame 恢复（ADR-0023 的布局真值不变）。
+
+代价（必须在实现与验收时承认）：
+
+- 最大化后窗口比今天略小，外沿露出桌面/backdrop；这是用户可见的行为变化，不是纯重构。
+- 屏幕边缘的 padding 视觉会变化，需要与焦点 band、`space_padding` 的外沿一起看，避免出现双重边或宽度跳变。
+- 全屏 Space、菜单栏自动隐藏、cover-first（ADR-0021）与焦点 band 在 ring 上的表现需要真机确认。
+
+**不在本文定死的取值**：ring 宽度是沿用 `space_padding`（`crates/spool-domain/src/config.rs:188`，默认 6pt）、沿用 `container_padding`（`:191`，默认 6pt），还是新增独立配置项，列为实现票的设计点。本文只要求：ring 宽度有单一来源、与 band 的 padding 关系写清楚，并且不引入第二套几何真值。
+
+换来的是：分层规则统一（所有常驻物都在下面），`maximized` 边框不需要为「画在窗口之上」开特例，Overlay 在 maximize 时也保持零常驻成员。
+
+## 与既有 ADR 的关系
+
+| ADR | 结论 | 本决定的影响 |
+| --- | --- | --- |
+| ADR-0021 替身切换先覆盖后撤离 | 进入代理先呈现替身，再停放真实窗口；回真实窗口先写 frame，再撤替身 | **保留**。`Hidden` 的事实判定是「撤离」这一步的加强：事实不足就继续 `Shown`，不提前露出桌面。 |
+| ADR-0023 Maximize 是瞬时布局模式 | maximize 是 Known Space 上的瞬时模式，不新建第二套布局真值 | **保留**模式语义；**修订**目标几何：不再铺满 `visibleFrame`，改为缩 ring。 |
+| ADR-0024 Space 错位靠销毁重建 | 重新 order-in 不会重绑 Space，错位只能销毁重建 | **保留**事实结论；**修订**适用范围：Proxy 默认常驻，只有 Space 错位这一种情况仍销毁重建。 |
+| ADR-0028 把手窗口常驻、macOS 管显隐 | 以 Space 为键常驻，Known Space 收缩才退休 | **保留**生命周期原则；**修订**载体：把手从 Floating overlay 移入 Underlay。 |
+| ADR-0029 Backdrop 是状态指示器 | 五状态、一个窗口至多一块面、优先级与几何规则 | **保留**状态模型、优先级、key 去重与配置语义；**修订**「Backdrop Surface 映射成一个 AppKit 窗口」（改为 Underlay 面板里的 layer）与 `maximized` 画在窗口之上。 |
+| ADR-0027 容器 padding 拥有间隙 | 面矩形取 Container Rect，不引入第二套矩形 | **保留**。ring 不是 container padding，不能把两者混成同一几何来源。 |
+| ADR-0025 替身总显示截图、图标是徽标 | 内容契约 | **保留**；Proxy 的 `Shown` 沿用同一内容。 |
+| ADR-0031 替身控件在替身窗口内 | 控件是窗口内 layer | **保留**；控件是 `Shown` 的属性，不是新状态。 |
+
+## 后果
+
+### 代码接缝
+
+- `StandInWindow` / `SystemStandInPresenter`（`crates/spool-platform/src/system_standin.rs:92-109`、`:231-241`）抽出通用 Proxy：懒创建、`Hidden`/`Shown`、属性更新与退休分开；`ManagedStandIns`（`crates/spool-daemon/src/standin_host.rs:50-56`、`:151-176`）必须区分「代理存在」与「当前 `Shown`」，否则 `stand_in_at` 会命中不可见代理。
+- `SystemBackdrop` 与 `OverlayWindow` 的常驻部分合并成 Underlay；`route_backdrop_surfaces`（`crates/spool-domain/src/backdrop.rs:170-184`）、`LevelDispatchBackdrop`（`crates/spool-daemon/src/level_dispatch.rs:73-120`）与 `present_overlay_surfaces`（`crates/spool-platform/src/system_interaction.rs:359-375`）的路由要跟着改，不能留两套绘制。
+- `input_shape` 目前装在 Floating overlay 上（`crates/spool-platform/src/input_shape.rs:1-9`、`crates/spool-platform/src/overlay.rs:240-275`），需验证同一私有形状能否装到 `BelowNormal` 窗口；不能假设层级无关就等于命中行为相同。
+- `maximized` 的 `PlaceRealWindow(screen_bounds)`（`crates/spool-domain/src/layout.rs:1180`）与 `apply_maximize_layout_for` 传入的 `display.visible_frame`（`crates/spool-daemon/src/engine_host.rs:1197`）是 ring 的几何入口。
+
+### 术语
+
+实现落地前，以下术语仍按旧模型描述，**后续票必须同步**，本步不改：
+
+- `GLOSSARY.md:256-262` **Backdrop Surface**：写着「映射成一个 AppKit 窗口」；目标是一块 Underlay 面板里的 layer。
+- `GLOSSARY.md:329-334` **Interaction Overlay**：写着承载把手与最大化边框；目标只剩瞬态反馈。
+- `GLOSSARY.md:270-272` **Split Handle** 与 `:326-327` **Slot Drag Handle**：写着是 overlay 里的 layer；目标在 Underlay。
+- `GLOSSARY.md:336-340` **Input Shape**：定义在 Interaction Overlay 上；把手迁入 Underlay 后，命中区域由 Underlay 承载，需要重写。
+- `GLOSSARY.md` 的 **Resident Handle Window** 也随载体变化需要复核。
+
+### 不做
+
+- 不决定 #109 的移动动画路线；`Shown` 的「中间帧 + 控件关闭」只作为模型能力保留，是否进入实现由那个决定驱动。
+- 不改变 Window Chain、Slot Profile、Focus Owner、Layout Memory 或真实窗口写入路径。
+- 不恢复 Swift daemon/backend selector；App 仍只通过 Local IPC 驱动 Rust daemon。
+- `maximized` 仍是瞬时模式，不是第二套布局树；ring 只改目标矩形。
+
+### 真机风险
+
+勾选任何「分层正确」的结论前，必须在真机确认：把手被窗口遮挡时的可见/可点行为；`maximized` ring 的观感与边框可见性；全屏 Space、菜单栏自动隐藏、cover-first 与焦点 band 在 ring 上的表现；Space 切换后 Underlay 与 Proxy 不重绑、不闪空白。确定性的窗口数/图层数断言不能替代这些观察。
