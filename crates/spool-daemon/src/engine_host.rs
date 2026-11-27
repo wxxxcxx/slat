@@ -2193,6 +2193,22 @@ where
         if target_display.id == focus_display.id {
             return DisplayFocusOutcome::Noop;
         }
+        // A display showing a native fullscreen Space has no managed window to
+        // activate and no tiled Space to point the engine at (spec §6.4). It
+        // gets the §3.4 pointer-only answer: move the pointer to the display's
+        // centre and leave both displays' visible Spaces and the engine's
+        // current Space untouched, so directional navigation cannot land in a
+        // Space Spool does not take over.
+        if spool_domain::current_space_is_fullscreen(&target_display) {
+            if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
+                return outcome;
+            }
+            self.focus_display_id = Some(target_display.id.clone());
+            self.refresh_visible_split_handles();
+            self.retain_managed_standins();
+            self.sync_standin_visibility_from_current_displays();
+            return DisplayFocusOutcome::Focused;
+        }
         let Some(target_space) = target_display.current_space else {
             // Guessing a Space here would point the engine at a desktop the
             // user is not looking at. Report the unreadable fact and stop
@@ -2249,26 +2265,9 @@ where
         if activation_window.is_some() {
             self.suppressed_system_focus = None;
         } else {
-            let previous_system_focus = match self.desktop.focused_window() {
-                Ok(Some(window)) => Some(window.id()),
-                Ok(None) => None,
-                Err(error) => {
-                    self.report_error("focused window unreadable", error.to_string());
-                    return DisplayFocusOutcome::Failed;
-                }
-            };
-            let center = spool_domain::Point::new(
-                target_display.visible_frame.origin.x
-                    + target_display.visible_frame.size.width / 2.0,
-                target_display.visible_frame.origin.y
-                    + target_display.visible_frame.size.height / 2.0,
-            );
-            if let Err(error) = self.desktop.warp_pointer(center) {
-                self.report_error("pointer move refused", error.to_string());
-                return DisplayFocusOutcome::Failed;
+            if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
+                return outcome;
             }
-            self.suppressed_system_focus =
-                previous_system_focus.map(|window_id| (window_id, center));
         }
 
         self.engine.ensure_space(target_space);
@@ -2291,6 +2290,35 @@ where
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
         DisplayFocusOutcome::Focused
+    }
+
+    /// The §3.4 pointer-only answer for a display with no window to activate.
+    ///
+    /// Moves the pointer to the display's visible-frame centre and records the
+    /// system focus fact so the next reconcile can keep the engine on the Space
+    /// the user is actually looking at. Writes no window and switches no Space.
+    fn warp_pointer_to_display_center(
+        &mut self,
+        display: &DisplayInfo,
+    ) -> Result<(), DisplayFocusOutcome> {
+        let previous_system_focus = match self.desktop.focused_window() {
+            Ok(Some(window)) => Some(window.id()),
+            Ok(None) => None,
+            Err(error) => {
+                self.report_error("focused window unreadable", error.to_string());
+                return Err(DisplayFocusOutcome::Failed);
+            }
+        };
+        let center = spool_domain::Point::new(
+            display.visible_frame.origin.x + display.visible_frame.size.width / 2.0,
+            display.visible_frame.origin.y + display.visible_frame.size.height / 2.0,
+        );
+        if let Err(error) = self.desktop.warp_pointer(center) {
+            self.report_error("pointer move refused", error.to_string());
+            return Err(DisplayFocusOutcome::Failed);
+        }
+        self.suppressed_system_focus = previous_system_focus.map(|window_id| (window_id, center));
+        Ok(())
     }
 
     pub(crate) fn move_focused_container_to_space(
@@ -3245,7 +3273,15 @@ where
             Ok(Some(spaces)) => match spool_domain::visible_space_for_window(inventory, &spaces) {
                 Some(target) => target == space,
                 None => {
-                    self.report_invisible_space_window(window_id, &spaces);
+                    // A window on a native fullscreen Space is excluded by
+                    // design (spec §6.2), not a surprise: diagnosing it as an
+                    // unmanaged window would warn on every fullscreen pass.
+                    if !spaces
+                        .iter()
+                        .any(|space| spool_domain::space_is_fullscreen(inventory, *space))
+                    {
+                        self.report_invisible_space_window(window_id, &spaces);
+                    }
                     false
                 }
             },
@@ -3516,22 +3552,37 @@ where
             .iter()
             .map(|(space, _)| *space)
             .collect::<BTreeSet<_>>();
+        // A native fullscreen Space is the system's own (spec §6.1/§6.2). The
+        // pass still reconciles it so a window entering or leaving full screen
+        // is unbound and rebound, but it never adopts or lays it out. Every
+        // sibling display stays fully managed: a fullscreen Space is
+        // per-display, so it must not pause the engine or freeze the other
+        // display's layout (Q8). A pointer gesture belongs to an Owned Space, so
+        // gesture cleanup uses the Owned set; the stand-in visibility and focus
+        // disjointness checks keep using the full Visible set below.
+        let owned_space_ids = visible
+            .iter()
+            .filter(|(_, display)| !spool_domain::current_space_is_fullscreen(display))
+            .map(|(space, _)| *space)
+            .collect::<BTreeSet<_>>();
         // Every Visible Space is about to be adopted in `BTreeMap` order, which
         // leaves the model on the last Space visited. Keep the current Space
         // from before the traversal so it cannot leave that residue behind
         // when the active display's Space cannot be read back (ADR-0032
         // constraint 1's boundary).
         let space_at_pass_start = self.engine.current_space();
-        self.cancel_pointer_interactions_not_visible(&visible_space_ids);
+        self.cancel_pointer_interactions_not_visible(&owned_space_ids);
         let mut complete = true;
         for (space, display) in &visible {
-            complete &= self.adopt_space_if_needed(*space, display, &displays);
+            if owned_space_ids.contains(space) {
+                complete &= self.adopt_space_if_needed(*space, display, &displays);
+            }
             if let Err(error) = self.reconcile_membership(*space, display, &displays) {
                 self.report_error("reconcile read failed", error);
                 complete = false;
                 continue;
             }
-            if apply_layout {
+            if apply_layout && owned_space_ids.contains(space) {
                 self.apply_layout_for(display);
             }
         }
@@ -3574,21 +3625,39 @@ where
     /// applies while it is still Visible; the dedicated reader is the last
     /// fact and owns its own failure diagnostic. When no source answers, the
     /// model stays where the traversal left it (ADR-0032 constraints 1 and 3).
+    ///
+    /// The model is never restored onto a native fullscreen Space (spec §6.4):
+    /// the active display may be showing one, but the engine must keep pointing
+    /// at an Owned Space. Only that exclusion is added here — each source still
+    /// decides on its own, so the existing tie between the live active-display
+    /// report, the remembered Space, and the dedicated reader is unchanged.
     fn restore_current_space_after_traversal(
         &mut self,
         space_at_pass_start: Option<spool_domain::SpaceId>,
         visible_space_ids: &BTreeSet<spool_domain::SpaceId>,
     ) {
-        let active_display_space = self.desktop.displays().ok().and_then(|displays| {
+        let displays = self.desktop.displays().ok();
+        let active_display_space = displays.as_deref().and_then(|displays| {
             displays
                 .iter()
                 .find(|display| display.is_active)
                 .or_else(|| displays.first())
                 .and_then(|display| display.current_space)
         });
+        let not_fullscreen = |displays: Option<&[DisplayInfo]>, space: SpaceId| {
+            !displays.is_some_and(|displays| spool_domain::space_is_fullscreen(displays, space))
+        };
         let Some(space) = active_display_space
-            .or_else(|| space_at_pass_start.filter(|space| visible_space_ids.contains(space)))
-            .or_else(|| self.read_active_space())
+            .filter(|space| not_fullscreen(displays.as_deref(), *space))
+            .or_else(|| {
+                space_at_pass_start
+                    .filter(|space| visible_space_ids.contains(space))
+                    .filter(|space| not_fullscreen(displays.as_deref(), *space))
+            })
+            .or_else(|| {
+                self.read_active_space()
+                    .filter(|space| not_fullscreen(displays.as_deref(), *space))
+            })
         else {
             return;
         };
@@ -5831,6 +5900,14 @@ where
 
     fn present_visible_space_handles(&mut self, visible: &[(spool_domain::SpaceId, DisplayInfo)]) {
         for (space, display) in visible {
+            // A native fullscreen Space takes no split handles: Spool does not
+            // tile it (spec §6.1/§6.2), so a handle there would be an
+            // interactive surface for a layout that does not exist. This is a
+            // presentation-only skip; the gesture cleanup and stand-in paths
+            // keep their existing Visible Space semantics.
+            if spool_domain::current_space_is_fullscreen(display) {
+                continue;
+            }
             self.present_split_handles_for_space(*space, display);
         }
         // Retire handles only for Spaces that no longer exist in the engine.
@@ -5954,7 +6031,11 @@ where
                         .focus_display_id
                         .as_ref()
                         .and_then(|id| displays.iter().find(|display| &display.id == id))
-                        .and_then(|display| display.current_space)
+                        // A pointer-only focus onto a display showing a native
+                        // fullscreen Space (spec §6.4) must not point the
+                        // engine at a Space Spool does not take over; an
+                        // unmanaged current Space leaves it where it was.
+                        .and_then(spool_domain::owned_current_space)
                 {
                     self.engine.ensure_space(space);
                     self.engine.switch_space(space);
@@ -6309,6 +6390,7 @@ where
         self.standins.retain_presented(&keep);
     }
 
+    /// Which stand-ins stand in for a window the user can see.
     fn sync_standin_visibility(&mut self, visible: &[(spool_domain::SpaceId, DisplayInfo)]) {
         let visible_tiling = visible
             .iter()

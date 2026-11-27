@@ -110,6 +110,16 @@ spool display move <direction|display-id> [--follow]
 
 The destination is the target display's *currently shown* Space (§4.1), and that Space's layout uses the target display's `visibleFrame` (§4.3). A display showing a native fullscreen Space (`SpaceType::FullscreenApp`) refuses the move with `targetSpaceFullscreen` and writes nothing (§6.3, Q11); ticket 07 reuses that outcome name for the fullscreen-and-multi-display case. A tiled container lands immediately after the target Space's Current Focused Container, or at the chain tail when that Space has no focus (§4.2). An unconfirmed membership readback returns `failed` with the engine tree unchanged; a confirmed move whose `--follow` activation fails returns `movedFollowFailed` and leaves the window in the target Space (§4.4, Q7).
 
+### Native fullscreen Space
+
+A display showing a native fullscreen Space is Visible but not **Owned**: Spool does not take that Space over (multi-display spec §6.1–§6.2, Q8). The distinction is `spool_domain::display::owned_current_space` / `current_space_is_fullscreen`, and every display-level action honours it per display rather than pausing the engine:
+
+- reconcile still visits the fullscreen Space so a window entering or leaving full screen is unbound and rebound, but never adopts, lays out, or publishes split handles for it;
+- a sibling display keeps adopting, laying out, and presenting handles exactly as before;
+- `focusDisplay <fullscreen-display>` moves only the pointer to that display's visible-frame centre (`focused`, §3.4/§6.4); it activates nothing, switches no Space, and leaves the engine's current Space alone;
+- `moveContainerToDisplay <fullscreen-display>` returns `targetSpaceFullscreen` (§6.3);
+- the engine's current Space is never restored onto a fullscreen Space, and a gesture on it is cancelled rather than carried into the Space the user is not looking at.
+
 Minimum verification for a new action or scope:
 
 ```shell
