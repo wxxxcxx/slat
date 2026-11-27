@@ -40,7 +40,7 @@ Evidence: `.scratch/layer-model/evidence/real-machine-acceptance.json`
 - [x] 确定性套件在最终代码树上全部通过。(`a7964174`, dirty=false: build / check / swift 15 / cargo 1326 passed 0 failed / test-fast / test-contract / test-e2e)
 - [ ] `RM-FOCUS-001`、`RM-CAPTURE-001`、`RM-INPUT-001`、`RM-INPUT-002`、`RM-SPACE-001`、`RM-SPACE-002`、`RM-SPACE-003` 的结果按 evidence 契约记录；缺少 multi-space/multi-display 时按文档记 `BLOCKED`，不写成 `PASS`。
       — 已记录：FOCUS-001 PASS、CAPTURE-001 PASS、INPUT-001 PASS、SPACE-001 PASS、INPUT-002 `BLOCKED`（owner Chrome 遮挡 fixture handle）、SPACE-002 `FAIL`（daemon `switchSpace` 原生手势未落地）、SPACE-003 `BLOCKED`（拓扑不足）。因存在 `FAIL` 与非 `PASS`，本项整体未通过，保持未勾选。
-- [ ] 遮挡行为符合「常驻物可被遮挡」的预期，且没有残留的不可见命中区。`待人工验收`（自动侧证据：Input-002/Perf-002/Profile-001 中 Chrome 覆盖 handle 点后点击穿透到覆盖窗口）
+- [ ] 遮挡行为符合「常驻物可被遮挡」的预期，且没有残留的不可见命中区。`待人工验收`（自动侧证据：Input-002/Perf-002/Profile-001 中覆盖窗口占据 handle 点后点击穿透到覆盖窗口；第一轮是 Google Chrome #203532，第二轮换成 Ghostty #223834 占据同一矩形 `12,43 1163x1025`，说明这是对任意普通层窗口都成立的限制，不是某一个应用的特例）
 - [ ] 可见把手点击/拖动、被遮把手穿透、其余像素穿透与光标行为均通过人工观察。`待人工验收`
 - [ ] maximized ring 的观感、边框可见性、cover-first、全屏 Space/菜单栏/Stage Manager 行为均通过人工观察。`待人工验收`
 - [ ] Space 切换与错位重建不重绑、不闪空白。`待人工验收`；自动侧 `RM-SPACE-002` 当前为 `FAIL`，见上。
@@ -70,9 +70,9 @@ Evidence: `.scratch/layer-model/evidence/real-machine-acceptance.json`
 
 ## Answer
 
-真机验收在本机执行完毕，结论是 **BLOCKED / 未闭环**，不是 PASS。自动侧 20 个 case PASS、2 个 case FAIL、3 个 case BLOCKED；7 个人工观察项全部 `待人工验收`。证据：`.scratch/layer-model/evidence/real-machine-acceptance.json`。
+真机验收在本机执行完毕，结论是 **BLOCKED / 未闭环**，不是 PASS。自动侧 21 个 case PASS、2 个 case FAIL、5 个 case BLOCKED；7 个人工观察项全部 `待人工验收`。证据：`.scratch/layer-model/evidence/real-machine-acceptance.json`。
 
-执行环境：`a7964174`，macOS 27.0.1 (26A434)，arm64，2 台显示器，活动显示器 2 个普通 Space。**重要**：34 次 run 中只有 4 次记录 `dirty=false`，其余 30 次因为我中途把已批准的 probe 修正留在工作树里，记录为 `dirty=true`。这些 run 对产品代码仍然有效（改动只落在 probe 二进制，产品 crate 与 daemon/CLI 未变），但**任何 resolved 结论都要求从干净 checkout 重跑 PASS 集合，本次没有执行，也不声称**。详见 evidence 的 `worktree_state`。
+执行环境：代码 commit `6c518a1e`（含 probe 修正 `4c5d8b3c`），macOS 27.0.1 (26A434)，arm64，2 台显示器，活动显示器 2 个普通 Space。第一轮跑在 `a7964174` 上，34 次 run 中只有 4 次 `dirty=false`——已批准的 probe 修正当时还留在工作树里。**该轮的 PASS 集合因此不可引用**，所以按干净 checkout 重跑了全部 21 个 PASS case：`6c518a1e` 上 `git status` 全程为空，21 次 run 全部记录 `dirty=false`、`commit=6c518a1e`，每个 case 的 `clean_rerun` 字段给出可引用的 run id。判据未变。未重跑的 6 个 case 及原因见 evidence 的 `worktree_state.not_rerun`；`RM-INPUT-002` / `RM-PERF-002` / `RM-PROFILE-001` 仍为 `BLOCKED`，因为 Chrome 让位后 Ghostty 占据了同一矩形 `12,43 1163x1025`，fixture 的 `(112,109)` 依旧被遮挡。
 
 ### Findings raised outside this ticket
 
@@ -129,6 +129,12 @@ Evidence: `.scratch/layer-model/evidence/real-machine-acceptance.json`
   失败＝暂停期间仍有 Spool 视觉元素或窗口被移动；关闭后布局没有恢复，或恢复后链/profile/focus 丢失，或反复重排不止一次。
 - **RM-DISPLAY-002**（物理拔插）：通过＝拔掉副屏后没有窗口滞留在屏外，副屏的窗口不被吸到主屏；插回后 Space 与焦点能恢复。
   失败＝拔掉后窗口卡在不可见区域、或全部被搬到主屏；插回后窗口停在错误 Space。
+
+### 流程教训：probe 修正必须先提交，再跑依赖它的 case
+
+这次真机 block 最大的过程问题不是任何一个 case 失败，而是**先改 probe、后提交**：修正从 18:30 一直留在工作树里，直到 18:47（`4c5d8b3c`）才提交，而所有 case 都在 18:47 之前跑完。结果是 34 次 run 里有 30 次 `dirty=true`。`./scripts/real-machine-regression run` 会从工作树**重新编译** probe，所以那些 run 实际跑的是「`a7964174` + 未提交的 probe 修改」，对产品代码仍然有效，但**没有一次能作为干净 checkout 的证据被引用**——`/scripts/check-doc-contracts` 要求被引用的 run 同时满足 `status: PASS` 与 `dirty: false`。
+
+换句话说：**probe 修正一旦影响 case 结果，就必须先 commit，再跑依赖它的 case。** 否则无论攒到多少 PASS，整个 block 都是不可引用的；而 `dirty` 标记不像 FAIL 那样显眼，它会安静地读成一个绿色的 PASS。本次已按此重跑：在干净 checkout `6c518a1e` 上重跑全部 21 个 PASS case，21 次全部记录 `dirty=false`，每个 case 的 `clean_rerun` 字段给出可引用的 run id。判据不变（仍为 21 PASS / 2 FAIL / 5 BLOCKED），改变的只是 PASS 集合现在可引用。
 
 ### 本票未做的事（不得被读成通过）
 
