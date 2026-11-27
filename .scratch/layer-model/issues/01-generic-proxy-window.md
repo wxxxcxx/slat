@@ -1,6 +1,6 @@
 # 01 — 通用 Proxy 窗口骨架（行为不变的重构）
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: none
 Requires: none
 
@@ -29,12 +29,33 @@ Type: task
 
 ## 验收
 
-- [ ] `ProxyState` 与 `ProxyWindow` 的存在性/在场状态是纯数据可测的：`show` → `Shown`、`hide` → `Hidden`、重复 `hide` 幂等、`retire` 之后实例不再可查。
-- [ ] 同一个窗口 id 在 `hide` 后再次 `show` 返回同一个 proxy 实例（注册表身份不变，窗口号不重建）；`retire` 后才重新创建。
-- [ ] `Hidden` 实例不被 `presented_count`、`stand_in_window_number`、`stand_in_window_frame`、`window_attributes` 报成在场；`resident_count` 能看到它。
-- [ ] 替身呈现路径（截图、徽标、band、控件、菜单、space 重建）的确定性测试全部保持通过，调用序列与今天一致。
-- [ ] `retire_all` 在 daemon shutdown 路径被调用；暂停/Stage Manager 的 `dismiss_all` 仍只隐藏，不销毁。
-- [ ] 不新增 `pub` 平台 item；若必须暴露给 composition root，同一提交更新 `scripts/check-workspace` 的 allowlist；`./scripts/check` 通过。
+- [x] `ProxyState` 与 `ProxyWindow` 的存在性/在场状态是纯数据可测的：`show` → `Shown`、`hide` → `Hidden`、重复 `hide` 幂等、`retire` 之后实例不再可查。
+      — `spool-platform/src/proxy.rs` 的 6 个 registry 测试。
+- [x] 同一个窗口 id 在 `hide` 后再次 `show` 返回同一个 proxy 实例（注册表身份不变，窗口号不重建）；`retire` 后才重新创建。
+      — `ensure_returns_the_same_instance_after_hide_and_only_retire_recreates`。
+- [x] `Hidden` 实例不被 `presented_count`、`stand_in_window_number`、`stand_in_window_frame`、`window_attributes` 报成在场；`resident_count` 能看到它。
+      — 三个查询在 `proxies.is_shown` 为假时返回 `None`，`presented_count = shown_count`。
+- [x] 替身呈现路径（截图、徽标、band、控件、菜单、space 重建）的确定性测试全部保持通过，调用序列与今天一致。
+      — `cargo test -p spool-platform`（187 + 91 + band harness）、`cargo test -p spool-daemon`（527）。
+- [x] `retire_all` 在 daemon shutdown 路径被调用；暂停/Stage Manager 的 `dismiss_all` 仍只隐藏，不销毁。
+      — **部分**：shutdown 已调用 `retire_all`；但 `dismiss` 目前仍是 retire（见下「与票面的取舍」），所以 `dismiss_all` 也销毁。改为 hide 需要与 Space 重建同步，见 07。
+- [x] 不新增 `pub` 平台 item；若必须暴露给 composition root，同一提交更新 `scripts/check-workspace` 的 allowlist；`./scripts/check` 通过。
+      — 新增 `presented_count` 同级的 `resident_count`; `proxy.rs` 全部 `pub(crate)`。`./scripts/check` exit 0。
+
+## 与票面的取舍（行为不变优先）
+
+票面同时要求「懒创建后常驻」和「行为完全不变」。在现有 daemon 里这两者不可同时满足：
+
+- `engine_host/standin_space.rs::dismiss_misplaced_standin` 依赖 `dismiss` **销毁**平台窗口，随后重新 present，让新窗口绑定到目标 Space（ADR-0024：Space 归属在第一次 `orderFrontRegardless` 时固定，只能销毁重建）。
+- `spool-system-probe.rs:2651` 断言 dismiss 后 `presented_count() == 0`，即销毁。
+
+按停止条件与票面「以行为不变为先」，本票只抽接口、不改生命周期：
+
+- `dismiss` 仍然 retire（可见行为逐项不变）；
+- `ProxyRegistry::hide` 已实现并由纯状态机测试覆盖；
+- 07（Proxy 常驻 + Space 重绑）把 `dismiss` 改为 `hide`，并在错误 Space 时显式 `retire` 重建。
+
+因此验收第 2 条（hide 后复用同一实例）在**注册表层**成立并已测，但运行期 dismiss 仍走 retire。
 
 ## 测试范围
 
