@@ -2,7 +2,9 @@ use libloading::Library;
 use objc2_core_foundation::{
     CFArray, CFData, CFDictionary, CFNumber, CFRetained, CFString, CFType, CGSize,
 };
-use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventTapLocation};
+use objc2_core_graphics::{
+    CGEvent, CGEventFlags, CGEventTapLocation, CGEventTapOptions, CGEventTapPlacement, CGEventType,
+};
 use spool_domain::{
     DisplayId, ReadError, SpaceId, SpaceSwitchOutcome, SpaceType, WindowId, WindowLimits,
 };
@@ -229,6 +231,19 @@ unsafe extern "C" {
 const SWITCH_DEADLINE: Duration = Duration::from_secs(2);
 const SWITCH_POLL: Duration = Duration::from_millis(50);
 
+/// How long the `system` transport waits for its own chord to clear this
+/// process's consuming session tap before handing over to the readback.
+///
+/// The tap callback only runs when the main thread returns to its run loop, and
+/// a synthetic HID chord normally passes it in a few milliseconds. This is a
+/// bound on *dispatching* the input, not on the Space transition ("must have
+/// happened", never "waited for"); the two-criterion readback still decides
+/// success. A chord that has not been observed by then is left to the
+/// readback's own deadline rather than reported as success.
+const INPUT_DISPATCH_DEADLINE: Duration = Duration::from_millis(100);
+/// One run-loop turn while waiting for the chord to clear the tap.
+const INPUT_PUMP_INTERVAL: Duration = Duration::from_millis(2);
+
 /// Private CGEvent fields used by the SIP-on gesture yabai ships.
 /// They are not public API and may move between macOS releases; the switch
 /// reports a failure instead of guessing when the readback never settles.
@@ -324,6 +339,88 @@ fn switch_space_with_transport(
     mode: spool_domain::SpaceSwitchAnimation,
     duration_ms: u32,
 ) -> SpaceSwitchOutcome {
+    switch_space_with_transport_and_wait(
+        space,
+        display,
+        mode,
+        duration_ms,
+        &SystemSyntheticInputWait,
+    )
+}
+
+/// The physical side of a switch: post the synthesized events and bound how
+/// long to wait for them to land.
+///
+/// Split from the readback policy so a deterministic test can drive the whole
+/// gesture → settle → readback path without posting real events or reading a
+/// live WindowServer.
+trait SyntheticInputWait {
+    /// Post the transition events; `false` means construction or posting
+    /// failed, which is reported as `Unsupported`, not a silent success.
+    fn post(
+        &self,
+        mode: spool_domain::SpaceSwitchAnimation,
+        delta: isize,
+        duration_ms: u32,
+    ) -> bool;
+    /// Block until the posted input may have left this process's event path, or
+    /// return without waiting when it will not for this mode.
+    fn wait_until_dispatched(&self, mode: spool_domain::SpaceSwitchAnimation, delta: isize);
+}
+
+/// The real transport. The wait is not cosmetic: the daemon owns a consuming
+/// session event tap whose run-loop source is on the main thread, and a
+/// `system` chord posted to the HID tap queues *behind* that tap. If the main
+/// thread sleeps through the readback instead of returning to its run loop, the
+/// tap callback that would release the chord never runs and the switch cannot
+/// land before the deadline. This is the event-path analogue of ADR-0014's
+/// "event paths must not block input": the path must not synchronously await an
+/// effect on the same thread that owns the consuming tap.
+struct SystemSyntheticInputWait;
+
+impl SyntheticInputWait for SystemSyntheticInputWait {
+    fn post(
+        &self,
+        mode: spool_domain::SpaceSwitchAnimation,
+        delta: isize,
+        duration_ms: u32,
+    ) -> bool {
+        match mode {
+            spool_domain::SpaceSwitchAnimation::System => post_animated_space_shortcut(delta),
+            spool_domain::SpaceSwitchAnimation::Stretch => {
+                post_native_space_gesture(delta, duration_ms)
+            }
+            spool_domain::SpaceSwitchAnimation::Instant => post_native_space_gesture_instant(delta),
+        }
+    }
+
+    fn wait_until_dispatched(&self, mode: spool_domain::SpaceSwitchAnimation, _delta: isize) {
+        // Only the `system` chord is a keyboard event, and only it can be
+        // swallowed by this process's own session tap. The gestures travel a
+        // path the tap never observes.
+        if mode_needs_dispatch_wait(mode) {
+            pump_until_input_dispatched();
+        }
+    }
+}
+
+/// Whether a transition mode's synthesized input can queue behind this
+/// process's own consuming session tap.
+///
+/// `system` is the only keyboard-event transport, so it is the only one that
+/// needs the dispatch wait; `stretch` and `instant` post gesture events the
+/// hotkey tap never observes and keep their original readback timing.
+fn mode_needs_dispatch_wait(mode: spool_domain::SpaceSwitchAnimation) -> bool {
+    mode == spool_domain::SpaceSwitchAnimation::System
+}
+
+fn switch_space_with_transport_and_wait(
+    space: SpaceId,
+    display: &DisplayId,
+    mode: spool_domain::SpaceSwitchAnimation,
+    duration_ms: u32,
+    wait: &dyn SyntheticInputWait,
+) -> SpaceSwitchOutcome {
     let inventory = match managed_display_spaces() {
         Ok(inventory) => inventory,
         Err(_) => return SpaceSwitchOutcome::Unsupported,
@@ -363,25 +460,65 @@ fn switch_space_with_transport(
     if !crate::accessibility::accessibility_granted() {
         return SpaceSwitchOutcome::Unsupported;
     }
-    let posted = match mode {
-        spool_domain::SpaceSwitchAnimation::System => post_animated_space_shortcut(delta),
-        spool_domain::SpaceSwitchAnimation::Stretch => {
-            post_native_space_gesture(delta, duration_ms)
-        }
-        spool_domain::SpaceSwitchAnimation::Instant => post_native_space_gesture_instant(delta),
-    };
-    if !posted {
+
+    settle_after_post(
+        mode,
+        delta,
+        duration_ms,
+        wait,
+        SWITCH_DEADLINE,
+        || managed_display_spaces().ok(),
+        |inventory| readback_settled(inventory, display, space),
+        Instant::now,
+        std::thread::sleep,
+    )
+}
+
+/// Post, give the chord a bounded chance to clear this process's own consuming
+/// tap, then decide the outcome only from real readback facts.
+///
+/// The readback budget starts *after* the post: `stretch` posts over
+/// `duration_ms`, and charging that time to the readback would silently shorten
+/// its budget. Generic over the dispatch wait, the readback, the clock and the
+/// sleep so a deterministic test can prove the ordering (post → wait → readback)
+/// and the deadline without posting real events or reading a live WindowServer.
+/// The `system` transport's dispatch wait between the post and the first poll is
+/// what #112 was missing: sleeping straight into the readback left the chord
+/// stuck behind the hotkey tap.
+#[allow(clippy::too_many_arguments)]
+fn settle_after_post<Inventory, Read, Settled, Now, Sleep>(
+    mode: spool_domain::SpaceSwitchAnimation,
+    delta: isize,
+    duration_ms: u32,
+    wait: &dyn SyntheticInputWait,
+    budget: Duration,
+    mut read_inventory: Read,
+    settled: Settled,
+    mut now: Now,
+    mut sleep: Sleep,
+) -> SpaceSwitchOutcome
+where
+    Read: FnMut() -> Option<Inventory>,
+    Settled: Fn(&Inventory) -> bool,
+    Now: FnMut() -> Instant,
+    Sleep: FnMut(Duration),
+{
+    if !wait.post(mode, delta, duration_ms) {
         return SpaceSwitchOutcome::Unsupported;
     }
-
-    let deadline = Instant::now() + SWITCH_DEADLINE;
-    while Instant::now() < deadline {
-        if let Ok(inventory) = managed_display_spaces()
-            && readback_settled(&inventory, display, space)
+    // Start the budget now, not before the post: a paced `stretch` post already
+    // spent `duration_ms`, and that must not come out of the readback window.
+    let deadline = now() + budget;
+    // Wait for the event to be *dispatched*, never for the Space to change;
+    // the readback below is still the only source of success.
+    wait.wait_until_dispatched(mode, delta);
+    while now() < deadline {
+        if let Some(inventory) = read_inventory()
+            && settled(&inventory)
         {
             return SpaceSwitchOutcome::Switched;
         }
-        std::thread::sleep(SWITCH_POLL);
+        sleep(SWITCH_POLL);
     }
     SpaceSwitchOutcome::Failed
 }
@@ -800,6 +937,197 @@ fn post_animated_space_shortcut(delta: isize) -> bool {
     true
 }
 
+/// Run the main run loop until this process's synthesized chord has cleared
+/// every consuming session tap in front of it.
+///
+/// A consuming session tap (the daemon's global-hotkey tap) only delivers a
+/// queued event once its run-loop source fires, and that source lives on the
+/// main thread. Sleeping through the readback keeps the chord stuck at the tap
+/// while the tap waits for the thread the readback is holding — the switch then
+/// times out with the desktop already moved. Returning to the run loop lets the
+/// tap release the chord, which is exactly what lets the switch land.
+///
+/// "Cleared" is observed, not assumed: a temporary listen-only tap sits just
+/// downstream of the consuming tap, so seeing the chord there proves the hotkey
+/// tap already let it through. That is the only fact this wait needs; whether
+/// the Space actually changed is still read from the WindowServer afterwards.
+fn pump_until_input_dispatched() {
+    // The gesture travels between processes, so only a run loop can carry it
+    // forward; off an AppKit main thread there is nothing to pump, and the
+    // observe/readback path is unchanged from before this fix.
+    if !is_main_thread() {
+        return;
+    }
+    let deadline = Instant::now() + INPUT_DISPATCH_DEADLINE;
+    if let Some(observer) = DispatchObserver::install() {
+        while !observer.seen_any() && Instant::now() < deadline {
+            pump_run_loop_for(INPUT_PUMP_INTERVAL);
+        }
+        return;
+    }
+    // Without an observer the chord cannot be shown to have cleared the tap.
+    // Keep returning the thread to its run loop for the whole window anyway:
+    // that is what lets the hotkey tap release the chord, and the readback
+    // still decides the outcome.
+    while Instant::now() < deadline {
+        pump_run_loop_for(INPUT_PUMP_INTERVAL);
+    }
+}
+
+/// One bounded run-loop turn. A zero timeout returns immediately instead of
+/// entering the loop, which keeps a missing timer from turning this into a busy
+/// spin.
+fn pump_run_loop_for(duration: Duration) {
+    let seconds = duration.as_secs_f64();
+    if seconds <= 0.0 {
+        return;
+    }
+    // `kCFRunLoopDefaultMode` is a common mode and carries the tap's source;
+    // the second argument says to return as soon as it handles a source.
+    let _ = objc2_core_foundation::CFRunLoop::run_in_mode(
+        unsafe { Some(objc2_core_foundation::kCFRunLoopDefaultMode.expect("default mode is set")) },
+        seconds,
+        false,
+    );
+}
+
+/// Whether the current thread is the process's AppKit main thread.
+fn is_main_thread() -> bool {
+    objc2::MainThreadMarker::new().is_some()
+}
+
+/// A listen-only session tap that records our own synthesized chord.
+///
+/// It is created after the chord is posted and placed at the tail of the
+/// session tap chain, so it sees a key event only once every consuming tap in
+/// front of it — including the daemon's global-hotkey tap — has let the event
+/// through. Observing the chord here is therefore proof the hotkey tap
+/// released it, which is the one fact the dispatch wait needs. It is
+/// listen-only, so it never alters or consumes what it observes, and it is
+/// dropped at the end of the switch.
+struct DispatchObserver {
+    tap: CFRetained<objc2_core_foundation::CFMachPort>,
+    source: CFRetained<objc2_core_foundation::CFRunLoopSource>,
+    /// Owns the tap callback's `Rc` context; dropping it frees that allocation.
+    _context: DispatchObserverContext,
+    seen: std::rc::Rc<std::cell::Cell<usize>>,
+}
+
+/// Reclaims the raw `Rc` context handed to the event-tap callback.
+struct DispatchObserverContext(std::rc::Rc<std::cell::Cell<usize>>);
+
+impl Drop for DispatchObserverContext {
+    fn drop(&mut self) {
+        let pointer = std::rc::Rc::as_ptr(&self.0);
+        // The tap is invalidated and its source removed in `DispatchObserver`'s
+        // drop before this field is dropped, so no callback can race this.
+        unsafe { drop(std::rc::Rc::from_raw(pointer)) };
+    }
+}
+
+impl DispatchObserver {
+    fn install() -> Option<Self> {
+        use objc2_core_foundation::CFMachPort;
+        use std::ffi::c_void;
+
+        let seen = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let context = std::rc::Rc::into_raw(std::rc::Rc::clone(&seen)) as *mut c_void;
+        // KeyDown carries the chord's arrival; KeyUp trails immediately and is
+        // not needed to prove the tap released the pair.
+        let mask = 1_u64 << CGEventType::KeyDown.0;
+        let tap = unsafe {
+            CGEvent::tap_create(
+                CGEventTapLocation::SessionEventTap,
+                CGEventTapPlacement::TailAppendEventTap,
+                CGEventTapOptions::ListenOnly,
+                mask,
+                Some(record_key_down),
+                context,
+            )
+        };
+        let Some(tap) = tap else {
+            unsafe {
+                drop(std::rc::Rc::from_raw(
+                    context.cast::<std::cell::Cell<usize>>(),
+                ))
+            };
+            return None;
+        };
+        let Some(source) = CFMachPort::new_run_loop_source(None, Some(&tap), 0) else {
+            CFMachPort::invalidate(&tap);
+            unsafe {
+                drop(std::rc::Rc::from_raw(
+                    context.cast::<std::cell::Cell<usize>>(),
+                ))
+            };
+            return None;
+        };
+        let Some(main_loop) = objc2_core_foundation::CFRunLoop::main() else {
+            CFMachPort::invalidate(&tap);
+            unsafe {
+                drop(std::rc::Rc::from_raw(
+                    context.cast::<std::cell::Cell<usize>>(),
+                ))
+            };
+            return None;
+        };
+        main_loop.add_source(Some(&source), unsafe {
+            objc2_core_foundation::kCFRunLoopCommonModes
+        });
+        CGEvent::tap_enable(&tap, true);
+        Some(Self {
+            tap,
+            source,
+            _context: DispatchObserverContext(std::rc::Rc::clone(&seen)),
+            seen,
+        })
+    }
+
+    fn seen_any(&self) -> bool {
+        // One observed event already proves the hotkey tap released the chord;
+        // waiting for every step would only add latency.
+        self.seen.get() > 0
+    }
+}
+
+impl Drop for DispatchObserver {
+    fn drop(&mut self) {
+        // Disable and detach before `_context` frees the callback's memory.
+        CGEvent::tap_enable(&self.tap, false);
+        if let Some(main_loop) = objc2_core_foundation::CFRunLoop::main() {
+            main_loop.remove_source(Some(&self.source), unsafe {
+                objc2_core_foundation::kCFRunLoopCommonModes
+            });
+        }
+        objc2_core_foundation::CFMachPort::invalidate(&self.tap);
+    }
+}
+
+unsafe extern "C-unwind" fn record_key_down(
+    _proxy: objc2_core_graphics::CGEventTapProxy,
+    event_type: CGEventType,
+    event: NonNull<CGEvent>,
+    user_info: *mut std::ffi::c_void,
+) -> *mut CGEvent {
+    if event_type == CGEventType::KeyDown
+        && let Some(seen) = NonNull::new(user_info.cast::<std::cell::Cell<usize>>())
+    {
+        // SAFETY: the pointer is the `Rc` allocation the installing observer
+        // keeps alive for the tap's whole lifetime.
+        let seen = unsafe { seen.as_ref() };
+        // Only our own synthetic HID events carry this source PID; unrelated
+        // keystrokes that happen to arrive are ignored.
+        let source_pid = CGEvent::integer_value_field(
+            Some(unsafe { event.as_ref() }),
+            objc2_core_graphics::CGEventField::EventSourceUnixProcessID,
+        );
+        if source_pid == std::process::id() as i64 {
+            seen.set(seen.get() + 1);
+        }
+    }
+    event.as_ptr()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CompositeVerdict {
     /// Every on-screen menu bar belongs to a Space that is currently shown.
@@ -923,15 +1251,18 @@ mod tests {
     use super::{
         DockSwipeStep, LEFT_ARROW_KEYCODE, RIGHT_ARROW_KEYCODE, STRETCH_GROUP_GAP,
         STRETCH_STEP_INTERVAL, SWIPE_PHASE_BEGAN, SWIPE_PHASE_CHANGED, SWIPE_PHASE_ENDED,
-        dock_swipe_steps, fixed_16_16, menu_bar_is_stale, native_space_gesture_delta,
-        raw_iohid_payload, readback_settled, space_shortcut, stretch_pacing, stretch_step_count,
+        SyntheticInputWait, dock_swipe_steps, fixed_16_16, menu_bar_is_stale,
+        native_space_gesture_delta, raw_iohid_payload, readback_settled, space_shortcut,
+        stretch_pacing, stretch_step_count,
     };
     use objc2_core_graphics::CGEventFlags;
     use spool_domain::{
-        DisplayId, DisplayInfo, Rect, SpaceId, SpaceInfo, SpaceStep, SpaceTarget, SpaceType,
-        resolve_space_target,
+        DisplayId, DisplayInfo, Rect, SpaceId, SpaceInfo, SpaceStep, SpaceSwitchAnimation,
+        SpaceSwitchOutcome, SpaceTarget, SpaceType, resolve_space_target,
     };
+    use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
+    use std::time::{Duration, Instant};
 
     /// The neighbour `resolve_space_target` picks and the gesture step count
     /// must describe the same move, including wrapping across the strip
@@ -1371,6 +1702,257 @@ mod tests {
                 .map(|space| (SpaceId(*space), SpaceType::UserDesktop))
                 .collect(),
             current_space: Some(SpaceId(current)),
+        }
+    }
+
+    /// The deadline is a real bound and a miss is a visible failure: when the
+    /// readback never reports the target, the loop drains the budget and
+    /// returns `Failed` instead of silently becoming `Switched`.
+    #[test]
+    fn settle_reports_failure_once_the_deadline_has_elapsed() {
+        let started = Instant::now();
+        let clock = Cell::new(started);
+        let budget = Duration::from_millis(200);
+        // A read that always says "target not settled" can still be a *readable*
+        // fact; the switch must not turn that into success.
+        let outcome = super::settle_after_post(
+            SpaceSwitchAnimation::System,
+            1,
+            0,
+            &NoWait,
+            budget,
+            || Some([display_entry("A", 1, &[1, 2])]),
+            |inventory| readback_settled(inventory, &DisplayId("A".into()), SpaceId(2)),
+            || clock.get(),
+            |poll| clock.set(clock.get() + poll),
+        );
+        assert_eq!(outcome, SpaceSwitchOutcome::Failed);
+        assert!(
+            clock.get() >= started + budget,
+            "the loop must consume the whole budget"
+        );
+    }
+
+    /// An unreadable inventory is not evidence that the target was reached:
+    /// a read that returns nothing must not settle, and the switch fails.
+    #[test]
+    fn settle_treats_an_unreadable_inventory_as_not_settled() {
+        let started = Instant::now();
+        let clock = Cell::new(started);
+        let outcome = super::settle_after_post(
+            SpaceSwitchAnimation::System,
+            1,
+            0,
+            &NoWait,
+            Duration::from_millis(200),
+            || None::<[super::ManagedDisplaySpaces; 1]>,
+            |_| panic!("an unreadable inventory must never be called settled"),
+            || clock.get(),
+            |poll| clock.set(clock.get() + poll),
+        );
+        assert_eq!(outcome, SpaceSwitchOutcome::Failed);
+    }
+
+    struct NoWait;
+
+    impl SyntheticInputWait for NoWait {
+        fn post(&self, _mode: SpaceSwitchAnimation, _delta: isize, _duration_ms: u32) -> bool {
+            true
+        }
+
+        fn wait_until_dispatched(&self, _mode: SpaceSwitchAnimation, _delta: isize) {}
+    }
+
+    /// A paced `stretch` post spends `duration_ms` before it returns. That time
+    /// must not come out of the readback budget: an animated switch must get the
+    /// full `SWITCH_DEADLINE` *after* posting, exactly as before #112. If the
+    /// deadline were computed before the post, `stretch`'s window would shrink
+    /// by its animation length and could report a false `Failed`.
+    /// The numbers separate the two orderings. Post ends at 80 ms. Budget
+    /// after the post -> deadline 180 ms, and the settling poll at 130 ms fits.
+    /// Budget before the post -> deadline 100 ms, and that same poll at 130 ms
+    /// misses, returning a false `Failed`.
+    #[test]
+    fn a_paced_post_does_not_borrow_from_the_readback_budget() {
+        let budget = Duration::from_millis(100);
+        let animation = Duration::from_millis(80);
+        let clock = Cell::new(Instant::now());
+        // Advance the clock by the animation inside `post`, then leave the
+        // readback one last poll of room to still switch successfully.
+        let wait = SlowPost {
+            animation,
+            clock: &clock,
+        };
+        let reads = Cell::new(0_u32);
+        let outcome = super::settle_after_post(
+            SpaceSwitchAnimation::Stretch,
+            1,
+            animation.as_millis() as u32,
+            &wait,
+            budget,
+            || {
+                reads.set(reads.get() + 1);
+                Some([display_entry("A", 1, &[1, 2])])
+            },
+            |_| reads.get() >= 2,
+            || clock.get(),
+            |poll| clock.set(clock.get() + poll),
+        );
+        assert_eq!(
+            outcome,
+            SpaceSwitchOutcome::Switched,
+            "the budget must start after the paced post, not before it"
+        );
+    }
+
+    struct SlowPost<'a> {
+        animation: Duration,
+        clock: &'a Cell<Instant>,
+    }
+
+    impl SyntheticInputWait for SlowPost<'_> {
+        fn post(&self, _mode: SpaceSwitchAnimation, _delta: isize, _duration_ms: u32) -> bool {
+            self.clock.set(self.clock.get() + self.animation);
+            true
+        }
+
+        fn wait_until_dispatched(&self, _mode: SpaceSwitchAnimation, _delta: isize) {}
+    }
+
+    /// The heart of #112: the switch must give its synthesized `system` chord a
+    /// chance to clear this process's own consuming session tap *before* the
+    /// readback starts polling. In the reported bug the main thread slept
+    /// through the readback, so the chord queued behind its own tap and the
+    /// switch timed out with the desktop already moved.
+    #[test]
+    fn system_switch_waits_for_its_own_input_to_clear_the_tap_before_readback() {
+        use std::cell::RefCell;
+
+        let log = RefCell::new(Vec::<&'static str>::new());
+        let wait = FakeWait {
+            log: &log,
+            post_result: true,
+        };
+        let outcome = super::settle_after_post(
+            SpaceSwitchAnimation::System,
+            1,
+            0,
+            &wait,
+            Duration::from_millis(200),
+            || Some([display_entry("A", 1, &[1, 2])]),
+            |inventory| readback_settled(inventory, &DisplayId("A".into()), SpaceId(2)),
+            Instant::now,
+            std::thread::sleep,
+        );
+        assert_eq!(outcome, SpaceSwitchOutcome::Failed);
+        // The dispatch wait must come after the post and before the first
+        // readback poll: a readback before the wait re-creates the deadlock.
+        assert_eq!(
+            log.borrow().as_slice(),
+            ["post:system", "wait:system"],
+            "the system chord must be given a chance to clear the tap first"
+        );
+    }
+
+    /// `stretch` and `instant` post session gestures the hotkey tap never
+    /// observes, so they keep their previous behaviour: no dispatch wait is
+    /// interposed before readback.
+    #[test]
+    fn gesture_modes_do_not_wait_for_the_hotkey_tap() {
+        for mode in [SpaceSwitchAnimation::Stretch, SpaceSwitchAnimation::Instant] {
+            let log = RefCell::new(Vec::<&'static str>::new());
+            let wait = FakeWait {
+                log: &log,
+                post_result: true,
+            };
+            let _ = super::settle_after_post(
+                mode,
+                1,
+                0,
+                &wait,
+                Duration::from_millis(100),
+                || Some([display_entry("A", 1, &[1, 2])]),
+                |inventory| readback_settled(inventory, &DisplayId("A".into()), SpaceId(2)),
+                Instant::now,
+                std::thread::sleep,
+            );
+            // Only the post is logged: no `wait:*` entry, so the gesture modes
+            // keep their pre-#112 behaviour of reading back immediately.
+            let expected_post = match mode {
+                SpaceSwitchAnimation::Stretch => "post:stretch",
+                SpaceSwitchAnimation::Instant => "post:instant",
+                SpaceSwitchAnimation::System => unreachable!("the loop excludes system"),
+            };
+            assert_eq!(
+                log.borrow().as_slice(),
+                [expected_post],
+                "only the system chord needs the dispatch wait ({mode:?})"
+            );
+        }
+    }
+
+    /// A failed post is reported as `Unsupported` before any wait or readback:
+    /// the transport could not be delivered, which is not a timeout.
+    #[test]
+    fn a_failed_post_reports_unsupported_without_waiting() {
+        let log = RefCell::new(Vec::<&'static str>::new());
+        let wait = FakeWait {
+            log: &log,
+            post_result: false,
+        };
+        let outcome = super::settle_after_post(
+            SpaceSwitchAnimation::System,
+            1,
+            0,
+            &wait,
+            Duration::from_millis(100),
+            || Some([display_entry("A", 1, &[1, 2])]),
+            |_| panic!("readback must not run after a failed post"),
+            Instant::now,
+            std::thread::sleep,
+        );
+        assert_eq!(outcome, SpaceSwitchOutcome::Unsupported);
+        assert_eq!(log.borrow().as_slice(), ["post:system"]);
+    }
+
+    /// The rule that decides which transport needs the dispatch wait. Only the
+    /// `system` KeyboardEvent chord can queue behind this process's consuming
+    /// session tap; the two gesture modes keep their original timing.
+    #[test]
+    fn only_the_system_chord_needs_the_dispatch_wait() {
+        assert!(super::mode_needs_dispatch_wait(
+            SpaceSwitchAnimation::System
+        ));
+        assert!(!super::mode_needs_dispatch_wait(
+            SpaceSwitchAnimation::Stretch
+        ));
+        assert!(!super::mode_needs_dispatch_wait(
+            SpaceSwitchAnimation::Instant
+        ));
+    }
+
+    struct FakeWait<'a> {
+        log: &'a RefCell<Vec<&'static str>>,
+        post_result: bool,
+    }
+
+    impl SyntheticInputWait for FakeWait<'_> {
+        fn post(&self, mode: SpaceSwitchAnimation, _delta: isize, _duration_ms: u32) -> bool {
+            let label = match mode {
+                SpaceSwitchAnimation::System => "post:system",
+                SpaceSwitchAnimation::Stretch => "post:stretch",
+                SpaceSwitchAnimation::Instant => "post:instant",
+            };
+            self.log.borrow_mut().push(label);
+            self.post_result
+        }
+
+        fn wait_until_dispatched(&self, mode: SpaceSwitchAnimation, _delta: isize) {
+            // Mirror the production predicate; the ordering test below also
+            // pins the production `mode_needs_dispatch_wait` table separately.
+            if super::mode_needs_dispatch_wait(mode) {
+                self.log.borrow_mut().push("wait:system");
+            }
         }
     }
 }

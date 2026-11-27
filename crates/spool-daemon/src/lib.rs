@@ -344,7 +344,15 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             let shared_engine = Rc::clone(&shared_engine);
             move |action| {
                 let action_id = action.command.action();
-                let consume = shared_engine.borrow().hotkey_should_consume(action_id);
+                // A Space switch pumps the main run loop to let its own chord
+                // clear the hotkey tap, so this callback can run while the RPC
+                // handler already holds the engine. `try_borrow` avoids the
+                // panic; `hotkey_consume_decision` then never drops the press.
+                let maximize_eligible = shared_engine.try_borrow().ok().and_then(|engine| {
+                    (action_id == spool_domain::HotkeyAction::Maximize)
+                        .then(|| engine.hotkey_should_consume(action_id))
+                });
+                let consume = hotkey_consume_decision(action_id, maximize_eligible);
                 if consume {
                     let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
                 }
@@ -1294,6 +1302,26 @@ fn note_layout_deferral(mut response: RPCResponse, deferred: bool) -> RPCRespons
     response
 }
 
+/// Decide whether a matched hotkey is consumed, given what the engine could
+/// report about `Maximize` eligibility.
+///
+/// Every action except `Maximize` is consumed unconditionally. `Maximize` is
+/// consumed unless the engine positively said the focused window is not
+/// managed; `None` (the engine was already mutably borrowed by another
+/// main-thread callback) also consumes, because leaking the press to the app
+/// underneath is worse than reusing the previous eligibility answer. A Space
+/// switch now pumps the main run loop, so that engaged-engine case is reachable
+/// and must not panic or drop the hotkey.
+fn hotkey_consume_decision(
+    action: spool_domain::HotkeyAction,
+    maximize_eligible: Option<bool>,
+) -> bool {
+    if action != spool_domain::HotkeyAction::Maximize {
+        return true;
+    }
+    maximize_eligible.unwrap_or(true)
+}
+
 fn parse_swap_request(
     params: Option<&std::collections::HashMap<String, String>>,
 ) -> Option<SwapRequest> {
@@ -2159,5 +2187,35 @@ mod tests {
             rpc_admission(Some(RPCMethod::Toggle), false, None),
             RpcAdmission::Handle
         );
+    }
+
+    /// A Space switch pumps the main run loop so its own chord can clear the
+    /// hotkey tap. That makes the tap callback reachable while the RPC handler
+    /// already mutably borrows the engine. Production models that as
+    /// `maximize_eligible = None`; the real decision function must consume
+    /// rather than panic or leak the press.
+    #[test]
+    fn hotkey_decisions_consume_every_action_even_when_the_engine_is_engaged() {
+        use spool_domain::HotkeyAction;
+
+        // `None` is the engaged-engine value the callback produces on
+        // `try_borrow` failure.
+        assert!(
+            super::hotkey_consume_decision(HotkeyAction::Maximize, None),
+            "an engaged engine must still consume Maximize, not leak it"
+        );
+        assert!(
+            super::hotkey_consume_decision(HotkeyAction::SwitchSpace, None),
+            "every non-Maximize action consumes regardless of the engine"
+        );
+        // A reachable engine still narrows Maximize to its eligibility.
+        assert!(super::hotkey_consume_decision(
+            HotkeyAction::Maximize,
+            Some(true)
+        ));
+        assert!(!super::hotkey_consume_decision(
+            HotkeyAction::Maximize,
+            Some(false)
+        ));
     }
 }
