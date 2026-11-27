@@ -86,7 +86,8 @@ pub use layout::{
     SIZE_TOLERANCE, TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
     apply_interactive_layout_with_policy, apply_layout, apply_maximize_exit_placements,
     apply_maximize_layout, apply_window_state, evaluate_window_state,
-    evaluate_window_state_with_frame, planned_window_write, rectangles_within_tolerance,
+    evaluate_window_state_with_frame, maximize_target_rect, planned_window_write,
+    rectangles_within_tolerance,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,

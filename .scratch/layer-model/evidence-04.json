@@ -1,0 +1,59 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/layer-model/issues/04-maximized-ring.md",
+  "outcome": "PASS",
+  "runtime_commit": "PENDING",
+  "note": "Deterministic only; no desktop run and no ./scripts/check (this dispatch restricted the gate to cargo test on the affected crates plus cargo fmt). Maximize now targets visibleFrame inset by the space_padding ring, and the maximized border moved from the Floating Overlay to the Underlay as a BelowNormal(1) band layer that encloses the real window frame. The three real-machine items stay 待人工验收 for ticket 07.",
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "305 passed (base 301; +1 maximize_target_rect table test, +1 maximize layout with a non-zero ring, +1 maximized border rect encloses the ring-inset window, +1 LayoutPadding::largest_inset, and the routing test rewritten in place)"
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "lib 205 passed (base 204; +1 the_maximized_border_is_a_band_layer_above_the_panel_frame), probe/bin 91 passed"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "533 passed (base 532; +1 maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_layer_visible)"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS",
+      "detail": "clean"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "SKIPPED",
+      "detail": "excluded by this dispatch's hard constraint; the coordinator runs the full gate at merge"
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base_681cf2e7": 301,
+    "spool-domain_tests_now": 305,
+    "spool-platform_tests_base_681cf2e7": 295,
+    "spool-platform_tests_now": 296,
+    "spool-daemon_tests_base_681cf2e7": 532,
+    "spool-daemon_tests_now": 533,
+    "explanation": "spool-platform 295/296 = lib + probe/bin. backdrop::routing_sends_band_states_to_the_band_and_maximized_to_the_overlay was renamed in place to routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay and recorded in .scratch/rust-core-rewrite/test-ledger.toml suite overlayplacementtests-1.",
+    "spool-platform_note": "296 = 205 lib + 91 probe/bin"
+  },
+  "deterministic_assertions": [
+    "maximize_target_rect insets every side equally on a primary display, a secondary display with a negative origin, a narrow display (clamped per axis, never negative), ring = 0, ring wider than the display (0x0 centred) and a negative ring (layout::maximize_target_rect_insets_all_four_sides_without_negative_sizes)",
+    "apply_maximize_layout writes the ring-inset target while parking, frame_is_visible and parked_return_frames still use the un-inset screen bounds (layout::maximize_layout_insets_the_target_by_the_space_padding_ring + the pre-existing maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_the_configured_corner, whose zero-padding config keeps its old expectation)",
+    "the ring width is space_padding.largest_inset(), one source with no second constant (config::the_maximize_ring_takes_the_widest_space_padding_side)",
+    "maximized.band_style is Some(border-only) and overlay_paint is None, and route_backdrop_surfaces sends every resident state to the band with an empty overlay list (presentation::backdrop_layers_split_band_and_floating_overlay_paints, backdrop::routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay)",
+    "the maximized border rect is the visible frame, contains the ring-inset window frame and is strictly larger than it, so the window can never fully cover its own border layer (backdrop::the_maximized_border_rect_encloses_the_ring_inset_window_frame, underlay::the_maximized_border_is_a_band_layer_above_the_panel_frame, engine_host::tests::maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_layer_visible)",
+    "no maximize means no maximized surface and no maximized layer; leaving maximize clears the surface and restores the pre-maximize frame (pre-existing maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them + the new test's exit assertion)",
+    "the proxy target still reveals before the frame write and keeps its cover for one frame, so ring changes no cover-first ordering (pre-existing maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame and maximize_proxy_target_dismisses_its_cover_on_the_next_tick_without_a_reconcile)"
+  ],
+  "needs_real_machine": [
+    "the ring width looks acceptable on a live display, the 1pt border stays clearly visible below the real window, and the ring does not create a double edge or a width jump against the focus band or the container padding",
+    "entering and leaving Maximize never exposes the desktop under cover-first, including when the target is a proxy stand-in",
+    "a full-screen Space, auto-hidden menu bar and a paused Stage Manager show the expected ring and border"
+  ],
+  "real_machine": "pending: every item above needs a live desktop session and stays 待人工验收 under ticket 07. The deterministic suite proves the ring geometry, the layer ownership, the routing and that the border layer is never fully covered; it cannot prove how the ring and border look next to a live focus band, whether the desktop shows through during cover-first, or how macOS Spaces and Stage Manager interact with the inset."
+}

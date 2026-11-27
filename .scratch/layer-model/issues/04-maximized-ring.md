@@ -34,13 +34,13 @@ Type: task
 
 ## 验收
 
-- [ ] `maximize_target_rect` 的表驱动测试：四边等量内缩、主屏/副屏/负 origin、极窄显示器、ring = 0、ring 大于可用尺寸。
-- [ ] 最大化布局的目标矩形等于 `visible_frame` 内缩 ring；停放窗口、`frame_is_visible`、返回帧记录语义不变。
-- [ ] `maximized` 面被路由到 Underlay（`BelowNormal(1)`），Overlay 不再出现 maximized layer；无 maximize 时没有任何 maximized layer。
-- [ ] 边框 layer 的矩形包住真实窗口 frame，边框外沿落在 ring 内；确定性测试断言「layer 不被窗口 frame 完全覆盖」。
-- [ ] 退出 maximize 恢复原 frame；目标为 proxy 时 cover-first 的调用顺序保持不变。
-- [ ] ring 宽度来源在 `## Answer` 记录（默认 `space_padding`），没有硬编码的第二个常量。
-- [ ] `cargo test -p spool-domain`、`cargo test -p spool-platform`、受影响的 `spool-daemon` 测试与 `./scripts/check` 通过。
+- [x] `maximize_target_rect` 的表驱动测试：四边等量内缩、主屏/副屏/负 origin、极窄显示器、ring = 0、ring 大于可用尺寸。
+- [x] 最大化布局的目标矩形等于 `visible_frame` 内缩 ring；停放窗口、`frame_is_visible`、返回帧记录语义不变。
+- [x] `maximized` 面被路由到 Underlay（`BelowNormal(1)`），Overlay 不再出现 maximized layer；无 maximize 时没有任何 maximized layer。
+- [x] 边框 layer 的矩形包住真实窗口 frame，边框外沿落在 ring 内；确定性测试断言「layer 不被窗口 frame 完全覆盖」。
+- [x] 退出 maximize 恢复原 frame；目标为 proxy 时 cover-first 的调用顺序保持不变（现有 `maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame` 仍绿；ring 只改目标 frame）。
+- [x] ring 宽度来源在 `## Answer` 记录（默认 `space_padding`），没有硬编码的第二个常量。
+- [x] `cargo test -p spool-domain`、`cargo test -p spool-platform`、受影响的 `spool-daemon` 测试通过。`./scripts/check` 按本轮硬约束未运行，由协调者在合入时跑全量。
 
 ## 测试范围
 
@@ -60,3 +60,56 @@ cargo test -p spool-daemon
 ## 执行说明
 
 从干净 worktree 起步；只跑相关 crate。先把 ring 的几何与路由做成确定性可测，再做真机观感；真机项保持未勾选并写 `待人工验收`，不要用截图之外的推断代替。
+
+## Answer（实现记录）
+
+### ring 宽度：复用 `space_padding`
+
+- 最终取值：`config.space_padding.largest_inset()`，默认 6pt，**没有新增配置键，也没有第二个硬编码常量**。
+- 为什么是 `space_padding` 而不是 `container_padding`：`space_padding` 是 `visibleFrame → Space 内区` 的既有唯一 inset；`container_padding` 是 Container Rect → 窗口的间隙（ADR-0027），把 ring 折进去会制造第二套窗格几何。ADR-0038 §6 只要求「单一来源、与 band 的 padding 关系写清楚」。
+- 为什么取四边最大值：`maximize_target_rect` 按票面要求四边等量内缩，而 `LayoutPadding` 允许非对称。取 `max` 保证最大化窗口不会侵入任何一边的 padding band；默认四边 6pt 时就是 6pt。方法 `LayoutPadding::largest_inset()` 即唯一换算点。
+
+### 几何
+
+```text
+visible_frame 1920×1080 @ (0,0), ring=6
+  → window   (6, 6, 1908, 1068)        maximize_target_rect
+  → border   (0, 0, 1920, 1080)        = window frame + ring = visible_frame
+  → ring 厚 6pt，边框 1pt 画在 border layer 外沿
+
+visible_frame (0,25,1000,750), ring=6
+  → window   (6, 31, 988, 738)
+  → border   (0, 25, 1000, 750)
+```
+
+`maximize_target_rect` 对每轴把 inset 夹到半宽/半高，ring 大于可用尺寸时返回 0×0 且 origin 居中，绝不产出负尺寸；ring ≤ 0 等价于 0（NaN 也被当作 0）。
+
+### 层级与路由
+
+| 项 | 迁移前 | 迁移后 |
+| --- | --- | --- |
+| `maximized.window_level` | `Floating` | `BelowNormal(1)` |
+| `band_style(Maximized)` | `None` | `Some(border-only)` |
+| `overlay_paint(Maximized)` | `Some` | `None` |
+| 画板 | Floating `OverlayWindow.decorations` | Underlay `UnderlayPlan` band layer |
+| layer 矩形 | 已应用窗口 frame（被窗口完全覆盖） | `visibleFrame` = 窗口 frame + ring |
+
+`route_backdrop_surfaces` 是唯一路由点，因此 `OverlayWindow::present_decorations` 不再收到 maximized；`LevelDispatchBackdrop` 未改调用序列。无 maximize 时 `backdrop_surfaces` 不产生 maximized surface，Underlay 也没有该 layer。
+
+### 保持不变
+
+- 停放窗口、`frame_is_visible`、`MaximizeState.target_return_frame` 与 `parked_return_frames` 仍用未内缩的 `screen_bounds`；ring 只改目标的 `PlaceRealWindow`。
+- cover-first（ADR-0021）次序未改：先 reveal / 保持替身，再写真实 frame；退出先写回返回 frame，再撤替身。现有 proxy 覆盖测试仍绿。
+- 焦点 band 与 maximized 不并存：maximize 分支只返回 maximized surface，优先级按 ADR-0029 不变，无双圈。
+
+### 验证
+
+- `cargo test -p spool-domain`：305 passed（+1 `maximize_target_rect` 表驱动、+1 非零 ring 布局、+1 border 包住窗口、+1 `largest_inset`；原 301）。
+- `cargo test -p spool-platform`：lib 205 passed（+1 maximized band layer）、probe/bin 91 passed。
+- `cargo test -p spool-daemon`：533 passed（+1 ring + border-layer 可见性端到端；原 532）。
+- `cargo fmt --all` 干净。
+- `./scripts/check` 未运行（本轮硬约束），由协调者在合入时跑全量。
+
+### 真机
+
+三条真机项全部保持未勾选，转票 07 `待人工验收`；确定性测试只证明几何、路由与 layer 不被完全覆盖，不能证明观感、cover-first 无露底或全屏 Space 下的表现。

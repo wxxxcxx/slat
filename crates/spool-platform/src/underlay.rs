@@ -144,9 +144,9 @@ impl HandlePlan {
 
 impl UnderlayPlan {
     /// Replace the plan with `surfaces`. A surface whose state has no band
-    /// paint (a Floating `maximized` border or a border-only drag state) does
-    /// not produce a layer. Returns whether the layer set actually changed;
-    /// unchanged means every key reuses its existing layer.
+    /// paint (a Floating state or a border-only drag state) does not produce a
+    /// layer. Returns whether the layer set actually changed; unchanged means
+    /// every key reuses its existing layer.
     pub(crate) fn replace(
         &mut self,
         presentation: &BackdropPresentationSpec,
@@ -1527,6 +1527,47 @@ mod tests {
                 Rect::new(100.0, 100.0, 400.0, 300.0),
             ),
             Rect::new(20.0, 300.0 - 30.0 - 50.0, 100.0, 50.0)
+        );
+    }
+
+    #[test]
+    fn the_maximized_border_is_a_band_layer_above_the_panel_frame() {
+        // The real window is inset by the ring, so its border layer is larger
+        // than the window and the window never covers it (ADR-0038 §6).
+        let presentation = BackdropPresentationSpec::default();
+        let visible = Rect::new(0.0, 25.0, 1000.0, 750.0);
+        let window = spool_domain::maximize_target_rect(visible, 6.0);
+        let mut plan = UnderlayPlan::default();
+        assert!(plan.replace(
+            &presentation,
+            &[surface(
+                BackdropSurfaceKey::Window(WindowId(7)),
+                BackdropState::Maximized,
+                visible,
+            )],
+        ));
+        assert_eq!(plan.len(), 1, "maximized is an Underlay band now");
+        let border = plan.iter().next().map(|(_, layer)| layer).unwrap();
+        assert_eq!(border.surface.state, BackdropState::Maximized);
+        assert_eq!(border.surface.rect, visible);
+        assert!(border.style.border.is_some());
+        assert!(border.style.background.is_none());
+        assert!(
+            border.surface.rect.contains_rect(window)
+                && border.surface.rect.size.width > window.size.width
+                && border.surface.rect.size.height > window.size.height,
+            "the border layer must not be fully covered by the window"
+        );
+        assert_eq!(
+            panel_frame(&plan, &empty_handles()),
+            Some(visible),
+            "the panel covers the ring"
+        );
+        assert!(
+            presentation
+                .overlay_paint(BackdropState::Maximized)
+                .is_none(),
+            "the Floating overlay no longer draws maximized"
         );
     }
 

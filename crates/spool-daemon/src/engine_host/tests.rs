@@ -2653,6 +2653,85 @@ fn maximize_entry_parks_other_windows_interactively_and_exit_rebuilds_them() {
     );
 }
 
+/// Maximize leaves a ring so the `maximized` border, now a BelowNormal
+/// Underlay layer, is not fully covered by the real window (ADR-0038 §6).
+#[test]
+fn maximize_insets_the_window_by_the_space_padding_ring_and_keeps_its_border_layer_visible() {
+    let (mut host, world, _) = host_with_state_and_config(
+        LayoutConfig {
+            space_padding: spool_domain::LayoutPadding {
+                top: 6.0,
+                bottom: 6.0,
+                left: 6.0,
+                right: 6.0,
+            },
+            ..LayoutConfig::default()
+        },
+        Box::new(TestStandIns::default()),
+        Box::new(TestInteraction),
+        Box::new(FakeStageManager::default()),
+    );
+    host.start();
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let display = host.target_display().unwrap().visible_frame;
+    let target = spool_domain::maximize_target_rect(display, 6.0);
+    let return_frame = world
+        .borrow()
+        .frames
+        .get(&WindowId(1))
+        .copied()
+        .expect("the target starts with a frame");
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Entered,
+        }
+    );
+
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&target),
+        "the real window is inset by the ring"
+    );
+    assert_ne!(
+        target.size, display.size,
+        "the ring is a real user-visible change, not a no-op"
+    );
+    let surfaces = last_backdrop_surfaces(&world);
+    let border = surfaces
+        .iter()
+        .find(|surface| surface.state == BackdropState::Maximized)
+        .expect("maximize presents its border surface");
+    assert_eq!(
+        border.rect, display,
+        "the border layer is the window frame expanded by the ring"
+    );
+    assert!(
+        border.rect.contains_rect(target),
+        "the border layer contains the real window frame"
+    );
+    assert!(
+        border.rect.size.width > target.size.width && border.rect.size.height > target.size.height,
+        "the real window must not fully cover its border layer: \
+         border={:?} window={target:?}",
+        border.rect
+    );
+
+    assert_eq!(
+        host.execute(EngineCommand::Maximize),
+        EngineCommandResult::Maximized {
+            outcome: spool_domain::MaximizeOutcome::Exited,
+        }
+    );
+    assert_eq!(
+        world.borrow().frames.get(&WindowId(1)),
+        Some(&return_frame),
+        "exit restores the pre-maximize frame"
+    );
+}
+
 /// A Space in Maximize covers its own container geometry: the tiled Split
 /// Handles, the Slot Drag Handle and the focus band would all draw container
 /// rectangles the maximized window no longer shows. The handles are Floating

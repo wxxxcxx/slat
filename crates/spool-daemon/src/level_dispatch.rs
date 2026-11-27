@@ -3,11 +3,11 @@
 //!
 //! `EngineHost` still calls one `InteractionPresenting` and one
 //! `BackdropPresenting`. Both ports now resolve to the Underlay panel for
-//! resident members (bands, the Slot Drag Handle and every Split Handle); the
-//! Floating overlay keeps only transient feedback (drag outlines, the
-//! maximized border, the split resize highlight) and contributes no handles
-//! and no input shape (ADR-0038). This module owns the only handle to the
-//! shared presenters and forwards the unchanged port calls.
+//! resident members (bands, the maximized border, the Slot Drag Handle and
+//! every Split Handle); the Floating overlay keeps only transient feedback
+//! (drag outlines, the split resize highlight) and contributes no handles and
+//! no input shape (ADR-0038). This module owns the only handle to the shared
+//! presenters and forwards the unchanged port calls.
 
 use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropSurface, InteractionPresenting,

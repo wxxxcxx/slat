@@ -413,13 +413,16 @@ impl Default for BackdropPresentationSpec {
                 1.0,
                 band,
             ),
+            // The maximized border is a resident member: it is drawn in the
+            // ring the real window leaves uncovered, on the Underlay panel
+            // below normal windows (ADR-0038 §6).
             maximized: state(
                 None,
                 BackdropColor::None,
                 BackdropColor::Semantic(PresentationColor::Accent),
                 1.0,
                 1.0,
-                PresentationWindowLevel::Floating,
+                band,
             ),
             blending: PresentationBlending::BehindWindow,
             effect_state: PresentationState::Active,
@@ -528,9 +531,9 @@ impl BackdropPresentationSpec {
     }
 
     /// The outline the Floating overlay paints for a state that belongs above
-    /// real windows (`maximized`, and the three drag states). The overlay is a
-    /// pure drawing layer; it never contributes to the input shape and never
-    /// paints the band's background.
+    /// real windows (the three drag states). The overlay is a pure drawing
+    /// layer; it never contributes to the input shape and never paints the
+    /// band's background.
     pub fn overlay_paint(&self, state: BackdropState) -> Option<BackdropOverlayPaint> {
         let style = self.surface_style(state);
         let owned =
@@ -678,12 +681,17 @@ mod tests {
         assert!(split.background.is_some());
         assert!(split.border.is_some());
 
-        // The maximized state lives above the covering window.
-        assert!(backdrop.band_style(BackdropState::Maximized).is_none());
+        // The maximized border is a resident band: the Underlay draws it in
+        // the ring the real window leaves uncovered (ADR-0038 §6).
+        assert!(
+            backdrop.overlay_paint(BackdropState::Maximized).is_none(),
+            "the Floating overlay no longer owns maximized"
+        );
         let maximized = backdrop
-            .overlay_paint(BackdropState::Maximized)
-            .expect("maximized belongs to the Floating overlay");
+            .band_style(BackdropState::Maximized)
+            .expect("maximized is an Underlay band");
         assert_eq!(maximized.border_width, 1.0);
+        assert!(maximized.background.is_none());
 
         // Drag outlines belong to the overlay, never to the band.
         for (drag, width) in [
@@ -762,7 +770,7 @@ mod tests {
         assert!(!backdrop.collection_behavior.can_join_all_spaces);
         assert_eq!(
             backdrop.style(BackdropState::Maximized).window_level,
-            PresentationWindowLevel::Floating
+            PresentationWindowLevel::BelowNormal(1)
         );
         for (drag, color, width, alpha) in [
             (

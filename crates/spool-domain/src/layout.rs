@@ -1098,10 +1098,33 @@ pub struct MaximizeLayoutContext<'a> {
     pub parked_return_frames: &'a mut BTreeMap<WindowId, Rect>,
 }
 
-/// Apply a transient Maximize pass. The target alone owns the visible frame;
-/// every other managed window is parked at the configured offscreen corner
-/// without a stand-in. The caller supplies the ids from the same Known Space
-/// and the return-frame map that survives until Maximize exits.
+/// The frame a maximized window targets: `visible_frame` inset by `ring` on
+/// every side.
+///
+/// The ring is the strip the Underlay draws the `maximized` border in, so the
+/// border stays visible below the real window (ADR-0038 §6). A ring wider than
+/// half the display collapses to the smallest usable rect instead of producing
+/// a negative size: the inset is clamped per axis and the origin stays centred.
+pub fn maximize_target_rect(visible_frame: Rect, ring: f64) -> Rect {
+    let half_width = (visible_frame.size.width / 2.0).max(0.0);
+    let half_height = (visible_frame.size.height / 2.0).max(0.0);
+    // `f64::max` maps a NaN ring to 0.0; a negative one is not a wider ring.
+    let ring = ring.max(0.0);
+    let inset_x = ring.min(half_width);
+    let inset_y = ring.min(half_height);
+    Rect::new(
+        visible_frame.origin.x + inset_x,
+        visible_frame.origin.y + inset_y,
+        (visible_frame.size.width - inset_x * 2.0).max(0.0),
+        (visible_frame.size.height - inset_y * 2.0).max(0.0),
+    )
+}
+
+/// Apply a transient Maximize pass. The target alone owns the visible frame
+/// inset by the ring; every other managed window is parked at the configured
+/// offscreen corner without a stand-in. The caller supplies the ids from the
+/// same Known Space and the return-frame map that survives until Maximize
+/// exits.
 pub fn apply_maximize_layout(
     context: MaximizeLayoutContext<'_>,
     memory: &mut LayoutMemory,
@@ -1177,7 +1200,11 @@ pub fn apply_maximize_layout(
         .last_applied
         .get(&target)
         .map(|effect| effect.frame());
-    effects.insert(0, (target, LayoutEffect::PlaceRealWindow(screen_bounds)));
+    // The target leaves the ring uncovered so the Underlay's `maximized`
+    // border is visible below it. `screen_bounds` still owns parking, the
+    // visibility check and the returned frames.
+    let target_rect = maximize_target_rect(screen_bounds, config.space_padding.largest_inset());
+    effects.insert(0, (target, LayoutEffect::PlaceRealWindow(target_rect)));
 
     let target_was_proxy = memory.has_standin_proxy(target);
 
@@ -1801,7 +1828,8 @@ mod tests {
     use super::{
         FrameTransition, LayoutMemory, LayoutPass, LayoutWindowReason, LayoutWindowStatus,
         TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout, apply_layout,
-        apply_maximize_layout, evaluate_window_state, rectangles_within_tolerance,
+        apply_maximize_layout, evaluate_window_state, maximize_target_rect,
+        rectangles_within_tolerance,
     };
     use crate::{
         ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
@@ -3459,6 +3487,101 @@ mod tests {
         assert_eq!(third.skipped, 1);
         assert!(fixture.standins.dismissals.borrow().is_empty());
     }
+    #[test]
+    fn maximize_target_rect_insets_all_four_sides_without_negative_sizes() {
+        // A primary display: 1920x1080 inset by the default 6pt ring.
+        assert_eq!(
+            maximize_target_rect(Rect::new(0.0, 0.0, 1920.0, 1080.0), 6.0),
+            Rect::new(6.0, 6.0, 1908.0, 1068.0)
+        );
+        // A secondary display left of and above the main one keeps its
+        // negative origin; every side still moves inward.
+        assert_eq!(
+            maximize_target_rect(Rect::new(-1920.0, -200.0, 1920.0, 1080.0), 6.0),
+            Rect::new(-1914.0, -194.0, 1908.0, 1068.0)
+        );
+        // A ring of zero reproduces the old full-visible-frame target.
+        let visible = Rect::new(0.0, 25.0, 1000.0, 750.0);
+        assert_eq!(maximize_target_rect(visible, 0.0), visible);
+        // An extremely narrow display clamps the inset per axis instead of
+        // producing a negative width or height.
+        assert_eq!(
+            maximize_target_rect(Rect::new(10.0, 20.0, 8.0, 4.0), 6.0),
+            Rect::new(14.0, 22.0, 0.0, 0.0)
+        );
+        // A ring larger than the display collapses to a zero-size rect centred
+        // on the visible frame.
+        assert_eq!(
+            maximize_target_rect(Rect::new(0.0, 0.0, 100.0, 80.0), 1000.0),
+            Rect::new(50.0, 40.0, 0.0, 0.0)
+        );
+        // A negative ring is not a wider target.
+        assert_eq!(
+            maximize_target_rect(visible, -6.0),
+            maximize_target_rect(visible, 0.0)
+        );
+    }
+
+    #[test]
+    fn maximize_layout_insets_the_target_by_the_space_padding_ring() {
+        let ids = [WindowId(5_400_020), WindowId(5_400_021)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        fixture.tree = ContainerTree::new(LayoutConfig {
+            space_padding: LayoutPadding {
+                top: 6.0,
+                bottom: 6.0,
+                left: 6.0,
+                right: 6.0,
+            },
+            offscreen_corner: crate::OffscreenCorner::BottomRight,
+            ..LayoutConfig::default()
+        });
+        fixture.tree.insert_dwindle(&ids, fixture.screen);
+        let mut memory = LayoutMemory::default();
+        let screen = Rect::new(0.0, 25.0, 1000.0, 750.0);
+        fixture.screen = screen;
+        fixture.state.borrow_mut().events.clear();
+        let mut parked_return_frames = BTreeMap::new();
+
+        apply_maximize_layout(
+            super::MaximizeLayoutContext {
+                window_ids: &ids,
+                target: ids[0],
+                screen_bounds: screen,
+                config: &fixture.tree.config,
+                desktop: &fixture.desktop,
+                writer: &fixture.writer,
+                diagnostics: &fixture.diagnostics,
+                parked_return_frames: &mut parked_return_frames,
+            },
+            &mut memory,
+            &mut fixture.standins,
+        );
+
+        let target = Rect::new(6.0, 31.0, 988.0, 738.0);
+        assert_eq!(fixture.state.borrow().windows[&ids[0]].frame, Some(target));
+        assert_eq!(target, maximize_target_rect(screen, 6.0));
+        // Parking, the visibility check and the returned frames still use the
+        // un-inset screen bounds.
+        let other_size = fixture.state.borrow().windows[&ids[1]]
+            .frame
+            .expect("other window had a frame")
+            .size;
+        assert_eq!(
+            fixture.state.borrow().windows[&ids[1]].frame,
+            Some(super::calculate_offscreen_rect(
+                other_size,
+                screen,
+                crate::OffscreenCorner::BottomRight,
+            ))
+        );
+        assert_eq!(
+            parked_return_frames.get(&ids[1]).copied(),
+            Some(Rect::new(500.0, 400.0, 640.0, 480.0)),
+            "the parked window keeps its pre-maximize frame for exit"
+        );
+    }
+
     #[test]
     fn maximize_layout_places_the_target_on_the_visible_frame_and_parks_others_at_the_configured_corner()
      {

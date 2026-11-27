@@ -6190,6 +6190,8 @@ where
         let surfaces = backdrop_surfaces(
             &tree,
             display.visible_frame,
+            // The maximized border lives in the ring: its layer is the window
+            // frame expanded by the ring, which is exactly `visible_frame`.
             display.visible_frame,
             &self.backdrop_presentation,
             &candidates,
@@ -6200,8 +6202,9 @@ where
 
     /// A band surface is invisible when its own window covers the visible
     /// frame or is in native full screen. `maximized` and the drag states are
-    /// exempt: their outline is drawn above the covering window by the
-    /// Floating overlay, so the surface must reach that presenter.
+    /// exempt: `maximized` draws its border in the ring the covering window
+    /// leaves uncovered, and a drag outline stays a transient Overlay layer,
+    /// so both surfaces must reach their presenter.
     fn visible_backdrop_surfaces(
         &self,
         surfaces: Vec<BackdropSurface>,

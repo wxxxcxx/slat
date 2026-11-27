@@ -1,13 +1,12 @@
 //! The transient feedback overlay for one Space.
 //!
 //! One borderless non-activating panel covers the Space's owner display. It
-//! carries only pure-drawing, transient feedback: drag outlines, the
-//! maximized border and the split resize highlight. It carries no handles and
-//! never installs an input shape — every click falls through to the
-//! application below. Resident members (bands, handles) live in the Underlay
-//! panel (ADR-0038); `overlay::place_layer` and `SpaceAffinity` stay here
-//! because both presenters share the same geometry funnel and Space-binding
-//! rules.
+//! carries only pure-drawing, transient feedback: drag outlines and the split
+//! resize highlight. It carries no handles and never installs an input shape —
+//! every click falls through to the application below. Resident members
+//! (bands, handles, the maximized border) live in the Underlay panel
+//! (ADR-0038); `overlay::place_layer` and `SpaceAffinity` stay here because
+//! both presenters share the same geometry funnel and Space-binding rules.
 //!
 //! Decorations track the pointer, so every layer frame is written through
 //! `place_layer`, which disables Core Animation's implicit animation. A bare

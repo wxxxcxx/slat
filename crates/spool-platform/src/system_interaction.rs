@@ -1,11 +1,11 @@
 //! Per-Space Floating Overlay adapter: transient feedback and the cursor.
 //!
-//! The Overlay panel carries only pure-drawing feedback (drag outlines, the
-//! maximized border, the split resize highlight). It owns no handles and
-//! installs no input shape; it is ordered in above normal windows and ignores
-//! the mouse, so every click passes through. Resident members — backdrop
-//! bands, the Slot Drag Handle and every Split Handle — live in the Underlay
-//! panel (ADR-0038). All Apple objects stay in this crate.
+//! The Overlay panel carries only pure-drawing transient feedback (drag
+//! outlines, the split resize highlight). It owns no handles and installs no
+//! input shape; it is ordered in above normal windows and ignores the mouse,
+//! so every click passes through. Resident members — backdrop bands, the
+//! maximized border, the Slot Drag Handle and every Split Handle — live in the
+//! Underlay panel (ADR-0038). All Apple objects stay in this crate.
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSCursor, NSWindow, NSWindowStyleMask};
@@ -37,7 +37,7 @@ pub struct InteractionWindowAttributes {
     pub transient: bool,
     pub can_join_all_spaces: bool,
     pub ignores_cycle: bool,
-    /// Pure-drawing layers (drag outlines, maximized border); never clickable.
+    /// Pure-drawing transient layers (drag outlines); never clickable.
     pub decoration_layer_count: usize,
     /// Theoretical backing-store size of this full-screen surface.
     pub estimated_surface_bytes: u64,

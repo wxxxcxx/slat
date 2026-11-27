@@ -65,6 +65,17 @@ impl Default for LayoutPadding {
     }
 }
 
+impl LayoutPadding {
+    /// The widest of the four insets.
+    ///
+    /// Maximize's ring is one width on every side, so an asymmetric
+    /// `space_padding` collapses to its widest side: the maximized window never
+    /// reaches into any side's padding band (ADR-0038 §6).
+    pub fn largest_inset(&self) -> f64 {
+        self.top.max(self.bottom).max(self.left.max(self.right))
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OffscreenCorner {
     BottomLeft,
@@ -239,10 +250,37 @@ impl Default for LayoutConfig {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_RATIO_PRESETS, LayoutConfig, SPACE_STRETCH_DURATION_MAX_MS,
+        DEFAULT_RATIO_PRESETS, LayoutConfig, LayoutPadding, SPACE_STRETCH_DURATION_MAX_MS,
         SPACE_SWITCH_ANIMATION_DEFAULT, SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
         SpaceSwitchAnimation,
     };
+
+    #[test]
+    fn the_maximize_ring_takes_the_widest_space_padding_side() {
+        let uniform = LayoutPadding::default();
+        assert_eq!(uniform.largest_inset(), 6.0);
+        let asymmetric = LayoutPadding {
+            top: 4.0,
+            bottom: 10.0,
+            left: 2.0,
+            right: 8.0,
+        };
+        assert_eq!(
+            asymmetric.largest_inset(),
+            10.0,
+            "an asymmetric padding still yields one ring width"
+        );
+        assert_eq!(
+            LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            }
+            .largest_inset(),
+            0.0
+        );
+    }
 
     #[test]
     fn window_frame_animation_defaults_to_on() {

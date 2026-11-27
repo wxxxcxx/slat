@@ -21,7 +21,10 @@ pub enum BackdropSurfaceKey {
 pub struct BackdropSurface {
     pub key: BackdropSurfaceKey,
     pub state: BackdropState,
-    /// Container rect for band states, the applied window frame for `maximized`.
+    /// Container rect for band states. For `maximized` it is the applied
+    /// window frame expanded by the ring (the visible frame): the window
+    /// covers the inner area while the border stays visible in the ring
+    /// (ADR-0038 §6).
     pub rect: Rect,
     pub corner_radius: f64,
 }
@@ -53,7 +56,7 @@ const WINDOW_STATE_PRIORITY: [BackdropState; 5] = [
 pub fn backdrop_surfaces(
     tree: &ContainerTree,
     screen_bounds: Rect,
-    maximized_frame: Rect,
+    maximized_border_rect: Rect,
     presentation: &BackdropPresentationSpec,
     candidates: &BackdropCandidates,
 ) -> Vec<BackdropSurface> {
@@ -64,7 +67,7 @@ pub fn backdrop_surfaces(
         .split_resize
         .filter(|_| presentation.style(BackdropState::SplitResize).is_visible());
 
-    // While maximizing, the target covers the whole visible frame and every
+    // While maximizing, the target leaves only the ring uncovered and every
     // other window is parked, so a band elsewhere describes geometry the
     // screen no longer shows. The resize gesture outranks the mode; it cannot
     // co-occur in practice because entering Maximize cancels pointer gestures.
@@ -83,7 +86,7 @@ pub fn backdrop_surfaces(
         return vec![BackdropSurface {
             key: BackdropSurfaceKey::Window(window),
             state: BackdropState::Maximized,
-            rect: maximized_frame,
+            rect: maximized_border_rect,
             corner_radius: tree.config.window_corner_radius,
         }];
     }
@@ -433,6 +436,45 @@ mod tests {
     }
 
     #[test]
+    fn the_maximized_border_rect_encloses_the_ring_inset_window_frame() {
+        let tree = tree();
+        let visible = Rect::new(-1920.0, 25.0, 1000.0, 750.0);
+        let ring = 6.0;
+        let window = crate::maximize_target_rect(visible, ring);
+        let candidates = BackdropCandidates {
+            maximized: Some(WindowId(1)),
+            ..BackdropCandidates::default()
+        };
+        let surfaces = backdrop_surfaces(
+            &tree,
+            visible,
+            visible,
+            &BackdropPresentationSpec::default(),
+            &candidates,
+        );
+        assert_eq!(surfaces.len(), 1);
+        let border = &surfaces[0];
+        assert_eq!(border.state, BackdropState::Maximized);
+        assert_eq!(
+            border.rect, visible,
+            "the border layer is the window frame expanded by the ring"
+        );
+        assert!(
+            border.rect.contains_rect(window),
+            "the border layer must contain the window frame"
+        );
+        assert!(
+            border.rect.size.width > window.size.width
+                && border.rect.size.height > window.size.height,
+            "the window frame must not fully cover its border layer: \
+             border={:?} window={window:?}",
+            border.rect
+        );
+        assert_eq!(window.origin.x, visible.origin.x + ring);
+        assert_eq!(window.origin.y, visible.origin.y + ring);
+    }
+
+    #[test]
     fn targets_outside_the_tiling_tree_never_produce_a_surface() {
         let tree = tree();
         let candidates = BackdropCandidates {
@@ -453,7 +495,7 @@ mod tests {
     }
 
     #[test]
-    fn routing_sends_band_states_to_the_band_and_maximized_to_the_overlay() {
+    fn routing_sends_every_resident_state_to_the_band_and_none_to_the_overlay() {
         let surfaces = [
             BackdropSurface {
                 key: BackdropSurfaceKey::Window(WindowId(1)),
@@ -475,14 +517,17 @@ mod tests {
             },
         ];
         let routing = route_backdrop_surfaces(&BackdropPresentationSpec::default(), &surfaces);
-        assert_eq!(routing.band.len(), 2);
-        assert_eq!(routing.overlay.len(), 1);
-        assert_eq!(routing.overlay[0].state, BackdropState::Maximized);
+        assert_eq!(routing.band.len(), 3);
         assert!(
             routing
                 .band
                 .iter()
-                .all(|surface| surface.state != BackdropState::Maximized)
+                .any(|surface| surface.state == BackdropState::Maximized),
+            "maximized is a resident band on the Underlay"
+        );
+        assert!(
+            routing.overlay.is_empty(),
+            "the Floating overlay keeps no resident state"
         );
     }
 
