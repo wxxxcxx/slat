@@ -780,7 +780,7 @@ pub(crate) fn without_implicit_animations<T>(body: impl FnOnce() -> T) -> T {
 /// here; the source guard in `tests` fails on any other `setFrame` / `setBounds`
 /// / `setPosition` write in this module, because one stray write is enough to
 /// bring the trailing-handle bug back.
-fn place_layer(layer: &CALayer, frame: NSRect) {
+pub(crate) fn place_layer(layer: &CALayer, frame: NSRect) {
     without_implicit_animations(|| layer.setFrame(frame));
 }
 

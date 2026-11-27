@@ -30,9 +30,9 @@ use spool_ipc::{
     EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer,
 };
 use spool_platform::{
-    GlobalHotkeyManager, InstanceLock, SystemBackdrop, SystemCapture, SystemDesktop,
-    SystemEventSources, SystemInteraction, SystemPointerInput, SystemStageManagerObserver,
-    SystemStandInPresenter, SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources,
+    GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
+    SystemInteraction, SystemPointerInput, SystemStageManagerObserver, SystemStandInPresenter,
+    SystemUnderlay, SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources,
     run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
@@ -194,7 +194,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         })));
         let backdrop_presentation =
             spool_domain::BackdropPresentationSpec::from_config(&engine_config.backdrop);
-        let band = SystemBackdrop::new(backdrop_presentation).map_err(|error| {
+        let band = SystemUnderlay::new(backdrop_presentation).map_err(|error| {
             log_event(
                 &run_config.log_path,
                 &run_config.version,

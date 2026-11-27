@@ -10,7 +10,7 @@ use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropSurface, InteractionPresenting,
     PointerCursor, SlotDragHandlePlacement, SpaceId, SplitHandlePlacement, route_backdrop_surfaces,
 };
-use spool_platform::{SystemBackdrop, SystemInteraction};
+use spool_platform::{SystemInteraction, SystemUnderlay};
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
@@ -65,14 +65,14 @@ impl InteractionPresenting for SharedInteraction {
 /// The backdrop port: BelowNormal surfaces go to the band adapter, Floating
 /// surfaces to the shared overlay. The daemon never learns about the split.
 pub(crate) struct LevelDispatchBackdrop {
-    band: SystemBackdrop,
+    band: SystemUnderlay,
     overlay: SharedSystemInteraction,
     presentation: BackdropPresentationSpec,
 }
 
 impl LevelDispatchBackdrop {
     pub(crate) fn new(
-        band: SystemBackdrop,
+        band: SystemUnderlay,
         overlay: SharedSystemInteraction,
         presentation: BackdropPresentationSpec,
     ) -> Self {

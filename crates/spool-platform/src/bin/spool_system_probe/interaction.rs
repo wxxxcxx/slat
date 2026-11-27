@@ -1684,9 +1684,9 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     ] {
         state.background = BackdropColor::Rgba(255, 255, 255, 32);
     }
-    let mut backdrop = spool_platform::SystemBackdrop::new(presentation)
+    let mut underlay = spool_platform::SystemUnderlay::new(presentation)
         .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
-    // A per-Space window only orders in while its own Space is visible, and
+    // A per-Space panel only orders in while its own Space is visible, and
     // that is what binds it to the Space; the probe must present for the Space
     // a display actually shows, not a synthetic ID.
     let space = SystemDesktop::new()
@@ -1717,58 +1717,69 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
             corner_radius: 16.0,
         },
     ];
-    backdrop.present(Some(space), &surfaces);
-    let attributes = backdrop.drag_surface_attributes();
-    if attributes.len() != surfaces.len() {
+    underlay.present(Some(space), &surfaces);
+    let attributes = underlay.panel_attributes();
+    let [panel] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag backdrop probe expected {} windows, got {}",
-            surfaces.len(),
+            "Slot Drag underlay probe expected one panel, got {}",
             attributes.len()
         )));
-    }
-    if attributes.iter().any(|window| {
-        !window.is_visible
-            || window.is_key_window
-            || window.is_main_window
-            || !window.ignores_mouse_events
-            || window.accepts_first_mouse
-            || !window.transient
-            || window.can_join_all_spaces
-            || !window.ignores_cycle
-    }) {
+    };
+    if panel.layer_count != surfaces.len() {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag backdrop window contract mismatch: {attributes:?}"
+            "Slot Drag underlay probe expected {} layers, got {}",
+            surfaces.len(),
+            panel.layer_count
         )));
     }
-    let window_numbers = attributes
-        .iter()
-        .map(|window| window.window_number)
-        .collect::<Vec<_>>();
+    if !panel.is_visible
+        || !panel.ignores_mouse_events
+        || !panel.transient
+        || panel.can_join_all_spaces
+        || !panel.ignores_cycle
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag underlay panel contract mismatch: {panel:?}"
+        )));
+    }
+    let window_number = panel.window_number;
+    let layer_keys = panel.layer_keys.clone();
     // Hover moves the active state between two existing targets. Stable keys
-    // must reuse the same AppKit windows instead of creating new ones.
+    // must reuse the same layers and the same panel window instead of
+    // creating a new panel or new AppKit objects.
     let mut hovered = surfaces;
     hovered[1].state = BackdropState::DragTargetActive;
     hovered[2].state = BackdropState::DragTarget;
-    backdrop.present(Some(space), &hovered);
-    let hovered_numbers = backdrop
-        .drag_surface_attributes()
-        .iter()
-        .map(|window| window.window_number)
-        .collect::<Vec<_>>();
-    if hovered_numbers != window_numbers {
+    underlay.present(Some(space), &hovered);
+    let hovered_panels = underlay.panel_attributes();
+    let [hovered_panel] = hovered_panels.as_slice() else {
         return Err(ProbeFailure::Failed(format!(
-            "hovering a different target recreated windows: {window_numbers:?} -> {hovered_numbers:?}"
+            "hovering a different target changed the panel count: {}",
+            hovered_panels.len()
+        )));
+    };
+    if hovered_panel.window_number != window_number || hovered_panel.layer_keys != layer_keys {
+        return Err(ProbeFailure::Failed(format!(
+            "hovering a different target rebuilt the panel: window {window_number} -> {}, \
+             layers {layer_keys:?} -> {:?}",
+            hovered_panel.window_number, hovered_panel.layer_keys
         )));
     }
-    backdrop.present(Some(space), &[]);
-    if !backdrop.drag_surface_attributes().is_empty() {
-        return Err(ProbeFailure::Failed(
-            "Slot Drag backdrop windows remained visible after cancellation".into(),
-        ));
+    underlay.present(Some(space), &[]);
+    // An empty surface set hides the panel but keeps the window resident, so
+    // the panel count stays and no layer is left drawing.
+    let cleared = underlay.panel_attributes();
+    if cleared
+        .iter()
+        .any(|panel| panel.is_visible || panel.layer_count != 0)
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag underlay panel kept drawing after cancellation: {cleared:?}"
+        )));
     }
     // A border-only drag state belongs to the Floating overlay; the band must
-    // not open a second outline window for it.
-    let mut outline_only = spool_platform::SystemBackdrop::new(BackdropPresentationSpec::default())
+    // not open an outline layer for it.
+    let mut outline_only = spool_platform::SystemUnderlay::new(BackdropPresentationSpec::default())
         .map_err(|error| ProbeFailure::Failed(format!("create band outline probe: {error}")))?;
     outline_only.present(
         Some(space),
@@ -1779,14 +1790,15 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
             corner_radius: 16.0,
         }],
     );
-    if !outline_only.drag_surface_attributes().is_empty() {
+    if outline_only.layer_count() != 0 {
         return Err(ProbeFailure::Failed(
             "the BelowNormal band painted a drag outline".into(),
         ));
     }
     probe_log!(
-        "slot_drag_backdrop_contract=pass windows:{} reused_on_hover:true key:false main:false mouse_ignored:true first_mouse:false transient:true ignores_cycle:true",
-        attributes.len()
+        "slot_drag_backdrop_contract=pass panels:1 layers:{} reused_on_hover:true \
+         mouse_ignored:true transient:true ignores_cycle:true",
+        layer_keys.len()
     );
     Ok(())
 }

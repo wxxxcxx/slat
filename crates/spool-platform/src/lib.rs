@@ -2,7 +2,6 @@
 
 mod accessibility;
 mod appkit;
-mod backdrop;
 mod cg;
 mod hotkeys;
 mod input_shape;
@@ -20,6 +19,7 @@ mod system_observation;
 mod system_stage_manager;
 mod system_standin;
 mod system_window_writer;
+mod underlay;
 mod window_snapshot;
 mod window_space_worker;
 
@@ -34,7 +34,6 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 pub use appkit::{ExitSignalSources, install_exit_signal_sources};
-pub use backdrop::SystemBackdrop;
 pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
@@ -46,6 +45,7 @@ pub use system_standin::{
     StandInBadgeAttributes, StandInBandAttributes, StandInWindowAttributes, SystemStandInPresenter,
 };
 pub use system_window_writer::SystemWindowWriter;
+pub use underlay::{SystemUnderlay, UnderlayPanelAttributes};
 
 /// Route the hidden one-shot WindowServer worker before any AppKit or CLI startup.
 pub fn run_window_space_worker_if_requested() -> Option<u8> {

@@ -29,8 +29,8 @@ use spool_domain::{
     frame_is_visible, is_offscreen,
 };
 use spool_platform::{
-    GlobalHotkeyManager, ModifierSnapshot, SystemBackdrop, SystemCapture, SystemDesktop,
-    SystemEventSources, SystemPointerInput, SystemStandInPresenter, SystemWindowObserver,
+    GlobalHotkeyManager, ModifierSnapshot, SystemCapture, SystemDesktop, SystemEventSources,
+    SystemPointerInput, SystemStandInPresenter, SystemUnderlay, SystemWindowObserver,
     SystemWindowWriter, dispatch_after_to_main,
 };
 use std::cell::RefCell;

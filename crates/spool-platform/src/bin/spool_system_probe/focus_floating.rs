@@ -896,7 +896,7 @@ pub(super) fn probe_focus(
     let mut engine = probe_engine(LayoutConfig::default(), space);
     engine.retile(&[window_a, window_b, window_c], focus_bounds);
     let writer = SystemWindowWriter::new();
-    let mut backdrop = SystemBackdrop::new(BackdropPresentationSpec::default())
+    let mut underlay = SystemUnderlay::new(BackdropPresentationSpec::default())
         .map_err(|error| ProbeFailure::Failed(format!("create focus backdrop: {error}")))?;
 
     focus_command(
@@ -906,7 +906,7 @@ pub(super) fn probe_focus(
         "right",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "right")?;
-    present_and_verify_bubble(&mut backdrop, &engine, screen, "right leaf")?;
+    present_and_verify_bubble(&mut underlay, &engine, screen, "right leaf")?;
 
     focus_command(
         &mut engine,
@@ -937,7 +937,7 @@ pub(super) fn probe_focus(
         "next",
     )?;
     verify_focus_target(desktop, &writer, window_b, window_ids, "next")?;
-    present_and_verify_bubble(&mut backdrop, &engine, screen, "next window")?;
+    present_and_verify_bubble(&mut underlay, &engine, screen, "next window")?;
     focus_command(
         &mut engine,
         spool_domain::FocusCommand::Prev,
@@ -946,8 +946,8 @@ pub(super) fn probe_focus(
     )?;
     verify_focus_target(desktop, &writer, window_a, window_ids, "prev")?;
 
-    backdrop.present(None, &[]);
-    if backdrop.is_visible() {
+    underlay.present(None, &[]);
+    if underlay.is_visible() {
         return Err(ProbeFailure::Failed(
             "focus backdrop stayed visible after present(None)".into(),
         ));
@@ -967,8 +967,8 @@ pub(super) fn probe_focus(
             "floating focus owner produced a tiling bubble placement".into(),
         ));
     }
-    backdrop.present(engine.current_space(), &floating);
-    if backdrop.is_visible() {
+    underlay.present(engine.current_space(), &floating);
+    if underlay.is_visible() {
         return Err(ProbeFailure::Failed(
             "ownership switch to floating left the tiling bubble visible".into(),
         ));
@@ -1435,7 +1435,7 @@ fn wait_for_focused_window(
 const FOCUS_READ_ATTEMPTS: usize = 10;
 
 fn present_and_verify_bubble(
-    backdrop: &mut SystemBackdrop,
+    underlay: &mut SystemUnderlay,
     engine: &EngineState,
     screen: Rect,
     label: &str,
@@ -1451,65 +1451,79 @@ fn present_and_verify_bubble(
         .iter()
         .find(|surface| surface.state == BackdropState::Focus)
         .ok_or_else(|| ProbeFailure::Failed(format!("{label} produced no bubble placement")))?;
-    backdrop.present(engine.current_space(), &surfaces);
-    if !backdrop.is_visible() {
+    underlay.present(engine.current_space(), &surfaces);
+    if !underlay.is_visible() {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble was not visible after placement"
         )));
     }
-    if backdrop.level() != NSNormalWindowLevel - 1 {
+    // The focus band is one layer inside one per-Space panel; the panel is the
+    // window the probe can observe, and the layer is its geometry.
+    if underlay.panel_count() != 1 || underlay.layer_count() != surfaces.len() {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} underlay panel shape was {} panels / {} layers, expected 1 / {}",
+            underlay.panel_count(),
+            underlay.layer_count(),
+            surfaces.len()
+        )));
+    }
+    if underlay.level() != NSNormalWindowLevel - 1 {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble level was {}, expected {}",
-            backdrop.level(),
+            underlay.level(),
             NSNormalWindowLevel - 1
         )));
     }
     let required_behavior =
         NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle;
-    if !backdrop.collection_behavior().contains(required_behavior)
-        || backdrop
+    if !underlay.collection_behavior().contains(required_behavior)
+        || underlay
             .collection_behavior()
             .contains(NSWindowCollectionBehavior::CanJoinAllSpaces)
     {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble collection behavior was {:?}",
-            backdrop.collection_behavior()
+            underlay.collection_behavior()
         )));
     }
-    if (backdrop.corner_radius() - surface.corner_radius).abs() > 0.1 {
+    if (underlay.corner_radius() - surface.corner_radius).abs() > 0.1 {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble corner radius was {}, expected {}",
-            backdrop.corner_radius(),
+            underlay.corner_radius(),
             surface.corner_radius
         )));
     }
-    if (backdrop.border_width() - 1.0).abs() > 0.01 {
+    if (underlay.border_width() - 1.0).abs() > 0.01 {
         return Err(ProbeFailure::Failed(format!(
             "{label} focus bubble border width was {}, expected 1",
-            backdrop.border_width()
+            underlay.border_width()
         )));
     }
-    let actual = backdrop.frame();
-    if (actual.origin.x - surface.rect.origin.x).abs() > 1.0
-        || (actual.origin.y - surface.rect.origin.y).abs() > 1.0
-        || (actual.size.width - surface.rect.size.width).abs() > 1.0
-        || (actual.size.height - surface.rect.size.height).abs() > 1.0
-    {
+    let actual = underlay.frame();
+    if !actual.contains_rect(surface.rect) {
         return Err(ProbeFailure::Failed(format!(
-            "{label} focus bubble frame mismatch: expected {:?}, got {actual:?}",
+            "{label} underlay panel frame {actual:?} does not contain the focus band {:?}",
+            surface.rect
+        )));
+    }
+    if underlay.focus_rect() != Some(surface.rect) {
+        return Err(ProbeFailure::Failed(format!(
+            "{label} focus band geometry was {:?}, expected {:?}",
+            underlay.focus_rect(),
             surface.rect
         )));
     }
     probe_log!(
-        "focus_bubble={label} window:{} frame:{:.0}x{:.0} at {:.0},{:.0} level:{} radius:{:.1} border:{:.1} visible:true",
-        backdrop.window_number(),
+        "focus_bubble={label} panel:{} layers:{} frame:{:.0}x{:.0} at {:.0},{:.0} level:{} radius:{:.1} border:{:.1} visible:true",
+        underlay.window_number(),
+        underlay.layer_count(),
         actual.size.width,
         actual.size.height,
         actual.origin.x,
         actual.origin.y,
-        backdrop.level(),
-        backdrop.corner_radius(),
-        backdrop.border_width()
+        underlay.level(),
+        underlay.corner_radius(),
+        underlay.border_width()
     );
     Ok(())
 }
