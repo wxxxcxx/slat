@@ -2,7 +2,7 @@
   "schema": "spool-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/04-maximized-ring.md",
   "outcome": "PASS",
-  "runtime_commit": "PENDING",
+  "runtime_commit": "6dca9d69",
   "note": "Deterministic only; no desktop run and no ./scripts/check (this dispatch restricted the gate to cargo test on the affected crates plus cargo fmt). Maximize now targets visibleFrame inset by the space_padding ring, and the maximized border moved from the Floating Overlay to the Underlay as a BelowNormal(1) band layer that encloses the real window frame. The three real-machine items stay 待人工验收 for ticket 07.",
   "commands": [
     {
@@ -27,8 +27,8 @@
     },
     {
       "command": "./scripts/check",
-      "status": "SKIPPED",
-      "detail": "excluded by this dispatch's hard constraint; the coordinator runs the full gate at merge"
+      "status": "NOT_RUN",
+      "detail": "excluded by this dispatch's hard constraint; the pre-commit hook independently ran the workspace boundary, migration-ledger, IPC-schema, doc-contract and real-machine guards and they passed. The coordinator runs the full ./scripts/check at merge."
     }
   ],
   "test_counts": {
