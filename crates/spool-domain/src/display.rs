@@ -125,6 +125,35 @@ fn shows_any(display: &DisplayInfo, spaces: &[SpaceId]) -> bool {
         .is_some_and(|current| spaces.contains(&current))
 }
 
+/// The Owned Space of this display: the Space it is showing and that Spool
+/// takes over, or `None` when the display takes none right now.
+///
+/// A display showing a native fullscreen Space does not take over (multi-display
+/// spec §6.1): that Space is the system's own, so Spool neither adopts its
+/// windows nor lays it out. A display whose current Space is unreadable has no
+/// Owned Space either — there is nothing to name without guessing one. An
+/// unknown Space kind stays owned: only a Space the display names as current
+/// *and* lists as `FullscreenApp` is excluded, which is the same fact
+/// [`current_space_is_fullscreen`] answers. See GLOSSARY.md "Owned Space".
+pub fn owned_current_space(display: &DisplayInfo) -> Option<SpaceId> {
+    if current_space_is_fullscreen(display) {
+        return None;
+    }
+    display.current_space
+}
+
+/// Whether `space` is a native fullscreen Space some display is showing.
+///
+/// The same fact [`current_space_is_fullscreen`] answers, asked about a
+/// `SpaceId` a caller already holds (for example the Space a display/Space
+/// reader named). A Space no display shows — or one whose kind is unknown — is
+/// not fullscreen, so it stays usable as a fallback answer.
+pub fn space_is_fullscreen(displays: &[DisplayInfo], space: SpaceId) -> bool {
+    displays
+        .iter()
+        .any(|display| display.current_space == Some(space) && current_space_is_fullscreen(display))
+}
+
 /// Which Visible Space may adopt a window, from its live Space list (§2.1).
 ///
 /// A Space is Visible when some display reports it as `current_space`. The
@@ -140,6 +169,11 @@ fn shows_any(display: &DisplayInfo, spaces: &[SpaceId]) -> bool {
 /// Live membership is the only adoption criterion; display geometry is never a
 /// substitute. See [`geometry_hint_display`] for the sole fallback, which
 /// applies when membership cannot be read at all.
+///
+/// A native fullscreen Space never answers: it is Visible, but Spool does not
+/// take it over (spec §6.2), so a window living there joins no chain even when a
+/// display reports the Space as current. The exclusion is the same fact
+/// [`current_space_is_fullscreen`] answers.
 pub fn visible_space_for_window(
     displays: &[DisplayInfo],
     window_spaces: &[SpaceId],
@@ -148,9 +182,9 @@ pub fn visible_space_for_window(
         .iter()
         .copied()
         .filter(|space| {
-            displays
-                .iter()
-                .any(|display| display.current_space == Some(*space))
+            displays.iter().any(|display| {
+                display.current_space == Some(*space) && !current_space_is_fullscreen(display)
+            })
         })
         .collect::<Vec<_>>();
     candidates.sort_unstable();
@@ -160,6 +194,7 @@ pub fn visible_space_for_window(
         [only] => Some(*only),
         many => displays
             .iter()
+            .filter(|display| !current_space_is_fullscreen(display))
             .find(|display| display.is_active && shows_any(display, many))
             .and_then(|display| display.current_space)
             .filter(|space| many.contains(space))
@@ -670,5 +705,80 @@ mod tests {
         );
         display.current_space = None;
         assert!(!super::current_space_is_fullscreen(&display));
+    }
+
+    /// One display shows its user desktop #1, the other is showing a native
+    /// fullscreen Space #2. That is the two-display shape ticket 07 tests.
+    fn display_showing_a_fullscreen_space() -> DisplayInfo {
+        DisplayInfo {
+            current_space: Some(SpaceId(2)),
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(1),
+                    kind: crate::SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(2),
+                    kind: crate::SpaceType::FullscreenApp,
+                },
+            ]),
+            ..display_named("right", false, Some(2), &[])
+        }
+    }
+
+    #[test]
+    fn a_display_showing_a_fullscreen_space_has_no_managed_space() {
+        let fullscreen = display_showing_a_fullscreen_space();
+        assert_eq!(
+            super::owned_current_space(&fullscreen),
+            None,
+            "a native fullscreen Space is the system's, not a tiling Space"
+        );
+
+        let desktop = display_named("left", true, Some(1), &[1, 2]);
+        assert_eq!(
+            super::owned_current_space(&desktop),
+            Some(SpaceId(1)),
+            "an ordinary desktop stays managed"
+        );
+
+        let mut unreadable = display_named("left", true, None, &[1]);
+        unreadable.current_space = None;
+        assert_eq!(
+            super::owned_current_space(&unreadable),
+            None,
+            "no readable current Space names nothing to manage"
+        );
+    }
+
+    #[test]
+    fn a_window_on_a_display_showing_a_fullscreen_space_is_never_adopted() {
+        // Display B is the *active* one and shows its fullscreen Space #2.
+        // Without the §6.2 exclusion the ownership rule would answer 2 here
+        // and a fullscreen window would join a chain.
+        let mut fullscreen = display_showing_a_fullscreen_space();
+        fullscreen.is_active = true;
+        let left = DisplayInfo {
+            current_space: Some(SpaceId(1)),
+            is_active: false,
+            ..display_named("left", false, Some(1), &[1])
+        };
+        let displays = [left, fullscreen];
+
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(2)]),
+            None,
+            "the only display showing Space 2 is showing it as native fullscreen"
+        );
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(1)]),
+            Some(SpaceId(1)),
+            "the sibling display's user desktop is still adoptable"
+        );
+        assert_eq!(
+            super::visible_space_for_window(&displays, &[SpaceId(1), SpaceId(2)]),
+            Some(SpaceId(1)),
+            "a transition through the fullscreen Space resolves to the managed one"
+        );
     }
 }

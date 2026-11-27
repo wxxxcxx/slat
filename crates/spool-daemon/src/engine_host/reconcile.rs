@@ -318,8 +318,15 @@ where
                     .cloned(),
                 None => {
                     // A window created on a Space no display shows is not
-                    // managed now; the same notice the reconcile writes.
-                    self.report_invisible_space_window(window_id, &spaces);
+                    // managed now; the same notice the reconcile writes. A
+                    // window on a native fullscreen Space is excluded by
+                    // design (spec §6.2), so it is not diagnosed.
+                    if !spaces
+                        .iter()
+                        .any(|space| spool_domain::space_is_fullscreen(inventory, *space))
+                    {
+                        self.report_invisible_space_window(window_id, &spaces);
+                    }
                     None
                 }
             },

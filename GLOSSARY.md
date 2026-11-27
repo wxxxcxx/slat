@@ -362,6 +362,10 @@ _避免_：Managed Space（会误解为其中所有窗口都受管）、Workspac
 **Visible Space（可见 Space）**：
 某块活动显示器当前显示的 Space。多显示器时可能同时存在多个，不等于单一的"当前 Space"，也不等于 On-Screen Window Set。每个 Visible Space 只有一个 owner display，其几何取该屏的 `visibleFrame`；同一 Space 出现在多块屏时，活动显示器优先，否则取显示器列表中的第一块。
 
+**Owned Space（接管 Space）**：
+某块显示器**正在显示、且属于普通桌面**的 Space —— 也就是 Spool 在那个位置上真正接管的那一个。它同时是 Visible Space（在显示中）与可纳入布局的普通桌面；原生全屏 Space 是 Visible Space 但不是 Owned Space（Spool 不接管全屏，见多显示器 spec §6）。一块屏的 Owned Space 为空，只表示"这块屏此刻不接管"，其余屏照常对账与平铺。代码入口是 `spool_domain::display::owned_current_space`（单屏）与 `space_is_fullscreen`（按 `SpaceId` 判断）。
+_避免_：Managed Space（与 Known Space 的既有反义冲突，会误解为其中所有窗口都受管）、Active Space（那是引擎当前选中的 Known Space，与屏无关）
+
 **Space Switch（Space 切换，`switch_space`）**：
 显式把某块显示器切到目标 Space 的操作，用户入口是 `space switch` 命令与 `switchSpace` 热键。它必须走系统真实过渡并回读确认；失败时明确报告，不用部分写入冒充成功。见 ADR-0033。
 _避免_：Space 跳转、workspace switch（前者暗示用户没有要求的切换，后者混入 i3 语义）
