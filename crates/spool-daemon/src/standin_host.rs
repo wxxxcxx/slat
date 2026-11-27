@@ -52,6 +52,9 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn stop(&mut self);
     fn drain_events(&mut self);
     fn dismiss_all(&mut self);
+    /// Destroy the platform proxy windows after the shutdown pass has hidden
+    /// them. Pause/Stage Manager paths keep using `dismiss_all` (hide only).
+    fn retire_all(&mut self) {}
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>);
     fn set_visible_windows(&mut self, _visible: &BTreeSet<WindowId>) {}
     fn stand_in_at(&self, _point: spool_domain::Point) -> Option<WindowId> {
@@ -311,6 +314,14 @@ impl EngineStandIns for ManagedStandIns {
         self.visible_windows.clear();
         self.last_screenshots.clear();
         self.control_grace.clear();
+    }
+
+    fn retire_all(&mut self) {
+        // Shutdown already dismissed everything; this orders the resident
+        // proxy windows out and forgets them so a restart never reuses a
+        // window number from the previous daemon run.
+        self.dismiss_all();
+        self.presenter.retire_all();
     }
 
     fn retain_presented(&mut self, keep: &BTreeSet<WindowId>) {

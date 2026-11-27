@@ -2,9 +2,8 @@
 
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSBackingStoreType, NSColor, NSImage, NSImageScaling, NSImageView, NSRunningApplication,
-    NSView, NSVisualEffectView, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSImage, NSImageScaling, NSImageView, NSRunningApplication, NSView, NSVisualEffectView,
+    NSWindowCollectionBehavior,
 };
 use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
 use objc2_quartz_core::CALayer;
@@ -16,6 +15,8 @@ use spool_domain::{
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+
+use super::proxy::{ProxyRegistry, ProxyWindow, ProxyWindowSpec};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StandInWindowAttributes {
@@ -75,11 +76,6 @@ pub struct StandInBadgeAttributes {
     pub above_snapshot: bool,
 }
 
-/// Spool-owned stand-ins must never inherit AppKit's automatic orderFront or
-/// orderOut animation. External application windows are handled by the AX
-/// enhanced-UI write scope instead (ADR-0021).
-const STANDIN_ANIMATION_BEHAVIOR: NSWindowAnimationBehavior = NSWindowAnimationBehavior::None;
-
 /// Product presentation spec for the snapshot layer: the picture is stretched
 /// across the whole stand-in bounds instead of being letterboxed. A capture
 /// whose aspect differs from the stand-in rect (a tall window in a short, wide
@@ -90,7 +86,6 @@ const STANDIN_ANIMATION_BEHAVIOR: NSWindowAnimationBehavior = NSWindowAnimationB
 const SNAPSHOT_IMAGE_SCALING: NSImageScaling = NSImageScaling::ScaleAxesIndependently;
 
 struct StandInWindow {
-    window: Retained<NSWindow>,
     effect_view: Retained<NSVisualEffectView>,
     snapshot_view: Retained<NSImageView>,
     icon_view: Retained<NSImageView>,
@@ -233,6 +228,16 @@ pub struct SystemStandInPresenter {
     desktop: super::SystemDesktop,
     presentation: StandInPresentationSpec,
     controls: StandInControlsPresentationSpec,
+    /// Proxy window shell keyed by managed window id. The registry owns the
+    /// `Hidden`/`Shown` state machine and the `show`/`hide`/`retire` API.
+    ///
+    /// Until the residency switch (ticket 07) `dismiss` still retires the
+    /// instance: the daemon's Space/rect convergence depends on rebuilding a
+    /// fresh window so it binds to the target Space (ADR-0024). The registry's
+    /// hide/show identity is covered by its own tests and is what 07 flips on.
+    proxies: ProxyRegistry<ProxyWindow>,
+    /// Stand-in content (views, badge owner, control layers) for the proxies
+    /// that are currently shown.
     windows: BTreeMap<WindowId, StandInWindow>,
     /// At most one Control Menu is open at a time, and it belongs to the
     /// stand-in whose green control opened it.
@@ -254,6 +259,7 @@ impl SystemStandInPresenter {
             desktop,
             presentation,
             controls,
+            proxies: ProxyRegistry::new(),
             windows: BTreeMap::new(),
             menu: None,
             menu_standin: None,
@@ -261,8 +267,13 @@ impl SystemStandInPresenter {
     }
 
     pub fn window_attributes(&self, stand_in: StandIn) -> Option<StandInWindowAttributes> {
+        // A hidden proxy is resident but not on screen: report it exactly as
+        // the old destroy-on-dismiss presenter did (absent).
+        if !self.proxies.is_shown(stand_in) {
+            return None;
+        }
         let standin = self.windows.get(&stand_in)?;
-        let window = &standin.window;
+        let window = self.proxies.get(stand_in)?.window();
         let behavior = window.collectionBehavior();
         let layer = standin.effect_view.layer();
         let icon_frame = standin.icon_view.frame();
@@ -343,6 +354,9 @@ impl SystemStandInPresenter {
     }
 
     pub fn window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        if !self.proxies.is_shown(stand_in) {
+            return None;
+        }
         let displays = self.desktop.displays().ok()?;
         let flip_height = displays
             .iter()
@@ -355,7 +369,7 @@ impl SystemStandInPresenter {
                     .or_else(|| displays.first())
                     .map(|display| display.frame.origin.y + display.frame.size.height)
             })?;
-        let frame = self.windows.get(&stand_in)?.window.frame();
+        let frame = self.proxies.get(stand_in)?.window().frame();
         Some(Rect::new(
             frame.origin.x,
             flip_height - frame.origin.y - frame.size.height,
@@ -364,8 +378,24 @@ impl SystemStandInPresenter {
         ))
     }
 
+    /// How many stand-ins are on screen. A hidden-but-resident proxy is not
+    /// presented (see `resident_count` for existence).
     pub fn presented_count(&self) -> usize {
-        self.windows.len()
+        self.proxies.shown_count()
+    }
+
+    /// How many proxy windows exist, shown or hidden.
+    pub fn resident_count(&self) -> usize {
+        self.proxies.resident_count()
+    }
+
+    /// Order every proxy out and drop it. Daemon shutdown calls this after the
+    /// final dismiss pass; runtime dismissal keeps its existing destroy
+    /// semantics until ticket 07.
+    pub fn retire_all(&mut self) {
+        self.hide_control_menu();
+        self.windows.clear();
+        self.proxies.retire_all();
     }
 
     fn hide_control_menu(&mut self) {
@@ -403,109 +433,110 @@ impl SystemStandInPresenter {
         ))
     }
 
-    fn proxy(&mut self, stand_in: StandIn) -> Result<&mut StandInWindow, String> {
-        if !self.windows.contains_key(&stand_in) {
-            let window = unsafe {
-                NSWindow::initWithContentRect_styleMask_backing_defer(
-                    NSWindow::alloc(self.marker),
-                    NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0)),
-                    NSWindowStyleMask::Borderless,
-                    NSBackingStoreType::Buffered,
-                    false,
-                )
+    /// Ensures the resident proxy window and the stand-in content exist.
+    ///
+    /// The proxy is created once and kept until `retire_all`; the content is
+    /// rebuilt whenever a dismissed stand-in is presented again. Creation order
+    /// matches the old create-and-destroy path: window configuration, then
+    /// views, then the content view is installed.
+    fn ensure_standin(&mut self, stand_in: StandIn) {
+        if !self.proxies.contains(stand_in) {
+            let marker = self.marker;
+            let spec = ProxyWindowSpec {
+                has_shadow: self.presentation.has_shadow,
+                window_level: self.presentation.window_level,
+                collection_behavior: self.presentation.collection_behavior,
             };
-            window.setOpaque(false);
-            window.setBackgroundColor(Some(&NSColor::clearColor()));
-            window.setAnimationBehavior(STANDIN_ANIMATION_BEHAVIOR);
-            window.setHasShadow(self.presentation.has_shadow);
-            window.setLevel(super::presentation::window_level(
-                self.presentation.window_level,
-            ));
-            window.setCollectionBehavior(super::presentation::behavior(
-                self.presentation.collection_behavior,
-            ));
-            unsafe { window.setReleasedWhenClosed(false) };
-
-            let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
-            let effect_view =
-                NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(self.marker), frame);
-            effect_view.setMaterial(super::presentation::material(self.presentation.material));
-            effect_view.setBlendingMode(super::presentation::blending(self.presentation.blending));
-            effect_view.setState(super::presentation::state(self.presentation.state));
-            effect_view.setAutoresizesSubviews(false);
-            effect_view.setWantsLayer(true);
-            if let Some(layer) = effect_view.layer() {
-                configure_effect_layer(&layer, self.presentation.corner_radius);
-            }
-
-            let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
-            snapshot_view.setImageScaling(SNAPSHOT_IMAGE_SCALING);
-            let icon_view = NSImageView::initWithFrame(NSImageView::alloc(self.marker), frame);
-            // Plain transparent views, ordered by subview order: the band sits
-            // above the picture and below the badge, the cluster above all.
-            let band_view = NSView::initWithFrame(NSView::alloc(self.marker), frame);
-            let controls_view = NSView::initWithFrame(NSView::alloc(self.marker), frame);
-            band_view.setAutoresizesSubviews(false);
-            controls_view.setAutoresizesSubviews(false);
-            snapshot_view.setHidden(true);
-            effect_view.addSubview(&snapshot_view);
-            effect_view.addSubview(&band_view);
-            effect_view.addSubview(&icon_view);
-            effect_view.addSubview(&controls_view);
-            window.setContentView(Some(&effect_view));
-
-            snapshot_view.setWantsLayer(true);
-            band_view.setWantsLayer(true);
-            controls_view.setWantsLayer(true);
-            let controls = if self.controls.enabled {
-                match (band_view.layer(), controls_view.layer()) {
-                    (Some(band_layer), Some(control_layer)) => {
-                        Some(super::standin_controls::StandInControlLayers::new(
-                            self.controls,
-                            &band_layer,
-                            &control_layer,
-                        ))
-                    }
-                    _ => None,
-                }
-            } else {
-                None
-            };
-
-            let owner_pid = badge_owner_pid(
-                stand_in,
-                |stand_in| {
-                    self.desktop
-                        .live_window(stand_in)
-                        .map(|live| live.map(|live| live.window.pid))
-                },
-                |stand_in| {
-                    crate::cg::window_by_id(stand_in).map(|window| window.map(|window| window.pid))
-                },
-            );
-            if let Some(pid) = owner_pid
-                && let Some(application) =
-                    NSRunningApplication::runningApplicationWithProcessIdentifier(pid.0)
-                && let Some(icon) = application.icon()
-            {
-                icon_view.setImage(Some(&icon));
-            }
-
-            self.windows.insert(
-                stand_in,
-                StandInWindow {
-                    window,
-                    effect_view,
-                    snapshot_view,
-                    icon_view,
-                    band_view,
-                    controls_view,
-                    owner_pid,
-                    controls,
-                },
-            );
+            self.proxies
+                .ensure(stand_in, move || ProxyWindow::new(marker, spec));
         }
-        Ok(self.windows.get_mut(&stand_in).expect("stand-in inserted"))
+        if self.windows.contains_key(&stand_in) {
+            return;
+        }
+
+        let marker = self.marker;
+        let presentation = self.presentation;
+        let controls_spec = self.controls;
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+        let effect_view =
+            NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), frame);
+        effect_view.setMaterial(super::presentation::material(presentation.material));
+        effect_view.setBlendingMode(super::presentation::blending(presentation.blending));
+        effect_view.setState(super::presentation::state(presentation.state));
+        effect_view.setAutoresizesSubviews(false);
+        effect_view.setWantsLayer(true);
+        if let Some(layer) = effect_view.layer() {
+            configure_effect_layer(&layer, presentation.corner_radius);
+        }
+
+        let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(marker), frame);
+        snapshot_view.setImageScaling(SNAPSHOT_IMAGE_SCALING);
+        let icon_view = NSImageView::initWithFrame(NSImageView::alloc(marker), frame);
+        // Plain transparent views, ordered by subview order: the band sits
+        // above the picture and below the badge, the cluster above all.
+        let band_view = NSView::initWithFrame(NSView::alloc(marker), frame);
+        let controls_view = NSView::initWithFrame(NSView::alloc(marker), frame);
+        band_view.setAutoresizesSubviews(false);
+        controls_view.setAutoresizesSubviews(false);
+        snapshot_view.setHidden(true);
+        effect_view.addSubview(&snapshot_view);
+        effect_view.addSubview(&band_view);
+        effect_view.addSubview(&icon_view);
+        effect_view.addSubview(&controls_view);
+        if let Some(proxy) = self.proxies.get(stand_in) {
+            proxy.window().setContentView(Some(&effect_view));
+        }
+
+        snapshot_view.setWantsLayer(true);
+        band_view.setWantsLayer(true);
+        controls_view.setWantsLayer(true);
+        let controls = if controls_spec.enabled {
+            match (band_view.layer(), controls_view.layer()) {
+                (Some(band_layer), Some(control_layer)) => {
+                    Some(super::standin_controls::StandInControlLayers::new(
+                        controls_spec,
+                        &band_layer,
+                        &control_layer,
+                    ))
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let desktop = &self.desktop;
+        let owner_pid = badge_owner_pid(
+            stand_in,
+            |stand_in| {
+                desktop
+                    .live_window(stand_in)
+                    .map(|live| live.map(|live| live.window.pid))
+            },
+            |stand_in| {
+                crate::cg::window_by_id(stand_in).map(|window| window.map(|window| window.pid))
+            },
+        );
+        if let Some(pid) = owner_pid
+            && let Some(application) =
+                NSRunningApplication::runningApplicationWithProcessIdentifier(pid.0)
+            && let Some(icon) = application.icon()
+        {
+            icon_view.setImage(Some(&icon));
+        }
+
+        self.windows.insert(
+            stand_in,
+            StandInWindow {
+                effect_view,
+                snapshot_view,
+                icon_view,
+                band_view,
+                controls_view,
+                owner_pid,
+                controls,
+            },
+        );
     }
 }
 
@@ -516,10 +547,14 @@ impl StandInPresenter for SystemStandInPresenter {
             Ok(rect) => rect,
             Err(_) => return,
         };
-        let Ok(window) = self.proxy(stand_in) else {
+        self.ensure_standin(stand_in);
+        let Some(proxy) = self.proxies.get(stand_in) else {
             return;
         };
-        window.window.setFrame_display(app_kit_rect, true);
+        proxy.window().setFrame_display(app_kit_rect, true);
+        let Some(window) = self.windows.get_mut(&stand_in) else {
+            return;
+        };
         let bounds = NSRect::new(
             NSPoint::new(0.0, 0.0),
             NSSize::new(app_kit_rect.size.width, app_kit_rect.size.height),
@@ -565,7 +600,9 @@ impl StandInPresenter for SystemStandInPresenter {
                 // yet this leaves the backdrop and badge visible.
             }
         }
-        window.window.orderFrontRegardless();
+        // Showing a resident proxy: same order call as the old create-and-show
+        // path, but the instance survives a later dismiss.
+        self.proxies.show(stand_in);
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
@@ -574,9 +611,13 @@ impl StandInPresenter for SystemStandInPresenter {
         if self.menu_standin == Some(stand_in) {
             self.hide_control_menu();
         }
-        if let Some(window) = self.windows.remove(&stand_in) {
-            window.window.orderOut(None);
-        }
+        // Content goes away and the proxy is retired: the daemon's Space and
+        // rect convergence rebuilds a stand-in from scratch so the new window
+        // binds to the target Space (ADR-0024), and that destroy path stays
+        // exactly as it is today. Switching dismissal to a hide is ticket 07,
+        // which also rewires the wrong-Space rebuild to retire explicitly.
+        self.windows.remove(&stand_in);
+        self.proxies.retire(stand_in);
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
@@ -608,10 +649,16 @@ impl StandInPresenter for SystemStandInPresenter {
             self.hide_control_menu();
             return;
         };
+        // A dismissed stand-in keeps its resident proxy but has no content on
+        // screen; anchoring a menu to it would strand the panel (same outcome
+        // as the old removed-window path).
+        if !self.windows.contains_key(&stand_in) {
+            return;
+        }
         let Some(parent) = self
-            .windows
-            .get(&stand_in)
-            .map(|window| window.window.clone())
+            .proxies
+            .get(stand_in)
+            .map(|proxy| proxy.retained_window())
         else {
             return;
         };
@@ -642,14 +689,21 @@ impl StandInPresenter for SystemStandInPresenter {
     fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
         self.window_frame(stand_in)
     }
+
+    /// Order every proxy out and drop it. Daemon shutdown retires windows;
+    /// pause and Stage Manager only dismiss (hide) them.
+    fn retire_all(&mut self) {
+        SystemStandInPresenter::retire_all(self);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        SNAPSHOT_IMAGE_SCALING, STANDIN_ANIMATION_BEHAVIOR, StandInPresentationSpec,
-        badge_owner_pid, child_visibility, configure_effect_layer, resized_child_frames,
+        SNAPSHOT_IMAGE_SCALING, StandInPresentationSpec, badge_owner_pid, child_visibility,
+        configure_effect_layer, resized_child_frames,
     };
+    use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
     use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use objc2_quartz_core::CALayer;
@@ -861,10 +915,7 @@ mod tests {
 
     #[test]
     fn standin_windows_select_the_explicit_no_animation_behavior() {
-        assert_eq!(STANDIN_ANIMATION_BEHAVIOR, NSWindowAnimationBehavior::None);
-        assert_ne!(
-            STANDIN_ANIMATION_BEHAVIOR,
-            NSWindowAnimationBehavior::Default
-        );
+        assert_eq!(PROXY_ANIMATION_BEHAVIOR, NSWindowAnimationBehavior::None);
+        assert_ne!(PROXY_ANIMATION_BEHAVIOR, NSWindowAnimationBehavior::Default);
     }
 }

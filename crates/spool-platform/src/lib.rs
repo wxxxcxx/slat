@@ -8,6 +8,7 @@ mod hotkeys;
 mod input_shape;
 mod overlay;
 mod presentation;
+mod proxy;
 mod skylight;
 mod standin_controls;
 mod standin_menu;

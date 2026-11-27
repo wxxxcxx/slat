@@ -63,4 +63,7 @@ pub trait StandInPresenter {
     fn stand_in_window_frame(&self, _stand_in: StandIn) -> Option<Rect> {
         None
     }
+    /// Order every Spool-owned proxy window out and drop it. Shutdown calls
+    /// this; `dismiss` only hides, so resuming does not rebuild windows.
+    fn retire_all(&mut self) {}
 }

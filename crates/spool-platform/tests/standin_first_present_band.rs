@@ -146,7 +146,30 @@ fn main() {
     presenter.dismiss(stand_in);
     assert!(
         presenter.window_attributes(stand_in).is_none(),
-        "dismiss destroys the stand-in window"
+        "dismiss stops reporting the stand-in window"
+    );
+    assert_eq!(presenter.presented_count(), 0);
+    assert_eq!(
+        presenter.resident_count(),
+        0,
+        "dismiss still retires the proxy: the visible destroy semantics are unchanged until ticket 07"
+    );
+
+    // A later presentation still works, and shutdown can retire explicitly.
+    presenter.present(
+        stand_in,
+        rect,
+        StandInContent::Snapshot(Some(screenshot(800, 600))),
+    );
+    assert_eq!(presenter.presented_count(), 1);
+    assert_eq!(presenter.resident_count(), 1);
+
+    presenter.retire_all();
+    assert_eq!(presenter.presented_count(), 0);
+    assert_eq!(presenter.resident_count(), 0, "retire_all drops the proxy");
+    assert!(
+        presenter.window_attributes(stand_in).is_none(),
+        "a retired proxy is gone"
     );
 
     println!("standin first-present band smoke test: PASS");
