@@ -177,6 +177,36 @@ fn owning_display_key(displays: &[DisplayInfo], space: SpaceId) -> DisplayId {
         .unwrap_or_default()
 }
 
+/// Whether the Space a display is currently showing is a native fullscreen
+/// Space (`SpaceType::FullscreenApp`).
+///
+/// A display in native full screen only owns that Space, and Spool does not
+/// take it over (multi-display spec §6.1–§6.3). `moveContainerToDisplay` must
+/// therefore refuse it instead of dropping a tiled container into the full
+/// screen picture. The question is only answerable from the display's own
+/// Space inventory: a Space the display names as current but does not list
+/// has no known kind, which is `false` (not a fullscreen refusal) — the
+/// unreadable kind is a different fact from "known to be fullscreen".
+///
+/// ADR-0032 tension, stated rather than hidden: an unreadable inventory is
+/// not "not fullscreen". Refusing on unknown would also refuse every ordinary
+/// move while the inventory read is transiently failing, so this predicate
+/// keeps the move possible and lets the `Failed` path handle the genuinely
+/// unreadable cases (no readable Space, no focused container). A device whose
+/// Space inventory is unreadable but whose current Space *is* fullscreen can
+/// therefore receive the move; the opaque window it creates is the failure
+/// the next reconcile observes, not one this predicate can prevent.
+pub fn current_space_is_fullscreen(display: &DisplayInfo) -> bool {
+    let Some(current) = display.current_space else {
+        return false;
+    };
+    display.spaces.as_ref().is_some_and(|listed| {
+        listed
+            .iter()
+            .any(|space| space.id == current && space.kind == SpaceType::FullscreenApp)
+    })
+}
+
 /// The display whose frame overlaps `bounds` the most.
 ///
 /// This is the §2.2 geometry hint, used **only** when live Space membership is
@@ -582,5 +612,63 @@ mod tests {
             SpaceSwitchCommandOutcome::SwitchedFocusFailed.as_str(),
             "switchedFocusFailed"
         );
+    }
+
+    #[test]
+    fn a_display_showing_a_fullscreen_space_is_recognized() {
+        let mut display = display_named("right", false, Some(2), &[1, 2]);
+        display.spaces = Some(vec![
+            SpaceInfo {
+                id: SpaceId(1),
+                kind: crate::SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(2),
+                kind: crate::SpaceType::FullscreenApp,
+            },
+        ]);
+        assert!(
+            super::current_space_is_fullscreen(&display),
+            "the Space the display is showing is the fullscreen one"
+        );
+    }
+
+    #[test]
+    fn a_fullscreen_space_the_display_is_not_showing_is_not_a_refusal() {
+        let mut display = display_named("right", false, Some(1), &[1, 2]);
+        display.spaces = Some(vec![
+            SpaceInfo {
+                id: SpaceId(1),
+                kind: crate::SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(2),
+                kind: crate::SpaceType::FullscreenApp,
+            },
+        ]);
+        assert!(
+            !super::current_space_is_fullscreen(&display),
+            "only the currently shown Space decides; a listed fullscreen Space elsewhere does not"
+        );
+    }
+
+    #[test]
+    fn a_display_that_names_a_current_space_it_does_not_list_is_not_fullscreen() {
+        let mut display = display_named("right", false, Some(2), &[1]);
+        display.spaces = Some(vec![SpaceInfo {
+            id: SpaceId(1),
+            kind: crate::SpaceType::UserDesktop,
+        }]);
+        assert!(
+            !super::current_space_is_fullscreen(&display),
+            "an unknown Space kind is not the same fact as a known fullscreen Space"
+        );
+        display.spaces = None;
+        assert!(
+            !super::current_space_is_fullscreen(&display),
+            "an unreadable inventory cannot claim fullscreen"
+        );
+        display.current_space = None;
+        assert!(!super::current_space_is_fullscreen(&display));
     }
 }

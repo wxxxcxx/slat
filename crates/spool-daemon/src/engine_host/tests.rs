@@ -17802,6 +17802,483 @@ fn tiled_container_display_moves_follow_and_restore_by_direction_and_exact_id() 
     );
 }
 
+/// §4.1: the destination is whatever Space the target display is *showing*,
+/// not a slot index, a Space-number offset, or a Space of the same name. The
+/// right display's strip is [#7, #8] but it is showing #8, so moving right
+/// must land in #8 even though #7 is also listed and is the lower id.
+#[test]
+fn a_display_move_lands_in_the_target_display_current_space_not_a_slot_or_id_offset() {
+    let (mut host, world, _) = host_with_state();
+    let mut displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    // Give the right display a two-entry strip and show the *second* entry.
+    displays[1].spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(8),
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    displays[1].current_space = Some(SpaceId(8));
+    world.borrow_mut().displays = displays;
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            false,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(1)),
+        Some(SpaceId(8)),
+        "the destination is the display's shown Space, not its first listed or lowest id"
+    );
+    assert_eq!(
+        world.borrow().window_move_requests,
+        vec![(vec![WindowId(1)], SpaceId(8))],
+        "the platform is asked for exactly that shown Space"
+    );
+}
+
+/// §4.3: the target Space's layout is computed from the *target* display's
+/// `visibleFrame`, so a window that fits the source display is not left at a
+/// source-sized frame on the new display. The target Space here has a
+/// three-window chain so its layout is a real split, not a single full frame.
+#[test]
+fn a_display_move_lays_the_container_out_with_the_target_display_visible_frame() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    for id in [WindowId(3), WindowId(4)] {
+        world.borrow_mut().windows.push(live_window(id));
+        world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
+        assert!(host.engine.insert_into_initialized_space(
+            SpaceId(8),
+            id,
+            Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        ));
+    }
+
+    let right_visible = Rect::new(1000.0, 25.0, 1200.0, 850.0);
+    let left_visible = Rect::new(0.0, 25.0, 1000.0, 750.0);
+    let writes_before = world.borrow().writes;
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+
+    // Three windows in the target Space mean the pass writes every one of
+    // them; the moved window is the one whose frame proves which display's
+    // visibleFrame drove the split.
+    assert!(
+        world.borrow().writes > writes_before,
+        "the target Space's layout actually ran"
+    );
+    let frame = world.borrow().frames[&WindowId(1)];
+    assert!(
+        right_visible.contains_rect(frame),
+        "the moved window's written frame {frame:?} must sit inside the target display's \
+         visibleFrame {right_visible:?}"
+    );
+    // The rectangular source/target displays share only the x=1000 edge, and
+    // the focused window occupies the half of the target's split nearest that
+    // edge. A layout computed from the 1000pt source display would land the
+    // split (and this window) left of x=1000 — the failing probe in the
+    // ticket Answer produced x=624. So containment inside the target
+    // visibleFrame is exactly what tells the two displays' frames apart.
+    assert!(
+        frame.origin.x >= right_visible.origin.x,
+        "a layout computed from the source display's visibleFrame lands left of x=1000; \
+         got {frame:?}"
+    );
+    assert!(
+        !left_visible.contains_rect(frame),
+        "the frame is not the source display's layout: {frame:?}"
+    );
+}
+
+/// §4.2: a tiled container lands immediately after the target Space's Current
+/// Focused Container. With a focus there, the moved window takes the slot
+/// right after it, so the target chain is [anchor, moved, tail] and not the
+/// tail-append the same-Space move uses.
+#[test]
+fn a_display_move_inserts_after_the_target_space_focus() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    // Seed the target Space with a three-window chain [3, 4, 5] and make 3 the
+    // focused one, so "after the focus" lands the moved window at index 1.
+    for id in [WindowId(3), WindowId(4), WindowId(5)] {
+        world.borrow_mut().windows.push(live_window(id));
+        world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
+    }
+    for id in [WindowId(3), WindowId(4), WindowId(5)] {
+        assert!(host.engine.insert_into_initialized_space(
+            SpaceId(8),
+            id,
+            Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        ));
+    }
+    // Focus 3 in the target Space by switching to it and then back, so the
+    // focus fact belongs to the target Space's own state, not the source.
+    host.engine.switch_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(3)));
+    host.engine.switch_space(SpaceId(7));
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            false,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(3), WindowId(1), WindowId(4), WindowId(5)],
+        "the moved window takes the slot right after the target Space's focus"
+    );
+}
+
+/// §4.2 says "insert after the target focus". The generic tiling-insert path
+/// first honours a *departure slot*: a window that has left this Known Space
+/// before returns to the slot it departed from. That is the established
+/// chain/restore contract (the same rule that returns a window from the
+/// Floating Layer to its old slot), so a second move into the same Space
+/// restores the earlier position instead of re-inserting after the current
+/// focus. This test pins that observable behaviour so the two rules cannot
+/// silently disagree: the first insertion follows the focus, a later
+/// re-entry restores its departure slot even when the focus moved.
+#[test]
+fn a_second_display_move_into_the_same_space_restores_the_departure_slot() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    for id in [WindowId(3), WindowId(4), WindowId(5)] {
+        world.borrow_mut().windows.push(live_window(id));
+        world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
+        assert!(host.engine.insert_into_initialized_space(
+            SpaceId(8),
+            id,
+            Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        ));
+    }
+    host.engine.switch_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(3)));
+    host.engine.switch_space(SpaceId(7));
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    // First entry: after the target focus (3), i.e. index 1.
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            false,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(3), WindowId(1), WindowId(4), WindowId(5)]
+    );
+
+    // Move back left, which records departure slot 1 in Space 8. The moving
+    // window now lives in Space 8, so the engine has to be on Space 8 with it
+    // focused for the command to find it.
+    host.engine.switch_space(SpaceId(8));
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids()
+            .contains(&WindowId(1)),
+        "the moved window is a member of Space 8's chain"
+    );
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Id(DisplayId("left".into())),
+            false,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(3), WindowId(4), WindowId(5)],
+        "the source Space keeps its remaining chain"
+    );
+
+    // Re-enter with the target Space's focus now on 5. The departure-slot
+    // restore wins over "insert after the current focus", because the generic
+    // insert path owns that rule for every return to a Known Space.
+    host.engine.switch_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(5)));
+    host.engine.switch_space(SpaceId(7));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert_eq!(
+        host.engine.focused_window_id(),
+        Some(WindowId(1)),
+        "the engine is on the source Space with the moving window focused"
+    );
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            false,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(3), WindowId(1), WindowId(4), WindowId(5)],
+        "a re-entry restores the recorded departure slot, not the new focus"
+    );
+}
+
+/// §4.2: with no Current Focused Container in the target Space, the moved
+/// window appends to the chain tail.
+#[test]
+fn a_display_move_appends_to_the_target_chain_tail_when_it_has_no_focus() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    for id in [WindowId(3), WindowId(4)] {
+        world.borrow_mut().windows.push(live_window(id));
+        world.borrow_mut().spaces.insert(id, vec![SpaceId(8)]);
+        assert!(host.engine.insert_into_initialized_space(
+            SpaceId(8),
+            id,
+            Rect::new(1000.0, 25.0, 1200.0, 850.0),
+        ));
+    }
+    // Clear the target Space's focus while leaving it a non-empty chain.
+    host.engine.switch_space(SpaceId(8));
+    host.engine.set_focused_window(None);
+    host.engine.switch_space(SpaceId(7));
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            false,
+        ),
+        spool_domain::ContainerMoveOutcome::Moved
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(3), WindowId(4), WindowId(1)],
+        "no target focus appends at the tail"
+    );
+}
+
+/// §4.4: when the platform accepts the dispatch but the 2s readback never
+/// confirms membership, the command returns `failed` and leaves the engine
+/// tree where it was — no half-migration, and no attempt to move the window
+/// back.
+#[test]
+fn an_unconfirmed_display_move_reports_failed_and_does_not_commit_the_engine() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let source_tree = host
+        .engine
+        .tree_for_space(SpaceId(7))
+        .unwrap()
+        .all_window_ids();
+    // The platform "accepts" the dispatch, but its membership read keeps
+    // reporting the source Space, so the settle loop times out.
+    world.borrow_mut().window_move_memberships =
+        Some(HashMap::from([(WindowId(1), vec![SpaceId(7)])]));
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::Failed
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(7))
+            .unwrap()
+            .all_window_ids(),
+        source_tree,
+        "an unconfirmed move leaves the source tree untouched"
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(1)),
+        Some(SpaceId(7)),
+        "the window is still classified in its source Space"
+    );
+    assert_eq!(
+        host.engine.current_space(),
+        Some(SpaceId(7)),
+        "follow never runs on a failed readback"
+    );
+    assert_eq!(
+        world.borrow().space_switch_requests,
+        Vec::new(),
+        "a failed move writes no Space switch"
+    );
+    assert_eq!(
+        world.borrow().window_move_requests,
+        vec![(vec![WindowId(1)], SpaceId(8))],
+        "exactly one dispatch was issued: the failure is not answered by moving the window back"
+    );
+}
+
+/// §6.3 / Q11: a target display showing a native fullscreen Space refuses the
+/// move with its own outcome and touches nothing. The full screen picture must
+/// not gain a tiled window, and no Space, frame, focus or follow state moves.
+#[test]
+fn a_display_showing_a_fullscreen_space_refuses_the_move_without_side_effects() {
+    let (mut host, world, _) = host_with_state();
+    let mut displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    displays[1].spaces = Some(vec![SpaceInfo {
+        id: SpaceId(8),
+        kind: SpaceType::FullscreenApp,
+    }]);
+    displays[1].current_space = Some(SpaceId(8));
+    world.borrow_mut().displays = displays;
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    let source_tree = host
+        .engine
+        .tree_for_space(SpaceId(7))
+        .unwrap()
+        .all_window_ids();
+    let target_tree_before = host.engine.tree_for_space(SpaceId(8));
+    let writes_before = world.borrow().writes;
+    let moves_before = world.borrow().window_move_requests.clone();
+    let switches_before = world.borrow().space_switch_requests.clone();
+    let memberships_before = world.borrow().spaces.clone();
+    let current_space_before = host.engine.current_space();
+    let focus_display_before = host.focus_display_id.clone();
+    let focus_owner_before = host.engine.focus_owner();
+
+    for target in [
+        spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+        spool_domain::DisplayTarget::Id(DisplayId("right".into())),
+    ] {
+        assert_eq!(
+            host.move_focused_container_to_display(target, true),
+            spool_domain::ContainerMoveOutcome::TargetSpaceFullscreen
+        );
+    }
+
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(7))
+            .unwrap()
+            .all_window_ids(),
+        source_tree
+    );
+    assert_eq!(host.engine.tree_for_space(SpaceId(8)), target_tree_before);
+    assert_eq!(world.borrow().writes, writes_before);
+    assert_eq!(world.borrow().window_move_requests, moves_before);
+    assert_eq!(world.borrow().space_switch_requests, switches_before);
+    assert_eq!(world.borrow().spaces, memberships_before);
+    assert_eq!(host.engine.current_space(), current_space_before);
+    assert_eq!(host.focus_display_id, focus_display_before);
+    assert_eq!(host.engine.focus_owner(), focus_owner_before);
+}
+
+/// §4.4 / Q7: a confirmed move whose `--follow` activation fails returns
+/// `movedFollowFailed` and leaves the window in the *target* Space. It must
+/// not roll the window back to the source; the next reconcile converges.
+#[test]
+fn a_display_move_follow_failure_keeps_the_window_in_the_target_space() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = side_by_side_displays(SpaceId(7), SpaceId(8));
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.start();
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().reject_activation_for = Some(WindowId(1));
+
+    assert_eq!(
+        host.move_focused_container_to_display(
+            spool_domain::DisplayTarget::Direction(FocusDirection::Right),
+            true,
+        ),
+        spool_domain::ContainerMoveOutcome::MovedFollowFailed
+    );
+
+    // The window stays where the platform and engine committed it: the target
+    // Space. Follow failure does not undo the membership move.
+    assert_eq!(
+        world.borrow().spaces[&WindowId(1)],
+        vec![SpaceId(8)],
+        "the platform membership keeps the window in the target Space"
+    );
+    assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(8)));
+    assert!(
+        host.engine
+            .tree_for_space(SpaceId(8))
+            .unwrap()
+            .all_window_ids()
+            .contains(&WindowId(1)),
+        "the engine commits the container into the target Space tree"
+    );
+    assert_eq!(
+        host.engine
+            .tree_for_space(SpaceId(7))
+            .unwrap()
+            .all_window_ids(),
+        vec![WindowId(2)],
+        "the source Space does not keep the moved window"
+    );
+    // The follow path tries to restore the *source display's* Space view after
+    // the refused activation (ADR-0013); that is a Space switch on the source
+    // display, not a rollback of the membership move.
+    assert!(
+        world
+            .borrow()
+            .space_switch_requests
+            .iter()
+            .any(|(space, _)| *space == SpaceId(7)),
+        "follow failure returns the source display to the source Space"
+    );
+}
+
 #[test]
 fn follow_activation_failure_restores_source_space_and_reports_follow_failed() {
     let (mut host, world, _) = host_with_state();

@@ -33,8 +33,8 @@ use spool_domain::{
     StageManagerObserving, StandInLanding, StandInWrite, SystemEventObserving, Window, WindowClass,
     WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
     WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
-    WindowWriteError, WindowWriting, backdrop_surfaces, resolve_display_target,
-    resolve_space_target, split_handle_placements, surface_window,
+    WindowWriteError, WindowWriting, backdrop_surfaces, current_space_is_fullscreen,
+    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -2361,6 +2361,14 @@ where
         else {
             return ContainerMoveOutcome::NoNeighbour;
         };
+        // A display showing a native fullscreen Space does not take over
+        // (multi-display spec §6.1/§6.3). Refuse before resolving the moving
+        // container or touching the platform: the fullscreen picture must not
+        // gain a tiled window, and Space membership, frame, Focus Owner and
+        // follow state stay untouched. Ticket 07 reuses this outcome name.
+        if current_space_is_fullscreen(&target_display) {
+            return ContainerMoveOutcome::TargetSpaceFullscreen;
+        }
         let Some(space) = target_display.current_space else {
             return ContainerMoveOutcome::Failed;
         };
