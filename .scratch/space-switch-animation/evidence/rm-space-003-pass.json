@@ -1,0 +1,3362 @@
+{
+  "case": "RM-SPACE-003",
+  "scenarios": [
+    {
+      "after_bars": [
+        "218725:8283@0,0,0,0"
+      ],
+      "config_effective": "# Spool configuration.\n# This file is optional: when it is missing Spool runs on the built-in\n# defaults and never creates it automatically.\n# Every field is optional; anything you omit keeps the built-in default.\n\n# Inset from the display's visible frame to the Space's inner area.\nspacePadding = { top = 6, bottom = 6, left = 6, right = 6 }\n\n# Uniform inset from each container rect to its usable (window) rect.\n# Adjacent windows are 2 * containerPadding apart.\ncontainerPadding = 6\nloopHz = 60\nfloatingMoveStep = 24\noffscreenCorner = \"bottomRight\"\nsnapshotRefreshIntervalMs = 500\nminContainerSize = { width = 80, height = 80 }\nwindowCornerRadius = 10\n\n# Status backdrop: appears only for focus, dragging, split resizing and\n# maximize; it is not a permanent border around every window. Each colour is\n# \"none\", \"white\", \"label\", \"accent\", \"#RRGGBB\" or \"#RRGGBBAA\".\n# A semantic background colour is drawn at 12% alpha; hex keeps its own alpha.\n# The drag states only use `background` here: their `border` entries are\n# reserved for the later Floating overlay stage that draws the drag outlines.\nbackdrop = { enabled = true, focus = { background = \"none\", border = \"white\" }, dragSource = { background = \"none\", border = \"white\" }, dragTarget = { background = \"none\", border = \"accent\" }, dragTargetActive = { background = \"none\", border = \"white\" }, splitResize = { background = \"accent\", border = \"accent\" }, maximized = { background = \"none\", border = \"accent\" } }\n\n# Snapshot Proxy traffic lights and the blur band that covers the lights\n# baked into the snapshot. `enabled = false` restores the plain stand-in;\n# `blur = false` keeps the buttons but leaves the snapshot's lights visible.\nstandinControls = { enabled = true, blur = true }\n\nfocusWrapping = \"off\"\n\n# Preset focused-window shares visited by the ratio cycle shortcut. Values must\n# be strictly ascending and stay within 0.1 through 0.9.\nratioPresets = [0.2, 0.3333333333333333, 0.382, 0.5, 0.618, 0.6666666666666666, 0.8]\n\n# Focused-share delta applied by the ratio grow/shrink shortcuts.\nratioStep = 0.05\n\n# On-screen real→real window moves/resizes may use the application's own\n# frame animation. Park, restore and proxy reveal always stay instant.\nwindowFrameAnimation = true\n\n# Space Switch transition. `system` plays macOS's own transition; `stretch`\n# plays a controllable swipe of spaceStretchDurationMs milliseconds (0..1000);\n# `instant` uses the original single-step swipe. Misspelled top-level keys are\n# ignored, so check `spool config effective` after editing these names.\nspaceSwitchAnimation = \"system\"\nspaceStretchDurationMs = 250\n\n# Keybindings. Change the chords, or delete an entry to drop that binding.\n# Set keys = [] to have no global hotkeys at all.\nkeys = [\n  { chord = \"alt+r\", action = \"reconcile\" },\n\n  # Focus within the current Window Chain.\n  { chord = \"alt+h\", action = \"focusLeft\" },\n  { chord = \"alt+l\", action = \"focusRight\" },\n  { chord = \"alt+k\", action = \"focusUp\" },\n  { chord = \"alt+j\", action = \"focusDown\" },\n  { chord = \"alt+home\", action = \"focusFirst\" },\n  { chord = \"alt+end\", action = \"focusLast\" },\n\n  # Toggle the focused window between layers and move focus between layers.\n  { chord = \"alt+f\", action = \"toggleWindowLayer\" },\n  { chord = \"alt+g\", action = \"focusOtherLayer\" },\n  { chord = \"alt+enter\", action = \"maximize\" },\n\n  # Adjust the focused window's share of its innermost split boundary.\n  { chord = \"alt+0\", action = \"layoutRatioCycle\" },\n  { chord = \"alt+equal\", action = \"layoutRatioGrow\" },\n  { chord = \"alt+minus\", action = \"layoutRatioShrink\" },\n\n  # Move a focused floating window one step, or swap its tiling neighbour.\n  { chord = \"alt+shift+h\", action = \"swap\", direction = \"left\" },\n  { chord = \"alt+shift+l\", action = \"swap\", direction = \"right\" },\n  { chord = \"alt+shift+k\", action = \"swap\", direction = \"up\" },\n  { chord = \"alt+shift+j\", action = \"swap\", direction = \"down\" },\n  { chord = \"alt+shift+home\", action = \"insertFirst\" },\n  { chord = \"alt+shift+end\", action = \"insertLast\" },\n\n  # Switch and move between ordinary desktop Spaces.\n  { chord = \"alt+[\", action = \"switchSpace\", direction = \"prev\" },\n  { chord = \"alt+]\", action = \"switchSpace\", direction = \"next\" },\n  { chord = \"alt+shift+[\", action = \"moveContainerToSpace\", direction = \"prev\" },\n  { chord = \"alt+shift+]\", action = \"moveContainerToSpace\", direction = \"next\" },\n\n  # alt+1..9 switch to the display's 1st..9th Space in its own Space order.\n  { chord = \"alt+1\", action = \"switchSpace\", index = 1 },\n  { chord = \"alt+2\", action = \"switchSpace\", index = 2 },\n  { chord = \"alt+3\", action = \"switchSpace\", index = 3 },\n  { chord = \"alt+4\", action = \"switchSpace\", index = 4 },\n  { chord = \"alt+5\", action = \"switchSpace\", index = 5 },\n  { chord = \"alt+6\", action = \"switchSpace\", index = 6 },\n  { chord = \"alt+7\", action = \"switchSpace\", index = 7 },\n  { chord = \"alt+8\", action = \"switchSpace\", index = 8 },\n  { chord = \"alt+9\", action = \"switchSpace\", index = 9 },\n  { chord = \"alt+shift+1\", action = \"moveContainerToSpace\", index = 1 },\n  { chord = \"alt+shift+2\", action = \"moveContainerToSpace\", index = 2 },\n  { chord = \"alt+shift+3\", action = \"moveContainerToSpace\", index = 3 },\n  { chord = \"alt+shift+4\", action = \"moveContainerToSpace\", index = 4 },\n  { chord = \"alt+shift+5\", action = \"moveContainerToSpace\", index = 5 },\n  { chord = \"alt+shift+6\", action = \"moveContainerToSpace\", index = 6 },\n  { chord = \"alt+shift+7\", action = \"moveContainerToSpace\", index = 7 },\n  { chord = \"alt+shift+8\", action = \"moveContainerToSpace\", index = 8 },\n  { chord = \"alt+shift+9\", action = \"moveContainerToSpace\", index = 9 },\n\n  # Move keyboard focus between displays.\n  { chord = \"ctrl+alt+h\", action = \"focusDisplay\", direction = \"left\" },\n  { chord = \"ctrl+alt+l\", action = \"focusDisplay\", direction = \"right\" },\n  { chord = \"ctrl+alt+k\", action = \"focusDisplay\", direction = \"up\" },\n  { chord = \"ctrl+alt+j\", action = \"focusDisplay\", direction = \"down\" },\n\n  # Move the focused container to another display without following it.\n  { chord = \"ctrl+alt+shift+h\", action = \"moveContainerToDisplay\", direction = \"left\" },\n  { chord = \"ctrl+alt+shift+l\", action = \"moveContainerToDisplay\", direction = \"right\" },\n  { chord = \"ctrl+alt+shift+k\", action = \"moveContainerToDisplay\", direction = \"up\" },\n  { chord = \"ctrl+alt+shift+j\", action = \"moveContainerToDisplay\", direction = \"down\" },\n\n  { chord = \"ctrl+alt+shift+cmd+q\", action = \"quit\" },\n]\n",
+      "config_path": "bundled defaults (no config file written)",
+      "distinct_x": 167,
+      "double_bar": false,
+      "duration_ms": 250,
+      "frames_with_offset": 24,
+      "label": "system",
+      "max_bars_sampled": 7,
+      "mode": "system",
+      "outcome": "switched",
+      "post_ms": 693,
+      "readback_active": 8283,
+      "readback_current": 8283,
+      "requested_delta": 1,
+      "sample_count": 41,
+      "sample_span_ms": 1010,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 47
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4079,0,0,0",
+            "207439:6627@-6063,0,0,0",
+            "218751:8286@3857,0,0,0",
+            "218725:8283@1873,0,0,0",
+            "218701:8280@-111,0,0,0",
+            "218680:8277@-2095,0,0,0",
+            "187392:1@-8047,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 68
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4199,0,0,0",
+            "207439:6627@-6183,0,0,0",
+            "218751:8286@3737,0,0,0",
+            "218725:8283@1753,0,0,0",
+            "218701:8280@-231,0,0,0",
+            "218680:8277@-2215,0,0,0",
+            "187392:1@-8167,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 92
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4342,0,0,0",
+            "207439:6627@-6326,0,0,0",
+            "218751:8286@3594,0,0,0",
+            "218725:8283@1610,0,0,0",
+            "218701:8280@-374,0,0,0",
+            "218680:8277@-2358,0,0,0",
+            "187392:1@-8310,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 113
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4494,0,0,0",
+            "207439:6627@-6478,0,0,0",
+            "218751:8286@3442,0,0,0",
+            "218725:8283@1458,0,0,0",
+            "218701:8280@-526,0,0,0",
+            "218680:8277@-2510,0,0,0",
+            "187392:1@-8462,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 132
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4800,0,0,0",
+            "207439:6627@-6784,0,0,0",
+            "218751:8286@3136,0,0,0",
+            "218725:8283@1152,0,0,0",
+            "218701:8280@-832,0,0,0",
+            "218680:8277@-2816,0,0,0",
+            "187392:1@-8768,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 155
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4943,0,0,0",
+            "207439:6627@-6927,0,0,0",
+            "218751:8286@2993,0,0,0",
+            "218725:8283@1009,0,0,0",
+            "218701:8280@-975,0,0,0",
+            "218680:8277@-2959,0,0,0",
+            "187392:1@-8911,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 178
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5076,0,0,0",
+            "207439:6627@-7060,0,0,0",
+            "218751:8286@2860,0,0,0",
+            "218725:8283@876,0,0,0",
+            "218701:8280@-1108,0,0,0",
+            "218680:8277@-3092,0,0,0",
+            "187392:1@-9044,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 195
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5198,0,0,0",
+            "207439:6627@-7182,0,0,0",
+            "218751:8286@2738,0,0,0",
+            "218725:8283@754,0,0,0",
+            "218701:8280@-1230,0,0,0",
+            "218680:8277@-3214,0,0,0",
+            "187392:1@-9166,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 218
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5406,0,0,0",
+            "207439:6627@-7390,0,0,0",
+            "218751:8286@2530,0,0,0",
+            "218725:8283@546,0,0,0",
+            "218701:8280@-1438,0,0,0",
+            "218680:8277@-3422,0,0,0",
+            "187392:1@-9374,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 241
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5492,0,0,0",
+            "207439:6627@-7476,0,0,0",
+            "218751:8286@2444,0,0,0",
+            "218725:8283@460,0,0,0",
+            "218701:8280@-1524,0,0,0",
+            "218680:8277@-3508,0,0,0",
+            "187392:1@-9460,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 263
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5567,0,0,0",
+            "207439:6627@-7551,0,0,0",
+            "218751:8286@2369,0,0,0",
+            "218725:8283@385,0,0,0",
+            "218701:8280@-1599,0,0,0",
+            "218680:8277@-3583,0,0,0",
+            "187392:1@-9535,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 283
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5688,0,0,0",
+            "207439:6627@-7672,0,0,0",
+            "218751:8286@2248,0,0,0",
+            "218725:8283@264,0,0,0",
+            "218701:8280@-1720,0,0,0",
+            "218680:8277@-3704,0,0,0",
+            "187392:1@-9656,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 305
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5810,0,0,0",
+            "207439:6627@-7794,0,0,0",
+            "218751:8286@2126,0,0,0",
+            "218725:8283@142,0,0,0",
+            "218701:8280@-1842,0,0,0",
+            "218680:8277@-3826,0,0,0",
+            "187392:1@-9778,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 326
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5838,0,0,0",
+            "207439:6627@-7822,0,0,0",
+            "218751:8286@2098,0,0,0",
+            "218725:8283@114,0,0,0",
+            "218701:8280@-1870,0,0,0",
+            "218680:8277@-3854,0,0,0",
+            "187392:1@-9806,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 376
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5862,0,0,0",
+            "207439:6627@-7846,0,0,0",
+            "218751:8286@2074,0,0,0",
+            "218725:8283@90,0,0,0",
+            "218701:8280@-1894,0,0,0",
+            "218680:8277@-3878,0,0,0",
+            "187392:1@-9830,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 397
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5881,0,0,0",
+            "207439:6627@-7865,0,0,0",
+            "218751:8286@2055,0,0,0",
+            "218725:8283@71,0,0,0",
+            "218701:8280@-1913,0,0,0",
+            "218680:8277@-3897,0,0,0",
+            "187392:1@-9849,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 417
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5910,0,0,0",
+            "207439:6627@-7894,0,0,0",
+            "218751:8286@2026,0,0,0",
+            "218725:8283@42,0,0,0",
+            "218701:8280@-1942,0,0,0",
+            "218680:8277@-3926,0,0,0",
+            "187392:1@-9878,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 441
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5920,0,0,0",
+            "207439:6627@-7904,0,0,0",
+            "218751:8286@2016,0,0,0",
+            "218725:8283@32,0,0,0",
+            "218701:8280@-1952,0,0,0",
+            "218680:8277@-3936,0,0,0",
+            "187392:1@-9888,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 459
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5928,0,0,0",
+            "207439:6627@-7912,0,0,0",
+            "218751:8286@2008,0,0,0",
+            "218725:8283@24,0,0,0",
+            "218701:8280@-1960,0,0,0",
+            "218680:8277@-3944,0,0,0",
+            "187392:1@-9896,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 481
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5935,0,0,0",
+            "207439:6627@-7919,0,0,0",
+            "218751:8286@2001,0,0,0",
+            "218725:8283@17,0,0,0",
+            "218701:8280@-1967,0,0,0",
+            "218680:8277@-3951,0,0,0",
+            "187392:1@-9903,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 501
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5944,0,0,0",
+            "207439:6627@-7928,0,0,0",
+            "218751:8286@1992,0,0,0",
+            "218725:8283@8,0,0,0",
+            "218701:8280@-1976,0,0,0",
+            "218680:8277@-3960,0,0,0",
+            "187392:1@-9912,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 527
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5947,0,0,0",
+            "207439:6627@-7931,0,0,0",
+            "218751:8286@1989,0,0,0",
+            "218725:8283@5,0,0,0",
+            "218701:8280@-1979,0,0,0",
+            "218680:8277@-3963,0,0,0",
+            "187392:1@-9915,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 549
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5951,0,0,0",
+            "207439:6627@-7935,0,0,0",
+            "218751:8286@1985,0,0,0",
+            "218725:8283@1,0,0,0",
+            "218701:8280@-1983,0,0,0",
+            "218680:8277@-3967,0,0,0",
+            "187392:1@-9919,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 570
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5952,0,0,0",
+            "207439:6627@-7936,0,0,0",
+            "218751:8286@1984,0,0,0",
+            "218725:8283@0,0,0,0",
+            "218701:8280@-1984,0,0,0",
+            "218680:8277@-3968,0,0,0",
+            "187392:1@-9920,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 592
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 612
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 666
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 724
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 768
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 787
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 810
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 831
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 857
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 876
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 896
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 917
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 936
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 953
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 971
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 990
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 524,
+      "switched": true,
+      "target_space": 8283
+    },
+    {
+      "after_bars": [
+        "218725:8283@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T120-delta1/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 120\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T120-delta1/home/.config/spool/config.toml",
+      "distinct_x": 34,
+      "double_bar": false,
+      "duration_ms": 120,
+      "frames_with_offset": 5,
+      "label": "stretch-T120-delta1",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 199,
+      "readback_active": 8283,
+      "readback_current": 8283,
+      "requested_delta": 1,
+      "sample_count": 21,
+      "sample_span_ms": 503,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 19
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4026,0,0,0",
+            "207439:6627@-6010,0,0,0",
+            "218751:8286@3910,0,0,0",
+            "218725:8283@1926,0,0,0",
+            "218701:8280@-58,0,0,0",
+            "218680:8277@-2042,0,0,0",
+            "187392:1@-7994,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 41
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4440,0,0,0",
+            "207439:6627@-6424,0,0,0",
+            "218751:8286@3496,0,0,0",
+            "218725:8283@1512,0,0,0",
+            "218701:8280@-472,0,0,0",
+            "218680:8277@-2456,0,0,0",
+            "187392:1@-8408,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 63
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5026,0,0,0",
+            "207439:6627@-7010,0,0,0",
+            "218751:8286@2910,0,0,0",
+            "218725:8283@926,0,0,0",
+            "218701:8280@-1058,0,0,0",
+            "218680:8277@-3042,0,0,0",
+            "187392:1@-8994,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 84
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5274,0,0,0",
+            "207439:6627@-7258,0,0,0",
+            "218751:8286@2662,0,0,0",
+            "218725:8283@678,0,0,0",
+            "218701:8280@-1306,0,0,0",
+            "218680:8277@-3290,0,0,0",
+            "187392:1@-9242,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 107
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5952,0,0,0",
+            "207439:6627@-7936,0,0,0",
+            "218751:8286@1984,0,0,0",
+            "218725:8283@0,0,0,0",
+            "218701:8280@-1984,0,0,0",
+            "218680:8277@-3968,0,0,0",
+            "187392:1@-9920,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 129
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 149
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 191
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 230
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 270
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 291
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 309
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 330
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 351
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 385
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 405
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 425
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 443
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 464
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 484
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 88,
+      "switched": true,
+      "target_space": 8283
+    },
+    {
+      "after_bars": [
+        "218725:8283@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta1/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 250\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta1/home/.config/spool/config.toml",
+      "distinct_x": 69,
+      "double_bar": false,
+      "duration_ms": 250,
+      "frames_with_offset": 10,
+      "label": "stretch-T250-delta1",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 339,
+      "readback_active": 8283,
+      "readback_current": 8283,
+      "requested_delta": 1,
+      "sample_count": 25,
+      "sample_span_ms": 651,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 30
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3983,0,0,0",
+            "207439:6627@-5967,0,0,0",
+            "218751:8286@3953,0,0,0",
+            "218725:8283@1969,0,0,0",
+            "218701:8280@-15,0,0,0",
+            "218680:8277@-1999,0,0,0",
+            "187392:1@-7951,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 50
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4308,0,0,0",
+            "207439:6627@-6292,0,0,0",
+            "218751:8286@3628,0,0,0",
+            "218725:8283@1644,0,0,0",
+            "218701:8280@-340,0,0,0",
+            "218680:8277@-2324,0,0,0",
+            "187392:1@-8276,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 104
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4440,0,0,0",
+            "207439:6627@-6424,0,0,0",
+            "218751:8286@3496,0,0,0",
+            "218725:8283@1512,0,0,0",
+            "218701:8280@-472,0,0,0",
+            "218680:8277@-2456,0,0,0",
+            "187392:1@-8408,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 126
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4733,0,0,0",
+            "207439:6627@-6717,0,0,0",
+            "218751:8286@3203,0,0,0",
+            "218725:8283@1219,0,0,0",
+            "218701:8280@-765,0,0,0",
+            "218680:8277@-2749,0,0,0",
+            "187392:1@-8701,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 144
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4883,0,0,0",
+            "207439:6627@-6867,0,0,0",
+            "218751:8286@3053,0,0,0",
+            "218725:8283@1069,0,0,0",
+            "218701:8280@-915,0,0,0",
+            "218680:8277@-2899,0,0,0",
+            "187392:1@-8851,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 166
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5026,0,0,0",
+            "207439:6627@-7010,0,0,0",
+            "218751:8286@2910,0,0,0",
+            "218725:8283@926,0,0,0",
+            "218701:8280@-1058,0,0,0",
+            "218680:8277@-3042,0,0,0",
+            "187392:1@-8994,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 187
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5274,0,0,0",
+            "207439:6627@-7258,0,0,0",
+            "218751:8286@2662,0,0,0",
+            "218725:8283@678,0,0,0",
+            "218701:8280@-1306,0,0,0",
+            "218680:8277@-3290,0,0,0",
+            "187392:1@-9242,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 209
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5370,0,0,0",
+            "207439:6627@-7354,0,0,0",
+            "218751:8286@2566,0,0,0",
+            "218725:8283@582,0,0,0",
+            "218701:8280@-1402,0,0,0",
+            "218680:8277@-3386,0,0,0",
+            "187392:1@-9338,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 228
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5484,0,0,0",
+            "207439:6627@-7468,0,0,0",
+            "218751:8286@2452,0,0,0",
+            "218725:8283@468,0,0,0",
+            "218701:8280@-1516,0,0,0",
+            "218680:8277@-3500,0,0,0",
+            "187392:1@-9452,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 250
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5952,0,0,0",
+            "207439:6627@-7936,0,0,0",
+            "218751:8286@1984,0,0,0",
+            "218725:8283@0,0,0,0",
+            "218701:8280@-1984,0,0,0",
+            "218680:8277@-3968,0,0,0",
+            "187392:1@-9920,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 268
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 293
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 331
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 404
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 446
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 470
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 491
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 512
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 530
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 550
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 571
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 593
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 612
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 631
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 218,
+      "switched": true,
+      "target_space": 8283
+    },
+    {
+      "after_bars": [
+        "218751:8286@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta2/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 250\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta2/home/.config/spool/config.toml",
+      "distinct_x": 77,
+      "double_bar": false,
+      "duration_ms": 250,
+      "frames_with_offset": 12,
+      "label": "stretch-T250-delta2",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 601,
+      "readback_active": 8286,
+      "readback_current": 8286,
+      "requested_delta": 2,
+      "sample_count": 33,
+      "sample_span_ms": 907,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 27
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3983,0,0,0",
+            "207439:6627@-5967,0,0,0",
+            "218751:8286@3953,0,0,0",
+            "218725:8283@1969,0,0,0",
+            "218701:8280@-15,0,0,0",
+            "218680:8277@-1999,0,0,0",
+            "187392:1@-7951,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 48
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4097,0,0,0",
+            "207439:6627@-6081,0,0,0",
+            "218751:8286@3839,0,0,0",
+            "218725:8283@1855,0,0,0",
+            "218701:8280@-129,0,0,0",
+            "218680:8277@-2113,0,0,0",
+            "187392:1@-8065,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 72
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4308,0,0,0",
+            "207439:6627@-6292,0,0,0",
+            "218751:8286@3628,0,0,0",
+            "218725:8283@1644,0,0,0",
+            "218701:8280@-340,0,0,0",
+            "218680:8277@-2324,0,0,0",
+            "187392:1@-8276,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 98
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4440,0,0,0",
+            "207439:6627@-6424,0,0,0",
+            "218751:8286@3496,0,0,0",
+            "218725:8283@1512,0,0,0",
+            "218701:8280@-472,0,0,0",
+            "218680:8277@-2456,0,0,0",
+            "187392:1@-8408,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 118
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4584,0,0,0",
+            "207439:6627@-6568,0,0,0",
+            "218751:8286@3352,0,0,0",
+            "218725:8283@1368,0,0,0",
+            "218701:8280@-616,0,0,0",
+            "218680:8277@-2600,0,0,0",
+            "187392:1@-8552,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 139
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4883,0,0,0",
+            "207439:6627@-6867,0,0,0",
+            "218751:8286@3053,0,0,0",
+            "218725:8283@1069,0,0,0",
+            "218701:8280@-915,0,0,0",
+            "218680:8277@-2899,0,0,0",
+            "187392:1@-8851,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 162
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5026,0,0,0",
+            "207439:6627@-7010,0,0,0",
+            "218751:8286@2910,0,0,0",
+            "218725:8283@926,0,0,0",
+            "218701:8280@-1058,0,0,0",
+            "218680:8277@-3042,0,0,0",
+            "187392:1@-8994,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 184
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5274,0,0,0",
+            "207439:6627@-7258,0,0,0",
+            "218751:8286@2662,0,0,0",
+            "218725:8283@678,0,0,0",
+            "218701:8280@-1306,0,0,0",
+            "218680:8277@-3290,0,0,0",
+            "187392:1@-9242,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 207
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5440,0,0,0",
+            "207439:6627@-7424,0,0,0",
+            "218751:8286@2496,0,0,0",
+            "218725:8283@512,0,0,0",
+            "218701:8280@-1472,0,0,0",
+            "218680:8277@-3456,0,0,0",
+            "187392:1@-9408,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 230
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5484,0,0,0",
+            "207439:6627@-7468,0,0,0",
+            "218751:8286@2452,0,0,0",
+            "218725:8283@468,0,0,0",
+            "218701:8280@-1516,0,0,0",
+            "218680:8277@-3500,0,0,0",
+            "187392:1@-9452,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 250
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5952,0,0,0",
+            "207439:6627@-7936,0,0,0",
+            "218751:8286@1984,0,0,0",
+            "218725:8283@0,0,0,0",
+            "218701:8280@-1984,0,0,0",
+            "218680:8277@-3968,0,0,0",
+            "187392:1@-9920,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 272
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 299
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 477
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 497
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-7936,0,0,0",
+            "207439:6627@-9920,0,0,0",
+            "218751:8286@0,0,0,0",
+            "218725:8283@-1984,0,0,0",
+            "218701:8280@-3968,0,0,0",
+            "218680:8277@-5952,0,0,0",
+            "187392:1@-11904,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 516
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 539
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 576
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 617
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 654
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 674
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 694
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 713
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 733
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 753
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 771
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 789
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 809
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 830
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 850
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 870
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 887
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 468,
+      "switched": true,
+      "target_space": 8286
+    },
+    {
+      "after_bars": [
+        "218751:8286@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta2/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 250\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta2/home/.config/spool/config.toml",
+      "distinct_x": 70,
+      "double_bar": false,
+      "duration_ms": 250,
+      "frames_with_offset": 11,
+      "label": "stretch-T250-delta2",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 566,
+      "readback_active": 8286,
+      "readback_current": 8286,
+      "requested_delta": 2,
+      "sample_count": 32,
+      "sample_span_ms": 880,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 26
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3983,0,0,0",
+            "207439:6627@-5967,0,0,0",
+            "218751:8286@3953,0,0,0",
+            "218725:8283@1969,0,0,0",
+            "218701:8280@-15,0,0,0",
+            "218680:8277@-1999,0,0,0",
+            "187392:1@-7951,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 48
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4308,0,0,0",
+            "207439:6627@-6292,0,0,0",
+            "218751:8286@3628,0,0,0",
+            "218725:8283@1644,0,0,0",
+            "218701:8280@-340,0,0,0",
+            "218680:8277@-2324,0,0,0",
+            "187392:1@-8276,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 110
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4440,0,0,0",
+            "207439:6627@-6424,0,0,0",
+            "218751:8286@3496,0,0,0",
+            "218725:8283@1512,0,0,0",
+            "218701:8280@-472,0,0,0",
+            "218680:8277@-2456,0,0,0",
+            "187392:1@-8408,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 130
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4733,0,0,0",
+            "207439:6627@-6717,0,0,0",
+            "218751:8286@3203,0,0,0",
+            "218725:8283@1219,0,0,0",
+            "218701:8280@-765,0,0,0",
+            "218680:8277@-2749,0,0,0",
+            "187392:1@-8701,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 152
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4883,0,0,0",
+            "207439:6627@-6867,0,0,0",
+            "218751:8286@3053,0,0,0",
+            "218725:8283@1069,0,0,0",
+            "218701:8280@-915,0,0,0",
+            "218680:8277@-2899,0,0,0",
+            "187392:1@-8851,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 170
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5158,0,0,0",
+            "207439:6627@-7142,0,0,0",
+            "218751:8286@2778,0,0,0",
+            "218725:8283@794,0,0,0",
+            "218701:8280@-1190,0,0,0",
+            "218680:8277@-3174,0,0,0",
+            "187392:1@-9126,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 192
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5274,0,0,0",
+            "207439:6627@-7258,0,0,0",
+            "218751:8286@2662,0,0,0",
+            "218725:8283@678,0,0,0",
+            "218701:8280@-1306,0,0,0",
+            "218680:8277@-3290,0,0,0",
+            "187392:1@-9242,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 210
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5440,0,0,0",
+            "207439:6627@-7424,0,0,0",
+            "218751:8286@2496,0,0,0",
+            "218725:8283@512,0,0,0",
+            "218701:8280@-1472,0,0,0",
+            "218680:8277@-3456,0,0,0",
+            "187392:1@-9408,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 233
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5484,0,0,0",
+            "207439:6627@-7468,0,0,0",
+            "218751:8286@2452,0,0,0",
+            "218725:8283@468,0,0,0",
+            "218701:8280@-1516,0,0,0",
+            "218680:8277@-3500,0,0,0",
+            "187392:1@-9452,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 254
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5952,0,0,0",
+            "207439:6627@-7936,0,0,0",
+            "218751:8286@1984,0,0,0",
+            "218725:8283@0,0,0,0",
+            "218701:8280@-1984,0,0,0",
+            "218680:8277@-3968,0,0,0",
+            "187392:1@-9920,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 279
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 306
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 436
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 456
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 479
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-7936,0,0,0",
+            "207439:6627@-9920,0,0,0",
+            "218751:8286@0,0,0,0",
+            "218725:8283@-1984,0,0,0",
+            "218701:8280@-3968,0,0,0",
+            "218680:8277@-5952,0,0,0",
+            "187392:1@-11904,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 498
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 522
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 570
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 621
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 644
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 664
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 684
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 709
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 727
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 744
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 770
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 790
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 808
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 825
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 845
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 863
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 450,
+      "switched": true,
+      "target_space": 8286
+    },
+    {
+      "after_bars": [
+        "218751:8286@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta2/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 250\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta2/home/.config/spool/config.toml",
+      "distinct_x": 76,
+      "double_bar": false,
+      "duration_ms": 250,
+      "frames_with_offset": 11,
+      "label": "stretch-T250-delta2",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 558,
+      "readback_active": 8286,
+      "readback_current": 8286,
+      "requested_delta": 2,
+      "sample_count": 33,
+      "sample_span_ms": 863,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 28
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3983,0,0,0",
+            "207439:6627@-5967,0,0,0",
+            "218751:8286@3953,0,0,0",
+            "218725:8283@1969,0,0,0",
+            "218701:8280@-15,0,0,0",
+            "218680:8277@-1999,0,0,0",
+            "187392:1@-7951,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 48
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4192,0,0,0",
+            "207439:6627@-6176,0,0,0",
+            "218751:8286@3744,0,0,0",
+            "218725:8283@1760,0,0,0",
+            "218701:8280@-224,0,0,0",
+            "218680:8277@-2208,0,0,0",
+            "187392:1@-8160,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 93
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4308,0,0,0",
+            "207439:6627@-6292,0,0,0",
+            "218751:8286@3628,0,0,0",
+            "218725:8283@1644,0,0,0",
+            "218701:8280@-340,0,0,0",
+            "218680:8277@-2324,0,0,0",
+            "187392:1@-8276,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 112
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4584,0,0,0",
+            "207439:6627@-6568,0,0,0",
+            "218751:8286@3352,0,0,0",
+            "218725:8283@1368,0,0,0",
+            "218701:8280@-616,0,0,0",
+            "218680:8277@-2600,0,0,0",
+            "187392:1@-8552,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 131
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4733,0,0,0",
+            "207439:6627@-6717,0,0,0",
+            "218751:8286@3203,0,0,0",
+            "218725:8283@1219,0,0,0",
+            "218701:8280@-765,0,0,0",
+            "218680:8277@-2749,0,0,0",
+            "187392:1@-8701,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 152
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4883,0,0,0",
+            "207439:6627@-6867,0,0,0",
+            "218751:8286@3053,0,0,0",
+            "218725:8283@1069,0,0,0",
+            "218701:8280@-915,0,0,0",
+            "218680:8277@-2899,0,0,0",
+            "187392:1@-8851,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 168
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5158,0,0,0",
+            "207439:6627@-7142,0,0,0",
+            "218751:8286@2778,0,0,0",
+            "218725:8283@794,0,0,0",
+            "218701:8280@-1190,0,0,0",
+            "218680:8277@-3174,0,0,0",
+            "187392:1@-9126,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 189
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5274,0,0,0",
+            "207439:6627@-7258,0,0,0",
+            "218751:8286@2662,0,0,0",
+            "218725:8283@678,0,0,0",
+            "218701:8280@-1306,0,0,0",
+            "218680:8277@-3290,0,0,0",
+            "187392:1@-9242,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 211
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5440,0,0,0",
+            "207439:6627@-7424,0,0,0",
+            "218751:8286@2496,0,0,0",
+            "218725:8283@512,0,0,0",
+            "218701:8280@-1472,0,0,0",
+            "218680:8277@-3456,0,0,0",
+            "187392:1@-9408,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 233
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5484,0,0,0",
+            "207439:6627@-7468,0,0,0",
+            "218751:8286@2452,0,0,0",
+            "218725:8283@468,0,0,0",
+            "218701:8280@-1516,0,0,0",
+            "218680:8277@-3500,0,0,0",
+            "187392:1@-9452,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 254
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5952,0,0,0",
+            "207439:6627@-7936,0,0,0",
+            "218751:8286@1984,0,0,0",
+            "218725:8283@0,0,0,0",
+            "218701:8280@-1984,0,0,0",
+            "218680:8277@-3968,0,0,0",
+            "187392:1@-9920,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 272
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 293
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 392
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 410
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 429
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 451
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 474
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 523
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 575
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 614
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 632
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 650
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 671
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 691
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 711
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 731
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 758
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 777
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 797
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 822
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218751:8286@0,0,0,0"
+          ],
+          "current_space": 8286,
+          "t_ms": 842
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 224,
+      "switched": true,
+      "target_space": 8286
+    },
+    {
+      "after_bars": [
+        "218725:8283@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T400-delta1/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 400\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T400-delta1/home/.config/spool/config.toml",
+      "distinct_x": 112,
+      "double_bar": false,
+      "duration_ms": 400,
+      "frames_with_offset": 17,
+      "label": "stretch-T400-delta1",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 504,
+      "readback_active": 8283,
+      "readback_current": 8283,
+      "requested_delta": 1,
+      "sample_count": 34,
+      "sample_span_ms": 825,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 21
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3974,0,0,0",
+            "207439:6627@-5958,0,0,0",
+            "218751:8286@3962,0,0,0",
+            "218725:8283@1978,0,0,0",
+            "218701:8280@-6,0,0,0",
+            "218680:8277@-1990,0,0,0",
+            "187392:1@-7942,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 42
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3992,0,0,0",
+            "207439:6627@-5976,0,0,0",
+            "218751:8286@3944,0,0,0",
+            "218725:8283@1960,0,0,0",
+            "218701:8280@-24,0,0,0",
+            "218680:8277@-2008,0,0,0",
+            "187392:1@-7960,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 65
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4114,0,0,0",
+            "207439:6627@-6098,0,0,0",
+            "218751:8286@3822,0,0,0",
+            "218725:8283@1838,0,0,0",
+            "218701:8280@-146,0,0,0",
+            "218680:8277@-2130,0,0,0",
+            "187392:1@-8082,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 106
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4245,0,0,0",
+            "207439:6627@-6229,0,0,0",
+            "218751:8286@3691,0,0,0",
+            "218725:8283@1707,0,0,0",
+            "218701:8280@-277,0,0,0",
+            "218680:8277@-2261,0,0,0",
+            "187392:1@-8213,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 127
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4323,0,0,0",
+            "207439:6627@-6307,0,0,0",
+            "218751:8286@3613,0,0,0",
+            "218725:8283@1629,0,0,0",
+            "218701:8280@-355,0,0,0",
+            "218680:8277@-2339,0,0,0",
+            "187392:1@-8291,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 146
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4407,0,0,0",
+            "207439:6627@-6391,0,0,0",
+            "218751:8286@3529,0,0,0",
+            "218725:8283@1545,0,0,0",
+            "218701:8280@-439,0,0,0",
+            "218680:8277@-2423,0,0,0",
+            "187392:1@-8375,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 166
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4497,0,0,0",
+            "207439:6627@-6481,0,0,0",
+            "218751:8286@3439,0,0,0",
+            "218725:8283@1455,0,0,0",
+            "218701:8280@-529,0,0,0",
+            "218680:8277@-2513,0,0,0",
+            "187392:1@-8465,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 187
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4685,0,0,0",
+            "207439:6627@-6669,0,0,0",
+            "218751:8286@3251,0,0,0",
+            "218725:8283@1267,0,0,0",
+            "218701:8280@-717,0,0,0",
+            "218680:8277@-2701,0,0,0",
+            "187392:1@-8653,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 209
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4781,0,0,0",
+            "207439:6627@-6765,0,0,0",
+            "218751:8286@3155,0,0,0",
+            "218725:8283@1171,0,0,0",
+            "218701:8280@-813,0,0,0",
+            "218680:8277@-2797,0,0,0",
+            "187392:1@-8749,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 229
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4970,0,0,0",
+            "207439:6627@-6954,0,0,0",
+            "218751:8286@2966,0,0,0",
+            "218725:8283@982,0,0,0",
+            "218701:8280@-1002,0,0,0",
+            "218680:8277@-2986,0,0,0",
+            "187392:1@-8938,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 253
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5059,0,0,0",
+            "207439:6627@-7043,0,0,0",
+            "218751:8286@2877,0,0,0",
+            "218725:8283@893,0,0,0",
+            "218701:8280@-1091,0,0,0",
+            "218680:8277@-3075,0,0,0",
+            "187392:1@-9027,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 274
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5143,0,0,0",
+            "207439:6627@-7127,0,0,0",
+            "218751:8286@2793,0,0,0",
+            "218725:8283@809,0,0,0",
+            "218701:8280@-1175,0,0,0",
+            "218680:8277@-3159,0,0,0",
+            "187392:1@-9111,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 294
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5291,0,0,0",
+            "207439:6627@-7275,0,0,0",
+            "218751:8286@2645,0,0,0",
+            "218725:8283@661,0,0,0",
+            "218701:8280@-1323,0,0,0",
+            "218680:8277@-3307,0,0,0",
+            "187392:1@-9259,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 315
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5404,0,0,0",
+            "207439:6627@-7388,0,0,0",
+            "218751:8286@2532,0,0,0",
+            "218725:8283@548,0,0,0",
+            "218701:8280@-1436,0,0,0",
+            "218680:8277@-3420,0,0,0",
+            "187392:1@-9372,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 340
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5404,0,0,0",
+            "207439:6627@-7388,0,0,0",
+            "218751:8286@2532,0,0,0",
+            "218725:8283@548,0,0,0",
+            "218701:8280@-1436,0,0,0",
+            "218680:8277@-3420,0,0,0",
+            "187392:1@-9372,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 360
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5474,0,0,0",
+            "207439:6627@-7458,0,0,0",
+            "218751:8286@2462,0,0,0",
+            "218725:8283@478,0,0,0",
+            "218701:8280@-1506,0,0,0",
+            "218680:8277@-3490,0,0,0",
+            "187392:1@-9442,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 380
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-5492,0,0,0",
+            "207439:6627@-7476,0,0,0",
+            "218751:8286@2444,0,0,0",
+            "218725:8283@460,0,0,0",
+            "218701:8280@-1524,0,0,0",
+            "218680:8277@-3508,0,0,0",
+            "187392:1@-9460,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 404
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 427
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 477
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 527
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 567
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 598
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 618
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 635
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 654
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 687
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 710
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 728
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 747
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 767
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 787
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 805
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 362,
+      "switched": true,
+      "target_space": 8283
+    },
+    {
+      "after_bars": [
+        "218680:8277@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T400-delta-1/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 400\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T400-delta-1/home/.config/spool/config.toml",
+      "distinct_x": 111,
+      "double_bar": false,
+      "duration_ms": 400,
+      "frames_with_offset": 16,
+      "label": "stretch-T400-delta-1",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 497,
+      "readback_active": 8277,
+      "readback_current": 8277,
+      "requested_delta": -1,
+      "sample_count": 32,
+      "sample_span_ms": 815,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 32
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3962,0,0,0",
+            "207439:6627@-5946,0,0,0",
+            "218751:8286@3974,0,0,0",
+            "218725:8283@1990,0,0,0",
+            "218701:8280@6,0,0,0",
+            "218680:8277@-1978,0,0,0",
+            "187392:1@-7930,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 53
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3822,0,0,0",
+            "207439:6627@-5806,0,0,0",
+            "218751:8286@4114,0,0,0",
+            "218725:8283@2130,0,0,0",
+            "218701:8280@146,0,0,0",
+            "218680:8277@-1838,0,0,0",
+            "187392:1@-7790,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 117
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3761,0,0,0",
+            "207439:6627@-5745,0,0,0",
+            "218751:8286@4175,0,0,0",
+            "218725:8283@2191,0,0,0",
+            "218701:8280@207,0,0,0",
+            "218680:8277@-1777,0,0,0",
+            "187392:1@-7729,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 138
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3613,0,0,0",
+            "207439:6627@-5597,0,0,0",
+            "218751:8286@4323,0,0,0",
+            "218725:8283@2339,0,0,0",
+            "218701:8280@355,0,0,0",
+            "218680:8277@-1629,0,0,0",
+            "187392:1@-7581,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 159
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3529,0,0,0",
+            "207439:6627@-5513,0,0,0",
+            "218751:8286@4407,0,0,0",
+            "218725:8283@2423,0,0,0",
+            "218701:8280@439,0,0,0",
+            "218680:8277@-1545,0,0,0",
+            "187392:1@-7497,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 181
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3346,0,0,0",
+            "207439:6627@-5330,0,0,0",
+            "218751:8286@4590,0,0,0",
+            "218725:8283@2606,0,0,0",
+            "218701:8280@622,0,0,0",
+            "218680:8277@-1362,0,0,0",
+            "187392:1@-7314,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 202
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3251,0,0,0",
+            "207439:6627@-5235,0,0,0",
+            "218751:8286@4685,0,0,0",
+            "218725:8283@2701,0,0,0",
+            "218701:8280@717,0,0,0",
+            "218680:8277@-1267,0,0,0",
+            "187392:1@-7219,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 226
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3059,0,0,0",
+            "207439:6627@-5043,0,0,0",
+            "218751:8286@4877,0,0,0",
+            "218725:8283@2893,0,0,0",
+            "218701:8280@909,0,0,0",
+            "218680:8277@-1075,0,0,0",
+            "187392:1@-7027,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 245
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2966,0,0,0",
+            "207439:6627@-4950,0,0,0",
+            "218751:8286@4970,0,0,0",
+            "218725:8283@2986,0,0,0",
+            "218701:8280@1002,0,0,0",
+            "218680:8277@-982,0,0,0",
+            "187392:1@-6934,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 266
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2877,0,0,0",
+            "207439:6627@-4861,0,0,0",
+            "218751:8286@5059,0,0,0",
+            "218725:8283@3075,0,0,0",
+            "218701:8280@1091,0,0,0",
+            "218680:8277@-893,0,0,0",
+            "187392:1@-6845,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 290
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2715,0,0,0",
+            "207439:6627@-4699,0,0,0",
+            "218751:8286@5221,0,0,0",
+            "218725:8283@3237,0,0,0",
+            "218701:8280@1253,0,0,0",
+            "218680:8277@-731,0,0,0",
+            "187392:1@-6683,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 311
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2645,0,0,0",
+            "207439:6627@-4629,0,0,0",
+            "218751:8286@5291,0,0,0",
+            "218725:8283@3307,0,0,0",
+            "218701:8280@1323,0,0,0",
+            "218680:8277@-661,0,0,0",
+            "187392:1@-6613,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 334
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2532,0,0,0",
+            "207439:6627@-4516,0,0,0",
+            "218751:8286@5404,0,0,0",
+            "218725:8283@3420,0,0,0",
+            "218701:8280@1436,0,0,0",
+            "218680:8277@-548,0,0,0",
+            "187392:1@-6500,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 360
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2491,0,0,0",
+            "207439:6627@-4475,0,0,0",
+            "218751:8286@5445,0,0,0",
+            "218725:8283@3461,0,0,0",
+            "218701:8280@1477,0,0,0",
+            "218680:8277@-507,0,0,0",
+            "187392:1@-6459,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 381
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2444,0,0,0",
+            "207439:6627@-4428,0,0,0",
+            "218751:8286@5492,0,0,0",
+            "218725:8283@3508,0,0,0",
+            "218701:8280@1524,0,0,0",
+            "218680:8277@-460,0,0,0",
+            "187392:1@-6412,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 403
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-1984,0,0,0",
+            "207439:6627@-3968,0,0,0",
+            "218751:8286@5952,0,0,0",
+            "218725:8283@3968,0,0,0",
+            "218701:8280@1984,0,0,0",
+            "218680:8277@0,0,0,0",
+            "187392:1@-5952,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 423
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 461
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 509
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 563
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 598
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 622
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 643
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 660
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 677
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 695
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 721
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 739
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 758
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 776
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 794
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 370,
+      "switched": true,
+      "target_space": 8277
+    },
+    {
+      "after_bars": [
+        "218680:8277@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta-1/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: stretch\nspaceStretchDurationMs: 250\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-stretch-T250-delta-1/home/.config/spool/config.toml",
+      "distinct_x": 83,
+      "double_bar": false,
+      "duration_ms": 250,
+      "frames_with_offset": 12,
+      "label": "stretch-T250-delta-1",
+      "max_bars_sampled": 7,
+      "mode": "stretch",
+      "outcome": "switched",
+      "post_ms": 400,
+      "readback_active": 8277,
+      "readback_current": 8277,
+      "requested_delta": -1,
+      "sample_count": 28,
+      "sample_span_ms": 715,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 23
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3953,0,0,0",
+            "207439:6627@-5937,0,0,0",
+            "218751:8286@3983,0,0,0",
+            "218725:8283@1999,0,0,0",
+            "218701:8280@15,0,0,0",
+            "218680:8277@-1969,0,0,0",
+            "187392:1@-7921,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 41
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3839,0,0,0",
+            "207439:6627@-5823,0,0,0",
+            "218751:8286@4097,0,0,0",
+            "218725:8283@2113,0,0,0",
+            "218701:8280@129,0,0,0",
+            "218680:8277@-1855,0,0,0",
+            "187392:1@-7807,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 66
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3744,0,0,0",
+            "207439:6627@-5728,0,0,0",
+            "218751:8286@4192,0,0,0",
+            "218725:8283@2208,0,0,0",
+            "218701:8280@224,0,0,0",
+            "218680:8277@-1760,0,0,0",
+            "187392:1@-7712,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 87
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3496,0,0,0",
+            "207439:6627@-5480,0,0,0",
+            "218751:8286@4440,0,0,0",
+            "218725:8283@2456,0,0,0",
+            "218701:8280@472,0,0,0",
+            "218680:8277@-1512,0,0,0",
+            "187392:1@-7464,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 109
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3352,0,0,0",
+            "207439:6627@-5336,0,0,0",
+            "218751:8286@4584,0,0,0",
+            "218725:8283@2600,0,0,0",
+            "218701:8280@616,0,0,0",
+            "218680:8277@-1368,0,0,0",
+            "187392:1@-7320,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 133
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-3203,0,0,0",
+            "207439:6627@-5187,0,0,0",
+            "218751:8286@4733,0,0,0",
+            "218725:8283@2749,0,0,0",
+            "218701:8280@765,0,0,0",
+            "218680:8277@-1219,0,0,0",
+            "187392:1@-7171,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 151
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2910,0,0,0",
+            "207439:6627@-4894,0,0,0",
+            "218751:8286@5026,0,0,0",
+            "218725:8283@3042,0,0,0",
+            "218701:8280@1058,0,0,0",
+            "218680:8277@-926,0,0,0",
+            "187392:1@-6878,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 172
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2778,0,0,0",
+            "207439:6627@-4762,0,0,0",
+            "218751:8286@5158,0,0,0",
+            "218725:8283@3174,0,0,0",
+            "218701:8280@1190,0,0,0",
+            "218680:8277@-794,0,0,0",
+            "187392:1@-6746,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 192
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2566,0,0,0",
+            "207439:6627@-4550,0,0,0",
+            "218751:8286@5370,0,0,0",
+            "218725:8283@3386,0,0,0",
+            "218701:8280@1402,0,0,0",
+            "218680:8277@-582,0,0,0",
+            "187392:1@-6534,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 215
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2496,0,0,0",
+            "207439:6627@-4480,0,0,0",
+            "218751:8286@5440,0,0,0",
+            "218725:8283@3456,0,0,0",
+            "218701:8280@1472,0,0,0",
+            "218680:8277@-512,0,0,0",
+            "187392:1@-6464,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 235
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-2452,0,0,0",
+            "207439:6627@-4436,0,0,0",
+            "218751:8286@5484,0,0,0",
+            "218725:8283@3500,0,0,0",
+            "218701:8280@1516,0,0,0",
+            "218680:8277@-468,0,0,0",
+            "187392:1@-6420,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 257
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-1984,0,0,0",
+            "207439:6627@-3968,0,0,0",
+            "218751:8286@5952,0,0,0",
+            "218725:8283@3968,0,0,0",
+            "218701:8280@1984,0,0,0",
+            "218680:8277@0,0,0,0",
+            "187392:1@-5952,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 282
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 424
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 455
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 484
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 502
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 521
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 540
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 559
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 579
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 597
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 617
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 639
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 658
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 678
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218680:8277@0,0,0,0"
+          ],
+          "current_space": 8277,
+          "t_ms": 696
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 241,
+      "switched": true,
+      "target_space": 8277
+    },
+    {
+      "after_bars": [
+        "218725:8283@0,0,0,0"
+      ],
+      "config_effective": "config: /var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-instant/home/.config/spool/config.toml\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: instant\nspaceStretchDurationMs: 250\nkeys: 0\n\nwindowRules: enabled=true adoptExisting=false rules=0\n  (no rules; every window follows the built-in classifier)\n",
+      "config_path": "/var/folders/md/fq1p0pls2w50zwnfcmp_dv780000gn/T/spool-system-probe-20808-1795746373451639000/daemon-instant/home/.config/spool/config.toml",
+      "distinct_x": 7,
+      "double_bar": false,
+      "duration_ms": 250,
+      "frames_with_offset": 1,
+      "label": "instant",
+      "max_bars_sampled": 7,
+      "mode": "instant",
+      "outcome": "switched",
+      "post_ms": 86,
+      "readback_active": 8283,
+      "readback_current": 8283,
+      "requested_delta": 1,
+      "sample_count": 15,
+      "sample_span_ms": 389,
+      "sampler_errors": [],
+      "samples": [
+        {
+          "bar_count": 1,
+          "bars": [
+            "218701:8280@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 0
+        },
+        {
+          "bar_count": 7,
+          "bars": [
+            "217153:8241@-4138,0,0,0",
+            "207439:6627@-6122,0,0,0",
+            "218751:8286@3798,0,0,0",
+            "218725:8283@1814,0,0,0",
+            "218701:8280@-170,0,0,0",
+            "218680:8277@-2154,0,0,0",
+            "187392:1@-8106,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 22
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8280,
+          "t_ms": 56
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 100
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 146
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 180
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 200
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 220
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 237
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 257
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 277
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 298
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 318
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 338
+        },
+        {
+          "bar_count": 1,
+          "bars": [
+            "218725:8283@0,0,0,0"
+          ],
+          "current_space": 8283,
+          "t_ms": 369
+        }
+      ],
+      "saw_double_bar_sampled": true,
+      "source_space": 8280,
+      "span_ms": 0,
+      "switched": true,
+      "target_space": 8283
+    }
+  ],
+  "schema": "spool-space-animation-probe-v1"
+}

@@ -1,66 +1,375 @@
 {
   "schema": "spool-feature-evidence-v1",
-  "outcome": "BLOCKED",
-  "runtime_commit": "1eaf19501e243ed4aa02c7657e33ac0c15bccaa4",
+  "outcome": "PASS",
+  "runtime_commit": "f01228b88fd3a8885e0d2a4969dd72af9e138250",
   "profiles": {
     "macos-27": "PASS",
     "accessibility": "PASS",
     "gui-session": "PASS",
-    "multi-space": "BLOCKED",
-    "skylight": "UNVERIFIED"
+    "multi-space": "PASS",
+    "skylight": "PASS"
   },
   "commands": [
-    {"command": "cargo test -p spool-platform --bin spool-system-probe", "status": "PASS"},
-    {"command": "./scripts/check", "status": "PASS"},
-    {"command": "./scripts/real-machine-regression check --json", "status": "PASS"},
-    {"command": "./scripts/build", "status": "PASS"}
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression check --json",
+      "status": "PASS"
+    },
+    {
+      "command": "./scripts/real-machine-regression run --case RM-SPACE-003 --json",
+      "status": "PASS"
+    }
   ],
   "real_machine_attempts": {
-    "commit": "1eaf19501e243ed4aa02c7657e33ac0c15bccaa4",
-    "host": {"macos_version": "27.0.1", "macos_build": "26A434", "architecture": "arm64"},
+    "commit": "f01228b88fd3a8885e0d2a4969dd72af9e138250",
+    "host": {
+      "macos_version": "27.0.1",
+      "macos_build": "26A434",
+      "architecture": "arm64"
+    },
     "environment": {
       "display_count": 1,
       "display_id": "E92F715F-CCDC-44E8-9CFF-F80F7B16005A",
-      "spaces": [
-        {"id": 1, "kind": "user"},
-        {"id": 6627, "kind": "fullscreen"},
-        {"id": 8241, "kind": "fullscreen"}
+      "spaces_before": [
+        {
+          "id": 1,
+          "kind": "user"
+        },
+        {
+          "id": 6627,
+          "kind": "fullscreen"
+        },
+        {
+          "id": 8241,
+          "kind": "fullscreen"
+        }
       ],
-      "active_ordinary_spaces": 1,
+      "temporary_ordinary_spaces": [
+        8277,
+        8280,
+        8283,
+        8286
+      ],
+      "spaces_during_run": [
+        {
+          "id": 1,
+          "kind": "user"
+        },
+        {
+          "id": 6627,
+          "kind": "fullscreen"
+        },
+        {
+          "id": 8241,
+          "kind": "fullscreen"
+        },
+        {
+          "id": 8277,
+          "kind": "user",
+          "temporary": true
+        },
+        {
+          "id": 8280,
+          "kind": "user",
+          "temporary": true
+        },
+        {
+          "id": 8283,
+          "kind": "user",
+          "temporary": true
+        },
+        {
+          "id": 8286,
+          "kind": "user",
+          "temporary": true
+        }
+      ],
+      "casesource_space": 8280,
       "accessibility": "granted",
-      "screen_recording": "granted"
+      "screen_recording": "granted",
+      "external_daemon": null,
+      "temporary_space_creation": "Mission Control AX mc.spaces.add (mc.display -> mc.spaces -> mc.spaces.add); all four deleted with AXRemoveDesktop after the run",
+      "temporary_space_removal": "deleted 8277/8280/8283/8286; final inventory back to [1 (user), 6627 (fullscreen), 8241 (fullscreen)]"
     },
-    "runs": [
+    "run": {
+      "run_id": "20261127T102610-20704",
+      "status": "PASS",
+      "commit": "f01228b88fd3a8885e0d2a4969dd72af9e138250",
+      "dirty": false,
+      "duration_seconds": 32.267,
+      "case": "RM-SPACE-003",
+      "raw_frames": ".scratch/space-switch-animation/evidence/rm-space-003-pass.json",
+      "scenarios": [
+        {
+          "label": "system",
+          "mode": "system",
+          "duration_ms": 250,
+          "source_space": 8280,
+          "target_space": 8283,
+          "requested_delta": 1,
+          "distinct_x": 167,
+          "frames_with_offset": 24,
+          "span_ms": 524,
+          "post_ms": 693,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218725:8283@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T120-delta1",
+          "mode": "stretch",
+          "duration_ms": 120,
+          "source_space": 8280,
+          "target_space": 8283,
+          "requested_delta": 1,
+          "distinct_x": 34,
+          "frames_with_offset": 5,
+          "span_ms": 88,
+          "post_ms": 199,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218725:8283@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T250-delta1",
+          "mode": "stretch",
+          "duration_ms": 250,
+          "source_space": 8280,
+          "target_space": 8283,
+          "requested_delta": 1,
+          "distinct_x": 69,
+          "frames_with_offset": 10,
+          "span_ms": 218,
+          "post_ms": 339,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218725:8283@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T250-delta2",
+          "mode": "stretch",
+          "duration_ms": 250,
+          "source_space": 8280,
+          "target_space": 8286,
+          "requested_delta": 2,
+          "distinct_x": 77,
+          "frames_with_offset": 12,
+          "span_ms": 468,
+          "post_ms": 601,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218751:8286@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T250-delta2",
+          "mode": "stretch",
+          "duration_ms": 250,
+          "source_space": 8280,
+          "target_space": 8286,
+          "requested_delta": 2,
+          "distinct_x": 70,
+          "frames_with_offset": 11,
+          "span_ms": 450,
+          "post_ms": 566,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218751:8286@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T250-delta2",
+          "mode": "stretch",
+          "duration_ms": 250,
+          "source_space": 8280,
+          "target_space": 8286,
+          "requested_delta": 2,
+          "distinct_x": 76,
+          "frames_with_offset": 11,
+          "span_ms": 224,
+          "post_ms": 558,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218751:8286@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T400-delta1",
+          "mode": "stretch",
+          "duration_ms": 400,
+          "source_space": 8280,
+          "target_space": 8283,
+          "requested_delta": 1,
+          "distinct_x": 112,
+          "frames_with_offset": 17,
+          "span_ms": 362,
+          "post_ms": 504,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218725:8283@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T400-delta-1",
+          "mode": "stretch",
+          "duration_ms": 400,
+          "source_space": 8280,
+          "target_space": 8277,
+          "requested_delta": -1,
+          "distinct_x": 111,
+          "frames_with_offset": 16,
+          "span_ms": 370,
+          "post_ms": 497,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218680:8277@0,0,0,0"
+          ]
+        },
+        {
+          "label": "stretch-T250-delta-1",
+          "mode": "stretch",
+          "duration_ms": 250,
+          "source_space": 8280,
+          "target_space": 8277,
+          "requested_delta": -1,
+          "distinct_x": 83,
+          "frames_with_offset": 12,
+          "span_ms": 241,
+          "post_ms": 400,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218680:8277@0,0,0,0"
+          ]
+        },
+        {
+          "label": "instant",
+          "mode": "instant",
+          "duration_ms": 250,
+          "source_space": 8280,
+          "target_space": 8283,
+          "requested_delta": 1,
+          "distinct_x": 7,
+          "frames_with_offset": 1,
+          "span_ms": 0,
+          "post_ms": 86,
+          "switched": true,
+          "double_bar": false,
+          "after_bars": [
+            "218725:8283@0,0,0,0"
+          ]
+        }
+      ]
+    },
+    "delta_two_pacing": {
+      "problem": "Before f01228b8 the stretch transport slept STRETCH_STEP_INTERVAL inside every group, so delta=2 posted two full T-paced sequences (~2T + 30 ms).",
+      "pre_fix_run": {
+        "status": "FAIL",
+        "commit": "c75b188c61a37fa12a6841a81544ec680213cc24",
+        "dirty": true,
+        "single_step_post_ms": 432,
+        "delta_two_post_ms": [
+          751,
+          794,
+          759
+        ],
+        "raw_frames": ".scratch/space-switch-animation/evidence/rm-space-003-pre-fix-delta2.json"
+      },
+      "post_fix_run": {
+        "single_step_post_ms": 339,
+        "delta_two_post_ms": [
+          601,
+          566,
+          558
+        ],
+        "schedule_assertion": "stretch_pacing: delta=1 total == T; delta=2 total == T + 30 ms",
+        "unit_test": "skylight::tests::stretch_paces_one_group_per_space_inside_a_single_duration_window"
+      },
+      "verdict": "All three delta=2 landings stay below 2x the single-step landing (ticket bound: not doubled by delta) and the pure schedule is T + 30 ms."
+    },
+    "case_corrections_needed_to_run": [
+      "Pick a source user Space whose managed neighbours at delta -1/+1/+2 are ordinary instead of the canonical first user Space (which has no predecessor and can be followed by a fullscreen Space).",
+      "The no-config `system` scenario proves the bundled default with `spool config show`; `config effective` legitimately errors when no config file exists.",
+      "Reap the temporary daemon with `try_wait`'s `Ok(Some(status))`; `Ok(None)` means still running.",
+      "Sample the ~24 pt layer-24 WindowServer menu bar with an unfiltered on-screen window read; `window_rects` drops it under its 50 pt filter, which made the double-bar check vacuous.",
+      "Judge ADR-0033's no-double-bar criterion on the landed composite only; two menu bars during the transition are expected.",
+      "Treat a short instant transient (<=3 sampled frames / <=48 ms) as no continuous animation, and compare delta=2 post_ms against delta=1 post_ms (the old code compared a landing against an intermediate-frame span)."
+    ],
+    "observation_notes": [
+      "distinctX is higher than the prototype baseline (system 167 vs ~70) because the unfiltered on-screen read sees one menu bar per Space (7 here) during the transition; frames and span remain close to the prototype baselines.",
+      "System/stretch have continuous intermediate frames; instant has one transient frame with no sustained progression.",
+      "Every scenario reports production outcome Switched, both current and active Space at the target, and a single menu bar after the 300 ms settle."
+    ],
+    "history": [
       {
         "run_id": "20261127T044712-61323",
         "status": "FAIL",
-        "reason": "temp daemon socket path exceeded macOS UDS sun_path limit; no frames collected",
-        "dirty": true
+        "reason": "temp daemon socket path exceeded macOS UDS sun_path limit; no frames collected"
       },
       {
         "run_id": "20261127T045237-63448",
         "status": "FAIL",
-        "reason": "same socket bind failure after config-path fix; no frames collected",
-        "dirty": true
+        "reason": "same socket bind failure after config-path fix; no frames collected"
       },
       {
         "run_id": "20261127T051103-73074",
         "status": "BLOCKED",
-        "reason": "RM-SPACE-003 requires two ordinary user Spaces; found 1",
-        "dirty": true,
-        "manifest": ".build/real-machine-regression/20261127T051103-73074/manifest.json",
-        "space": {"start": 8241, "prepared": 1, "end": 8241, "restored": true},
-        "cleanupWarnings": [],
-        "externalDaemon": null
+        "reason": "RM-SPACE-003 requires two ordinary user Spaces; found 1"
+      },
+      {
+        "run_id": "20261127T094020-175",
+        "status": "FAIL",
+        "reason": "spool config effective has no file for the no-config system scenario"
+      },
+      {
+        "run_id": "20261127T094306-1655",
+        "status": "FAIL",
+        "reason": "temporary daemon exit treated Ok(None) as reaped"
+      },
+      {
+        "run_id": "20261127T094428-2405",
+        "status": "FAIL",
+        "reason": "menu-bar sampling used the 50 pt filtered window read; max_bars=0"
+      },
+      {
+        "run_id": "20261127T095355-6354",
+        "status": "FAIL",
+        "reason": "delta=2 stretch landed in 751-794 ms vs 432 ms single (two T-paced groups)"
+      },
+      {
+        "run_id": "20261127T100633-12472",
+        "status": "FAIL",
+        "reason": "instant transient straddled 2 samples under the one-frame criterion"
+      },
+      {
+        "run_id": "20261127T102610-20704",
+        "status": "PASS",
+        "reason": null
       }
     ],
-    "note": "Ticket stop condition met: host has only one ordinary user Space. No mode animation demo was recorded; system/stretch/instant remain 待人工验收. UDS path-length and readback assertion fixes are in the probe source but have never been exercised against two ordinary Spaces."
+    "note": "Owner authorized creating temporary ordinary Spaces on this single-user-Space host; four were created because fullscreen Spaces sit between Space #1 and the new desktops and the matrix needs delta -1/+1/+2 from one source. All four were deleted after the run; the original Spaces (#1, 6627, 8241) were never moved or removed."
   },
   "pending_manual": [
-    "system 默认系统过渡动画的中间帧与 landing（需两个普通 Space）",
-    "stretch T=120/250/400 与 delta=±1、T=250/delta=2 三次重复的连续中间帧与时长差异",
-    "instant 仅瞬态单帧、读回 69–79 ms",
-    "改键场景与关闭自然滚动的 stretch 方向",
+    "显式 system 改键场景（symbolic hotkey 改绑后合成 chord 是否仍切换）",
+    "自然滚动关闭机器上的 stretch 方向",
     "spaceStretchDurationMs=1000 上界"
   ]
 }

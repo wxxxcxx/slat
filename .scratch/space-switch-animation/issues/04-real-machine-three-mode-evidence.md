@@ -19,11 +19,11 @@ Evidence: ../evidence.json
 
 ## 验收
 
-- [ ] 三种模式都有可复核的帧证据与读回结果：到达目标、无双菜单栏；`instant` 无连续中间帧。
-- [ ] `stretch` 的 120/250/400 时长差异可见；T=250/delta=2 三次重复都落地且耗时不按 delta 翻倍。
-- [ ] `spool config effective` 显示每种模式与时长，与观测到的行为一致。
-- [ ] 改键场景、自然滚动关闭场景保持 `待人工验收` 且未勾选；`Requires:` 中未满足的 profile 保持 BLOCKED，不以确定性测试冒充真机 PASS。
-- [ ] 证据 JSON 符合 `spool-feature-evidence-v1`，`./scripts/check` 通过。
+- [x] 三种模式都有可复核的帧证据与读回结果：到达目标、无双菜单栏；`instant` 无连续中间帧。
+- [x] `stretch` 的 120/250/400 时长差异可见；T=250/delta=2 三次重复都落地且耗时不按 delta 翻倍。
+- [x] `spool config effective` 显示每种模式与时长，与观测到的行为一致。（`system` 场景按设计不写配置文件，`config effective` 无文件可读，改用 `spool config show` 证明随包默认 `system` / `250`；其余场景仍读 `config effective`。）
+- [x] 改键场景、自然滚动关闭场景保持 `待人工验收` 且未勾选；`Requires:` 中未满足的 profile 保持 BLOCKED，不以确定性测试冒充真机 PASS。
+- [x] 证据 JSON 符合 `spool-feature-evidence-v1`，`./scripts/check` 通过。
 
 ## 测试范围
 
@@ -37,3 +37,17 @@ Evidence: ../evidence.json
 ## 执行说明
 
 - 从干净 worktree 另起实现分支；先 `./scripts/real-machine-regression run --dry-run --changed <base>` 看选中 case；票内只跑相关 crate 测试；提交前运行 `./scripts/check`。
+
+## Answer
+
+真机证据已取得（owner 显式要求执行）。runtime code commit `f01228b88fd3a8885e0d2a4969dd72af9e138250`，run `20261127T102610-20704`，`RM-SPACE-003` PASS，`dirty = false`，32.267 s；五个 profile（macos-27 / accessibility / gui-session / multi-space / skylight）全部 PASS。原始帧：`evidence/rm-space-003-pass.json`；修复前 delta=2 失败数据：`evidence/rm-space-003-pre-fix-delta2.json`。
+
+**环境。** 本机原本只有一个普通 user Space（#1）+ 两个全屏 Space（6627 nix、8241 Orca）。owner 授权新建临时普通 Space；通过 Mission Control AX 的 `mc.spaces.add` 建了 4 个（8277/8280/8283/8286），因为全屏 Space 夹在 #1 与新桌面之间，而矩阵需要从同一 source 覆盖 delta -1/+1/+2。跑完用 `AXRemoveDesktop` 全部删除，Space 清单回到 `[1(user), 6627(fullscreen), 8241(fullscreen)]`；原有 Space 未被移动或删除。
+
+**结果。** 所有 10 个场景 production outcome 均为 `Switched`，current/active 都到达目标，落地后只有一条菜单栏。`system` 24 帧 / 524 ms；`stretch` T=120/250/400 的中间帧跨度 88/218/362 ms（单调）；`instant` 仅 1 帧瞬态。数值与 prototype.md 的差异：本次用未经过滤的 on-screen 窗口读取采样，过渡期间能看到每个 Space 各自的菜单栏（本机 7 条），所以 distinctX 比原型高（system 167 vs ~70）；frames 与跨度仍与基线接近。
+
+**产品修复（本票发现并修）。** `post_native_space_gesture` 原来在每个 group 内都按 16 ms 步进睡眠，delta=2 于是发了两段完整 T 序列（约 2T+30 ms）：修复前 T=250/delta=2 落地 751/794/759 ms（单步 432 ms），违反「不叠加时长」。改为整次切换按一个累积 deadline 排程（第一组 spread 完整 T，后续组等 30 ms 后立即 burst），与原型 344 ms 的行为一致；修复后 601/566/558 ms（单步 339 ms，均低于 2× 的「不翻倍」上界）。纯函数 `stretch_pacing` 测试钉住 delta=1 == T、delta=2 == T+30 ms。
+
+**为跑通 case 必需的探针修正。** ① source Space 改为「-1/+1/+2 邻居都是普通 Space」的第一个 user Space（规范的首个 user Space 没有前驱，后面也可能紧跟全屏 Space）；② 不写配置的 `system` 场景改用 `spool config show` 证明随包默认，其余场景仍用 `config effective`；③ 临时 daemon 用 `try_wait` 的 `Ok(Some(status))` 判退出；④ 用未过滤的 on-screen 窗口读取采样约 24 pt 的 layer-24 菜单栏（`window_rects` 的 50 pt 下限会把它整个过滤掉，使双菜单栏判据形同虚设）；⑤ 双菜单栏只在落地后判（过渡中两条是合成机制本身）；⑥ delta=2 的落地耗时才与 delta=1 的落地耗时同口径比较（旧代码拿 `post_ms` 比 `span_ms`），并允许 instant 的瞬态跨越少量采样帧。
+
+**仍待人工验收（未执行，保持未勾选）。** `system` 改键场景、自然滚动关闭机器上的 stretch 方向、`spaceStretchDurationMs=1000` 上界。
