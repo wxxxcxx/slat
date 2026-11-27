@@ -74,6 +74,10 @@ Evidence: `.scratch/layer-model/evidence/real-machine-acceptance.json`
 
 执行环境：代码 commit `6c518a1e`（含 probe 修正 `4c5d8b3c`），macOS 27.0.1 (26A434)，arm64，2 台显示器，活动显示器 2 个普通 Space。第一轮跑在 `a7964174` 上，34 次 run 中只有 4 次 `dirty=false`——已批准的 probe 修正当时还留在工作树里。**该轮的 PASS 集合因此不可引用**，所以按干净 checkout 重跑了全部 21 个 PASS case：`6c518a1e` 上 `git status` 全程为空，21 次 run 全部记录 `dirty=false`、`commit=6c518a1e`，每个 case 的 `clean_rerun` 字段给出可引用的 run id。判据未变。未重跑的 6 个 case 及原因见 evidence 的 `worktree_state.not_rerun`；`RM-INPUT-002` / `RM-PERF-002` / `RM-PROFILE-001` 仍为 `BLOCKED`，因为 Chrome 让位后 Ghostty 占据了同一矩形 `12,43 1163x1025`，fixture 的 `(112,109)` 依旧被遮挡。
 
+### 证据树与 main 的范围声明
+
+证据引用的树是 `6c518a1e`，其中**产品代码停在 `a7964174`**；本票合入 main 之后、且在同一产品代码上的只有 `d317f1ae`（多屏票 04：`spool-domain/src/navigation.rs` 的焦点显示器链与 `spool-daemon/src/engine_host.rs` 的委托）。本票的验收项（层模型、遮挡、把手输入、proxy 状态、Space 绑定）与焦点显示器选择**没有交集**，因此不为此重跑 21 条真机（owner 2026-11-27 决定：记范围声明，不重跑）。真机复跑留到下一次真机档期，与 7 条人工观察一并完成。
+
 ### Findings raised outside this ticket
 
 以下三项不在本票范围内，不改变本票结论，但必须由其他工单接手：
