@@ -119,15 +119,21 @@ Ctrl+Fn），post 位置是 `CGEventTapLocation::HIDEventTap`（`skylight.rs:797
 
 1. `switch_space_with_transport` 在**主线程**上把合成 KeyDown post 到 HID tap
    （`skylight.rs:797`）。
-2. 事件要投递到 session 层，必须经过 daemon 自己那个 head-insert、消费型的 session tap。
+2. 事件投递到 session tap 层时，第一个截到它的是 daemon 自己那个 head-insert 的 **消费型**
+   session tap。消费型 tap 决定事件去向 —— 回调返回事件则放行、返回 null 则吞掉 —— 所以在
+   回调返回之前，下游（Dock / WindowManager）**根本看不到这个事件**。
 3. 这个 tap 的回调源注册在**主线程**的 run loop 上（`hotkeys.rs:244`）。回调只有在主线程
    回到 run loop 时才会被调用。
 4. 但主线程此刻没有回到 run loop —— 它正在 `skylight.rs:377-385` 的阻塞轮询里
    `std::thread::sleep(SWITCH_POLL)` 等读回。
-5. 于是合成按键排在自己 tap 的前面，等主线程释放；读回却要等这个按键生效。**互等**。
+5. 于是事件卡在自己 tap 的门口，等主线程回到 run loop 让回调跑完；而主线程又要等读回看到
+   事件生效。**互等**。
 6. 2 秒 deadline 到，读回仍未见目标（`skylight.rs:377/814`），返回
    `SpaceSwitchOutcome::Failed`，`report_space_switch_failure` 打出那条诊断
    （`engine_host.rs:5088-5090`、`:6494-6506`）。
+
+> 同理，主线程被占住期间 daemon 也处理不了任何其他输入（`engine_loop.rs:63-72` 是单线程
+> 批处理），所以这条阻塞同时是一次输入卡顿。修复方向因此不能是「多等一会儿」。
 
 ### 日志里的第二个证据：被堵住的按键后来还是落地了
 
