@@ -74,6 +74,10 @@ pub enum ContainerMoveOutcome {
     NoFocusedContainer,
     NoNeighbour,
     RequiresTilingContainer,
+    /// The target display is showing a native fullscreen Space, so the move
+    /// is refused before any write (multi-display spec §6.3, Q11). Ticket 07
+    /// reuses this name for the fullscreen-and-multi-display case.
+    TargetSpaceFullscreen,
     Unsupported,
     Failed,
     Partial,
@@ -88,6 +92,7 @@ impl ContainerMoveOutcome {
             Self::NoFocusedContainer => "noFocusedContainer",
             Self::NoNeighbour => "noNeighbour",
             Self::RequiresTilingContainer => "requiresTilingContainer",
+            Self::TargetSpaceFullscreen => "targetSpaceFullscreen",
             Self::Unsupported => "unsupported",
             Self::Failed => "failed",
             Self::Partial => "partial",
@@ -357,6 +362,13 @@ mod tests {
         assert_eq!(
             ContainerMoveOutcome::RequiresTilingContainer.as_str(),
             "requiresTilingContainer"
+        );
+        // The fullscreen-target refusal (multi-display spec §6.3) is its own
+        // wire name so ticket 07 can reuse it and the CLI/RPC can tell it
+        // apart from a generic failure.
+        assert_eq!(
+            ContainerMoveOutcome::TargetSpaceFullscreen.as_str(),
+            "targetSpaceFullscreen"
         );
     }
 

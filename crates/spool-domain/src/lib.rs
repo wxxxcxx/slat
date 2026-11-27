@@ -48,8 +48,8 @@ pub use config::{
 };
 pub use display::{
     DisplayInfo, OwnedDisplay, OwnerRule, SpaceInfo, SpaceSwitchCommandOutcome, SpaceSwitchOutcome,
-    geometry_hint_display, owner_display, owner_display_for_any, owner_display_for_any_with_rule,
-    owner_display_with_rule, visible_space_for_window,
+    current_space_is_fullscreen, geometry_hint_display, owner_display, owner_display_for_any,
+    owner_display_for_any_with_rule, owner_display_with_rule, visible_space_for_window,
 };
 pub use engine::{
     ContainerSwapOutcome, ContainerSwapRejection, EngineCommand, EngineCommandResult, EngineState,

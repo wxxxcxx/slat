@@ -14,7 +14,7 @@ Requires: multi-display
 - [ ] 一块屏显示全屏 Space 时，其余屏的 Visible Space 照常 adopt + reconcile + apply layout（fake 双屏断言 A 屏布局仍执行）。
 - [ ] 不因一块屏的全屏而全局暂停引擎；暂停只来自用户开关与 Stage Manager。
 - [ ] `focusDisplay` 指向正在显示全屏 Space 的屏时只移指针，不把引擎当前 Space 指向该全屏 Space。
-- [ ] `moveContainerToDisplay` 的目标屏正在显示全屏 Space 时返回明确拒绝（outcome 名称与 05 共用），Space 归属、frame、Focus Owner 零变化。
+- [ ] `moveContainerToDisplay` 的目标屏正在显示全屏 Space 时返回明确拒绝（outcome 名称与 05 共用：`targetSpaceFullscreen`），Space 归属、frame、Focus Owner 零变化。
 - [ ] 全屏 Space 出现/消失只改变该屏的 Space 条与 `alt+N` 解析；退出全屏后窗口按既有解绑规则重新纳管。
 - [ ] 新增双屏确定性测试覆盖以上六条；真机需登记一条双屏 case（建议 `RM-DISPLAY-006`，全屏与多屏共存），登记前本票不得声称真机通过。
 - [ ] 双屏不可用时真机验收保持未勾选，并在 `## Answer` 写明 `environment-blocked`。

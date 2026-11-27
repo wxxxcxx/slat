@@ -102,10 +102,13 @@ spool display move <direction|display-id> [--follow]
   -> RPCMethod::MoveContainerToDisplay
   -> EngineHost reads the current Focus Domain before any target or frame facts
   -> Tiling: resolve adjacent/current target display Space and move the focused tiled container
+  -> Fullscreen target Space: return targetSpaceFullscreen before any write
   -> Floating: return requiresTilingContainer with no window, Space, or follow writes
 ```
 
 `moveContainerToDisplay` is tiling-only for both directional and exact-DisplayID selectors. A Floating Focus returns `requiresTilingContainer`; it must not reuse `unsupported`, `noFocusedContainer`, or a silent no-op, and must leave Space membership, frame, Focus Owner, Window Chain, Slot Profile, Floating Layer, and follow state unchanged. Tiling display moves retain membership readback, follow, activation, and restore behavior. Floating cross-Space moves through `alt+shift+[` / `alt+shift+]` remain a separate `moveContainerToSpace` path.
+
+The destination is the target display's *currently shown* Space (§4.1), and that Space's layout uses the target display's `visibleFrame` (§4.3). A display showing a native fullscreen Space (`SpaceType::FullscreenApp`) refuses the move with `targetSpaceFullscreen` and writes nothing (§6.3, Q11); ticket 07 reuses that outcome name for the fullscreen-and-multi-display case. A tiled container lands immediately after the target Space's Current Focused Container, or at the chain tail when that Space has no focus (§4.2). An unconfirmed membership readback returns `failed` with the engine tree unchanged; a confirmed move whose `--follow` activation fails returns `movedFollowFailed` and leaves the window in the target Space (§4.4, Q7).
 
 Minimum verification for a new action or scope:
 
