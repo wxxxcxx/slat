@@ -42,6 +42,58 @@ App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.qu
 
 实现跨 crate 或多层能力的 feature 前，读 `docs/agents/feature-slices.md`。Ticket 必须是用户可见的纵向切片；`Requires:` 指定的 environment profile 不可用时保持 blocked，不得把 deterministic tests 写成真机通过。连续 review 发现新的跨模块问题类时，停止打补丁并重新切片。
 
+## 开发环境
+
+工具链由 `flake.nix` + `direnv` 提供，不要用手装的方式补工具——换机器后手装的会失效。
+
+```shell
+$ direnv allow          # 每个 worktree 一次
+$ nix develop           # 或依赖 direnv 自动进入；两者等价
+```
+
+`.envrc` 只有一行 `use flake`。进入 shell 时会打印 rust / ast-grep / typeshare 版本，并导出 `SDKROOT`（Swift 编译用 Xcode 的 SDK）。Swift 编译器本身**不来自 Nix**：Nix 只提供 Rust 与命令行工具，`swift` / `swiftc` 仍要求本机装了 Xcode 命令行工具（shell 会检测并提示）。
+
+shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` 最前、清掉 `NIX_LDFLAGS` 等变量。不这么做，rustc 会用 Nix 的 clang 包装器和 `-L/nix/store/...`（libiconv 等）去链接，产物就会依赖 nix store 的哈希路径——换机器或 `nix-collect-garbage` 后直接跑不起来。验证方法是 `otool -L target/debug/spool | grep -c "/nix/store"`，**必须是 0**。
+
+| 工具 | 来源 | 版本锚点 |
+| --- | --- | --- |
+| `rustc` / `cargo` / `rustfmt` / `clippy` | rust-overlay 的 `stable.1.95.0` | `Cargo.toml` 的 `rust-version`；改版本时两处同步 |
+| `typeshare` | nixpkgs | 必须恰好 `1.13.4`，由 `scripts/check-typeshare-version` 校验 |
+| `python3` | nixpkgs | `scripts/*.py` 只用标准库 |
+| `ast-grep`、`ripgrep`、`jq` | nixpkgs | 仅用于检索与结构分析，不参与构建 |
+| `swift` / `swiftc` / `xcrun` | 本机 Xcode | `Package.swift` 的 `platforms`（macOS 27） |
+
+不要在 shell 里 `cargo install typeshare-cli`：README 的该步骤是给没有 Nix 的环境写的，在 devshell 里会让 `check-typeshare-version` 看到错版本。rust 工具链同理，`rustup override` 会盖掉 flake 的固定版本。
+
+## 代码检索与分析
+
+**先看工具的自我描述再动手**：`ast-grep` 有配套的 skill（结构查询、规则语法），serena 有 MCP 工具描述（语义查询、编辑）。按它们的说明选工具，比套用固定流程更准；下文的示例只是起点，不是必须遵守的顺序。
+
+**不要整读大文件。** 这个仓库最大的三个文件是 `engine_host/tests.rs`（25,633 行，约 30 万 token）、`engine_host.rs`（6,653 行，约 9 万 token）、`layout.rs`（4,008 行，约 4.8 万 token）。整读任一个就会把上下文窗口吃光。先看骨架，再只读相关的那一段。
+
+按问题类型大致分两类，具体做法听从各工具的描述：
+
+- **结构问题**（某种写法出现在哪、某模式有几处）：`ast-grep`。全仓亚秒级，不建索引不编译，`--json=stream` 后只取 `file:line`。
+- **语义问题**（谁定义、谁引用、谁实现、改个名）：serena，背后是 `rust-analyzer`。需要可编译工程，首次激活要起 LSP。
+
+改名请用能看见引用的方式（serena 的 `rename_symbol` 是引用感知的）。纯文本替换会误伤同名局部变量、别的结构体同名字段，以及字符串里的同名字样——这个仓库 17 万行 Rust，撞名很常见。
+
+`.serena/` 缓存可达 10MB，本项目未跟踪它，别提交。
+
+### 兜底
+
+工具不可用、或行为不符合预期时降级，但**优先用 `ripgrep` 而不是 `grep`**：`rg` 尊重 `.gitignore`（不会扫 `target/`、`.build/`）、默认递归、输出带文件名行号。标准 `grep` 在 macOS 上是 BSD 版，连 `--include` 的行为都和 GNU 不同。
+
+同理，看结构可以用 editor 自带的搜索或 `ast-grep outline`，语义问题退化成多读几段代码也可以接受——但要在汇报里说明降级了，别把降级当正常流程。
+
+serena 语义查询出现反常结果（找不到明明存在的符号、引用数明显不对）时，先核对它启动的语言服务器版本：
+
+```shell
+$ rustup which rust-analyzer --version   # 必须是 1.95.0，和 Cargo.toml 的 rust-version 一致
+```
+
+serena 启动 `rust-analyzer` 时**优先走 rustup**，其次才看 `PATH`（`solidlsp/language_servers/rust_analyzer.py`）。所以 devshell 里那份固定 1.95.0 的 RA 会被 rustup 的覆盖掉。两者版本不一致时，RA 的解析结果会和编译器不一致，语义查询就不可信了。修法是让 rustup 那个也指向 1.95.0（`rustup default 1.95.0`，或在项目里放 `rust-toolchain.toml`）。
+
 ## Verification
 
 迭代中只运行与改动直接相关的 crate / 模块测试，目标是秒级到十几秒反馈。例如：
