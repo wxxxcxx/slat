@@ -1738,8 +1738,12 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
             panel.layer_count
         )));
     }
+    // A band-only presenter (no input-shape capability conclusion) must take no
+    // clicks at all; the handle-bearing presenter is covered by
+    // `verify_underlay_contract`.
     if !panel.is_visible
         || !panel.ignores_mouse_events
+        || panel.handle_layer_count != 0
         || !panel.transient
         || panel.can_join_all_spaces
         || !panel.ignores_cycle
