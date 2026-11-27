@@ -1,0 +1,287 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/layer-model/issues/07-real-machine-acceptance.md",
+  "outcome": "BLOCKED",
+  "runtime_commit": "a79641747a7c17e89aca729c393668e6f11e494f",
+  "dirty": false,
+  "run_date": "2026-11-27",
+  "host": {
+    "macos_version": "27.0.1",
+    "macos_build": "26A434",
+    "architecture": "arm64",
+    "hostname": "orca",
+    "display_count": 2,
+    "displays": [
+      {
+        "id": "E92F715F-CCDC-44E8-9CFF-F80F7B16005A",
+        "name": "Mi Monitor",
+        "active": true,
+        "spaces_at_end": [
+          {"id": 1, "kind": "user"},
+          {"id": 8374, "kind": "user"},
+          {"id": 6627, "kind": "fullscreen"},
+          {"id": 8241, "kind": "fullscreen"}
+        ]
+      },
+      {
+        "id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+        "active": false,
+        "spaces_at_end": [{"id": 8348, "kind": "user"}]
+      }
+    ]
+  },
+  "note": "Real-machine acceptance for ticket 07 (Underlay/Overlay + resident Proxy). No production code changed. One probe-only fix was applied and is listed separately below. The ticket is NOT closed: three ticket cases could not produce a verdict (RM-SPACE-002 product failure, RM-INPUT-002 environment occlusion, RM-SPACE-003 topology), and all human-required observations remain 待人工验收.",
+
+  "deterministic_gate": {
+    "tree": "a7964174 (dirty=false)",
+    "commands": [
+      {"command": "./scripts/build", "status": "PASS", "detail": "product staged at .build/product; otool -L reports 0 /nix/store dependencies for both binaries"},
+      {"command": "./scripts/check", "status": "PASS", "detail": "structural guards only; does not run cargo or swift tests"},
+      {"command": "swift test --package-path .", "status": "PASS", "detail": "15 tests in 3 suites"},
+      {"command": "cargo test --workspace", "status": "PASS", "detail": "1326 passed, 0 failed. A first attempt failed only to LINK spool-platform doctests while ./scripts/test-fast compiled into the same target/ concurrently; re-running the workspace alone passed. Recorded once, not retried again."},
+      {"command": "./scripts/test-fast", "status": "PASS"},
+      {"command": "./scripts/test-contract", "status": "PASS"},
+      {"command": "./scripts/test-e2e", "status": "PASS"}
+    ]
+  },
+
+  "probe_only_change": {
+    "kind": "probe",
+    "file": "crates/spool-platform/src/bin/spool_system_probe/interaction.rs",
+    "introduced_by": "0f226a7f",
+    "no_product_files_in_diff": true,
+    "what_was_wrong": "The underlay contract assertion compared the installed input shape against rectangles localised with display.frame.origin, but the panel's installed shape is expressed against the PANEL frame (ShapeModel::desired subtracts window_frame). The panel frame is the union of the band and every handle, so when the band is display.visible_frame the two origin spaces differ by the menu-bar inset: exactly 31pt on this host. Observed shape rects (100,69,24,18) and (300,169,8,64) were 31pt lower in y than the probe's expectation while every x, width and height matched exactly.",
+    "what_changed": "The expectation is now localised against the member union (band plus every handle), which is the frame the shape is installed against. A separate check was ADDED, not removed, asserting the panel frame equals that member union so a panel on the wrong display or wrongly sized still fails.",
+    "assertion_strengthened": true,
+    "history_correction": "An earlier verbal claim that the pre-0f226a7f assertion never compared shape rects was WRONG. The parent commit did compare shape rects, but it also asserted `overlay.frame == display.frame`, which is what made the display-local closure valid. 0f226a7f converted the overlay to the Underlay panel, dropped that frame assertion, and kept the display-local closure, making the comparison unreachable-correct only when the menu bar is absent."
+  },
+
+  "cases": [
+    {
+      "case": "RM-FOCUS-001",
+      "status": "PASS",
+      "run_id": "20261127T182226-66608",
+      "duration_seconds": 13.8,
+      "criterion": "Focus target and helper layer membership as specified; bubble frame/level/collection behavior/radius/border match the presentation spec; AXRaise accepted; floating fallback/move/resize/clamp readback consistent; same result from a different starting Space.",
+      "space_preparation": {"original": 8241, "prepared": 1, "switched": true},
+      "desktop_restored": "startSpace 8241 == endSpace 8241"
+    },
+    {
+      "case": "RM-CAPTURE-001",
+      "status": "PASS",
+      "run_id": "20261127T182307-67277",
+      "duration_seconds": 9.036,
+      "criterion": "Non-empty screenshot with non-zero pixels; stand-in level 0, transient, not managed, cannot join all Spaces, no animation behavior; badge visible, centered, fixed ratio, <=48pt, resolved to the owner pid with an icon; second dismiss idempotent; recreated then dismissed.",
+      "evidence": ["evidence/screencapturekit-window-225466.png"],
+      "screenshot_pixels": "140x428 (14495 bytes)",
+      "unverified_sub_fact": "standin_space_membership=unverified reason:skylight-reported-no-space (window 225477). The probe treats a transient window that SkyLight reports in no Space as an intentional skip rather than a failure: crates/spool-platform/src/bin/spool-system-probe.rs:2649-2658. The asserted facts are transient:true and can_join_all_spaces:false, both observed true. This sub-fact is NOT a PASS and stays unverified; it matters for ticket 07's Space-membership acceptance item.",
+      "standin_badge": "48x48 owner_pid 67323 icon_present:true, above_snapshot:true"
+    },
+    {
+      "case": "RM-INPUT-001",
+      "status": "PASS",
+      "run_id": "20261127T182407-68062",
+      "duration_seconds": 19.681,
+      "criterion": "Exact hotkey dispatched once and consumed, non-exact combinations still pass through; native titlebar drag keeps the Window Chain order and creates no Slot Drag target overlay; content drag changes nothing and never closes the layout gate.",
+      "detail": "global_hotkey_tap consume=pass exact_modifiers=pass; global_hotkeys_default_47 dispatched_and_consumed; daemon_quiescent probes:3 max_rpc_latency 14.12ms; real_daemon_native_pass_through titlebar:true content:true held_chain_unchanged:true interactive_layouts:0"
+    },
+    {
+      "case": "RM-INPUT-002",
+      "status": "BLOCKED",
+      "runs": ["20261127T182455-68517", "20261127T183030-73654"],
+      "criterion": "A real Slot Drag from a visible handle swaps exactly once; native titlebar/content drags produce zero interactive layouts and leave chain/profile/focus unchanged.",
+      "reason": "environment: the owner's Google Chrome window #203532 (layer 0, bounds X=12 Y=43 W=1163 H=1025) persistently covers the fixture's Slot Drag Handle point (112,109) on Space 1. The underlay panel #225620/#226057 was onscreen at BelowNormal(-1), which is below a layer-0 window, so the WindowServer hit test correctly returned the covering window. The probe's premise is an unobstructed handle pixel and it has no 'legitimately occluded' branch. Not a product defect and not retried beyond the attempt cap.",
+      "run_1_note": "First attempt failed earlier, on the probe-localisation bug described in probe_only_change (31pt menu-bar offset). That assertion passes after the fix.",
+      "positive_observation": "This is ticket 07's '被遮住的把手不吃点击' requirement observed live: an occluded handle did not eat the click and the click fell through to the covering window.",
+      "not_retryable": "Could not be retargeted to an empty Space: canonical_user_space (scripts/real-machine-regression:1006) and spool_system_probe/rules.rs:132 both hard-code user_spaces[0] with no flag, env var or config; prepare_probe_space has no target parameter."
+    },
+    {
+      "case": "RM-SPACE-001",
+      "status": "PASS",
+      "run_id": "20261127T183425-76185",
+      "duration_seconds": 10.559,
+      "criterion": "Target Space becomes current and active; the original Space is restored.",
+      "detail": "space_switch=passed original:1 target:8374 restored:1; space_restored=space:6627 outcome:Switched. The bare switch primitive round-trips correctly, including away-and-back to fullscreen Space 6627."
+    },
+    {
+      "case": "RM-SPACE-002",
+      "status": "FAIL",
+      "runs": ["20261127T183445-76508", "20261127T183532-76917"],
+      "criterion": "Chain-head window enters the target Space and leaves the source; source chain keeps the successor with focus; default follow=false leaves the daemon on the source Space; exactly one forward and one restore moveContainerToSpace.",
+      "cause": "The temporary daemon's `switchSpace` RPC to target Space 8374 returned outcome=failed. Engine diagnostic (category desktop, level error, both attempts, identical): reason \"the native Space gesture did not land; no private current-Space write was attempted\", space 8374, display E92F715F. The failing RPC is id split-space-switch-target (crates/spool-platform/src/bin/spool_system_probe/split_space_move.rs:145), which is the FORWARD switch to the target and runs before any moveContainerToSpace.",
+      "consequence_not_cause": "The probe's end-of-case best-effort restore also failed because the desktop was already left on Space 1. That line (space_restored=space:8374 outcome:Failed observed:Some(SpaceId(1))) is a consequence, not the cause.",
+      "key_contrast": "RM-SPACE-001 PASSes and its log shows a successful PROBE in-process switch to the same Space 8374 (original:1 target:8374 restored:1). The delta is the DRIVER: in-process SystemDesktop::switch_space lands, the daemon's native gesture over IPC does not.",
+      "record_correction": "Two earlier verbal attributions were wrong and were corrected from the daemon log: that the window-move step failed, and that the restore was refused. Both are superseded by the cause above.",
+      "attempts": [
+        {"run_id": "20261127T183445-76508", "start_space": "6627 fullscreen", "space_prepared": "6627 -> 1 Switched", "daemon_switch_target": "8374", "observed_after_failed_restore": "8374"},
+        {"run_id": "20261127T183532-76917", "start_space": "8374 user", "space_prepared": "8374 -> 1 Switched", "daemon_switch_target": "8374", "observed_after_failed_restore": "1"}
+      ]
+    },
+    {
+      "case": "RM-SPACE-003",
+      "status": "BLOCKED",
+      "run_id": "20261127T183755-79249",
+      "duration_seconds": 8.01,
+      "criterion": "Every scenario's production outcome is Switched with current/active on target and no double menu bar; system and stretch show intermediate frames, instant does not.",
+      "reason": "environment: requires a user Space with ordinary neighbours at delta -1/+1/+2; managed order [1, 8374, 6627, 8241] with user Spaces [1, 8374] cannot build that matrix. Not rebuilt by hand."
+    },
+    {
+      "case": "RM-DISPLAY-001",
+      "status": "PASS",
+      "run_id": "20261127T183819-79678",
+      "duration_seconds": 8.131,
+      "criterion": "Helper stays on the secondary display; unrestored = 0; no diagnostics."
+    },
+    {
+      "case": "RM-DISPLAY-003",
+      "status": "PASS",
+      "run_id": "20261127T183919-80553",
+      "duration_seconds": 15.601,
+      "criterion": "Direction and exact-DisplayID tiling target/restore both return moved; helper enters the target display's current-Space chain and returns; AX focus, exclusive membership and daemon focusedWindowID agree.",
+      "first_attempt": {"run_id": "20261127T183835-80028", "status": "FAIL", "reason": "direction target AX focus readback: AX window identifier failed with AXError(-25201)"},
+      "retry_note": "The first attempt's AXError(-25201) is the documented element-invalidation/lock failure mode (.scratch/ax-api-survey/ax-api-survey.md:252, .scratch/slot-drag-restart-diagnosis.md:152). Verified the screen was NOT locked before retrying; one retry passed."
+    },
+    {
+      "case": "RM-DISPLAY-004",
+      "status": "PASS",
+      "run_id": "20261127T183940-80888",
+      "duration_seconds": 10.002,
+      "criterion": "Both directional and exact-DisplayID follow=true requests return requiresTilingContainer with frame, Space membership, AX focus, focusedWindowID, Focus Owner, Window Chain and display current Space/follow-visible unchanged."
+    },
+    {
+      "case": "RM-FOCUS-002",
+      "status": "BLOCKED",
+      "run_id": "20261127T184418-84523",
+      "duration_seconds": 5.106,
+      "reason": "focusDisplay requires two ordinary Spaces on both displays; the secondary display 37D8832A has one ordinary Space (8348)."
+    },
+    {
+      "case": "RM-PERF-002",
+      "status": "BLOCKED",
+      "run_id": "20261127T184048-81717",
+      "duration_seconds": 6.901,
+      "reason": "environment, same occlusion as RM-INPUT-002: Slot Drag Handle center (112,109) expected underlay panel #226057, got window #203532 (owner Chrome). Shares verify_underlay_contract(), interaction.rs:629."
+    },
+    {
+      "case": "RM-PERF-003",
+      "status": "PASS",
+      "run_id": "20261127T184057-81853",
+      "duration_seconds": 23.783,
+      "criterion": "Default config path yields targetHz=60; idle cadence near target with completedReconciles increment 0; real drag and IME-auxiliary window keep the loop running; 40ms injection produces repeatable overruns below 45Hz with no catch-up backlog."
+    },
+    {
+      "case": "RM-PROFILE-001",
+      "status": "BLOCKED",
+      "run_id": "20261127T184426-84860",
+      "duration_seconds": 6.911,
+      "reason": "environment, same occlusion as RM-INPUT-002: Slot Drag Handle center (112,109) expected underlay panel #226355, got window #203532 (owner Chrome). Shares verify_underlay_contract(), interaction.rs:1946."
+    },
+    {
+      "case": "RM-RECON-001",
+      "status": "FAIL",
+      "runs": ["20261127T184149-82598", "20261127T184236-83273"],
+      "criterion": "Both reconcile requests return ran or retrying; live frame converges to the Window Chain target frame; tree Spaces and focusedWindowID unchanged; non-default order and ratio preserved.",
+      "cause": "Live frame did not converge to the target within 40 polls (~2000ms) on BOTH attempts, with identical numbers: completedReconciles 2 -> 3, live frame 367x324 at (1520,714) versus target 447x384 at (1460,684). No Space switch is involved (space_prepared=already space:1), so this is not the RM-SPACE-002 failure.",
+      "known_flake_note": "AGENTS.md lists RM-RECON-001 manual-reconcile non-convergence as a known occasional. This run reproduced identically twice, so it was NOT dismissed as that flake; the attempt cap was reached and it is recorded FAIL, not retried further.",
+      "evidence": ["evidence/reconcile-failure-dump.json"]
+    },
+    {
+      "case": "RM-RESTORE-001",
+      "status": "PASS",
+      "run_id": "20261127T184202-82748",
+      "duration_seconds": 13.405,
+      "criterion": "Both temporary daemons record restore started/completed; the off-screen helper returns to the visible area exactly once; minimized and hidden windows are not moved."
+    },
+    {
+      "case": "RM-RULES-001",
+      "status": "PASS", "run_id": "20261127T184314-83590", "duration_seconds": 10.179,
+      "criterion": "Success window lands in the target Space and slot with live membership only in the target; failure window reports out of range and stays in the source Space."
+    },
+    {
+      "case": "RM-RULES-002",
+      "status": "PASS", "run_id": "20261127T184129-82381", "duration_seconds": 9.247,
+      "criterion": "Daemon records the ignore decision as applied; the window never appears as a managed dump row while its live facts remain readable."
+    },
+    {
+      "case": "RM-RULES-003",
+      "status": "PASS", "run_id": "20261127T184140-82507", "duration_seconds": 0.962,
+      "criterion": "Invalid rule document falls back to the whole default config: targetHz is the default 60, not the 30 in the same file, and a readable config error names the offending field."
+    },
+    {
+      "case": "RM-RULES-004",
+      "status": "PASS", "run_id": "20261127T184326-83743", "duration_seconds": 10.608,
+      "criterion": "Rule moves the window to the target Space; rulesUndo returns moved with target_space equal to the source visible Space and clearedDecision; live membership returns to the source; active Space unchanged."
+    },
+    {
+      "case": "RM-RULES-005",
+      "status": "PASS", "run_id": "20261127T184343-84019", "duration_seconds": 13.875,
+      "criterion": "Visible startup window adopted to the target Space with ruleSource=startup; off-Space window stays notAdopted with the ADR-0034 note; minimized window deferred as not writable and dispatched once after restore."
+    },
+    {
+      "case": "RM-RULES-006",
+      "status": "PASS", "run_id": "20261127T184359-84247", "duration_seconds": 10.721,
+      "criterion": "With rules disabled, new windows become managed dump rows in both daemon generations and neither daemon log records a rule decision for them."
+    },
+    {
+      "case": "RM-AX-001",
+      "status": "PASS", "run_id": "20261127T184008-81243", "duration_seconds": 5.368,
+      "criterion": "All six Window Fact Change kinds observed; AX and CGWindowID resolve to the same helper window; zero observations after observer stop."
+    },
+    {
+      "case": "RM-DESKTOP-001",
+      "status": "PASS", "run_id": "20261127T184015-81322", "duration_seconds": 5.175,
+      "criterion": "Helper appears in enumeration and layer order with matching CG owner pid; constraints 320x200..900x700; active Space belongs to the display and membership agrees; pointer location finite."
+    },
+    {
+      "case": "RM-EVT-001",
+      "status": "PASS", "run_id": "20261127T184027-81506", "duration_seconds": 6.253,
+      "criterion": "Global and local mouse monitors installed; global mouse-down preserves Option; all three lifecycle events observed; launch registration re-emits the three existing windows."
+    },
+    {
+      "case": "RM-WRITE-001",
+      "status": "PASS", "run_id": "20261127T184035-81591", "duration_seconds": 6.455,
+      "criterion": "Both write requests land within domain tolerance after the request or its rewrite; the below-minimum request is clamped; writes do not change container geometry; both the normal and the small container select Snapshot Proxy."
+    },
+    {
+      "case": "RM-ENV-001",
+      "status": "PASS", "run_id": "20261127T184441-85155", "duration_seconds": 0.434,
+      "criterion": "Probe Accessibility granted; Screen Recording recorded; at least one active display; active Space in the managed set; permissions, host and topology recorded."
+    },
+    {
+      "case": "RM-CLEANUP-001",
+      "status": "PASS", "run_id": "20261127T184529-85770", "duration_seconds": 0.266,
+      "criterion": "No orphan helper, temporary bundle, temporary daemon socket or run lock; the desktop's manual checks also found no residue."
+    }
+  ],
+
+  "not_run_depends_on_space_switch": [
+    "RM-APP-001", "RM-RESCUE-001", "RM-PERF-001", "RM-FAIL-001",
+    "RM-VISUAL-001", "RM-VISUAL-002", "RM-VISUAL-003", "RM-VISUAL-004",
+    "RM-STAGE-001", "RM-DISPLAY-002", "RM-DISPLAY-005"
+  ],
+  "not_run_reason": "Skipped deliberately: depends on Space switch (blocked by the RM-SPACE-002 finding), or human-required with the owner absent. Skipping is recorded, not silently omitted.",
+
+  "human_required": {
+    "status": "待人工验收",
+    "note": "The owner was not present to verify; no human-required observation is claimed as PASS.",
+    "items": [
+      {"case": "RM-VISUAL-001", "requires": "multi-space, physical-input", "state": "not prepared — needs a second Space with the stand-in and a human at F3"},
+      {"case": "RM-VISUAL-002", "requires": "physical-input, visual-observation", "state": "not prepared — needs a real pointer over a split handle"},
+      {"case": "RM-VISUAL-003", "requires": "accessibility, input-monitoring, screen-recording, visual-observation", "state": "not prepared"},
+      {"case": "RM-VISUAL-004", "requires": "chrome, visual-observation", "state": "not prepared"},
+      {"case": "RM-STAGE-001", "requires": "stage_manager, system-settings", "state": "not prepared — Stage Manager must be toggled by a human"},
+      {"case": "RM-DISPLAY-002", "requires": "multi-display, physical-input", "state": "not prepared — needs physical plug/unplug"},
+      {"case": "RM-DISPLAY-005", "requires": "multi-display, visual-observation", "state": "not prepared"}
+    ]
+  },
+
+  "desktop_restore": {
+    "owner_daemon": "quit through Local IPC at 18:20 with the owner's approval; NOT restarted (the coordinator said to leave it stopped until told otherwise). Restore recipe recorded: cwd /Users/W/Workspace/Personal/spool, binary .build/product/spool run.",
+    "socket": "/tmp/spool.sock free",
+    "helpers_or_probe_residue": "none",
+    "space_8374": "appeared on its own mid-session (not created by this worker) and was left untouched",
+    "spaces_deleted": "none — no Space was created, so nothing was deleted",
+    "active_space_at_end": "1 (user) on E92F715F; the owner left the desktop on fullscreen 6627 and the failing RM-SPACE-002 runs could not restore it. Left on 1 deliberately so the failure evidence is not destroyed; the coordinator was told.",
+    "display_arrangement": "read only; never modified"
+  }
+}

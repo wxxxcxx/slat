@@ -35,13 +35,16 @@ Type: task
 
 ## 验收
 
-- [ ] 确定性套件在最终代码树上全部通过。
+Evidence: `.scratch/layer-model/evidence/real-machine-acceptance.json`
+
+- [x] 确定性套件在最终代码树上全部通过。(`a7964174`, dirty=false: build / check / swift 15 / cargo 1326 passed 0 failed / test-fast / test-contract / test-e2e)
 - [ ] `RM-FOCUS-001`、`RM-CAPTURE-001`、`RM-INPUT-001`、`RM-INPUT-002`、`RM-SPACE-001`、`RM-SPACE-002`、`RM-SPACE-003` 的结果按 evidence 契约记录；缺少 multi-space/multi-display 时按文档记 `BLOCKED`，不写成 `PASS`。
-- [ ] 遮挡行为符合「常驻物可被遮挡」的预期，且没有残留的不可见命中区。
-- [ ] 可见把手点击/拖动、被遮把手穿透、其余像素穿透与光标行为均通过人工观察。
-- [ ] maximized ring 的观感、边框可见性、cover-first、全屏 Space/菜单栏/Stage Manager 行为均通过人工观察。
-- [ ] Space 切换与错位重建不重绑、不闪空白。
-- [ ] 所有未执行的真机项保持未勾选并标 `待人工验收`/`BLOCKED`；Evidence 文件属于本 feature 目录。
+      — 已记录：FOCUS-001 PASS、CAPTURE-001 PASS、INPUT-001 PASS、SPACE-001 PASS、INPUT-002 `BLOCKED`（owner Chrome 遮挡 fixture handle）、SPACE-002 `FAIL`（daemon `switchSpace` 原生手势未落地）、SPACE-003 `BLOCKED`（拓扑不足）。因存在 `FAIL` 与非 `PASS`，本项整体未通过，保持未勾选。
+- [ ] 遮挡行为符合「常驻物可被遮挡」的预期，且没有残留的不可见命中区。`待人工验收`（自动侧证据：Input-002/Perf-002/Profile-001 中 Chrome 覆盖 handle 点后点击穿透到覆盖窗口）
+- [ ] 可见把手点击/拖动、被遮把手穿透、其余像素穿透与光标行为均通过人工观察。`待人工验收`
+- [ ] maximized ring 的观感、边框可见性、cover-first、全屏 Space/菜单栏/Stage Manager 行为均通过人工观察。`待人工验收`
+- [ ] Space 切换与错位重建不重绑、不闪空白。`待人工验收`；自动侧 `RM-SPACE-002` 当前为 `FAIL`，见上。
+- [x] 所有未执行的真机项保持未勾选并标 `待人工验收`/`BLOCKED`；Evidence 文件属于本 feature 目录。
 
 ## 测试范围
 
