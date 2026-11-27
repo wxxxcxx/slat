@@ -3153,8 +3153,47 @@ where
             self.engine.ensure_space(space);
             self.engine.switch_space(space);
         }
-        self.engine
-            .insert_dwindle(window_ids, display.visible_frame);
+        // The seed is the one admission point that runs before any window
+        // facts are in the model, so it has to read them here. A window the
+        // facts say cannot be tiled belongs in the Floating Layer from the
+        // first read; seeding it into a Slot is what let the Window Chain
+        // change length mid-case (RM-RECON-001). A window whose facts stay
+        // unreadable keeps the historical chain seed: ADR-0032 says a failed
+        // read is not a decision, and the reconcile corrects it once readable.
+        let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(window_ids);
+        self.engine.insert_dwindle(&tiling, display.visible_frame);
+        if let Some(space) = self.engine.current_space() {
+            for window_id in floating {
+                self.engine
+                    .insert_floating_into_initialized_space(space, window_id);
+            }
+        }
+    }
+
+    /// Split a probe seed into chain members and Floating Layer members.
+    ///
+    /// Only a readable fact can demote a window: a missing read is not a
+    /// window saying it cannot tile (ADR-0032), so it keeps the chain seed the
+    /// probe's fixture was built around.
+    #[cfg(debug_assertions)]
+    fn split_seed_windows_by_tiling_eligibility(
+        &self,
+        window_ids: &[WindowId],
+    ) -> (Vec<WindowId>, Vec<WindowId>) {
+        let mut tiling = Vec::new();
+        let mut floating = Vec::new();
+        for window_id in window_ids {
+            let eligible = match self.desktop.live_window(*window_id) {
+                Ok(Some(live)) if live.has_accessibility_facts() => live.is_tiling_eligible(),
+                Ok(Some(_)) | Ok(None) | Err(_) => true,
+            };
+            if eligible {
+                tiling.push(*window_id);
+            } else {
+                floating.push(*window_id);
+            }
+        }
+        (tiling, floating)
     }
 
     #[cfg(debug_assertions)]
@@ -3167,8 +3206,18 @@ where
             return;
         };
         self.engine.ensure_space(space);
-        self.engine
-            .insert_into_initialized_space(space, window_id, display.visible_frame);
+        // Same admission rule as the boot seed: an exact Space seed names a
+        // window before facts exist, so it reads them here instead of giving a
+        // Slot to a window that can never be tiled.
+        let (tiling, floating) = self.split_seed_windows_by_tiling_eligibility(&[window_id]);
+        for window_id in tiling {
+            self.engine
+                .insert_into_initialized_space(space, window_id, display.visible_frame);
+        }
+        for window_id in floating {
+            self.engine
+                .insert_floating_into_initialized_space(space, window_id);
+        }
     }
 
     fn retile_and_apply(&mut self) {
@@ -3957,7 +4006,15 @@ where
                 // the background chain, which the initialized-Space pass then
                 // finds if it already exists.
                 Ok(Some(spaces)) => {
-                    let was_floating = self.engine.is_floating_container(window_id);
+                    let was_floating = self.engine.is_floating_container(window_id)
+                        // A readable read that says this window cannot tile
+                        // sends it to the target's Floating Layer, not a Slot.
+                        // Inserting it into the chain here would grow the chain
+                        // around a window a later classification demotes, which
+                        // is the chain length change RM-RECON-001 depends on. A
+                        // read without AX facts keeps the old chain behaviour:
+                        // ADR-0032 says a failed read is not a decision.
+                        || (live.has_accessibility_facts() && !live.is_tiling_eligible());
                     let target = spool_domain::visible_space_for_window(inventory, &spaces)
                         .or_else(|| spaces.first().copied());
                     if let Some(target_space) = target {
