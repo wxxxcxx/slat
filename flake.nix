@@ -31,18 +31,11 @@
             overlays = [ rust-overlay.overlays.default ];
           };
 
-          # Pinned to Cargo.toml's `rust-version`. Bump both together.
-          # `rust-analyzer` is included because serena's semantic queries
-          # (find_referencing_symbols, rename_symbol) are backed by it, and the
-          # IDE/agent copy must match the compiler that checks the code.
-          rust = pkgs.rust-bin.stable."1.95.0".default.override {
-            extensions = [
-              "rust-analyzer"
-              "rust-src"
-              "rustfmt"
-              "clippy"
-            ];
-          };
+          # Single source of truth: rust-toolchain.toml. rustup reads it too, so
+          # the devshell and a bare `cargo` outside it agree on the version, and
+          # so does serena's rust-analyzer (it resolves through rustup first).
+          # Bump that file, not this one.
+          rust = pkgs.rust-bin.fromRustupToolchainFile ./rust-toolchain.toml;
 
           # nixpkgs ships typeshare 1.13.4 — the exact version
           # `scripts/check-typeshare-version` demands. Its own doctest is

@@ -57,7 +57,7 @@ shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` �
 
 | 工具 | 来源 | 版本锚点 |
 | --- | --- | --- |
-| `rustc` / `cargo` / `rustfmt` / `clippy` | rust-overlay 的 `stable.1.95.0` | `Cargo.toml` 的 `rust-version`；改版本时两处同步 |
+| `rustc` / `cargo` / `rustfmt` / `clippy` / `rust-analyzer` | rust-overlay，读 `rust-toolchain.toml` | `rust-toolchain.toml` 与 `Cargo.toml` 的 `rust-version` 必须一致；改版本时两处同步 |
 | `typeshare` | nixpkgs | 必须恰好 `1.13.4`，由 `scripts/check-typeshare-version` 校验 |
 | `python3` | nixpkgs | `scripts/*.py` 只用标准库 |
 | `ast-grep`、`ripgrep`、`jq` | nixpkgs | 仅用于检索与结构分析，不参与构建 |
@@ -92,7 +92,7 @@ serena 语义查询出现反常结果（找不到明明存在的符号、引用�
 $ rustup which rust-analyzer --version   # 必须是 1.95.0，和 Cargo.toml 的 rust-version 一致
 ```
 
-serena 启动 `rust-analyzer` 时**优先走 rustup**，其次才看 `PATH`（`solidlsp/language_servers/rust_analyzer.py`）。所以 devshell 里那份固定 1.95.0 的 RA 会被 rustup 的覆盖掉。两者版本不一致时，RA 的解析结果会和编译器不一致，语义查询就不可信了。修法是让 rustup 那个也指向 1.95.0（`rustup default 1.95.0`，或在项目里放 `rust-toolchain.toml`）。
+serena 启动 `rust-analyzer` 时**优先走 rustup**，其次才看 `PATH`（`solidlsp/language_servers/rust_analyzer.py`）。仓库根的 `rust-toolchain.toml` 已经把 rustup 钉在 1.95.0，所以正常情况下两边一致；万一对不上，说明有环境绕过了它（`rustup override`、`RUSTUP_TOOLCHAIN` 环境变量，或 devshell 外的旧 shell）。
 
 ## Verification
 
