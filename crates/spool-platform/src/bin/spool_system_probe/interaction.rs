@@ -1400,14 +1400,6 @@ fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         parent_rect: display.visible_frame,
         available_length: display.visible_frame.size.width,
     };
-    let local = |rect: Rect| {
-        Rect::new(
-            rect.origin.x - display.frame.origin.x,
-            rect.origin.y - display.frame.origin.y,
-            rect.size.width,
-            rect.size.height,
-        )
-    };
     // Bands and handles travel through the same panel; a band that covers the
     // handles keeps the panel frame large enough to draw them.
     let band = BackdropSurface {
@@ -1415,6 +1407,34 @@ fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         state: spool_domain::BackdropState::Focus,
         rect: display.visible_frame,
         corner_radius: 16.0,
+    };
+    // Engine-space union of the band and every handle: the expected panel frame.
+    let union = |rects: &[Rect]| -> Option<Rect> {
+        let mut rects = rects.iter().copied();
+        let first = rects.next()?;
+        Some(rects.fold(first, |left, right| {
+            let x = left.origin.x.min(right.origin.x);
+            let y = left.origin.y.min(right.origin.y);
+            let max_x = (left.origin.x + left.size.width).max(right.origin.x + right.size.width);
+            let max_y = (left.origin.y + left.size.height).max(right.origin.y + right.size.height);
+            Rect::new(x, y, max_x - x, max_y - y)
+        }))
+    };
+    let expected_panel_frame = union(&[band.rect, slot_handle, split_handle])
+        .ok_or_else(|| ProbeFailure::Failed("underlay contract fixture had no members".into()))?;
+    // The installed shape is expressed against the PANEL, not the display:
+    // `ShapeModel::desired` subtracts the panel frame, and the panel is the
+    // union of the band and every handle. Localising against `display.frame`
+    // instead differs by the menu-bar inset whenever the band is the visible
+    // frame (31pt on a standard menu bar), which is exactly what silently
+    // broke this assertion after 0f226a7f.
+    let local = |rect: Rect| {
+        Rect::new(
+            rect.origin.x - expected_panel_frame.origin.x,
+            rect.origin.y - expected_panel_frame.origin.y,
+            rect.size.width,
+            rect.size.height,
+        )
     };
     let show_handles = |underlay: &mut spool_platform::SystemUnderlay| {
         underlay.present(Some(space), std::slice::from_ref(&band));
@@ -1454,8 +1474,25 @@ fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         || panel.layer_count != 1
     {
         return Err(ProbeFailure::Failed(format!(
-            "underlay shape/layer mismatch: bands={} handles={} shape={:?}",
-            panel.layer_count, panel.handle_layer_count, panel.input_shape_rects
+            "underlay shape/layer mismatch: bands={} handles={} shape={:?} expected={:?}",
+            panel.layer_count,
+            panel.handle_layer_count,
+            panel.input_shape_rects,
+            [local(slot_handle), local(split_handle)]
+        )));
+    }
+    // The shape above is only meaningful if it was installed on the panel we
+    // computed it against. Pin the panel frame to that union so a panel on the
+    // wrong display, or one sized without a member, fails here instead of
+    // letting a drift hide inside a coincidentally-matching shape.
+    if (panel.frame.origin.x - expected_panel_frame.origin.x).abs() > 0.5
+        || (panel.frame.origin.y - expected_panel_frame.origin.y).abs() > 0.5
+        || (panel.frame.size.width - expected_panel_frame.size.width).abs() > 0.5
+        || (panel.frame.size.height - expected_panel_frame.size.height).abs() > 0.5
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "underlay panel frame {:?} is not the member union {:?}",
+            panel.frame, expected_panel_frame
         )));
     }
     let window_number = panel.window_number;
