@@ -835,7 +835,10 @@ impl UnderlayPanel {
         );
         window.setOpaque(false);
         window.setHasShadow(false);
-        window.setIgnoresMouseEvents(!handles_enabled);
+        // Stay mouse-transparent until `apply` has installed a matching shape.
+        // A window that accepts clicks before its shape is in place would eat
+        // every click over the panel frame.
+        window.setIgnoresMouseEvents(true);
         window.setBecomesKeyOnlyIfNeeded(true);
         window.setWorksWhenModal(true);
         window.setAcceptsMouseMovedEvents(true);
@@ -940,13 +943,12 @@ impl UnderlayPanel {
         }
         self.place_handles(presentation);
         if self.handles_enabled {
+            self.shape
+                .update(self.frame, handles.input_rects())
+                .map_err(UnderlayError::Shape)?;
+            // Only now may the panel accept clicks: the installed shape is
+            // the sole thing keeping non-handle pixels click-through.
             self.window.setIgnoresMouseEvents(false);
-            self.shape
-                .set_window_frame(self.frame)
-                .map_err(UnderlayError::Shape)?;
-            self.shape
-                .set_handles(handles.input_rects())
-                .map_err(UnderlayError::Shape)?;
         } else {
             self.window.setIgnoresMouseEvents(true);
         }
