@@ -37,13 +37,20 @@ Split Handle 与 Slot Drag Handle 画在普通窗口下方的 Underlay 里，不
 
 ## 验收
 
-- [ ] 一个 Space 的 Slot Drag Handle 与全部 Split Handle 都是 Underlay 内的 layer；Overlay 不再有把手 layer。
-- [ ] Underlay 的 input shape 恰好等于把手矩形并集（窗口局部、左上原点、points），绝不包含 band、拖拽轮廓或 maximized 边框；无把手时为空。
-- [ ] 空形状时整窗穿透；拖动期间形状冻结；mouse up 后按最新 placement 重算；这些都有确定性测试（沿用 `input_shape` 的纯函数与形状状态机）。
-- [ ] `SLSSetWindowEventShape` 装到 `BelowNormal` 窗口后，确定性代码路径不再假设 Floating；能力不可用时把手不绘制、不装形状并留诊断，不创建第二套 presenter。
-- [ ] daemon 的 fake presenter 仍观察到与今天相同的 placement 调用序列；只有绘制/输入目标改变。
-- [ ] 旧 overlay 把手测试若不适用，同一提交更新 `.scratch/rust-core-rewrite/test-ledger.toml` 并写明可执行替代 evidence。
-- [ ] `cargo test -p spool-platform`、`cargo test -p spool-daemon`、`cargo test -p spool-domain` 与 `./scripts/check` 通过。
+- [x] 一个 Space 的 Slot Drag Handle 与全部 Split Handle 都是 Underlay 内的 layer；Overlay 不再有把手 layer。
+      — `UnderlayPanel.slot_layer` / `split_layers`；`OverlayWindow` 只剩 `decorations`，`interactive_layer_count` / `shape_rects` / `present_slot_handle` / `present_split_handles` 全部删除；`overlay::tests` 不再引用把手。
+- [x] Underlay 的 input shape 恰好等于把手矩形并集（窗口局部、左上原点、points），绝不包含 band、拖拽轮廓或 maximized 边框；无把手时为空。
+      — `HandlePlan::input_rects` 是唯一来源，经 `ShapeModel::desired` → `window_local_rects`；`underlay::the_input_shape_is_exactly_the_handle_rectangles`、`a_handle_outside_every_band_expands_the_panel_frame`、`input_shape::no_handles_produce_an_empty_shape_that_passes_every_click_through`。
+- [x] 空形状时整窗穿透；拖动期间形状冻结；mouse up 后按最新 placement 重算；这些都有确定性测试（沿用 `input_shape` 的纯函数与形状状态机）。
+      — `ShapeModel` 冻结的是 mouse down 时的引擎坐标矩形，面板改 frame 只重新换算局部坐标；`input_shape::a_drag_freezes_the_shape_and_mouse_up_uses_the_latest_placements`、`a_frozen_gesture_follows_the_panel_and_still_ends_on_the_latest_placements`、`no_handles_produce_an_empty_shape_that_passes_every_click_through`。
+- [x] `SLSSetWindowEventShape` 装到 `BelowNormal` 窗口后，确定性代码路径不再假设 Floating；能力不可用时把手不绘制、不装形状并留诊断，不创建第二套 presenter。
+      — 面板是 `NSPanel` + `Borderless | NonactivatingPanel`，level 取 `presentation.focus.window_level`（`BelowNormal(1)`）；`input_shape` 只按 window number 安装，无层级假设。`SystemUnderlay::fail_handles` 与 `new_with_handles(handles_enabled: false)` 都清空把手、保持 `ignoresMouseEvents`、写 `desktop` 诊断；probe 的 fail-closed 分支断言 band 仍绘制、把手数 0、形状空。真机是否真的生效见真机项。
+- [x] daemon 的 fake presenter 仍观察到与今天相同的 placement 调用序列；只有绘制/输入目标改变。
+      — `SharedInteraction` 仍逐条转发 `update_slot_drag_handle_for_space` / `update_split_handles_for_space` / `clear_interaction_presentation` / `retain_split_handle_spaces` / `set_cursor`，只是目标改为 `SharedUnderlay`；`cargo test -p spool-daemon` 532 全绿（含所有 `RecordingInteraction` 断言）。
+- [x] 旧 overlay 把手测试若不适用，同一提交更新 `.scratch/rust-core-rewrite/test-ledger.toml` 并写明可执行替代 evidence。
+      — suite `overlayplacementtests-1` 记录两条被搬走的 identity（`the_pill_keeps_the_previous_per_window_geometry`、`the_panel_frame_is_the_union_of_its_layers`）与新的 `underlay::the_pill_keeps_the_previous_per_window_geometry` / `underlay::the_panel_frame_is_the_union_of_its_bands`。
+- [x] `cargo test -p spool-platform`、`cargo test -p spool-daemon`、`cargo test -p spool-domain` 与 `./scripts/check` 通过。
+      — 204 + 91 / 532 / 301，`./scripts/check` exit 0。见 `evidence-05.json`。
 
 ## 测试范围
 
@@ -64,3 +71,27 @@ cargo test -p spool-domain
 ## 执行说明
 
 从干净 worktree 起步；只跑相关 crate。真实命中行为不能由纯函数测试替代，真机项保持 `待人工验收`。提交前 `./scripts/check`。
+
+## Answer（实现记录）
+
+### 绘制 → 输入对照
+
+| 把手 | 迁移前：画在哪 | 迁移前：怎么收输入 | 迁移后：画在哪 | 迁移后：怎么收输入 | 只能真机证明的部分 |
+| --- | --- | --- | --- | --- | --- |
+| Slot Drag Handle | `OverlayWindow.slot_layer`（Floating overlay，窗口之上） | 同一 overlay 的私有 input shape（Floating 窗口号） | `UnderlayPanel.slot_layer`（`BelowNormal(1)` 面板，窗口之下） | Underlay 面板的私有 input shape，矩形 = 当前 Space 的 handle 集合 | 可见像素点击是否真的开始拖动、被窗口盖住时是否真的落到覆盖窗口 |
+| Split Handle ×N | `OverlayWindow.splits`（Floating overlay） | 同上 | `UnderlayPanel.split_layers`（按 `SplitHandleKey` 复用） | 同上 | 同上，外加 hover 光标不粘 |
+| 拖拽轮廓 / 目标高亮 | Overlay decorations | 无输入 | 不变（Overlay decorations） | 无输入 | — |
+| band（focus/drag/splitResize） | Underlay layer | 无输入 | 不变 | 无输入（永不进 shape） | — |
+| maximized 边框 | Overlay decoration | 无输入 | 不变（票 04） | 无输入 | — |
+
+### 形状语义
+
+- 形状 = `HandlePlan::input_rects()` 的窗口局部左上并集，**只有** Slot Drag Handle 与 Split Handle；band、decoration 不参与。
+- 冻结：mouse down 记下当时的引擎坐标矩形集合，直到 mouse up；期间 placement 变化不缩小形状，面板 frame 变化只重新换算局部坐标（可见把手不会跟着面板滑走）。`set_cursor(Arrow)`（Space 切换 / 暂停）会释放冻结。
+- 面板在装好形状之前保持 `ignoresMouseEvents`，避免「先收点击、后装形状」的窗口期吃掉整屏点击；形状安装失败则 `fail_handles`：清空所有把手、面板改为穿透、写 `desktop` Error 诊断，band 继续绘制。
+- 被窗口覆盖的判定不再由 shape 单独承担：daemon 只在 `PointerOrigin::Local`（点击真的落在 Spool 窗口上）时才 arm Split Handle / Slot Drag；落到覆盖窗口的点击是 Global，不会 start 手势。这条是确定性可测的部分，真机命中仍需人工确认。
+
+### 已知边界
+
+- 光标仍由 daemon 的 pointer hit test 决定，没有新增「被窗口盖住」的判定分支：盖住时是否还显示 resize 光标（直到窗口真的吃掉事件产生 Global 事件才恢复）由真机项确认观感。
+- 系统探针（`spool-system-probe`）的 `verify_underlay_contract` 里 hit test 部分是 WindowServer 回答的，属于真机项；layer 数、形状、resident pause、fail-closed 是确定性 AppKit 读取。

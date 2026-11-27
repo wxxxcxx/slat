@@ -1,0 +1,56 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/layer-model/issues/05-handle-input-in-underlay.md",
+  "outcome": "PASS",
+  "runtime_commit": "109ea592",
+  "note": "Deterministic only; no desktop run. Split Handle and Slot Drag Handle drawing plus the private input shape moved from the Floating Overlay onto the per-Space BelowNormal(1) Underlay panel. The four real-machine items stay 待人工验收 for ticket 07.",
+  "commands": [
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "lib 204 passed (base 194 model flow, 203 mid-ticket; +10 handle/shape tests, 1 renamed band-frame test), probe/bin 91 passed, standin_first_present_band harness PASS"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "532 passed (base 531; +1 a_click_delivered_elsewhere_does_not_start_a_handle_gesture)"
+    },
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "301 passed, unchanged"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "workspace boundary, ledger, IPC schema, doc contracts, real-machine preflight, desktop lock and hook tests all green"
+    }
+  ],
+  "test_counts": {
+    "spool-platform_tests_base_eddf253a": 285,
+    "spool-platform_tests_now": 295,
+    "spool-daemon_tests_base_eddf253a": 531,
+    "spool-daemon_tests_now": 532,
+    "spool-domain_tests_base_eddf253a": 301,
+    "spool-domain_tests_now": 301,
+    "explanation": "spool-platform gained handle planning, panel-frame, layer-order and shape-freeze tests; two overlay tests moved (overlay::the_pill_keeps_the_previous_per_window_geometry -> underlay::the_pill_keeps_the_previous_per_window_geometry; overlay::the_panel_frame_is_the_union_of_its_layers and underlay::the_panel_frame_is_the_union_of_its_layers -> underlay::the_panel_frame_is_the_union_of_its_bands), recorded in .scratch/rust-core-rewrite/test-ledger.toml suite overlayplacementtests-1.",
+    "spool-platform_note": "295 = 204 lib + 91 probe/bin"
+  },
+  "deterministic_assertions": [
+    "the handle set is exactly the Slot Drag Handle plus every Split Handle rectangle, and no band, drag outline or maximized border ever joins it (underlay::the_input_shape_is_exactly_the_handle_rectangles)",
+    "no handles means an empty shape, which installs the off-window region and passes every click through (input_shape::no_handles_produce_an_empty_shape_that_passes_every_click_through)",
+    "a mouse-down freezes the shape in screen space; mouse-up recomputes from placements that arrived during the drag (input_shape::a_drag_freezes_the_shape_and_mouse_up_uses_the_latest_placements, a_frozen_gesture_follows_the_panel_and_still_ends_on_the_latest_placements)",
+    "handle layers sit above every band layer (underlay::handle_layers_sit_above_every_band_layer)",
+    "a handle outside every band grows the panel frame; bands-only and handles-only Spaces still get a panel, an empty Space does not (underlay::a_handle_outside_every_band_expands_the_panel_frame)",
+    "same-key Split Handles and an unchanged Slot placement reuse their layers (underlay::an_unchanged_split_set_reuses_every_layer)",
+    "a click the WindowServer delivered to another window (Global origin) arms neither the Split Handle nor the Slot Drag, and writes no geometry (engine_host::tests::a_click_delivered_elsewhere_does_not_start_a_handle_gesture)",
+    "the panel stays mouse-transparent until a matching shape is installed, and a failed shape disables every handle and makes the panel click-through while bands keep drawing (underlay::fail_handles + probe fail-closed branch)"
+  ],
+  "needs_real_machine": [
+    "clicking a visible handle pixel starts the Slot Drag / Split Handle drag, and the drag may leave the handle and end normally",
+    "handle pixels covered by a normal or floating window do not respond and the click lands on the covering window; the rest of the screen passes through",
+    "hover still yields the right resize cursor and does not stick; clicking a handle does not steal keyboard focus from the app below",
+    "SLSSetWindowEventShape really takes effect on a BelowNormal(1) window, not only on the Floating self-check window"
+  ],
+  "real_machine": "pending: every item above needs a live desktop session and stays 待人工验收 under ticket 07. The deterministic suite proves the shape's contents, its freeze/clear transitions, the layer ownership and the fail-closed path; it cannot prove that the WindowServer honours the private shape on a below-normal window or that covered pixels reach the covering window."
+}
