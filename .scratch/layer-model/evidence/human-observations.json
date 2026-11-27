@@ -1,0 +1,94 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/layer-model/issues/07-real-machine-acceptance.md",
+  "note": "Owner-driven human-required observations for ticket 07. Each entry records the owner's own verdict; no agent wrote or inferred a PASS. Cases not listed here are not run. RM-FAIL-001 is deliberately out of scope for this round (it needs TCC changes).",
+  "run_date": "2026-11-27",
+  "host": {
+    "macos_version": "27.0.1",
+    "macos_build": "26A434",
+    "architecture": "arm64",
+    "hostname": "orca"
+  },
+  "git": {
+    "commit": "9186853482718abcd6fef1668f76c04410b33eee",
+    "dirty": false
+  },
+  "ordering": [
+    "RM-VISUAL-002",
+    "RM-VISUAL-003",
+    "RM-VISUAL-001",
+    "RM-DISPLAY-005",
+    "RM-VISUAL-004",
+    "RM-STAGE-001",
+    "RM-DISPLAY-002"
+  ],
+  "observations": [
+    {
+      "case": "RM-VISUAL-002",
+      "title": "Physical cursor, animation, flicker, and material",
+      "verdict": "FAIL",
+      "owner_words": "一二 失败，三成功",
+      "steps": [
+        {
+          "step": 1,
+          "observation": "vertical split handle cursor",
+          "result": "FAIL"
+        },
+        {
+          "step": 2,
+          "observation": "horizontal split handle cursor",
+          "result": "FAIL"
+        },
+        {
+          "step": 3,
+          "observation": "material / flicker / layering",
+          "result": "PASS"
+        }
+      ],
+      "observed_at": "2026-11-27T21:38:02+08:00",
+      "verified_at": "2026-11-27T21:38:02+08:00",
+      "run_id": "20261127T211200-90936",
+      "prepare_run_id": "20261127T211200-90936",
+      "evidence": [],
+      "evidence_note": "No screenshot or recording was attached. A FAIL does not require one, and no capture was taken during the observation, so none was fabricated.",
+      "fixture": {
+        "description": "The owner's own tiled Ghostty/WeChat windows on the main display (Mi Monitor, E92F715F-CCDC-44E8-9CFF-F80F7B16005A, 1920x1080). A temporary daemon tiled them so real Split Handles existed between the owner's windows. No extra helper windows were created.",
+        "fixture_driver": "owner/coordinator — the worker's own helper-window fixture was torn down before the observation and the owner drove this one",
+        "extra_helper_windows": false
+      },
+      "scope_note": "The owner reported that steps 1 and 2 failed but did not describe which cursor shape actually appeared. This record therefore claims only that the cursor-direction check FAILED for both the vertical and horizontal Split Handle; it makes no claim about the observed cursor.",
+      "follow_up": "Cursor direction on Split Handles is an unreported defect, recorded here and NOT fixed. Investigating it is a separate ticket."
+    }
+  ],
+  "not_run": [
+    {
+      "case": "RM-VISUAL-003",
+      "reason": "not-run in this round — pending owner session"
+    },
+    {
+      "case": "RM-VISUAL-001",
+      "reason": "not-run in this round — pending owner session"
+    },
+    {
+      "case": "RM-DISPLAY-005",
+      "reason": "not-run in this round — pending owner session"
+    },
+    {
+      "case": "RM-VISUAL-004",
+      "reason": "not-run in this round — pending owner session"
+    },
+    {
+      "case": "RM-STAGE-001",
+      "reason": "not-run in this round — pending owner session"
+    },
+    {
+      "case": "RM-DISPLAY-002",
+      "reason": "not-run in this round — pending owner session"
+    },
+    {
+      "case": "RM-FAIL-001",
+      "reason": "out of scope for this round by design — requires stepwise TCC permission changes and is scheduled separately"
+    }
+  ],
+  "desktop_restore": "The coordinator restored the desktop before this record was written. This agent did not start, stop, or touch any daemon or window while recording."
+}
