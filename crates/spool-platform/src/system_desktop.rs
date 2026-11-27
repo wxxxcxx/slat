@@ -205,6 +205,18 @@ impl SystemDesktop {
         super::cg::enumerate_all()
     }
 
+    /// The WindowServer's on-screen window records with no managed-window size
+    /// filter.
+    ///
+    /// [`WindowReading::window_rects`](crate::WindowReading::window_rects)
+    /// intentionally hides anything under 50 pt, which also hides the
+    /// per-Space menu bar (`layer` 24, ~24 pt tall). The animation probe has
+    /// to sample exactly that window, so it needs the unfiltered on-screen
+    /// list. This is a read: it never caches or mutates.
+    pub fn on_screen_window_records(&self) -> Result<Vec<Window>, ReadError> {
+        super::cg::enumerate_on_screen()
+    }
+
     /// One window's Accessibility facts, read directly for a window the caller
     /// already named.
     ///

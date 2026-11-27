@@ -499,6 +499,43 @@ fn stretch_group_steps_for_direction(direction: f64, steps: usize) -> Vec<DockSw
     events
 }
 
+/// Delay before each event of a stretch switch, one entry per built event.
+///
+/// The whole switch is paced against a single cumulative deadline inside one
+/// `duration_ms` window, exactly like the prototype: group 1 spreads
+/// `began → ended` across T, and every later group waits [`STRETCH_GROUP_GAP`]
+/// and then posts immediately because the shared deadline has already passed.
+/// So `delta=2` costs about `T + 30 ms`, not `2T`; the configured duration is
+/// never multiplied by delta.
+///
+/// This is pure scheduling arithmetic (posting time is not modelled); the
+/// caller paces each real event against the accumulated deadline so real
+/// posting overhead does not stretch the window either.
+fn stretch_pacing(delta: isize, duration_ms: u32) -> Vec<Duration> {
+    let steps = stretch_step_count(duration_ms);
+    let per_group = steps + 2;
+    let groups = delta.unsigned_abs();
+    let mut delays = Vec::with_capacity(groups * per_group);
+    let mut scheduled = Duration::ZERO;
+    for group in 0..groups {
+        for index in 0..per_group {
+            let target =
+                Duration::from_millis((index as u64 * u64::from(duration_ms)) / (steps as u64 + 1));
+            // The gap before a later group belongs to that group's first
+            // event, so there is exactly one delay per built event.
+            let gap = if index == 0 && group > 0 {
+                STRETCH_GROUP_GAP
+            } else {
+                Duration::ZERO
+            };
+            let wait = gap + target.saturating_sub(scheduled + gap);
+            delays.push(wait);
+            scheduled += wait;
+        }
+    }
+    delays
+}
+
 /// The full event sequence for one switch. `instant` (and a zero-duration
 /// `stretch`) keeps the original began → changed → ended triplet per Space.
 #[cfg(test)]
@@ -551,8 +588,9 @@ fn post_native_space_gesture_instant(delta: isize) -> bool {
     true
 }
 
-/// A stretch switch: every Space gets its own full sequence, paced at 16 ms
-/// per step and separated from the next group by 30 ms.
+/// A stretch switch: one event sequence per Space, all paced against a single
+/// `duration_ms` deadline (so delta=2 does not double the animation) with a
+/// 30 ms gap before each later group.
 fn post_native_space_gesture(delta: isize, duration_ms: u32) -> bool {
     if delta == 0 {
         return true;
@@ -563,17 +601,17 @@ fn post_native_space_gesture(delta: isize, duration_ms: u32) -> bool {
     let Some(built) = build_gesture_pairs(stretch_swipe_steps(delta, duration_ms)) else {
         return false;
     };
-    let steps = stretch_step_count(duration_ms);
-    for (index, (dock, companion)) in built.into_iter().enumerate() {
-        let in_group = index % (steps + 2);
-        if in_group == 0 && index > 0 {
-            // Each Space gets its own full sequence, with a 30 ms gap between
-            // groups; the configured duration is not multiplied by delta.
-            std::thread::sleep(STRETCH_GROUP_GAP);
-        } else if in_group > 0 {
-            // The prototype paced each event at i * T / (steps + 1); with
-            // steps = round(T / 16) this is ~16 ms per step.
-            std::thread::sleep(STRETCH_STEP_INTERVAL);
+    // Pace against the wall clock since the first post, not by summing nominal
+    // sleeps: real posting overhead must not push a later group past the
+    // shared deadline and stretch the whole switch.
+    let delays = stretch_pacing(delta, duration_ms);
+    let started = std::time::Instant::now();
+    let mut scheduled = Duration::ZERO;
+    for ((dock, companion), delay) in built.into_iter().zip(delays) {
+        scheduled += delay;
+        let elapsed = started.elapsed();
+        if scheduled > elapsed {
+            std::thread::sleep(scheduled - elapsed);
         }
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&dock));
         CGEvent::post(CGEventTapLocation::SessionEventTap, Some(&companion));
@@ -886,7 +924,7 @@ mod tests {
         DockSwipeStep, LEFT_ARROW_KEYCODE, RIGHT_ARROW_KEYCODE, STRETCH_GROUP_GAP,
         STRETCH_STEP_INTERVAL, SWIPE_PHASE_BEGAN, SWIPE_PHASE_CHANGED, SWIPE_PHASE_ENDED,
         dock_swipe_steps, fixed_16_16, menu_bar_is_stale, native_space_gesture_delta,
-        raw_iohid_payload, readback_settled, space_shortcut, stretch_step_count,
+        raw_iohid_payload, readback_settled, space_shortcut, stretch_pacing, stretch_step_count,
     };
     use objc2_core_graphics::CGEventFlags;
     use spool_domain::{
@@ -1103,9 +1141,53 @@ mod tests {
         }
     }
 
+    /// The whole stretch switch runs inside one `T` window, so delta=2 costs
+    /// about `T + 30 ms` instead of `2T`. This pins the real-machine failure
+    /// where two full T-paced groups took 751–794 ms for T=250: the shared
+    /// deadline is what the prototype measured at 344 ms.
+    #[test]
+    fn stretch_paces_one_group_per_space_inside_a_single_duration_window() {
+        use std::time::Duration;
+        for duration_ms in [120u32, 250, 400] {
+            let single = stretch_pacing(1, duration_ms);
+            let double = stretch_pacing(2, duration_ms);
+            let total = |delays: &[Duration]| delays.iter().copied().sum::<Duration>();
+            // Group 1 spreads the whole duration across began + ticks + ended.
+            assert_eq!(
+                total(&single),
+                Duration::from_millis(u64::from(duration_ms))
+            );
+            // Group 2 waits only the inter-group gap: its ticks are not paced
+            // against a second duration window.
+            assert_eq!(
+                total(&double),
+                Duration::from_millis(u64::from(duration_ms)) + STRETCH_GROUP_GAP
+            );
+            assert!(
+                total(&double) < total(&single) * 3 / 2,
+                "delta=2 must not multiply the duration: {double:?}"
+            );
+            assert_eq!(
+                double.len(),
+                single.len() * 2,
+                "still one full sequence per Space"
+            );
+            // Every later group starts after the gap and then bursts: only its
+            // first event waits, because the shared deadline already passed.
+            let per_group = single.len();
+            assert_eq!(double[per_group], STRETCH_GROUP_GAP);
+            assert!(
+                double[per_group + 1..]
+                    .iter()
+                    .all(|delay| *delay == Duration::ZERO),
+                "the second group is not re-paced across another duration window"
+            );
+        }
+    }
+
     /// delta=2, T=250 sends two complete 18-event groups, not one sequence
     /// with double the steps or twice the duration. The 30 ms gap between
-    /// groups and the ~16 ms per-step pacing are delivery conventions.
+    /// groups and the single shared pacing window are delivery conventions.
     #[test]
     fn stretch_delta_two_sends_two_full_groups_with_a_thirty_millisecond_gap() {
         use spool_domain::SpaceSwitchAnimation;

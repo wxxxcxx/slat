@@ -1542,9 +1542,30 @@ fn run_selected_case(
                 )));
             }
             let spaces = inventory.iter().map(|info| info.id).collect::<Vec<_>>();
-            let source = display.current_space.ok_or_else(|| {
-                ProbeFailure::Failed("active display has no current Space".into())
-            })?;
+            // The scenario matrix switches with delta -1, +1 and +2 from a
+            // single source, so the source must be an ordinary user Space
+            // whose managed neighbours in those directions are ordinary too.
+            // The canonical first user Space is not usable in general: it has
+            // no predecessor, and a fullscreen Space can sit directly after
+            // it. Pick the first ordinary user Space that satisfies the whole
+            // matrix instead of assuming adjacency; no candidate is BLOCKED.
+            let source = (0..spaces.len())
+                .filter(|index| user_spaces.contains(&spaces[*index]))
+                .find(|index| {
+                    [-1i32, 1, 2].iter().all(|delta| {
+                        let neighbour = *index as i32 + delta;
+                        neighbour >= 0
+                            && spaces
+                                .get(neighbour as usize)
+                                .is_some_and(|target| user_spaces.contains(target))
+                    })
+                })
+                .map(|index| spaces[index]);
+            let Some(source) = source else {
+                return Ok(ProbeOutcome::Skipped(format!(
+                    "RM-SPACE-003 requires a user Space with ordinary neighbours at delta -1/+1/+2; managed order {spaces:?}, user Spaces {user_spaces:?}"
+                )));
+            };
             space_animation_probes::probe_space_animation_modes(
                 desktop,
                 display,
