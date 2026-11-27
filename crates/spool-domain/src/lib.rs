@@ -133,7 +133,10 @@ pub use rules::{
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
 };
-pub use standin::{SnapshotTarget, StandIn, StandInContent, StandInPresenter};
+pub use standin::{
+    SnapshotTarget, StandIn, StandInContent, StandInLanding, StandInLandingFacts, StandInPresenter,
+    StandInWrite, stand_in_landing,
+};
 pub use standin_controls::{
     ControlAvailability, StandInControl, StandInControlAction, StandInControlCapabilities,
     StandInControlClusterLayout, StandInControlMenuAction, StandInControlMenuItem,

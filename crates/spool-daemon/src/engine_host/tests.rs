@@ -19463,6 +19463,8 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
         Box::new(platform),
         Box::new(NoopSnapshotRuntime),
         Box::new(NoopWriter),
+        Box::new(ScriptedDesktop::default()),
+        Box::new(ScriptedDesktop::default()),
     );
     managed.present(
         WindowId(1),
@@ -19514,6 +19516,8 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
         Box::new(RecordingPlatformPresenter::default()),
         Box::new(runtime.clone()),
         Box::new(writer),
+        Box::new(ScriptedDesktop::default()),
+        Box::new(ScriptedDesktop::default()),
     );
     managed.present(
         WindowId(1),

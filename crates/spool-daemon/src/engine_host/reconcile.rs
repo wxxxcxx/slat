@@ -670,10 +670,11 @@ where
         self.confirm_appeared_writes(now);
         self.poll_session_window_set_if_due();
         // A Maximize layout pass keeps the target's stand-in for one frame.
-        // Dismiss it here, before the reconcile gate: waiting for another
-        // Maximize pass would leave the cover above the real window for as long
-        // as the AX snapshot stays invalidated.
-        self.dismiss_pending_maximize_standin();
+        // Settle it here from live facts, before the reconcile gate: waiting
+        // for another Maximize pass would leave the cover above the real window
+        // for as long as the AX snapshot stays invalidated, while hiding it
+        // unconditionally would expose a hole when the window cannot be shown.
+        self.settle_pending_maximize_standins();
         // Confirmation and the bounded button fallback for a dispatched control
         // action ride the engine loop, never the pointer path. Run before the
         // grace expiry so a due fallback is pressed while its action still owns

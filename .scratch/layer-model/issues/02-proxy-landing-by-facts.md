@@ -1,6 +1,6 @@
 # 02 — Proxy 结束状态由事实决定
 
-Status: ready-for-agent
+Status: ready-for-human
 Blocked by: 01 — 通用 Proxy 窗口骨架
 Requires: none
 
@@ -58,3 +58,52 @@ cargo test -p spool-platform
 ## 执行说明
 
 从干净 worktree 起步；只跑相关 crate。不要顺手改动画路线（#109）或画板层级。若发现某个 `dismiss` 调用点无法用现有事实判定，记录为 `KeepShown` 并在 Answer 说明，不要猜。
+
+## Answer
+
+实现结果：领域纯函数决定落点，daemon 在「呈现结束」处按事实 `settle`，平台把 `Hide` 实现成保留实例的 `orderOut`。
+
+### 领域
+
+`crates/spool-domain/src/standin.rs`：
+
+- `StandInLanding { Hide, KeepShown }`
+- `StandInWrite { Written, Rejected, ApplicationClamped }`，`StandInWrite::from_layout_status` 从 `LayoutWindowStatus` 映射（`Skipped(ApplicationClamped)` 单独成支，其余 Skip/Reject 一律 `Rejected`，因为「没有写入」不是「窗口已到位」）。
+- `StandInLandingFacts { live, target, window_spaces, displays, write }`，每个读取都是 `Option`，`None` = 读不到。
+- `stand_in_landing(&facts)`：写落地 → live 可读且未最小化/隐藏 → live frame 与 target 在容差内 → owner display 存在且 target 落在其 `visible_frame`（复用 `restore::frame_is_visible`）→ 目标 Space 在当前 Visible Space 集合中（复用 `display::visible_space_for_window`）。任一不成立（含读取失败）即 `KeepShown`。
+
+### 调用点分类
+
+| 调用点 | 走向 | 理由 |
+| --- | --- | --- |
+| `engine_host.rs` `settle_pending_maximize_standins`（原 `dismiss_pending_maximize_standin`） | **settle** | 真正的「一次呈现结束」：Maximize pass 写成功真实窗口后保留一帧的 cover。写入结果取自 `LayoutPassReport.window_results`；`KeepShown` 留在待办表、下一 tick 用最新写入结果重试。 |
+| `engine_host.rs:2386` container move 后 | dismiss | Space 归属改变，代理必须在新 Space 重建（ADR-0024）。 |
+| `engine_host.rs:3863` Space 归属变化 | dismiss | 窗口离开本 Space，原代理绑定失效。 |
+| `engine_host.rs:4965` `commit_rule_move` | dismiss | 规则把窗口移到另一个 Space。 |
+| `engine_host.rs:5554` 规则 undo | dismiss | 窗口移回，源 Space 代理过期。 |
+| `engine_host.rs:6287` `forget_windows_from_other_spaces_and_dismiss` | dismiss | 同上，Space 归属变化。 |
+| `reconcile.rs:259` appeared-window park 写入被拒 | dismiss | 停放写入失败：cover 没有有效目标，真实窗口仍停在打开位置，继续占位反而制造空洞。 |
+| `reconcile.rs:647` / `engine_host.rs:930` `dismiss_all` | dismiss | 暂停 / Stage Manager 暂停，没有进行中的呈现。 |
+| `standin_space.rs:388` `dismiss_misplaced_standin` | dismiss | Space/frame 错位，显式销毁后重建（ADR-0024）。 |
+| `standin_space.rs:481` rebuild 前 | dismiss | 重建前退休旧实例。 |
+| `standin_host.rs` `retain_presented` | dismiss | 对象不再受管 / 平铺关闭。 |
+| shutdown `dismiss_all` + `retire_all` | dismiss / retire | 显式拆除。 |
+
+### 平台
+
+`SystemStandInPresenter::settle`：`Hide` → 关闭菜单、丢弃替身内容、`ProxyRegistry::hide`（`orderOut`，保留实例与窗口号）；`KeepShown` → `keep_shown`（不重建、不重新 order-in，避免 ADR-0024 的 Space 重绑）。`dismiss` 仍是 retire，Space 重建路径不受影响（票 01 的边界保留）。
+
+### 与票面取舍
+
+- `dismiss` 保持 retire（票 01 的 Answer 明确把「常驻化」留给后续 Space 重绑工作）；`settle` 的 `Hide` 是第一条走 `hide` 的生产路径，因此「替身结束」不再销毁窗口，而「对象消失 / Space 移动 / 暂停 / shutdown」仍销毁。
+- `KeepShown` 不重放 `present`：cover 的 frame 与内容已由上一次 `present` 写好，重放只会多一次 `orderFrontRegardless`（且对非 `CanJoinAllSpaces` 代理有重绑风险）。「必要时更新 frame」在本次唯一的 settle 调用点不成立，故实现为空操作；若将来有调用点在结束前改过目标，应在那里显式 `present`。
+
+### 验收
+
+- [x] 纯函数表驱动覆盖：Space 不可见、frame 屏外、最小化、隐藏、写入拒绝、`ApplicationClamped`、live frame 与目标不符、读取失败；仅全「能」为 `Hide`（6 个测试）。
+- [x] 读取失败与 `None` 一律 `KeepShown`，有专门断言（`unreadable_facts_are_never_read_as_success`、`a_space_no_display_lists_keeps_the_proxy_shown`）。
+- [x] daemon fake 断言：`KeepShown` 不调用 `presenter.dismiss` 且不重新 present（窗口不重建），`Hide` 调用 `presenter.dismiss`（`settle_hides_...`、`settle_keeps_...` 表驱动 11 例）。
+- [x] 对象消失、Space 移动、暂停、shutdown 仍走 `dismiss`/`retire`（上表，调用点未改）。
+- [x] 现有替身/布局/reconcile 测试通过；调用点分类表见上。
+- [x] `./scripts/check` 通过（`scripts/check-workspace` 的 domain façade 期望同步为多行 `pub use standin::{`）。
+- [ ] 待人工验收：目标窗口在另一 Space / 最小化 / 屏外时，结束呈现后代理仍占位；真实窗口恢复可显示后下一次呈现正常隐藏。（归入 07，本票保持未勾选。）

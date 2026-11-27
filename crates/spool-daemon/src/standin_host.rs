@@ -2,8 +2,9 @@
 
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent, ThreadedSnapshotWorker};
 use spool_domain::{
-    Capture, DiagnosticsReporting, Rect, SnapshotTarget, StandIn, StandInContent,
-    StandInControlsPresentation, StandInPresenter, WindowId, WindowReading, WindowWriting,
+    Capture, DiagnosticsReporting, DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn,
+    StandInContent, StandInControlsPresentation, StandInLanding, StandInLandingFacts,
+    StandInPresenter, StandInWrite, WindowId, WindowReading, WindowWriting, stand_in_landing,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +53,16 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     fn stop(&mut self);
     fn drain_events(&mut self);
     fn dismiss_all(&mut self);
+    /// Settle a finished presentation from live facts (ADR-0038 §5).
+    ///
+    /// `Hide` withdraws the cover; `KeepShown` leaves it up because the real
+    /// window cannot be shown at the target (or that cannot be proven). The
+    /// returned landing lets the caller retry a `KeepShown` on a later pass.
+    /// Presenters without fact ports fall back to dismissal.
+    fn settle(&mut self, window_id: WindowId, _write: StandInWrite) -> StandInLanding {
+        self.dismiss(window_id);
+        StandInLanding::Hide
+    }
     /// Destroy the platform proxy windows after the shutdown pass has hidden
     /// them. Pause/Stage Manager paths keep using `dismiss_all` (hide only).
     fn retire_all(&mut self) {}
@@ -105,6 +116,11 @@ pub(crate) struct ManagedStandIns {
     presenter: Box<dyn StandInPresenter>,
     snapshots: Box<dyn SnapshotRuntime>,
     writer: Box<dyn WindowWriting>,
+    /// Live window facts for the landing decision (`settle`). Read failures
+    /// keep the cover up, so no fact is ever inferred from absence.
+    window_reading: Box<dyn WindowReading>,
+    /// Display and Space facts for the landing decision.
+    display_reading: Box<dyn DisplayAndSpaceReading>,
     presented_rects: BTreeMap<WindowId, Rect>,
     snapshot_targets: BTreeMap<WindowId, (u64, SnapshotTarget)>,
     active_worker_targets: BTreeSet<WindowId>,
@@ -122,11 +138,15 @@ impl ManagedStandIns {
         presenter: Box<dyn StandInPresenter>,
         snapshots: Box<dyn SnapshotRuntime>,
         writer: Box<dyn WindowWriting>,
+        window_reading: Box<dyn WindowReading>,
+        display_reading: Box<dyn DisplayAndSpaceReading>,
     ) -> Self {
         Self {
             presenter,
             snapshots,
             writer,
+            window_reading,
+            display_reading,
             presented_rects: BTreeMap::new(),
             snapshot_targets: BTreeMap::new(),
             active_worker_targets: BTreeSet::new(),
@@ -140,6 +160,20 @@ impl ManagedStandIns {
     fn next_generation(&mut self) -> u64 {
         self.next_generation = self.next_generation.wrapping_add(1).max(1);
         self.next_generation
+    }
+
+    /// Drop every fact this wrapper keeps about one presentation. Returns
+    /// whether a stand-in was actually presented and therefore needs the
+    /// presenter to take it off screen.
+    ///
+    /// Shared by `dismiss` (the object is gone, moved Space, paused or shut
+    /// down) and `settle`'s `Hide` branch (the real window is provably there).
+    fn forget_presentation(&mut self, stand_in: StandIn) -> bool {
+        self.unregister_snapshot(stand_in);
+        self.last_screenshots.remove(&stand_in);
+        self.visible_windows.remove(&stand_in);
+        self.control_grace.remove(&stand_in);
+        self.presented_rects.remove(&stand_in).is_some()
     }
 
     #[cfg(test)]
@@ -170,11 +204,7 @@ impl StandInPresenter for ManagedStandIns {
     }
 
     fn dismiss(&mut self, stand_in: StandIn) {
-        self.unregister_snapshot(stand_in);
-        self.last_screenshots.remove(&stand_in);
-        self.visible_windows.remove(&stand_in);
-        self.control_grace.remove(&stand_in);
-        if self.presented_rects.remove(&stand_in).is_some() {
+        if self.forget_presentation(stand_in) {
             self.presenter.dismiss(stand_in);
         }
     }
@@ -304,6 +334,32 @@ impl EngineStandIns for ManagedStandIns {
         }
     }
 
+    fn settle(&mut self, window_id: WindowId, write: StandInWrite) -> StandInLanding {
+        // Nothing is on screen to settle; treat it as already hidden so a
+        // caller retrying a pending cover drops it from its retry list.
+        let Some(rect) = self.presented_rects.get(&window_id).copied() else {
+            return StandInLanding::Hide;
+        };
+        let live = self.window_reading.live_window(window_id).ok().flatten();
+        let window_spaces = match self.display_reading.spaces_of_window(window_id) {
+            Ok(Some(spaces)) => Some(spaces),
+            Ok(None) | Err(_) => None,
+        };
+        let displays = self.display_reading.displays().ok();
+        let landing = stand_in_landing(&StandInLandingFacts {
+            live: live.as_ref(),
+            target: rect,
+            window_spaces: window_spaces.as_deref(),
+            displays: displays.as_deref(),
+            write,
+        });
+        if landing == StandInLanding::Hide {
+            self.forget_presentation(window_id);
+        }
+        self.presenter.settle(window_id, landing);
+        landing
+    }
+
     fn dismiss_all(&mut self) {
         let ids = self.presented_rects.keys().copied().collect::<Vec<_>>();
         for window_id in ids {
@@ -429,13 +485,30 @@ mod tests {
     use super::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
     use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
     use spool_domain::{
-        Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInControl, StandInControlState,
-        StandInControlsPresentation, StandInPresenter, WindowId, WindowScreenshot,
+        LiveWindow, ProcessId, Rect, Size, SnapshotTarget, SpaceId, StandIn, StandInContent,
+        StandInControl, StandInControlState, StandInControlsPresentation, StandInLanding,
+        StandInPresenter, StandInWrite, Window, WindowId, WindowLayer, WindowScreenshot,
         WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
     use std::collections::BTreeSet;
     use std::rc::Rc;
+
+    /// Build the wrapper with scripted facts that never decide a landing:
+    /// these tests exercise presentation bookkeeping, not `settle`.
+    fn managed(
+        presenter: Box<dyn StandInPresenter>,
+        snapshots: Box<dyn SnapshotRuntime>,
+        writer: Box<dyn WindowWriting>,
+    ) -> ManagedStandIns {
+        ManagedStandIns::new(
+            presenter,
+            snapshots,
+            writer,
+            Box::new(spool_testkit::ScriptedDesktop::default()),
+            Box::new(spool_testkit::ScriptedDesktop::default()),
+        )
+    }
 
     #[derive(Default)]
     struct Presenter {
@@ -549,7 +622,7 @@ mod tests {
     #[test]
     fn a_presented_standin_reports_its_platform_window_and_captured_presentation() {
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(Presenter::default()),
             Box::new(runtime),
             Box::new(RecordingWriter::default()),
@@ -590,7 +663,7 @@ mod tests {
         let presenter = Presenter::default();
         let visibility = presenter.controls_visibility.clone();
         let controls = presenter.controls.clone();
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(presenter),
             Box::new(Rc::new(RefCell::new(Runtime::default()))),
             Box::new(RecordingWriter::default()),
@@ -637,7 +710,7 @@ mod tests {
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let writer = RecordingWriter::default();
         let writes = writer.writes.clone();
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(Presenter {
                 events: Rc::default(),
                 dismissed: Rc::default(),
@@ -687,7 +760,7 @@ mod tests {
         let runtime = Rc::new(RefCell::new(Runtime::default()));
         let writer = RecordingWriter::default();
         let writes = writer.writes.clone();
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(Presenter::default()),
             Box::new(runtime.clone()),
             Box::new(writer),
@@ -746,7 +819,7 @@ mod tests {
         let writer = RecordingWriter::default();
         let writes = writer.writes.clone();
         let dismissed = Rc::new(RefCell::new(Vec::new()));
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(Presenter {
                 dismissed: dismissed.clone(),
                 ..Presenter::default()
@@ -807,7 +880,7 @@ mod tests {
             ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(presenter),
             Box::new(runtime.clone()),
             Box::new(RecordingWriter::default()),
@@ -865,7 +938,7 @@ mod tests {
             ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(presenter),
             Box::new(runtime.clone()),
             Box::new(RecordingWriter::default()),
@@ -919,7 +992,7 @@ mod tests {
             ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(presenter),
             Box::new(runtime.clone()),
             Box::new(RecordingWriter::default()),
@@ -977,7 +1050,7 @@ mod tests {
             ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(presenter),
             Box::new(runtime.clone()),
             Box::new(RecordingWriter::default()),
@@ -1040,7 +1113,7 @@ mod tests {
             ..Presenter::default()
         };
         let runtime = Rc::new(RefCell::new(Runtime::default()));
-        let mut managed = ManagedStandIns::new(
+        let mut managed = managed(
             Box::new(presenter),
             Box::new(runtime.clone()),
             Box::new(RecordingWriter::default()),
@@ -1131,5 +1204,232 @@ mod tests {
             Some(StandInContent::Snapshot(Some(screenshot(2))))
         );
         assert!(dismissed.borrow().is_empty());
+    }
+    // ---- settle: the landing decision ------------------------------------------
+
+    const COVER: Rect = Rect::new(100.0, 100.0, 400.0, 200.0);
+
+    fn live_window(id: WindowId, frame: Rect) -> LiveWindow {
+        LiveWindow {
+            window: Window {
+                id,
+                pid: ProcessId(7),
+                app_name: Some("app".into()),
+                layer: WindowLayer::Normal,
+                is_on_screen: true,
+                snapshot: None,
+                cg_bounds: None,
+            },
+            frame: Some(frame),
+            title: None,
+            subrole: None,
+            identifier: None,
+            has_titlebar: true,
+            is_movable: true,
+            is_resizable: true,
+            is_minimized: false,
+            is_full_screen: false,
+            is_hidden: false,
+        }
+    }
+
+    fn scripted_state(window: Option<LiveWindow>) -> spool_testkit::ScriptedDesktopState {
+        let mut state = spool_testkit::ScriptedDesktopState::default();
+        if let Some(window) = window {
+            state.windows.push(window);
+        }
+        state
+    }
+
+    /// `(wrapper, dismissed window ids, presented events)`
+    type SettleFixture = (
+        ManagedStandIns,
+        Rc<RefCell<Vec<WindowId>>>,
+        Rc<RefCell<Vec<(WindowId, StandInContent)>>>,
+    );
+
+    fn settle_fixture(
+        desktop: &spool_testkit::ScriptedDesktop,
+        presenter: Presenter,
+    ) -> SettleFixture {
+        let dismissed = presenter.dismissed.clone();
+        let events = presenter.events.clone();
+        let managed = ManagedStandIns::new(
+            Box::new(presenter),
+            Box::new(Rc::new(RefCell::new(Runtime::default()))),
+            Box::new(RecordingWriter::default()),
+            Box::new(desktop.clone()),
+            Box::new(desktop.clone()),
+        );
+        (managed, dismissed, events)
+    }
+
+    #[test]
+    fn settle_hides_the_cover_only_when_every_live_fact_says_the_window_is_there() {
+        let window_id = WindowId(80);
+        let desktop = spool_testkit::ScriptedDesktop::new(scripted_state(Some(live_window(
+            window_id, COVER,
+        ))));
+        let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
+
+        managed.present(
+            window_id,
+            COVER,
+            StandInContent::Snapshot(Some(screenshot(5))),
+        );
+        assert_eq!(
+            EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+            StandInLanding::Hide,
+            "a visible, unminimized, unclipped window at the target lets the cover go"
+        );
+
+        assert_eq!(*dismissed.borrow(), vec![window_id]);
+        assert_eq!(events.borrow().len(), 1, "settle-hide never re-presents");
+        assert_eq!(managed.standin_content(window_id), None);
+        assert!(managed.presented_windows().is_empty());
+    }
+
+    /// One disagreeing fact keeps the cover; the same fixture drains to `Hide`
+    /// once the fact is fixed, so the test pins the fact and not the plumbing.
+    #[test]
+    fn settle_keeps_the_cover_when_any_live_fact_says_the_window_cannot_be_shown() {
+        let window_id = WindowId(81);
+        type Mutation = Box<dyn Fn(&mut spool_testkit::ScriptedDesktopState)>;
+        let cases: Vec<(&str, StandInWrite, Mutation)> = vec![
+            (
+                "window minimized",
+                StandInWrite::Written,
+                Box::new(|state| {
+                    state.windows[0].is_minimized = true;
+                }),
+            ),
+            (
+                "window hidden",
+                StandInWrite::Written,
+                Box::new(|state| {
+                    state.windows[0].is_hidden = true;
+                }),
+            ),
+            (
+                "live frame disagrees with the target",
+                StandInWrite::Written,
+                Box::new(|state| state.windows[0].frame = Some(Rect::new(0.0, 0.0, 10.0, 10.0))),
+            ),
+            (
+                "live frame unreadable",
+                StandInWrite::Written,
+                Box::new(|state| state.windows[0].frame = None),
+            ),
+            (
+                "live window absent",
+                StandInWrite::Written,
+                Box::new(|state| state.windows.clear()),
+            ),
+            (
+                "live window read fails",
+                StandInWrite::Written,
+                Box::new(move |state| {
+                    state.unreadable_live_windows.insert(window_id);
+                }),
+            ),
+            (
+                "Space membership read fails",
+                StandInWrite::Written,
+                Box::new(move |state| {
+                    state.unreadable_window_spaces.insert(window_id);
+                }),
+            ),
+            (
+                "target Space is not visible",
+                StandInWrite::Written,
+                Box::new(|state| {
+                    state.window_spaces.insert(WindowId(81), vec![SpaceId(2)]);
+                }),
+            ),
+            (
+                "live frame moved off the target",
+                StandInWrite::Written,
+                Box::new(|state| {
+                    let far = Rect::new(5000.0, 5000.0, 400.0, 200.0);
+                    state.windows[0].frame = Some(far);
+                }),
+            ),
+            (
+                "write rejected",
+                StandInWrite::Rejected,
+                Box::new(|_state| {}),
+            ),
+            (
+                "write clamped",
+                StandInWrite::ApplicationClamped,
+                Box::new(|_state| {}),
+            ),
+        ];
+
+        for (name, write, mutate) in cases {
+            let mut state = scripted_state(Some(live_window(window_id, COVER)));
+            state.window_spaces.insert(window_id, vec![SpaceId(1)]);
+            mutate(&mut state);
+            let desktop = spool_testkit::ScriptedDesktop::new(state);
+            let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
+            managed.present(
+                window_id,
+                COVER,
+                StandInContent::Snapshot(Some(screenshot(6))),
+            );
+
+            assert_eq!(
+                EngineStandIns::settle(&mut managed, window_id, write),
+                StandInLanding::KeepShown,
+                "`{name}` must keep the cover up"
+            );
+            assert!(
+                dismissed.borrow().is_empty(),
+                "`{name}`: presenter.dismiss must not run"
+            );
+            assert_eq!(
+                events.borrow().len(),
+                1,
+                "`{name}`: keeping the cover must not re-present (rebuild) it"
+            );
+            assert_eq!(
+                managed.standin_content(window_id),
+                Some(StandInContent::Snapshot(Some(screenshot(6)))),
+                "`{name}`: the cached cover content stays available"
+            );
+            assert_eq!(managed.presented_windows(), vec![window_id]);
+        }
+    }
+
+    /// The off-screen case needs the target itself to move, not just the live
+    /// frame: the frame visibility test uses the presentation target.
+    #[test]
+    fn a_target_the_live_window_does_not_occupy_keeps_the_cover() {
+        let window_id = WindowId(82);
+        let far = Rect::new(5000.0, 5000.0, 400.0, 200.0);
+        let state = scripted_state(Some(live_window(window_id, far)));
+        let desktop = spool_testkit::ScriptedDesktop::new(state);
+        let (mut managed, dismissed, _events) = settle_fixture(&desktop, Presenter::default());
+        managed.present(window_id, far, StandInContent::Snapshot(None));
+
+        assert_eq!(
+            EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+            StandInLanding::KeepShown
+        );
+        assert!(dismissed.borrow().is_empty());
+    }
+
+    #[test]
+    fn settling_a_window_that_is_not_presented_is_a_no_op() {
+        let desktop = spool_testkit::ScriptedDesktop::default();
+        let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
+
+        assert_eq!(
+            EngineStandIns::settle(&mut managed, WindowId(83), StandInWrite::Written),
+            StandInLanding::Hide,
+            "nothing is on screen, so there is nothing left to keep"
+        );
+        assert!(dismissed.borrow().is_empty());
+        assert!(events.borrow().is_empty());
     }
 }

@@ -10,8 +10,8 @@ use objc2_quartz_core::CALayer;
 use spool_domain::{
     DisplayAndSpaceReading, ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent,
     StandInControl, StandInControlMenuPresentation, StandInControlsPresentation,
-    StandInControlsPresentationSpec, StandInPresentationSpec, StandInPresenter, WindowId,
-    WindowReading,
+    StandInControlsPresentationSpec, StandInLanding, StandInPresentationSpec, StandInPresenter,
+    WindowId, WindowReading,
 };
 use std::collections::BTreeMap;
 use std::ffi::c_void;
@@ -389,6 +389,18 @@ impl SystemStandInPresenter {
         self.proxies.resident_count()
     }
 
+    /// Keep a settled stand-in on screen. Called by `settle` for
+    /// the `KeepShown` branch, and observable so the system probe can tell a
+    /// retained cover from a fresh presentation.
+    ///
+    /// The content and controls are exactly those of the last `present`; a
+    /// proxy that is already `Shown` is not re-ordered (that would re-bind it to
+    /// the front Space for a `CanJoinAllSpaces`-less proxy, ADR-0024). Returns
+    /// whether the cover is on screen afterwards.
+    pub fn keep_shown(&mut self, stand_in: StandIn) -> bool {
+        self.proxies.is_shown(stand_in) && self.windows.contains_key(&stand_in)
+    }
+
     /// Order every proxy out and drop it. Daemon shutdown calls this after the
     /// final dismiss pass; runtime dismissal keeps its existing destroy
     /// semantics until ticket 07.
@@ -618,6 +630,28 @@ impl StandInPresenter for SystemStandInPresenter {
         // which also rewires the wrong-Space rebuild to retire explicitly.
         self.windows.remove(&stand_in);
         self.proxies.retire(stand_in);
+    }
+
+    /// Settle a finished presentation from the landing decision.
+    ///
+    /// `Hide` orders the resident proxy out and drops its stand-in content but
+    /// keeps the window: the same instance (and window number) is reused the
+    /// next time this window is presented (ADR-0038 §5). `KeepShown` leaves the
+    /// proxy on screen exactly as the last `present` left it. Neither branch
+    /// recreates a window.
+    fn settle(&mut self, stand_in: StandIn, landing: StandInLanding) {
+        match landing {
+            StandInLanding::Hide => {
+                if self.menu_standin == Some(stand_in) {
+                    self.hide_control_menu();
+                }
+                self.windows.remove(&stand_in);
+                self.proxies.hide(stand_in);
+            }
+            StandInLanding::KeepShown => {
+                self.keep_shown(stand_in);
+            }
+        }
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {

@@ -1,0 +1,37 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/layer-model/issues/02-proxy-landing-by-facts.md",
+  "outcome": "PASS",
+  "note": "Deterministic only; no desktop run. The real-machine observation stays unchecked for ticket 07.",
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "301 passed (base 295; +6 standin landing tests)"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "531 passed (base 527; +4 settle tests)"
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "lib 187 passed, probe/bin 91 passed, standin_first_present_band harness PASS (unchanged from ticket 01)"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS"
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base_07859ff1": 295,
+    "spool-domain_tests_now": 301,
+    "spool-daemon_tests_base_07859ff1": 527,
+    "spool-daemon_tests_now": 531,
+    "spool-platform_tests_base_07859ff1": 278,
+    "spool-platform_tests_now": 278,
+    "explanation": "Only additions. No existing test was removed, renamed or merged, so the test ledger needs no update."
+  },
+  "real_machine": "pending: target window on another Space / minimized / off screen keeps the proxy after a presentation ends. Deferred to ticket 07."
+}

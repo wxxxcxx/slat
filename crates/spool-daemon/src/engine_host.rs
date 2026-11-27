@@ -30,11 +30,11 @@ use spool_domain::{
     RuleApplication, RuleDecision, RuleDecisionLedger, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
     SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
     SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, SystemEventObserving, Window, WindowClass, WindowFactChange,
-    WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure, WindowObserving,
-    WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState, WindowWriteError,
-    WindowWriting, backdrop_surfaces, resolve_display_target, resolve_space_target,
-    split_handle_placements, surface_window,
+    StageManagerObserving, StandInLanding, StandInWrite, SystemEventObserving, Window, WindowClass,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
+    WindowWriteError, WindowWriting, backdrop_surfaces, resolve_display_target,
+    resolve_space_target, split_handle_placements, surface_window,
 };
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
@@ -465,10 +465,12 @@ where
     /// Production's per-application parallel restore. `None` keeps the
     /// sequential path, which is what unit tests and probes use.
     restore_runner: Option<Box<dyn GracefulRestoreRunner>>,
-    /// Covers the previous Maximize layout pass wanted kept for one frame. The
-    /// engine loop dismisses them before the next tick's reconcile gate, so an
-    /// unreadable AX snapshot cannot keep a stand-in over a maximized window.
-    pending_maximize_standin_dismiss: BTreeSet<WindowId>,
+    /// Covers the previous Maximize layout pass wanted kept for one frame,
+    /// with the write outcome that pass produced for each. The engine loop
+    /// settles them from live facts before the next tick's reconcile gate, so
+    /// an unreadable AX snapshot cannot keep a stand-in over a maximized
+    /// window — and a cover whose target cannot show the real window stays up.
+    pending_maximize_standin_settle: BTreeMap<WindowId, StandInWrite>,
     maximize_exits: MaximizeExitTriggers,
     standin_space: StandInSpaceReconciler,
     controls: StandInControlsState,
@@ -788,7 +790,7 @@ where
             e2e_geometry_outcomes: VecDeque::new(),
             restore_outcome: None,
             restore_runner: None,
-            pending_maximize_standin_dismiss: BTreeSet::new(),
+            pending_maximize_standin_settle: BTreeMap::new(),
             maximize_exits: MaximizeExitTriggers::default(),
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
@@ -1187,7 +1189,7 @@ where
     }
 
     fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
-        self.dismiss_pending_maximize_standin();
+        self.settle_pending_maximize_standins();
         let writer = InteractiveWindowWriter(&self.writer);
         let writer = standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
         let report = self.engine.apply_maximize_layout(
@@ -1200,22 +1202,41 @@ where
         self.arm_layout_echoes(&report);
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
-        // loop owns that dismissal (see `dismiss_pending_maximize_standin`);
+        // loop owns that settlement (see `settle_pending_maximize_standins`);
         // waiting for the next Maximize layout pass would keep the cover up for
         // as long as the AX snapshot stays unreadable.
-        self.pending_maximize_standin_dismiss
-            .extend(report.standin_dismissals.iter().copied());
+        for window_id in &report.standin_dismissals {
+            let write = report
+                .window_results
+                .iter()
+                .find(|result| result.window_id == *window_id)
+                .map_or(StandInWrite::Rejected, |result| {
+                    StandInWrite::from_layout_status(&result.status)
+                });
+            self.pending_maximize_standin_settle
+                .insert(*window_id, write);
+        }
         self.defer_layout_if_unreadable(&report);
     }
 
-    /// Dismiss every Maximize cover the last layout pass deliberately kept for
-    /// one frame. Called from the engine loop before the reconcile gate, so a
-    /// stand-in never outlives the frame that revealed its real window just
-    /// because the AX snapshot is invalidated.
-    fn dismiss_pending_maximize_standin(&mut self) {
-        for window_id in std::mem::take(&mut self.pending_maximize_standin_dismiss) {
-            self.standins.dismiss(window_id);
-            self.standins.unregister_snapshot(window_id);
+    /// Settle every Maximize cover the last layout pass deliberately kept for
+    /// one frame, from the facts that decide whether the real window is now
+    /// what the user sees.
+    ///
+    /// Called from the engine loop before the reconcile gate, so a stand-in
+    /// never outlives the frame that revealed its real window just because the
+    /// AX snapshot is invalidated. A cover whose target cannot show the real
+    /// window (another Space, minimized, off screen, unreadable) stays up and
+    /// is retried on the next tick with the pass's newest write outcome.
+    fn settle_pending_maximize_standins(&mut self) {
+        let pending = std::mem::take(&mut self.pending_maximize_standin_settle);
+        for (window_id, write) in pending {
+            if EngineStandIns::settle(self.standins.as_mut(), window_id, write)
+                == StandInLanding::KeepShown
+            {
+                self.pending_maximize_standin_settle
+                    .insert(window_id, write);
+            }
         }
     }
 
@@ -1464,8 +1485,10 @@ where
 
         // The target's cover is no longer wanted: the exit plan re-evaluates
         // every window it restores, including whether it needs a stand-in
-        // again.
-        self.pending_maximize_standin_dismiss.clear();
+        // again. Leaving a maximise is an object-level change (the cover's
+        // reason is gone), so any pending settle is dropped rather than acted
+        // on.
+        self.pending_maximize_standin_settle.clear();
 
         let placements = self.maximize_exit_placements(space, &exit, &display);
         let report = {

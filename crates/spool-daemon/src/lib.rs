@@ -250,6 +250,10 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             Box::new(presenter),
             Box::new(snapshots),
             Box::new(SystemWindowWriter::new()),
+            // The landing decision reads the same live facts the engine does:
+            // a read failure keeps the cover up instead of exposing a hole.
+            Box::new(SystemDesktop::new()),
+            Box::new(SystemDesktop::new()),
         );
         let hotkey_bindings = engine_config.key_bindings.clone();
         let loop_hz = engine_config.loop_hz;
