@@ -1,7 +1,7 @@
 # Ticket 06 report — idle invariants and diagnostics
 
 Branch: `wxxxcxx/impl-layers-t06-invariants` (base `78a54b8f` local main)
-HEAD: `960cc00f` (impl + guard; the evidence/report commit follows)
+Code commits: `960cc00f` (facts, checker, tests, probe, boundary guard) and `906661d4` (dead wording in engine_host comments); docs commits follow.
 Diff vs base: `git diff --stat 78a54b8f..HEAD` → 15 files changed, 1304 insertions(+), 67 deletions(-)
 
 No visual or interaction behaviour changed. Ticket 06 only turns the already-landed
@@ -43,4 +43,5 @@ assertions.
 - `./scripts/check` and the workspace-wide suite at merge.
 - Ticket 07 real-machine acceptance (includes this ticket's live-probe item).
 - Invariant 2's "no child NSWindow" has no positive deterministic assertion; a main-thread layer-tree test would be the next step if the owner wants it covered mechanically.
+- `engine_host.rs` still said "resident overlay" for the handle board in two comments; corrected to the Underlay panel in `906661d4`.
 - `GLOSSARY.md` still describes the old carriers (already recorded in ADR-0038 as a follow-up; not touched here).

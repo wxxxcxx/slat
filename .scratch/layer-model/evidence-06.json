@@ -2,7 +2,7 @@
   "schema": "spool-feature-evidence-v1",
   "ticket": ".scratch/layer-model/issues/06-idle-invariants-and-diagnostics.md",
   "outcome": "PASS",
-  "runtime_commit": "960cc00f",
+  "runtime_commit": "960cc00f",,
   "note": "Deterministic only; no desktop run and no ./scripts/check (this dispatch restricted the gate to cargo test on the affected crates plus cargo fmt). No product behaviour changed: ticket 06 turns the already-landed layering into presenter facts plus one pure invariant checker, adds deterministic coverage, and rewrites the probe's stale per-window/overlay-handle wording. The real-machine item stays 待人工验收 for ticket 07.",
   "commands": [
     {
