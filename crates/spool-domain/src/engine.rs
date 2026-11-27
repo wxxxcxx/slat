@@ -443,6 +443,26 @@ impl EngineState {
         self.spaces.parked_window_ids()
     }
 
+    /// Every window this engine parked, with its known offscreen frame and the
+    /// Known Space that recorded the park. The hot-plug rescue judges these
+    /// frames against the *current* display set (Spec §5.2).
+    pub fn parked_frames(&self) -> Vec<(WindowId, Rect, SpaceId)> {
+        self.spaces.parked_frames()
+    }
+
+    /// Rewrite a parked window's remembered offscreen frame after a display
+    /// topology change. Returns whether a Space recorded the park. This never
+    /// changes Space membership and never touches a window the engine did not
+    /// park.
+    pub fn reanchor_parked_window(&mut self, window_id: WindowId, frame: Rect) -> bool {
+        self.spaces.reanchor_parked_window(window_id, frame)
+    }
+
+    /// The configured offscreen corner every park frame is anchored to.
+    pub fn offscreen_corner(&self) -> crate::OffscreenCorner {
+        self.spaces.config().offscreen_corner
+    }
+
     pub fn parks_real_window(&self, window_id: WindowId) -> bool {
         self.spaces.parks_real_window(window_id)
     }

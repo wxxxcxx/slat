@@ -472,6 +472,9 @@ where
     /// window — and a cover whose target cannot show the real window stays up.
     pending_maximize_standin_settle: BTreeMap<WindowId, StandInWrite>,
     maximize_exits: MaximizeExitTriggers,
+    /// A display topology change owes one re-anchor of the windows this engine
+    /// parked outside a display that no longer exists (Spec §5.2).
+    parked_rescue: ParkedRescue,
     standin_space: StandInSpaceReconciler,
     controls: StandInControlsState,
     /// The window-rule configuration this daemon started with.
@@ -664,6 +667,23 @@ enum MaximizeExitAttempt {
     Deferred(String),
 }
 
+/// The parked-window rescue a display topology change owes (Spec §5.2).
+///
+/// `DisplaysChanged` is the trigger; the write itself runs on the next dirty
+/// tick, after the Maximize lifecycle exits of the same change have run. An
+/// exit rebuilds the Space from its chain and restores the windows Maximize
+/// parked, so the rescue has to judge what is *still* parked afterwards rather
+/// than a copy taken at the event. `pending` therefore carries only the intent,
+/// never a window or frame list.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct ParkedRescue {
+    pending: bool,
+    /// Whether the deferred retry for the current episode was already
+    /// diagnosed, so an unreadable display inventory reports once instead of
+    /// once per dirty tick.
+    reported_failure: bool,
+}
+
 impl MaximizeExitAttempt {
     fn exited(&self) -> bool {
         matches!(self, Self::Exited)
@@ -792,6 +812,7 @@ where
             restore_runner: None,
             pending_maximize_standin_settle: BTreeMap::new(),
             maximize_exits: MaximizeExitTriggers::default(),
+            parked_rescue: ParkedRescue::default(),
             standin_space: StandInSpaceReconciler::default(),
             controls: StandInControlsState::new(controls_presentation),
             rule_set: RuleSet::default(),

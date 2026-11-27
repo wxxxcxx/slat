@@ -493,6 +493,48 @@ impl LayoutMemory {
         }
     }
 
+    /// Every window this engine parked, with the offscreen frame it parked at.
+    /// The hot-plug rescue reads this projection instead of a second parked
+    /// record (Spec §5.2 step 1).
+    pub fn parked_frames(&self) -> Vec<(WindowId, Rect)> {
+        let mut frames = self
+            .last_applied
+            .iter()
+            .filter_map(|(window_id, effect)| match effect {
+                LayoutEffect::ParkedRealWindow { offscreen_rect }
+                | LayoutEffect::SnapshotProxy { offscreen_rect, .. } => {
+                    Some((*window_id, *offscreen_rect))
+                }
+                LayoutEffect::PlaceRealWindow(_) => None,
+            })
+            .collect::<Vec<_>>();
+        frames.sort_by_key(|(window_id, _)| *window_id);
+        frames
+    }
+
+    /// Rewrite the remembered offscreen frame of a window this engine parked.
+    ///
+    /// Only the offscreen edge moves: the effect keeps its variant and, for a
+    /// Snapshot Proxy, the target it projects. Returns `false` when the window
+    /// is not parked, so a caller cannot turn a visible window into a parked
+    /// one through this seam.
+    pub fn reanchor_parked_window(&mut self, window_id: WindowId, frame: Rect) -> bool {
+        let Some(effect) = self.last_applied.get_mut(&window_id) else {
+            return false;
+        };
+        match effect {
+            LayoutEffect::ParkedRealWindow { offscreen_rect } => {
+                *offscreen_rect = frame;
+                true
+            }
+            LayoutEffect::SnapshotProxy { offscreen_rect, .. } => {
+                *offscreen_rect = frame;
+                true
+            }
+            LayoutEffect::PlaceRealWindow(_) => false,
+        }
+    }
+
     pub fn interaction_rect(&self, window_id: WindowId) -> Option<Rect> {
         match self.last_applied.get(&window_id)? {
             LayoutEffect::PlaceRealWindow(frame) => Some(*frame),

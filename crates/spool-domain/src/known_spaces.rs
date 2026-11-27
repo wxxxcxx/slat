@@ -800,6 +800,32 @@ impl KnownSpaces {
             .any(|state| state.layout_memory.parks_real_window(window_id))
     }
 
+    /// Every window this engine parked, with the offscreen frame it parked at
+    /// and the Known Space that owns the layout memory entry. A window can be
+    /// known by several Spaces mid-migration; the first Space in id order wins
+    /// so the projection is deterministic.
+    pub fn parked_frames(&self) -> Vec<(WindowId, Rect, SpaceId)> {
+        let mut seen = BTreeSet::new();
+        let mut frames = Vec::new();
+        for (space, state) in &self.spaces {
+            for (window_id, frame) in state.layout_memory.parked_frames() {
+                if seen.insert(window_id) {
+                    frames.push((window_id, frame, *space));
+                }
+            }
+        }
+        frames
+    }
+
+    /// Rewrites one parked window's remembered offscreen frame. Returns whether
+    /// a Space recorded the park; a window this engine never parked is left
+    /// alone.
+    pub fn reanchor_parked_window(&mut self, window_id: WindowId, frame: Rect) -> bool {
+        self.spaces
+            .values_mut()
+            .any(|state| state.layout_memory.reanchor_parked_window(window_id, frame))
+    }
+
     pub fn focus_owner_for_space(&self, space: SpaceId) -> FocusOwner {
         self.spaces
             .get(&space)

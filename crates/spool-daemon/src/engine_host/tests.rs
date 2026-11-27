@@ -4038,6 +4038,396 @@ fn maximize_exit_restores_a_parked_window_even_if_its_subrole_later_reads_as_a_d
     );
 }
 
+/// Two displays side by side, each showing its own Space. Displays and Spaces
+/// stay fixed; these tests only move parked frames and the display list around
+/// them.
+fn hotplug_pair() -> Vec<DisplayInfo> {
+    vec![
+        DisplayInfo {
+            id: DisplayId("main".into()),
+            frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+            visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+            menu_bar_height: 25.0,
+            spaces: Some(vec![
+                SpaceInfo {
+                    id: SpaceId(7),
+                    kind: SpaceType::UserDesktop,
+                },
+                SpaceInfo {
+                    id: SpaceId(8),
+                    kind: SpaceType::UserDesktop,
+                },
+            ]),
+            current_space: Some(SpaceId(7)),
+            name: "Main".into(),
+            is_active: true,
+        },
+        DisplayInfo {
+            id: DisplayId("second".into()),
+            frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            visible_frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+            menu_bar_height: 0.0,
+            spaces: Some(vec![SpaceInfo {
+                id: SpaceId(9),
+                kind: SpaceType::UserDesktop,
+            }]),
+            current_space: Some(SpaceId(9)),
+            name: "Second".into(),
+            is_active: false,
+        },
+    ]
+}
+
+/// Puts the fixture on the two-display topology and parks window 2 on the
+/// secondary display.
+///
+/// Each display shows its own Space, so startup adopts window 2 into Space 9.
+/// Window 2 is then parked by an oversized minimum, exactly the way Maximize
+/// parks a neighbour, which leaves it outside the secondary display's
+/// bottom-right corner.
+fn host_with_a_window_parked_on_the_secondary_display() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().displays = hotplug_pair();
+    world
+        .borrow_mut()
+        .spaces
+        .insert(WindowId(2), vec![SpaceId(9)]);
+    host.start();
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(9)),
+        "the secondary display's window is adopted into its own Known Space"
+    );
+    park_too_large(WindowId(2), &world);
+    let display = world.borrow().displays[1].visible_frame;
+    let report = host.engine.apply_layout_in_space(
+        SpaceId(9),
+        display,
+        &host.desktop,
+        &host.writer,
+        &host.desktop_diagnostics,
+        host.standins.as_mut(),
+    );
+    assert_eq!(report.writes, 1, "the oversized window is parked offscreen");
+    assert!(host.engine.parks_real_window(WindowId(2)));
+    (host, world, diagnostics)
+}
+
+#[test]
+fn unplugging_the_display_that_holds_a_parked_window_reanchors_it_to_a_remaining_edge() {
+    let (mut host, world, diagnostics) = host_with_a_window_parked_on_the_secondary_display();
+    let before = diagnostics.0.borrow().len();
+    let parked = world.borrow().frames[&WindowId(2)];
+    assert!(
+        is_offscreen(parked, &[world.borrow().displays[1].visible_frame]),
+        "the fixture parks the window outside the secondary display: {parked:?}"
+    );
+
+    // The user unplugs the secondary display. Its Space survives in the engine
+    // (Spec §5.4 / Q12) but no display lists it any more, so the owner rule has
+    // no answer and the active display has to anchor the parked frame.
+    world.borrow_mut().displays.remove(1);
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    let main = world.borrow().displays[0].visible_frame;
+    let after = world.borrow().frames[&WindowId(2)];
+    assert!(
+        is_offscreen(after, &[main]),
+        "the re-anchored park frame sits outside the remaining display: {after:?}"
+    );
+    assert_ne!(
+        after, parked,
+        "the frame was rewritten, not left on the gone edge"
+    );
+    assert_eq!(
+        after.size, parked.size,
+        "re-anchoring keeps the parked size"
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(9)),
+        "rescuing a parked window never changes its Known Space"
+    );
+    assert_eq!(
+        world.borrow().spaces[&WindowId(2)],
+        vec![SpaceId(9)],
+        "the live Space membership is untouched: macOS owns it, not Spool"
+    );
+    assert!(
+        diagnostics.0.borrow().iter().skip(before).all(|event| {
+            event.fields.get("window") != Some(&"2".to_string())
+                || event.level != spool_domain::DiagnosticLevel::Error
+        }),
+        "a successful rescue is not diagnosed as a failure: {:?}",
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .skip(before)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn the_parked_rescue_leaves_a_user_window_on_the_vanished_display_where_macos_put_it() {
+    let (mut host, world, _) = host_with_a_window_parked_on_the_secondary_display();
+    world.borrow_mut().displays[1].spaces = Some(vec![
+        SpaceInfo {
+            id: SpaceId(9),
+            kind: SpaceType::UserDesktop,
+        },
+        SpaceInfo {
+            id: SpaceId(20),
+            kind: SpaceType::UserDesktop,
+        },
+    ]);
+    let user_frame = Rect::new(1200.0, 100.0, 500.0, 400.0);
+    {
+        let mut world = world.borrow_mut();
+        // Back to the primary display's own Space, and the user window lives on
+        // a background Space of the secondary display: no display shows it, so
+        // Spool never adopts it and no frame write of its own can happen.
+        world.displays[0].current_space = Some(SpaceId(7));
+        world.space = SpaceId(7);
+        world.windows.push(live_window(WindowId(5)));
+        world.spaces.insert(WindowId(5), vec![SpaceId(20)]);
+        world.frames.insert(WindowId(5), user_frame);
+        world
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(5))
+            .unwrap()
+            .frame = Some(user_frame);
+    }
+    assert!(!host.engine.parks_real_window(WindowId(5)));
+    assert_eq!(host.engine.window_space(WindowId(5)), None);
+
+    world.borrow_mut().displays.remove(1);
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    assert_eq!(
+        world.borrow().frames[&WindowId(5)],
+        user_frame,
+        "the hot-plug rescue must not write a window it did not park (Spec §5.1)"
+    );
+    assert_eq!(
+        world.borrow().spaces[&WindowId(5)],
+        vec![SpaceId(20)],
+        "the vanished display's window keeps the Space macOS gave it"
+    );
+    assert_eq!(host.engine.window_space(WindowId(5)), None);
+}
+
+#[test]
+fn a_parked_window_still_outside_a_current_display_is_not_rewritten() {
+    let (mut host, world, _) = host_with_a_window_parked_on_the_secondary_display();
+    let parked = world.borrow().frames[&WindowId(2)];
+    let writes = world.borrow().writes;
+
+    // The display list changes but the secondary display is still there: the
+    // park edge belongs to a live display, so nothing is written.
+    world.borrow_mut().displays[0].current_space = Some(SpaceId(8));
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    assert_eq!(
+        world.borrow().writes,
+        writes,
+        "a park frame that still sits outside a current display needs no write"
+    );
+    assert_eq!(
+        world.borrow().frames[&WindowId(2)],
+        parked,
+        "the parked frame is untouched"
+    );
+}
+
+#[test]
+fn a_refused_parked_rescue_leaves_a_failure_diagnostic_and_keeps_the_old_frame() {
+    let (mut host, world, diagnostics) = host_with_a_window_parked_on_the_secondary_display();
+    let parked = world.borrow().frames[&WindowId(2)];
+    world.borrow_mut().displays.remove(1);
+    world.borrow_mut().reject_writes_for = Some(WindowId(2));
+    let before = diagnostics.0.borrow().len();
+
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    assert_eq!(
+        world.borrow().frames[&WindowId(2)],
+        parked,
+        "a refused write does not move the window"
+    );
+    let events = diagnostics.0.borrow();
+    let failure = events
+        .iter()
+        .skip(before)
+        .find(|event| event.message == "parked window rescue refused")
+        .expect("a rescue that could not be written is not reported as success");
+    assert_eq!(failure.level, spool_domain::DiagnosticLevel::Error);
+    assert_eq!(
+        failure.fields.get("window"),
+        Some(&"2".to_string()),
+        "the diagnostic names the window that stayed offscreen"
+    );
+    assert!(
+        host.engine.parks_real_window(WindowId(2)),
+        "the memory entry keeps the old parked frame so a later change retries it"
+    );
+}
+
+#[test]
+fn a_parked_rescue_that_cannot_read_the_display_inventory_retries_and_reports_once() {
+    let (mut host, world, diagnostics) = host_with_a_window_parked_on_the_secondary_display();
+    let parked = world.borrow().frames[&WindowId(2)];
+    world.borrow_mut().displays.remove(1);
+    world.borrow_mut().fail_displays = true;
+    let before = diagnostics.0.borrow().len();
+
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    assert_eq!(
+        world.borrow().frames[&WindowId(2)],
+        parked,
+        "an unreadable inventory is not 'nothing to rescue': no guess is written"
+    );
+    let failures = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .skip(before)
+        .filter(|event| event.message == "parked rescue deferred")
+        .count();
+    assert_eq!(failures, 1, "the deferred retry leaves one diagnostic");
+
+    // The next dirty tick retries without a new topology change. A repeated
+    // failure inside the same episode does not repeat the line.
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(0)));
+    host.on_tick();
+    let failures = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .skip(before)
+        .filter(|event| event.message == "parked rescue deferred")
+        .count();
+    assert_eq!(failures, 1, "one episode, one diagnostic");
+
+    world.borrow_mut().fail_displays = false;
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    assert!(
+        is_offscreen(
+            world.borrow().frames[&WindowId(2)],
+            &[world.borrow().displays[0].visible_frame]
+        ),
+        "the retried rescue lands the window outside the remaining display"
+    );
+    assert_ne!(world.borrow().frames[&WindowId(2)], parked);
+}
+
+#[test]
+fn replugging_a_display_only_rereads_facts_and_restores_nothing() {
+    let (mut host, world, _) = host_with_a_window_parked_on_the_secondary_display();
+    world.borrow_mut().displays.remove(1);
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+    let repaired = world.borrow().frames[&WindowId(2)];
+
+    // The display comes back showing a Space of its own. No Space switch, no
+    // focus restore, no frame write and no Space migration: Spool keeps no
+    // display→Space or focus memory to restore from (Spec §5.3 / Q10 default A).
+    //
+    // The display deliberately comes back on Space 21 rather than Space 9: had
+    // it shown Space 9, the ordinary layout pass for that Visible Space would
+    // park the oversized window again — that is layout convergence, not this
+    // rescue, and it would hide what the replug itself does.
+    let switches = world.borrow().space_switch_requests.len();
+    let activations = world.borrow().activated.len();
+    let writes = world.borrow().writes;
+    world.borrow_mut().displays = hotplug_pair();
+    world.borrow_mut().displays[1].spaces = Some(vec![SpaceInfo {
+        id: SpaceId(21),
+        kind: SpaceType::UserDesktop,
+    }]);
+    world.borrow_mut().displays[1].current_space = Some(SpaceId(21));
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    assert_eq!(
+        world.borrow().space_switch_requests.len(),
+        switches,
+        "a replug does not switch any Space"
+    );
+    assert_eq!(
+        world.borrow().activated.len(),
+        activations,
+        "a replug does not restore focus"
+    );
+    assert_eq!(
+        world.borrow().writes,
+        writes,
+        "a replug writes no frame: the parked window stays where the unplug left it"
+    );
+    assert_eq!(
+        world.borrow().frames[&WindowId(2)],
+        repaired,
+        "the parked frame is not moved back to the display that returned"
+    );
+    assert_eq!(
+        host.engine.window_space(WindowId(2)),
+        Some(SpaceId(9)),
+        "a replug does not migrate a window between Known Spaces"
+    );
+}
+
+#[test]
+fn a_vanished_space_keeps_its_known_state_and_index_switches_diagnose_the_focus_display() {
+    let (mut host, world, diagnostics) = host_with_a_window_parked_on_the_secondary_display();
+    let tree_before = host.engine.tree_for_space(SpaceId(9));
+    assert!(tree_before.is_some());
+    world.borrow_mut().displays.remove(1);
+    host.on_system_event(SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    assert_eq!(
+        host.engine.tree_for_space(SpaceId(9)),
+        tree_before,
+        "a Space no display shows keeps its Known Space state for the session (Spec §5.4)"
+    );
+    let reported = diagnostics.0.borrow().len();
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Index(4)),
+        SpaceSwitchCommandOutcome::Failed
+    );
+    let events = diagnostics.0.borrow();
+    let failure = events
+        .iter()
+        .skip(reported)
+        .find(|event| event.message == "Space index out of range")
+        .expect("alt+N past the live list is diagnosed, not clamped");
+    assert_eq!(
+        failure.fields.get("display"),
+        Some(&"main".to_string()),
+        "the out-of-range index names the focus display it was resolved against"
+    );
+    assert_eq!(
+        failure.fields.get("availableSpaces"),
+        Some(&"2".to_string()),
+        "the count comes from the live Space list, not the retained Known Spaces"
+    );
+    assert!(
+        world.borrow().space_switch_requests.is_empty(),
+        "an out-of-range index switches nothing"
+    );
+}
+
 #[test]
 fn display_change_exits_maximize_before_rebuilding_the_current_chain() {
     let (mut host, world, _) = host_with_state();
