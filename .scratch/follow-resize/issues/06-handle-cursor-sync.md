@@ -44,7 +44,7 @@ owner 原话：「拖动的时候，随着鼠标移动，把手的位置会和�
 
 ### 交付
 
-- 提交：见本分支（impl 轮单提交）。
+- 提交：7f97cdc1（pre-commit 全套护栏通过，未用 `--no-verify`）。
 - `git diff --stat refs/heads/main...HEAD`：见交付汇报。
 - rebase `refs/heads/main`：分支基于 main 顶端（89807bbf），rebase 无操作、无冲突。
 - 测试计数：domain 323→324（+1）、daemon 579→580（+1），全绿；`cargo fmt --all` 已跑。
