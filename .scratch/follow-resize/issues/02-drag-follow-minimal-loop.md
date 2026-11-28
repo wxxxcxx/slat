@@ -6,7 +6,7 @@ Blocked by: 01（预览遍历与交互式落地共享同一几何计算）
 
 Requires: none（本票验收只含确定性测试；真机验收见 05）
 
-Status: ready-for-human（待 spec 开放问题裁决后转 ready-for-agent；范围默认级联集合，owner 若裁全 Space 替身化则本票范围修订）
+Status: ready-for-agent（spec 开放问题已于 2026-11-28 裁决；级联集合维持，范围无修订）
 
 Type: task
 
