@@ -326,9 +326,8 @@ pub(crate) fn switch_space(
     display: &DisplayId,
     mode: spool_domain::SpaceSwitchAnimation,
     duration_ms: u32,
-    interrupted: &dyn Fn() -> bool,
 ) -> SpaceSwitchOutcome {
-    switch_space_with_transport(space, display, mode, duration_ms, interrupted)
+    switch_space_with_transport(space, display, mode, duration_ms)
 }
 
 /// All modes share inventory, delta and readback; only step 3 (the synthesized
@@ -339,7 +338,6 @@ fn switch_space_with_transport(
     display: &DisplayId,
     mode: spool_domain::SpaceSwitchAnimation,
     duration_ms: u32,
-    interrupted: &dyn Fn() -> bool,
 ) -> SpaceSwitchOutcome {
     switch_space_with_transport_and_wait(
         space,
@@ -347,7 +345,6 @@ fn switch_space_with_transport(
         mode,
         duration_ms,
         &SystemSyntheticInputWait,
-        interrupted,
     )
 }
 
@@ -423,7 +420,6 @@ fn switch_space_with_transport_and_wait(
     mode: spool_domain::SpaceSwitchAnimation,
     duration_ms: u32,
     wait: &dyn SyntheticInputWait,
-    interrupted: &dyn Fn() -> bool,
 ) -> SpaceSwitchOutcome {
     let inventory = match managed_display_spaces() {
         Ok(inventory) => inventory,
@@ -471,7 +467,6 @@ fn switch_space_with_transport_and_wait(
         duration_ms,
         wait,
         SWITCH_DEADLINE,
-        interrupted,
         || managed_display_spaces().ok(),
         |inventory| readback_settled(inventory, display, space),
         Instant::now,
@@ -510,11 +505,14 @@ fn readback_sleep(duration: Duration) {
 /// what #112 was missing: sleeping straight into the readback left the chord
 /// stuck behind the hotkey tap.
 ///
-/// `interrupted` is checked at the top of every readback turn. A newer
-/// Space-switch request sets it (latest target wins, ADR-0039): the wait for
-/// *this* target ends immediately with `Superseded` so the newer target can
-/// start, while the posted gesture itself is never truncated — WindowServer
-/// absorbs a follow-up chord on top of a running transition on its own.
+/// Deliberately **not** interruptible by a newer switch request (ADR-0039
+/// revision): the gesture transport is step-relative, and a follow-up gesture
+/// posted while this transition is still in flight would count its steps from
+/// the pre-transition Space — pressing the same hotkey twice would then stack
+/// two gestures and land one Space past the target. The readback therefore
+/// always runs this switch to its own settle or deadline; the superseding
+/// request waits in the daemon's override slot and is dispatched from the
+/// confirmed state.
 #[allow(clippy::too_many_arguments)]
 fn settle_after_post<Inventory, Read, Settled, Now, Sleep>(
     mode: spool_domain::SpaceSwitchAnimation,
@@ -522,7 +520,6 @@ fn settle_after_post<Inventory, Read, Settled, Now, Sleep>(
     duration_ms: u32,
     wait: &dyn SyntheticInputWait,
     budget: Duration,
-    interrupted: &dyn Fn() -> bool,
     mut read_inventory: Read,
     settled: Settled,
     mut now: Now,
@@ -544,9 +541,6 @@ where
     // the readback below is still the only source of success.
     wait.wait_until_dispatched(mode, delta);
     while now() < deadline {
-        if interrupted() {
-            return SpaceSwitchOutcome::Superseded;
-        }
         if let Some(inventory) = read_inventory()
             && settled(&inventory)
         {
@@ -1766,7 +1760,6 @@ mod tests {
             0,
             &NoWait,
             budget,
-            &|| false,
             || Some([display_entry("A", 1, &[1, 2])]),
             |inventory| readback_settled(inventory, &DisplayId("A".into()), SpaceId(2)),
             || clock.get(),
@@ -1776,80 +1769,6 @@ mod tests {
         assert!(
             clock.get() >= started + budget,
             "the loop must consume the whole budget"
-        );
-    }
-
-    /// Latest target wins (ADR-0039): once a newer switch request is pending,
-    /// the readback stops waiting for this target and reports `Superseded`
-    /// instead of draining the budget. The check precedes the read — even a
-    /// readback that *would* settle is abandoned, because the tail work
-    /// (layout, focus activation) belongs to a Space the user is already
-    /// leaving, and the gesture itself is never truncated.
-    #[test]
-    fn settle_stops_waiting_once_a_newer_switch_supersedes_the_target() {
-        let started = Instant::now();
-        let clock = Cell::new(started);
-        let reads = Cell::new(0_u32);
-        let outcome = super::settle_after_post(
-            SpaceSwitchAnimation::System,
-            1,
-            0,
-            &NoWait,
-            Duration::from_millis(200),
-            &|| true,
-            || {
-                reads.set(reads.get() + 1);
-                Some([display_entry("A", 1, &[1, 2])])
-            },
-            |_| true,
-            || clock.get(),
-            |poll| clock.set(clock.get() + poll),
-        );
-        assert_eq!(outcome, SpaceSwitchOutcome::Superseded);
-        assert_eq!(
-            reads.get(),
-            0,
-            "the interrupted wait must not read the inventory"
-        );
-        assert_eq!(
-            clock.get(),
-            started,
-            "the superseded wait must not consume the readback budget"
-        );
-    }
-
-    /// The interrupt is a per-turn check: a request that arrives after the
-    /// first poll still cuts the remaining wait short instead of riding out
-    /// the deadline.
-    #[test]
-    fn settle_checks_the_interrupt_on_every_readback_turn() {
-        let started = Instant::now();
-        let clock = Cell::new(started);
-        let turns = Cell::new(0_u32);
-        let outcome = super::settle_after_post(
-            SpaceSwitchAnimation::System,
-            1,
-            0,
-            &NoWait,
-            Duration::from_secs(1),
-            &|| turns.get() >= 1,
-            || {
-                turns.set(turns.get() + 1);
-                Some([display_entry("A", 1, &[1, 2])])
-            },
-            |_| false,
-            || clock.get(),
-            |poll| clock.set(clock.get() + poll),
-        );
-        assert_eq!(outcome, SpaceSwitchOutcome::Superseded);
-        assert_eq!(
-            turns.get(),
-            1,
-            "one readback turn ran before the interrupt landed"
-        );
-        assert!(
-            clock.get() < started + Duration::from_secs(1),
-            "the wait ended before the budget elapsed"
         );
     }
 
@@ -1865,7 +1784,6 @@ mod tests {
             0,
             &NoWait,
             Duration::from_millis(200),
-            &|| false,
             || None::<[super::ManagedDisplaySpaces; 1]>,
             |_| panic!("an unreadable inventory must never be called settled"),
             || clock.get(),
@@ -1911,7 +1829,6 @@ mod tests {
             animation.as_millis() as u32,
             &wait,
             budget,
-            &|| false,
             || {
                 reads.set(reads.get() + 1);
                 Some([display_entry("A", 1, &[1, 2])])
@@ -1961,7 +1878,6 @@ mod tests {
             0,
             &wait,
             Duration::from_millis(200),
-            &|| false,
             || Some([display_entry("A", 1, &[1, 2])]),
             |inventory| readback_settled(inventory, &DisplayId("A".into()), SpaceId(2)),
             Instant::now,
@@ -1994,7 +1910,6 @@ mod tests {
                 0,
                 &wait,
                 Duration::from_millis(100),
-                &|| false,
                 || Some([display_entry("A", 1, &[1, 2])]),
                 |inventory| readback_settled(inventory, &DisplayId("A".into()), SpaceId(2)),
                 Instant::now,
@@ -2030,7 +1945,6 @@ mod tests {
             0,
             &wait,
             Duration::from_millis(100),
-            &|| false,
             || Some([display_entry("A", 1, &[1, 2])]),
             |_| panic!("readback must not run after a failed post"),
             Instant::now,
