@@ -6545,24 +6545,26 @@ fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
 }
 
 /// The min-container clamp binds the drag ticks and the landing identically
-/// (follow-resize ticket 03): saturating the clamp freezes the previewed
-/// stand-in rect at the legal floor instead of shrinking it further, and the
-/// landing writes exactly that rect — the stand-in never shows an illegal size
-/// and never jumps on release.
+/// (follow-resize ticket 03, owner ruling 2026-11-28): saturating the clamp
+/// freezes the previewed stand-in rect at the legal floor instead of shrinking
+/// it further, and the landing writes exactly that rect — the stand-in never
+/// shows an illegal size and never jumps on release. The dragged window's
+/// small known minimum keeps it Normal at the floor; the unconstrained
+/// sibling proves an unconstrained window's real frame also stays legal (no
+/// zero-width write) because the clamp, not the limits, holds the floor.
 #[test]
 fn a_clamped_drag_previews_the_rect_the_landing_writes() {
     let scenario = scripted_scenario(&[1, 2]);
     let clamp_state = scenario.desktop.state();
-    {
-        let mut state = clamp_state.borrow_mut();
-        let small_min = WindowLimits {
+    clamp_state.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
             min_width: Some(60.0),
             min_height: Some(60.0),
             ..WindowLimits::unconstrained()
-        };
-        state.limits.insert(WindowId(1), small_min);
-        state.limits.insert(WindowId(2), small_min);
-    }
+        },
+    );
+    drop(clamp_state);
     let writer = scenario.writer.clone();
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_store_and_standins(
@@ -6598,8 +6600,14 @@ fn a_clamped_drag_previews_the_rect_the_landing_writes() {
     let clamped_rect = last_presentation_to(&standins, WindowId(1))
         .expect("the clamp tick follows the clamped container");
     assert!(
-        clamped_rect.size.width >= 80.0 - 12.0,
+        clamped_rect.size.width >= 80.0 - 12.0 - 1e-9,
         "the stand-in never shows a size below the min-container clamp floor: {clamped_rect:?}"
+    );
+    let unconstrained_rect = last_presentation_to(&standins, WindowId(2))
+        .expect("the unconstrained sibling follows its container");
+    assert!(
+        unconstrained_rect.size.width >= 80.0 - 12.0 - 1e-9,
+        "the clamp also holds the floor for a window with no known limits: {unconstrained_rect:?}"
     );
     for tick in 1..=2u32 {
         host.on_pointer_event(PointerEvent::MouseDragged {
