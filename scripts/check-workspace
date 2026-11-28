@@ -247,6 +247,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn events(&self) -> Rc<RefCell<Vec<SystemEvent>>> {",
         "pub fn new(category: DiagnosticCategory) -> Self {",
         "pub fn new(state: ScriptedDesktopState) -> Self {",
+        "pub fn clear_rejection(&self) {",
         "pub fn reject_window(&self, window_id: WindowId) {",
         "pub fn reregister_count(&self) -> usize {",
         "pub fn emit_current(&self) {",

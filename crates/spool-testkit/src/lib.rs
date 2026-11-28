@@ -368,6 +368,12 @@ impl ScriptedWindowWriter {
         *self.reject.borrow_mut() = Some(window_id);
     }
 
+    /// Clears the scripted refusal so later writes are accepted again: the
+    /// failure-path tests use it to let a following reconcile converge.
+    pub fn clear_rejection(&self) {
+        *self.reject.borrow_mut() = None;
+    }
+
     fn record(
         &self,
         window_id: WindowId,

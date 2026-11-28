@@ -867,7 +867,9 @@ where
     /// write puts it back on its pre-drag frame — a window that landed in the
     /// proxy state, and a window whose write was refused. A skipped window
     /// whose restore write is refused keeps its cover until the next
-    /// reconcile converges; refusals are already diagnosed by the write path.
+    /// reconcile converges; refusals are already diagnosed by the write path,
+    /// and every remaining cover is announced once here (ticket 04), so a
+    /// retained state is never silent (engineering rule 5).
     fn withdraw_split_handle_drag_standins_after_landing(
         &mut self,
         report: Option<&LayoutPassReport>,
@@ -883,6 +885,10 @@ where
             .iter()
             .map(|(window_id, cover)| (*window_id, *cover))
             .collect();
+        let covered_window_ids = covered
+            .iter()
+            .map(|(window_id, _)| *window_id)
+            .collect::<Vec<_>>();
         let mut withdrawn = Vec::new();
         for (window_id, cover) in covered {
             if self.standins.stand_in_rect(window_id).is_none() {
@@ -921,6 +927,27 @@ where
             self.report_drag_standins_diagnostic(
                 "split handle drag covers withdrawn after landing",
                 withdrawn,
+            );
+        }
+        // Engineering rule 5: a cover the landing left standing — its write
+        // was refused, or the landing made no decision for its window — stays
+        // the only surface over its container until reconcile converges
+        // (ADR-0021, open question 3). Announce every retained cover so the
+        // retained state is never silent, even when the write refusal itself
+        // was already diagnosed by the layout pass.
+        let presented = self
+            .standins
+            .presented_windows()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+        let retained = covered_window_ids
+            .into_iter()
+            .filter(|window_id| presented.contains(window_id))
+            .collect::<Vec<_>>();
+        if !retained.is_empty() {
+            self.report_drag_standins_diagnostic(
+                "split handle drag covers retained until reconcile converges",
+                retained,
             );
         }
     }

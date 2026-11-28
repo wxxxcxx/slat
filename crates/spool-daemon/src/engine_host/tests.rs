@@ -6447,6 +6447,8 @@ fn a_split_handle_drag_reuses_a_preexisting_cover_and_restores_it_on_cancel() {
 /// A landing write the application refuses leaves the cover standing on the
 /// preview rect (ADR-0021; open question 3: the cover stays until reconcile
 /// converges) while the successfully written windows' covers are withdrawn.
+/// No withdrawal call touches the refused cover, and the retained state is
+/// announced in the diagnostics (ticket 04, engineering rule 5).
 #[test]
 fn a_refused_landing_write_keeps_the_drag_cover_for_reconcile() {
     let scenario = scripted_scenario(&[1, 2]);
@@ -6482,12 +6484,206 @@ fn a_refused_landing_write_keeps_the_drag_cover_for_reconcile() {
         "the refused window keeps its cover; the written window's cover is withdrawn"
     );
     assert!(
+        !standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.as_str() == "dismiss:1"),
+        "the refused cover receives no withdrawal call"
+    );
+    assert!(
         diagnostics
             .events()
             .borrow()
             .iter()
             .any(|event| event.message == "window write refused"),
         "the refusal is visible, never silent"
+    );
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "split handle drag covers retained until reconcile converges"
+                && event.fields.get("windows").map(String::as_str) == Some("1")
+        }),
+        "the retained cover is announced with its window id"
+    );
+}
+
+/// The convergence promise behind the retained cover (ticket 04): a refused
+/// landing write is retried by an ordinary reconcile — no drag-specific retry
+/// machinery — and once the application accepts the write, the real window
+/// lands on the retained preview rect and the cover is dismissed (ADR-0021:
+/// the cover leaves only after the write succeeded).
+#[test]
+fn a_refused_landing_write_converges_on_the_next_reconcile() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    writer.reject_window(WindowId(1));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(1)],
+        "precondition: the refused window's cover is retained"
+    );
+    let retained_rect = standins
+        .presentations
+        .borrow()
+        .iter()
+        .rev()
+        .find(|presentation| presentation.0 == WindowId(1))
+        .map(|presentation| presentation.1)
+        .expect("the retained cover has a rect");
+
+    writer.clear_rejection();
+    let writes_before_reconcile = writer.writes().borrow().len();
+    assert_eq!(
+        host.request_reconcile(),
+        ManualReconcileOutcome::Ran,
+        "an ordinary Manual Reconcile converges the refused window"
+    );
+
+    let writes = writer.writes();
+    let retries = &writes.borrow()[writes_before_reconcile..];
+    let landing = retries
+        .iter()
+        .find(|write| write.window_id == WindowId(1))
+        .expect("the refused window's write is retried");
+    assert_eq!(
+        landing.kind,
+        spool_testkit::ScriptedWriteKind::Place,
+        "the retry is one placement, not another offscreen park: {retries:?}"
+    );
+    assert_eq!(
+        landing.frame,
+        Some(retained_rect),
+        "the retry writes the rect the retained cover showed: no second jump"
+    );
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.as_str() == "dismiss:1"),
+        "the cover is dismissed only after the write was accepted"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "convergence leaves no cover behind: {:#?}",
+        standins.presented_windows()
+    );
+}
+
+/// A drag cover is an ordinary stand-in to the existing ADR-0024 reconciler:
+/// if the Spool-owned window ends up outside the engine's expected Space (an
+/// anomaly the gesture itself never produces — the cover is created in the
+/// gesture's Visible Space), the next reconcile destroys it through the same
+/// mismatch path with the same diagnostics as any other stand-in. The gesture
+/// adds no second mechanism (ticket 04).
+#[test]
+fn a_retained_drag_cover_walks_the_existing_space_mismatch_path() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    writer.reject_window(WindowId(1));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(1)],
+        "precondition: the refused window's cover is retained"
+    );
+
+    // An external actor moves the Spool-owned stand-in platform window to
+    // another Space (stand-in platform windows derive from the engine id).
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(1001), vec![SpaceId(2)]);
+    let events_before_reconcile = diagnostics.events().borrow().len();
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.as_str() == "dismiss:1"),
+        "the destroy goes through the same presenter dismiss as any stand-in"
+    );
+    let dismiss_at = standins
+        .events
+        .borrow()
+        .iter()
+        .position(|event| event.as_str() == "dismiss:1")
+        .expect("dismiss recorded above");
+    assert!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .skip(dismiss_at + 1)
+            .any(|event| event.as_str() == "present:1"),
+        "the same reconciler rebuilds the cover in the expected Space (ADR-0024 destroy-rebuild)"
+    );
+    let diagnostics_sink = diagnostics.events();
+    let events = diagnostics_sink.borrow();
+    for message in [
+        "stand-in Space mismatch detected",
+        "stand-in Space mismatch dismissed the stand-in",
+        "stand-in Space stand-in rebuilt",
+    ] {
+        assert!(
+            events.iter().any(|event| event.message == message),
+            "the destroy-rebuild is diagnosed through the stand-in-space channel: {message}"
+        );
+    }
+    assert!(
+        events[events_before_reconcile..]
+            .iter()
+            .all(|event| !event.message.starts_with("split handle drag")),
+        "the gesture adds no drag-specific mechanism for the mismatch"
     );
 }
 
