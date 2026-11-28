@@ -45,6 +45,10 @@ pub const SPACE_SWITCH_ANIMATION_DEFAULT: SpaceSwitchAnimation = SpaceSwitchAnim
 pub const SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS: u32 = 250;
 /// Inclusive upper bound for `spaceStretchDurationMs`.
 pub const SPACE_STRETCH_DURATION_MAX_MS: u32 = 1000;
+/// The single runtime default for `layoutTransitionDurationMs` (owner ruling Q2).
+pub const LAYOUT_TRANSITION_DURATION_DEFAULT_MS: u32 = 200;
+/// Inclusive upper bound for `layoutTransitionDurationMs`; 0 turns transitions off.
+pub const LAYOUT_TRANSITION_DURATION_MAX_MS: u32 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LayoutPadding {
@@ -216,6 +220,12 @@ pub struct LayoutConfig {
     /// Whether an on-screen real→real frame write may use the application's
     /// own animation. Park/restore and any off-screen leg always stay instant.
     pub window_frame_animation: bool,
+    /// Whether layout changes animate their changed windows through stand-in
+    /// transitions (ADR-0041). Off means every entry falls back to instant
+    /// writes of the real windows.
+    pub layout_transition_animation: bool,
+    /// Duration of a layout transition in milliseconds; 0 disables transitions.
+    pub layout_transition_duration_ms: u32,
     /// Which synthesized transition a Space Switch uses.
     pub space_switch_animation: SpaceSwitchAnimation,
     /// Milliseconds of Stretched Swipe; only used by `Stretch`.
@@ -240,6 +250,8 @@ impl Default for LayoutConfig {
             ratio_presets: DEFAULT_RATIO_PRESETS.to_vec(),
             ratio_step: DEFAULT_RATIO_STEP,
             window_frame_animation: true,
+            layout_transition_animation: true,
+            layout_transition_duration_ms: LAYOUT_TRANSITION_DURATION_DEFAULT_MS,
             space_switch_animation: SPACE_SWITCH_ANIMATION_DEFAULT,
             space_stretch_duration_ms: SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
             key_bindings: Vec::new(),
@@ -250,9 +262,10 @@ impl Default for LayoutConfig {
 #[cfg(test)]
 mod tests {
     use super::{
-        DEFAULT_RATIO_PRESETS, LayoutConfig, LayoutPadding, SPACE_STRETCH_DURATION_MAX_MS,
-        SPACE_SWITCH_ANIMATION_DEFAULT, SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
-        SpaceSwitchAnimation,
+        DEFAULT_RATIO_PRESETS, LAYOUT_TRANSITION_DURATION_DEFAULT_MS,
+        LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig, LayoutPadding,
+        SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
+        SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, SpaceSwitchAnimation,
     };
 
     #[test]
@@ -285,6 +298,15 @@ mod tests {
     #[test]
     fn window_frame_animation_defaults_to_on() {
         assert!(LayoutConfig::default().window_frame_animation);
+    }
+
+    #[test]
+    fn layout_transition_defaults_do_not_drift() {
+        assert_eq!(LAYOUT_TRANSITION_DURATION_DEFAULT_MS, 200);
+        assert_eq!(LAYOUT_TRANSITION_DURATION_MAX_MS, 1000);
+        let config = LayoutConfig::default();
+        assert!(config.layout_transition_animation);
+        assert_eq!(config.layout_transition_duration_ms, 200);
     }
 
     #[test]

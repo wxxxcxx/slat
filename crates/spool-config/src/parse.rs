@@ -175,6 +175,14 @@ mod tests {
             defaults.window_frame_animation
         );
         assert_eq!(
+            config.layout_transition_animation,
+            defaults.layout_transition_animation
+        );
+        assert_eq!(
+            config.layout_transition_duration_ms,
+            defaults.layout_transition_duration_ms
+        );
+        assert_eq!(
             config.space_switch_animation,
             defaults.space_switch_animation
         );
@@ -185,6 +193,8 @@ mod tests {
         assert_eq!(config.space_switch_animation.as_str(), "system");
         assert_eq!(config.space_stretch_duration_ms, 250);
         assert_eq!(config.key_bindings.len(), 50);
+        assert!(config.layout_transition_animation);
+        assert_eq!(config.layout_transition_duration_ms, 200);
         let chords = config
             .key_bindings
             .iter()
@@ -508,6 +518,59 @@ mod tests {
             error.to_string().contains("windowFrameAnimation"),
             "{error}"
         );
+        assert_eq!(
+            parse("containerPadding = 12").unwrap().container_padding,
+            12.0
+        );
+    }
+
+    #[test]
+    fn layout_transition_animation_defaults_on_and_accepts_both_booleans() {
+        assert!(parse("").unwrap().layout_transition_animation);
+        for source in [
+            "layoutTransitionAnimation = false",
+            "layoutTransitionAnimation = true",
+        ] {
+            let config = parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+            assert_eq!(
+                config.layout_transition_animation,
+                source.ends_with("true"),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn layout_transition_duration_accepts_its_whole_range() {
+        assert_eq!(parse("").unwrap().layout_transition_duration_ms, 200);
+        for source in [
+            "layoutTransitionDurationMs = 0",
+            "layoutTransitionDurationMs = 1000",
+        ] {
+            let config = parse(source).unwrap_or_else(|error| panic!("{source}: {error}"));
+            let expected: u32 = source
+                .split('=')
+                .next_back()
+                .unwrap()
+                .trim()
+                .parse()
+                .unwrap();
+            assert_eq!(config.layout_transition_duration_ms, expected, "{source}");
+        }
+    }
+
+    #[test]
+    fn invalid_layout_transition_values_reject_the_whole_chunk() {
+        for source in [
+            "layoutTransitionDurationMs = 1001",
+            "layoutTransitionDurationMs = -1",
+            "layoutTransitionDurationMs = 2.5",
+            "layoutTransitionAnimation = \"true\"",
+        ] {
+            let error = parse(&toml(&format!("{source}\ncontainerPadding = 12\n"))).unwrap_err();
+            let key = source.split('=').next().unwrap().trim();
+            assert!(error.to_string().contains(key), "{source}: {error}");
+        }
         assert_eq!(
             parse("containerPadding = 12").unwrap().container_padding,
             12.0

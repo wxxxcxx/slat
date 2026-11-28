@@ -42,6 +42,12 @@ ratioStep = 0.05
 # frame animation. Park, restore and proxy reveal always stay instant.
 windowFrameAnimation = true
 
+# Layout transitions (ADR-0041): changed windows animate through their
+# stand-ins for layoutTransitionDurationMs milliseconds (0..1000); 0 turns
+# transitions off and every layout change falls back to instant writes.
+layoutTransitionAnimation = true
+layoutTransitionDurationMs = 200
+
 # Space Switch transition. `system` plays macOS's own transition; `stretch`
 # plays a controllable swipe of spaceStretchDurationMs milliseconds (0..1000);
 # `instant` uses the original single-step swipe. Misspelled top-level keys are
