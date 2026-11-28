@@ -38,7 +38,7 @@ pub use backdrop::{
 pub use capture::{Capture, CaptureFailure, WindowScreenshot};
 pub use chain::{
     DEFAULT_SLOT_RATIO, SlotProfile, WindowChain, WindowChainEntry, spine_leaf_id,
-    spine_slot_for_split_id, spine_split_id, spine_tree,
+    spine_slot_for_split_id, spine_split_id, spine_split_orientation, spine_tree,
 };
 pub use config::{
     BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,

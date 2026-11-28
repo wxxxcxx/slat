@@ -33,7 +33,7 @@ Type: task
   - 验收项 2：同 `a_preexisting…` 测试——MouseDown 复用既有 proxy 替身（presentations 只 +1、无重复呈现）、手势全程无 `dismiss:1`（无销毁重建）、rect 逐 tick 更新。
   - 验收项 3：同测试的落地段（先写真实 frame、成功后撤替身）+ 拒写路径 `a_refused_restore_keeps_the_preexisting_proxy_cover`（daemon）与 `a_refused_restore_write_leaves_the_proxy_standin_covering`（领域）。
   - 验收项 4：`a_clamped_drag_previews_the_rect_the_landing_writes`（饱和钳制下替身 rect 冻结在合法 floor、落地写出同一 rect；unconstrained limits 的真实 frame 同样合法，不再出现 0 宽写入）+ 领域 `a_drag_delta_clamps_at_the_container_floor` / `a_ratio_outside_the_floor_is_never_dragged_further_out`。
-- 提交：见最终交付；`cargo fmt --all` 干净；票内只跑相关 crate（domain/daemon/testkit/cli）。
+- 提交：c66ec54a（确定性测试）→ b94c2a4c（钳制恢复 + 票据）→ daa5beea（评审修正：spine 方向单一 owner、delta=0 no-op）→ 4867f192（票据 resolved）。`cargo fmt --all` 干净；票内只跑相关 crate（domain/daemon/testkit/cli）。
 - 工具与降级：ast-grep 用于结构定位（fn/调用点/常量）；serena 本轮未启用——所有语义问题都由 ast-grep 命中（`adjust_ratio` 调用点全量枚举），无语义级检索需求；Grep/rg 仅用于纯文本检索（测试名、文档字符串、`.scratch` Markdown），结构定位未降级。
 
 ## Comments

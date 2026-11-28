@@ -167,7 +167,7 @@ impl SlotProfile {
             (0.001, 0.999)
         };
         let proposed = current + delta;
-        let next = if (delta > 0.0 && current >= hi) || (delta < 0.0 && current <= lo) {
+        let next = if (delta >= 0.0 && current >= hi) || (delta <= 0.0 && current <= lo) {
             current
         } else {
             proposed.clamp(lo, hi)
@@ -202,11 +202,7 @@ pub fn spine_tree(
     let mut root =
         ContainerNode::leaf(spine_leaf_id(windows.len() - 1), windows[windows.len() - 1]);
     for slot in (0..windows.len() - 1).rev() {
-        let orientation = if slot % 2 == 0 {
-            SplitOrientation::Horizontal
-        } else {
-            SplitOrientation::Vertical
-        };
+        let orientation = spine_split_orientation(slot);
         root = ContainerNode::Split {
             id: spine_split_id(slot),
             orientation,
@@ -219,6 +215,16 @@ pub fn spine_tree(
     }
     tree.set_root(Some(root));
     tree
+}
+
+/// The spine split for `slot` alternates orientation with depth; every reader
+/// of that parity goes through here so the scheme lives in exactly one place.
+pub fn spine_split_orientation(slot: usize) -> SplitOrientation {
+    if slot.is_multiple_of(2) {
+        SplitOrientation::Horizontal
+    } else {
+        SplitOrientation::Vertical
+    }
 }
 
 pub fn spine_leaf_id(slot: usize) -> NodeId {

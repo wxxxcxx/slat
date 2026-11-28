@@ -4,9 +4,9 @@ use crate::{
     ContainerId, ContainerNode, ContainerSwapOutcome, ContainerSwapRejection, ContainerTree,
     DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, FocusWrapping,
     LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, RATIO_SHARE_MAX,
-    RATIO_SHARE_MIN, Rect, Size, SlotProfile, SpaceId, StandInPresenter, WindowChain,
-    WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowLimits, WindowReading,
-    WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_tree,
+    RATIO_SHARE_MIN, Rect, Size, SlotProfile, SpaceId, SplitOrientation, StandInPresenter,
+    WindowChain, WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowLimits, WindowReading,
+    WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_split_orientation, spine_tree,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1702,13 +1702,16 @@ impl KnownSpaces {
         if slot >= state.window_chain.len().saturating_sub(1) {
             return false;
         }
-        // The spine split for `slot` alternates orientation with depth — the
-        // same parity `spine_tree` builds with — and the drag supplies that
-        // split's rect, so `min_container_size` maps to the ratio range the
-        // split may occupy on each side of the handle.
-        let minimum = match slot % 2 {
-            0 if parent_rect.size.width > 0.0 => min_size.width / parent_rect.size.width,
-            1 if parent_rect.size.height > 0.0 => min_size.height / parent_rect.size.height,
+        // The spine split for `slot` alternates orientation with depth, and
+        // the drag supplies that split's rect, so `min_container_size` maps
+        // to the ratio range the split may occupy on each side of the handle.
+        let minimum = match spine_split_orientation(slot) {
+            SplitOrientation::Horizontal if parent_rect.size.width > 0.0 => {
+                min_size.width / parent_rect.size.width
+            }
+            SplitOrientation::Vertical if parent_rect.size.height > 0.0 => {
+                min_size.height / parent_rect.size.height
+            }
             _ => 0.0,
         };
         let changed = state.slot_profile.adjust_ratio(slot, delta, minimum);
