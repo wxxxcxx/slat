@@ -121,6 +121,7 @@ struct TestWorld {
     space_switch_requests: Vec<(SpaceId, DisplayId)>,
     /// The transition mode the daemon passed to the platform for each request.
     space_switch_modes: Vec<spool_domain::SpaceSwitchAnimation>,
+    space_switch_origins: Vec<Option<SpaceId>>,
     space_switch_durations_ms: Vec<u32>,
     /// Ordered desktop actions so a test can prove a Space switch happened
     /// before the activation that followed it.
@@ -219,6 +220,7 @@ impl Default for TestWorld {
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_origins: Vec::new(),
             space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -608,9 +610,11 @@ impl SpaceSwitching for TestDesktop {
         display: &DisplayId,
         mode: spool_domain::SpaceSwitchAnimation,
         duration_ms: u32,
+        origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {
         let mut world = self.0.borrow_mut();
         world.space_switch_requests.push((space, display.clone()));
+        world.space_switch_origins.push(origin);
         world.space_switch_modes.push(mode);
         world.space_switch_durations_ms.push(duration_ms);
         world
@@ -1617,6 +1621,7 @@ fn host_with_state_and_config_and_observer(
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_origins: Vec::new(),
         space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -2991,6 +2996,7 @@ fn maximize_proxy_target_reveals_writes_then_dismisses_on_the_next_frame() {
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_origins: Vec::new(),
             space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -3524,6 +3530,7 @@ fn maximize_proxy_target_keeps_the_standin_when_the_frame_write_is_refused() {
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_origins: Vec::new(),
             space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -4631,6 +4638,7 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_origins: Vec::new(),
         space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -9991,6 +9999,7 @@ fn a_space_switch_preserves_each_spaces_stand_ins_for_reuse() {
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_origins: Vec::new(),
         space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -10135,6 +10144,7 @@ fn space_switch_keeps_offscreen_inactive_space_standins_and_dismisses_only_on_va
         window_move_requests: Vec::new(),
         space_switch_requests: Vec::new(),
         space_switch_modes: Vec::new(),
+        space_switch_origins: Vec::new(),
         space_switch_durations_ms: Vec::new(),
         activation_order: Vec::new(),
         switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -10345,6 +10355,7 @@ fn toggling_a_parked_window_to_floating_restores_it_and_dismisses_its_standin() 
             window_move_requests: Vec::new(),
             space_switch_requests: Vec::new(),
             space_switch_modes: Vec::new(),
+            space_switch_origins: Vec::new(),
             space_switch_durations_ms: Vec::new(),
             activation_order: Vec::new(),
             switch_space_outcome: SpaceSwitchOutcome::Switched,
@@ -16171,6 +16182,103 @@ fn a_pending_same_target_keeps_the_switch_tail() {
         &[WindowId(4)],
         "a repeat press of the same binding must keep the tail: the user stays here"
     );
+}
+
+/// Immediate redirection (ADR-0039 third revision): a switch whose readback
+/// was cut short by a newer request hands its target to the next dispatch as
+/// the gesture origin — the superseding gesture chains its steps from the
+/// in-flight transition's target instead of the stale live current. Once a
+/// switch confirms, the origin is cleared so nothing chains from it again.
+#[test]
+fn a_superseded_switch_hands_its_target_to_the_next_dispatch() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    // A display whose order contains 7, 8 and 9 for the redirect target.
+    world.borrow_mut().displays = vec![DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![
+            SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(9),
+                kind: SpaceType::UserDesktop,
+            },
+        ]),
+        current_space: Some(SpaceId(7)),
+        name: "Main".into(),
+        is_active: true,
+    }];
+    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Superseded;
+    host.start();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Superseded,
+        "the interrupted switch reports superseded, not a failure"
+    );
+    assert_eq!(world.borrow().space_switch_origins, vec![None]);
+    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Switched;
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(9))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(
+        world.borrow().space_switch_origins[1],
+        Some(SpaceId(8)),
+        "the redirect must chain its steps from the in-flight target, \
+         not the pre-transition Space"
+    );
+
+    // The redirect confirmed: nothing is in flight any more.
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(
+        world.borrow().space_switch_origins[2],
+        None,
+        "a confirmed switch must clear the in-flight origin"
+    );
+}
+
+/// Same hotkey pressed while its own switch is still in flight: the follow-up
+/// dispatch chains with zero steps from the in-flight target — the gesture
+/// already heads at the destination, so nothing new is posted and the landing
+/// stays exact (the v1 drift cannot recur).
+#[test]
+fn same_key_mid_flight_chains_zero_steps_from_the_in_flight_target() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Superseded;
+    host.start();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Superseded
+    );
+    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Switched;
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched,
+        "the follow-up dispatch confirms the in-flight landing"
+    );
+    assert_eq!(
+        world.borrow().space_switch_origins[1],
+        Some(SpaceId(8)),
+        "the repeat dispatch must chain from the in-flight target"
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
 }
 
 #[test]

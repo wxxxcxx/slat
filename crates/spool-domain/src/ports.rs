@@ -445,12 +445,22 @@ pub trait PointerWriting {
 pub trait SpaceSwitching {
     /// Switch `display` to `space` using the configured transition mode and
     /// stretch duration in milliseconds.
+    ///
+    /// `origin` is the target of this process's own still-unconfirmed
+    /// in-flight transition, if one exists (ADR-0039 third revision). The
+    /// gesture transport is step-relative: a follow-up gesture must count its
+    /// steps from the in-flight transition's target, never from the live
+    /// `current_space`, which mid-transition still reads as the
+    /// pre-transition Space — counting from there stacks the steps and lands
+    /// past the target. `None` means no transition is in flight and the live
+    /// current Space is the base.
     fn switch_space(
         &self,
         space: SpaceId,
         display: &DisplayId,
         mode: SpaceSwitchAnimation,
         duration_ms: u32,
+        origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome;
 }
 
