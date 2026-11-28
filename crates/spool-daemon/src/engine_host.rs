@@ -2586,7 +2586,13 @@ where
             self.space_switch_animation,
             self.space_stretch_duration_ms,
         ) {
-            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
+            // `Superseded` here means a newer switch request cut the restore's
+            // readback short — the gesture was posted and the superseding
+            // switch owns the visible outcome, so it needs no failure
+            // diagnostic and no retry of its own.
+            SpaceSwitchOutcome::Switched
+            | SpaceSwitchOutcome::Noop
+            | SpaceSwitchOutcome::Superseded => {}
             SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
                 self.report_error(
                     "follow failure could not restore source Space",
@@ -5240,6 +5246,12 @@ where
                 }
                 Ok(())
             }
+            // A newer switch request cut the readback short: the gesture was
+            // posted but never confirmed, so the engine Space state is left
+            // untouched and the tail (layout, activation) is skipped — the
+            // superseding switch applies both for its own target. Not a
+            // failure, so no failure diagnostic.
+            SpaceSwitchOutcome::Superseded => Err(SpaceSwitchOutcome::Superseded),
             outcome @ (SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed) => {
                 self.report_space_switch_failure(target_space, &display.id, outcome);
                 Err(outcome)

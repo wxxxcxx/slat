@@ -942,7 +942,11 @@ fn restore_probe_window(
         spool_domain::SpaceSwitchAnimation::System,
         spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
     ) {
-        spool_domain::SpaceSwitchOutcome::Switched | spool_domain::SpaceSwitchOutcome::Noop => {}
+        // The probe never arms the override slot, so a readback cannot be
+        // interrupted; the arm exists for exhaustiveness only.
+        spool_domain::SpaceSwitchOutcome::Switched
+        | spool_domain::SpaceSwitchOutcome::Noop
+        | spool_domain::SpaceSwitchOutcome::Superseded => {}
         spool_domain::SpaceSwitchOutcome::Unsupported
         | spool_domain::SpaceSwitchOutcome::Failed => {
             failures.push("switch to source Space failed".into());
