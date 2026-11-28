@@ -508,6 +508,10 @@ _避免_：系统工具、基础层（两者没有说明它实现 domain 的 por
 `LayoutMemory` 保存每个窗口最近一次标准布局得到的 effect，以及最近一次成功读取的 `WindowLimits` / live frame。交互快路径使用这些缓存重新选择窗口三态，避免 AX 读取，同时不自造第二套布局策略。
 _避免_：窗口状态缓存（它只保存布局所需的最近事实，不是 WindowServer 真相源）
 
+**Interactive Preview Traversal（交互预览遍历）**：
+`preview_interactive_layout`。与交互式落地共享同一套几何计算的纯遍历：同一棵树、同一份 `LayoutMemory` 缓存约束、同一个三态判断，产出逐窗口 `LayoutEffect` 预览列表；不做任何窗口写入、不做 live 读、不改 memory。写入目标留在调用方——落地走 `WindowWriting`，拖拽预览走替身呈现（ADR-0040）。
+_避免_：预览布局（它会让人以为存在第二套布局策略）、替身布局（它只是这条遍历的一个 sink）
+
 **Window Fact Change（窗口事实变化）**：
 系统主动报告的一条"某个窗口的事实变了"：出现了、移动了、改变了尺寸、最小化了、从最小化恢复、消失了。
 **只报事实，不报意图**——它不说"该重排"，那是引擎的判断。

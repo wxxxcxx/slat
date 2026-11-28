@@ -6,7 +6,7 @@ Blocked by: 02（拖拽跟随最小闭环）
 
 Requires: none
 
-Status: ready-for-human（待 spec 开放问题裁决后转 ready-for-agent）
+Status: ready-for-agent（spec 开放问题已于 2026-11-28 裁决）
 
 Type: task
 

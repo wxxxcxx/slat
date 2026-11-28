@@ -303,7 +303,7 @@ fn valid_max(value: Option<f64>) -> Option<f64> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum LayoutEffect {
+pub enum LayoutEffect {
     PlaceRealWindow(Rect),
     SnapshotProxy {
         proxy_rect: Rect,
@@ -1434,21 +1434,48 @@ pub fn apply_interactive_layout(
     )
 }
 
-pub fn apply_interactive_layout_with_policy(
+/// One leaf window's outcome from the shared interactive geometry pass.
+#[derive(Debug, Clone, PartialEq)]
+pub struct InteractivePreviewEntry {
+    pub window_id: WindowId,
+    /// The effect an interactive landing would apply for this window, derived
+    /// from the same cached facts the landing uses.
+    pub effect: LayoutEffect,
+    /// The transition an interactive landing would report for this window.
+    pub transition: FrameTransition,
+    /// Whether an interactive landing would write this window: its remembered
+    /// effect differs from the preview effect.
+    pub changed: bool,
+    /// Whether the window had a remembered effect before this pass. The
+    /// landing reports `TargetChanged` for a changed window with a previous
+    /// effect and `InitialTarget` for one without.
+    pub had_previous: bool,
+}
+
+/// The geometry part of an interactive pass, split from its write part: same
+/// tree, same cached `LayoutMemory` constraints, same three-state evaluation
+/// as [`apply_interactive_layout_with_policy`]. The traversal never writes a
+/// window, never reads live window frames or constraints, never waits for AX
+/// readback, and never touches memory (ADR-0014 §4 applies unchanged to the
+/// preview path; ADR-0040 shares this pass between landing and drag preview).
+#[derive(Debug, Clone, PartialEq)]
+pub struct InteractivePreview {
+    pub layouts: HashMap<crate::NodeId, Rect>,
+    pub entries: Vec<InteractivePreviewEntry>,
+}
+
+/// Compute what one interactive pass would do, without doing any of it. The
+/// write target stays with the caller: the landing applies the changed
+/// entries through `WindowWriting`, the drag preview feeds them to the
+/// stand-in presenter instead.
+pub fn preview_interactive_layout(
     tree: &ContainerTree,
     screen_bounds: Rect,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
+    memory: &LayoutMemory,
     transition_policy: &dyn TransitionPolicy,
-) -> LayoutPassReport {
+) -> InteractivePreview {
     let layouts = tree.compute_layout(screen_bounds);
-    let mut report = LayoutPassReport {
-        layouts: layouts.clone(),
-        ..LayoutPassReport::default()
-    };
-
+    let mut entries = Vec::new();
     for (node_id, window_id) in tree.all_leaves() {
         let Some(container_rect) = layouts.get(&node_id).copied() else {
             continue;
@@ -1489,24 +1516,65 @@ pub fn apply_interactive_layout_with_policy(
         };
         let transition =
             transition_policy.transition(previous.map(LayoutEffect::frame), effect.frame());
-        if previous == Some(effect) {
+        let changed = previous != Some(effect);
+        entries.push(InteractivePreviewEntry {
+            window_id,
+            effect,
+            transition,
+            changed,
+            had_previous: previous.is_some(),
+        });
+    }
+    InteractivePreview { layouts, entries }
+}
+
+pub fn apply_interactive_layout_with_policy(
+    tree: &ContainerTree,
+    screen_bounds: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    transition_policy: &dyn TransitionPolicy,
+) -> LayoutPassReport {
+    let preview = preview_interactive_layout(tree, screen_bounds, memory, transition_policy);
+    apply_interactive_preview(preview, writer, diagnostics, standins, memory)
+}
+
+/// Land a preview's changed entries through the real-window writer. This is
+/// the interactive landing's only write target; the drag preview consumes the
+/// same entries through the stand-in presenter instead (ADR-0040).
+fn apply_interactive_preview(
+    preview: InteractivePreview,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> LayoutPassReport {
+    let mut report = LayoutPassReport {
+        layouts: preview.layouts,
+        ..LayoutPassReport::default()
+    };
+
+    for entry in preview.entries {
+        if !entry.changed {
             report.skipped += 1;
             report.window_results.push(LayoutWindowReport {
-                window_id,
-                transition,
+                window_id: entry.window_id,
+                transition: entry.transition,
                 status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
             });
             continue;
         }
         report.writes += 1;
-        report.written_windows.push(window_id);
+        report.written_windows.push(entry.window_id);
         let result = apply_effect(
-            window_id,
+            entry.window_id,
             WriteIntent {
                 title: None,
-                kind: transition.kind,
+                kind: entry.transition.kind,
             },
-            effect,
+            entry.effect,
             writer,
             diagnostics,
             standins,
@@ -1515,8 +1583,8 @@ pub fn apply_interactive_layout_with_policy(
         let accepted = result.is_ok();
         let status = match result {
             Ok(()) => {
-                report.accepted_windows.push(window_id);
-                LayoutWindowStatus::Written(if previous.is_some() {
+                report.accepted_windows.push(entry.window_id);
+                LayoutWindowStatus::Written(if entry.had_previous {
                     LayoutWindowReason::TargetChanged
                 } else {
                     LayoutWindowReason::InitialTarget
@@ -1528,13 +1596,13 @@ pub fn apply_interactive_layout_with_policy(
             },
         };
         report.window_results.push(LayoutWindowReport {
-            window_id,
-            transition,
+            window_id: entry.window_id,
+            transition: entry.transition,
             status,
         });
         if accepted {
-            memory.record_applied(window_id, effect);
-            memory.record_live_frame(window_id, effect.frame());
+            memory.record_applied(entry.window_id, entry.effect);
+            memory.record_live_frame(entry.window_id, entry.effect.frame());
         }
     }
     report
@@ -1868,16 +1936,17 @@ pub fn rectangles_within_tolerance(expected: Rect, actual: Rect) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        FrameTransition, LayoutMemory, LayoutPass, LayoutWindowReason, LayoutWindowStatus,
-        TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout, apply_layout,
-        apply_maximize_layout, evaluate_window_state, maximize_target_rect,
-        rectangles_within_tolerance,
+        FrameTransition, LayoutEffect, LayoutMemory, LayoutPass, LayoutWindowReason,
+        LayoutWindowStatus, TransitionKind, TransitionPolicy, WindowTileState,
+        apply_interactive_layout, apply_layout, apply_maximize_layout, evaluate_window_state,
+        maximize_target_rect, preview_interactive_layout, rectangles_within_tolerance,
     };
     use crate::{
-        ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
-        LayoutConfig, LayoutPadding, LiveWindow, Point, ProcessId, ReadError, Rect, SnapshotTarget,
-        StandIn, StandInContent, StandInPresenter, Window, WindowFilterOptions, WindowId,
-        WindowLayer, WindowLimits, WindowReading, WindowWriteError, WindowWriting,
+        ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
+        DisplayId, LayoutConfig, LayoutPadding, LiveWindow, OnScreenTransitionPolicy, Point,
+        ProcessId, ReadError, Rect, Size, SnapshotTarget, StandIn, StandInContent,
+        StandInPresenter, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
+        WindowReading, WindowWriteError, WindowWriting,
     };
     use std::cell::RefCell;
     use std::collections::{BTreeMap, HashMap};
@@ -2489,6 +2558,204 @@ mod tests {
         assert_eq!(report.written_windows, vec![id]);
         assert!(report.accepted_windows.is_empty());
         assert_eq!(report.errors, 1);
+    }
+
+    /// The shared geometry pass must predict the landing exactly: same tree,
+    /// same cached constraints, so the drag preview's frames and the landing's
+    /// written frames agree window for window (follow-resize ticket 01).
+    #[test]
+    fn preview_traversal_matches_the_following_interactive_landing() {
+        let ids = [
+            WindowId(5_200_040),
+            WindowId(5_200_041),
+            WindowId(5_200_042),
+        ];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        // One drag tick: shift the root split's ratio like a handle drag does.
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let memory_before = memory.clone();
+        fixture.state.borrow_mut().events.clear();
+        let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+
+        // The preview is pure: no live reads, no writes, no presentations, and
+        // the memory the landing will start from is untouched.
+        assert!(
+            fixture.state.borrow().events.is_empty(),
+            "preview must not read live facts: {:?}",
+            fixture.state.borrow().events
+        );
+        assert!(fixture.standins.presentations.borrow().is_empty());
+        assert_eq!(memory, memory_before);
+
+        assert!(!preview.entries.is_empty());
+        let changed: Vec<_> = preview
+            .entries
+            .iter()
+            .filter(|entry| entry.changed)
+            .map(|entry| entry.window_id)
+            .collect();
+        assert!(
+            !changed.is_empty(),
+            "a ratio change must move at least one container"
+        );
+
+        let report = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert_eq!(
+            report.written_windows, changed,
+            "landing writes the preview's changed set in tree order"
+        );
+        let writes = fixture.state.borrow().writes.clone();
+        for entry in &preview.entries {
+            if !entry.changed {
+                assert!(!report.written_windows.contains(&entry.window_id));
+                continue;
+            }
+            match entry.effect {
+                LayoutEffect::PlaceRealWindow(frame) => assert!(
+                    writes.contains(&(entry.window_id, frame)),
+                    "landing must write the preview frame {frame:?} for {:?}; wrote {writes:?}",
+                    entry.window_id
+                ),
+                LayoutEffect::SnapshotProxy { proxy_rect, .. } => assert!(
+                    fixture
+                        .standins
+                        .presentations
+                        .borrow()
+                        .iter()
+                        .any(|(window_id, rect, _)| *window_id == entry.window_id
+                            && *rect == proxy_rect),
+                    "landing must present the preview proxy rect {proxy_rect:?} for {:?}",
+                    entry.window_id
+                ),
+                // A parked effect never starts an interactive pass: the
+                // landing turns a remembered park back into a place.
+                LayoutEffect::ParkedRealWindow { .. } => {
+                    panic!("interactive landing never parks off a cached preview")
+                }
+            }
+            let status = &report
+                .window_results
+                .iter()
+                .find(|result| result.window_id == entry.window_id)
+                .unwrap()
+                .status;
+            assert_eq!(
+                status,
+                &LayoutWindowStatus::Written(if entry.had_previous {
+                    LayoutWindowReason::TargetChanged
+                } else {
+                    LayoutWindowReason::InitialTarget
+                })
+            );
+        }
+
+        // After the landing converged, the same pass previews as unchanged and
+        // the next landing writes nothing.
+        let settled_preview =
+            preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+        assert!(settled_preview.entries.iter().all(|entry| !entry.changed));
+        fixture.state.borrow_mut().writes.clear();
+        let settled_report = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        assert_eq!(settled_report.writes, 0);
+        assert_eq!(settled_report.skipped, settled_preview.entries.len());
+        assert!(fixture.state.borrow().writes.is_empty());
+    }
+
+    /// A container crossing its minimum constraint must preview the same
+    /// Snapshot Proxy the landing presents — the three-state decision is part
+    /// of the shared pass, not landing-only logic.
+    #[test]
+    fn preview_traversal_matches_the_landing_when_a_window_crosses_into_a_proxy() {
+        let id = WindowId(5_200_050);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(600.0),
+                min_height: Some(100.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+        fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
+
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        fixture.state.borrow_mut().events.clear();
+        let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+
+        assert!(fixture.state.borrow().events.is_empty());
+        let entry = &preview.entries[0];
+        assert_eq!(entry.window_id, id);
+        assert!(entry.changed);
+        let LayoutEffect::SnapshotProxy { proxy_rect, .. } = entry.effect else {
+            panic!(
+                "shrunken container must preview as a snapshot proxy, got {:?}",
+                entry.effect
+            );
+        };
+
+        let report = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert_eq!(report.written_windows, vec![id]);
+        assert!(
+            fixture
+                .standins
+                .presentations
+                .borrow()
+                .iter()
+                .any(|(window_id, rect, content)| {
+                    *window_id == id
+                        && *rect == proxy_rect
+                        && matches!(content, StandInContent::Snapshot(None))
+                }),
+            "landing must present the preview proxy rect {proxy_rect:?}"
+        );
+        // The landing's real-window action for a proxy crossing is the
+        // offscreen park under the cover (ADR-0021); the preview predicted the
+        // same park target as the effect's frame.
+        assert_eq!(entry.effect.frame(), entry.transition.to);
+        let status = &report.window_results[0].status;
+        assert_eq!(
+            status,
+            &LayoutWindowStatus::Written(if entry.had_previous {
+                LayoutWindowReason::TargetChanged
+            } else {
+                LayoutWindowReason::InitialTarget
+            })
+        );
     }
 
     #[test]
