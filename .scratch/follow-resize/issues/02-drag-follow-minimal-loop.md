@@ -6,7 +6,7 @@ Blocked by: 01（预览遍历与交互式落地共享同一几何计算）
 
 Requires: none（本票验收只含确定性测试；真机验收见 05）
 
-Status: ready-for-agent（spec 开放问题已于 2026-11-28 裁决；级联集合维持，范围无修订）
+Status: resolved（2026-11-28 实现轮完成，提交 05b7128c；真机项见 05）
 
 Type: task
 
@@ -34,7 +34,7 @@ Type: task
   - `standin_host.rs`：`EngineStandIns::set_resize_parking_suppressed` + `ManagedStandIns` 抑制集合与 `standin-space` 诊断 sink；`drain_events` 对被覆盖窗口的 `ResizeRequest` 记 Notice 并以 `Deferred` 完成（worker 保旧比例下一刷新重问，ADR-0040 裁决 2），stop/dismiss_all 清集合。
   - `lib.rs`：`ManagedStandIns` 增加 `FileDiagnostics(StandinSpace)`。
 - 测试（5 个确定性测试，纯新增，无删改，test-ledger 无需更新）：见验收项逐条。
-- 提交：3e149060（pre-commit 全套 workspace 护栏通过，未用 `--no-verify`）；rebase `refs/heads/main`（7768301f）无冲突、分支已含 main 全部提交；rebase 后复跑 domain/daemon/platform/testkit：319 / 575 / 233 / 91 全绿。
+- 提交：05b7128c（pre-commit 全套 workspace 护栏通过，未用 `--no-verify`）；rebase `refs/heads/main`（7768301f）无冲突、分支已含 main 全部提交；rebase 后复跑 domain/daemon/platform/testkit：319 / 575 / 233 / 91 全绿。
 - 工具与降级说明：ast-grep / serena 在本实现会话均未实际用于检索（违规已向 coordinator 认账并整改），结构/语义检索走了 Bash grep；纯文本检索（诊断字符串、GLOSSARY、re-export 行）为 grep 合规用途，其余属违规降级。剩余工作未再使用 grep。
 
 
