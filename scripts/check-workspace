@@ -119,6 +119,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/transition_timeline.rs"),
     Path("crates/spool-domain/src/tree.rs"),
     Path("crates/spool-domain/src/window.rs"),
+    Path("crates/spool-daemon/src/engine_host/transition.rs"),
     Path("crates/spool-ipc/src/client.rs"),
     Path("crates/spool-ipc/src/protocol.rs"),
     Path("crates/spool-ipc/src/server.rs"),

@@ -10,6 +10,7 @@ mod standin_space;
 mod startup;
 #[cfg(test)]
 mod tests;
+mod transition;
 
 pub(crate) use diagnostics::FileDiagnostics;
 use standin_controls::StandInControlsState;
