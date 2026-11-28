@@ -444,6 +444,12 @@ where
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,
+    /// The windows the active Split Handle drag covered at MouseDown, each with
+    /// the rect its pre-existing stand-in showed (ADR-0040). `None` marks a
+    /// cover this gesture created; `Some(rect)` marks a reused proxy that
+    /// cancel must restore to its pre-drag rect. The landing consumes the
+    /// covers after its writes; cancel withdraws them without any write.
+    split_handle_drag_standins: BTreeMap<WindowId, Option<Rect>>,
     slot_drag: Option<SlotDragState>,
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.
@@ -815,6 +821,7 @@ where
             profile_store: profile_store.clone(),
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
+            split_handle_drag_standins: BTreeMap::new(),
             slot_drag: None,
             slot_drag_hover: None,
             desktop_io_enabled: true,
@@ -5906,19 +5913,17 @@ where
             self.apply_maximize_layout_for(&display);
             return;
         }
-        self.apply_interactive_layout_for(&display);
+        let _ = self.apply_interactive_layout_for(&display);
     }
 
-    fn apply_interactive_layout(&mut self) {
-        let Some(display) = self.target_display() else {
-            return;
-        };
-        self.apply_interactive_layout_for(&display);
+    fn apply_interactive_layout(&mut self) -> Option<LayoutPassReport> {
+        let display = self.target_display()?;
+        self.apply_interactive_layout_for(&display)
     }
 
-    fn apply_interactive_layout_for(&mut self, display: &DisplayInfo) {
+    fn apply_interactive_layout_for(&mut self, display: &DisplayInfo) -> Option<LayoutPassReport> {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
-            return;
+            return None;
         }
         let writer = InteractiveWindowWriter(&self.writer);
         let writer = standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
@@ -5932,6 +5937,7 @@ where
         #[cfg(debug_assertions)]
         self.report_probe_interactive_layout(&report);
         self.present_current_interaction_from_cache();
+        Some(report)
     }
 
     /// Debug-only system-probe evidence: one notice per interactive layout so
