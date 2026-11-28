@@ -16007,31 +16007,169 @@ fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
     );
 }
 
-/// Latest target wins (ADR-0039): a readback cut short by a newer switch
-/// request reports `Superseded` — not a failure — and touches neither the
-/// engine's Space state nor the display, because the switch was never
-/// confirmed. The superseding switch owns the visible outcome and applies
-/// both for its own target.
+/// A binding for the override slot, standing in for a tap callback press.
+fn switch_binding(target: spool_domain::SpaceTarget) -> spool_domain::KeyBinding {
+    spool_domain::KeyBinding {
+        chord: spool_domain::KeyChord::parse("alt+2").unwrap(),
+        command: spool_domain::HotkeyCommand::SwitchSpace(target),
+    }
+}
+
+/// Latest target wins, revised (ADR-0039): the gesture transport is
+/// step-relative, so a switch dispatched while another transition is still in
+/// flight must not post a gesture of its own. The deterministic stand-in for
+/// "the same binding pressed twice, the second press landing mid-readback":
+/// the first switch completes and is confirmed, the second press waits in the
+/// override slot, and the follow-up dispatch finds the display already at the
+/// target — Noop, with no second gesture posted. Stacking two gestures here is
+/// what landed one Space past the target on the real machine.
 #[test]
-fn a_superseded_switch_reports_superseded_and_moves_no_state() {
+fn same_binding_pressed_twice_posts_no_second_gesture() {
     let (mut host, world, _) = host_with_state();
     world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
-    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Superseded;
     host.start();
 
     assert_eq!(
         host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
-        SpaceSwitchCommandOutcome::Superseded
+        SpaceSwitchCommandOutcome::Switched
+    );
+    // The second press arrives while the first is still in flight and parks
+    // in the slot; the first switch then completes with its readback confirmed.
+    host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(
+        switch_binding(spool_domain::SpaceTarget::Id(SpaceId(8))),
+    ))));
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Noop,
+        "the repeat press must find the display already at the target"
     );
     assert_eq!(
-        host.engine.current_space(),
-        Some(SpaceId(7)),
-        "an unconfirmed switch must not move the engine's Space state"
+        world.borrow().space_switch_requests.len(),
+        1,
+        "the repeat press must not post a second gesture"
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+}
+
+/// The tail skip is keyed on the pending request resolving to a *different*
+/// Space: with a newer target waiting, the completed switch must not lay out
+/// or activate a Space the user is already leaving.
+#[test]
+fn a_pending_different_target_skips_the_switch_tail() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(1)),
+        live_window(WindowId(2)),
+        live_window(WindowId(3)),
+        live_window(WindowId(4)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(7)]),
+        (WindowId(3), vec![SpaceId(8)]),
+        (WindowId(4), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![
+            SpaceInfo {
+                id: SpaceId(7),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(8),
+                kind: SpaceType::UserDesktop,
+            },
+            SpaceInfo {
+                id: SpaceId(9),
+                kind: SpaceType::UserDesktop,
+            },
+        ]),
+        current_space: Some(SpaceId(7)),
+        name: "Main".into(),
+        is_active: true,
+    }];
+    host.start();
+
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    host.engine.retile(
+        &[WindowId(3), WindowId(4)],
+        Rect::new(0.0, 0.0, 1000.0, 750.0),
+    );
+    let _ = host.engine.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    host.engine.ensure_space(SpaceId(7));
+    host.engine.switch_space(SpaceId(7));
+    host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(
+        switch_binding(spool_domain::SpaceTarget::Id(SpaceId(9))),
+    ))));
+    let activated_before_switch = world.borrow().activated.len();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched
     );
     assert_eq!(
-        world.borrow().displays[0].current_space,
-        Some(SpaceId(7)),
-        "an unconfirmed switch must not claim the display reached the target"
+        world.borrow().activated.len(),
+        activated_before_switch,
+        "a newer, different target must skip the activation tail of the Space it replaces"
+    );
+    assert_eq!(host.engine.current_space(), Some(SpaceId(8)));
+}
+
+/// A pending request for the *same* Space the switch just confirmed is a
+/// repeat press of the same binding: the user is staying, so the tail (layout,
+/// activation) must still run and the follow-up dispatch is a Noop.
+#[test]
+fn a_pending_same_target_keeps_the_switch_tail() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().windows = vec![
+        live_window(WindowId(1)),
+        live_window(WindowId(2)),
+        live_window(WindowId(3)),
+        live_window(WindowId(4)),
+    ];
+    world.borrow_mut().spaces = HashMap::from([
+        (WindowId(1), vec![SpaceId(7)]),
+        (WindowId(2), vec![SpaceId(7)]),
+        (WindowId(3), vec![SpaceId(8)]),
+        (WindowId(4), vec![SpaceId(8)]),
+    ]);
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    host.start();
+
+    host.engine.ensure_space(SpaceId(8));
+    host.engine.switch_space(SpaceId(8));
+    host.engine.retile(
+        &[WindowId(3), WindowId(4)],
+        Rect::new(0.0, 0.0, 1000.0, 750.0),
+    );
+    let _ = host.engine.execute(EngineCommand::Focus {
+        command: FocusCommand::Right,
+        floating_entry: None,
+    });
+    host.engine.ensure_space(SpaceId(7));
+    host.engine.switch_space(SpaceId(7));
+    host.set_pending_switch_slot(std::rc::Rc::new(std::cell::RefCell::new(Some(
+        switch_binding(spool_domain::SpaceTarget::Id(SpaceId(8))),
+    ))));
+    let activated_before_switch = world.borrow().activated.len();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Switched
+    );
+    assert_eq!(
+        &world.borrow().activated[activated_before_switch..],
+        &[WindowId(4)],
+        "a repeat press of the same binding must keep the tail: the user stays here"
     );
 }
 

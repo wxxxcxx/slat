@@ -24,21 +24,24 @@ use spool_domain::{
     ContainerSwapRejection, DiagnosticEvent, DiagnosticsReporting, DisplayAndSpaceReading,
     DisplayFocusOutcome, DisplayId, DisplayInfo, DisplayTarget, EngineCommand, EngineCommandResult,
     EngineState, FactValue, FloatingGeometry, FloatingMoveOutcome, FocusDirection, FocusOwner,
-    GeometryOutcome, InteractionPresenting, LayoutConfig, LayoutPassReport, LayoutRatioAction,
-    LayoutWindowStatus, MaximizeLayer, MaximizeOutcome, PauseReason, PointerEventObserving,
-    PointerReading, PointerWriting, ProcessId, ReconcileGate, ReconcileScheduler, Rect, RuleAction,
-    RuleApplication, RuleDecision, RuleDecisionLedger, RuleEvaluation, RuleFacts, RuleRef, RuleSet,
-    SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
-    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
-    StageManagerObserving, StandInLanding, StandInWrite, SystemEventObserving, Window, WindowClass,
-    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
-    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
-    WindowWriteError, WindowWriting, backdrop_surfaces, current_space_is_fullscreen,
-    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
+    GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, LayoutConfig,
+    LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, MaximizeLayer, MaximizeOutcome,
+    PauseReason, PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReconcileGate,
+    ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
+    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
+    SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
+    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite,
+    SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
+    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
+    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, backdrop_surfaces,
+    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
+    split_handle_placements, surface_window,
 };
+use std::cell::RefCell;
 #[cfg(debug_assertions)]
 use std::collections::VecDeque;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
@@ -482,6 +485,13 @@ where
     /// The configured Space Switch transition mode, passed to the platform at
     /// every switch entry point.
     space_switch_animation: SpaceSwitchAnimation,
+    /// The daemon's override slot for Space-switch hotkeys (latest target
+    /// wins, ADR-0039 revision), shared with the tap callback and the engine
+    /// loop. Read-only here: the switch tail consults it to decide whether a
+    /// newer, different target is waiting, and skips the layout/activation
+    /// tail for a Space the user is already leaving. The engine loop owns
+    /// taking and clearing the slot.
+    pending_switch_slot: Option<Rc<RefCell<Option<KeyBinding>>>>,
     /// The configured stretch duration in milliseconds, passed alongside the
     /// mode for the `stretch` transport.
     space_stretch_duration_ms: u32,
@@ -817,6 +827,7 @@ where
             controls: StandInControlsState::new(controls_presentation),
             rule_set: RuleSet::default(),
             space_switch_animation,
+            pending_switch_slot: None,
             space_stretch_duration_ms,
             window_frame_animation,
             rule_decisions: RuleDecisionLedger::new(),
@@ -825,6 +836,48 @@ where
             rule_startup_windows: BTreeSet::new(),
             rule_startup_adoptable: BTreeSet::new(),
             rule_move_attempts: BTreeMap::new(),
+        }
+    }
+
+    /// Shares the daemon's Space-switch override slot with this host so a
+    /// completed switch's tail can see whether a newer, different target is
+    /// waiting (ADR-0039 revision). Read-only: only the engine loop takes and
+    /// clears the slot, immediately before dispatching it.
+    pub(crate) fn set_pending_switch_slot(&mut self, slot: Rc<RefCell<Option<KeyBinding>>>) {
+        self.pending_switch_slot = Some(slot);
+    }
+
+    /// Whether the override slot holds a switch request that resolves to a
+    /// Space other than `confirmed`. The comparison resolves the pending
+    /// request against the same display inventory this switch used, so an
+    /// index target maps through the order the switch itself was resolved
+    /// with. An unresolvable pending request counts as superseding: its own
+    /// dispatch will report the failure, and the tail for the confirmed Space
+    /// would still be wasted work.
+    ///
+    /// This decides the tail skip only. The gesture transport is
+    /// step-relative, so the pending switch itself is dispatched from the
+    /// *confirmed* state — after this switch's readback has run to its own
+    /// settle — never from a mid-transition Space.
+    fn pending_switch_supersedes(
+        &self,
+        confirmed: SpaceId,
+        displays: &[DisplayInfo],
+        focus_display_id: &DisplayId,
+    ) -> bool {
+        let Some(slot) = &self.pending_switch_slot else {
+            return false;
+        };
+        let binding = slot.borrow();
+        let Some(binding) = binding.as_ref() else {
+            return false;
+        };
+        let HotkeyCommand::SwitchSpace(target) = &binding.command else {
+            return false;
+        };
+        match resolve_space_target(displays, focus_display_id, target) {
+            Some(resolved) => resolved.space != confirmed,
+            None => true,
         }
     }
 
@@ -1947,6 +2000,16 @@ where
             // there is no fallback that could paper this failure over.
             return SpaceSwitchCommandOutcome::from(outcome);
         }
+        if self.pending_switch_supersedes(resolved.space, &displays, &focus_display.id) {
+            // A newer, *different* switch target is waiting in the override
+            // slot: skip this switch's layout/activation tail for a Space the
+            // user is already leaving (ADR-0039 revision). The platform
+            // switch itself was readback-confirmed, so the outcome is still
+            // Switched; the pending dispatch applies layout and activation
+            // for its own target. A pending request for the *same* Space
+            // keeps the tail — the user is staying here.
+            return SpaceSwitchCommandOutcome::Switched;
+        }
         self.apply_layout_for(&resolved.display);
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
@@ -2586,13 +2649,7 @@ where
             self.space_switch_animation,
             self.space_stretch_duration_ms,
         ) {
-            // `Superseded` here means a newer switch request cut the restore's
-            // readback short — the gesture was posted and the superseding
-            // switch owns the visible outcome, so it needs no failure
-            // diagnostic and no retry of its own.
-            SpaceSwitchOutcome::Switched
-            | SpaceSwitchOutcome::Noop
-            | SpaceSwitchOutcome::Superseded => {}
+            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
             SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
                 self.report_error(
                     "follow failure could not restore source Space",
@@ -5246,12 +5303,6 @@ where
                 }
                 Ok(())
             }
-            // A newer switch request cut the readback short: the gesture was
-            // posted but never confirmed, so the engine Space state is left
-            // untouched and the tail (layout, activation) is skipped — the
-            // superseding switch applies both for its own target. Not a
-            // failure, so no failure diagnostic.
-            SpaceSwitchOutcome::Superseded => Err(SpaceSwitchOutcome::Superseded),
             outcome @ (SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed) => {
                 self.report_space_switch_failure(target_space, &display.id, outcome);
                 Err(outcome)

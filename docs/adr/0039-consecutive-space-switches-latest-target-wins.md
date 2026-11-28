@@ -1,6 +1,6 @@
 # 连按热键切 Space：最新目标胜出，在途读回可被取代
 
-> Status: Accepted. 2026-11-28.
+> Status: Accepted. 2026-11-28. 修订 2026-11-28（第二版）：撤销「读回中断」，取代语义改为「合并去重 + 等确认后重派发」，原因见文末修订节。
 > 实现见 item #115（分支 `wxxxcxx/fix-hotkey-switch-latency`）；前置：ADR-0033（切 Space 必须走系统真实过渡）、#114（读回改为主线程 pump run loop）。
 
 ## 背景
@@ -39,3 +39,39 @@ pending 标志（`Arc<AtomicBool>`，注入 `SystemDesktop`）与 slot 必须同
 - 连按 N 个目标的端到端时延从「每趟读回+收尾之和」变为「前一趟的取消响应（≤ 一轮 poll）+ 最后一趟的完整读回」。
 - 读回预算（`SWITCH_DEADLINE`）与 50ms 轮询语义不变；未被取代的切换行为与 #112/#114 修复后完全一致。
 - 引擎 Space 状态在「被取代」与「最后一趟完成」之间短暂陈旧，与用户在 Spool 之外按 Ctrl+←/→ 造成的外部漂移属同类条件，reconcile 本就容忍。
+
+## 修订（2026-11-28，第二版）：撤销读回中断——同键连按落点漂移
+
+第一版验收被退回：owner 实测「按同一个数字，比如按 Alt + 2，它都会切到不同的 Space」。
+
+**根因**（`/tmp/spool-daemon.log` 时间线 + 代码互证）：手势传输是**步数相对**的——
+`native_space_gesture_delta`（`skylight.rs`）从 dispatch 入口读到的 live `current_space` 算步数。
+第一版让被取代的读回立即中断并立刻派发最新目标，第二趟手势在第一趟过渡尚未落地时 post，
+其步数从过渡前的旧 Space 计算：同键连按一次 = 两次同向手势叠加，落点越过目标一个 Space；
+落点随按键节奏（第一趟过渡是否恰好已落地）在「正确」与「多走一步」之间抖动。日志可见
+连续十余次 `superseded` 结果各在数毫秒内返回——每趟都重新 post 了手势。
+
+**决策修订**：
+
+1. **读回不再可被中断**。`settle_after_post` 恢复为「post → 等派发 → 有界读回到自身 settle 或
+   超时」，不检查任何 pending 标志。不变量：**永远不从过渡进行中的状态计算并 post 手势**；
+   下一趟手势永远从读回确认后的状态出发。`SpaceSwitchOutcome::Superseded` 随之撤销。
+2. **保留 override slot（合并去重 + 不排队）**：连按在 slot 里只留最新 binding；在途切换读回
+   完成（典型 ~750 ms system 动画）后，引擎循环在下一个 LoopBoundary 立即从**已确认状态**
+   派发最新目标。中间目标被合并跳过——连按 N 个不同键只有「第一趟 + 最后一趟」两段过渡，
+   而不是 N 趟串行（旧串行行为）。
+3. **收尾跳过改为按目标比较**：切换完成时若 slot 里的待发目标**解析到不同 Space**，跳过本次
+   切换的 layout/activation 收尾（用户正在离开）；pending 目标与本次相同（同键重复按）则保留
+   收尾——用户要留下，layout 与激活不能丢。
+4. 同键重复按的确定性行为：第一趟正常完成并确认，第二趟派发 delta=0 → `Noop`，不 post 第二个
+   手势。落点稳定。
+
+**代价与权衡**：异键连按时，新目标的第一段手势要等上一趟过渡落地（一段动画，~600-750 ms）——
+这是步数相对传输下的物理下限；被合并掉的中间趟与被跳过的收尾仍然把旧串行路径的总时延降下来。
+第一版设想的「链式 delta（从在途目标而非 live current 计算下一步数）」被否决：它更快，但第一趟
+手势若未落地（死锁残留、授权失效），第二趟步数整体错位，落点错且不可诊断；稳定优先。
+第一版「已知交互」节中 follow-move 的 `Superseded` 分支随之失效，follow 路径恢复原失败语义。
+
+**验证**：确定性测试 `same_binding_pressed_twice_posts_no_second_gesture`（同键连按只 post 一次
+手势）、`a_pending_different_target_skips_the_switch_tail`、`a_pending_same_target_keeps_the_switch_tail`
+（收尾跳过按目标比较）。真机同键/异键连按落点稳定性待人工验收。
