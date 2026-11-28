@@ -24,6 +24,10 @@
 - 测试：`cargo test -p spool-domain`（325 passed）/ `cargo test -p spool-daemon`（585 passed）。rebase `refs/heads/main`（984dddba）up to date 无冲突，rebase 后同数全绿。
 - 工具：结构检索以 rg 单文件符号定位为主（改动集中在 `layout.rs` 一个文件、区域已被 diff 与行号钉住；ast-grep / serena 未启用，理由见 Comments）；rg 共 9 次（diff_fields / settled_entry / call-site / test-module 定位），Read 1 次 + sed 分段读 6 次，Edit 8 次。无改名场景，漏改调用点由 dead_code lint 与编译器兜底。
 - 测试台账：纯新增 1 个确定性测试，无删改，无需 ledger 更新。
+- 双轴评审（w-code-review，两 subagent）：无硬性违规。规格轴确认逐分支等价（写入序列、报告字段、memory 顺序、parked proxy gate、诊断内容与计数），但指出两处**时序**偏差，均为「先 diff、后写」拆分的结构性后果，票文「诊断完全不变」应读作「每条诊断的内容、级别、计数不变」：
+  1. 全部 fact-read 诊断（"window facts/limits unreadable"）改在 preview 阶段发射，先于所有窗口的写入与所有 mismatch/clamp 诊断——跨窗交错顺序与重构前不同。
+  2. 全部 live facts 读取先于一切写入（旧路径是「读 A→写 A→读 B→写 B」交错）；真机上若写入影响邻居窗口的 AX 回读帧，后续窗口的 mismatch/retry/clamp 判定可能读到写入前的帧。既有 fake 套件为静态，无法覆盖此点；票 09（真机验收）覆盖。
+- 规范轴判断题处置：已修（`report_error` 委托 `emit_window_error` 去重；`handle_mismatch` 过时注释更新，提交 e0b1d58）。已记录、留待后续票：preview 的 Retry/Clamped 决策与 Maximize `handle_mismatch` 的形状重复（票 02+ 替身 sink 就位后再统一）；`SettledPreview`/`SettledDiffAction` 尚无 GLOSSARY 词条（/w-domain-modeling 补）。
 
 ## Comments
 
