@@ -30,10 +30,10 @@ use spool_ipc::{
     EngineLoopStatus, RPC_SCHEMA, RPCMethod, RPCRequest, RPCResponse, ReceiveOutcome, RpcServer,
 };
 use spool_platform::{
-    GlobalHotkeyManager, InstanceLock, SystemCapture, SystemDesktop, SystemEventSources,
-    SystemInteraction, SystemPointerInput, SystemStageManagerObserver, SystemStandInPresenter,
-    SystemUnderlay, SystemWindowObserver, SystemWindowWriter, install_exit_signal_sources,
-    run_appkit_accessory,
+    GlobalHotkeyManager, HotkeyStartReport, InstanceLock, SystemCapture, SystemDesktop,
+    SystemEventSources, SystemInteraction, SystemPointerInput, SystemStageManagerObserver,
+    SystemStandInPresenter, SystemUnderlay, SystemWindowObserver, SystemWindowWriter,
+    install_exit_signal_sources, run_appkit_accessory,
 };
 use standin_host::ManagedStandIns;
 use std::cell::RefCell;
@@ -44,7 +44,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SCHEMA: &str = "lifecycle-shell-v1";
 const DIRECTIONAL_HOTKEY_OPERATION: &str = "directionalHotkey";
@@ -53,6 +53,9 @@ const RATIO_GROW_OPERATION: &str = "ratioGrow";
 const RATIO_SHRINK_OPERATION: &str = "ratioShrink";
 const MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(3);
 const LONG_MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+/// How often the daemon re-attempts a global-hotkey tap that could not be
+/// created at boot, until the process gains the missing trust.
+const HOTKEY_TAP_RETRY_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone)]
 pub struct LifecycleConfig {
@@ -367,6 +370,7 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             let signal_socket_path = run_config.socket_path.clone();
             let hotkeys = hotkeys_for_pump;
             let mut hotkey_sequence = 0_u64;
+            let mut hotkey_tap_retry = HotkeyTapRetry::new();
             move |input, engine_loop| match input {
                 MainThreadInput::Rpc(call) => {
                     let is_quit = call.request.typed_method() == Some(RPCMethod::Quit);
@@ -385,11 +389,13 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "quit_rpc"}),
                         );
                     }
+                    let hotkey_report = hotkeys.borrow().start_report();
                     let response = dispatch_value(
                         &call.request,
                         &version,
                         &mut engine_for_pump.borrow_mut(),
                         engine_loop,
+                        &hotkey_report,
                     );
                     if is_quit {
                         log_event(
@@ -429,11 +435,13 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                             json!({"reason": "hotkey_quit"}),
                         );
                     }
+                    let hotkey_report = hotkeys.borrow().start_report();
                     let response = dispatch_value(
                         &request,
                         &version,
                         &mut engine_for_pump.borrow_mut(),
                         engine_loop,
+                        &hotkey_report,
                     );
                     log_event(
                         &log_path,
@@ -526,7 +534,10 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     );
                     std::process::exit(0);
                 }
-                MainThreadInput::LoopBoundary => engine_for_pump.borrow_mut().on_tick(),
+                MainThreadInput::LoopBoundary => {
+                    maybe_recover_hotkey_tap(&hotkeys, &mut hotkey_tap_retry, &log_path, &version);
+                    engine_for_pump.borrow_mut().on_tick()
+                }
             }
         });
 
@@ -775,6 +786,10 @@ struct DaemonStatusSnapshot {
     /// `null` means the display inventory was unreadable, not "no display".
     focus_display_id: Option<spool_domain::DisplayId>,
     engine_loop: EngineLoopStatus,
+    /// The daemon process's own global-hotkey tap state. This is the truth
+    /// about whether global chords are intercepted: the CLI's local
+    /// Accessibility read describes the CLI's process, not this daemon's.
+    hotkey_tap: HotkeyStartReport,
 }
 
 fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
@@ -788,6 +803,7 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
         focused_window_id,
         focus_display_id,
         engine_loop,
+        hotkey_tap,
     } = snapshot;
     json!({
         "daemon": "running",
@@ -806,6 +822,9 @@ fn status_payload(snapshot: DaemonStatusSnapshot) -> Value {
             .unwrap_or_else(|| "none".into()),
         "focusDisplayID": focus_display_id.map(|display_id| display_id.0),
         "engineLoop": engine_loop,
+        "hotkeyTapCreated": hotkey_tap.tap_created,
+        "hotkeyLocalMonitorActive": hotkey_tap.local_monitor_active,
+        "hotkeyTapError": hotkey_tap.tap_error,
     })
 }
 
@@ -818,6 +837,7 @@ fn dispatch_value(
         FileDiagnostics,
     >,
     engine_loop: &EngineLoopStatus,
+    hotkey_tap: &HotkeyStartReport,
 ) -> RPCResponse {
     let Some(method) = request.typed_method() else {
         return RPCResponse::failure(
@@ -866,6 +886,7 @@ fn dispatch_value(
                 focused_window_id: engine.focused_window_id(),
                 focus_display_id: engine.current_focus_display_id(),
                 engine_loop: engine.engine_loop_status(engine_loop.clone()),
+                hotkey_tap: hotkey_tap.clone(),
             }),
         ),
         RPCMethod::Reconcile => {
@@ -1302,6 +1323,72 @@ fn note_layout_deferral(mut response: RPCResponse, deferred: bool) -> RPCRespons
     response
 }
 
+/// Tracks the daemon-side retries of a global-hotkey tap that failed to start.
+struct HotkeyTapRetry {
+    last_attempt: Option<Instant>,
+    recovered_logged: bool,
+}
+
+impl HotkeyTapRetry {
+    fn new() -> Self {
+        Self {
+            last_attempt: None,
+            recovered_logged: false,
+        }
+    }
+
+    /// Whether another tap attempt is due now: never for a created tap, at
+    /// most once per retry interval otherwise. The first degraded observation
+    /// is immediate, so a grant that arrives seconds after boot is picked up
+    /// without waiting a full interval.
+    fn due(&mut self, report: &HotkeyStartReport, now: Instant) -> bool {
+        if report.tap_created {
+            return false;
+        }
+        let due = match self.last_attempt {
+            None => true,
+            Some(last) => now.duration_since(last) >= HOTKEY_TAP_RETRY_INTERVAL,
+        };
+        if due {
+            self.last_attempt = Some(now);
+        }
+        due
+    }
+}
+
+/// Re-create the global-hotkey tap when the boot-time attempt failed.
+///
+/// A daemon whose `CGEventTapCreate` failed keeps running with only the local
+/// monitor: no global chord is ever intercepted, and the foreground
+/// application receives the characters the bindings were supposed to swallow.
+/// When the process gains the missing Accessibility grant while running (the
+/// user flips the switch in System Settings), the tap can be created without
+/// restarting the daemon; the recovery is logged once so the log records the
+/// transition instead of every retry.
+fn maybe_recover_hotkey_tap(
+    hotkeys: &Rc<RefCell<GlobalHotkeyManager>>,
+    retry: &mut HotkeyTapRetry,
+    log_path: &Path,
+    version: &str,
+) {
+    if !retry.due(&hotkeys.borrow().start_report(), Instant::now()) {
+        return;
+    }
+    let report = hotkeys.borrow_mut().ensure_session_tap();
+    if report.tap_created && !retry.recovered_logged {
+        retry.recovered_logged = true;
+        log_event(
+            log_path,
+            version,
+            "hotkey_tap_recovered",
+            json!({
+                "tapCreated": report.tap_created,
+                "localMonitorActive": report.local_monitor_active,
+            }),
+        );
+    }
+}
+
 /// Decide whether a matched hotkey is consumed, given what the engine could
 /// report about `Maximize` eligibility.
 ///
@@ -1606,14 +1693,24 @@ fn unix_time() -> f64 {
 #[cfg(test)]
 mod tests {
     use super::{
-        DaemonStatusSnapshot, RpcAdmission, note_layout_deferral, parse_display_target,
-        parse_floating_move, parse_follow, parse_space_target, rpc_admission, rpc_response_timeout,
-        status_payload,
+        DaemonStatusSnapshot, HOTKEY_TAP_RETRY_INTERVAL, HotkeyTapRetry, RpcAdmission,
+        note_layout_deferral, parse_display_target, parse_floating_move, parse_follow,
+        parse_space_target, rpc_admission, rpc_response_timeout, status_payload,
     };
     use serde_json::json;
     use spool_ipc::{EngineLoopStatus, RPCMethod, RPCResponse};
+    use spool_platform::HotkeyStartReport;
     use std::collections::HashMap;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
+
+    fn hotkey_tap_report(tap_created: bool) -> HotkeyStartReport {
+        HotkeyStartReport {
+            tap_created,
+            local_monitor_active: !tap_created,
+            tap_error: (!tap_created).then(|| "CGEventTap creation failed".to_string()),
+            local_monitor_error: None,
+        }
+    }
 
     #[test]
     fn layout_deferral_keeps_the_model_result_and_says_geometry_did_not_land() {
@@ -1663,6 +1760,7 @@ mod tests {
             focused_window_id: Some(spool_domain::WindowId(42)),
             focus_display_id: Some(spool_domain::DisplayId("left".into())),
             engine_loop,
+            hotkey_tap: hotkey_tap_report(false),
         });
 
         assert_eq!(
@@ -1686,6 +1784,66 @@ mod tests {
         assert_eq!(payload["effectiveTilingEnabled"], false);
         assert_eq!(payload["pauseReason"], "stageManager");
         assert_eq!(payload["focusDisplayID"], "left");
+    }
+
+    #[test]
+    fn status_payload_exposes_the_daemon_side_hotkey_tap_state() {
+        let engine_loop = EngineLoopStatus {
+            target_hz: 60,
+            actual_hz: 0.0,
+            completed_loops: 0,
+            overrun_loops: 0,
+            last_frame_milliseconds: 0.0,
+            max_frame_milliseconds: 0.0,
+            max_frame_milliseconds_scope: "daemonLifetime".into(),
+            dirty_reason_counts: Default::default(),
+            completed_reconciles: 0,
+        };
+        let snapshot_for = |tap_created| DaemonStatusSnapshot {
+            version: "0.3.0".into(),
+            tiling_enabled: true,
+            effective_tiling_enabled: true,
+            pause_reason: None,
+            tiled_count: 0,
+            floating_count: 0,
+            focused_window_id: None,
+            focus_display_id: None,
+            engine_loop: engine_loop.clone(),
+            hotkey_tap: hotkey_tap_report(tap_created),
+        };
+
+        let degraded = status_payload(snapshot_for(false));
+        assert_eq!(degraded["hotkeyTapCreated"], false);
+        assert_eq!(degraded["hotkeyLocalMonitorActive"], true);
+        assert_eq!(
+            degraded["hotkeyTapError"],
+            json!("CGEventTap creation failed")
+        );
+
+        let healthy = status_payload(snapshot_for(true));
+        assert_eq!(healthy["hotkeyTapCreated"], true);
+        assert_eq!(healthy["hotkeyLocalMonitorActive"], false);
+        assert_eq!(healthy["hotkeyTapError"], serde_json::Value::Null);
+    }
+
+    #[test]
+    fn the_hotkey_tap_retry_is_immediate_then_throttled_and_never_for_a_created_tap() {
+        let now = Instant::now();
+        let mut retry = HotkeyTapRetry::new();
+
+        let degraded = hotkey_tap_report(false);
+        assert!(retry.due(&degraded, now));
+        assert!(
+            !retry.due(
+                &degraded,
+                now + HOTKEY_TAP_RETRY_INTERVAL - Duration::from_millis(1)
+            ),
+            "within the interval no further attempt is due"
+        );
+        assert!(retry.due(&degraded, now + HOTKEY_TAP_RETRY_INTERVAL));
+
+        let healthy = hotkey_tap_report(true);
+        assert!(!retry.due(&healthy, now), "a created tap is never retried");
     }
 
     #[test]

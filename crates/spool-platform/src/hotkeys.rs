@@ -172,6 +172,38 @@ impl GlobalHotkeyManager {
         }
     }
 
+    pub fn start_report(&self) -> HotkeyStartReport {
+        self.start_report.clone()
+    }
+
+    /// Re-attempt session tap creation after a failed `start`.
+    ///
+    /// `start` runs once, when the daemon boots. A tap that could not be
+    /// created then — most commonly because the process was not yet trusted
+    /// for Accessibility — stays missing for the daemon's whole lifetime, and
+    /// global hotkeys silently stop working: every chord reaches the
+    /// foreground application unintercepted. When the missing grant arrives
+    /// while the daemon is running (the user flips the Accessibility switch),
+    /// this seam creates the tap without a restart. The already-active local
+    /// monitor is left alone; a created tap is never restarted.
+    pub fn ensure_session_tap(&mut self) -> HotkeyStartReport {
+        if !self.started {
+            return self.start();
+        }
+        if self.start_report.tap_created {
+            return self.start_report.clone();
+        }
+        if self
+            .session_tap
+            .start(self.table.clone(), Rc::clone(&self.on_action))
+            .is_ok()
+        {
+            self.start_report.tap_created = true;
+            self.start_report.tap_error = None;
+        }
+        self.start_report.clone()
+    }
+
     /// Verifiable recovery seam used by the real system probe. The callback
     /// uses the same recovery method when macOS reports timeout/user-input
     /// disabling events.
@@ -439,13 +471,17 @@ fn modifiers_from_ns_flags(flags: NSEventModifierFlags) -> KeyModifiers {
 mod tests {
     use super::{GlobalHotkeyManager, LocalMonitorBackend, SessionTapBackend};
     use spool_domain::{HotkeyCommand, KeyBinding, KeyBindingTable, KeyChord, KeyModifiers};
-    use std::cell::RefCell;
+    use std::cell::{Cell, RefCell};
     use std::rc::Rc;
 
     struct FakeTap {
         start_result: Result<(), String>,
         enabled: bool,
         started: bool,
+        starts: Rc<Cell<usize>>,
+        /// When set, `start` fails while the gate is closed, regardless of
+        /// `start_result`; lets a test open the gate between calls.
+        start_gate: Option<Rc<Cell<bool>>>,
     }
 
     impl Default for FakeTap {
@@ -454,6 +490,8 @@ mod tests {
                 start_result: Ok(()),
                 enabled: false,
                 started: false,
+                starts: Rc::new(Cell::new(0)),
+                start_gate: None,
             }
         }
     }
@@ -464,6 +502,12 @@ mod tests {
             _table: KeyBindingTable,
             _on_action: Rc<dyn Fn(KeyBinding) -> bool>,
         ) -> Result<(), String> {
+            self.starts.set(self.starts.get() + 1);
+            if let Some(gate) = &self.start_gate
+                && !gate.get()
+            {
+                return Err("tap unavailable".into());
+            }
             self.start_result.clone()?;
             self.started = true;
             self.enabled = true;
@@ -603,5 +647,87 @@ mod tests {
         let report = manager.start();
         assert!(report.tap_created);
         assert_eq!(*starts.borrow(), 1);
+    }
+
+    #[test]
+    fn a_failed_tap_start_recovers_when_the_permission_arrives_later() {
+        let mut tap = FakeTap::default();
+        let gate = Rc::new(Cell::new(false));
+        tap.start_gate.replace(Rc::clone(&gate));
+        let tap_starts = Rc::clone(&tap.starts);
+        let monitor_starts = Rc::new(RefCell::new(0));
+        let local = FakeLocalMonitor {
+            starts: Rc::clone(&monitor_starts),
+            active: false,
+        };
+        let mut manager = GlobalHotkeyManager::with_backends(
+            table(),
+            Rc::new(|_| true),
+            Box::new(tap),
+            Box::new(local),
+        );
+
+        let report = manager.start();
+        assert!(!report.tap_created);
+        assert_eq!(report.tap_error.as_deref(), Some("tap unavailable"));
+
+        gate.set(true);
+        let report = manager.ensure_session_tap();
+
+        assert!(report.tap_created);
+        assert_eq!(report.tap_error, None);
+        assert!(report.local_monitor_active);
+        assert_eq!(tap_starts.get(), 2);
+        assert_eq!(*monitor_starts.borrow(), 1);
+        assert!(manager.recovery_status().enabled);
+    }
+
+    #[test]
+    fn a_retry_while_still_denied_keeps_reporting_the_tap_error() {
+        let mut tap = FakeTap::default();
+        tap.start_gate.replace(Rc::new(Cell::new(false)));
+        let tap_starts = Rc::clone(&tap.starts);
+        let mut manager = GlobalHotkeyManager::with_backends(
+            table(),
+            Rc::new(|_| true),
+            Box::new(tap),
+            Box::new(FakeLocalMonitor {
+                starts: Rc::new(RefCell::new(0)),
+                active: false,
+            }),
+        );
+
+        manager.start();
+        let report = manager.ensure_session_tap();
+
+        assert!(!report.tap_created);
+        assert_eq!(report.tap_error.as_deref(), Some("tap unavailable"));
+        assert_eq!(tap_starts.get(), 2);
+    }
+
+    #[test]
+    fn the_retry_never_restarts_a_created_tap_or_the_local_monitor() {
+        let tap = FakeTap::default();
+        let tap_starts = Rc::clone(&tap.starts);
+        let monitor_starts = Rc::new(RefCell::new(0));
+        let local = FakeLocalMonitor {
+            starts: Rc::clone(&monitor_starts),
+            active: false,
+        };
+        let mut manager = GlobalHotkeyManager::with_backends(
+            table(),
+            Rc::new(|_| true),
+            Box::new(tap),
+            Box::new(local),
+        );
+
+        let report = manager.start();
+        assert!(report.tap_created);
+
+        let report = manager.ensure_session_tap();
+
+        assert!(report.tap_created);
+        assert_eq!(tap_starts.get(), 1);
+        assert_eq!(*monitor_starts.borrow(), 1);
     }
 }

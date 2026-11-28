@@ -41,6 +41,18 @@ pub(super) struct DaemonDetails {
     /// The daemon's current focus display (`null`/missing means unreadable).
     pub focus_display: Option<String>,
     pub engine_loop: Option<EngineLoopStatus>,
+    /// The daemon process's own global-hotkey tap state. The Accessibility
+    /// line above describes this CLI's process; only this field says whether
+    /// the daemon can intercept global chords. Absent for older daemons.
+    pub hotkey_tap: Option<DaemonHotkeyTap>,
+}
+
+/// The daemon-reported hotkey tap state (`hotkeyTapCreated` & friends).
+#[derive(Debug, Clone)]
+pub(super) struct DaemonHotkeyTap {
+    pub tap_created: bool,
+    pub local_monitor_active: bool,
+    pub tap_error: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -129,6 +141,17 @@ pub(super) fn daemon_from_response(response: RPCResponse) -> DaemonStatus {
             .get("engineLoop")
             .cloned()
             .and_then(|value| serde_json::from_value(value).ok()),
+        hotkey_tap: data
+            .get("hotkeyTapCreated")
+            .and_then(serde_json::Value::as_bool)
+            .map(|tap_created| DaemonHotkeyTap {
+                tap_created,
+                local_monitor_active: data
+                    .get("hotkeyLocalMonitorActive")
+                    .and_then(serde_json::Value::as_bool)
+                    .unwrap_or(false),
+                tap_error: string_field(&data, "hotkeyTapError"),
+            }),
     })))
 }
 
@@ -260,6 +283,32 @@ pub(super) fn render_status(
             .unwrap();
             writeln!(output, "  - Managed Windows: {}", details.managed_windows).unwrap();
             writeln!(output, "  - Focused Window:  #{}", details.focused_window).unwrap();
+            match &details.hotkey_tap {
+                Some(tap) if tap.tap_created => {
+                    writeln!(
+                        output,
+                        "  - Hotkey Tap:      ✅ created (global hotkeys active)"
+                    )
+                    .unwrap();
+                }
+                Some(tap) => {
+                    let error = tap
+                        .tap_error
+                        .as_deref()
+                        .unwrap_or("CGEventTap creation failed");
+                    let fallback = if tap.local_monitor_active {
+                        "local-monitor fallback active"
+                    } else {
+                        "no fallback"
+                    };
+                    writeln!(
+                        output,
+                        "  - Hotkey Tap:      ❌ not created ({error}, {fallback}) — global hotkeys are inert; grant Accessibility to the daemon binary, it recovers without a restart"
+                    )
+                    .unwrap();
+                }
+                None => {}
+            }
             if let Some(engine_loop) = &details.engine_loop {
                 writeln!(
                     output,
@@ -488,7 +537,7 @@ fn optional_dimension(value: Option<f64>, known: bool) -> String {
 mod tests {
     use super::{
         DaemonDetails, DaemonStatus, LocalStatus, StatusDisplay, StatusWindow, collect_local,
-        render_status, render_status_json, render_windows,
+        daemon_from_response, render_status, render_status_json, render_windows,
     };
     use crate::dump::tests::{dual_display_snapshot, floating_window, single_space, tiling_window};
     use serde_json::json;
@@ -707,6 +756,7 @@ mod tests {
             focused_window: "42".into(),
             focus_display: Some("main-display".into()),
             engine_loop: None,
+            hotkey_tap: None,
         })));
         let output = render_status(&collect_local(&desktop), &daemon, "/tmp/spool.sock");
         assert!(output.contains("🟢 Active (/tmp/spool.sock)"));
@@ -722,6 +772,55 @@ mod tests {
         );
     }
 
+    /// The daemon's own hotkey tap state decides whether global chords are
+    /// intercepted at all; the CLI renders it instead of leaving the reader
+    /// with the misleading local Accessibility line only.
+    #[test]
+    fn status_shows_the_daemon_side_hotkey_tap_state() {
+        let desktop = FakeDesktop {
+            windows_result: Ok(Vec::new()),
+            accessibility: true,
+        };
+        let local = collect_local(&desktop);
+        let payload_for = |tap_created: bool, with_tap_field: bool| {
+            let mut data = json!({
+                "version": "0.3.0",
+                "schema": spool_ipc::RPC_SCHEMA,
+                "tilingEnabled": true,
+                "effectiveTilingEnabled": true,
+                "managedWindows": "0",
+                "focusedWindowID": "none",
+            });
+            if with_tap_field {
+                data["hotkeyTapCreated"] = json!(tap_created);
+                data["hotkeyLocalMonitorActive"] = json!(!tap_created);
+                if !tap_created {
+                    data["hotkeyTapError"] = json!("CGEventTap creation failed");
+                }
+            }
+            data
+        };
+
+        let degraded = daemon_from_response(RPCResponse::success("1", payload_for(false, true)));
+        let output = render_status(&local, &degraded, "/tmp/spool.sock");
+        assert!(
+            output.contains(
+                "Hotkey Tap:      ❌ not created (CGEventTap creation failed, local-monitor fallback active)"
+            ),
+            "{output}"
+        );
+        assert!(output.contains("global hotkeys are inert"), "{output}");
+
+        let healthy = daemon_from_response(RPCResponse::success("2", payload_for(true, true)));
+        let output = render_status(&local, &healthy, "/tmp/spool.sock");
+        assert!(output.contains("Hotkey Tap:      ✅ created"), "{output}");
+
+        let older_daemon =
+            daemon_from_response(RPCResponse::success("3", payload_for(true, false)));
+        let output = render_status(&local, &older_daemon, "/tmp/spool.sock");
+        assert!(!output.contains("Hotkey Tap:"), "{output}");
+    }
+
     fn daemon_details(focus_display: Option<&str>) -> DaemonDetails {
         DaemonDetails {
             version: "0.5.0".into(),
@@ -733,6 +832,7 @@ mod tests {
             focused_window: "none".into(),
             focus_display: focus_display.map(str::to_owned),
             engine_loop: None,
+            hotkey_tap: None,
         }
     }
 
