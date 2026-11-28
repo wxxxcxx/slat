@@ -401,8 +401,13 @@ fn run_scenario(
         // daemon's configured mode or duration.
         let sampler = Sampler::start(SystemDesktop::new());
         let post_started = Instant::now();
-        let outcome =
-            desktop.switch_space(target, &display.id, scenario.mode(), scenario.duration_ms());
+        let outcome = desktop.switch_space(
+            target,
+            &display.id,
+            scenario.mode(),
+            scenario.duration_ms(),
+            None,
+        );
         let post_ms = post_started.elapsed().as_millis() as u64;
         // Allow the composite to settle after the switch before reading the
         // final menu-bar ownership (prototype.md's double-bar check).

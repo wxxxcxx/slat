@@ -486,12 +486,21 @@ where
     /// every switch entry point.
     space_switch_animation: SpaceSwitchAnimation,
     /// The daemon's override slot for Space-switch hotkeys (latest target
-    /// wins, ADR-0039 revision), shared with the tap callback and the engine
-    /// loop. Read-only here: the switch tail consults it to decide whether a
-    /// newer, different target is waiting, and skips the layout/activation
-    /// tail for a Space the user is already leaving. The engine loop owns
-    /// taking and clearing the slot.
+    /// wins, ADR-0039 third revision), shared with the tap callback and the
+    /// engine loop. Read-only here: the switch tail consults it to decide
+    /// whether a newer, different target is waiting, and skips the
+    /// layout/activation tail for a Space the user is already leaving. The
+    /// engine loop owns taking and clearing the slot.
     pending_switch_slot: Option<Rc<RefCell<Option<KeyBinding>>>>,
+    /// The target of this process's own still-unconfirmed in-flight Space
+    /// transition, set when a switch's readback is cut short by a newer
+    /// request (ADR-0039 third revision). The next switch chains its gesture
+    /// steps from this target — the gesture transport is step-relative and
+    /// the live current Space still reads as the pre-transition value until
+    /// the transition lands. Consumed by the next `switch_space` call;
+    /// cleared when a switch confirms, fails after its full budget, or the
+    /// display is already confirmed at the target.
+    in_flight_switch_target: Option<SpaceId>,
     /// The configured stretch duration in milliseconds, passed alongside the
     /// mode for the `stretch` transport.
     space_stretch_duration_ms: u32,
@@ -828,6 +837,7 @@ where
             rule_set: RuleSet::default(),
             space_switch_animation,
             pending_switch_slot: None,
+            in_flight_switch_target: None,
             space_stretch_duration_ms,
             window_frame_animation,
             rule_decisions: RuleDecisionLedger::new(),
@@ -1992,6 +2002,10 @@ where
             && resolved.display.current_space == Some(resolved.space)
         {
             self.focus_display_id = Some(resolved.display.id.clone());
+            // The display is confirmed at the target: nothing of ours is in
+            // flight toward elsewhere, so no later switch may chain from a
+            // stale in-flight origin.
+            self.in_flight_switch_target = None;
             return SpaceSwitchCommandOutcome::Noop;
         }
         if let Err(outcome) = self.switch_display_to_space(resolved.space, &resolved.display) {
@@ -2643,13 +2657,23 @@ where
         source_space: spool_domain::SpaceId,
         source_display: &DisplayInfo,
     ) {
+        // Chain from any unconfirmed in-flight transition, exactly like the
+        // command path; the restore does not track a new in-flight target —
+        // the follow failure that called it already owns the diagnosis.
+        let origin = self.in_flight_switch_target.take();
         match self.desktop.switch_space(
             source_space,
             &source_display.id,
             self.space_switch_animation,
             self.space_stretch_duration_ms,
+            origin,
         ) {
-            SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
+            // A `Superseded` restore readback means a newer switch request
+            // took over mid-wait; the superseding switch owns the visible
+            // outcome, so it needs no failure diagnostic here.
+            SpaceSwitchOutcome::Switched
+            | SpaceSwitchOutcome::Noop
+            | SpaceSwitchOutcome::Superseded => {}
             SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed => {
                 self.report_error(
                     "follow failure could not restore source Space",
@@ -5282,16 +5306,26 @@ where
 
     /// Switch a display to `target_space` and adopt the new Space. The single
     /// implementation behind Space commands, container follow and rule follow.
+    ///
+    /// On `Superseded` the gesture was posted — its steps chained from the
+    /// previous in-flight target, or from the live current when there was
+    /// none — but the readback was cut short by a newer request: record this
+    /// switch's target as the new in-flight origin for the superseding
+    /// switch, and touch no state (the transition is unconfirmed; the final
+    /// switch of the chain applies engine state, layout and activation for
+    /// its own target).
     fn switch_display_to_space(
         &mut self,
         target_space: SpaceId,
         display: &DisplayInfo,
     ) -> Result<(), SpaceSwitchOutcome> {
+        let origin = self.in_flight_switch_target.take();
         match self.desktop.switch_space(
             target_space,
             &display.id,
             self.space_switch_animation,
             self.space_stretch_duration_ms,
+            origin,
         ) {
             SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {
                 self.engine.ensure_space(target_space);
@@ -5302,6 +5336,10 @@ where
                     self.defer_reconcile_retry();
                 }
                 Ok(())
+            }
+            SpaceSwitchOutcome::Superseded => {
+                self.in_flight_switch_target = Some(target_space);
+                Err(SpaceSwitchOutcome::Superseded)
             }
             outcome @ (SpaceSwitchOutcome::Unsupported | SpaceSwitchOutcome::Failed) => {
                 self.report_space_switch_failure(target_space, &display.id, outcome);

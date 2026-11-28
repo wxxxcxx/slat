@@ -75,3 +75,49 @@ pending 标志（`Arc<AtomicBool>`，注入 `SystemDesktop`）与 slot 必须同
 **验证**：确定性测试 `same_binding_pressed_twice_posts_no_second_gesture`（同键连按只 post 一次
 手势）、`a_pending_different_target_skips_the_switch_tail`、`a_pending_same_target_keeps_the_switch_tail`
 （收尾跳过按目标比较）。真机同键/异键连按落点稳定性待人工验收。
+
+## 修订（2026-11-28，第三版）：读回中断恢复，delta 改为从在途目标链式起算
+
+第二版解决了同键漂移，但把异键连按改回了严格串行：owner 实测「我快速切两个 space，它会等第一个
+space 到位之后，再执行第二个 Space 的切换」（f43679d3 日志：每趟结果滞后按键 ~580-620ms，
+按键间隔 ~200ms，全部串行排队）。
+
+**三问的答案**（本轮动手前核实）：
+
+1. `current_space`（`skylight.rs` 的 `managed_display_spaces` 读取路径）在系统动画期间读到的是
+   **过渡前值**，直到过渡落地才翻转；读回（双判据、50ms 轮询）在 post 后 ~580-620ms 才 settle。
+   没有可用的「动画进行中」信号，因此「从 live current 重算」永远给不出即时且正确的步数。
+2. 在途过渡的目标**不需要从系统读**——它是本进程自己 post 的（engine 已解析）。步数可组合：
+   system chord 实测合并（ADR-0033：delta=2 两次键击合成一段贯穿动画），`delta(current→X)` 之后
+   接 `delta(X→Y)`，总步数即 current→Y，前提是第一手势落地于 X——那是本进程自己的手势，
+   前提成立；不成立（死锁残留、授权失效）时末趟读回 2s 超时显式 `Failed`，可见、可再按恢复。
+3. **没有按 Space ID 直接切换的绝对路径**：ADR-0033 明确否决私有
+   `SLSManagedDisplaySetCurrentSpace` 作为降级（部分写入、双 Space 合成 bug）。传输只有
+   相对手势/chord。
+
+**决策修订**：
+
+1. **读回中断恢复**（第二版撤销的机制回来了）：`settle_after_post` 每轮开头检查 pending 标志，
+   新按键到来立即以 `Superseded` 结束等待——手势本身仍不截断。
+2. **delta 基准 = 在途过渡的目标**：被中断的 switch 把自己的目标记为本进程的未确认在途原点
+   （`in_flight_switch_target`）；下一趟 dispatch 把它作为 origin 传到 platform，
+   `chained_gesture_delta` 从 origin 起算步数——第二趟手势在第一趟落地前就 post，改向即时。
+   origin == 目标（同键重复按）→ 步数 0、**不 post**（`SkipPost` 传输），只等在途手势落地并确认，
+   落点精确（第二版的教训不可能复发：步数永远不从过渡前的 live current 起算）。
+3. `Superseded` 的 switch 不动任何状态（引擎 Space、layout、activation 全部留给链上最后一趟）；
+   确认后清除在途原点；读回走满预算仍未确认（Failed）也清除——之后从 live current 起算。
+4. 中断只在热键路径生效：pending 标志由 tap 回调置起、引擎循环取 slot 时落下；CLI/探针路径的
+   读回不可被打断。
+
+**代价**：链式步数依赖「本进程的每一手势都落地于其目标」。在 healthy 机器上成立（system chord
+合并为实测行为）；若某一环未落地（死锁残留、授权失效），链条末端落点错——但末趟读回仍以
+SWITCH_DEADLINE 验证最终目标，失败显式可见，用户再按一次即从当前真实状态重新起算。
+`stretch` 模式的两段 swipe 事件流在极短间隔下可能交叠（v1 已存在此暴露，非本版引入）；
+`instant`/`system`（默认）无此问题。
+
+**验证**：`chained_deltas_count_from_the_in_flight_target_not_the_stale_current`（步数基准）、
+`a_superseded_switch_hands_its_target_to_the_next_dispatch`（origin 传递与清除）、
+`same_key_mid_flight_chains_zero_steps_from_the_in_flight_target`（同键零步）、
+`settle_stops_waiting_once_a_newer_switch_supersedes_the_target` /
+`settle_checks_the_interrupt_on_every_readback_turn`（中断恢复）。
+真机：异键连按立即改向、同键稳定——待人工验收。

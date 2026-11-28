@@ -7,6 +7,7 @@ use spool_domain::{
     WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving,
 };
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// Production adapter implementing every read-only desktop capability port.
@@ -19,6 +20,12 @@ pub struct SystemDesktop {
     /// engine's desktop gets one; the stand-in presenter and snapshot worker
     /// read the same shared cache.
     enumeration_gap_reporter: Option<Arc<EnumerationGapReporter>>,
+    /// Set by the daemon while a newer Space-switch request is waiting in the
+    /// override slot (immediate redirection, ADR-0039 third revision). An
+    /// in-flight switch's readback watches it and stops waiting so the
+    /// superseding switch can chain its steps from this switch's target; the
+    /// posted gesture itself is never truncated.
+    switch_interrupt: Option<Arc<AtomicBool>>,
 }
 
 /// Records the snapshot generations' `AXWindows` enumeration gaps.
@@ -299,6 +306,7 @@ impl SystemDesktop {
         Self {
             snapshots: super::window_snapshot::WindowSnapshotCache::shared(),
             enumeration_gap_reporter: None,
+            switch_interrupt: None,
         }
     }
 
@@ -312,7 +320,16 @@ impl SystemDesktop {
         Self {
             snapshots: super::window_snapshot::WindowSnapshotCache::shared(),
             enumeration_gap_reporter: Some(Arc::new(EnumerationGapReporter::new(diagnostics))),
+            switch_interrupt: None,
         }
+    }
+
+    /// Wire the daemon's "a newer switch request is pending" flag into this
+    /// desktop's Space-switch readback. Without it the readback always rides
+    /// out its full budget, which is correct for callers with no override
+    /// path (probes, the CLI's own reads).
+    pub fn set_switch_interrupt(&mut self, interrupt: Option<Arc<AtomicBool>>) {
+        self.switch_interrupt = interrupt;
     }
 
     fn invalidate_window_snapshot(&self, scope: InvalidationScope) {
@@ -902,8 +919,18 @@ impl SpaceSwitching for SystemDesktop {
         display: &DisplayId,
         mode: spool_domain::SpaceSwitchAnimation,
         duration_ms: u32,
+        origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {
-        let outcome = super::skylight::switch_space(space, display, mode, duration_ms);
+        let outcome = match &self.switch_interrupt {
+            Some(flag) => {
+                super::skylight::switch_space(space, display, mode, duration_ms, origin, &|| {
+                    flag.load(Ordering::Relaxed)
+                })
+            }
+            None => {
+                super::skylight::switch_space(space, display, mode, duration_ms, origin, &|| false)
+            }
+        };
         self.invalidate_window_snapshot(InvalidationScope::Inventory);
         outcome
     }

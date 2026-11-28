@@ -90,6 +90,7 @@ pub(super) fn prepare_probe_space(
         &display.id,
         spool_domain::SpaceSwitchAnimation::System,
         spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        None,
     );
     pump_main_loop(Duration::from_millis(700));
     let landed = desktop.current_space(&display.id).ok().flatten() == Some(prepared)
@@ -163,6 +164,7 @@ pub(super) fn restore_probe_space(desktop: &SystemDesktop, original: SpaceId) {
         &display.id,
         spool_domain::SpaceSwitchAnimation::System,
         spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        None,
     );
     pump_main_loop(Duration::from_millis(700));
     probe_log!(

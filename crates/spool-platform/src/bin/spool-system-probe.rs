@@ -594,6 +594,7 @@ fn run_space_request(request: SpaceRequest) -> ! {
                 &display_id,
                 spool_domain::SpaceSwitchAnimation::System,
                 spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+                None,
             );
             let (after_displays, after_active, after_error) = match read_space_state(&desktop) {
                 Ok((displays, active)) => (displays, active, None),
@@ -2106,6 +2107,7 @@ fn probe_space_switch(
         &display.id,
         spool_domain::SpaceSwitchAnimation::System,
         spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        None,
     );
     pump_main_loop(Duration::from_millis(700));
     let target_observed = desktop
@@ -2122,6 +2124,7 @@ fn probe_space_switch(
         &display.id,
         spool_domain::SpaceSwitchAnimation::System,
         spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+        None,
     );
     pump_main_loop(Duration::from_millis(700));
     let original_observed = desktop

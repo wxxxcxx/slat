@@ -183,6 +183,7 @@ fn normalize_reconcile_space(
                 &display.id,
                 spool_domain::SpaceSwitchAnimation::System,
                 spool_domain::SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS,
+                None,
             ) {
                 SpaceSwitchOutcome::Switched | SpaceSwitchOutcome::Noop => {}
                 outcome => {

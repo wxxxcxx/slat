@@ -282,6 +282,13 @@ pub enum SpaceSwitchOutcome {
     Noop,
     Unsupported,
     Failed,
+    /// The switch's readback was cut short because a newer Space-switch
+    /// request arrived (ADR-0039 third revision): the gesture was posted —
+    /// possibly a zero-step wait toward a target already in flight — and the
+    /// readback did not run to its own settle. Neither `Switched` nor
+    /// `Failed`; the superseding switch owns the visible outcome and its
+    /// delta is computed from this switch's target.
+    Superseded,
 }
 
 impl SpaceSwitchOutcome {
@@ -291,6 +298,7 @@ impl SpaceSwitchOutcome {
             Self::Noop => "noop",
             Self::Unsupported => "unsupported",
             Self::Failed => "failed",
+            Self::Superseded => "superseded",
         }
     }
 }
@@ -302,6 +310,7 @@ pub enum SpaceSwitchCommandOutcome {
     Noop,
     Unsupported,
     Failed,
+    Superseded,
 }
 
 impl SpaceSwitchCommandOutcome {
@@ -312,6 +321,7 @@ impl SpaceSwitchCommandOutcome {
             Self::Noop => "noop",
             Self::Unsupported => "unsupported",
             Self::Failed => "failed",
+            Self::Superseded => "superseded",
         }
     }
 }
@@ -323,6 +333,7 @@ impl From<SpaceSwitchOutcome> for SpaceSwitchCommandOutcome {
             SpaceSwitchOutcome::Noop => Self::Noop,
             SpaceSwitchOutcome::Unsupported => Self::Unsupported,
             SpaceSwitchOutcome::Failed => Self::Failed,
+            SpaceSwitchOutcome::Superseded => Self::Superseded,
         }
     }
 }

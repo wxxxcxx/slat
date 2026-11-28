@@ -47,6 +47,8 @@ pub struct ScriptedDesktopState {
     pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
     /// Transition modes passed to `switch_space`, in call order.
     pub space_switch_modes: Vec<spool_domain::SpaceSwitchAnimation>,
+    /// In-flight origins passed to `switch_space`, in call order.
+    pub space_switch_origins: Vec<Option<SpaceId>>,
     /// Stretch durations passed to `switch_space`, in call order (milliseconds).
     pub space_switch_durations_ms: Vec<u32>,
     /// When true the display-scoped `windows` query ignores Space membership,
@@ -79,6 +81,7 @@ impl Default for ScriptedDesktopState {
             unreadable_live_windows: std::collections::BTreeSet::new(),
             space_switch_outcomes: std::collections::VecDeque::new(),
             space_switch_modes: Vec::new(),
+            space_switch_origins: Vec::new(),
             space_switch_durations_ms: Vec::new(),
             ignore_display_space_filter: false,
             displays: vec![DisplayInfo {
@@ -214,8 +217,10 @@ impl SpaceSwitching for ScriptedDesktop {
         display: &DisplayId,
         mode: spool_domain::SpaceSwitchAnimation,
         duration_ms: u32,
+        origin: Option<SpaceId>,
     ) -> SpaceSwitchOutcome {
         let mut state = self.0.borrow_mut();
+        state.space_switch_origins.push(origin);
         state.space_switch_modes.push(mode);
         state.space_switch_durations_ms.push(duration_ms);
         let outcome = state
