@@ -16007,6 +16007,34 @@ fn switch_space_target_updates_the_focus_display_space_and_can_be_a_noop() {
     );
 }
 
+/// Latest target wins (ADR-0039): a readback cut short by a newer switch
+/// request reports `Superseded` — not a failure — and touches neither the
+/// engine's Space state nor the display, because the switch was never
+/// confirmed. The superseding switch owns the visible outcome and applies
+/// both for its own target.
+#[test]
+fn a_superseded_switch_reports_superseded_and_moves_no_state() {
+    let (mut host, world, _) = host_with_state();
+    world.borrow_mut().displays = vec![single_display_with_spaces(7, 8)];
+    world.borrow_mut().switch_space_outcome = SpaceSwitchOutcome::Superseded;
+    host.start();
+
+    assert_eq!(
+        host.switch_space_target(spool_domain::SpaceTarget::Id(SpaceId(8))),
+        SpaceSwitchCommandOutcome::Superseded
+    );
+    assert_eq!(
+        host.engine.current_space(),
+        Some(SpaceId(7)),
+        "an unconfirmed switch must not move the engine's Space state"
+    );
+    assert_eq!(
+        world.borrow().displays[0].current_space,
+        Some(SpaceId(7)),
+        "an unconfirmed switch must not claim the display reached the target"
+    );
+}
+
 #[test]
 fn space_switch_passes_the_configured_mode_to_the_platform_and_updates_engine_state() {
     for (config, expected_mode) in [

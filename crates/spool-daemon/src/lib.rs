@@ -42,6 +42,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -278,16 +279,29 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         );
         let hotkey_bindings = engine_config.key_bindings.clone();
         let loop_hz = engine_config.loop_hz;
+        // Latest target wins for Space-switch hotkeys (ADR-0039): a press that
+        // lands while another switch is still in its readback cannot be
+        // processed until that switch's handler returns, so it parks here
+        // instead of the input channel. The engine loop takes the newest
+        // binding at the next LoopBoundary, and the in-flight switch's
+        // readback watches `switch_pending` so it stops waiting for the
+        // superseded target. The flag must stay in sync with the slot: true
+        // exactly while the slot holds an unprocessed switch request.
+        let switch_override: Rc<RefCell<Option<spool_domain::KeyBinding>>> =
+            Rc::new(RefCell::new(None));
+        let switch_pending = Arc::new(AtomicBool::new(false));
+        let mut engine_desktop = SystemDesktop::with_diagnostics(Arc::new(FileDiagnostics::new(
+            run_config.log_path.clone(),
+            spool_domain::DiagnosticCategory::Desktop,
+        )));
+        engine_desktop.set_switch_interrupt(Some(Arc::clone(&switch_pending)));
         let mut engine = EngineHost::new(
             engine_config,
             EngineHostDependencies {
                 // The engine's desktop reads every snapshot generation, so it
                 // is the one that records applications `AXWindows` left
                 // unenumerated because their windows are on another Space.
-                desktop: SystemDesktop::with_diagnostics(Arc::new(FileDiagnostics::new(
-                    run_config.log_path.clone(),
-                    spool_domain::DiagnosticCategory::Desktop,
-                ))),
+                desktop: engine_desktop,
                 writer: SystemWindowWriter::new(),
                 diagnostics: FileDiagnostics::new(
                     run_config.log_path.clone(),
@@ -345,6 +359,8 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
         let hotkeys = Rc::new(RefCell::new(GlobalHotkeyManager::new(hotkey_bindings, {
             let hotkey_tx = call_tx.clone();
             let shared_engine = Rc::clone(&shared_engine);
+            let switch_override = Rc::clone(&switch_override);
+            let switch_pending = Arc::clone(&switch_pending);
             move |action| {
                 let action_id = action.command.action();
                 // A Space switch pumps the main run loop to let its own chord
@@ -357,7 +373,16 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                 });
                 let consume = hotkey_consume_decision(action_id, maximize_eligible);
                 if consume {
-                    let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
+                    if action_id == spool_domain::HotkeyAction::SwitchSpace {
+                        // A switch press never queues behind the switch it
+                        // interrupts: park only the newest binding in the
+                        // override slot and raise the flag the in-flight
+                        // readback watches (latest target wins, ADR-0039).
+                        *switch_override.borrow_mut() = Some(action);
+                        switch_pending.store(true, Ordering::Relaxed);
+                    } else {
+                        let _ = hotkey_tx.send(MainThreadInput::Hotkey(action));
+                    }
                 }
                 consume
             }
@@ -369,6 +394,8 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             let version = run_config.version.clone();
             let signal_socket_path = run_config.socket_path.clone();
             let hotkeys = hotkeys_for_pump;
+            let switch_override = Rc::clone(&switch_override);
+            let switch_pending = Arc::clone(&switch_pending);
             let mut hotkey_sequence = 0_u64;
             let mut hotkey_tap_retry = HotkeyTapRetry::new();
             move |input, engine_loop| match input {
@@ -535,6 +562,49 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
                     std::process::exit(0);
                 }
                 MainThreadInput::LoopBoundary => {
+                    // Latest target wins (ADR-0039): a switch press that
+                    // arrived while another switch's readback held the engine
+                    // waits in the override slot, not in the channel. Run the
+                    // newest target here, before the reconcile tick, so the
+                    // superseding press is not delayed by it. The pending flag
+                    // goes down before the dispatch: the new switch's own
+                    // readback must only watch presses that arrive *after* it
+                    // started.
+                    let superseding_switch = switch_override.borrow_mut().take();
+                    switch_pending.store(false, Ordering::Relaxed);
+                    if let Some(binding) = superseding_switch {
+                        hotkey_sequence += 1;
+                        let hotkey_action = binding.command.action();
+                        let request =
+                            request_for_binding(binding, format!("hotkey-{hotkey_sequence}"));
+                        let method = request.method.clone();
+                        log_event(
+                            &log_path,
+                            &version,
+                            "hotkey_action",
+                            json!({"action": hotkey_action.as_str(), "method": method}),
+                        );
+                        let hotkey_report = hotkeys.borrow().start_report();
+                        let response = dispatch_value(
+                            &request,
+                            &version,
+                            &mut engine_for_pump.borrow_mut(),
+                            engine_loop,
+                            &hotkey_report,
+                        );
+                        log_event(
+                            &log_path,
+                            &version,
+                            "hotkey_action_result",
+                            json!({
+                                "action": hotkey_action.as_str(),
+                                "method": method,
+                                "success": response.success,
+                                "error": response.error,
+                                "data": response.data,
+                            }),
+                        );
+                    }
                     maybe_recover_hotkey_tap(&hotkeys, &mut hotkey_tap_retry, &log_path, &version);
                     engine_for_pump.borrow_mut().on_tick()
                 }
