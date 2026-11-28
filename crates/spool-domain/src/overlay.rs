@@ -239,7 +239,12 @@ impl SplitHandleDrag {
                 (point.y - previous.y) / placement.available_length
             }
         };
-        if delta.abs() <= 0.001 {
+        // A zero delta is a duplicate event or pure perpendicular motion:
+        // nothing to apply. Any real delta applies, however small — the
+        // cursor projects onto the boundary every tick (票 06), so a
+        // magnitude floor here would silently discard slow-drag motion and
+        // leave the handle behind the mouse.
+        if delta == 0.0 {
             return None;
         }
         Some(SplitHandleDelta {
@@ -418,5 +423,34 @@ mod tests {
         assert!((change.delta - 100.0 / 1000.0).abs() < 1e-9);
         assert_eq!(change.parent_rect, screen);
         assert!(drag.end());
+    }
+
+    /// 票 06: a tick whose axis delta is real but tiny still produces its
+    /// delta — the cursor projects onto the boundary every tick, so the
+    /// handle never falls behind on slow drags. Only a zero delta (a
+    /// duplicate event or pure perpendicular motion) is a no-op.
+    #[test]
+    fn sub_threshold_drag_ticks_keep_tracking_the_cursor() {
+        let tree = split_tree();
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let handles = split_handle_placements(&tree, screen);
+        let mut drag = SplitHandleDrag::default();
+        assert!(drag.begin(SpaceId(1), Point::new(500.0, 400.0), &handles));
+        // available_length is 1000, so 0.5pt per tick is well under any
+        // magnitude floor; the old `|delta| <= 0.001` dropped every tick
+        // and froze the handle while the cursor moved.
+        let mut expected_x = 500.0;
+        for tick in 1..=20u32 {
+            expected_x += 0.5;
+            let change = drag
+                .drag(Point::new(expected_x, 400.0))
+                .expect("a sub-threshold tick still produces its ratio delta");
+            assert!(
+                (change.delta - 0.0005).abs() < 1e-9,
+                "tick {tick}: {change:?}"
+            );
+        }
+        // Pure perpendicular motion carries no boundary delta: still a no-op.
+        assert!(drag.drag(Point::new(expected_x, 450.0)).is_none());
     }
 }
