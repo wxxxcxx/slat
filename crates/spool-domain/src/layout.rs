@@ -946,182 +946,15 @@ impl<'a> LayoutPass<'a> {
             standins,
             transition_policy,
         } = self;
-        let layouts = tree.compute_layout(screen_bounds);
-        let mut report = LayoutPassReport {
-            layouts: layouts.clone(),
-            ..LayoutPassReport::default()
-        };
-
-        for (node_id, window_id) in tree.all_leaves() {
-            let Some(container_rect) = layouts.get(&node_id).copied() else {
-                continue;
-            };
-            let live = match desktop.live_window(window_id) {
-                Ok(Some(live)) => live,
-                Ok(None) => {
-                    let fallback = evaluate_window_state_with_frame(
-                        WindowLimits::unconstrained(),
-                        None,
-                        container_rect,
-                        screen_bounds,
-                        &tree.config,
-                    );
-                    report.window_results.push(LayoutWindowReport {
-                        window_id,
-                        transition: transition_policy.transition(None, fallback.target_frame()),
-                        status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
-                    });
-                    report.skipped += 1;
-                    continue;
-                }
-                Err(error) => {
-                    report_error(
-                        diagnostics,
-                        "window facts unreadable",
-                        window_id,
-                        error.to_string(),
-                        None,
-                        &mut report,
-                    );
-                    let fallback = evaluate_window_state_with_frame(
-                        WindowLimits::unconstrained(),
-                        None,
-                        container_rect,
-                        screen_bounds,
-                        &tree.config,
-                    );
-                    report.window_results.push(LayoutWindowReport {
-                        window_id,
-                        transition: transition_policy.transition(None, fallback.target_frame()),
-                        status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
-                    });
-                    report.unreadable_windows.push(window_id);
-                    report.skipped += 1;
-                    continue;
-                }
-            };
-            let (limits, diagnostic_limits) = match desktop.size_limits(window_id) {
-                Ok(limits) => {
-                    memory.record_window_facts(window_id, limits, live.frame);
-                    (limits, Some(limits))
-                }
-                Err(error) => {
-                    report_error(
-                        diagnostics,
-                        "window limits unreadable",
-                        window_id,
-                        error.to_string(),
-                        live.title.as_deref(),
-                        &mut report,
-                    );
-                    (WindowLimits::unconstrained(), None)
-                }
-            };
-            let state = evaluate_window_state_with_frame(
-                limits,
-                live.frame,
-                container_rect,
-                screen_bounds,
-                &tree.config,
-            );
-            let effect = LayoutEffect::from_state(&state);
-            let last_applied = memory.last_applied.get(&window_id).copied();
-            let transition = transition_policy.transition(live.frame, effect.frame());
-            let already_applied = last_applied == Some(effect);
-            let in_place_now = in_place(effect, live.frame);
-
-            if in_place_now {
-                if !already_applied {
-                    prepare_effect(window_id, effect, standins);
-                    finish_effect(window_id, effect, standins);
-                }
-                memory.clear_mismatch(window_id);
-                memory.record_applied(window_id, effect);
-                report.skipped += 1;
-                report.window_results.push(LayoutWindowReport {
-                    window_id,
-                    transition,
-                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
-                });
-                if diagnostics.is_enabled(DiagnosticLevel::Debug) {
-                    let mut fields = BTreeMap::new();
-                    fields.insert("window".into(), window_id.0.to_string());
-                    fields.insert("reason".into(), "already in place".into());
-                    fields.insert("state".into(), state.label().into());
-                    diagnostics.report(DiagnosticEvent::new(
-                        DiagnosticLevel::Debug,
-                        "window left alone",
-                        fields,
-                        BTreeMap::new(),
-                    ));
-                }
-                continue;
-            }
-
-            let reason = if already_applied {
-                match handle_mismatch(
-                    memory,
-                    window_id,
-                    effect,
-                    live.frame,
-                    MismatchReport {
-                        diagnostics,
-                        limits: diagnostic_limits,
-                        transition,
-                    },
-                    &mut report,
-                ) {
-                    MismatchOutcome::Retry(reason) => reason,
-                    MismatchOutcome::Clamped => continue,
-                }
-            } else {
-                memory.clear_mismatch(window_id);
-                if last_applied.is_some() {
-                    LayoutWindowReason::TargetChanged
-                } else {
-                    LayoutWindowReason::InitialTarget
-                }
-            };
-
-            report.writes += 1;
-            report.written_windows.push(window_id);
-            let result = apply_effect(
-                window_id,
-                WriteIntent {
-                    title: live.title.as_deref(),
-                    kind: transition.kind,
-                },
-                effect,
-                writer,
-                diagnostics,
-                standins,
-                &mut report,
-            );
-            let accepted = result.is_ok();
-            let status = match result {
-                Ok(()) => {
-                    report.accepted_windows.push(window_id);
-                    LayoutWindowStatus::Written(reason)
-                }
-                Err(error) => LayoutWindowStatus::Rejected {
-                    reason: LayoutWindowReason::WriteRefused,
-                    error: error.to_string(),
-                },
-            };
-            report.window_results.push(LayoutWindowReport {
-                window_id,
-                transition,
-                status,
-            });
-            let keeps_parked_proxy = !accepted
-                && last_applied.is_some_and(LayoutEffect::parks_real_window)
-                && !effect.parks_real_window();
-            if !keeps_parked_proxy {
-                memory.record_applied(window_id, effect);
-            }
-        }
-
-        report
+        let diff = preview_settled_layout(
+            tree,
+            screen_bounds,
+            desktop,
+            diagnostics,
+            memory,
+            transition_policy,
+        );
+        apply_settled_preview(diff, writer, diagnostics, standins, memory)
     }
 }
 
@@ -1411,6 +1244,454 @@ pub fn apply_layout(
     .apply(memory)
 }
 
+/// What a settled pass decided to do with one leaf window, derived before any
+/// write happens. Decision and execution are the two halves of the settled
+/// path: the preview reads the live facts and produces this diff, the landing
+/// executes it (#117 ticket 01). ADR-0006's effect-skip and `last_applied`
+/// semantics are unchanged — the landing performs the same writes, in the
+/// same order, the pre-split pass issued.
+#[derive(Debug, Clone, PartialEq)]
+pub enum SettledDiffAction {
+    /// Write the target effect through the real-window writer: the settled
+    /// diff's write sink.
+    Write {
+        title: Option<String>,
+        reason: LayoutWindowReason,
+        /// Present when the write retries a frame mismatch the memory has
+        /// already counted: the landing reports the retry context first.
+        mismatch_retry: Option<MismatchRetryContext>,
+    },
+    /// The live frame already matches the target: no write this pass. The
+    /// stand-in settle (prepare + finish) still runs while Layout Memory has
+    /// not recorded this effect.
+    SettleInPlace {
+        needs_standin_settle: bool,
+        state_label: &'static str,
+    },
+    /// No write, no presentation: the window was absent when its facts were
+    /// read.
+    Unavailable,
+    /// No write, no presentation: the window's live facts could not be read.
+    Unreadable,
+    /// No write: the same target and the same readback have survived the
+    /// bounded retry, so the application is clamping the write.
+    Clamped {
+        context: MismatchRetryContext,
+        first_report: bool,
+    },
+}
+
+/// The per-pass facts one stalled-write diagnostic reports.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MismatchRetryContext {
+    pub streak: usize,
+    pub live_frame: Option<Rect>,
+    pub limits: Option<WindowLimits>,
+}
+
+/// One leaf window's outcome from a settled pass. Same diff form as
+/// [`InteractivePreviewEntry`] — target effect, from→to transition, changed —
+/// plus the settled-only action the freshly read live facts produced.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettledPreviewEntry {
+    pub window_id: WindowId,
+    pub effect: LayoutEffect,
+    pub transition: FrameTransition,
+    pub changed: bool,
+    pub had_previous: bool,
+    pub action: SettledDiffAction,
+}
+
+/// The settled path's diff: what one settled pass would do, decided in one
+/// traversal before anything is written. The landing ([`apply_settled_preview`])
+/// is the write sink; a presentation sink consumes the same entries (ADR-0041,
+/// ticket 02 onward).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SettledPreview {
+    pub layouts: HashMap<crate::NodeId, Rect>,
+    pub entries: Vec<SettledPreviewEntry>,
+    /// Fact-read diagnostics the preview already reported (unreadable live
+    /// facts, unreadable size limits). The landing adds this to
+    /// `report.errors` so the count stays one per emitted diagnostic.
+    pub fact_read_errors: usize,
+}
+
+/// The shared diff fields one leaf window contributes to every layout pass
+/// (ADR-0040's one-geometry-two-sinks form, generalized to the settled path):
+/// the from→to transition, whether the target effect differs from the
+/// remembered one, and whether there was a remembered effect at all. Both
+/// traversals build their entries from this one mapping, so the settled and
+/// the interactive diff cannot drift. Each traversal supplies its own `from`:
+/// the settled pass reads the live frame, the interactive pass projects the
+/// remembered effect.
+fn diff_fields(
+    from: Option<Rect>,
+    effect: LayoutEffect,
+    previous: Option<LayoutEffect>,
+    transition_policy: &dyn TransitionPolicy,
+) -> (FrameTransition, bool, bool) {
+    (
+        transition_policy.transition(from, effect.frame()),
+        previous != Some(effect),
+        previous.is_some(),
+    )
+}
+
+/// The effect a leaf with no readable facts projects: the same unconstrained
+/// fallback evaluation the pass reports for it. A window whose facts cannot be
+/// read has no readable `from`, so its transition starts from `None`.
+fn unavailable_fallback_effect(
+    container_rect: Rect,
+    screen_bounds: Rect,
+    config: &LayoutConfig,
+) -> LayoutEffect {
+    LayoutEffect::from_state(&evaluate_window_state_with_frame(
+        WindowLimits::unconstrained(),
+        None,
+        container_rect,
+        screen_bounds,
+        config,
+    ))
+}
+
+fn settled_entry(
+    window_id: WindowId,
+    from: Option<Rect>,
+    effect: LayoutEffect,
+    previous: Option<LayoutEffect>,
+    transition_policy: &dyn TransitionPolicy,
+    action: SettledDiffAction,
+) -> SettledPreviewEntry {
+    let (transition, changed, had_previous) =
+        diff_fields(from, effect, previous, transition_policy);
+    SettledPreviewEntry {
+        window_id,
+        effect,
+        transition,
+        changed,
+        had_previous,
+        action,
+    }
+}
+
+/// Compute what one settled pass would do, without doing any of it. Unlike
+/// the interactive preview this traversal reads the window's live facts and
+/// records them in Layout Memory — that read is the settled pass's job — but
+/// it never writes a window and never touches a stand-in. The landing applies
+/// the decided entries through `WindowWriting`; the presentation sink (ticket
+/// 02 onward) feeds the same entries to the stand-in presenter.
+pub fn preview_settled_layout(
+    tree: &ContainerTree,
+    screen_bounds: Rect,
+    desktop: &dyn WindowReading,
+    diagnostics: &dyn DiagnosticsReporting,
+    memory: &mut LayoutMemory,
+    transition_policy: &dyn TransitionPolicy,
+) -> SettledPreview {
+    let layouts = tree.compute_layout(screen_bounds);
+    let mut entries = Vec::new();
+    let mut fact_read_errors = 0usize;
+    for (node_id, window_id) in tree.all_leaves() {
+        let Some(container_rect) = layouts.get(&node_id).copied() else {
+            continue;
+        };
+        let previous = memory.last_applied.get(&window_id).copied();
+
+        let live = match desktop.live_window(window_id) {
+            Ok(Some(live)) => live,
+            Ok(None) => {
+                let effect =
+                    unavailable_fallback_effect(container_rect, screen_bounds, &tree.config);
+                entries.push(settled_entry(
+                    window_id,
+                    None,
+                    effect,
+                    previous,
+                    transition_policy,
+                    SettledDiffAction::Unavailable,
+                ));
+                continue;
+            }
+            Err(error) => {
+                emit_window_error(
+                    diagnostics,
+                    "window facts unreadable",
+                    window_id,
+                    error.to_string(),
+                    None,
+                );
+                fact_read_errors += 1;
+                let effect =
+                    unavailable_fallback_effect(container_rect, screen_bounds, &tree.config);
+                entries.push(settled_entry(
+                    window_id,
+                    None,
+                    effect,
+                    previous,
+                    transition_policy,
+                    SettledDiffAction::Unreadable,
+                ));
+                continue;
+            }
+        };
+        let (limits, diagnostic_limits) = match desktop.size_limits(window_id) {
+            Ok(limits) => {
+                memory.record_window_facts(window_id, limits, live.frame);
+                (limits, Some(limits))
+            }
+            Err(error) => {
+                emit_window_error(
+                    diagnostics,
+                    "window limits unreadable",
+                    window_id,
+                    error.to_string(),
+                    live.title.as_deref(),
+                );
+                fact_read_errors += 1;
+                (WindowLimits::unconstrained(), None)
+            }
+        };
+        let state = evaluate_window_state_with_frame(
+            limits,
+            live.frame,
+            container_rect,
+            screen_bounds,
+            &tree.config,
+        );
+        let effect = LayoutEffect::from_state(&state);
+        let already_applied = previous == Some(effect);
+        let in_place_now = in_place(effect, live.frame);
+
+        if in_place_now {
+            memory.clear_mismatch(window_id);
+            memory.record_applied(window_id, effect);
+            entries.push(settled_entry(
+                window_id,
+                live.frame,
+                effect,
+                previous,
+                transition_policy,
+                SettledDiffAction::SettleInPlace {
+                    needs_standin_settle: !already_applied,
+                    state_label: state.label(),
+                },
+            ));
+            continue;
+        }
+
+        let (reason, mismatch_retry) = if already_applied {
+            match memory.record_mismatch(window_id, effect, live.frame) {
+                MismatchProgress::Retry { streak } => (
+                    LayoutWindowReason::GeometryMismatch,
+                    Some(MismatchRetryContext {
+                        streak,
+                        live_frame: live.frame,
+                        limits: diagnostic_limits,
+                    }),
+                ),
+                MismatchProgress::Clamped { streak, first } => {
+                    entries.push(settled_entry(
+                        window_id,
+                        live.frame,
+                        effect,
+                        previous,
+                        transition_policy,
+                        SettledDiffAction::Clamped {
+                            context: MismatchRetryContext {
+                                streak,
+                                live_frame: live.frame,
+                                limits: diagnostic_limits,
+                            },
+                            first_report: first,
+                        },
+                    ));
+                    continue;
+                }
+            }
+        } else {
+            memory.clear_mismatch(window_id);
+            let reason = if previous.is_some() {
+                LayoutWindowReason::TargetChanged
+            } else {
+                LayoutWindowReason::InitialTarget
+            };
+            (reason, None)
+        };
+
+        entries.push(settled_entry(
+            window_id,
+            live.frame,
+            effect,
+            previous,
+            transition_policy,
+            SettledDiffAction::Write {
+                title: live.title.clone(),
+                reason,
+                mismatch_retry,
+            },
+        ));
+    }
+    SettledPreview {
+        layouts,
+        entries,
+        fact_read_errors,
+    }
+}
+
+/// Land a settled preview's decisions through the real-window writer. This is
+/// the settled diff's write sink; the presentation sink (ticket 02 onward)
+/// consumes the same entries. The write sequence is the preview's entry order
+/// — exactly the sequence the pre-split pass issued — and the stand-in
+/// prepare/finish of every window still brackets that window's own write.
+pub fn apply_settled_preview(
+    preview: SettledPreview,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> LayoutPassReport {
+    let mut report = LayoutPassReport {
+        layouts: preview.layouts,
+        ..LayoutPassReport::default()
+    };
+    report.errors += preview.fact_read_errors;
+
+    for entry in preview.entries {
+        let SettledPreviewEntry {
+            window_id,
+            effect,
+            transition,
+            changed: _,
+            had_previous: _,
+            action,
+        } = entry;
+        match action {
+            SettledDiffAction::Write {
+                title,
+                reason,
+                mismatch_retry,
+            } => {
+                if let Some(mismatch) = mismatch_retry {
+                    report_frame_mismatch(
+                        diagnostics,
+                        window_id,
+                        effect,
+                        mismatch.live_frame,
+                        mismatch.limits,
+                        mismatch.streak,
+                        &mut report,
+                    );
+                }
+                report.writes += 1;
+                report.written_windows.push(window_id);
+                let result = apply_effect(
+                    window_id,
+                    WriteIntent {
+                        title: title.as_deref(),
+                        kind: transition.kind,
+                    },
+                    effect,
+                    writer,
+                    diagnostics,
+                    standins,
+                    &mut report,
+                );
+                let accepted = result.is_ok();
+                let status = match result {
+                    Ok(()) => {
+                        report.accepted_windows.push(window_id);
+                        LayoutWindowStatus::Written(reason)
+                    }
+                    Err(error) => LayoutWindowStatus::Rejected {
+                        reason: LayoutWindowReason::WriteRefused,
+                        error: error.to_string(),
+                    },
+                };
+                report.window_results.push(LayoutWindowReport {
+                    window_id,
+                    transition,
+                    status,
+                });
+                // The gate reads the remembered effect the preview saw: the
+                // landing has not touched this window's record yet.
+                let keeps_parked_proxy =
+                    !accepted && memory.parks_real_window(window_id) && !effect.parks_real_window();
+                if !keeps_parked_proxy {
+                    memory.record_applied(window_id, effect);
+                }
+            }
+            SettledDiffAction::SettleInPlace {
+                needs_standin_settle,
+                state_label,
+            } => {
+                if needs_standin_settle {
+                    prepare_effect(window_id, effect, standins);
+                    finish_effect(window_id, effect, standins);
+                }
+                report.skipped += 1;
+                report.window_results.push(LayoutWindowReport {
+                    window_id,
+                    transition,
+                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+                });
+                if diagnostics.is_enabled(DiagnosticLevel::Debug) {
+                    let mut fields = BTreeMap::new();
+                    fields.insert("window".into(), window_id.0.to_string());
+                    fields.insert("reason".into(), "already in place".into());
+                    fields.insert("state".into(), state_label.into());
+                    diagnostics.report(DiagnosticEvent::new(
+                        DiagnosticLevel::Debug,
+                        "window left alone",
+                        fields,
+                        BTreeMap::new(),
+                    ));
+                }
+            }
+            SettledDiffAction::Unavailable => {
+                report.skipped += 1;
+                report.window_results.push(LayoutWindowReport {
+                    window_id,
+                    transition,
+                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
+                });
+            }
+            SettledDiffAction::Unreadable => {
+                report.skipped += 1;
+                report.unreadable_windows.push(window_id);
+                report.window_results.push(LayoutWindowReport {
+                    window_id,
+                    transition,
+                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
+                });
+            }
+            SettledDiffAction::Clamped {
+                context,
+                first_report,
+            } => {
+                if first_report {
+                    report_clamped(
+                        diagnostics,
+                        window_id,
+                        effect,
+                        context.live_frame,
+                        context.limits,
+                        context.streak,
+                        &mut report,
+                    );
+                }
+                report.skipped += 1;
+                report.clamped_windows.push(window_id);
+                report.window_results.push(LayoutWindowReport {
+                    window_id,
+                    transition,
+                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::ApplicationClamped),
+                });
+            }
+        }
+    }
+    report
+}
+
 /// Apply tree geometry using only the previous layout effect projection. This
 /// path is for continuous pointer interaction: it must not read live window
 /// frames or constraints, and it never waits for AX readback.
@@ -1514,15 +1795,18 @@ pub fn preview_interactive_layout(
                 },
             }
         };
-        let transition =
-            transition_policy.transition(previous.map(LayoutEffect::frame), effect.frame());
-        let changed = previous != Some(effect);
+        let (transition, changed, had_previous) = diff_fields(
+            previous.map(LayoutEffect::frame),
+            effect,
+            previous,
+            transition_policy,
+        );
         entries.push(InteractivePreviewEntry {
             window_id,
             effect,
             transition,
             changed,
-            had_previous: previous.is_some(),
+            had_previous,
         });
     }
     InteractivePreview { layouts, entries }
@@ -1811,6 +2095,34 @@ fn report_error(
     report.errors += 1;
 }
 
+/// Emit one window-scoped error diagnostic without touching a pass report.
+/// The settled preview runs before the report exists; its fact-read errors are
+/// counted in [`SettledPreview::fact_read_errors`] and the landing adds them
+/// to `report.errors`, keeping the count one per emitted diagnostic.
+fn emit_window_error(
+    diagnostics: &dyn DiagnosticsReporting,
+    message: &str,
+    window_id: WindowId,
+    reason: String,
+    title: Option<&str>,
+) {
+    let mut fields = BTreeMap::new();
+    fields.insert("window".into(), window_id.0.to_string());
+    if !reason.is_empty() {
+        fields.insert("reason".into(), reason);
+    }
+    let mut private_fields = BTreeMap::new();
+    if let Some(title) = title {
+        private_fields.insert("title".into(), title.into());
+    }
+    diagnostics.report(DiagnosticEvent::new(
+        DiagnosticLevel::Error,
+        message,
+        fields,
+        private_fields,
+    ));
+}
+
 fn report_standin_dismissal(report: &mut LayoutPassReport, window_id: WindowId) {
     if !report.standin_dismissals.contains(&window_id) {
         report.standin_dismissals.push(window_id);
@@ -1939,7 +2251,8 @@ mod tests {
         FrameTransition, LayoutEffect, LayoutMemory, LayoutPass, LayoutWindowReason,
         LayoutWindowStatus, TransitionKind, TransitionPolicy, WindowTileState,
         apply_interactive_layout, apply_layout, apply_maximize_layout, evaluate_window_state,
-        maximize_target_rect, preview_interactive_layout, rectangles_within_tolerance,
+        maximize_target_rect, preview_interactive_layout, preview_settled_layout,
+        rectangles_within_tolerance,
     };
     use crate::{
         ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
@@ -2685,6 +2998,82 @@ mod tests {
         assert_eq!(settled_report.writes, 0);
         assert_eq!(settled_report.skipped, settled_preview.entries.len());
         assert!(fixture.state.borrow().writes.is_empty());
+    }
+
+    /// The settled and the interactive traversals share one geometry: for the
+    /// same layout change, both previews produce the same changed set in the
+    /// same tree order and the same target effect per window — the two-sinks
+    /// one-geometry guarantee generalized to the settled path (#117 ticket
+    /// 01). The settled traversal reads live facts (that read is its job), so
+    /// it runs first; it records no remembered effect, so the interactive
+    /// preview still diffs from the same memory state.
+    #[test]
+    fn settled_preview_matches_the_interactive_preview_for_the_same_layout_change() {
+        let ids = [
+            WindowId(5_200_070),
+            WindowId(5_200_071),
+            WindowId(5_200_072),
+        ];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        // One drag tick: shift the root split's ratio like a handle drag does.
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let settled = preview_settled_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.desktop,
+            &fixture.diagnostics,
+            &mut memory,
+            &policy,
+        );
+        let interactive =
+            preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+
+        assert_eq!(settled.entries.len(), interactive.entries.len());
+        let settled_changed: Vec<_> = settled
+            .entries
+            .iter()
+            .filter(|entry| entry.changed)
+            .map(|entry| entry.window_id)
+            .collect();
+        let interactive_changed: Vec<_> = interactive
+            .entries
+            .iter()
+            .filter(|entry| entry.changed)
+            .map(|entry| entry.window_id)
+            .collect();
+        assert_eq!(
+            settled_changed, interactive_changed,
+            "the two traversals must agree on which windows moved"
+        );
+        assert!(
+            !settled_changed.is_empty(),
+            "a ratio change must move at least one container"
+        );
+
+        let interactive_effects: HashMap<_, _> = interactive
+            .entries
+            .iter()
+            .map(|entry| (entry.window_id, entry.effect))
+            .collect();
+        for entry in &settled.entries {
+            assert_eq!(
+                interactive_effects.get(&entry.window_id),
+                Some(&entry.effect),
+                "settled and interactive previews must project the same target effect for {:?}",
+                entry.window_id
+            );
+        }
     }
 
     /// A container crossing its minimum constraint must preview the same
