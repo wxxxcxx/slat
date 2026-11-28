@@ -17,6 +17,7 @@ Type: task
 - [ ] 无二次跳动：MouseUp 后有界 settle 窗口内真实窗口 CGWindow frame 等于替身最后预览 rect（origin 1pt / size 2pt 容差），轨迹只有一段直达，无「旧→中间→目标」多段。
 - [ ] 无闪烁：拖拽全程与撤离帧无全空白、无桌面裸露帧（ADR-0021 次序的真机表达）。
 - [ ] 取消无痕：拖拽中触发 Space 切换后，原 Space 窗口 CGWindow frame 与拖拽前一致，无替身残留。
+- [ ] 落位瞬时（票 08，待人工验收）：MouseUp 后无原生移动/缩放补间——真实窗口第一段可见轨迹即从屏外锚点直达最终 frame（resize 在屏外完成），无「旧尺寸在新位置」中间帧，无动画过渡（判据按 ADR-0040 票 08 增补节）。
 - [ ] 证据按 evidence 契约落盘（`dirty: false`、profile 非 PASS 时按 `待人工验收` 保持未勾选）。
 
 ## Answer

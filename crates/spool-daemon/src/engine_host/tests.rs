@@ -5930,25 +5930,54 @@ fn split_handle_drag_follows_through_standins_without_writing_until_the_landing(
         point: Point::new(start.x + 30.0, start.y),
     });
 
-    let landing_writes = writer.writes().borrow().len() - writes_after_mouse_down;
+    let landing_writes = writer.writes().borrow()[writes_after_mouse_down..].to_vec();
+    // Ticket 08: each parked window lands in two legs — one resize write at
+    // the offscreen anchor, then the single placement that carries the final
+    // frame — so the landing writes each real window twice.
     assert_eq!(
-        landing_writes, 2,
-        "the landing writes each real window exactly once (one interactive layout)"
+        landing_writes.len(),
+        4,
+        "the landing writes each parked window in two legs (resize + one placement): {landing_writes:?}"
     );
+    let visible = host.target_display().unwrap().visible_frame;
+    let offscreen_corner = host.engine.offscreen_corner();
     for (window_id, preview_rect) in preview_rects {
-        let landing = writer.writes().borrow()[writes_at_start..]
+        let landing = landing_writes
             .iter()
-            .rev()
-            .find(|write| {
-                write.window_id == window_id
-                    && write.kind == spool_testkit::ScriptedWriteKind::Place
-            })
-            .cloned()
-            .expect("the landing writes each covered window");
+            .filter(|write| write.window_id == window_id)
+            .collect::<Vec<_>>();
         assert_eq!(
-            landing.frame,
+            landing.len(),
+            2,
+            "window {:?} lands in exactly two writes: {landing:?}",
+            window_id
+        );
+        // The resize leg already carries the final size at the offscreen
+        // anchor: the placement below cannot show an old-size intermediate.
+        let resize_frame = landing[0].frame.expect("the resize leg carries a frame");
+        let expected_anchor =
+            spool_domain::calculate_offscreen_rect(preview_rect.size, visible, offscreen_corner);
+        assert_eq!(
+            resize_frame, expected_anchor,
+            "the resize leg writes the final size at the offscreen anchor"
+        );
+        let inside = resize_frame.origin.x >= visible.origin.x
+            && resize_frame.origin.y >= visible.origin.y
+            && resize_frame.origin.x + resize_frame.size.width
+                <= visible.origin.x + visible.size.width
+            && resize_frame.origin.y + resize_frame.size.height
+                <= visible.origin.y + visible.size.height;
+        assert!(
+            !inside,
+            "the resize leg keeps the window offscreen: {resize_frame:?} vs {visible:?}"
+        );
+        // The placement leg is the only write that makes the window visible,
+        // and it carries the terminal frame: the first visible geometry is
+        // the final geometry.
+        assert_eq!(
+            landing[1].frame,
             Some(preview_rect),
-            "the landing frame equals the last preview rect: no second jump"
+            "the placement leg writes the last preview rect: no second jump"
         );
     }
     assert!(
@@ -5959,6 +5988,72 @@ fn split_handle_drag_follows_through_standins_without_writing_until_the_landing(
         standins.resize_parking_suppressed.borrow().last(),
         Some(&BTreeSet::new()),
         "the parking linkage resumes once the gesture ends"
+    );
+}
+
+/// Ticket 08: a refused offscreen resize leg stops the two-leg placement —
+/// the placement never runs, the cover stays up (ADR-0021: the stand-in is
+/// the only visible surface over the container), and the sibling still lands
+/// in two legs. The landing's own report records the refusal through the
+/// write-refused diagnostic path (`window write refused`).
+#[test]
+fn a_refused_offscreen_resize_leg_skips_the_placement_and_keeps_the_cover() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    let writes_after_tick = writer.writes().borrow().len();
+    writer.reject_window(WindowId(1));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+
+    let landing = writer.writes().borrow()[writes_after_tick..].to_vec();
+    // A refused write is never recorded by the scripted writer, so window 1
+    // shows zero landing writes: the resize leg was refused and the placement
+    // never ran. The refusal is visible as the landing's write-refused
+    // diagnostic; failure is not silent (engineering rule 5).
+    assert!(
+        landing.iter().all(|write| write.window_id == WindowId(2)),
+        "the refused window's placement never runs: {landing:?}"
+    );
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "window write refused"
+                && event.fields.get("window").map(String::as_str) == Some("1")
+        }),
+        "the resize-leg refusal is diagnosed with the window id"
+    );
+    assert_eq!(
+        landing
+            .iter()
+            .filter(|write| write.window_id == WindowId(2))
+            .count(),
+        2,
+        "the sibling still lands in two legs (resize + one placement)"
+    );
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(1)],
+        "the refused window keeps its cover; the sibling's cover leaves"
     );
 }
 
@@ -6933,13 +7028,16 @@ fn a_clamped_drag_previews_the_rect_the_landing_writes() {
         })
         .cloned()
         .collect::<Vec<_>>();
+    // Ticket 08: the parked window lands in two legs — the offscreen resize
+    // leg (recorded as a place by the scripted writer's park_interactive
+    // default) then the single placement.
     assert_eq!(
         landing_place.len(),
-        1,
-        "the landing writes the clamped window exactly once"
+        2,
+        "the landing writes the clamped window in two legs: {landing_place:?}"
     );
     assert_eq!(
-        landing_place[0].frame,
+        landing_place[1].frame,
         Some(clamped_rect),
         "the landing writes exactly the clamped preview rect: no second jump"
     );
