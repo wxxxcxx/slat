@@ -470,8 +470,27 @@ fn switch_space_with_transport_and_wait(
         || managed_display_spaces().ok(),
         |inventory| readback_settled(inventory, display, space),
         Instant::now,
-        std::thread::sleep,
+        readback_sleep,
     )
+}
+
+/// One readback turn that keeps this process's event path serviced.
+///
+/// The hotkey tap's run-loop source lives on the main thread; a plain
+/// `std::thread::sleep` leaves the thread off the run loop for the whole
+/// readback, so a keystroke queued at the consuming tap during the switch can
+/// wait past the system's tap timeout. The tap is then reported disabled and
+/// that keystroke reaches the foreground application unintercepted — the
+/// "sometimes a character appears" residue of the switch failure path. On the
+/// main thread the turn runs the run loop instead, same wall-clock budget,
+/// which keeps the tap serviced; off the main thread there is no run loop to
+/// pump, so the plain sleep is kept.
+fn readback_sleep(duration: Duration) {
+    if is_main_thread() {
+        pump_run_loop_for(duration);
+    } else {
+        std::thread::sleep(duration);
+    }
 }
 
 /// Post, give the chord a bounded chance to clear this process's own consuming
@@ -1263,6 +1282,17 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::collections::BTreeSet;
     use std::time::{Duration, Instant};
+
+    /// The readback's turn keeps its wall-clock budget off the main thread,
+    /// where there is no run loop to pump. On the main thread the turn runs
+    /// the run loop instead; servicing the tap there is only observable on a
+    /// real machine (待人工验收) and has no deterministic seam.
+    #[test]
+    fn off_the_main_thread_the_readback_turn_is_a_plain_sleep() {
+        let started_at = Instant::now();
+        super::readback_sleep(Duration::from_millis(25));
+        assert!(started_at.elapsed() >= Duration::from_millis(25));
+    }
 
     /// The neighbour `resolve_space_target` picks and the gesture step count
     /// must describe the same move, including wrapping across the strip
