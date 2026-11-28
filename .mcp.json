@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "serena": {
+      "command": "uvx",
+      "args": ["serena-agent", "start-mcp-server"]
+    }
+  }
+}
