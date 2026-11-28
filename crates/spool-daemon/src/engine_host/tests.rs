@@ -1794,6 +1794,20 @@ fn host_with_scripted_store_and_standins(
     profile_store: crate::profile_store::SlotProfileStore,
     stand_ins: Box<dyn EngineStandIns>,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
+    host_with_scripted_store_standins_and_interaction(
+        scenario,
+        profile_store,
+        stand_ins,
+        Box::new(TestInteraction),
+    )
+}
+
+fn host_with_scripted_store_standins_and_interaction(
+    scenario: ScriptedScenario,
+    profile_store: crate::profile_store::SlotProfileStore,
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
     let diagnostics = scenario.diagnostics.clone();
     EngineHost::new(
         LayoutConfig {
@@ -1815,7 +1829,7 @@ fn host_with_scripted_store_and_standins(
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
             stage_manager: Box::new(scenario.stage_manager),
-            ui: EngineUiPorts::new(stand_ins, Box::new(NullBackdrop), Box::new(TestInteraction)),
+            ui: EngineUiPorts::new(stand_ins, Box::new(NullBackdrop), interaction),
             profile_store,
         },
     )
@@ -5913,6 +5927,75 @@ fn split_handle_drag_follows_through_standins_without_writing_until_the_landing(
         standins.resize_parking_suppressed.borrow().last(),
         Some(&BTreeSet::new()),
         "the parking linkage resumes once the gesture ends"
+    );
+}
+
+/// 票 06: the handle pill tracks the cursor tick for tick — including the
+/// sub-threshold ticks the per-tick delta floor used to discard, so a slow
+/// drag never leaves the handle behind. A merged batch (the engine loop
+/// coalesces contiguous motion to its last point) lands on the same geometry
+/// as the equivalent series of single-event ticks.
+#[test]
+fn split_handle_drag_tracks_the_cursor_through_sub_threshold_and_merged_ticks() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let placements = Rc::new(RefCell::new(Vec::new()));
+    let interaction = RecordingInteraction {
+        placements: placements.clone(),
+        ..Default::default()
+    };
+    let mut host = host_with_scripted_store_standins_and_interaction(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(TestStandIns::default()),
+        Box::new(interaction),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    placements.borrow_mut().clear();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    fn pill_center_x(placements: &[(SpaceId, Vec<spool_domain::SplitHandlePlacement>)]) -> f64 {
+        let (space, set) = placements
+            .last()
+            .expect("the tick published handle geometry");
+        assert_eq!(*space, SpaceId(1));
+        let handle = set
+            .first()
+            .expect("the scripted Space exposes the dragged split handle");
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0
+    }
+
+    // The scripted visible frame is 1440pt wide, so 1pt per tick sits far
+    // below the old `0.001 × 1440 = 1.44pt` per-tick floor.
+    for tick in 1..=30u32 {
+        let point = Point::new(start.x + f64::from(tick), start.y);
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point,
+        });
+        let center_x = pill_center_x(&placements.borrow());
+        assert!(
+            (center_x - point.x).abs() < 1e-6,
+            "tick {tick}: the pill center tracks the cursor, {center_x} vs {}",
+            point.x
+        );
+    }
+
+    let merged = Point::new(start.x + 40.0, start.y);
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: merged,
+    });
+    let center_x = pill_center_x(&placements.borrow());
+    assert!(
+        (center_x - merged.x).abs() < 1e-6,
+        "a merged batch lands the pill on the same projection: {center_x} vs {}",
+        merged.x
     );
 }
 
