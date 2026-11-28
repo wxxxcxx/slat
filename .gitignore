@@ -36,3 +36,6 @@ tmp/reviews/evidence/**/hiddenobs
 
 # Rust build outputs
 /target
+
+# serena MCP cache (created when the repo .mcp.json is picked up)
+.serena/
