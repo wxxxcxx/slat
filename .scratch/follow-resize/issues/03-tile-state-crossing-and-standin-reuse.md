@@ -6,7 +6,7 @@ Blocked by: 02（拖拽跟随最小闭环）
 
 Requires: none
 
-Status: ready-for-agent（spec 开放问题已于 2026-11-28 裁决）
+Status: resolved（2026-11-28 实现轮完成，提交 b94c2a4c；真机项见 05）
 
 Type: task
 
