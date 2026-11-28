@@ -4,9 +4,9 @@ use crate::{
     ContainerId, ContainerNode, ContainerSwapOutcome, ContainerSwapRejection, ContainerTree,
     DiagnosticsReporting, FloatingLayer, FocusCommand, FocusDirection, FocusOwner, FocusWrapping,
     LayoutConfig, LayoutMemory, LayoutPassReport, LiveWindow, NodeId, RATIO_SHARE_MAX,
-    RATIO_SHARE_MIN, Rect, Size, SlotProfile, SpaceId, StandInPresenter, WindowChain,
-    WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowLimits, WindowReading,
-    WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_tree,
+    RATIO_SHARE_MIN, Rect, Size, SlotProfile, SpaceId, SplitOrientation, StandInPresenter,
+    WindowChain, WindowChainEntry, WindowClass, WindowFacts, WindowId, WindowLimits, WindowReading,
+    WindowWriting, spine_leaf_id, spine_slot_for_split_id, spine_split_orientation, spine_tree,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -1687,8 +1687,8 @@ impl KnownSpaces {
         split_id: NodeId,
         _child_index: usize,
         delta: f64,
-        _min_size: Size,
-        _parent_rect: Rect,
+        min_size: Size,
+        parent_rect: Rect,
     ) -> bool {
         let Some(space) = self.current_space else {
             return false;
@@ -1702,7 +1702,19 @@ impl KnownSpaces {
         if slot >= state.window_chain.len().saturating_sub(1) {
             return false;
         }
-        let changed = state.slot_profile.adjust_ratio(slot, delta);
+        // The spine split for `slot` alternates orientation with depth, and
+        // the drag supplies that split's rect, so `min_container_size` maps
+        // to the ratio range the split may occupy on each side of the handle.
+        let minimum = match spine_split_orientation(slot) {
+            SplitOrientation::Horizontal if parent_rect.size.width > 0.0 => {
+                min_size.width / parent_rect.size.width
+            }
+            SplitOrientation::Vertical if parent_rect.size.height > 0.0 => {
+                min_size.height / parent_rect.size.height
+            }
+            _ => 0.0,
+        };
+        let changed = state.slot_profile.adjust_ratio(slot, delta, minimum);
         if changed {
             self.reset_snapshots.remove(&space);
         }

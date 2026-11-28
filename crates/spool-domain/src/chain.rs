@@ -146,14 +146,32 @@ impl SlotProfile {
         true
     }
 
-    /// Applies a drag delta, clamping only the user-editable ratio bounds.
-    pub fn adjust_ratio(&mut self, slot: usize, delta: f64) -> bool {
+    /// Applies a handle-drag delta to the slot's ratio. `minimum` is the
+    /// container floor (`min_container_size`) expressed as a fraction of the
+    /// dragged split's parent rect, so the split's ratio stops at the floor on
+    /// both sides — the same clamp `ContainerTree::adjust_ratio` applied while
+    /// the tree owned the ratios. A ratio already outside the floor (the
+    /// profile editor is not bound by it) never gets dragged further out: such
+    /// a drag is a no-op instead of a silent snap back inside. Degenerate
+    /// floors (no parent extent, or a parent smaller than the floor) fall back
+    /// to the user-editable ratio bounds.
+    pub fn adjust_ratio(&mut self, slot: usize, delta: f64, minimum: f64) -> bool {
         if !delta.is_finite() {
             return false;
         }
         self.ensure_len(slot + 1);
         let current = self.ratios[slot];
-        let next = (current + delta).clamp(0.001, 0.999);
+        let (lo, hi) = if minimum > 0.0 && minimum < 0.5 {
+            (minimum, 1.0 - minimum)
+        } else {
+            (0.001, 0.999)
+        };
+        let proposed = current + delta;
+        let next = if (delta >= 0.0 && current >= hi) || (delta <= 0.0 && current <= lo) {
+            current
+        } else {
+            proposed.clamp(lo, hi)
+        };
         if next == current {
             return false;
         }
@@ -184,11 +202,7 @@ pub fn spine_tree(
     let mut root =
         ContainerNode::leaf(spine_leaf_id(windows.len() - 1), windows[windows.len() - 1]);
     for slot in (0..windows.len() - 1).rev() {
-        let orientation = if slot % 2 == 0 {
-            SplitOrientation::Horizontal
-        } else {
-            SplitOrientation::Vertical
-        };
+        let orientation = spine_split_orientation(slot);
         root = ContainerNode::Split {
             id: spine_split_id(slot),
             orientation,
@@ -201,6 +215,16 @@ pub fn spine_tree(
     }
     tree.set_root(Some(root));
     tree
+}
+
+/// The spine split for `slot` alternates orientation with depth; every reader
+/// of that parity goes through here so the scheme lives in exactly one place.
+pub fn spine_split_orientation(slot: usize) -> SplitOrientation {
+    if slot.is_multiple_of(2) {
+        SplitOrientation::Horizontal
+    } else {
+        SplitOrientation::Vertical
+    }
 }
 
 pub fn spine_leaf_id(slot: usize) -> NodeId {
@@ -495,5 +519,52 @@ mod tests {
         assert_eq!(profile.ratio(3), DEFAULT_SLOT_RATIO);
         assert!(!format!("{profile:?}").contains("window"));
         let _ = SpaceId(1);
+    }
+
+    /// The handle drag stops at the container floor on both sides: the split's
+    /// ratio never leaves `[minimum, 1 - minimum]`, so no container — and no
+    /// stand-in covering it — can show a size below `min_container_size`
+    /// (follow-resize ticket 03; the floor is passed by the caller as a
+    /// fraction of the dragged split's parent rect).
+    #[test]
+    fn a_drag_delta_clamps_at_the_container_floor() {
+        let mut profile = SlotProfile::from_ratios(vec![0.618]).unwrap();
+        let minimum = 80.0 / 1440.0;
+
+        assert!(profile.adjust_ratio(0, -0.9, minimum));
+        assert!(
+            (profile.ratio(0) - minimum).abs() < 1e-12,
+            "shrinkage stops at the floor, got {}",
+            profile.ratio(0)
+        );
+
+        profile = SlotProfile::from_ratios(vec![0.618]).unwrap();
+        assert!(profile.adjust_ratio(0, 0.9, minimum));
+        assert!(
+            (profile.ratio(0) - (1.0 - minimum)).abs() < 1e-12,
+            "growth stops one floor short of the sibling, got {}",
+            profile.ratio(0)
+        );
+    }
+
+    /// A ratio already outside the floor — set through the profile editor,
+    /// which is not bound by it — never gets dragged further out, and a drag
+    /// that cannot move the ratio is a no-op that does not rewrite anything.
+    #[test]
+    fn a_ratio_outside_the_floor_is_never_dragged_further_out() {
+        let mut profile = SlotProfile::from_ratios(vec![0.999]).unwrap();
+        let minimum = 80.0 / 1440.0;
+
+        assert!(
+            !profile.adjust_ratio(0, 0.05, minimum),
+            "dragging further out of the legal range changes nothing"
+        );
+        assert_eq!(profile.ratio(0), 0.999);
+        assert!(profile.adjust_ratio(0, -0.05, minimum));
+        assert!(
+            (profile.ratio(0) - (1.0 - minimum)).abs() < 1e-12,
+            "dragging back toward the range stops at its boundary, got {}",
+            profile.ratio(0)
+        );
     }
 }

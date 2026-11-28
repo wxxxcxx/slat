@@ -6103,6 +6103,557 @@ fn a_refused_landing_write_keeps_the_drag_cover_for_reconcile() {
     );
 }
 
+/// A restore write the application refuses leaves the reused proxy cover
+/// standing on the preview rect (ADR-0021 / follow-resize ticket 03: the
+/// stand-in is the only covering surface until a later pass converges) while
+/// the successfully landed sibling's cover is withdrawn, and the refusal is
+/// visible in the diagnostics.
+#[test]
+fn a_refused_restore_keeps_the_preexisting_proxy_cover() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let state = scenario.desktop.state();
+    state.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(1200.0),
+            min_height: Some(100.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    state.borrow_mut().limits.insert(
+        WindowId(2),
+        WindowLimits {
+            min_width: Some(300.0),
+            min_height: Some(100.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    drop(state);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 580.0, start.y),
+    });
+    writer.reject_window(WindowId(1));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 580.0, start.y),
+    });
+
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(1), WindowId(2)],
+        "the refused restore keeps its cover; the sibling landed into the proxy state"
+    );
+    assert!(
+        !standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.as_str() == "dismiss:1"),
+        "a refused restore never dismisses the pre-existing cover"
+    );
+    assert!(
+        diagnostics
+            .events()
+            .borrow()
+            .iter()
+            .any(|event| event.message == "window write refused"),
+        "the refusal is visible, never silent"
+    );
+}
+
+/// The pre-drag proxy crossing (follow-resize ticket 03): a window that
+/// already rests in the Snapshot Proxy state keeps its stand-in through the
+/// whole gesture — no rebuild, no destroy (ADR-0024 never enters), no
+/// duplicate presentation at MouseDown — and the reused cover follows the
+/// preview rect tick by tick, crossing back out of the proxy state mid-drag.
+/// MouseUp writes the real window exactly once at the last preview rect and
+/// only then dismisses the reused cover (ADR-0021), while the sibling that
+/// crossed into the proxy state keeps its cover over the parked real window.
+#[test]
+fn a_preexisting_proxy_standin_follows_the_drag_out_and_lands_back_as_a_real_window() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let state = scenario.desktop.state();
+    state.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(1200.0),
+            min_height: Some(100.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    state.borrow_mut().limits.insert(
+        WindowId(2),
+        WindowLimits {
+            min_width: Some(300.0),
+            min_height: Some(100.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    drop(state);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        ["present:1"],
+        "the settled start pass parked window 1 under its proxy cover"
+    );
+    let start = scripted_first_handle_point(&host);
+    let writes_at_start = writer.writes().borrow().len();
+    let presentations_at_start = standins.presentations.borrow().len();
+    let last_presentation_to = |standins: &RecordingEngineStandIns, window_id: WindowId| {
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .rev()
+            .find(|presentation| presentation.0 == window_id)
+            .map(|presentation| presentation.1)
+    };
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        ["present:1", "present:2"],
+        "MouseDown reuses window 1's proxy stand-in and only covers window 2"
+    );
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_at_start + 1,
+        "no duplicate presentation for the reused cover"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::from([WindowId(1), WindowId(2)]))
+    );
+
+    // Tick 1: window 1's container is still under its minimum, so the reused
+    // cover follows the preview's proxy rect.
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 20.0, start.y),
+    });
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_at_start,
+        "the tick writes no real window"
+    );
+    let visible = host.target_display().unwrap().visible_frame;
+    let preview_effect_of =
+        |host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+         window_id: WindowId| {
+            let view = host.engine.view(SpaceId(1)).unwrap();
+            let tree = view.spine_tree();
+            let policy = spool_domain::OnScreenTransitionPolicy::new(visible, &tree.config);
+            spool_domain::preview_interactive_layout(&tree, visible, view.layout_memory(), &policy)
+                .entries
+                .into_iter()
+                .find(|entry| entry.window_id == window_id)
+                .map(|entry| entry.effect)
+                .expect("the window stays in the tree")
+        };
+    let spool_domain::LayoutEffect::SnapshotProxy {
+        proxy_rect: first_proxy_rect,
+        ..
+    } = preview_effect_of(&host, WindowId(1))
+    else {
+        panic!("window 1 must still preview as a proxy on the first tick");
+    };
+    assert_eq!(
+        last_presentation_to(&standins, WindowId(1)),
+        Some(first_proxy_rect),
+        "the reused cover follows the preview proxy rect"
+    );
+
+    // Tick 2: window 1's container crosses back over its minimum, so the same
+    // traversal previews a restoring place; the sibling crosses into the
+    // proxy state the same way.
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 580.0, start.y),
+    });
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_at_start,
+        "crossing the proxy boundary in either direction writes no real window"
+    );
+    assert!(
+        !standins
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.as_str() == "dismiss:1"),
+        "the reused cover is never destroyed mid-gesture"
+    );
+    let spool_domain::LayoutEffect::PlaceRealWindow(place_frame) =
+        preview_effect_of(&host, WindowId(1))
+    else {
+        panic!("window 1 must preview a restoring place after crossing out");
+    };
+    let spool_domain::LayoutEffect::SnapshotProxy { offscreen_rect, .. } =
+        preview_effect_of(&host, WindowId(2))
+    else {
+        panic!("the crushed sibling must preview as a proxy");
+    };
+    assert_eq!(
+        last_presentation_to(&standins, WindowId(1)),
+        Some(place_frame),
+        "the reused cover follows the preview's restoring place"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 580.0, start.y),
+    });
+
+    let landing_writes: Vec<_> = writer.writes().borrow()[writes_at_start..].to_vec();
+    let restores = landing_writes
+        .iter()
+        .filter(|write| write.window_id == WindowId(1))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        restores.len(),
+        1,
+        "the landing restores window 1's real window exactly once: {restores:?}"
+    );
+    assert_eq!(
+        restores[0].frame,
+        Some(place_frame),
+        "the real window lands exactly on the last preview rect: no second jump"
+    );
+    let parks = landing_writes
+        .iter()
+        .filter(|write| write.window_id == WindowId(2))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parks.len(),
+        1,
+        "the landing parks the crushed sibling exactly once: {parks:?}"
+    );
+    assert_eq!(
+        parks[0].frame,
+        Some(offscreen_rect),
+        "the sibling's park target is the previewed offscreen rect"
+    );
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(2)],
+        "the restored window's cover is dismissed; the sibling keeps its cover"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::new()),
+        "the parking linkage resumes once the gesture ends"
+    );
+}
+
+/// The drag tick crossing into the proxy state must preview exactly what the
+/// landing parks (follow-resize ticket 03): each tick presents the shared
+/// traversal's proxy rect with zero real-window writes, and MouseUp parks the
+/// real window at the previewed offscreen target while the cover stays on the
+/// previewed proxy rect — no jump, no rebuild — and the parking linkage
+/// resumes with the refreshed snapshot registration.
+#[test]
+fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let state = scenario.desktop.state();
+    state.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(800.0),
+            min_height: Some(100.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    drop(state);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    let writes_at_start = writer.writes().borrow().len();
+    let last_presentation_to = |standins: &RecordingEngineStandIns, window_id: WindowId| {
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .rev()
+            .find(|presentation| presentation.0 == window_id)
+            .map(|presentation| presentation.1)
+    };
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert_eq!(
+        standins.events.borrow().as_slice(),
+        ["present:1", "present:2"],
+        "MouseDown covers the cascade once each, before the drag gate opens"
+    );
+
+    // Tick 1: the container crosses under the minimum, so the traversal
+    // previews the proxy state and the cover follows its rect.
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x - 160.0, start.y),
+    });
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_at_start,
+        "crossing into the proxy state writes no real window"
+    );
+    let visible = host.target_display().unwrap().visible_frame;
+    let preview_effect_of =
+        |host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+         window_id: WindowId| {
+            let view = host.engine.view(SpaceId(1)).unwrap();
+            let tree = view.spine_tree();
+            let policy = spool_domain::OnScreenTransitionPolicy::new(visible, &tree.config);
+            spool_domain::preview_interactive_layout(&tree, visible, view.layout_memory(), &policy)
+                .entries
+                .into_iter()
+                .find(|entry| entry.window_id == window_id)
+                .map(|entry| entry.effect)
+                .expect("the window stays in the tree")
+        };
+    let spool_domain::LayoutEffect::SnapshotProxy {
+        proxy_rect: first_proxy_rect,
+        ..
+    } = preview_effect_of(&host, WindowId(1))
+    else {
+        panic!("window 1 must preview as a proxy after the tick");
+    };
+    assert_eq!(
+        last_presentation_to(&standins, WindowId(1)),
+        Some(first_proxy_rect),
+        "the cover follows the preview's proxy rect"
+    );
+
+    // Tick 2: still under the minimum; the proxy rect keeps following.
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x - 200.0, start.y),
+    });
+    let spool_domain::LayoutEffect::SnapshotProxy {
+        proxy_rect: second_proxy_rect,
+        offscreen_rect,
+        best_capture_size,
+        ..
+    } = preview_effect_of(&host, WindowId(1))
+    else {
+        panic!("window 1 must still preview as a proxy");
+    };
+    assert_ne!(
+        second_proxy_rect, first_proxy_rect,
+        "the preview keeps following the shrunken container"
+    );
+    assert_eq!(
+        last_presentation_to(&standins, WindowId(1)),
+        Some(second_proxy_rect)
+    );
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_at_start,
+        "still zero real-window writes"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x - 200.0, start.y),
+    });
+
+    let landing_writes: Vec<_> = writer.writes().borrow()[writes_at_start..].to_vec();
+    let parks = landing_writes
+        .iter()
+        .filter(|write| write.window_id == WindowId(1))
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parks.len(),
+        1,
+        "the landing parks the real window exactly once (one interactive pass): {parks:?}"
+    );
+    assert_eq!(
+        parks[0].frame,
+        Some(offscreen_rect),
+        "the park target is the preview's offscreen rect"
+    );
+    assert!(
+        landing_writes
+            .iter()
+            .any(|write| write.window_id == WindowId(2)),
+        "the sibling landed as a real window under its withdrawn cover"
+    );
+    assert_eq!(
+        last_presentation_to(&standins, WindowId(1)),
+        Some(second_proxy_rect),
+        "the cover lands on the same proxy rect the last tick showed: no jump"
+    );
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(1)],
+        "the still-proxy container keeps its cover; the sibling's cover is withdrawn"
+    );
+    assert_eq!(
+        standins
+            .targets
+            .borrow()
+            .get(&WindowId(1))
+            .map(|target| target.best_capture_size),
+        Some(best_capture_size),
+        "the landing re-registered the snapshot target the preview derived"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::new()),
+        "the parking linkage resumes once the gesture ends"
+    );
+}
+
+/// The min-container clamp binds the drag ticks and the landing identically
+/// (follow-resize ticket 03, owner ruling 2026-11-28): saturating the clamp
+/// freezes the previewed stand-in rect at the legal floor instead of shrinking
+/// it further, and the landing writes exactly that rect — the stand-in never
+/// shows an illegal size and never jumps on release. The dragged window's
+/// small known minimum keeps it Normal at the floor; the unconstrained
+/// sibling proves an unconstrained window's real frame also stays legal (no
+/// zero-width write) because the clamp, not the limits, holds the floor.
+#[test]
+fn a_clamped_drag_previews_the_rect_the_landing_writes() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let clamp_state = scenario.desktop.state();
+    clamp_state.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits {
+            min_width: Some(60.0),
+            min_height: Some(60.0),
+            ..WindowLimits::unconstrained()
+        },
+    );
+    drop(clamp_state);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    let writes_at_start = writer.writes().borrow().len();
+    let last_presentation_to = |standins: &RecordingEngineStandIns, window_id: WindowId| {
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .rev()
+            .find(|presentation| presentation.0 == window_id)
+            .map(|presentation| presentation.1)
+    };
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    // One tick far past the clamp, then two more that cannot shrink it any
+    // further: the clamp must freeze the previewed rect.
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x - 1200.0, start.y),
+    });
+    let clamped_rect = last_presentation_to(&standins, WindowId(1))
+        .expect("the clamp tick follows the clamped container");
+    assert!(
+        clamped_rect.size.width >= 80.0 - 12.0 - 1e-9,
+        "the stand-in never shows a size below the min-container clamp floor: {clamped_rect:?}"
+    );
+    let unconstrained_rect = last_presentation_to(&standins, WindowId(2))
+        .expect("the unconstrained sibling follows its container");
+    assert!(
+        unconstrained_rect.size.width >= 80.0 - 12.0 - 1e-9,
+        "the clamp also holds the floor for a window with no known limits: {unconstrained_rect:?}"
+    );
+    for tick in 1..=2u32 {
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point: Point::new(start.x - 1200.0 - 200.0 * tick as f64, start.y),
+        });
+        assert_eq!(
+            writer.writes().borrow().len(),
+            writes_at_start,
+            "tick {tick} past the clamp writes no real window"
+        );
+        assert_eq!(
+            last_presentation_to(&standins, WindowId(1)),
+            Some(clamped_rect),
+            "the clamp freezes the previewed rect; it never shrinks below the legal floor"
+        );
+    }
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x - 1600.0, start.y),
+    });
+
+    let landing_place = writer.writes().borrow()[writes_at_start..]
+        .iter()
+        .filter(|write| {
+            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        landing_place.len(),
+        1,
+        "the landing writes the clamped window exactly once"
+    );
+    assert_eq!(
+        landing_place[0].frame,
+        Some(clamped_rect),
+        "the landing writes exactly the clamped preview rect: no second jump"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "both windows landed as real windows, so both covers are withdrawn"
+    );
+}
+
 #[test]
 fn clamped_handle_drag_does_not_rewrite_an_unchanged_profile() {
     let path = std::env::temp_dir().join(format!(
