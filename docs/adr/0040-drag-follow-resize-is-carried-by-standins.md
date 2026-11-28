@@ -45,3 +45,26 @@ owner 希望补回「拖拽过程中窗口实时平滑跟随把手」的直接�
 - 落地写入被拒时替身保留于预览 rect（ADR-0021），由后续 reconcile 收敛；失败必须可见（工程规则 5）。
 - `RM-INPUT-002` 的「一次落地」探针契约继续成立：真实窗口一次写入不变；替身 `present` 调用不计入 writer 断言。
 - 替身内容在拖拽中是预拖拽截图的等比拉伸，窗口内容不重排——这是本方案与逐 tick 写真实窗口路线的本质观感差异，也是被接受的成本（yabai 同构路线的既知代价）。
+
+## 增补（follow-resize 票 07，2026-11-28）：拖拽覆盖把真实窗口离屏停放
+
+owner 反馈：替身出现时原窗口必须**隐藏**，而不是仅被覆盖——替身一离开原 rect，原窗口就露出来了。本节修订「真实窗口不停放、不写」的原裁决：拖拽覆盖（新建的替身）在 MouseDown 先呈现替身、再对真实窗口**一次**离屏停放；逐 tick 零写、MouseUp 一次落地的节奏不变。
+
+### 隐藏原语选型
+
+- **orderOut / AXHidden（否决）**：`LiveWindow::is_layout_writable_ignoring_on_screen`（`crates/spool-domain/src/window.rs:68`）把 `is_hidden` 视为不可布局写，成员对账（`reconcile_membership` 对 current Space 非 writable 窗口的移除）会在下一次 gate 开启后把隐藏窗口从树里剥掉；平台层只有 App 级 `set_application_hidden`（`crates/spool-platform/src/accessibility.rs:289`），窗口级 AXHidden 写不存在且各应用支持不一致；隐藏 key window 会转移焦点、改变菜单栏归属；崩溃残留无法对账——既有 rescue 只覆盖 parked frames（`LayoutMemory::parked_frames`），没有「隐藏窗口」的恢复路径。
+- **alpha 0（否决）**：外部窗口没有 AX alpha 属性，只能走私有 CGS 写，违反仓库的 AX 写基线契约（`.scratch/private-windowserver-fast-path`：私有写必须逐 API 先测试后准入，本特性不以此为前提）。
+- **离屏停放（采纳）**：既有原语——`WindowWriting::park`（`crates/spool-domain/src/ports.rs`）、`calculate_offscreen_rect` 锚点（`crates/spool-domain/src/layout.rs`）、parked-frame 对账与 rescue 全部现成。窗口只是 frame 移出可见区：`is_on_screen` 保持 true（成员对账存活）、key/focus 不变、屏外腿自带 enhanced-UI 抑制（`system_window_writer` 的 park 守卫）、恢复就是一次普通 instant place 写。
+
+### 修订后的次序
+
+- MouseDown（每个新建覆盖窗口）：先呈现替身，再一次 `park` 写把真实窗口送到 `calculate_offscreen_rect(rect.size, visible_frame, offscreen_corner)`——ADR-0021 的进入次序原样适用；park 被拒时覆盖保留并记诊断，不阻断手势。
+- 落地：`Written` 窗口的 place 写本身就是恢复可见（屏外 → 新 frame），先写后撤不变；`Skipped(AlreadyAtTarget)` 窗口由撤离路径补一次 `place_interactive` 写回拖拽前 rect，再撤替身；proxy 落地与拒写路径行为不变（覆盖保留）。
+- 取消：每个被本手势停放的窗口写回拖拽前 rect 后撤替身；恢复被拒时覆盖保留、诊断可见，由后续 reconcile 收敛。复用既有 proxy 替身的窗口不受影响——其真实窗口本就处于既有停放语义。
+- 逐 tick 零真实窗口写入、`RM-INPUT-002` 一次落地契约、ADR-0022 比例不回滚、ADR-0014 零 AX 读——全部不变；新增的是手势边界各一次的停放/恢复写。
+
+### 被接受的成本与待修订判据
+
+- 停放后真实窗口离屏，截图刷新循环可能截不到内容：替身内容按 ADR-0025 落到毛玻璃 + 徽标兜底（永不空白），真机表现由票 05 验证。
+- 票 05 的「真实窗口拖拽期零几何变化」判据与本决策冲突，须在执行前修订为「拖拽中真实窗口始终位于屏外锚点、落地/取消后恢复」。
+- 票 02 的「取消路径零写入」验收随之修订：取消对每个手势停放的窗口恰一次恢复写。
