@@ -398,6 +398,23 @@ impl EngineUiPorts {
     }
 }
 
+/// What one Split Handle drag cover makes the gesture restore when it ends
+/// (ticket 07). A cover the gesture created rides above a real window the
+/// gesture itself parked offscreen at MouseDown (ADR-0021's enter order:
+/// cover first, park second), so cancel and every landing that skips the
+/// write must put that window back on its pre-drag frame. A reused
+/// pre-existing proxy cover already lives in the park semantics the proxy
+/// state owns, so the gesture neither parks nor restores it.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SplitHandleDragCover {
+    /// The rect of a stand-in this window already showed before the gesture;
+    /// `None` when the gesture created the cover.
+    pub(crate) pre_standin_rect: Option<Rect>,
+    /// The frame the real window had when the gesture parked it offscreen;
+    /// `None` when the gesture did not park it.
+    pub(crate) parked_from: Option<Rect>,
+}
+
 pub(crate) struct EngineHost<D, W, G>
 where
     D: EngineDesktop,
@@ -444,12 +461,9 @@ where
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,
-    /// The windows the active Split Handle drag covered at MouseDown, each with
-    /// the rect its pre-existing stand-in showed (ADR-0040). `None` marks a
-    /// cover this gesture created; `Some(rect)` marks a reused proxy that
-    /// cancel must restore to its pre-drag rect. The landing consumes the
-    /// covers after its writes; cancel withdraws them without any write.
-    split_handle_drag_standins: BTreeMap<WindowId, Option<Rect>>,
+    /// The windows the active Split Handle drag covered at MouseDown, each
+    /// with what the gesture must restore when it ends (ADR-0040 + ticket 07).
+    split_handle_drag_standins: BTreeMap<WindowId, SplitHandleDragCover>,
     slot_drag: Option<SlotDragState>,
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.

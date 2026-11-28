@@ -5812,12 +5812,14 @@ fn last_place_frame(
         .expect("the layout wrote the window's frame")
 }
 
-/// The drag-follow minimal loop (ADR-0040): MouseDown covers the cascade
-/// windows with stand-ins at their current frames and arms the resize-parking
-/// suppression, every merged pointer tick presents each covered window
-/// exactly once at the preview traversal's rect with zero writer calls, and
-/// MouseUp lands exactly once — writing the real frames under the covers and
-/// withdrawing them afterwards (ADR-0021), with the linkage resumed.
+/// The drag-follow minimal loop (ADR-0040 + ticket 07): MouseDown covers the
+/// cascade windows with stand-ins at their current frames, parks each real
+/// window offscreen after its cover (ADR-0021's enter order) and arms the
+/// resize-parking suppression, every merged pointer tick presents each
+/// covered window exactly once at the preview traversal's rect with zero
+/// writer calls, and MouseUp lands exactly once — writing the real frames
+/// under the covers (which is what brings the parked windows back on screen)
+/// and withdrawing them afterwards (ADR-0021), with the linkage resumed.
 #[test]
 fn split_handle_drag_follows_through_standins_without_writing_until_the_landing() {
     let scenario = scripted_scenario(&[1, 2]);
@@ -5870,6 +5872,35 @@ fn split_handle_drag_follows_through_standins_without_writing_until_the_landing(
         &[BTreeSet::from([WindowId(1), WindowId(2)])],
         "the aspect-drift parking linkage is suppressed for the covered windows"
     );
+    // Ticket 07: each newly covered real window is parked offscreen after its
+    // cover, so the original window is hidden, not only overlapped.
+    let visible = host.target_display().unwrap().visible_frame;
+    let parks = writer.writes().borrow()[writes_at_start..]
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .cloned()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        parks
+            .iter()
+            .map(|write| write.window_id)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "MouseDown parks each newly covered real window"
+    );
+    for park in &parks {
+        let frame = park
+            .frame
+            .expect("the park write carries the offscreen frame");
+        let inside = frame.origin.x >= visible.origin.x
+            && frame.origin.y >= visible.origin.y
+            && frame.origin.x + frame.size.width <= visible.origin.x + visible.size.width
+            && frame.origin.y + frame.size.height <= visible.origin.y + visible.size.height;
+        assert!(
+            !inside,
+            "the parked frame is not fully inside the visible frame: {frame:?} vs {visible:?}"
+        );
+    }
 
     for tick in 1..=3u32 {
         host.on_pointer_event(PointerEvent::MouseDragged {
@@ -5878,8 +5909,8 @@ fn split_handle_drag_follows_through_standins_without_writing_until_the_landing(
         });
         assert_eq!(
             writer.writes().borrow().len(),
-            writes_at_start,
-            "tick {tick} writes no real window"
+            writes_at_start + parks.len(),
+            "tick {tick} writes no real window beyond the MouseDown parks"
         );
         assert_eq!(
             presentations().len(),
@@ -5893,12 +5924,13 @@ fn split_handle_drag_follows_through_standins_without_writing_until_the_landing(
         preview_rects.insert(window_id, rect);
     }
 
+    let writes_after_mouse_down = writer.writes().borrow().len();
     host.on_pointer_event(PointerEvent::MouseUp {
         origin: PointerOrigin::Local,
         point: Point::new(start.x + 30.0, start.y),
     });
 
-    let landing_writes = writer.writes().borrow().len() - writes_at_start;
+    let landing_writes = writer.writes().borrow().len() - writes_after_mouse_down;
     assert_eq!(
         landing_writes, 2,
         "the landing writes each real window exactly once (one interactive layout)"
@@ -6000,10 +6032,12 @@ fn split_handle_drag_tracks_the_cursor_through_sub_threshold_and_merged_ticks() 
 }
 
 /// Cancel (Space leave, display change, app termination route through the same
-/// path) withdraws the gesture's covers with zero writer calls and keeps the
-/// dragged ratio preview (ADR-0022: no rollback).
+/// path) puts each real window the gesture parked offscreen back on its
+/// pre-drag frame, withdraws the covers, and keeps the dragged ratio preview
+/// (ADR-0022: no rollback). Beyond those restore writes the cancel touches no
+/// real window.
 #[test]
-fn a_canceled_split_handle_drag_withdraws_its_covers_without_writing() {
+fn a_canceled_split_handle_drag_restores_the_parked_windows_and_withdraws_the_covers() {
     let path = std::env::temp_dir().join(format!(
         "spool-engine-drag-cancel-{}/profiles.json",
         std::process::id()
@@ -6024,20 +6058,47 @@ fn a_canceled_split_handle_drag_withdraws_its_covers_without_writing() {
         origin: PointerOrigin::Local,
         point: start,
     });
+    let park_count = writer.writes().borrow()[writes_at_start..]
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .count();
+    assert_eq!(
+        park_count, 2,
+        "MouseDown parks each newly covered real window"
+    );
     host.on_pointer_event(PointerEvent::MouseDragged {
         origin: PointerOrigin::Local,
         point: Point::new(start.x + 10.0, start.y),
     });
     host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
 
+    let writes = writer.writes();
+    let writes = writes.borrow();
+    let restores = &writes[writes_at_start + park_count..];
     assert_eq!(
-        writer.writes().borrow().len(),
-        writes_at_start,
-        "the whole cancel path writes no real window"
+        restores.len(),
+        2,
+        "the cancel path writes exactly one restore per parked window: {restores:?}"
     );
+    for restore in restores {
+        assert_eq!(
+            restore.kind,
+            spool_testkit::ScriptedWriteKind::Place,
+            "the restore is an on-screen place write"
+        );
+        assert_eq!(
+            restore.frame,
+            Some(last_place_frame(
+                &writes,
+                restore.window_id,
+                writes_at_start
+            )),
+            "the restore puts the window back on its pre-drag frame"
+        );
+    }
     assert!(
         standins.presented_windows().is_empty(),
-        "the gesture's covers are all dismissed"
+        "the gesture's covers are all dismissed after the restores"
     );
     assert_eq!(
         standins.resize_parking_suppressed.borrow().last(),
@@ -6057,9 +6118,144 @@ fn a_canceled_split_handle_drag_withdraws_its_covers_without_writing() {
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
 }
 
+/// A landing the cached facts evaluate as no-op (MouseDown, MouseUp at the
+/// same point: zero drag ticks, zero ratio change) skips the writes, so the
+/// drag-parked real windows would stay hidden — ticket 07 has the landing's
+/// withdrawal put each parked window back on its pre-drag frame with one
+/// restore write before the cover leaves (ADR-0021 restore order).
+#[test]
+fn a_landing_that_skips_the_writes_restores_the_parked_windows_before_dismissing_the_covers() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    let writes_at_start = writer.writes().borrow().len();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    let writes_after_mouse_down = writer.writes().borrow().len();
+    assert_eq!(
+        writes_after_mouse_down - writes_at_start,
+        2,
+        "MouseDown parks both newly covered real windows"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    let writes = writer.writes();
+    let writes = writes.borrow();
+    let restores = &writes[writes_after_mouse_down..];
+    assert_eq!(
+        restores.len(),
+        2,
+        "the skip landing restores each parked window exactly once: {restores:?}"
+    );
+    for restore in restores {
+        assert_eq!(
+            restore.kind,
+            spool_testkit::ScriptedWriteKind::Place,
+            "the restore is an on-screen place write"
+        );
+        assert_eq!(
+            restore.frame,
+            Some(last_place_frame(
+                &writes,
+                restore.window_id,
+                writes_at_start
+            )),
+            "the restored frame is the window's pre-drag frame"
+        );
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave only after the restores are written"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::new()),
+        "the parking linkage resumes once the gesture ends"
+    );
+}
+
+/// A refused park or restore write stays visible (engineering rule 5): the
+/// park refusal keeps the cover over the not-parked window and is diagnosed;
+/// the cancel's restore refusal for the same window keeps that cover up while
+/// the sibling restores normally. Neither refusal is reported as a success.
+#[test]
+fn a_refused_park_or_restore_write_keeps_the_cover_and_is_diagnosed() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    writer.reject_window(WindowId(1));
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "split handle drag park write refused"
+                && event.fields.get("window").map(String::as_str) == Some("1")
+        }),
+        "the park refusal is diagnosed with the window id"
+    );
+    assert_eq!(
+        writer.writes().borrow()[..]
+            .iter()
+            .filter(|write| {
+                write.window_id == WindowId(2)
+                    && write.kind == spool_testkit::ScriptedWriteKind::Park
+            })
+            .count(),
+        1,
+        "the sibling's park is unaffected by window 1's refusal"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "split handle drag restore write refused"
+                && event.fields.get("window").map(String::as_str) == Some("1")
+        }),
+        "the restore refusal is diagnosed with the window id"
+    );
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(1)],
+        "the refused window keeps its cover; the restored sibling's cover leaves"
+    );
+}
 /// A window that already shows a stand-in keeps it: the gesture reuses the
 /// cover instead of rebuilding it, updates its rect per tick, and restores
-/// the pre-drag rect on cancel.
+/// the pre-drag rect on cancel. The gesture parks only the window it covered
+/// itself — the reused cover's real window is untouched — so the cancel's
+/// restore writes target the gesture-parked window alone (ticket 07).
 #[test]
 fn a_split_handle_drag_reuses_a_preexisting_cover_and_restores_it_on_cancel() {
     let scenario = scripted_scenario(&[1, 2]);
@@ -6092,6 +6288,16 @@ fn a_split_handle_drag_reuses_a_preexisting_cover_and_restores_it_on_cancel() {
         1,
         "MouseDown reuses the pre-existing cover instead of creating a second one"
     );
+    let parks = writer.writes().borrow()[writes_at_start..]
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .map(|write| write.window_id)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        parks,
+        BTreeSet::from([WindowId(1)]),
+        "MouseDown parks only the window the gesture covered itself"
+    );
     host.on_pointer_event(PointerEvent::MouseDragged {
         origin: PointerOrigin::Local,
         point: Point::new(start.x + 10.0, start.y),
@@ -6116,10 +6322,14 @@ fn a_split_handle_drag_reuses_a_preexisting_cover_and_restores_it_on_cancel() {
 
     host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
 
+    let restores = writer.writes().borrow()[writes_at_start + parks.len()..]
+        .iter()
+        .map(|write| (write.window_id, write.kind))
+        .collect::<Vec<_>>();
     assert_eq!(
-        writer.writes().borrow().len(),
-        writes_at_start,
-        "the cancel path writes no real window"
+        restores,
+        vec![(WindowId(1), spool_testkit::ScriptedWriteKind::Place)],
+        "the cancel writes exactly one restore, for the gesture-parked window"
     );
     assert!(
         !standins.presented_windows().contains(&WindowId(1)),
@@ -6304,7 +6514,6 @@ fn a_preexisting_proxy_standin_follows_the_drag_out_and_lands_back_as_a_real_win
         "the settled start pass parked window 1 under its proxy cover"
     );
     let start = scripted_first_handle_point(&host);
-    let writes_at_start = writer.writes().borrow().len();
     let presentations_at_start = standins.presentations.borrow().len();
     let last_presentation_to = |standins: &RecordingEngineStandIns, window_id: WindowId| {
         standins
@@ -6336,6 +6545,8 @@ fn a_preexisting_proxy_standin_follows_the_drag_out_and_lands_back_as_a_real_win
         Some(&BTreeSet::from([WindowId(1), WindowId(2)]))
     );
 
+    let writes_after_mouse_down = writer.writes().borrow().len();
+
     // Tick 1: window 1's container is still under its minimum, so the reused
     // cover follows the preview's proxy rect.
     host.on_pointer_event(PointerEvent::MouseDragged {
@@ -6344,7 +6555,7 @@ fn a_preexisting_proxy_standin_follows_the_drag_out_and_lands_back_as_a_real_win
     });
     assert_eq!(
         writer.writes().borrow().len(),
-        writes_at_start,
+        writes_after_mouse_down,
         "the tick writes no real window"
     );
     let visible = host.target_display().unwrap().visible_frame;
@@ -6383,7 +6594,7 @@ fn a_preexisting_proxy_standin_follows_the_drag_out_and_lands_back_as_a_real_win
     });
     assert_eq!(
         writer.writes().borrow().len(),
-        writes_at_start,
+        writes_after_mouse_down,
         "crossing the proxy boundary in either direction writes no real window"
     );
     assert!(
@@ -6415,7 +6626,7 @@ fn a_preexisting_proxy_standin_follows_the_drag_out_and_lands_back_as_a_real_win
         point: Point::new(start.x + 580.0, start.y),
     });
 
-    let landing_writes: Vec<_> = writer.writes().borrow()[writes_at_start..].to_vec();
+    let landing_writes: Vec<_> = writer.writes().borrow()[writes_after_mouse_down..].to_vec();
     let restores = landing_writes
         .iter()
         .filter(|write| write.window_id == WindowId(1))
@@ -6486,7 +6697,6 @@ fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
     );
     host.start();
     let start = scripted_first_handle_point(&host);
-    let writes_at_start = writer.writes().borrow().len();
     let last_presentation_to = |standins: &RecordingEngineStandIns, window_id: WindowId| {
         standins
             .presentations
@@ -6508,6 +6718,8 @@ fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
         "MouseDown covers the cascade once each, before the drag gate opens"
     );
 
+    let writes_after_mouse_down = writer.writes().borrow().len();
+
     // Tick 1: the container crosses under the minimum, so the traversal
     // previews the proxy state and the cover follows its rect.
     host.on_pointer_event(PointerEvent::MouseDragged {
@@ -6516,7 +6728,7 @@ fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
     });
     assert_eq!(
         writer.writes().borrow().len(),
-        writes_at_start,
+        writes_after_mouse_down,
         "crossing into the proxy state writes no real window"
     );
     let visible = host.target_display().unwrap().visible_frame;
@@ -6570,7 +6782,7 @@ fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
     );
     assert_eq!(
         writer.writes().borrow().len(),
-        writes_at_start,
+        writes_after_mouse_down,
         "still zero real-window writes"
     );
 
@@ -6579,7 +6791,7 @@ fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
         point: Point::new(start.x - 200.0, start.y),
     });
 
-    let landing_writes: Vec<_> = writer.writes().borrow()[writes_at_start..].to_vec();
+    let landing_writes: Vec<_> = writer.writes().borrow()[writes_after_mouse_down..].to_vec();
     let parks = landing_writes
         .iter()
         .filter(|write| write.window_id == WindowId(1))
@@ -6657,7 +6869,6 @@ fn a_clamped_drag_previews_the_rect_the_landing_writes() {
     );
     host.start();
     let start = scripted_first_handle_point(&host);
-    let writes_at_start = writer.writes().borrow().len();
     let last_presentation_to = |standins: &RecordingEngineStandIns, window_id: WindowId| {
         standins
             .presentations
@@ -6673,6 +6884,7 @@ fn a_clamped_drag_previews_the_rect_the_landing_writes() {
         origin: PointerOrigin::Local,
         point: start,
     });
+    let writes_after_mouse_down = writer.writes().borrow().len();
 
     // One tick far past the clamp, then two more that cannot shrink it any
     // further: the clamp must freeze the previewed rect.
@@ -6699,7 +6911,7 @@ fn a_clamped_drag_previews_the_rect_the_landing_writes() {
         });
         assert_eq!(
             writer.writes().borrow().len(),
-            writes_at_start,
+            writes_after_mouse_down,
             "tick {tick} past the clamp writes no real window"
         );
         assert_eq!(
@@ -6714,7 +6926,7 @@ fn a_clamped_drag_previews_the_rect_the_landing_writes() {
         point: Point::new(start.x - 1600.0, start.y),
     });
 
-    let landing_place = writer.writes().borrow()[writes_at_start..]
+    let landing_place = writer.writes().borrow()[writes_after_mouse_down..]
         .iter()
         .filter(|write| {
             write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
@@ -14524,6 +14736,12 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
         reads_before,
         "Split Handle MouseDown must not take a Slot Drag window snapshot"
     );
+    // Ticket 07: MouseDown parks each newly covered real window offscreen.
+    let writes_after_mouse_down = world.borrow().writes;
+    assert!(
+        writes_after_mouse_down > regular_writes_before,
+        "MouseDown parks the covered windows offscreen"
+    );
     assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Queued);
 
     world.borrow_mut().pointer = Point::new(600.0, 400.0);
@@ -14550,7 +14768,7 @@ fn split_handle_drag_changes_only_the_adjacent_ratio_and_keeps_the_gate_until_mo
     );
     assert_eq!(
         world.borrow().writes,
-        regular_writes_before,
+        writes_after_mouse_down,
         "mouse-up must not run a settled readback layout pass"
     );
     assert!(

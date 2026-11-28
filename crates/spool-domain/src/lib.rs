@@ -87,8 +87,9 @@ pub use layout::{
     OnScreenTransitionPolicy, PlannedWindowWrite, SIZE_TOLERANCE, TransitionKind, TransitionPolicy,
     WindowTileState, apply_interactive_layout, apply_interactive_layout_with_policy, apply_layout,
     apply_maximize_exit_placements, apply_maximize_layout, apply_window_state,
-    evaluate_window_state, evaluate_window_state_with_frame, maximize_target_rect,
-    planned_window_write, preview_interactive_layout, rectangles_within_tolerance,
+    calculate_offscreen_rect, evaluate_window_state, evaluate_window_state_with_frame,
+    maximize_target_rect, planned_window_write, preview_interactive_layout,
+    rectangles_within_tolerance,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
