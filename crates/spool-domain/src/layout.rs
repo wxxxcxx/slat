@@ -2758,6 +2758,155 @@ mod tests {
         );
     }
 
+    /// A window resting in the proxy state must cross back out through the
+    /// same shared pass (follow-resize ticket 03): the preview predicts the
+    /// restoring place from the cached facts, and the landing writes exactly
+    /// that real frame before dismissing the stand-in (ADR-0021).
+    #[test]
+    fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() {
+        let id = WindowId(5_200_051);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(600.0),
+                min_height: Some(100.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        // Park first: a shrunken screen pushes the container under the window's
+        // minimum, so the settled pass leaves the window in the proxy state.
+        fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
+        run(&mut fixture, &mut memory);
+        assert!(
+            fixture
+                .standins
+                .presentations
+                .borrow()
+                .iter()
+                .any(|(window_id, _, _)| *window_id == id),
+            "the settled pass covered the shrunken window with a stand-in"
+        );
+        assert!(
+            memory
+                .last_applied
+                .get(&id)
+                .is_some_and(|effect| matches!(effect, LayoutEffect::SnapshotProxy { .. })),
+            "the window rests in the proxy state before the drag"
+        );
+
+        // Drag back out: the full-width container is over the minimum again,
+        // so the shared pass must preview a restoring place ...
+        fixture.screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        fixture.state.borrow_mut().events.clear();
+        let presentations_before = fixture.standins.presentations.borrow().len();
+        let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+        assert!(fixture.state.borrow().events.is_empty());
+        assert_eq!(
+            fixture.standins.presentations.borrow().len(),
+            presentations_before,
+            "the preview never presents"
+        );
+        let entry = &preview.entries[0];
+        assert_eq!(entry.window_id, id);
+        assert!(entry.changed);
+        let LayoutEffect::PlaceRealWindow(frame) = entry.effect else {
+            panic!(
+                "a proxy crossing back over its minimum must preview a place, got {:?}",
+                entry.effect
+            );
+        };
+
+        // ... and the landing must write exactly that real frame and only
+        // then dismiss the stand-in (ADR-0021): write event precedes dismissal.
+        fixture.state.borrow_mut().writes.clear();
+        let report = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+        assert_eq!(report.written_windows, vec![id]);
+        assert_eq!(fixture.state.borrow().writes, vec![(id, frame)]);
+        assert_eq!(
+            fixture.state.borrow().events.as_slice(),
+            [
+                format!("write:{}", id.0),
+                format!("standin:dismiss:{}", id.0)
+            ],
+            "the real frame lands before the stand-in retreats"
+        );
+        assert_eq!(
+            memory.last_applied.get(&id),
+            Some(&LayoutEffect::PlaceRealWindow(frame)),
+            "the restore is remembered, so the next pass converges"
+        );
+    }
+
+    /// A restore write the application refuses leaves the pre-existing proxy
+    /// stand-in covering the container (ADR-0021: the stand-in is the only
+    /// covering surface until a later pass converges) and the remembered
+    /// proxy effect intact, so the next pass retries the same restore.
+    #[test]
+    fn a_refused_restore_write_leaves_the_proxy_standin_covering() {
+        let id = WindowId(5_200_052);
+        let mut fixture = fixture(
+            id,
+            WindowLimits {
+                min_width: Some(600.0),
+                min_height: Some(100.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+        let mut memory = LayoutMemory::default();
+        fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
+        run(&mut fixture, &mut memory);
+        fixture.screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        fixture.state.borrow_mut().rejected_window = Some(id);
+        fixture.state.borrow_mut().events.clear();
+
+        let report = apply_interactive_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert!(matches!(
+            report.window_results[0].status,
+            LayoutWindowStatus::Rejected {
+                reason: LayoutWindowReason::WriteRefused,
+                ..
+            }
+        ));
+        assert_eq!(
+            fixture.state.borrow().events.len(),
+            1,
+            "only the refused write"
+        );
+        assert!(
+            fixture
+                .standins
+                .dismissals
+                .borrow()
+                .last()
+                .is_none_or(|dismissed| *dismissed != id),
+            "a refused restore must not dismiss the stand-in"
+        );
+        assert!(
+            memory
+                .last_applied
+                .get(&id)
+                .is_some_and(|effect| matches!(effect, LayoutEffect::SnapshotProxy { .. })),
+            "the refused restore leaves the remembered proxy effect for the next pass"
+        );
+    }
+
     #[test]
     fn an_unchanged_in_place_window_is_skipped_without_a_write() {
         let id = WindowId(5_200_002);
