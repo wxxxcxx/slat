@@ -1912,8 +1912,9 @@ struct MismatchReport<'a> {
     transition: FrameTransition,
 }
 
-/// Decide and report one stalled write. Both the settled and the Maximize path
-/// share this so a clamp cannot storm through either one.
+/// Decide and report one stalled write. Only the Maximize path still lands
+/// through this: the settled path re-decided the same shape in its preview
+/// (ticket 01 of ADR-0041) and its landing does the clamp accounting.
 fn handle_mismatch(
     memory: &mut LayoutMemory,
     window_id: WindowId,
@@ -2077,21 +2078,7 @@ fn report_error(
     title: Option<&str>,
     report: &mut LayoutPassReport,
 ) {
-    let mut fields = BTreeMap::new();
-    fields.insert("window".into(), window_id.0.to_string());
-    if !reason.is_empty() {
-        fields.insert("reason".into(), reason);
-    }
-    let mut private_fields = BTreeMap::new();
-    if let Some(title) = title {
-        private_fields.insert("title".into(), title.into());
-    }
-    diagnostics.report(DiagnosticEvent::new(
-        DiagnosticLevel::Error,
-        message,
-        fields,
-        private_fields,
-    ));
+    emit_window_error(diagnostics, message, window_id, reason, title);
     report.errors += 1;
 }
 
