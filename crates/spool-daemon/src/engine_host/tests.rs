@@ -1281,6 +1281,9 @@ struct RecordingEngineStandIns {
     control_presentations: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
     control_menus: Rc<RefCell<Vec<RecordedControlMenu>>>,
     control_grace: Rc<RefCell<BTreeSet<WindowId>>>,
+    /// Every `set_resize_parking_suppressed` call, in order: the drag gesture
+    /// arms the suppression at MouseDown and clears it at MouseUp or cancel.
+    resize_parking_suppressed: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
 }
 
 type RecordedControlMenu = (WindowId, Option<StandInControlMenuPresentation>);
@@ -1396,6 +1399,11 @@ impl EngineStandIns for RecordingEngineStandIns {
     }
     fn set_control_grace(&mut self, windows: &BTreeSet<WindowId>) {
         *self.control_grace.borrow_mut() = windows.clone();
+    }
+    fn set_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
+        self.resize_parking_suppressed
+            .borrow_mut()
+            .push(windows.clone());
     }
     fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
         self.presented
@@ -1774,6 +1782,18 @@ fn host_with_scripted_store(
     scenario: ScriptedScenario,
     profile_store: crate::profile_store::SlotProfileStore,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
+    host_with_scripted_store_and_standins(
+        scenario,
+        profile_store,
+        Box::new(TestStandIns::default()),
+    )
+}
+
+fn host_with_scripted_store_and_standins(
+    scenario: ScriptedScenario,
+    profile_store: crate::profile_store::SlotProfileStore,
+    stand_ins: Box<dyn EngineStandIns>,
+) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
     let diagnostics = scenario.diagnostics.clone();
     EngineHost::new(
         LayoutConfig {
@@ -1795,11 +1815,7 @@ fn host_with_scripted_store(
             events: Box::new(scenario.events),
             pointer: Box::new(scenario.pointer),
             stage_manager: Box::new(scenario.stage_manager),
-            ui: EngineUiPorts::new(
-                Box::new(TestStandIns::default()),
-                Box::new(NullBackdrop),
-                Box::new(TestInteraction),
-            ),
+            ui: EngineUiPorts::new(stand_ins, Box::new(NullBackdrop), Box::new(TestInteraction)),
             profile_store,
         },
     )
@@ -5748,6 +5764,343 @@ fn scripted_window_minimum_only_constrains_the_frame_and_never_writes_back_profi
     let edited = store.load().profiles[&SpaceId(1)].ratio(0);
     assert!((edited - (0.25 + 50.0 / visible.size.width)).abs() < 1e-9);
     let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// The center of the first Split Handle of the scripted Space's current tree.
+fn scripted_first_handle_point(
+    host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+) -> Point {
+    let visible = host.target_display().unwrap().visible_frame;
+    let tree = host.engine.view(SpaceId(1)).unwrap().spine_tree();
+    let handle = spool_domain::split_handle_placements(&tree, visible)
+        .into_iter()
+        .next()
+        .expect("the scripted Space exposes a split handle");
+    Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    )
+}
+
+/// The last frame a `Place` write gave a window up to `end` (exclusive).
+fn last_place_frame(
+    writes: &[spool_testkit::ScriptedWrite],
+    window_id: WindowId,
+    end: usize,
+) -> Rect {
+    writes[..end]
+        .iter()
+        .rev()
+        .find(|write| {
+            write.window_id == window_id && write.kind == spool_testkit::ScriptedWriteKind::Place
+        })
+        .and_then(|write| write.frame)
+        .expect("the layout wrote the window's frame")
+}
+
+/// The drag-follow minimal loop (ADR-0040): MouseDown covers the cascade
+/// windows with stand-ins at their current frames and arms the resize-parking
+/// suppression, every merged pointer tick presents each covered window
+/// exactly once at the preview traversal's rect with zero writer calls, and
+/// MouseUp lands exactly once — writing the real frames under the covers and
+/// withdrawing them afterwards (ADR-0021), with the linkage resumed.
+#[test]
+fn split_handle_drag_follows_through_standins_without_writing_until_the_landing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    let writes_at_start = writer.writes().borrow().len();
+    let presentations = || standins.presentations.borrow().clone();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    let at_mouse_down = presentations();
+    assert_eq!(
+        at_mouse_down
+            .iter()
+            .map(|presentation| presentation.0)
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "MouseDown presents exactly the cascade set: both leaves under the dragged Split"
+    );
+    assert_eq!(
+        at_mouse_down.len(),
+        2,
+        "each cascade window is presented once: {at_mouse_down:?}"
+    );
+    for presentation in &at_mouse_down {
+        let frame = last_place_frame(&writer.writes().borrow(), presentation.0, writes_at_start);
+        assert_eq!(
+            presentation.1, frame,
+            "the cover sits on the window's current frame"
+        );
+        assert_eq!(
+            presentation.2,
+            StandInContent::Snapshot(None),
+            "content is the glass+badge fallback until the refresh loop delivers the screenshot"
+        );
+    }
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().as_slice(),
+        &[BTreeSet::from([WindowId(1), WindowId(2)])],
+        "the aspect-drift parking linkage is suppressed for the covered windows"
+    );
+
+    for tick in 1..=3u32 {
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point: Point::new(start.x + 10.0 * tick as f64, start.y),
+        });
+        assert_eq!(
+            writer.writes().borrow().len(),
+            writes_at_start,
+            "tick {tick} writes no real window"
+        );
+        assert_eq!(
+            presentations().len(),
+            2 + 2 * tick as usize,
+            "tick {tick} presents each covered window exactly once"
+        );
+    }
+
+    let mut preview_rects = BTreeMap::new();
+    for (window_id, rect, _content) in presentations() {
+        preview_rects.insert(window_id, rect);
+    }
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 30.0, start.y),
+    });
+
+    let landing_writes = writer.writes().borrow().len() - writes_at_start;
+    assert_eq!(
+        landing_writes, 2,
+        "the landing writes each real window exactly once (one interactive layout)"
+    );
+    for (window_id, preview_rect) in preview_rects {
+        let landing = writer.writes().borrow()[writes_at_start..]
+            .iter()
+            .rev()
+            .find(|write| {
+                write.window_id == window_id
+                    && write.kind == spool_testkit::ScriptedWriteKind::Place
+            })
+            .cloned()
+            .expect("the landing writes each covered window");
+        assert_eq!(
+            landing.frame,
+            Some(preview_rect),
+            "the landing frame equals the last preview rect: no second jump"
+        );
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "every cover is withdrawn after the landing succeeded"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::new()),
+        "the parking linkage resumes once the gesture ends"
+    );
+}
+
+/// Cancel (Space leave, display change, app termination route through the same
+/// path) withdraws the gesture's covers with zero writer calls and keeps the
+/// dragged ratio preview (ADR-0022: no rollback).
+#[test]
+fn a_canceled_split_handle_drag_withdraws_its_covers_without_writing() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-drag-cancel-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host =
+        host_with_scripted_store_and_standins(scenario, store.clone(), Box::new(standins.clone()));
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    let writes_at_start = writer.writes().borrow().len();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_at_start,
+        "the whole cancel path writes no real window"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the gesture's covers are all dismissed"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::new()),
+        "the parking linkage resumes after the cancel"
+    );
+    let ratio = store
+        .load()
+        .profiles
+        .get(&SpaceId(1))
+        .expect("the cancel persists the dragged profile")
+        .ratio(0);
+    assert!(
+        ratio > spool_domain::DEFAULT_SLOT_RATIO,
+        "the ratio preview is not rolled back (ADR-0022): {ratio}"
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// A window that already shows a stand-in keeps it: the gesture reuses the
+/// cover instead of rebuilding it, updates its rect per tick, and restores
+/// the pre-drag rect on cancel.
+#[test]
+fn a_split_handle_drag_reuses_a_preexisting_cover_and_restores_it_on_cancel() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+    let pre_rect = Rect::new(400.0, 25.0, 300.0, 500.0);
+    let mut standins = standins;
+    standins.present(WindowId(2), pre_rect, StandInContent::Snapshot(None));
+    let writes_at_start = writer.writes().borrow().len();
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert_eq!(
+        standins
+            .events
+            .borrow()
+            .iter()
+            .filter(|event| event.as_str() == "present:2")
+            .count(),
+        1,
+        "MouseDown reuses the pre-existing cover instead of creating a second one"
+    );
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    let followed = standins
+        .presentations
+        .borrow()
+        .iter()
+        .rev()
+        .find(|presentation| presentation.0 == WindowId(2))
+        .cloned()
+        .expect("the tick updates the reused cover");
+    assert_ne!(
+        followed.1, pre_rect,
+        "the reused cover follows the preview rect during the drag"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::from([WindowId(1), WindowId(2)])),
+        "the reused cover's window is in the suppression set too"
+    );
+
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_at_start,
+        "the cancel path writes no real window"
+    );
+    assert!(
+        !standins.presented_windows().contains(&WindowId(1)),
+        "the cover the gesture created is dismissed"
+    );
+    let restored = standins
+        .presentations
+        .borrow()
+        .iter()
+        .rev()
+        .find(|presentation| presentation.0 == WindowId(2))
+        .cloned()
+        .expect("the reused cover is restored");
+    assert_eq!(
+        restored.1, pre_rect,
+        "the reused cover goes back to its pre-drag rect"
+    );
+}
+
+/// A landing write the application refuses leaves the cover standing on the
+/// preview rect (ADR-0021; open question 3: the cover stays until reconcile
+/// converges) while the successfully written windows' covers are withdrawn.
+#[test]
+fn a_refused_landing_write_keeps_the_drag_cover_for_reconcile() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_store_and_standins(
+        scenario,
+        crate::profile_store::SlotProfileStore::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let start = scripted_first_handle_point(&host);
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    writer.reject_window(WindowId(1));
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+
+    assert_eq!(
+        standins.presented_windows(),
+        vec![WindowId(1)],
+        "the refused window keeps its cover; the written window's cover is withdrawn"
+    );
+    assert!(
+        diagnostics
+            .events()
+            .borrow()
+            .iter()
+            .any(|event| event.message == "window write refused"),
+        "the refusal is visible, never silent"
+    );
 }
 
 #[test]
@@ -21040,6 +21393,7 @@ fn hover_reaches_the_platform_presenter_through_the_production_standin_wrapper()
         Box::new(NoopWriter),
         Box::new(ScriptedDesktop::default()),
         Box::new(ScriptedDesktop::default()),
+        Box::new(TestDiagnostics::default()),
     );
     managed.present(
         WindowId(1),
@@ -21093,6 +21447,7 @@ fn a_resize_deferred_by_a_control_action_grace_is_written_once_the_grace_ends() 
         Box::new(writer),
         Box::new(ScriptedDesktop::default()),
         Box::new(ScriptedDesktop::default()),
+        Box::new(TestDiagnostics::default()),
     );
     managed.present(
         WindowId(1),

@@ -276,6 +276,13 @@ pub fn run(config: LifecycleConfig) -> Result<(), String> {
             // a read failure keeps the cover up instead of exposing a hole.
             Box::new(SystemDesktop::new()),
             Box::new(SystemDesktop::new()),
+            // Split Handle drag suppresses the aspect-drift parking linkage for
+            // the windows it covers (ADR-0040); that decision is diagnosable in
+            // the stand-in Space's own category.
+            Box::new(FileDiagnostics::new(
+                run_config.log_path.clone(),
+                spool_domain::DiagnosticCategory::StandinSpace,
+            )),
         );
         let hotkey_bindings = engine_config.key_bindings.clone();
         let loop_hz = engine_config.loop_hz;
