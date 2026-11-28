@@ -352,6 +352,103 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
     }
 }
 
+/// The drag landing's writer for windows the gesture parked offscreen (ticket 08).
+///
+/// A gesture-parked window's remembered frame still names its pre-drag
+/// on-screen rect — ticket 07's MouseDown park is a raw write that does not
+/// touch `LayoutMemory` — so the landing's transition policy sees two
+/// on-screen endpoints and picks `Animated`, which skips the enhanced-UI
+/// guard and lets the application animate the flight back from the offscreen
+/// anchor. This wrapper rewrites every place-family write for those windows
+/// into two legs: first a `park` write resizes the window at its offscreen
+/// anchor — a write to an offscreen window cannot animate — then one instant
+/// placement carries the final frame. The visible process is a single
+/// placement: no native move/resize animation, and no "old size at the new
+/// position" intermediate state (ADR-0040 addendum).
+struct ParkedLandingWriter<'a, W> {
+    inner: &'a W,
+    /// Windows the gesture parked offscreen (ticket 07 covers with a
+    /// `parked_from`). An empty set makes the wrapper a pure passthrough.
+    parked: &'a BTreeSet<WindowId>,
+    visible_frame: Rect,
+    offscreen_corner: spool_domain::OffscreenCorner,
+}
+
+impl<W: WindowWriting> ParkedLandingWriter<'_, W> {
+    /// The two-leg placement: resize offscreen, then one placement that brings
+    /// the window back with the final frame. A refused resize leaves the
+    /// window parked and reports the refusal — the placement never runs, so
+    /// the cover stays up (ADR-0021) and the next reconcile converges.
+    fn place_parked(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        let resize_at = spool_domain::calculate_offscreen_rect(
+            frame.size,
+            self.visible_frame,
+            self.offscreen_corner,
+        );
+        self.inner.park(window_id, resize_at)?;
+        self.inner.place(window_id, frame, false)
+    }
+}
+
+impl<W: WindowWriting> WindowWriting for ParkedLandingWriter<'_, W> {
+    fn place(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        if self.parked.contains(&window_id) {
+            return self.place_parked(window_id, frame);
+        }
+        self.inner.place(window_id, frame, clamping)
+    }
+
+    fn place_animated(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        if self.parked.contains(&window_id) {
+            return self.place_parked(window_id, frame);
+        }
+        self.inner.place_animated(window_id, frame)
+    }
+
+    fn place_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        if self.parked.contains(&window_id) {
+            return self.place_parked(window_id, frame);
+        }
+        self.inner.place_interactive(window_id, frame)
+    }
+
+    fn place_interactive_animated(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), WindowWriteError> {
+        if self.parked.contains(&window_id) {
+            return self.place_parked(window_id, frame);
+        }
+        self.inner.place_interactive_animated(window_id, frame)
+    }
+
+    fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.inner.park(window_id, frame)
+    }
+
+    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.inner.park_interactive(window_id, frame)
+    }
+
+    fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.inner.raise(window_id)
+    }
+
+    fn activate(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.inner.activate(window_id)
+    }
+
+    fn minimize(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
+        self.inner.minimize(window_id)
+    }
+}
+
 impl<T> EngineDesktop for T where
     T: WindowReading
         + DisplayAndSpaceReading
@@ -5927,20 +6024,40 @@ where
             self.apply_maximize_layout_for(&display);
             return;
         }
-        let _ = self.apply_interactive_layout_for(&display);
+        let _ = self.apply_interactive_layout_for(&display, &BTreeSet::new());
     }
 
     fn apply_interactive_layout(&mut self) -> Option<LayoutPassReport> {
         let display = self.target_display()?;
-        self.apply_interactive_layout_for(&display)
+        // Ticket 08: windows this gesture parked offscreen land in two legs —
+        // resize at the offscreen anchor, then one placement — so the landing
+        // neither animates nor shows an old-size intermediate frame.
+        let parked = self
+            .split_handle_drag_standins
+            .iter()
+            .filter(|(_, cover)| cover.parked_from.is_some())
+            .map(|(window_id, _)| *window_id)
+            .collect();
+        self.apply_interactive_layout_for(&display, &parked)
     }
 
-    fn apply_interactive_layout_for(&mut self, display: &DisplayInfo) -> Option<LayoutPassReport> {
+    fn apply_interactive_layout_for(
+        &mut self,
+        display: &DisplayInfo,
+        parked: &BTreeSet<WindowId>,
+    ) -> Option<LayoutPassReport> {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return None;
         }
-        let writer = InteractiveWindowWriter(&self.writer);
-        let writer = standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
+        let interactive = InteractiveWindowWriter(&self.writer);
+        let grace =
+            standin_controls::ControlGraceWriter::new(&interactive, self.controls.pending());
+        let writer = ParkedLandingWriter {
+            inner: &grace,
+            parked,
+            visible_frame: display.visible_frame,
+            offscreen_corner: self.engine.offscreen_corner(),
+        };
         let report = self.engine.apply_interactive_layout(
             display.visible_frame,
             &writer,

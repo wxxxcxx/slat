@@ -59,9 +59,22 @@ owner 反馈：替身出现时原窗口必须**隐藏**，而不是仅被覆盖�
 ### 修订后的次序
 
 - MouseDown（每个新建覆盖窗口）：先呈现替身，再一次 `park` 写把真实窗口送到 `calculate_offscreen_rect(rect.size, visible_frame, offscreen_corner)`——ADR-0021 的进入次序原样适用；park 被拒时覆盖保留并记诊断，不阻断手势。
-- 落地：`Written` 窗口的 place 写本身就是恢复可见（屏外 → 新 frame），先写后撤不变；`Skipped(AlreadyAtTarget)` 窗口由撤离路径补一次 `place_interactive` 写回拖拽前 rect，再撤替身；proxy 落地与拒写路径行为不变（覆盖保留）。
+- 落地（票 08 修订为两段式，见下节）：`Written` 窗口先在屏外改尺寸、再一次 place 写带回目标 frame，先写后撤不变；`Skipped(AlreadyAtTarget)` 窗口由撤离路径补一次 `place_interactive` 写回拖拽前 rect，再撤替身；proxy 落地与拒写路径行为不变（覆盖保留）。
 - 取消：每个被本手势停放的窗口写回拖拽前 rect 后撤替身；恢复被拒时覆盖保留、诊断可见，由后续 reconcile 收敛。复用既有 proxy 替身的窗口不受影响——其真实窗口本就处于既有停放语义。
 - 逐 tick 零真实窗口写入、`RM-INPUT-002` 一次落地契约、ADR-0022 比例不回滚、ADR-0014 零 AX 读——全部不变；新增的是手势边界各一次的停放/恢复写。
+
+### 票 08 增补：落位瞬时——屏外改尺寸 → 单次放置（2026-11-28）
+
+owner 裁决：MouseUp 落位后原生移动/缩放动画不得播放，可见过程只有一步到位的放置。手法沿用本决策已采纳的离屏停放原语，落位写入改为**两段式**：
+
+1. **屏外改尺寸**：一次 park 写把真实窗口调整到 `calculate_offscreen_rect(新尺寸, visible_frame, offscreen_corner)`——窗口仍在屏外，写不可能产生可见动画；
+2. **单次放置**：一次 instant place 写携带最终 frame 把窗口带回目标位置——这是唯一可见的一步，可见状态下的第一帧几何即终值，不存在「先挪位置、还是旧尺寸」的中间态。
+
+根因（为什么单次 place 不够）：手势停放的窗口是 raw 写，不进 `LayoutMemory`，其记忆 frame 仍是拖拽前的屏内 rect；`OnScreenTransitionPolicy`（`crates/spool-domain/src/layout.rs`）按记忆端点判定动画意图，两端都在屏内 → `Animated` → 绕过 enhanced-UI 无动画守卫，应用对从屏外锚点飞回的写入播放原生动画。两段式把 resize 腿留在屏外、放置腿走 instant 守卫写，两个动画来源都被消除。
+
+实现位于落位调用的 writer 包装（`crates/spool-daemon/src/engine_host.rs` 的 `ParkedLandingWriter`）：只拦截本手势停放的窗口的 place 族写（含 `Animated` 变体，一律改走两段式 instant），其余窗口与 park 族写原样透传；不触碰 `WindowWriting` trait、`TransitionPolicy` 与 domain 写路径。resize 腿被拒时放置不执行，覆盖保留并经既有 write-refused 诊断路径可见，由后续 reconcile 收敛。
+
+与 #109 的边界不变：本节只覆盖拖拽落位这一步的动画屏蔽；#109 的「屏外瞬时 + 屏内保留」窗口移动语义（`TransitionPolicy` / `WindowWriting` 意图管线）不在本决策范围内，互不阻塞。
 
 ### 被接受的成本与待修订判据
 
