@@ -1244,6 +1244,28 @@ pub fn apply_layout(
     .apply(memory)
 }
 
+/// The settled pass split across its two halves with the transition directive
+/// (ADR-0041): one preview traversal, then a landing that hands changed
+/// windows to the transition layer instead of writing them. Pass
+/// `SettledTransitionDirective::None` for the plain instant path.
+// The pass signature plus the transition directive; the same list
+// apply_layout carries, one parameter longer (restore.rs precedent).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_settled_layout_with_transitions(
+    tree: &ContainerTree,
+    screen_bounds: Rect,
+    desktop: &dyn WindowReading,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    transitions: &SettledTransitionDirective<'_>,
+) -> (LayoutPassReport, Vec<TransitionBegin>) {
+    let policy = OnScreenTransitionPolicy::new(screen_bounds, &tree.config);
+    let diff = preview_settled_layout(tree, screen_bounds, desktop, diagnostics, memory, &policy);
+    apply_settled_preview_with_transitions(diff, writer, diagnostics, standins, memory, transitions)
+}
+
 /// What a settled pass decided to do with one leaf window, derived before any
 /// write happens. Decision and execution are the two halves of the settled
 /// path: the preview reads the live facts and produces this diff, the landing
@@ -1538,6 +1560,104 @@ pub fn preview_settled_layout(
     }
 }
 
+/// One window a settled pass handed to the transition layer (ADR-0041,
+/// ticket 02). The daemon begins (or re-targets) this window's timeline and
+/// presents every animated frame through the stand-in presenter.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransitionBegin {
+    pub window_id: WindowId,
+    /// Where the animation starts: the live frame for a newly covered
+    /// window, the stand-in's current rect for a re-targeted one.
+    pub from: Rect,
+    /// The target effect the landing writes once the timeline finishes.
+    pub effect: LayoutEffect,
+}
+
+/// What one already-animating window contributes to the next settled pass.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransitionHold {
+    /// The rect the window's stand-in shows at this tick.
+    pub current_rect: Rect,
+    /// The rect the running timeline ends on.
+    pub target: Rect,
+}
+
+/// How one settled landing treats the windows whose target changed (ADR-0041).
+pub enum SettledTransitionDirective<'a> {
+    /// No transitions: every changed window writes instantly. This is the
+    /// path when `layoutTransitionAnimation` is off or its duration is 0.
+    None,
+    /// Hand changed windows to the transition layer. A new window is covered
+    /// and parked once, its write deferred to the finished timeline's
+    /// landing; an already-animating window re-targets its timeline toward
+    /// the newest target instead of writing (ADR-0032: newest facts win).
+    Begin {
+        /// The windows currently animating, keyed by id.
+        active: &'a BTreeMap<WindowId, TransitionHold>,
+        /// Whether `layoutTransitionAnimation` is on.
+        enabled: bool,
+        screen_bounds: Rect,
+        offscreen_corner: OffscreenCorner,
+    },
+}
+
+/// What the landing does with one `Write` entry under the directive.
+enum TransitionDecision {
+    /// Write through the real-window writer as before.
+    Write,
+    /// The window animates toward this same target: leave it alone. Its
+    /// landing happens when its timeline finishes.
+    Hold,
+    /// Begin a new timeline (`running: false`) or re-target the running one
+    /// (`running: true`) toward `effect`'s frame.
+    Begin { from: Rect, running: bool },
+}
+
+fn transition_decision(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    transition_from: Option<Rect>,
+    transitions: &SettledTransitionDirective<'_>,
+) -> TransitionDecision {
+    let SettledTransitionDirective::Begin {
+        active,
+        enabled,
+        screen_bounds,
+        offscreen_corner: _,
+    } = transitions
+    else {
+        return TransitionDecision::Write;
+    };
+    let LayoutEffect::PlaceRealWindow(to) = effect else {
+        // A park or proxy effect is its own presentation state with its own
+        // cover-first semantics (`prepare_effect`); it never tweens.
+        return TransitionDecision::Write;
+    };
+    if let Some(hold) = active.get(&window_id) {
+        if hold.target == to {
+            TransitionDecision::Hold
+        } else {
+            TransitionDecision::Begin {
+                from: hold.current_rect,
+                running: true,
+            }
+        }
+    } else {
+        // The same on-screen test the app-side policy applies, minus its
+        // `windowFrameAnimation` switch: this path is owned by
+        // `layoutTransitionAnimation` alone.
+        let on_screen = |frame: Rect| crate::restore::frame_is_visible(frame, &[*screen_bounds]);
+        if *enabled && on_screen(to) && transition_from.is_some_and(on_screen) {
+            TransitionDecision::Begin {
+                from: transition_from.unwrap(),
+                running: false,
+            }
+        } else {
+            TransitionDecision::Write
+        }
+    }
+}
+
 /// Land a settled preview's decisions through the real-window writer. This is
 /// the settled diff's write sink; the presentation sink (ticket 02 onward)
 /// consumes the same entries. The write sequence is the preview's entry order
@@ -1550,11 +1670,34 @@ pub fn apply_settled_preview(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
+    apply_settled_preview_with_transitions(
+        preview,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+        &SettledTransitionDirective::None,
+    )
+    .0
+}
+
+/// [`apply_settled_preview`] with the transition directive: changed windows
+/// the directive hands to the transition layer are covered and parked instead
+/// of written, and the caller receives the `TransitionBegin`s to schedule.
+pub fn apply_settled_preview_with_transitions(
+    preview: SettledPreview,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    transitions: &SettledTransitionDirective<'_>,
+) -> (LayoutPassReport, Vec<TransitionBegin>) {
     let mut report = LayoutPassReport {
         layouts: preview.layouts,
         ..LayoutPassReport::default()
     };
     report.errors += preview.fact_read_errors;
+    let mut begins = Vec::new();
 
     for entry in preview.entries {
         let SettledPreviewEntry {
@@ -1570,56 +1713,133 @@ pub fn apply_settled_preview(
                 title,
                 reason,
                 mismatch_retry,
-            } => {
-                if let Some(mismatch) = mismatch_retry {
-                    report_frame_mismatch(
-                        diagnostics,
+            } => match transition_decision(window_id, effect, transition.from, transitions) {
+                TransitionDecision::Hold => {
+                    // The window is animating toward this same target;
+                    // writing it would fight its stand-in's timeline. The
+                    // write happens when the timeline finishes.
+                    report.skipped += 1;
+                    report.window_results.push(LayoutWindowReport {
                         window_id,
+                        transition,
+                        status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+                    });
+                }
+                TransitionDecision::Begin { from, running } => {
+                    if !running {
+                        // ADR-0021 enter order: cover first, then park once,
+                        // so the cover may leave the old rect without
+                        // exposing the real window (ticket 07 semantics
+                        // generalized to command transitions).
+                        let to = effect.frame();
+                        let aspect = if to.size.height > 0.0 {
+                            to.size.width / to.size.height
+                        } else {
+                            1.0
+                        };
+                        standins.present(window_id, from, StandInContent::Snapshot(None));
+                        standins.register_snapshot(
+                            window_id,
+                            SnapshotTarget {
+                                target_aspect_ratio: aspect,
+                                best_capture_size: to.size,
+                            },
+                        );
+                        let SettledTransitionDirective::Begin {
+                            screen_bounds,
+                            offscreen_corner,
+                            ..
+                        } = transitions
+                        else {
+                            unreachable!("a Begin decision implies a Begin directive");
+                        };
+                        let park_at =
+                            calculate_offscreen_rect(from.size, *screen_bounds, *offscreen_corner);
+                        match writer.park(window_id, park_at) {
+                            Ok(()) => {
+                                begins.push(TransitionBegin {
+                                    window_id,
+                                    from,
+                                    effect,
+                                });
+                            }
+                            Err(error) => {
+                                // The cover stays over the window where it
+                                // is; no timeline starts, and the next
+                                // reconcile converges the container.
+                                emit_window_error(
+                                    diagnostics,
+                                    "transition park write refused",
+                                    window_id,
+                                    error.to_string(),
+                                    title.as_deref(),
+                                );
+                                report.errors += 1;
+                            }
+                        }
+                    } else {
+                        // Already animating toward a new target: re-target
+                        // from the stand-in's current rect without parking
+                        // again — the real window is already offscreen.
+                        begins.push(TransitionBegin {
+                            window_id,
+                            from,
+                            effect,
+                        });
+                    }
+                }
+                TransitionDecision::Write => {
+                    if let Some(mismatch) = mismatch_retry {
+                        report_frame_mismatch(
+                            diagnostics,
+                            window_id,
+                            effect,
+                            mismatch.live_frame,
+                            mismatch.limits,
+                            mismatch.streak,
+                            &mut report,
+                        );
+                    }
+                    report.writes += 1;
+                    report.written_windows.push(window_id);
+                    let result = apply_effect(
+                        window_id,
+                        WriteIntent {
+                            title: title.as_deref(),
+                            kind: transition.kind,
+                        },
                         effect,
-                        mismatch.live_frame,
-                        mismatch.limits,
-                        mismatch.streak,
+                        writer,
+                        diagnostics,
+                        standins,
                         &mut report,
                     );
-                }
-                report.writes += 1;
-                report.written_windows.push(window_id);
-                let result = apply_effect(
-                    window_id,
-                    WriteIntent {
-                        title: title.as_deref(),
-                        kind: transition.kind,
-                    },
-                    effect,
-                    writer,
-                    diagnostics,
-                    standins,
-                    &mut report,
-                );
-                let accepted = result.is_ok();
-                let status = match result {
-                    Ok(()) => {
-                        report.accepted_windows.push(window_id);
-                        LayoutWindowStatus::Written(reason)
+                    let accepted = result.is_ok();
+                    let status = match result {
+                        Ok(()) => {
+                            report.accepted_windows.push(window_id);
+                            LayoutWindowStatus::Written(reason)
+                        }
+                        Err(error) => LayoutWindowStatus::Rejected {
+                            reason: LayoutWindowReason::WriteRefused,
+                            error: error.to_string(),
+                        },
+                    };
+                    report.window_results.push(LayoutWindowReport {
+                        window_id,
+                        transition,
+                        status,
+                    });
+                    // The gate reads the remembered effect the preview saw: the
+                    // landing has not touched this window's record yet.
+                    let keeps_parked_proxy = !accepted
+                        && memory.parks_real_window(window_id)
+                        && !effect.parks_real_window();
+                    if !keeps_parked_proxy {
+                        memory.record_applied(window_id, effect);
                     }
-                    Err(error) => LayoutWindowStatus::Rejected {
-                        reason: LayoutWindowReason::WriteRefused,
-                        error: error.to_string(),
-                    },
-                };
-                report.window_results.push(LayoutWindowReport {
-                    window_id,
-                    transition,
-                    status,
-                });
-                // The gate reads the remembered effect the preview saw: the
-                // landing has not touched this window's record yet.
-                let keeps_parked_proxy =
-                    !accepted && memory.parks_real_window(window_id) && !effect.parks_real_window();
-                if !keeps_parked_proxy {
-                    memory.record_applied(window_id, effect);
                 }
-            }
+            },
             SettledDiffAction::SettleInPlace {
                 needs_standin_settle,
                 state_label,
@@ -1689,7 +1909,61 @@ pub fn apply_settled_preview(
             }
         }
     }
-    report
+    (report, begins)
+}
+
+/// Land one finished transition timeline: the two-leg write — resize at the
+/// offscreen anchor, then one placement (ticket 08 semantics, the same legs
+/// `ParkedLandingWriter` issues on the drag path) — followed by the stand-in
+/// withdrawal (ADR-0021: write first, cover second).
+///
+/// Returns whether the write landed. A refusal keeps the cover up — it is the
+/// only surface over the container — and leaves the remembered effect
+/// untouched, so the next reconcile converges; the refusal and the retained
+/// cover are both diagnosed, never silent (engineering rule 5).
+// The two-leg landing's facts: window, effect, geometry, and the three
+// ports it needs (restore.rs precedent).
+#[allow(clippy::too_many_arguments)]
+pub fn land_transition_window(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    screen_bounds: Rect,
+    offscreen_corner: OffscreenCorner,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> bool {
+    let target = effect.frame();
+    let resize_at = calculate_offscreen_rect(target.size, screen_bounds, offscreen_corner);
+    let result = writer
+        .park(window_id, resize_at)
+        .and_then(|()| writer.place(window_id, target, false));
+    match result {
+        Ok(()) => {
+            finish_effect(window_id, effect, standins);
+            memory.record_applied(window_id, effect);
+            true
+        }
+        Err(error) => {
+            emit_window_error(
+                diagnostics,
+                "window write refused",
+                window_id,
+                error.to_string(),
+                None,
+            );
+            let mut fields = BTreeMap::new();
+            fields.insert("window".into(), window_id.0.to_string());
+            diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Notice,
+                "transition landing retained until reconcile converges",
+                fields,
+                BTreeMap::new(),
+            ));
+            false
+        }
+    }
 }
 
 /// Apply tree geometry using only the previous layout effect projection. This
@@ -2236,10 +2510,11 @@ pub fn rectangles_within_tolerance(expected: Rect, actual: Rect) -> bool {
 mod tests {
     use super::{
         FrameTransition, LayoutEffect, LayoutMemory, LayoutPass, LayoutWindowReason,
-        LayoutWindowStatus, TransitionKind, TransitionPolicy, WindowTileState,
-        apply_interactive_layout, apply_layout, apply_maximize_layout, evaluate_window_state,
-        maximize_target_rect, preview_interactive_layout, preview_settled_layout,
-        rectangles_within_tolerance,
+        LayoutWindowStatus, SettledTransitionDirective, TransitionKind, TransitionPolicy,
+        WindowTileState, apply_interactive_layout, apply_layout, apply_maximize_layout,
+        apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
+        land_transition_window, maximize_target_rect, preview_interactive_layout,
+        preview_settled_layout, rectangles_within_tolerance,
     };
     use crate::{
         ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
@@ -3061,6 +3336,426 @@ mod tests {
                 entry.window_id
             );
         }
+    }
+
+    /// A settled landing under the transition directive covers and parks each
+    /// changed on-screen window once, defers its write to the timeline's
+    /// landing, and reports the `TransitionBegin`s — the write sink and the
+    /// presentation sink split over the same diff (ADR-0041, ticket 02).
+    #[test]
+    fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
+        let ids = [WindowId(5_200_070), WindowId(5_200_071)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        // The pre-swap live frames: what the timeline's `from` must be.
+        let before: HashMap<_, _> = fixture
+            .state
+            .borrow()
+            .windows
+            .iter()
+            .filter_map(|(window_id, live)| live.frame.map(|frame| (*window_id, frame)))
+            .collect();
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+        let preview = preview_settled_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.desktop,
+            &fixture.diagnostics,
+            &mut memory,
+            &OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config),
+        );
+        assert_eq!(
+            preview.entries.iter().filter(|entry| entry.changed).count(),
+            2,
+            "a ratio change moves both leaves of the split"
+        );
+        let targets: HashMap<_, _> = preview
+            .entries
+            .iter()
+            .map(|entry| (entry.window_id, entry.effect.frame()))
+            .collect();
+
+        let (report, begins) = apply_settled_preview_with_transitions(
+            preview,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &SettledTransitionDirective::Begin {
+                active: &BTreeMap::new(),
+                enabled: true,
+                screen_bounds: fixture.screen,
+                offscreen_corner: fixture.tree.config.offscreen_corner,
+            },
+        );
+
+        assert_eq!(begins.len(), 2, "every changed window starts a timeline");
+        for begin in &begins {
+            assert_eq!(begin.from, before[&begin.window_id]);
+            assert_eq!(begin.effect.frame(), targets[&begin.window_id]);
+            let park_at = calculate_offscreen_rect(
+                begin.from.size,
+                fixture.screen,
+                fixture.tree.config.offscreen_corner,
+            );
+            assert!(
+                fixture
+                    .state
+                    .borrow()
+                    .writes
+                    .contains(&(begin.window_id, park_at)),
+                "the real window parks once at the offscreen anchor"
+            );
+            assert!(
+                fixture.standins.presentations.borrow().iter().any(
+                    |(window_id, rect, _)| *window_id == begin.window_id && *rect == begin.from
+                ),
+                "the cover presents the window's live rect first"
+            );
+        }
+        let targets: Vec<_> = begins
+            .iter()
+            .map(|begin| (begin.window_id, begin.effect.frame()))
+            .collect();
+        for (window_id, target) in targets {
+            assert!(
+                !fixture.state.borrow().writes.contains(&(window_id, target)),
+                "the landing defers the real write to the finished timeline"
+            );
+        }
+        assert_eq!(report.writes, 0, "no real-window target writes this pass");
+        assert!(
+            !memory.last_applied.contains_key(&WindowId(5_200_070))
+                || memory.last_applied[&WindowId(5_200_070)].frame()
+                    == before[&WindowId(5_200_070)],
+            "the remembered effect stays the pre-swap one until the landing"
+        );
+    }
+
+    /// With the transition switch off, the same landing writes instantly —
+    /// off is a real off, not a downgrade to the app-side animation.
+    #[test]
+    fn a_disabled_directive_writes_every_changed_window_instantly() {
+        let ids = [WindowId(5_200_080), WindowId(5_200_081)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+        let preview = preview_settled_layout(
+            &fixture.tree,
+            fixture.screen,
+            &fixture.desktop,
+            &fixture.diagnostics,
+            &mut memory,
+            &OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config),
+        );
+
+        let (report, begins) = apply_settled_preview_with_transitions(
+            preview,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &SettledTransitionDirective::Begin {
+                active: &BTreeMap::new(),
+                enabled: false,
+                screen_bounds: fixture.screen,
+                offscreen_corner: fixture.tree.config.offscreen_corner,
+            },
+        );
+
+        assert!(begins.is_empty());
+        assert_eq!(report.writes, 2);
+        for entry in report
+            .window_results
+            .iter()
+            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
+        {
+            let target = memory.last_applied[&entry.window_id].frame();
+            assert!(
+                fixture
+                    .state
+                    .borrow()
+                    .writes
+                    .contains(&(entry.window_id, target)),
+                "the real window is written to its new target"
+            );
+        }
+    }
+
+    /// A hand-built preview entry for the decision-level tests below.
+    fn write_entry(
+        window_id: WindowId,
+        from: Option<Rect>,
+        to: Rect,
+    ) -> super::SettledPreviewEntry {
+        super::SettledPreviewEntry {
+            window_id,
+            effect: LayoutEffect::PlaceRealWindow(to),
+            transition: FrameTransition {
+                from,
+                to,
+                kind: TransitionKind::Instant,
+            },
+            changed: true,
+            had_previous: true,
+            action: super::SettledDiffAction::Write {
+                title: None,
+                reason: LayoutWindowReason::TargetChanged,
+                mismatch_retry: None,
+            },
+        }
+    }
+
+    fn hand_preview(entries: Vec<super::SettledPreviewEntry>) -> super::SettledPreview {
+        super::SettledPreview {
+            layouts: HashMap::new(),
+            entries,
+            fact_read_errors: 0,
+        }
+    }
+
+    fn begin_directive<'a>(
+        active: &'a BTreeMap<WindowId, super::TransitionHold>,
+        screen: Rect,
+    ) -> super::SettledTransitionDirective<'a> {
+        super::SettledTransitionDirective::Begin {
+            active,
+            enabled: true,
+            screen_bounds: screen,
+            offscreen_corner: super::OffscreenCorner::BottomRight,
+        }
+    }
+
+    /// A window already animating toward the same target is held: no write,
+    /// no second park, no second begin.
+    #[test]
+    fn a_held_window_is_left_to_its_running_timeline() {
+        let id = WindowId(5_200_090);
+        let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let target = Rect::new(200.0, 0.0, 100.0, 100.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let active = BTreeMap::from([(
+            id,
+            super::TransitionHold {
+                current_rect: Rect::new(150.0, 0.0, 100.0, 100.0),
+                target,
+            },
+        )]);
+
+        let (report, begins) = apply_settled_preview_with_transitions(
+            hand_preview(vec![write_entry(id, Some(from), target)]),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &begin_directive(&active, screen),
+        );
+
+        assert!(begins.is_empty());
+        assert_eq!(report.writes, 0);
+        assert_eq!(report.skipped, 1);
+        assert!(fixture.state.borrow().writes.is_empty());
+    }
+
+    /// A running window whose target moved re-begins from the stand-in's
+    /// current rect without parking again — the real window is already
+    /// offscreen (full redirect-from-progress is ticket 03).
+    #[test]
+    fn a_moved_target_rebegins_from_the_hold_rect_without_reparking() {
+        let id = WindowId(5_200_091);
+        let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let current = Rect::new(150.0, 0.0, 100.0, 100.0);
+        let active = BTreeMap::from([(
+            id,
+            super::TransitionHold {
+                current_rect: current,
+                target: Rect::new(200.0, 0.0, 100.0, 100.0),
+            },
+        )]);
+
+        let (_, begins) = apply_settled_preview_with_transitions(
+            hand_preview(vec![write_entry(
+                id,
+                Some(from),
+                Rect::new(300.0, 0.0, 100.0, 100.0),
+            )]),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &begin_directive(&active, screen),
+        );
+
+        assert_eq!(begins.len(), 1);
+        assert_eq!(begins[0].from, current);
+        assert!(fixture.state.borrow().writes.is_empty(), "no re-park");
+    }
+
+    /// An off-screen endpoint is never a tween: the window writes instantly
+    /// through the ordinary park/place semantics.
+    #[test]
+    fn an_off_screen_target_writes_instantly_under_the_directive() {
+        let id = WindowId(5_200_092);
+        let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let off_screen = Rect::new(5000.0, 0.0, 100.0, 100.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+
+        let (_, begins) = apply_settled_preview_with_transitions(
+            hand_preview(vec![write_entry(id, Some(from), off_screen)]),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &begin_directive(&BTreeMap::new(), screen),
+        );
+
+        assert!(begins.is_empty());
+        assert_eq!(fixture.state.borrow().writes, vec![(id, off_screen)]);
+        assert!(memory.last_applied.contains_key(&id));
+    }
+
+    /// A refused park keeps the cover where it is and reports the refusal;
+    /// no timeline starts and the reconcile converges the container.
+    #[test]
+    fn a_refused_park_reports_and_starts_no_timeline() {
+        let id = WindowId(5_200_093);
+        let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let target = Rect::new(200.0, 0.0, 100.0, 100.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        fixture.state.borrow_mut().reject_writes = true;
+
+        let (report, begins) = apply_settled_preview_with_transitions(
+            hand_preview(vec![write_entry(id, Some(from), target)]),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &begin_directive(&BTreeMap::new(), screen),
+        );
+
+        assert!(begins.is_empty());
+        assert_eq!(report.errors, 1);
+        assert!(
+            fixture
+                .diagnostics
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event.message == "transition park write refused"),
+            "the park refusal must be diagnosed, never silent"
+        );
+        assert!(
+            fixture
+                .standins
+                .presentations
+                .borrow()
+                .iter()
+                .any(|(window_id, rect, _)| *window_id == id && *rect == from),
+            "the cover stays over the window it failed to park"
+        );
+        assert!(!memory.last_applied.contains_key(&id));
+    }
+
+    /// The finished timeline's landing: resize offscreen, one placement, then
+    /// the cover leaves — the same two legs the drag landing issues.
+    #[test]
+    fn landing_writes_two_legs_then_withdraws_the_cover() {
+        let id = WindowId(5_200_094);
+        let target = Rect::new(200.0, 100.0, 300.0, 200.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+
+        let landed = land_transition_window(
+            id,
+            LayoutEffect::PlaceRealWindow(target),
+            screen,
+            super::OffscreenCorner::BottomRight,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert!(landed);
+        let resize_at =
+            calculate_offscreen_rect(target.size, screen, super::OffscreenCorner::BottomRight);
+        assert_eq!(
+            fixture.state.borrow().writes,
+            vec![(id, resize_at), (id, target)]
+        );
+        assert!(fixture.standins.dismissals.borrow().contains(&id));
+        assert_eq!(
+            memory.last_applied[&id],
+            LayoutEffect::PlaceRealWindow(target)
+        );
+    }
+
+    /// A refused landing keeps the cover up and diagnoses both the refusal
+    /// and the retained state; the remembered effect stays untouched so the
+    /// next reconcile converges (ticket 04 semantics).
+    #[test]
+    fn a_refused_landing_retains_the_cover_with_diagnostics() {
+        let id = WindowId(5_200_095);
+        let target = Rect::new(200.0, 100.0, 300.0, 200.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        fixture.state.borrow_mut().reject_writes = true;
+
+        let landed = land_transition_window(
+            id,
+            LayoutEffect::PlaceRealWindow(target),
+            screen,
+            super::OffscreenCorner::BottomRight,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert!(!landed);
+        let messages: Vec<_> = fixture
+            .diagnostics
+            .events
+            .borrow()
+            .iter()
+            .map(|event| event.message.clone())
+            .collect();
+        assert!(
+            messages.contains(&"window write refused".to_string()),
+            "{messages:?}"
+        );
+        assert!(
+            messages.contains(&"transition landing retained until reconcile converges".to_string()),
+            "{messages:?}"
+        );
+        assert!(fixture.standins.dismissals.borrow().is_empty());
+        assert!(!memory.last_applied.contains_key(&id));
     }
 
     /// A container crossing its minimum constraint must preview the same

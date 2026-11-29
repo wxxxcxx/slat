@@ -8,19 +8,23 @@
 //! ticket 03; beginning over a running timeline restarts it toward the latest
 //! target so the eventual landing always matches the newest layout.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use spool_domain::{Rect, TransitionTimeline, WindowId};
+use spool_domain::{
+    DiagnosticEvent, DiagnosticLevel, FrameTransition, LayoutPassReport, LayoutWindowReason,
+    LayoutWindowReport, LayoutWindowStatus, Rect, StandInContent, TransitionHold, TransitionKind,
+    TransitionTimeline, WindowId, WindowWriting,
+};
+
+use super::{EngineDesktop, EngineHost};
 
 /// One window's active transition, stamped on the scheduler's clock.
-#[allow(dead_code)]
 struct ActiveTransition {
     timeline: TransitionTimeline,
     started_at_ms: u64,
 }
 
 /// A frame the scheduler wants presented on this tick.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TransitionFrame {
     pub window: WindowId,
@@ -32,16 +36,12 @@ pub struct TransitionFrame {
 }
 
 /// Advances one transition timeline per animating window on the engine tick.
-// The layout path wires this in once ticket 01's settled diff lands; until
-// then only the tests below exercise it (ticket 02, coordinator sequencing).
-#[allow(dead_code)]
 pub struct TransitionScheduler {
     duration_ms: u32,
     clock_ms: u64,
     active: HashMap<WindowId, ActiveTransition>,
 }
 
-#[allow(dead_code)]
 impl TransitionScheduler {
     pub fn new(duration_ms: u32) -> Self {
         Self {
@@ -87,15 +87,30 @@ impl TransitionScheduler {
         frames
     }
 
-    /// Whether `window` is animating. Every animating window suppresses the
-    /// aspect-drift ResizeRequest parking linkage until it finishes.
-    pub fn is_active(&self, window: WindowId) -> bool {
-        self.active.contains_key(&window)
+    /// The scheduler facts the next settled pass needs: per animating window,
+    /// the rect its stand-in shows now and the rect its timeline ends on.
+    /// `current_rect` re-derives the last presented frame from the clock, so
+    /// it is exactly what the stand-in shows without extra state.
+    pub fn holds(&self) -> BTreeMap<WindowId, TransitionHold> {
+        self.active
+            .iter()
+            .map(|(window, active)| {
+                let elapsed_ms =
+                    (self.clock_ms - active.started_at_ms).min(u64::from(u32::MAX)) as u32;
+                (
+                    *window,
+                    TransitionHold {
+                        current_rect: active.timeline.frame_at(elapsed_ms),
+                        target: active.timeline.to(),
+                    },
+                )
+            })
+            .collect()
     }
 
-    /// The rect `window`'s transition lands on — always the latest target.
-    pub fn target(&self, window: WindowId) -> Option<Rect> {
-        self.active.get(&window).map(|active| active.timeline.to())
+    /// Every animating window, ascending — the ResizeRequest suppression set.
+    pub fn windows(&self) -> BTreeSet<WindowId> {
+        self.active.keys().copied().collect()
     }
 
     /// Drop `window`'s timeline without landing: external facts won (the
@@ -105,8 +120,165 @@ impl TransitionScheduler {
         self.active.remove(&window);
     }
 
+    /// Drop every timeline without landing (tiling turned off mid-animation).
+    pub fn cancel_all(&mut self) {
+        self.active.clear();
+    }
+
     pub fn is_empty(&self) -> bool {
         self.active.is_empty()
+    }
+}
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: EngineDesktop,
+    W: WindowWriting,
+    G: spool_domain::DiagnosticsReporting,
+{
+    /// Advances every running layout transition one engine-loop tick
+    /// (ADR-0041): presents each unfinished timeline's frame, lands the
+    /// finished ones — two-leg write, then the cover leaves — and keeps the
+    /// ResizeRequest suppression in step with the animating set.
+    pub(crate) fn advance_transitions(&mut self) {
+        let now = std::time::Instant::now();
+        let delta_ms = self
+            .last_transition_tick
+            .map(|previous| {
+                now.saturating_duration_since(previous)
+                    .as_millis()
+                    .min(u128::from(u32::MAX)) as u32
+            })
+            .unwrap_or(0);
+        self.last_transition_tick = Some(now);
+        self.advance_transitions_by(delta_ms);
+    }
+
+    /// The tick body with an explicit delta, so tests drive the timeline
+    /// deterministically instead of waiting on the wall clock.
+    pub(crate) fn advance_transitions_by(&mut self, delta_ms: u32) {
+        if !self.engine.effective_tiling_enabled() {
+            self.cancel_running_transitions("tiling disabled");
+            return;
+        }
+        if self.transition_scheduler.is_empty() {
+            return;
+        }
+        let mut landed = Vec::new();
+        let mut retained = Vec::new();
+        for frame in self.transition_scheduler.advance(delta_ms) {
+            if !frame.finished {
+                self.standins
+                    .present(frame.window, frame.rect, StandInContent::Snapshot(None));
+                continue;
+            }
+            let Some(display) = self.target_display() else {
+                // No readable display: the landing cannot prove an on-screen
+                // rect. Drop the timeline; the cover stays and reconcile
+                // converges (ADR-0032: no rollback to the pre-animation frame).
+                self.transition_scheduler.cancel(frame.window);
+                retained.push(frame.window);
+                continue;
+            };
+            let Some(space) = self.engine.window_space(frame.window) else {
+                // The window left every Known Space mid-animation: external
+                // facts won, the timeline goes without a landing.
+                self.transition_scheduler.cancel(frame.window);
+                retained.push(frame.window);
+                continue;
+            };
+            let offscreen_corner = self.engine.offscreen_corner();
+            let landed_ok = self.engine.land_transition_window(
+                space,
+                frame.window,
+                frame.rect,
+                display.visible_frame,
+                offscreen_corner,
+                &self.writer,
+                &self.desktop_diagnostics,
+                self.standins.as_mut(),
+            );
+            if landed_ok {
+                landed.push((frame.window, frame.rect));
+            } else {
+                retained.push(frame.window);
+            }
+        }
+        self.standins
+            .set_transition_resize_parking_suppressed(&self.transition_scheduler.windows());
+        if !landed.is_empty() {
+            // The landing wrote outside a layout pass, so no pass arms its
+            // echo rounds: arm them here with the frame the write asked for.
+            let mut report = LayoutPassReport::default();
+            for (window_id, target) in &landed {
+                report.window_results.push(LayoutWindowReport {
+                    window_id: *window_id,
+                    transition: FrameTransition {
+                        from: Some(*target),
+                        to: *target,
+                        kind: TransitionKind::Instant,
+                    },
+                    status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
+                });
+            }
+            self.arm_layout_echoes(&report);
+            self.report_transition_diagnostic(
+                "layout transitions landed",
+                landed.iter().map(|(window_id, _)| *window_id).collect(),
+            );
+        }
+        if !retained.is_empty() {
+            self.report_transition_diagnostic(
+                "layout transition landings retained until reconcile converges",
+                retained,
+            );
+        }
+    }
+
+    /// Cancels every running transition without landing. The covers stay;
+    /// the reconcile convergence path owns them from here.
+    pub(crate) fn cancel_running_transitions(&mut self, reason: &str) {
+        if self.transition_scheduler.is_empty() {
+            return;
+        }
+        let windows = self.transition_scheduler.windows();
+        self.transition_scheduler.cancel_all();
+        self.standins
+            .set_transition_resize_parking_suppressed(&BTreeSet::new());
+        self.report_transition_diagnostic_reason("layout transitions cancelled", windows, reason);
+    }
+
+    pub(crate) fn report_transition_diagnostic(&self, message: &str, windows: Vec<WindowId>) {
+        self.report_transition_diagnostic_reason(message, windows.into_iter().collect(), "");
+    }
+
+    fn report_transition_diagnostic_reason(
+        &self,
+        message: &str,
+        windows: BTreeSet<WindowId>,
+        reason: &str,
+    ) {
+        if windows.is_empty() {
+            return;
+        }
+        let mut fields = BTreeMap::new();
+        fields.insert(
+            "windows".into(),
+            windows
+                .iter()
+                .map(|window_id| window_id.0.to_string())
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        if !reason.is_empty() {
+            fields.insert("reason".into(), reason.into());
+        }
+        self.diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            message,
+            fields,
+            BTreeMap::new(),
+        ));
     }
 }
 
@@ -155,7 +327,7 @@ mod tests {
             previous = frame.rect;
         }
         assert_eq!(previous, to);
-        assert!(!scheduler.is_active(window(1)));
+        assert!(!scheduler.windows().contains(&window(1)));
         assert!(scheduler.is_empty());
         // Finishing removes the timeline: the next tick presents nothing.
         assert!(scheduler.advance(3).is_empty());
@@ -185,7 +357,11 @@ mod tests {
         scheduler.begin(window(1), from, rects().1);
         scheduler.advance(50);
         scheduler.begin(window(1), from, second_target);
-        assert_eq!(scheduler.target(window(1)), Some(second_target));
+        assert_eq!(
+            scheduler.holds()[&window(1)].target,
+            second_target,
+            "the running timeline ends on the newest target"
+        );
         let frames = scheduler.advance(200);
         assert_eq!(frames.len(), 1);
         assert!(frames[0].finished);
@@ -227,19 +403,21 @@ mod tests {
         scheduler.advance(100);
         scheduler.cancel(window(1));
         assert!(scheduler.advance(100).is_empty());
-        assert!(!scheduler.is_active(window(1)));
-        assert_eq!(scheduler.target(window(1)), None);
+        assert!(!scheduler.windows().contains(&window(1)));
+        assert!(!scheduler.holds().contains_key(&window(1)));
     }
 
     #[test]
     fn queries_report_activity_and_the_current_target() {
         let (from, to) = rects();
         let mut scheduler = TransitionScheduler::new(200);
-        assert!(!scheduler.is_active(window(1)));
-        assert_eq!(scheduler.target(window(1)), None);
+        assert!(scheduler.windows().is_empty());
+        assert!(!scheduler.holds().contains_key(&window(1)));
         scheduler.begin(window(1), from, to);
-        assert!(scheduler.is_active(window(1)));
-        assert_eq!(scheduler.target(window(1)), Some(to));
-        assert_eq!(scheduler.target(window(2)), None);
+        assert!(scheduler.windows().contains(&window(1)));
+        let holds = scheduler.holds();
+        assert_eq!(holds[&window(1)].target, to);
+        assert_eq!(holds[&window(1)].current_rect, from);
+        assert!(!holds.contains_key(&window(2)));
     }
 }
