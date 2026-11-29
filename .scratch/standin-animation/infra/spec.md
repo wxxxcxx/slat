@@ -1,5 +1,7 @@
 # 工具纪律结构保证：仓库级 `.mcp.json` + sed/grep PreToolUse hook
 
+**DEPRECATED（2026-11-29）：hook 拦截机制已全部撤除（含 sed/grep 分支），检索纪律改为 AGENTS.md「代码检索与分析」的提示词引导（优先顺序 + 限时降级）。本文件保留作历史记录，不再更新。`.mcp.json`（serena）仍在役。**
+
 Status: ready-for-human
 Blocked by: none
 Requires: none
