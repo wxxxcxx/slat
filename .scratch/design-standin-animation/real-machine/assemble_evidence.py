@@ -82,7 +82,7 @@ def latest_runs() -> dict[str, dict]:
 def main() -> int:
     scenarios = {}
     for path in sorted(EVIDENCE_DIR.glob("*.json")):
-        if path.name in ("run-summary.json", "perf.json", "defect-standin-rect-rewrite.json"):
+        if path.name in ("run-summary.json", "perf.json", "defect-standin-rect-rewrite.json", "retest-summary.json"):
             continue
         try:
             scenarios[path.stem] = json.loads(path.read_text())
@@ -164,6 +164,7 @@ def main() -> int:
             "id": "standin-rect-rewrite-during-transition",
             "evidence": str(EVIDENCE_DIR / "defect-standin-rect-rewrite.json"),
             "summary": "while a layout transition is running, the stand-in rect reconciliation rewrites the transition cover back to the pre-transition rect about 100ms into the 161ms timeline, then the real window lands at the target: a visible ~480pt bounce followed by a snap",
+            "status": "resolved by #120 (rect-convergence gating): 0 rewrite events across all post-85bdbc38 kit runs; the exemption diagnostic carries the timeline semantics instead",
         },
         "scenarios": {
             name: {

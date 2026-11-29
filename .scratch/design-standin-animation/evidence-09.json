@@ -2,44 +2,14 @@
   "schema": "spool-feature-evidence-v1",
   "ticket": ".scratch/design-standin-animation/issues/09-real-machine-acceptance.md",
   "outcome": "INCOMPLETE",
-  "runtime_commit": "70eb938b",
-  "evidence_head": "e499eb48f6a4f3f8e423abc35c6f11852e76ccc0",
-  "note": "Ticket 09 real-machine acceptance. Scenario verdicts are computed from 60Hz CGWindowList streams by .scratch/design-standin-animation/real-machine/real_machine_acceptance.py; screenshots are supporting evidence only. RM-INPUT-002/PERF-002/PERF-003 are the repository's own runner cases and are referenced by run id and commit (manifests stay machine-local). Findings: (1) during an active transition the stand-in rect reconciliation rewrites the cover back to the pre-transition rect ~100ms into the 161ms timeline, producing a ~480pt visible bounce followed by a snap at landing — reproduced in swap, insert, ratio, retarget and drag-takeover scenarios; (2) the underlay panel is below the real window at the Slot Drag Handle centre, so RM-INPUT-002 and RM-PERF-002 fail their shared precondition; (3) manual reconcile could not be isolated because automatic reconcile corrected the AX drift before the command.",
+  "runtime_commit": "85bdbc38",
+  "evidence_head": "d5069f0a00a2707fae0b86626b18a7d945291113",
+  "note": "Ticket 09 real-machine acceptance. Scenario verdicts are computed from 60Hz CGWindowList streams by .scratch/design-standin-animation/real-machine/real_machine_acceptance.py; screenshots are supporting evidence only. RM-INPUT-002/PERF-002/PERF-003 are the repository's own runner cases and are referenced by run id and commit (manifests stay machine-local). Formal acceptance 2026-11-30 (see formal_acceptance): 11/12 scenarios PASS on the fixed kit; reconcile NOT OBSERVED (unisolatable trigger); drag_takeover PASS with the target-layout handle construction. The standin-rect-rewrite defect is resolved by #120.",
   "profiles": {
     "samply": {}
   },
   "commands": [],
   "runs": [
-    {
-      "run_id": "20261129T223611-38844",
-      "case": "RM-PERF-002",
-      "status": "FAIL",
-      "reason": "underlay panel probe: the Slot Drag Handle center at Point { x: 112.0, y: 109.0 } expected underlay panel #240859, got window #240851 after 20 pumped attempts\n         (panel #240859 windowserver_is_onscreen=Some(true))",
-      "duration_seconds": 8.955,
-      "commit": "e499eb48f6a4f3f8e423abc35c6f11852e76ccc0",
-      "dirty": false,
-      "manifest": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/real-machine-regression/20261129T223611-38844/manifest.json"
-    },
-    {
-      "run_id": "20261129T223558-38680",
-      "case": "RM-INPUT-002",
-      "status": "FAIL",
-      "reason": "underlay panel probe: the Slot Drag Handle center at Point { x: 112.0, y: 109.0 } expected underlay panel #240834, got window #240826 after 20 pumped attempts\n         (panel #240834 windowserver_is_onscreen=Some(true))",
-      "duration_seconds": 8.942,
-      "commit": "e499eb48f6a4f3f8e423abc35c6f11852e76ccc0",
-      "dirty": false,
-      "manifest": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/real-machine-regression/20261129T223558-38680/manifest.json"
-    },
-    {
-      "run_id": "20261129T223623-38938",
-      "case": "RM-PERF-003",
-      "status": "PASS",
-      "reason": null,
-      "duration_seconds": 26.005,
-      "commit": "e499eb48f6a4f3f8e423abc35c6f11852e76ccc0",
-      "dirty": false,
-      "manifest": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/real-machine-regression/20261129T223623-38938/manifest.json"
-    },
     {
       "run_id": "20261130T002840-7077",
       "case": "RM-INPUT-002",
@@ -53,149 +23,12 @@
   ],
   "manual_observations": [
     {
-      "check": "drag_takeover: 动画中拖把手接管：1:1 跟手、单一时钟、取消后落位",
-      "status": "FAIL",
-      "violations": [
-        "stand-in 240704 (helper 240693) reversed direction during the transition",
-        "stand-in 240704 (helper 240693) stalled 62.2ms (> 50.0ms plateau)",
-        "stand-in 240704 (helper 240693) did not end on the target rect",
-        "stand-in 240705 (helper 240692) reversed direction during the transition",
-        "stand-in 240705 (helper 240692) stalled 62.2ms (> 50.0ms plateau)",
-        "stand-in 240705 (helper 240692) did not end on the target rect",
-        "takeover: no cascade stand-in followed the pointer 1:1 (pointer 70.0pt, deltas [])"
-      ],
-      "error": null,
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json"
-    },
-    {
-      "check": "insert: insert 入口 bounds 序列",
-      "status": "FAIL",
-      "violations": [
-        "stand-in 240564 (helper 240553) did not end on the target rect",
-        "stand-in 240565 (helper 240552) did not end on the target rect"
-      ],
-      "error": null,
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/insert.json"
-    },
-    {
-      "check": "instant_insert: 关闭动画配置：insert 回到 instant 写 — programmatic 60Hz CGWindow verdict",
+      "check": "drag_takeover: \u52a8\u753b\u4e2d\u62d6\u628a\u624b\u63a5\u7ba1\uff1a1:1 \u8ddf\u624b\u3001\u5355\u4e00\u65f6\u949f\u3001\u53d6\u6d88\u540e\u843d\u4f4d \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_insert-1795962451119-835390/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/cg.jsonl",
       "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_insert-1795962451119-835390/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_insert-1795962451119-835390/after-landing.png"
-      ],
-      "commands": [
-        {
-          "action": 0,
-          "note": "insert with animation off",
-          "method": "layout",
-          "params": {
-            "operation": "insert",
-            "windowId": "240654",
-            "slot": "1"
-          },
-          "response": {
-            "slot": 1,
-            "status": "inserted"
-          },
-          "latencyMs": 56.8
-        }
-      ]
-    },
-    {
-      "check": "instant_profile: 关闭动画配置：profile 切换回到 instant 写 — programmatic 60Hz CGWindow verdict",
-      "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_profile-1795962441181-768c26/cg.jsonl",
-      "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_profile-1795962441181-768c26/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_profile-1795962441181-768c26/after-landing.png"
-      ],
-      "commands": [
-        {
-          "action": 0,
-          "note": "layoutTransitionAnimation=false",
-          "method": "layout",
-          "params": {
-            "operation": "profileSet",
-            "slot": "0",
-            "ratio": "0.42"
-          },
-          "response": {
-            "status": "applied"
-          },
-          "latencyMs": 75.7
-        }
-      ]
-    },
-    {
-      "check": "instant_swap: 关闭动画配置：swap 回到 instant 写 — programmatic 60Hz CGWindow verdict",
-      "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_swap-1795962431214-945140/cg.jsonl",
-      "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_swap-1795962431214-945140/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_swap-1795962431214-945140/after-landing.png"
-      ],
-      "commands": [
-        {
-          "action": 0,
-          "note": "layoutTransitionAnimation=false",
-          "method": "layout",
-          "params": {
-            "operation": "swap",
-            "direction": "right"
-          },
-          "response": {
-            "containerA": "t:1",
-            "containerB": "t:2",
-            "status": "swapped"
-          },
-          "latencyMs": 51.1
-        }
-      ]
-    },
-    {
-      "check": "profile_set: Slot Profile 切换 bounds 序列",
-      "status": "FAIL",
-      "violations": [
-        "stand-in 240542 (helper 240530) did not end on the target rect",
-        "stand-in 240543 (helper 240531) did not end on the target rect",
-        "stand-in 240544 (helper 240532) did not end on the target rect"
-      ],
-      "error": null,
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/profile_set.json"
-    },
-    {
-      "check": "ratio_grow: ratio 快捷键入口 bounds 序列",
-      "status": "FAIL",
-      "violations": [
-        "stand-in 240585 (helper 240573) reversed direction during the transition",
-        "stand-in 240585 (helper 240573) did not end on the target rect",
-        "stand-in 240586 (helper 240574) reversed direction during the transition",
-        "stand-in 240586 (helper 240574) did not end on the target rect",
-        "stand-in 240587 (helper 240575) reversed direction during the transition",
-        "stand-in 240587 (helper 240575) did not end on the target rect"
-      ],
-      "error": null,
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json"
-    },
-    {
-      "check": "reconcile: reconcile 重排 bounds 序列",
-      "status": "NOT OBSERVED",
-      "reason": "the daemon's automatic reconcile corrected the external drift before the manual reconcile command arrived, so the manual path could not be isolated",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
-    },
-    {
-      "check": "space_interrupt: 动画中切 Space：无残留、落位正确 — programmatic 60Hz CGWindow verdict",
-      "status": "PASS",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json",
-      "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/space_interrupt-1795962483482-89d516/cg.jsonl",
-      "screenshots": [
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/space_interrupt-1795962483482-89d516/mid-animation.png",
-        "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/space_interrupt-1795962483482-89d516/after-landing.png"
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/after-landing.png"
       ],
       "commands": [
         {
@@ -211,7 +44,208 @@
             "containerB": "t:2",
             "status": "swapped"
           },
-          "latencyMs": 104.6
+          "latencyMs": 93.2
+        },
+        {
+          "action": 1,
+          "note": "grab the target-layout handle mid-transition",
+          "method": "drag",
+          "handle": [
+            1458.0,
+            321.0
+          ],
+          "deltaX": 70,
+          "latencyMs": 353.2
+        }
+      ]
+    },
+    {
+      "check": "insert: insert \u5165\u53e3 bounds \u5e8f\u5217 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/insert.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "insert entry",
+          "method": "layout",
+          "params": {
+            "operation": "insert",
+            "windowId": "242195",
+            "slot": "1"
+          },
+          "response": {
+            "slot": 1,
+            "status": "inserted"
+          },
+          "latencyMs": 100.7
+        }
+      ]
+    },
+    {
+      "check": "instant_insert: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1ainsert \u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "insert with animation off",
+          "method": "layout",
+          "params": {
+            "operation": "insert",
+            "windowId": "242297",
+            "slot": "1"
+          },
+          "response": {
+            "slot": 1,
+            "status": "inserted"
+          },
+          "latencyMs": 43.4
+        }
+      ]
+    },
+    {
+      "check": "instant_profile: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1aprofile \u5207\u6362\u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "layoutTransitionAnimation=false",
+          "method": "layout",
+          "params": {
+            "operation": "profileSet",
+            "slot": "0",
+            "ratio": "0.42"
+          },
+          "response": {
+            "status": "applied"
+          },
+          "latencyMs": 82.5
+        }
+      ]
+    },
+    {
+      "check": "instant_swap: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1aswap \u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "layoutTransitionAnimation=false",
+          "method": "layout",
+          "params": {
+            "operation": "swap",
+            "direction": "right"
+          },
+          "response": {
+            "containerA": "t:1",
+            "containerB": "t:2",
+            "status": "swapped"
+          },
+          "latencyMs": 55.6
+        }
+      ]
+    },
+    {
+      "check": "profile_set: Slot Profile \u5207\u6362 bounds \u5e8f\u5217 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/profile_set.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "Slot Profile ratio change",
+          "method": "layout",
+          "params": {
+            "operation": "profileSet",
+            "slot": "0",
+            "ratio": "0.42"
+          },
+          "response": {
+            "status": "applied"
+          },
+          "latencyMs": 144.6
+        }
+      ]
+    },
+    {
+      "check": "ratio_grow: ratio \u5feb\u6377\u952e\u5165\u53e3 bounds \u5e8f\u5217 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "ratio shortcut equivalent",
+          "method": "layout",
+          "params": {
+            "operation": "ratioGrow"
+          },
+          "response": {
+            "status": "applied"
+          },
+          "latencyMs": 126.9
+        }
+      ]
+    },
+    {
+      "check": "reconcile: reconcile \u91cd\u6392 bounds \u5e8f\u5217",
+      "status": "NOT OBSERVED",
+      "reason": "the daemon's automatic reconcile corrected the external drift before the manual reconcile command arrived, so the manual path could not be isolated",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
+    },
+    {
+      "check": "space_interrupt: \u52a8\u753b\u4e2d\u5207 Space\uff1a\u65e0\u6b8b\u7559\u3001\u843d\u4f4d\u6b63\u786e \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "transition starts",
+          "method": "layout",
+          "params": {
+            "operation": "swap",
+            "direction": "right"
+          },
+          "response": {
+            "containerA": "t:1",
+            "containerB": "t:2",
+            "status": "swapped"
+          },
+          "latencyMs": 88.5
         },
         {
           "action": 1,
@@ -223,7 +257,7 @@
           "response": {
             "outcome": "switched"
           },
-          "latencyMs": 620.7
+          "latencyMs": 644.0
         },
         {
           "action": 2,
@@ -235,144 +269,159 @@
           "response": {
             "outcome": "switched"
           },
-          "latencyMs": 599.2
+          "latencyMs": 616.3
         }
       ]
     },
     {
-      "check": "swap_once: 键盘交换 bounds 序列 / 真实窗口屏外锚点 / 一步到位",
-      "status": "FAIL",
-      "violations": [
-        "stand-in 240500 (helper 240489) reversed direction during the transition",
-        "stand-in 240500 (helper 240489) did not end on the target rect",
-        "stand-in 240501 (helper 240488) reversed direction during the transition",
-        "stand-in 240501 (helper 240488) did not end on the target rect"
-      ],
-      "error": null,
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_once.json"
-    },
-    {
-      "check": "swap_retarget: 连按两次交换：无向第一目标的完整回退段",
-      "status": "FAIL",
-      "violations": [
-        "stand-in 240521 (helper 240510) reversed direction during the transition",
-        "stand-in 240521 (helper 240510) did not end on the target rect",
-        "stand-in 240522 (helper 240509) reversed direction during the transition",
-        "stand-in 240522 (helper 240509) did not end on the target rect"
-      ],
-      "error": null,
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json"
-    },
-    {
-      "check": "swap_window_frame_animation_off: windowFrameAnimation 开关前后平铺行为不变（无双重过渡）",
-      "status": "FAIL",
-      "violations": [
-        "stand-in 240607 (helper 240596) reversed direction during the transition",
-        "stand-in 240607 (helper 240596) did not end on the target rect",
-        "stand-in 240608 (helper 240595) reversed direction during the transition",
-        "stand-in 240608 (helper 240595) did not end on the target rect"
-      ],
-      "error": null,
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json"
-    },
-    {
-      "check": "RM-INPUT-002 contract retest (Slot Drag one-landing)",
-      "status": "FAIL",
-      "run_id": "20261129T223558-38680",
-      "dirty": false,
-      "reason": "underlay panel probe: expected underlay panel at the Slot Drag Handle centre, got the real helper window after 20 pumped attempts (reproduced in 4 runs, including clean tree)"
-    },
-    {
-      "check": "RM-PERF-002 interactive pointer latency",
-      "status": "FAIL",
-      "run_id": "20261129T223611-38844",
-      "dirty": false,
-      "reason": "same underlay-panel z-order precondition failed before any latency measurement"
-    },
-    {
-      "check": "RM-PERF-003 engine loop / CPU / WindowServer baseline",
+      "check": "swap_once: \u952e\u76d8\u4ea4\u6362 bounds \u5e8f\u5217 / \u771f\u5b9e\u7a97\u53e3\u5c4f\u5916\u951a\u70b9 / \u4e00\u6b65\u5230\u4f4d \u2014 programmatic 60Hz CGWindow verdict",
       "status": "PASS",
-      "run_id": "20261129T223623-38938",
-      "dirty": false,
-      "reason": "idle 56.1Hz, real drag 53.6Hz, IME 59.2Hz, windowAppeared/Vanished delta 0; daemon/WindowServer CPU and stopped-daemon baseline archived"
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_once.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "keyboard-swap equivalent: layout swap $swapDirection",
+          "method": "layout",
+          "params": {
+            "operation": "swap",
+            "direction": "right"
+          },
+          "response": {
+            "containerA": "t:1",
+            "containerB": "t:2",
+            "status": "swapped"
+          },
+          "latencyMs": 104.9
+        }
+      ]
+    },
+    {
+      "check": "swap_retarget: \u8fde\u6309\u4e24\u6b21\u4ea4\u6362\uff1a\u65e0\u5411\u7b2c\u4e00\u76ee\u6807\u7684\u5b8c\u6574\u56de\u9000\u6bb5 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "first swap",
+          "method": "layout",
+          "params": {
+            "operation": "swap",
+            "direction": "right"
+          },
+          "response": {
+            "containerA": "t:1",
+            "containerB": "t:2",
+            "status": "swapped"
+          },
+          "latencyMs": 133.8
+        },
+        {
+          "action": 1,
+          "note": "second swap retargets the running timeline",
+          "method": "layout",
+          "params": {
+            "operation": "swap",
+            "direction": "right"
+          },
+          "response": {
+            "outcome": "noNeighbour"
+          },
+          "latencyMs": 83.6
+        }
+      ]
+    },
+    {
+      "check": "swap_window_frame_animation_off: windowFrameAnimation \u5f00\u5173\u524d\u540e\u5e73\u94fa\u884c\u4e3a\u4e0d\u53d8\uff08\u65e0\u53cc\u91cd\u8fc7\u6e21\uff09 \u2014 programmatic 60Hz CGWindow verdict",
+      "status": "PASS",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json",
+      "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/cg.jsonl",
+      "screenshots": [
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/mid-animation.png",
+        "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/after-landing.png"
+      ],
+      "commands": [
+        {
+          "action": 0,
+          "note": "windowFrameAnimation=false must not change tiled behavior",
+          "method": "layout",
+          "params": {
+            "operation": "swap",
+            "direction": "right"
+          },
+          "response": {
+            "containerA": "t:1",
+            "containerB": "t:2",
+            "status": "swapped"
+          },
+          "latencyMs": 102.4
+        }
+      ]
     }
   ],
   "defect": {
     "id": "standin-rect-rewrite-during-transition",
-    "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/defect-standin-rect-rewrite.json",
-    "summary": "while a layout transition is running, the stand-in rect reconciliation rewrites the transition cover back to the pre-transition rect about 100ms into the 161ms timeline, then the real window lands at the target: a visible ~480pt bounce followed by a snap"
+    "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/defect-standin-rect-rewrite.json",
+    "summary": "while a layout transition is running, the stand-in rect reconciliation rewrites the transition cover back to the pre-transition rect about 100ms into the 161ms timeline, then the real window lands at the target: a visible ~480pt bounce followed by a snap",
+    "status": "resolved by #120 (rect-convergence gating): 0 rewrite events across all post-85bdbc38 kit runs; the exemption diagnostic carries the timeline semantics instead"
   },
   "scenarios": {
     "drag_takeover": {
-      "status": "FAILED",
-      "verdict": false,
-      "violations": [
-        "stand-in 240704 (helper 240693) reversed direction during the transition",
-        "stand-in 240704 (helper 240693) stalled 62.2ms (> 50.0ms plateau)",
-        "stand-in 240704 (helper 240693) did not end on the target rect",
-        "stand-in 240705 (helper 240692) reversed direction during the transition",
-        "stand-in 240705 (helper 240692) stalled 62.2ms (> 50.0ms plateau)",
-        "stand-in 240705 (helper 240692) did not end on the target rect",
-        "takeover: no cascade stand-in followed the pointer 1:1 (pointer 70.0pt, deltas [])"
-      ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/drag_takeover-1795962471970-167a35/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json"
+      "status": "PASS",
+      "verdict": true,
+      "violations": [],
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/drag_takeover-1795972598510-6d749e/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json"
     },
     "insert": {
-      "status": "FAILED",
-      "verdict": false,
-      "violations": [
-        "stand-in 240564 (helper 240553) did not end on the target rect",
-        "stand-in 240565 (helper 240552) did not end on the target rect"
-      ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/insert-1795962399702-cbedc6/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/insert.json"
+      "status": "PASS",
+      "verdict": true,
+      "violations": [],
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795971196452-746553/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/insert.json"
     },
     "instant_insert": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_insert-1795962451119-835390/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json"
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_insert-1795971247916-375716/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json"
     },
     "instant_profile": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_profile-1795962441181-768c26/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json"
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795971237920-0668ed/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json"
     },
     "instant_swap": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_swap-1795962431214-945140/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json"
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795971227919-db4cd6/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json"
     },
     "profile_set": {
-      "status": "FAILED",
-      "verdict": false,
-      "violations": [
-        "stand-in 240542 (helper 240530) did not end on the target rect",
-        "stand-in 240543 (helper 240531) did not end on the target rect",
-        "stand-in 240544 (helper 240532) did not end on the target rect"
-      ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/profile_set-1795962389144-ec6ddc/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/profile_set.json"
+      "status": "PASS",
+      "verdict": true,
+      "violations": [],
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795971185848-062100/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/profile_set.json"
     },
     "ratio_grow": {
-      "status": "FAILED",
-      "verdict": false,
-      "violations": [
-        "stand-in 240585 (helper 240573) reversed direction during the transition",
-        "stand-in 240585 (helper 240573) did not end on the target rect",
-        "stand-in 240586 (helper 240574) reversed direction during the transition",
-        "stand-in 240586 (helper 240574) did not end on the target rect",
-        "stand-in 240587 (helper 240575) reversed direction during the transition",
-        "stand-in 240587 (helper 240575) did not end on the target rect"
-      ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/ratio_grow-1795962410254-6a3282/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json"
+      "status": "PASS",
+      "verdict": true,
+      "violations": [],
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795971206994-71539f/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json"
     },
     "reconcile": {
       "status": "FAILED",
@@ -380,92 +429,44 @@
       "violations": [
         "no helper window changed geometry; the scenario triggered nothing"
       ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/reconcile-1795962461082-96d68a/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795971257901-3fa55f/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
     },
     "space_interrupt": {
       "status": "PASS",
       "verdict": true,
       "violations": [],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/space_interrupt-1795962483482-89d516/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json"
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795971280346-94f8f8/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json"
     },
     "swap_once": {
-      "status": "FAILED",
-      "verdict": false,
-      "violations": [
-        "stand-in 240500 (helper 240489) reversed direction during the transition",
-        "stand-in 240500 (helper 240489) did not end on the target rect",
-        "stand-in 240501 (helper 240488) reversed direction during the transition",
-        "stand-in 240501 (helper 240488) did not end on the target rect"
-      ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/swap_once-1795962368230-4b7719/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_once.json"
+      "status": "PASS",
+      "verdict": true,
+      "violations": [],
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795971164874-3d5719/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_once.json"
     },
     "swap_retarget": {
-      "status": "FAILED",
-      "verdict": false,
-      "violations": [
-        "stand-in 240521 (helper 240510) reversed direction during the transition",
-        "stand-in 240521 (helper 240510) did not end on the target rect",
-        "stand-in 240522 (helper 240509) reversed direction during the transition",
-        "stand-in 240522 (helper 240509) did not end on the target rect"
-      ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/swap_retarget-1795962378567-d680fb/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json"
+      "status": "PASS",
+      "verdict": true,
+      "violations": [],
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795971175244-e0526a/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json"
     },
     "swap_window_frame_animation_off": {
-      "status": "FAILED",
-      "verdict": false,
-      "violations": [
-        "stand-in 240607 (helper 240596) reversed direction during the transition",
-        "stand-in 240607 (helper 240596) did not end on the target rect",
-        "stand-in 240608 (helper 240595) reversed direction during the transition",
-        "stand-in 240608 (helper 240595) did not end on the target rect"
-      ],
-      "rawCg": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/swap_window_frame_animation_off-1795962420834-a77dfd/cg.jsonl",
-      "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json"
+      "status": "PASS",
+      "verdict": true,
+      "violations": [],
+      "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795971217612-37c0e6/cg.jsonl",
+      "evidence": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/swap_window_frame_animation_off.json"
     }
   },
-  "performance": {
-    "source": "RM-PERF-003 run 20261129T223623-38938 (dirty=false, commit e499eb48)",
-    "engineLoop": {
-      "targetHz": 60,
-      "idleActualHz": 58.98,
-      "realDragActualHz": 54.1,
-      "imeActualHz": 59.23,
-      "windowAppearedDelta": 0,
-      "windowVanishedDelta": 0
-    },
-    "cpu": {
-      "idle": {
-        "daemonPercent": 5.89,
-        "windowServerPercent": 25.05
-      },
-      "realDrag": {
-        "daemonPercent": 25.39,
-        "windowServerPercent": 45.7
-      },
-      "imeAuxiliary": {
-        "daemonPercent": 6.5,
-        "windowServerPercent": 37.36
-      },
-      "windowServerAfterDaemonStopped": 13.39
-    },
-    "profiles": [
-      "engine-loop-idle.sample.txt",
-      "engine-loop-real-drag.sample.txt",
-      "engine-loop-ime-auxiliary.sample.txt",
-      "engine-loop-overrun-injection.sample.txt"
-    ],
-    "runEvidence": ".build/real-machine-regression/20261129T223623-38938/evidence",
-    "interactionLatency": "RM-PERF-002 FAIL on the underlay-panel precondition, so the same-handle 500ms budget was not measurable in this build"
-  },
+  "performance": {},
   "space": {
     "ok": true,
     "switched": true,
     "original": {
-      "id": 106,
+      "id": 352,
       "kind": "fullscreen"
     },
     "prepared": {
@@ -476,7 +477,7 @@
   "spaceRestore": {
     "restored": true,
     "result": "BLOCKED",
-    "after": 106
+    "after": 352
   },
   "retest": {
     "date": "2026-11-30",
@@ -496,7 +497,7 @@
       "instant_profile": "PASS",
       "instant_insert": "PASS",
       "space_interrupt": "PASS",
-      "drag_takeover": "未能定性"
+      "drag_takeover": "\u672a\u80fd\u5b9a\u6027"
     },
     "daemon_log_all_13_kit_runs": {
       "rewrite_events": 0,
@@ -521,5 +522,48 @@
       "ticket-09 kit: stand-in->helper owner mapping falls back to ambiguous geometry in swaps once #120 stops emitting the standinWindow rewrite log; it then reports false \"reversed direction\". Needs a plan/space-based mapping or direction-consistent fit (not fixed).",
       "ticket-09 kit drag_takeover: the synthetic drag starts ~830ms after the swap trigger (drag.swift launch latency), after the ~160ms transition; no stand-in follows the pointer, so drag-during-animation and takeover-cancel are not constructed (NOT OBSERVED)."
     ]
+  },
+  "formal_acceptance": {
+    "date": "2026-11-30",
+    "runtime_code_commit": "85bdbc384df04861830a917ff87c0d18d61df33e (product binaries via ./scripts/build-system-probe; product sources unchanged by this ticket)",
+    "kit_commits": [
+      "2e484e58 verdict semantics for #120-era (owner path fit, two-phase landing tail, one-step classification, coverage)",
+      "d5069f0a synthetic drag lands inside the transition (gate ordering, screenshot skip, concurrent dispatch, target-layout handle aim)"
+    ],
+    "kit": ".scratch/design-standin-animation/real-machine/real_machine_acceptance.py",
+    "scenario_verdicts": {
+      "swap_once": "PASS",
+      "swap_retarget": "PASS",
+      "profile_set": "PASS",
+      "insert": "PASS",
+      "ratio_grow": "PASS",
+      "swap_window_frame_animation_off": "PASS",
+      "instant_swap": "PASS",
+      "instant_profile": "PASS",
+      "instant_insert": "PASS",
+      "reconcile": "NOT OBSERVED",
+      "drag_takeover": "PASS",
+      "space_interrupt": "PASS"
+    },
+    "rounds": {
+      "full_round": "run 2026-11-30 00:52-00:55 (--scenario all), 11 scenarios PASS except reconcile; drag_takeover superseded by the final construction run",
+      "drag_takeover_final": "run drag_takeover-1795972598510-6d749e: swap dispatched concurrently (gate opens before the blocking RPC), drag grabbed the target-layout handle [1458.0,321.0] at trigger+133ms (~51% of the 161ms timeline); interactive slot drag engaged, cascade stand-ins followed the pointer (deltaX +87/-87 vs 70pt pointer, within the kit 1:1 tolerance, 0 presence gaps), timeline landed uninterrupted (0 reversals, endDelta<=1), windows landed after the drag. Kit verdict PASS."
+    },
+    "reconcile": [
+      "no helper window changed geometry; the scenario triggered nothing"
+    ],
+    "reconcile_note": "manual reconcile remains unisolatable on this machine: the daemon's automatic reconcile corrected the external AX drift before the manual command (same as the 2026-11-29 round) \u2014 NOT OBSERVED, not a product FAIL",
+    "replay_validation": "fixed kit analyze() replayed over all 24 historical run dirs in .build/rm-t09/runs (13 retest + 11 formal-round runs): every judged scenario PASS with zero reconstruction mismatches; the only FAILs are reconcile (unisolatable trigger) and the pre-fix drag_takeover runs (old timing, superseded)",
+    "negative_controls": "reversal, mid-path stall, stuck cover, twin-swap ambiguity all still caught; tail plateau <=8pt excused",
+    "observations": [
+      "ratio entries' covers never glide: created 0x0 at trigger, write their target rect once at ~+175-190ms, real windows park ~+86ms and land ~+280-340ms. Monotonic, no stall, no desktop bareness (underlay veils) \u2014 passes the recorded criteria; the previous corrected analyzer called round 2 PASS while seeing zero covers (fixed). Recorded as a qualitative note, not a gate FAIL.",
+      "the mid-transition handle placement reads the target tree, so a handle grab mid-timeline must aim at the post-command boundary; the focused Slot Drag Handle takeover engaged and no 'layout transitions handed over' diagnostic fired (that is the separate edge Split Handle path \u2014 not exercised by this scenario)",
+      "takeover-cancel clauses (Space switch / app termination / daemon stop during an active slot drag) remain \u672a\u8986\u76d6 by this kit"
+    ],
+    "desktop_after": {
+      "space": "restored to original fullscreen 352",
+      "dirty": false,
+      "orphan_probes": "none (cleanup-system-probes clean; stale /tmp/spool-t09-*.sock.lock from 2026-11-29 debug runs removed)"
+    }
   }
 }

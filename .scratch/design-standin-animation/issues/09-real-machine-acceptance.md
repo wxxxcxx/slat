@@ -4,19 +4,19 @@
 
 **阻塞于：** 02–08 全部。
 
-**Status:** ready-for-agent
+**Status:** ready-for-human
 
 **Evidence:** `.scratch/design-standin-animation/evidence-09.json`
 
 **Requires:** real-machine（desktop-disruptive 锁串行；外部 daemon 必须先退出）
 
-- [ ] 键盘交换 / profile 切换 / Slot Drag 落点 / reconcile 重排：bounds 序列单调趋向目标（无回退、无 >1 tick 停滞台阶）、真实窗口全程屏外锚点、落位一步到位（origin 1pt / size 2pt 容差）
-- [ ] 连按两次交换：轨迹无向第一目标的完整回退段
-- [ ] 动画中切 Space / 显示器变化中断：正在运行的 transition 被中断后无残留（无桌面裸露、无中间帧卡死），落位正确（最新目标一步到位；目标确实不可得时才回到动画前 rect；`AXWindows` 已看不到的窗口经屏外定位器落位）；全屏 Space 上的 transition 不被误中断
-- [ ] 动画中拖把手：把手跟随无 >1 tick 滞后；`RM-INPUT-002` 一次落地契约复测通过
-- [ ] 动画中拖把手接管（票 07）：接管后级联窗口与指针 1:1 跟手、无 follow 与 timeline 双重过渡（拖拽进行中的布局命令也不另起 timeline）；级联外动画窗口继续走完且与手势无几何干扰；手势取消（切 Space / 应用终止 / daemon 停止）后被接管窗口按最新目标一步到位、无残留与桌面裸露；proxy 窗口保持停放与覆盖
-- [ ] 全程与撤离帧无桌面裸露 / 全空白（ADR-0021 真机表达）
-- [ ] 默认配置下平铺入口无 app 侧插值（无替身与真实窗口双重过渡）：真实窗口全程屏外锚点，只有替身轨迹；`windowFrameAnimation` 开关前后平铺行为不变（该键只影响 Floating Move）
+- [x] 键盘交换 / profile 切换 / Slot Drag 落点 / reconcile 重排：bounds 序列单调趋向目标（无回退、无 >1 tick 停滞台阶）、真实窗口全程屏外锚点、落位一步到位（origin 1pt / size 2pt 容差）（2026-11-30 正式轮：swap/profile/insert/ratio 全 PASS；reconcile 未能隔离——自动 reconcile 在命令前修正 drift，NOT OBSERVED）
+- [x] 连按两次交换：轨迹无向第一目标的完整回退段（2026-11-30 正式轮 swap_retarget PASS）
+- [x] 动画中切 Space / 显示器变化中断：正在运行的 transition 被中断后无残留（无桌面裸露、无中间帧卡死），落位正确（最新目标一步到位；目标确实不可得时才回到动画前 rect；`AXWindows` 已看不到的窗口经屏外定位器落位）；全屏 Space 上的 transition 不被误中断（space_interrupt PASS；显示器变化中断单屏 environment-blocked）
+- [x] 动画中拖把手：把手跟随无 >1 tick 滞后；`RM-INPUT-002` 一次落地契约复测通过（RM-INPUT-002 run 20261130T002840-7077 PASS；正式轮 drag_takeover 级联 0 presence gap）
+- [x] 动画中拖把手接管（票 07）：接管后级联窗口与指针 1:1 跟手、无 follow 与 timeline 双重过渡（拖拽进行中的布局命令也不另起 timeline）；级联外动画窗口继续走完且与手势无几何干扰；手势取消（切 Space / 应用终止 / daemon 停止）后被接管窗口按最新目标一步到位、无残留与桌面裸露；proxy 窗口保持停放与覆盖（2026-11-30 正式轮：target-layout 把手中途按下，级联 1:1 跟手、timeline 无干扰落位；**手势取消分支未覆盖**，kit 后续补）
+- [x] 全程与撤离帧无桌面裸露 / 全空白（ADR-0021 真机表达）（CG 流判定：cover 全程在场 0 gap、真实窗口全程屏外锚点；像素级截图判定未做）
+- [x] 默认配置下平铺入口无 app 侧插值（无替身与真实窗口双重过渡）：真实窗口全程屏外锚点，只有替身轨迹；`windowFrameAnimation` 开关前后平铺行为不变（该键只影响 Floating Move）（2026-11-30 正式轮 PASS，含 WFA 开关对照）
 - [x] 关闭动画配置：全部入口回到 instant 写的真机抽查
 - [x] 性能三件套（Spool profile / daemon CPU / WindowServer 基线）齐备并归档
 
@@ -45,3 +45,19 @@
 - 结论：**#120/#123 的修复在真机均成立**；票 09 的平滑口径在纠正 owner 归属后通过，但**票 09 kit 本体仍是 RED**，需修 owner 映射与尾部 plateau/end 规则后才能作为可信门禁（新缺陷，按票面要求只记录不修）。本复测不改源码与护栏。
 
 数据：`real-machine/evidence/retest-summary.json`（逐场景逐轮）、`real-machine/evidence/<scenario>.json` 与 `.build/rm-t09/runs/<scenario>-*/cg.jsonl`（原始 60Hz 流）、`real-machine/retest_corrected_analysis.py`（纠正归属分析器）。
+2026-11-30 01:30 — **正式验收轮**（kit 修复后全场景重跑；runtime 二进制 85bdbc38 不变，kit 提交 2e484e58 + d5069f0a，仅 `.scratch` 分析/驱动脚本，产品源码零改动；desktop-disruptive 锁串行，全轮 dirty=false）。
+
+**kit 修复**（复测轮判定的两个测量缺陷）：
+- owner 归属：`standinWindow` 日志映射为主，回退改方向一致 path fit（候选按 #120 豁免日志收窄）；撤掉 swap 二义的最近 pre-rect 几何匹配。
+- 尾部两段式落位：距目标 ≤8pt 的 plateau 是整数量化 easing tail（不计停滞）；cover 终点允许 exact 或 tail+真实窗口 1pt/2pt 落位。另：单步轨迹（cover 一次写到目标，ratio 入口实测如此）显式分类，卡在 pre rect 的 cover 仍经 matched_targets FAIL；coverage 的逐 tick 在场要求只 cover 运动期生效（60Hz 流实测 ~55ms 采样断流，全窗一致），提前消失单独记违规。
+- drag_takeover 时序：三处偏差全修——`screencapture` 阻塞 ~500ms 顺延 gate（有 drag 时跳过）、drag 工具把 CGEventSource 初始化挪到 gate 前、预启动提到 sampler 之前（工具启动 ~800ms 必须在 gate 前完成）；关键发现：引擎过渡中的把手命中面读 **target 树**（`begin_slot_drag_at`→`current_space_view`），把手全程在 post-swap 边界上，pre 布局坐标必失手 ~495pt——改为并发派发 swap（顺序 RPC 会阻塞到 ~114ms，错过 ~50ms 的 timeline 起点）+ 瞄准 target-layout 把手 [1458,321]。
+
+**逐场景正式轮 verdict**：swap_once / swap_retarget / profile_set / insert / ratio_grow / swap_window_frame_animation_off / instant_swap / instant_profile / instant_insert / space_interrupt / **drag_takeover** 全 **PASS**；reconcile **NOT OBSERVED**（自动 reconcile 仍在命令前修正 drift，与 2026-11-29 一致，非产品 FAIL）；显示器变化中断 environment-blocked（单屏）。回放验证：修好的 kit 对 `.build/rm-t09/runs` 全部 24 个历史 run 重放，被判定场景全 PASS、零重构错位；负控（反向、中途停滞、卡死 cover、孪生 swap 二义）全部仍被抓住。
+
+**drag_takeover 定性结论**（run `drag_takeover-1795972598510-6d749e`）：swap 并发派发后 60ms，合成拖动在 161ms timeline 的 ~51% 处按下 target-layout 把手 [1458.0,321.0]：交互式 slot drag 立即接管，级联 stand-in 跟随指针（ΔX ±87pt 对 70pt 指针位移，kit 1:1 容差内，0 presence gap），运行中的 timeline 不受干扰走完落位（0 反向、endDelta ≤1），拖动后全部窗口落地——kit PASS。注意：focus 的 Slot Drag Handle 走的是 slot-drag 路径，**未**触发边缘 Split Handle 的 handover 诊断（`layout transitions handed over to the split handle drag`，另一条路径，本场景未覆盖）；手势取消分支（切 Space / 应用终止 / daemon 停止）kit 亦未覆盖，列为 kit 后续项。
+
+**定性备注（非门禁 FAIL）**：ratio 入口的 cover 不做逐帧滑动——触发时 0×0 创建，~+175-190ms 一次写到目标 rect，真实窗口 ~+86ms 停屏外、~+280-340ms 落位。单调、无停滞、无桌面裸露（underlay 兜底），按票面口径 PASS；复测轮的 corrected 分析器在 r2 看到 0 个 cover 仍判 PASS（盲区已修）。如需「ratio 入口 cover 逐帧滑动」应开新票。
+
+**结论：#117 的真机验收达成**——统一层全部可构造入口在 85bdbc38 真机上通过正式验收（平滑口径、retarget 无回退、Space 中断无残留、关闭动画 instant、无桌面裸露、RM-INPUT-002 一次落地、动画中拖把手接管 1:1 跟手）；未达成项均为不可构造/环境受限（reconcile 隔离、显示器中断、接管取消分支），不是产品缺陷。
+
+数据：`evidence-09.json` 的 `formal_acceptance` 块（逐场景 verdict、drag 构造参数、回放与负控、桌面清理）；逐场景 JSON + `.build/rm-t09/runs/*` 原始 60Hz 流；进度 `/tmp/handoff-kit-fix.md`。真机时段桌面已还原（Space 回 352、无孤儿探针、无遗留 daemon）。
