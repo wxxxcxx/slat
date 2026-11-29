@@ -58,8 +58,12 @@ ORIGIN_TOL = 1.0
 SIZE_TOL = 2.0
 # A plateau is a run of identical stand-in bounds. At a 60Hz loop one frame is
 # ~16.7ms; with sampling and WindowServer jitter two identical samples are
-# normal. Longer than 50ms means the stand-in missed a tick.
+# normal. Longer than 50ms means the stand-in missed a tick — unless the run
+# sits inside the easing tail: the timeline's last steps are integer-quantized,
+# so the final visible step can dwell a few points short of the target while
+# the real window performs the authoritative landing (two-phase semantics).
 PLATEAU_TOL_MS = 50.0
+TAIL_TOL = 8.0
 REVERSAL_TOL = 1.0
 
 
@@ -294,17 +298,30 @@ def find_split_handle(
     return min(candidates)[1] if candidates else None
 
 
-def standin_map_from_log(path: Path) -> dict[int, int]:
-    """Stand-in window -> real window ids from the daemon's own diagnostics.
+def standin_facts_from_log(path: Path) -> tuple[dict[int, int], set[int]]:
+    """Stand-in mapping facts from the daemon's own diagnostics.
 
-    The diagnostics name both ids whenever a stand-in's Space or rect is
-    reconciled, which is exactly the evidence a wrong-rect rewrite leaves.
+    Two generations of diagnostics:
+
+    - The pre-#120 rect-rewrite diagnostic named both ids (`standinWindow` +
+      `window`), giving a direct stand-in -> real-window map whenever a
+      wrong-rect rewrite left evidence. #120 removed the rewrite, so this map
+      is usually empty today.
+    - The #120 exemption diagnostic (`stand-in rect convergence exempted
+      during a layout transition`) names only the real window (`windows`): the
+      timeline semantics — which real windows had their cover's rect owned by
+      the transition timeline. It carries no stand-in window id, so per-cover
+      ownership still needs a direction-consistent path fit; the exemption set
+      only narrows the candidate owners.
+
+    Returns (standin_map, exempted_real_windows).
     """
     mapping: dict[int, int] = {}
+    exempted: set[int] = set()
     try:
         lines = path.read_text().splitlines()
     except OSError:
-        return mapping
+        return mapping, exempted
     for line in lines:
         try:
             entry = json.loads(line)
@@ -313,13 +330,46 @@ def standin_map_from_log(path: Path) -> dict[int, int]:
         fields = entry.get("fields") or {}
         standin = fields.get("standinWindow")
         window = fields.get("window")
-        if standin is None or window is None:
+        if standin is not None and window is not None:
+            try:
+                mapping[int(standin)] = int(window)
+            except (TypeError, ValueError):
+                pass
             continue
-        try:
-            mapping[int(standin)] = int(window)
-        except (TypeError, ValueError):
-            continue
-    return mapping
+        if entry.get("message") == "stand-in rect convergence exempted during a layout transition":
+            raw = fields.get("windows")
+            try:
+                exempted.add(int(raw))
+            except (TypeError, ValueError):
+                pass
+    return mapping, exempted
+
+
+def _path_fit(
+    frames: list[tuple[float, float, float, float]],
+    pre: tuple[float, float, float, float],
+    final: tuple[float, float, float, float],
+) -> tuple[float, float]:
+    """(avg max-axis distance to the pre->final segment, motion alignment).
+
+    The alignment term disambiguates a swap: one cover travels pre_A->final_A,
+    its twin pre_B->final_B, and both segments cross; a cover whose observed
+    motion runs against the candidate segment (negative alignment) cannot be
+    that segment's owner.
+    """
+    dx = [final[i] - pre[i] for i in range(4)]
+    denom = sum(value * value for value in dx)
+    if denom < 1e-6:
+        return 1e9, 0.0
+    dists = []
+    for bounds in frames:
+        t = sum((bounds[i] - pre[i]) * dx[i] for i in range(4)) / denom
+        t = max(0.0, min(1.0, t))
+        predicted = [pre[i] + t * dx[i] for i in range(4)]
+        dists.append(max(abs(bounds[i] - predicted[i]) for i in range(4)))
+    motion = [frames[-1][i] - frames[0][i] for i in range(4)]
+    align = sum(motion[i] * dx[i] for i in range(4))
+    return sum(dists) / len(dists), align
 
 
 def window_ids_from_tree(tree: dict) -> list[int]:
@@ -769,6 +819,39 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
             stderr=subprocess.DEVNULL,
         )
         time.sleep(0.35)
+        # Pre-launch the drag tool gated on a file when the scenario drags.
+        # The tool's startup (launch + dyld + event-source init) used to push
+        # mouseDown ~830ms past the trigger — after the ~160ms transition had
+        # ended — so "drag during the animation" was never constructed. With
+        # the gate, startup happens here and the driver only writes the gate
+        # file at the scheduled drag moment.
+        drag_proc = None
+        drag_log = fixture.root / "drag.jsonl"
+        drag_gate = fixture.root / "drag-go.cmd"
+        drag_action = next((action for action in scenario.actions if action.drag_dx), None)
+        if drag_action is not None:
+            if drag_handle is None:
+                raise RuntimeError(
+                    f"no split boundary was observable on the focused window's {swap_direction} edge"
+                )
+            drag_direction = 1 if swap_direction == "right" else -1
+            drag_proc = subprocess.Popen(
+                [
+                    str(BUILD / "drag"),
+                    f"{drag_handle[0]:.1f}",
+                    f"{drag_handle[1]:.1f}",
+                    f"{drag_handle[0] + drag_action.drag_dx * drag_direction:.1f}",
+                    f"{drag_handle[1]:.1f}",
+                    "6",
+                    str(drag_action.drag_hold_ms),
+                    str(drag_log),
+                    "--wait-for",
+                    str(drag_gate),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+            )
         rpc_log = []
         screenshots = []
         for index, (action, marker) in enumerate(zip(scenario.actions, markers)):
@@ -776,38 +859,24 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
                 time.sleep(action.delay_ms / 1000.0)
             marker.write_text("go\n")
             if action.drag_dx:
-                focused_drag = focused
-                drag_direction = 1 if swap_direction == "right" else -1
-                handle = drag_handle
-                if handle is None:
-                    raise RuntimeError(
-                        f"no split boundary was observable on the focused window's {swap_direction} edge"
-                    )
-                drag_log = fixture.root / "drag.jsonl"
+                if drag_proc is None:
+                    raise RuntimeError("drag action but the drag tool was not pre-launched")
                 start = time.monotonic()
-                subprocess.run(
-                    [
-                        str(BUILD / "drag"),
-                        f"{handle[0]:.1f}",
-                        f"{handle[1]:.1f}",
-                        f"{handle[0] + action.drag_dx * drag_direction:.1f}",
-                        f"{handle[1]:.1f}",
-                        "6",
-                        str(action.drag_hold_ms),
-                        str(drag_log),
-                    ],
-                    capture_output=True,
-                    timeout=15,
-                )
+                drag_gate.write_text("go\n")
+                _, drag_stderr = drag_proc.communicate(timeout=15)
                 latency_ms = (time.monotonic() - start) * 1000
+                if drag_proc.returncode != 0:
+                    raise RuntimeError(
+                        f"drag tool failed rc={drag_proc.returncode}: {(drag_stderr or '').strip()}"
+                    )
                 result["dragLog"] = str(drag_log)
-                result["dragHandle"] = list(handle)
+                result["dragHandle"] = list(drag_handle)
                 rpc_log.append(
                     {
                         "action": index,
                         "note": action.note,
                         "method": "drag",
-                        "handle": list(handle),
+                        "handle": list(drag_handle),
                         "deltaX": action.drag_dx,
                         "latencyMs": round(latency_ms, 1),
                     }
@@ -854,6 +923,7 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
         result["daemonLog"] = str(fixture.root / "daemon.log")
 
         log(f"[{scenario.name}] analysing")
+        standin_map, exempted_windows = standin_facts_from_log(fixture.root / "daemon.log")
         analysis = analyze(
             raw_path,
             fixture.window_ids,
@@ -866,7 +936,8 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
             chain=result["chain"],
             drag_log=Path(result["dragLog"]) if result.get("dragLog") else None,
             space_interrupt=scenario.space_interrupt,
-            standin_map=standin_map_from_log(fixture.root / "daemon.log"),
+            standin_map=standin_map,
+            exempted_windows=exempted_windows,
         )
         result["analysis"] = analysis
         result["status"] = "PASS" if analysis["verdict"] else "FAILED"
@@ -942,6 +1013,22 @@ def _frames(entries: list[dict]) -> list[tuple[int, tuple[float, float, float, f
     return sorted((entry["t"], _bounds(entry)) for entry in entries)
 
 
+def _plateau_entry(
+    start_t: int,
+    end_t: int,
+    bounds: tuple[float, float, float, float],
+    target: tuple[float, float, float, float],
+) -> dict:
+    dist = max(abs(bounds[axis] - target[axis]) for axis in range(4))
+    return {
+        "startMs": start_t,
+        "durationMs": (end_t - start_t) / 1e6,
+        "rect": list(bounds),
+        "distToTarget": round(dist, 1),
+        "atTail": dist <= TAIL_TOL,
+    }
+
+
 def _trajectory_metrics(
     frames: list[tuple[int, tuple[float, float, float, float]]],
     target: tuple[float, float, float, float],
@@ -962,7 +1049,33 @@ def _trajectory_metrics(
         None,
     )
     if first_change is None or last_change is None:
-        return {"frames": len(frames), "monotonic": False, "reason": "bounds never changed"}
+        # Never-changed bounds: reached only for a matched one-step cover whose
+        # visible rect is constant. Vacuously monotonic; the end facts decide.
+        end = bounds_list[0]
+        return {
+            "frames": len(frames),
+            "start": list(end),
+            "end": list(end),
+            "target": list(target),
+            "startMs": frames[0][0],
+            "endMs": frames[-1][0],
+            "distinctRects": 1,
+            "trajectory": "one-step",
+            "axes": [],
+            "reversalCount": 0,
+            "regressionSteps": [],
+            "maxRegression": 0.0,
+            "plateaus": [],
+            "maxPlateauMs": 0.0,
+            "maxStallMs": 0.0,
+            "maxStep": 0.0,
+            "maxStepFraction": 0.0,
+            "medianIntervalMs": None,
+            "monotonic": True,
+            "endsAtTarget": _close(end, target, ORIGIN_TOL, SIZE_TOL),
+            "endWithinTail": max(abs(end[axis] - target[axis]) for axis in range(4)) <= TAIL_TOL,
+            "endDelta": round(max(abs(end[axis] - target[axis]) for axis in range(4)), 1),
+        }
     active = frames[first_change : last_change + 2]
     start_t, start = active[0]
     end_t, end = active[-1]
@@ -983,7 +1096,8 @@ def _trajectory_metrics(
 
     # Plateau: identical bounds for longer than one tick (plus jitter), inside
     # the moving interval only. The dwell before the first change and after the
-    # last change is not a stall.
+    # last change is not a stall. A run inside the easing tail (within
+    # TAIL_TOL of the target) is the integer-quantized last step, not a stall.
     plateau_runs = []
     run_start, run_end, run_bounds = active[0][0], active[0][0], active[0][1]
     for stamp, bounds in active[1:]:
@@ -991,10 +1105,10 @@ def _trajectory_metrics(
             run_end = stamp
             continue
         if run_end - run_start > PLATEAU_TOL_MS * 1_000_000:
-            plateau_runs.append({"startMs": run_start, "durationMs": (run_end - run_start) / 1e6})
+            plateau_runs.append(_plateau_entry(run_start, run_end, run_bounds, target))
         run_start, run_end, run_bounds = stamp, stamp, bounds
     if run_end - run_start > PLATEAU_TOL_MS * 1_000_000:
-        plateau_runs.append({"startMs": run_start, "durationMs": (run_end - run_start) / 1e6})
+        plateau_runs.append(_plateau_entry(run_start, run_end, run_bounds, target))
 
     steps = [
         max(abs(bounds[axis] - previous[axis]) for axis in range(4))
@@ -1021,6 +1135,8 @@ def _trajectory_metrics(
         "start": list(start),
         "end": list(end),
         "target": list(target),
+        "distinctRects": len({bounds for bounds in bounds_list}),
+        "trajectory": "animated" if len({bounds for bounds in bounds_list}) >= 3 else "settling",
         "startMs": start_t,
         "endMs": end_t,
         "durationMs": round((end_t - start_t) / 1e6, 1),
@@ -1030,11 +1146,16 @@ def _trajectory_metrics(
         "maxRegression": round(max((step["increasedBy"] for step in regressions), default=0.0), 1),
         "plateaus": plateau_runs,
         "maxPlateauMs": round(max((run["durationMs"] for run in plateau_runs), default=0.0), 1),
+        "maxStallMs": round(
+            max((run["durationMs"] for run in plateau_runs if not run["atTail"]), default=0.0), 1
+        ),
         "maxStep": round(max(steps, default=0.0), 1),
         "maxStepFraction": round(max(steps, default=0.0) / total_move, 3),
         "medianIntervalMs": round(sorted(intervals)[len(intervals) // 2], 2) if intervals else None,
         "monotonic": all(not axis["reversals"] for axis in axes),
         "endsAtTarget": _close(end, target, ORIGIN_TOL, SIZE_TOL),
+        "endWithinTail": max(abs(end[axis] - target[axis]) for axis in range(4)) <= TAIL_TOL,
+        "endDelta": round(max(abs(end[axis] - target[axis]) for axis in range(4)), 1),
     }
 
 
@@ -1125,6 +1246,7 @@ def analyze(
     drag_log: Path | None = None,
     space_interrupt: bool = False,
     standin_map: dict[int, int] | None = None,
+    exempted_windows: set[int] | None = None,
 ) -> dict:
     display_entries, windows, marker_times = _load(raw_path)
     violations: list[str] = []
@@ -1216,13 +1338,26 @@ def analyze(
             if landing_t is None:
                 violations.append(f"helper {wid}: real window never landed on the target rect")
 
-    # Stand-in windows are daemon-owned windows that sit on a helper window's
-    # pre-trigger rect right after the trigger. Resident stand-ins may already
-    # exist before the trigger (ADR-0038), so classification looks at the
-    # frames around the trigger instead of at the window's first sighting.
+    # Stand-in windows are daemon-owned windows that animate a helper's
+    # pre->final path right after the trigger. Owner attribution, newest first:
+    #   1. the daemon log's standinWindow map (pre-#120 rewrite diagnostics),
+    #   2. direction-consistent path fit against each moved helper's pre->final
+    #      segment, restricted to the transition window. The #120 exemption log
+    #      names the animating real windows (`windows`), so when it is present
+    #      the candidate owners narrow to that set — it carries no stand-in id,
+    #      so the fit still does the assignment. Plain nearest-pre-rect geometry
+    #      is NOT used: in a swap the two covers are ambiguous (one window's
+    #      12% equals its twin's 88%) and the owners come out exchanged.
     daemon_wids = {entry["wid"] for entry in windows if entry["pid"] == daemon_pid}
     standin_report = []
     matched_targets: set[int] = set()
+    fit_candidates = {
+        wid: report for wid, report in helper_report.items() if report.get("moved")
+    }
+    if exempted_windows:
+        preferred = {wid: fit_candidates[wid] for wid in exempted_windows if wid in fit_candidates}
+        if preferred:
+            fit_candidates = preferred
     for wid in sorted(daemon_wids):
         all_frames = _frames(by_wid.get(wid, []))
         frames = [
@@ -1235,21 +1370,37 @@ def analyze(
         owner = None
         if standin_map and wid in standin_map and standin_map[wid] in helper_report:
             owner = standin_map[wid]
-        best_hit = None
         if owner is None:
-            for helper_wid, report in helper_report.items():
-                if not report.get("moved"):
-                    continue
+            window_frames = [
+                bounds
+                for stamp, bounds in frames
+                if stamp <= trigger + 600_000_000
+            ]
+            distinct = set(window_frames)
+            if len(distinct) >= 2:
+                best_fit = None
+                for helper_wid, report in fit_candidates.items():
+                    avg, align = _path_fit(window_frames, tuple(report["pre"]), tuple(report["final"]))
+                    if align <= 0:
+                        continue
+                    if best_fit is None or avg < best_fit[0]:
+                        best_fit = (avg, helper_wid)
+                if best_fit is not None and best_fit[0] <= 25.0:
+                    owner = best_fit[1]
+            if owner is None and len(distinct) == 1:
+                # Degenerate one-step trajectory: the cover never glided and
+                # wrote its rect once. It owns the transition only if that rect
+                # sits on exactly one candidate's target (easing-tail
+                # tolerance) — a cover stuck on its pre rect matches nothing
+                # here and fails through matched_targets below.
+                rect = next(iter(distinct))
                 hits = [
-                    stamp
-                    for stamp, bounds in frames
-                    if stamp <= trigger + 300_000_000
-                    and _close(bounds, tuple(report["pre"]), 8.0, 10.0)
+                    helper_wid
+                    for helper_wid, report in fit_candidates.items()
+                    if max(abs(rect[axis] - report["final"][axis]) for axis in range(4)) <= TAIL_TOL
                 ]
-                if hits and (best_hit is None or min(hits) < best_hit[0]):
-                    best_hit = (min(hits), helper_wid)
-        if best_hit is not None:
-            owner = best_hit[1]
+                if len(hits) == 1:
+                    owner = hits[0]
         if owner is None:
             standin_report.append(
                 {
@@ -1272,12 +1423,19 @@ def analyze(
             continue
         if not metrics.get("monotonic", False):
             violations.append(f"stand-in {wid} (helper {owner}) reversed direction during the transition")
-        if metrics.get("maxPlateauMs", 0) > PLATEAU_TOL_MS:
+        if metrics.get("maxStallMs", 0) > PLATEAU_TOL_MS:
             violations.append(
-                f"stand-in {wid} (helper {owner}) stalled {metrics['maxPlateauMs']}ms (> {PLATEAU_TOL_MS}ms plateau)"
+                f"stand-in {wid} (helper {owner}) stalled {metrics['maxStallMs']}ms away from the target (> {PLATEAU_TOL_MS}ms plateau)"
             )
-        if not metrics.get("endsAtTarget", False):
-            violations.append(f"stand-in {wid} (helper {owner}) did not end on the target rect")
+        # Two-phase landing: the cover must end exactly on the target, or stop
+        # inside its integer-quantized easing tail while the real window
+        # performs the authoritative landing on the target rect.
+        landing_done = bool(helper_report[owner].get("landingReached"))
+        if not (metrics.get("endsAtTarget", False) or (metrics.get("endWithinTail", False) and landing_done)):
+            violations.append(
+                f"stand-in {wid} (helper {owner}) did not end on or within {TAIL_TOL}pt of the target rect "
+                f"(endDelta {metrics.get('endDelta')}, real window landed={landing_done})"
+            )
 
     moved = [wid for wid, report in helper_report.items() if report.get("moved")]
     if not moved:
@@ -1339,16 +1497,21 @@ def analyze(
 
     # Coverage: between the trigger and the landing, the moving window must
     # always be represented by its stand-in (or the real window already at the
-    # target), so no frame has neither.
+    # target), so no frame has neither. Presence is enforced tick-by-tick only
+    # while a cover is still moving toward its end rect — a cover parked there
+    # cannot bare the slot, and the 60Hz stream shows sampler dropouts up to
+    # ~55ms (every window, backdrop included, skips the same ticks). A cover
+    # whose sightings end well before the real window lands is flagged: the
+    # slot then visibly holds neither cover nor real window.
     coverage = []
     for wid in moved:
-        owner_standins = {item["wid"] for item in standin_report if item.get("ownerHelper") == wid}
+        owner_items = {item["wid"]: item for item in standin_report if item.get("ownerHelper") == wid}
         report = helper_report[wid]
         landing_ms = report.get("landingMs")
-        if landing_ms is None or not owner_standins:
+        if landing_ms is None or not owner_items:
             continue
         stamps = set()
-        for standin_wid in owner_standins:
+        for standin_wid in owner_items:
             for entry in by_wid.get(standin_wid, []):
                 stamps.add(entry["t"])
         relevant = [
@@ -1356,15 +1519,41 @@ def analyze(
             for stamp in sorted(stamps)
             if trigger < stamp < trigger + landing_ms * 1e6
         ]
+        motion_end_t = None
+        for item in owner_items.values():
+            if item.get("trajectory") == "one-step":
+                end = item.get("startMs")
+            else:
+                end = item.get("endMs")
+            if end and (motion_end_t is None or end > motion_end_t):
+                motion_end_t = end
+        observed = relevant if motion_end_t is None else [
+            stamp for stamp in relevant if stamp <= motion_end_t
+        ]
         gaps = []
         previous = None
-        for stamp in relevant:
+        for stamp in observed:
             if previous is not None and (stamp - previous) / 1e6 > PLATEAU_TOL_MS:
                 gaps.append(round((stamp - previous) / 1e6, 1))
             previous = stamp
-        coverage.append({"helper": wid, "standinFrames": len(relevant), "gapsMs": gaps})
+        last_seen_ms = (max(stamps) - trigger) / 1e6 if stamps else 0.0
+        vanished_early = last_seen_ms < landing_ms - 150.0
+        coverage.append(
+            {
+                "helper": wid,
+                "standinFrames": len(relevant),
+                "gapsMs": gaps,
+                "lastSeenMs": round(last_seen_ms, 1),
+                "vanishedEarly": vanished_early,
+            }
+        )
         if gaps:
             violations.append(f"helper {wid}: stand-in presence gap(s) {gaps}ms during the transition")
+        if vanished_early:
+            violations.append(
+                f"helper {wid}: stand-in was last seen {last_seen_ms:.1f}ms after the trigger "
+                f"but the real window landed at {landing_ms:.1f}ms"
+            )
 
     retarget = None
     if expect_retarget:

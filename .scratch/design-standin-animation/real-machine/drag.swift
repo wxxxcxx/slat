@@ -1,12 +1,20 @@
 // Left-button drag through the HID event tap, with per-step timestamps.
 //
 // usage:
-//   drag <x1> <y1> <x2> <y2> <steps> <hold-ms> [log.jsonl]
+//   drag <x1> <y1> <x2> <y2> <steps> <hold-ms> [log.jsonl] [--wait-for <path>]
 //
 // Posts mouseDown at (x1,y1), interpolates to (x2,y2) over `steps` moves paced
 // at ~16ms, holds, then posts mouseUp. Each posted point is logged with the
 // same uptime clock the CG sampler uses, so "the stand-in followed the pointer
 // within one tick" is a computed fact.
+//
+// With --wait-for, the tool performs its expensive startup (process launch,
+// dyld, CoreGraphics event-source init — hundreds of ms on first launch)
+// immediately, then spins on the gate path until it appears. The driver
+// pre-launches it before the transition trigger and creates the gate file at
+// the scheduled drag moment, so mouseDown lands within the ~160ms transition
+// instead of ~800ms after it. If the gate never appears within 10s the tool
+// exits 3 instead of dragging at an arbitrary later time.
 
 import CoreGraphics
 import Foundation
@@ -18,19 +26,36 @@ guard args.count >= 7,
       let x1 = Double(args[1]), let y1 = Double(args[2]),
       let x2 = Double(args[3]), let y2 = Double(args[4]),
       let steps = Int(args[5]), let holdMs = Int(args[6]) else {
-    FileHandle.standardError.write(Data("usage: drag <x1> <y1> <x2> <y2> <steps> <hold-ms> [log]\n".utf8))
+    FileHandle.standardError.write(Data("usage: drag <x1> <y1> <x2> <y2> <steps> <hold-ms> [log] [--wait-for <path>]\n".utf8))
     exit(2)
+}
+
+var waitPath: String? = nil
+if args.count >= 9, args[args.count - 2] == "--wait-for" {
+    waitPath = args[args.count - 1]
 }
 
 var logHandle: FileHandle?
 if args.count > 7 {
-    FileManager.default.createFile(atPath: args[7], contents: nil)
-    logHandle = FileHandle(forWritingAtPath: args[7])
+    let logPath = waitPath != nil ? args[args.count - 4] : args[7]
+    FileManager.default.createFile(atPath: logPath, contents: nil)
+    logHandle = FileHandle(forWritingAtPath: logPath)
 }
 func logPoint(_ event: String, _ point: CGPoint) {
     guard let logHandle else { return }
     let line = "{\"event\":\"\(event)\",\"t\":\(now()),\"x\":\(point.x),\"y\":\(point.y)}\n"
     try? logHandle.write(contentsOf: Data(line.utf8))
+}
+
+if let waitPath {
+    let deadline = DispatchTime.now().uptimeNanoseconds + 10_000_000_000
+    while !FileManager.default.fileExists(atPath: waitPath) {
+        if DispatchTime.now().uptimeNanoseconds > deadline {
+            FileHandle.standardError.write(Data("gate \(waitPath) never appeared\n".utf8))
+            exit(3)
+        }
+        usleep(500)
+    }
 }
 
 let source = CGEventSource(stateID: .hidSystemState)
