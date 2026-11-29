@@ -2148,6 +2148,102 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
     );
 }
 
+/// #120 / spec.md "抑制记诊断，不静默": skipping rect convergence for an
+/// animating cover is a deliberate suppression, so it is announced in the same
+/// shape as the transition and drag suppression diagnostics (one `Notice` with
+/// `windows` and `reason`). The announcement is episode-scoped: a second
+/// reconcile mid-transition does not repeat it, and after the landing clears
+/// the animation the mark is dropped so the next transition announces again.
+#[test]
+fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let diagnostics = scenario.diagnostics.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    let exemptions = || {
+        diagnostics
+            .events()
+            .borrow()
+            .iter()
+            .filter(|event| {
+                event.message == "stand-in rect convergence exempted during a layout transition"
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(100);
+
+    // The reconcile that consumes the park's Dirty Mark exempts both animating
+    // covers from rect convergence and says so once per window.
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    let first_pass = exemptions();
+    assert_eq!(
+        first_pass.len(),
+        2,
+        "one exemption Notice per animating window: {:?}",
+        first_pass
+    );
+    let mut exempted = first_pass
+        .iter()
+        .filter_map(|event| event.fields.get("windows").cloned())
+        .collect::<Vec<_>>();
+    exempted.sort();
+    assert_eq!(exempted, vec!["1".to_owned(), "2".to_owned()]);
+    for event in &first_pass {
+        assert_eq!(
+            event.fields.get("reason").map(String::as_str),
+            Some("the layout transition timeline owns the animating cover's rect until landing"),
+            "the exemption is filterable by reason"
+        );
+        assert_eq!(event.level, spool_domain::DiagnosticLevel::Notice);
+    }
+
+    // Still mid-transition: the exemption keeps repeating internally, but the
+    // diagnostic does not flood a per-tick reconcile.
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert_eq!(
+        exemptions().len(),
+        2,
+        "the exemption is announced once per episode, not once per reconcile"
+    );
+
+    // The landing ends the animation; no exemption is announced for it, and
+    // the per-window mark is dropped.
+    host.advance_transitions_by(100);
+    assert!(host.presentation.is_idle());
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert_eq!(exemptions().len(), 2, "the landing is not an exemption");
+
+    // A second transition is a new episode: the same windows announce again.
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(100);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert_eq!(
+        exemptions().len(),
+        4,
+        "a later animation episode reports its own exemption"
+    );
+}
+
 fn axis_value(rect: Rect, axis: &str) -> f64 {
     match axis {
         "x" => rect.origin.x,

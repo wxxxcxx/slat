@@ -117,6 +117,13 @@ pub(crate) struct StandInSpaceReconciler {
     /// so a few generations are expected and only bound the escalation; a
     /// readable membership resets the count.
     space_read_failures: BTreeMap<WindowId, u32>,
+    /// Animating covers whose rect-convergence exemption has already been
+    /// announced this animation episode. The exemption repeats on every
+    /// reconcile until the landing, but the diagnostic must not: one Notice per
+    /// window per episode, matching the "no per-tick diagnostic flood" rule the
+    /// drag and transition diagnostics follow. Entries are pruned once the
+    /// window is no longer animated, so a later transition announces again.
+    rect_exemptions_reported: BTreeSet<WindowId>,
 }
 
 impl StandInSpaceReconciler {
@@ -124,6 +131,7 @@ impl StandInSpaceReconciler {
         self.pending.clear();
         self.rect_deviations.clear();
         self.space_read_failures.clear();
+        self.rect_exemptions_reported.clear();
     }
 }
 
@@ -196,6 +204,17 @@ where
                     .iter()
                     .any(|(presented_id, _)| presented_id == window_id)
         });
+        // The exemption Notice is episode-scoped too: keep the mark only while
+        // the window still animates and is presented, so the next transition
+        // announces its own exemption instead of inheriting this one.
+        self.standin_space
+            .rect_exemptions_reported
+            .retain(|window_id| {
+                animated.contains(window_id)
+                    && presented
+                        .iter()
+                        .any(|(presented_id, _)| presented_id == window_id)
+            });
         // Same rule for the Space-read episode: a window whose stand-in is no
         // longer presented starts from zero when one is presented again.
         self.standin_space
@@ -313,6 +332,15 @@ where
             // landing. There is no stable rect to compare against, and writing
             // the remembered one would fight the timeline — so this pass makes
             // no rect observation at all. Landing restores a comparable rect.
+            // Spec.md requires a suppression to stay visible, so the exemption
+            // is announced once per episode rather than every tick.
+            if self
+                .standin_space
+                .rect_exemptions_reported
+                .insert(window_id)
+            {
+                self.report_standin_rect_exemption(window_id);
+            }
             return RectObservation::Unreadable;
         }
         let Some(expected_rect) = self.cached_rebuild_rect(window_id, expected_space) else {
@@ -670,6 +698,24 @@ where
         fields.insert("reason".into(), reason.to_string());
         fields.insert("consecutiveFailures".into(), failures.to_string());
         self.report_standin_space(level, message, fields);
+    }
+
+    /// One Notice per animation episode for a cover whose rect convergence was
+    /// skipped. The exemption is deliberate (the timeline owns the rect), so it
+    /// must be filterable by message and window, in the same shape as the
+    /// transition and drag suppression diagnostics.
+    fn report_standin_rect_exemption(&self, window_id: WindowId) {
+        let mut fields = BTreeMap::new();
+        fields.insert("windows".into(), window_id.0.to_string());
+        fields.insert(
+            "reason".into(),
+            "the layout transition timeline owns the animating cover's rect until landing".into(),
+        );
+        self.report_standin_space(
+            DiagnosticLevel::Notice,
+            "stand-in rect convergence exempted during a layout transition",
+            fields,
+        );
     }
 
     fn standin_space_fields(
