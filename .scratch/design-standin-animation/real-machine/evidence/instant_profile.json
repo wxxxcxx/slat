@@ -1,0 +1,248 @@
+{
+  "scenario": "instant_profile",
+  "description": "animation off: profile switch is an instant write",
+  "status": "PASS",
+  "focusedWindowId": "241716",
+  "statusLatenciesMs": [
+    16.261707999987607,
+    16.620083999995927,
+    16.749582999992185
+  ],
+  "chain": [
+    241714,
+    241715,
+    241716
+  ],
+  "daemonPid": 3264,
+  "helperPid": 3228,
+  "layoutFocusedWindowId": 241714,
+  "swapDirection": "right",
+  "focusedIndex": 0,
+  "screenshots": [
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/mid-animation.png",
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/after-landing.png"
+  ],
+  "commands": [
+    {
+      "action": 0,
+      "note": "layoutTransitionAnimation=false",
+      "method": "layout",
+      "params": {
+        "operation": "profileSet",
+        "slot": "0",
+        "ratio": "0.42"
+      },
+      "response": {
+        "status": "applied"
+      },
+      "latencyMs": 86.6
+    }
+  ],
+  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47/daemon.log",
+  "analysis": {
+    "verdict": true,
+    "violations": [],
+    "trigger": 1518065869367791,
+    "helpers": {
+      "241714": {
+        "moved": true,
+        "pre": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "final": [
+          12,
+          46,
+          600,
+          898
+        ],
+        "anchor": [
+          12,
+          46,
+          600,
+          898
+        ],
+        "anchorOffscreen": false,
+        "anchorConstant": true,
+        "visibleIntermediateFrames": [],
+        "changeCount": 1,
+        "changes": [
+          {
+            "t": 1518065899755708,
+            "from": [
+              12,
+              46,
+              484,
+              898
+            ],
+            "to": [
+              12,
+              46,
+              600,
+              898
+            ]
+          }
+        ],
+        "landingMs": 30.4,
+        "landingReached": true
+      },
+      "241715": {
+        "moved": true,
+        "pre": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "final": [
+          624,
+          46,
+          834,
+          550
+        ],
+        "anchor": [
+          624,
+          46,
+          834,
+          550
+        ],
+        "anchorOffscreen": false,
+        "anchorConstant": true,
+        "visibleIntermediateFrames": [],
+        "changeCount": 1,
+        "changes": [
+          {
+            "t": 1518065948737916,
+            "from": [
+              507,
+              46,
+              950,
+              550
+            ],
+            "to": [
+              624,
+              46,
+              834,
+              550
+            ]
+          }
+        ],
+        "landingMs": 79.4,
+        "landingReached": true
+      },
+      "241716": {
+        "moved": true,
+        "pre": [
+          507,
+          609,
+          950,
+          336
+        ],
+        "final": [
+          624,
+          609,
+          834,
+          336
+        ],
+        "anchor": [
+          507,
+          609,
+          834,
+          336
+        ],
+        "anchorOffscreen": false,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [
+          [
+            507,
+            609,
+            834,
+            336
+          ],
+          [
+            507,
+            609,
+            834,
+            336
+          ]
+        ],
+        "changeCount": 2,
+        "changes": [
+          {
+            "t": 1518065948649083,
+            "from": [
+              507,
+              609,
+              950,
+              336
+            ],
+            "to": [
+              507,
+              609,
+              834,
+              336
+            ]
+          },
+          {
+            "t": 1518065962385666,
+            "from": [
+              507,
+              609,
+              834,
+              336
+            ],
+            "to": [
+              624,
+              609,
+              834,
+              336
+            ]
+          }
+        ],
+        "landingMs": 93.0,
+        "landingReached": true
+      }
+    },
+    "standins": [
+      {
+        "wid": 241721,
+        "kind": "daemon-window-unmatched",
+        "frames": 159,
+        "firstInWindow": [
+          1438,
+          936,
+          8,
+          8
+        ]
+      },
+      {
+        "wid": 241723,
+        "kind": "daemon-window-unmatched",
+        "frames": 159,
+        "firstInWindow": [
+          6,
+          40,
+          1009,
+          910
+        ]
+      },
+      {
+        "wid": 241724,
+        "kind": "daemon-window-unmatched",
+        "frames": 159,
+        "firstInWindow": [
+          0,
+          0,
+          1470,
+          956
+        ]
+      }
+    ],
+    "mode": "instant"
+  },
+  "violations": [],
+  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_profile-1795969212478-e5ab47"
+}

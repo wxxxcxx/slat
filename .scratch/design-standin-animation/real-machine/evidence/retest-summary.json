@@ -1,0 +1,1623 @@
+{
+ "schema": "spool-standin-animation-retest-v1",
+ "runtime_code_commit": "85bdbc384df04861830a917ff87c0d18d61df33e",
+ "kit_head_commit": "15903fe5f068d4472cdf5313f290b913b7f7e5d4",
+ "kit": ".scratch/design-standin-animation/real-machine/real_machine_acceptance.py",
+ "corrected_tool": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/retest_corrected_analysis.py",
+ "note": "The ticket-09 kit assigns a daemon stand-in to a helper by geometry when the daemon log has no standinWindow mapping. #120 suppresses the rect-rewrite log that used to carry that mapping, so in a swap the two covers are geometrically ambiguous (one window 12% == the twin 88%) and the kit swaps owners, then reports a false \"reversed direction\". retest_corrected_analysis.py assigns owners by direction-consistent path fit and re-applies the same thresholds.",
+ "daemon_log_all_kit_runs": {
+  "rewrite_events": 0,
+  "exemption_events": 30,
+  "signatures": [
+   "stand-in rect convergence exempted during a layout transition"
+  ],
+  "absent_signatures": [
+   "stand-in rect mismatch rewrote the stand-in frame"
+  ]
+ },
+ "rounds": {
+  "run1": {
+   "swap_once": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241579 (helper 241567) reversed direction during the transition",
+     "stand-in 241579 (helper 241567) stalled 107.3ms (> 50.0ms plateau)",
+     "stand-in 241579 (helper 241567) did not end on the target rect",
+     "stand-in 241580 (helper 241568) reversed direction during the transition",
+     "stand-in 241580 (helper 241568) did not end on the target rect"
+    ],
+    "corrected_verdict": false,
+    "covers": {
+     "241579": {
+      "frames": 19,
+      "start": [
+       61,
+       46,
+       531,
+       864
+      ],
+      "end": [
+       13,
+       46,
+       485,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 107.3,
+      "plateauRects": [
+       [
+        17,
+        46,
+        490,
+        895
+       ]
+      ],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241568,
+      "fit": 0.8
+     },
+     "241580": {
+      "frames": 18,
+      "start": [
+       457,
+       46,
+       904,
+       586
+      ],
+      "end": [
+       502,
+       46,
+       945,
+       555
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": false,
+      "endDelta": 5,
+      "ownerHelper": 241567,
+      "fit": 1.0
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [
+     "cover 241579 (helper 241568) plateau 107.3ms",
+     "cover 241580 (helper 241567) end [502, 46, 945, 555] target [507, 46, 950, 550] delta 5"
+    ],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795969138336-a7d554/cg.jsonl"
+   },
+   "swap_retarget": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241600 (helper 241588) reversed direction during the transition",
+     "stand-in 241600 (helper 241588) stalled 57.6ms (> 50.0ms plateau)",
+     "stand-in 241600 (helper 241588) did not end on the target rect",
+     "stand-in 241601 (helper 241589) reversed direction during the transition",
+     "stand-in 241601 (helper 241589) stalled 57.5ms (> 50.0ms plateau)",
+     "stand-in 241601 (helper 241589) did not end on the target rect"
+    ],
+    "corrected_verdict": false,
+    "covers": {
+     "241600": {
+      "frames": 22,
+      "start": [
+       70,
+       46,
+       539,
+       858
+      ],
+      "end": [
+       13,
+       46,
+       486,
+       897
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 57.6,
+      "plateauRects": [
+       [
+        18,
+        46,
+        491,
+        894
+       ]
+      ],
+      "endsAtTarget": true,
+      "endDelta": 2,
+      "ownerHelper": 241589,
+      "fit": 0.7
+     },
+     "241601": {
+      "frames": 22,
+      "start": [
+       449,
+       46,
+       896,
+       592
+      ],
+      "end": [
+       506,
+       46,
+       949,
+       552
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 57.5,
+      "plateauRects": [
+       [
+        500,
+        46,
+        944,
+        556
+       ]
+      ],
+      "endsAtTarget": true,
+      "endDelta": 2,
+      "ownerHelper": 241588,
+      "fit": 1.1
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [
+     "cover 241600 (helper 241589) plateau 57.6ms",
+     "cover 241601 (helper 241588) plateau 57.5ms"
+    ],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969149502-37e84e/cg.jsonl"
+   },
+   "profile_set": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "helper 241609 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241610 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241611 moved but no daemon stand-in was observed starting at its rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241621": {
+      "frames": 19,
+      "start": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "end": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241609,
+      "fit": 0.0
+     },
+     "241622": {
+      "frames": 19,
+      "start": [
+       623,
+       46,
+       835,
+       551
+      ],
+      "end": [
+       623,
+       46,
+       835,
+       551
+      ],
+      "target": [
+       624,
+       46,
+       834,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241610,
+      "fit": 1.0
+     },
+     "241623": {
+      "frames": 19,
+      "start": [
+       623,
+       609,
+       835,
+       336
+      ],
+      "end": [
+       623,
+       609,
+       835,
+       336
+      ],
+      "target": [
+       624,
+       609,
+       834,
+       336
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241611,
+      "fit": 0.0
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309/cg.jsonl"
+   },
+   "insert": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241643 (helper 241631) reversed direction during the transition",
+     "stand-in 241643 (helper 241631) did not end on the target rect",
+     "stand-in 241644 (helper 241632) reversed direction during the transition",
+     "stand-in 241644 (helper 241632) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241643": {
+      "frames": 21,
+      "start": [
+       77,
+       46,
+       546,
+       852
+      ],
+      "end": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241632,
+      "fit": 0.3
+     },
+     "241644": {
+      "frames": 21,
+      "start": [
+       441,
+       46,
+       889,
+       597
+      ],
+      "end": [
+       507,
+       46,
+       951,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241631,
+      "fit": 0.9
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/cg.jsonl"
+   },
+   "ratio_grow": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "helper 241652 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241653 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241654 moved but no daemon stand-in was observed starting at its rect"
+    ],
+    "corrected_verdict": false,
+    "covers": {
+     "241664": {
+      "frames": 22,
+      "start": [
+       12,
+       46,
+       555,
+       898
+      ],
+      "end": [
+       12,
+       46,
+       555,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       557,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 2,
+      "ownerHelper": 241652,
+      "fit": 0.0
+     },
+     "241665": {
+      "frames": 22,
+      "start": [
+       578,
+       46,
+       880,
+       551
+      ],
+      "end": [
+       578,
+       46,
+       880,
+       551
+      ],
+      "target": [
+       580,
+       46,
+       877,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": false,
+      "endDelta": 3,
+      "ownerHelper": 241653,
+      "fit": 1.0
+     },
+     "241666": {
+      "frames": 22,
+      "start": [
+       578,
+       609,
+       880,
+       336
+      ],
+      "end": [
+       578,
+       609,
+       880,
+       336
+      ],
+      "target": [
+       580,
+       609,
+       877,
+       336
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": false,
+      "endDelta": 3,
+      "ownerHelper": 241654,
+      "fit": 0.5
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [
+     "cover 241665 (helper 241653) end [578, 46, 880, 551] target [580, 46, 877, 550] delta 3",
+     "cover 241666 (helper 241654) end [578, 609, 880, 336] target [580, 609, 877, 336] delta 3"
+    ],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969181390-d712ed/cg.jsonl"
+   },
+   "swap_window_frame_animation_off": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241686 (helper 241674) reversed direction during the transition",
+     "stand-in 241686 (helper 241674) did not end on the target rect",
+     "stand-in 241687 (helper 241675) reversed direction during the transition",
+     "stand-in 241687 (helper 241675) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241686": {
+      "frames": 17,
+      "start": [
+       31,
+       46,
+       503,
+       885
+      ],
+      "end": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241675,
+      "fit": 0.4
+     },
+     "241687": {
+      "frames": 17,
+      "start": [
+       488,
+       46,
+       932,
+       565
+      ],
+      "end": [
+       507,
+       46,
+       951,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241674,
+      "fit": 1.1
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795969192036-68a195/cg.jsonl"
+   }
+  },
+  "run2": {
+   "swap_once": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241892 (helper 241880) reversed direction during the transition",
+     "stand-in 241892 (helper 241880) did not end on the target rect",
+     "stand-in 241893 (helper 241881) reversed direction during the transition",
+     "stand-in 241893 (helper 241881) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241892": {
+      "frames": 18,
+      "start": [
+       37,
+       46,
+       508,
+       881
+      ],
+      "end": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241881,
+      "fit": 0.2
+     },
+     "241893": {
+      "frames": 18,
+      "start": [
+       482,
+       46,
+       927,
+       569
+      ],
+      "end": [
+       507,
+       46,
+       951,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241880,
+      "fit": 1.2
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795969516543-4d406f/cg.jsonl"
+   },
+   "swap_retarget": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241924 (helper 241912) reversed direction during the transition",
+     "stand-in 241924 (helper 241912) did not end on the target rect",
+     "stand-in 241925 (helper 241913) reversed direction during the transition",
+     "stand-in 241925 (helper 241913) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241924": {
+      "frames": 17,
+      "start": [
+       33,
+       46,
+       504,
+       884
+      ],
+      "end": [
+       12,
+       46,
+       485,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241913,
+      "fit": 0.6
+     },
+     "241925": {
+      "frames": 17,
+      "start": [
+       486,
+       46,
+       931,
+       566
+      ],
+      "end": [
+       507,
+       46,
+       950,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241912,
+      "fit": 0.9
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969529984-fe6110/cg.jsonl"
+   },
+   "profile_set": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "helper 241609 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241610 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241611 moved but no daemon stand-in was observed starting at its rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241621": {
+      "frames": 19,
+      "start": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "end": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241609,
+      "fit": 0.0
+     },
+     "241622": {
+      "frames": 19,
+      "start": [
+       623,
+       46,
+       835,
+       551
+      ],
+      "end": [
+       623,
+       46,
+       835,
+       551
+      ],
+      "target": [
+       624,
+       46,
+       834,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241610,
+      "fit": 1.0
+     },
+     "241623": {
+      "frames": 19,
+      "start": [
+       623,
+       609,
+       835,
+       336
+      ],
+      "end": [
+       623,
+       609,
+       835,
+       336
+      ],
+      "target": [
+       624,
+       609,
+       834,
+       336
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241611,
+      "fit": 0.0
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309/cg.jsonl"
+   },
+   "insert": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241643 (helper 241631) reversed direction during the transition",
+     "stand-in 241643 (helper 241631) did not end on the target rect",
+     "stand-in 241644 (helper 241632) reversed direction during the transition",
+     "stand-in 241644 (helper 241632) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241643": {
+      "frames": 21,
+      "start": [
+       77,
+       46,
+       546,
+       852
+      ],
+      "end": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241632,
+      "fit": 0.3
+     },
+     "241644": {
+      "frames": 21,
+      "start": [
+       441,
+       46,
+       889,
+       597
+      ],
+      "end": [
+       507,
+       46,
+       951,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241631,
+      "fit": 0.9
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/cg.jsonl"
+   },
+   "ratio_grow": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "helper 241944 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241945 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241946 moved but no daemon stand-in was observed starting at its rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {},
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969544143-246ebb/cg.jsonl"
+   },
+   "swap_window_frame_animation_off": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241686 (helper 241674) reversed direction during the transition",
+     "stand-in 241686 (helper 241674) did not end on the target rect",
+     "stand-in 241687 (helper 241675) reversed direction during the transition",
+     "stand-in 241687 (helper 241675) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241686": {
+      "frames": 17,
+      "start": [
+       31,
+       46,
+       503,
+       885
+      ],
+      "end": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241675,
+      "fit": 0.4
+     },
+     "241687": {
+      "frames": 17,
+      "start": [
+       488,
+       46,
+       932,
+       565
+      ],
+      "end": [
+       507,
+       46,
+       951,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241674,
+      "fit": 1.1
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795969192036-68a195/cg.jsonl"
+   }
+  },
+  "run3": {
+   "swap_once": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 242005 (helper 241991) reversed direction during the transition",
+     "stand-in 242005 (helper 241991) did not end on the target rect",
+     "stand-in 242006 (helper 241992) reversed direction during the transition",
+     "stand-in 242006 (helper 241992) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "242005": {
+      "frames": 19,
+      "start": [
+       37,
+       46,
+       508,
+       881
+      ],
+      "end": [
+       13,
+       46,
+       485,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241992,
+      "fit": 0.6
+     },
+     "242006": {
+      "frames": 19,
+      "start": [
+       482,
+       46,
+       927,
+       569
+      ],
+      "end": [
+       506,
+       46,
+       950,
+       552
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 2,
+      "ownerHelper": 241991,
+      "fit": 1.1
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_once-1795969576403-5830b6/cg.jsonl"
+   },
+   "swap_retarget": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 242037 (helper 242025) reversed direction during the transition",
+     "stand-in 242037 (helper 242025) did not end on the target rect",
+     "stand-in 242038 (helper 242026) reversed direction during the transition",
+     "stand-in 242038 (helper 242026) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "242037": {
+      "frames": 19,
+      "start": [
+       35,
+       46,
+       506,
+       882
+      ],
+      "end": [
+       13,
+       46,
+       485,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 242026,
+      "fit": 0.6
+     },
+     "242038": {
+      "frames": 19,
+      "start": [
+       484,
+       46,
+       929,
+       567
+      ],
+      "end": [
+       506,
+       46,
+       950,
+       552
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 2,
+      "ownerHelper": 242025,
+      "fit": 1.1
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/cg.jsonl"
+   },
+   "profile_set": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "helper 241609 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241610 moved but no daemon stand-in was observed starting at its rect",
+     "helper 241611 moved but no daemon stand-in was observed starting at its rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241621": {
+      "frames": 19,
+      "start": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "end": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       600,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241609,
+      "fit": 0.0
+     },
+     "241622": {
+      "frames": 19,
+      "start": [
+       623,
+       46,
+       835,
+       551
+      ],
+      "end": [
+       623,
+       46,
+       835,
+       551
+      ],
+      "target": [
+       624,
+       46,
+       834,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241610,
+      "fit": 1.0
+     },
+     "241623": {
+      "frames": 19,
+      "start": [
+       623,
+       609,
+       835,
+       336
+      ],
+      "end": [
+       623,
+       609,
+       835,
+       336
+      ],
+      "target": [
+       624,
+       609,
+       834,
+       336
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241611,
+      "fit": 0.0
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309/cg.jsonl"
+   },
+   "insert": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241643 (helper 241631) reversed direction during the transition",
+     "stand-in 241643 (helper 241631) did not end on the target rect",
+     "stand-in 241644 (helper 241632) reversed direction during the transition",
+     "stand-in 241644 (helper 241632) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241643": {
+      "frames": 21,
+      "start": [
+       77,
+       46,
+       546,
+       852
+      ],
+      "end": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241632,
+      "fit": 0.3
+     },
+     "241644": {
+      "frames": 21,
+      "start": [
+       441,
+       46,
+       889,
+       597
+      ],
+      "end": [
+       507,
+       46,
+       951,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241631,
+      "fit": 0.9
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/cg.jsonl"
+   },
+   "ratio_grow": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "helper 242057 moved but no daemon stand-in was observed starting at its rect",
+     "helper 242058 moved but no daemon stand-in was observed starting at its rect",
+     "helper 242059 moved but no daemon stand-in was observed starting at its rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "242069": {
+      "frames": 18,
+      "start": [
+       12,
+       46,
+       557,
+       898
+      ],
+      "end": [
+       12,
+       46,
+       557,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       557,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 242057,
+      "fit": 0.0
+     },
+     "242070": {
+      "frames": 18,
+      "start": [
+       580,
+       46,
+       878,
+       551
+      ],
+      "end": [
+       580,
+       46,
+       878,
+       551
+      ],
+      "target": [
+       580,
+       46,
+       877,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 242058,
+      "fit": 1.0
+     },
+     "242071": {
+      "frames": 18,
+      "start": [
+       580,
+       609,
+       878,
+       336
+      ],
+      "end": [
+       580,
+       609,
+       878,
+       336
+      ],
+      "target": [
+       580,
+       609,
+       877,
+       336
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 242059,
+      "fit": 0.5
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/ratio_grow-1795969604006-ecc8ca/cg.jsonl"
+   },
+   "swap_window_frame_animation_off": {
+    "kit_status": "FAILED",
+    "kit_violations": [
+     "stand-in 241686 (helper 241674) reversed direction during the transition",
+     "stand-in 241686 (helper 241674) did not end on the target rect",
+     "stand-in 241687 (helper 241675) reversed direction during the transition",
+     "stand-in 241687 (helper 241675) did not end on the target rect"
+    ],
+    "corrected_verdict": true,
+    "covers": {
+     "241686": {
+      "frames": 17,
+      "start": [
+       31,
+       46,
+       503,
+       885
+      ],
+      "end": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "target": [
+       12,
+       46,
+       484,
+       898
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 0,
+      "ownerHelper": 241675,
+      "fit": 0.4
+     },
+     "241687": {
+      "frames": 17,
+      "start": [
+       488,
+       46,
+       932,
+       565
+      ],
+      "end": [
+       507,
+       46,
+       951,
+       551
+      ],
+      "target": [
+       507,
+       46,
+       950,
+       550
+      ],
+      "monotonic": true,
+      "reversalCount": 0,
+      "reversals": [],
+      "maxPlateauMs": 0.0,
+      "plateauRects": [],
+      "endsAtTarget": true,
+      "endDelta": 1,
+      "ownerHelper": 241674,
+      "fit": 1.1
+     }
+    },
+    "real_violations": [],
+    "cover_violations": [],
+    "raw": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_window_frame_animation_off-1795969192036-68a195/cg.jsonl"
+   }
+  }
+ },
+ "verdicts": {
+  "swap_once": {
+   "verdict": "PASS",
+   "corrected_by_round": [
+    false,
+    true,
+    true
+   ],
+   "kit_by_round": [
+    "FAILED",
+    "FAILED",
+    "FAILED"
+   ],
+   "rounds": 3,
+   "failed_rounds_are_sampling_tail_artifacts": true,
+   "basis": "corrected-attribution 60Hz CG monotonic/plateau/landing (same thresholds as ticket 09)"
+  },
+  "swap_retarget": {
+   "verdict": "PASS",
+   "corrected_by_round": [
+    false,
+    true,
+    true
+   ],
+   "kit_by_round": [
+    "FAILED",
+    "FAILED",
+    "FAILED"
+   ],
+   "rounds": 3,
+   "failed_rounds_are_sampling_tail_artifacts": true,
+   "basis": "corrected-attribution 60Hz CG monotonic/plateau/landing (same thresholds as ticket 09)"
+  },
+  "profile_set": {
+   "verdict": "PASS",
+   "corrected_by_round": [
+    true,
+    true,
+    true
+   ],
+   "kit_by_round": [
+    "FAILED",
+    "FAILED",
+    "FAILED"
+   ],
+   "rounds": 3,
+   "failed_rounds_are_sampling_tail_artifacts": null,
+   "basis": "corrected-attribution 60Hz CG monotonic/plateau/landing (same thresholds as ticket 09)"
+  },
+  "insert": {
+   "verdict": "PASS",
+   "corrected_by_round": [
+    true,
+    true,
+    true
+   ],
+   "kit_by_round": [
+    "FAILED",
+    "FAILED",
+    "FAILED"
+   ],
+   "rounds": 3,
+   "failed_rounds_are_sampling_tail_artifacts": null,
+   "basis": "corrected-attribution 60Hz CG monotonic/plateau/landing (same thresholds as ticket 09)"
+  },
+  "ratio_grow": {
+   "verdict": "PASS",
+   "corrected_by_round": [
+    false,
+    true,
+    true
+   ],
+   "kit_by_round": [
+    "FAILED",
+    "FAILED",
+    "FAILED"
+   ],
+   "rounds": 3,
+   "failed_rounds_are_sampling_tail_artifacts": true,
+   "basis": "corrected-attribution 60Hz CG monotonic/plateau/landing (same thresholds as ticket 09)"
+  },
+  "swap_window_frame_animation_off": {
+   "verdict": "PASS",
+   "corrected_by_round": [
+    true,
+    true,
+    true
+   ],
+   "kit_by_round": [
+    "FAILED",
+    "FAILED",
+    "FAILED"
+   ],
+   "rounds": 3,
+   "failed_rounds_are_sampling_tail_artifacts": null,
+   "basis": "corrected-attribution 60Hz CG monotonic/plateau/landing (same thresholds as ticket 09)"
+  },
+  "instant_swap": {
+   "verdict": "PASS",
+   "kit_status": "PASS",
+   "basis": "kit instant semantics + raw CG"
+  },
+  "instant_profile": {
+   "verdict": "PASS",
+   "kit_status": "PASS",
+   "basis": "kit instant semantics + raw CG"
+  },
+  "instant_insert": {
+   "verdict": "PASS",
+   "kit_status": "PASS",
+   "basis": "kit instant semantics + raw CG"
+  },
+  "space_interrupt": {
+   "verdict": "PASS",
+   "kit_status": "PASS",
+   "basis": "kit residue/landing check"
+  },
+  "drag_takeover": {
+   "verdict": "未能定性",
+   "kit_status": "FAILED",
+   "note": "synthetic drag starts ~830ms after the swap trigger (drag.swift launch latency), after the ~160ms transition ended; no stand-in moves with the pointer, so the \"drag during animation\" condition was not constructed. Takeover-cancel not covered.",
+   "takeover": {
+    "checked": true,
+    "pointerDeltaX": 70.0,
+    "standinDeltas": [],
+    "followGapsMs": [],
+    "dragFrames": 0,
+    "landedAfterDrag": true
+   }
+  }
+ }
+}

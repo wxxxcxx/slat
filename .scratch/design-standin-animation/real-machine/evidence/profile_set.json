@@ -1,0 +1,356 @@
+{
+  "scenario": "profile_set",
+  "description": "every changed window animates to the new profile",
+  "status": "FAILED",
+  "focusedWindowId": "241611",
+  "statusLatenciesMs": [
+    15.581832999998824,
+    17.22570800000156,
+    14.337624999999576
+  ],
+  "chain": [
+    241609,
+    241610,
+    241611
+  ],
+  "daemonPid": 2963,
+  "helperPid": 2934,
+  "layoutFocusedWindowId": 241609,
+  "swapDirection": "right",
+  "focusedIndex": 0,
+  "screenshots": [
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309/mid-animation.png",
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309/after-landing.png"
+  ],
+  "commands": [
+    {
+      "action": 0,
+      "note": "Slot Profile ratio change",
+      "method": "layout",
+      "params": {
+        "operation": "profileSet",
+        "slot": "0",
+        "ratio": "0.42"
+      },
+      "response": {
+        "status": "applied"
+      },
+      "latencyMs": 133.5
+    }
+  ],
+  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309/daemon.log",
+  "analysis": {
+    "verdict": false,
+    "violations": [
+      "helper 241609 moved but no daemon stand-in was observed starting at its rect",
+      "helper 241610 moved but no daemon stand-in was observed starting at its rect",
+      "helper 241611 moved but no daemon stand-in was observed starting at its rect"
+    ],
+    "trigger": 1518013598937500,
+    "helpers": {
+      "241609": {
+        "moved": true,
+        "pre": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "final": [
+          12,
+          46,
+          600,
+          898
+        ],
+        "anchor": [
+          1469,
+          924,
+          484,
+          898
+        ],
+        "anchorOffscreen": true,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [],
+        "changeCount": 3,
+        "changes": [
+          {
+            "t": 1518013671109125,
+            "from": [
+              12,
+              46,
+              484,
+              898
+            ],
+            "to": [
+              1469,
+              924,
+              484,
+              898
+            ]
+          },
+          {
+            "t": 1518013861867541,
+            "from": [
+              1469,
+              924,
+              484,
+              898
+            ],
+            "to": [
+              1469,
+              924,
+              600,
+              898
+            ]
+          },
+          {
+            "t": 1518013867917250,
+            "from": [
+              1469,
+              924,
+              600,
+              898
+            ],
+            "to": [
+              12,
+              46,
+              600,
+              898
+            ]
+          }
+        ],
+        "landingMs": 269.0,
+        "landingReached": true
+      },
+      "241610": {
+        "moved": true,
+        "pre": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "final": [
+          624,
+          46,
+          834,
+          550
+        ],
+        "anchor": [
+          1469,
+          924,
+          950,
+          550
+        ],
+        "anchorOffscreen": true,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [],
+        "changeCount": 3,
+        "changes": [
+          {
+            "t": 1518013702188625,
+            "from": [
+              507,
+              46,
+              950,
+              550
+            ],
+            "to": [
+              1469,
+              924,
+              950,
+              550
+            ]
+          },
+          {
+            "t": 1518013867890125,
+            "from": [
+              1469,
+              924,
+              950,
+              550
+            ],
+            "to": [
+              1469,
+              924,
+              834,
+              550
+            ]
+          },
+          {
+            "t": 1518013894128458,
+            "from": [
+              1469,
+              924,
+              834,
+              550
+            ],
+            "to": [
+              624,
+              46,
+              834,
+              550
+            ]
+          }
+        ],
+        "landingMs": 295.2,
+        "landingReached": true
+      },
+      "241611": {
+        "moved": true,
+        "pre": [
+          507,
+          609,
+          950,
+          336
+        ],
+        "final": [
+          624,
+          609,
+          834,
+          336
+        ],
+        "anchor": [
+          1469,
+          924,
+          950,
+          336
+        ],
+        "anchorOffscreen": true,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [],
+        "changeCount": 3,
+        "changes": [
+          {
+            "t": 1518013720315458,
+            "from": [
+              507,
+              609,
+              950,
+              336
+            ],
+            "to": [
+              1469,
+              924,
+              950,
+              336
+            ]
+          },
+          {
+            "t": 1518013894101083,
+            "from": [
+              1469,
+              924,
+              950,
+              336
+            ],
+            "to": [
+              1469,
+              924,
+              834,
+              336
+            ]
+          },
+          {
+            "t": 1518013912281500,
+            "from": [
+              1469,
+              924,
+              834,
+              336
+            ],
+            "to": [
+              624,
+              609,
+              834,
+              336
+            ]
+          }
+        ],
+        "landingMs": 313.3,
+        "landingReached": true
+      }
+    },
+    "standins": [
+      {
+        "wid": 241616,
+        "kind": "daemon-window-unmatched",
+        "frames": 227,
+        "firstInWindow": [
+          1438,
+          936,
+          8,
+          8
+        ]
+      },
+      {
+        "wid": 241618,
+        "kind": "daemon-window-unmatched",
+        "frames": 227,
+        "firstInWindow": [
+          6,
+          40,
+          1009,
+          910
+        ]
+      },
+      {
+        "wid": 241619,
+        "kind": "daemon-window-unmatched",
+        "frames": 227,
+        "firstInWindow": [
+          0,
+          0,
+          1470,
+          956
+        ]
+      },
+      {
+        "wid": 241621,
+        "kind": "daemon-window-unmatched",
+        "frames": 19,
+        "firstInWindow": [
+          12,
+          46,
+          599,
+          898
+        ]
+      },
+      {
+        "wid": 241622,
+        "kind": "daemon-window-unmatched",
+        "frames": 19,
+        "firstInWindow": [
+          622,
+          46,
+          836,
+          551
+        ]
+      },
+      {
+        "wid": 241623,
+        "kind": "daemon-window-unmatched",
+        "frames": 19,
+        "firstInWindow": [
+          622,
+          609,
+          836,
+          336
+        ]
+      }
+    ],
+    "coverage": [],
+    "retarget": null,
+    "takeover": null,
+    "markers": {
+      "0": 1518013598937500
+    }
+  },
+  "violations": [
+    "helper 241609 moved but no daemon stand-in was observed starting at its rect",
+    "helper 241610 moved but no daemon stand-in was observed starting at its rect",
+    "helper 241611 moved but no daemon stand-in was observed starting at its rect"
+  ],
+  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/profile_set-1795969160121-056309"
+}

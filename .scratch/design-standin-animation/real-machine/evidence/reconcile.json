@@ -1,0 +1,118 @@
+{
+  "scenario": "reconcile",
+  "description": "manual reconcile animates the corrected window back",
+  "status": "FAILED",
+  "focusedWindowId": "241754",
+  "statusLatenciesMs": [
+    17.98549999999466,
+    15.28420799999708,
+    18.488417000000368
+  ],
+  "chain": [
+    241752,
+    241753,
+    241754
+  ],
+  "daemonPid": 3375,
+  "helperPid": 3350,
+  "layoutFocusedWindowId": 241752,
+  "swapDirection": "right",
+  "focusedIndex": 0,
+  "drift": {
+    "window": 241752,
+    "output": "{\"ok\":true,\"pid\":3350,\"position\":\"0\",\"size\":\"0\",\"requested\":[-108.0,46.0,484.0,898.0],\"readback\":[-108.0,46.0,484.0,898.0]}"
+  },
+  "screenshots": [
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/mid-animation.png",
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/after-landing.png"
+  ],
+  "commands": [
+    {
+      "action": 0,
+      "note": "manual reconcile after external drift",
+      "method": "reconcile",
+      "params": null,
+      "response": {
+        "status": "ran"
+      },
+      "latencyMs": 55.6
+    }
+  ],
+  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e/daemon.log",
+  "analysis": {
+    "verdict": false,
+    "violations": [
+      "no helper window changed geometry; the scenario triggered nothing"
+    ],
+    "helpers": {
+      "241752": {
+        "moved": false,
+        "pre": [
+          12,
+          46,
+          484,
+          898
+        ]
+      },
+      "241753": {
+        "moved": false,
+        "pre": [
+          507,
+          46,
+          950,
+          550
+        ]
+      },
+      "241754": {
+        "moved": false,
+        "pre": [
+          507,
+          609,
+          950,
+          336
+        ]
+      }
+    },
+    "standins": [
+      {
+        "wid": 241759,
+        "kind": "daemon-window-unmatched",
+        "frames": 230,
+        "firstInWindow": [
+          1438,
+          936,
+          8,
+          8
+        ]
+      },
+      {
+        "wid": 241761,
+        "kind": "daemon-window-unmatched",
+        "frames": 230,
+        "firstInWindow": [
+          6,
+          40,
+          1009,
+          910
+        ]
+      },
+      {
+        "wid": 241762,
+        "kind": "daemon-window-unmatched",
+        "frames": 230,
+        "firstInWindow": [
+          0,
+          0,
+          1470,
+          956
+        ]
+      }
+    ],
+    "trigger": 1518087132869833
+  },
+  "violations": [
+    "no helper window changed geometry; the scenario triggered nothing"
+  ],
+  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/reconcile-1795969232351-78083e"
+}
