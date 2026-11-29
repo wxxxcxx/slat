@@ -3576,7 +3576,8 @@ mod tests {
 
     /// A running window whose target moved re-begins from the stand-in's
     /// current rect without parking again — the real window is already
-    /// offscreen (full redirect-from-progress is ticket 03).
+    /// offscreen (the scheduler redirects that re-begin from its current
+    /// progress over half the duration; ticket 03).
     #[test]
     fn a_moved_target_rebegins_from_the_hold_rect_without_reparking() {
         let id = WindowId(5_200_091);

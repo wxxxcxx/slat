@@ -2151,10 +2151,12 @@ fn a_closed_transition_switch_writes_the_swap_instantly() {
     );
 }
 
-/// A second swap while the first animation runs re-targets every still-moving
-/// window toward the newest layout; the landing writes only the newest
-/// targets and never replays the first leg (ADR-0032; full redirect-from-
-/// progress is ticket 03).
+/// A second swap while the first animation runs redirects every still-moving
+/// window from its current progress toward the newest layout (ticket 03):
+/// the frames continue from where the stand-in shows them instead of
+/// replaying the covered path, the redirected segment runs half the
+/// configured duration (spec Q8), and the landing writes only the newest
+/// targets (ADR-0032).
 #[test]
 fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     let scenario = scripted_scenario(&[1, 2]);
@@ -2176,6 +2178,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         }
     ));
     host.advance_transitions_by(50);
+    let presentations_at_retarget = standins.presentations.borrow().len();
 
     // Swap back: the newest target is the pre-swap layout. The first swap
     // made the focused window the rightmost leaf, so the return trip is Left.
@@ -2186,8 +2189,84 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
             outcome: ContainerSwapOutcome::Swapped { .. }
         }
     ));
-    host.advance_transitions_by(400);
 
+    // Post-retarget container frames: where the redirected timelines end.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+
+    // Half the configured duration (spec Q8): 90ms after the retarget the
+    // redirected segment is still running — nothing has landed yet.
+    host.advance_transitions_by(90);
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+        "the redirected segment runs half the duration before landing"
+    );
+    // The redirected frames continue from the progress the stand-in shows:
+    // every post-retarget present stays strictly between the last
+    // pre-retarget frame and the newest target — no replay of the covered
+    // path, no jump (ticket 03).
+    let pre_retarget: BTreeMap<_, _> = standins
+        .presentations
+        .borrow()
+        .iter()
+        .take(presentations_at_retarget)
+        .filter(|(window_id, _, _)| targets.contains_key(window_id))
+        .map(|(window_id, rect, _)| (*window_id, *rect))
+        .collect();
+    assert_eq!(pre_retarget.len(), 2);
+    host.advance_transitions_by(10);
+    let redirected: BTreeMap<_, Vec<_>> = {
+        let presentations = standins.presentations.borrow();
+        let mut frames: BTreeMap<_, Vec<_>> = BTreeMap::new();
+        for (window_id, rect, _) in presentations
+            .iter()
+            .skip(presentations_at_retarget)
+            .filter(|(window_id, _, _)| targets.contains_key(window_id))
+        {
+            frames.entry(*window_id).or_default().push(*rect);
+        }
+        frames
+    };
+    assert_eq!(redirected.len(), 2, "both windows redirect");
+    for (window_id, frames) in &redirected {
+        assert!(!frames.is_empty(), "the redirect keeps presenting");
+        let mut previous = pre_retarget[window_id];
+        for frame in frames {
+            for axis in ["x", "y", "width", "height"] {
+                let (from, now, to) = (
+                    axis_value(previous, axis),
+                    axis_value(*frame, axis),
+                    axis_value(targets[window_id], axis),
+                );
+                if (from - to).abs() < f64::EPSILON {
+                    assert_eq!(now, from, "{axis} left its already-settled value");
+                } else {
+                    let lower = from.min(to);
+                    let upper = from.max(to);
+                    assert!(
+                        now > lower && now < upper,
+                        "{axis} must continue from the retarget progress toward the newest target: {now}"
+                    );
+                }
+            }
+            previous = *frame;
+        }
+    }
+
+    host.advance_transitions_by(10);
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
@@ -2203,6 +2282,11 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         "two begin parks plus two landing resize legs — a re-targeting window          never parks a third time: {writes:?}"
     );
     for place in &places {
+        assert_eq!(
+            place.frame,
+            Some(targets[&place.window_id]),
+            "the landing writes the newest target"
+        );
         let live = desktop_state
             .borrow()
             .windows
@@ -2214,6 +2298,133 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         assert_eq!(live, place.frame.expect("the placement carries a frame"));
     }
     assert!(standins.presented_windows().is_empty());
+}
+
+/// Rapid repeated swaps inside one animation — keyboard repeat / 连按: every
+/// command executes (engine semantics unchanged, only presentation merges),
+/// the running timelines redirect toward the newest layout, and exactly one
+/// landing per changed window writes the last command's layout — no second
+/// gesture, no second landing (ticket 03).
+#[test]
+fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+
+    // Three commands inside one animation window: Right, Left, Right. Each
+    // KeyDown is an independent command; the 10ms between them keeps the
+    // first animation running so every later command retargets it.
+    for (direction, focused) in [
+        (FocusDirection::Right, WindowId(1)),
+        (FocusDirection::Left, WindowId(1)),
+        (FocusDirection::Right, WindowId(1)),
+    ] {
+        host.engine.set_focused_window(Some(focused));
+        assert!(
+            matches!(
+                host.execute(EngineCommand::Swap(direction)),
+                EngineCommandResult::Swapped {
+                    outcome: ContainerSwapOutcome::Swapped { .. }
+                }
+            ),
+            "every repeated command executes"
+        );
+        host.advance_transitions_by(10);
+    }
+    // All three swaps mutated the chain: Right, Left, Right ends at [2, 1].
+    assert_eq!(
+        current_view(&host.engine).window_chain().window_ids(),
+        vec![WindowId(2), WindowId(1)]
+    );
+    // The animating set owns the ResizeRequest suppression across the
+    // retargets (ticket 03 acceptance: the suppression survives redirection).
+    assert_eq!(
+        standins
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last()
+            .cloned()
+            .unwrap(),
+        BTreeSet::from([WindowId(1), WindowId(2)])
+    );
+
+    // Final layout: what the last command's landing must write.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+
+    // The last retarget started at clock 20 a half-duration segment
+    // (spec Q8): 80ms later (clock 110) nothing has landed yet; 10ms later
+    // (clock 120) both windows land exactly once on the last command's
+    // layout.
+    host.advance_transitions_by(80);
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+        "the retargeted segment runs half the duration before landing"
+    );
+    host.advance_transitions_by(10);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(places.len(), 2, "one landing per window: {writes:?}");
+    let total_parks = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .count();
+    assert_eq!(
+        total_parks, 4,
+        "two begin parks plus two landing resize legs — repeated commands never park again: {writes:?}"
+    );
+    for place in &places {
+        assert_eq!(
+            place.frame,
+            Some(targets[&place.window_id]),
+            "the landing writes the last command's layout"
+        );
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == place.window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, place.frame.expect("the placement carries a frame"));
+    }
+    assert!(standins.presented_windows().is_empty(), "the covers leave");
+    assert!(
+        standins
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last()
+            .cloned()
+            .unwrap()
+            .is_empty(),
+        "the suppression is restored when the animation lands"
+    );
 }
 
 fn host_with_scripted_store_standins_and_interaction(
