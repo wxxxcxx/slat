@@ -1,0 +1,95 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/design-standin-animation/issues/08-window-frame-animation-absorption.md",
+  "outcome": "PASS",
+  "runtime_commit": "e480b1b0c50a5cc00c51e2bd1760ec5ad1bcbb8d",
+  "note": "Ticket 08 executes the owner's Q1 ruling: the tiled layout path no longer asks the target application to interpolate a frame. OnScreenTransitionPolicy is now the named instant seam for both the settled and interactive passes, so every tiled write is TransitionKind::Instant and the stand-in layer is the only animation source (ADR-0041 decision 5). TransitionKind::Animated and WindowWriting::place_animated stay as the seam for Floating Move, which has no stand-in, and for future degraded paths; no production code constructs Animated any more. windowFrameAnimation is redefined rather than deprecated: it governs only the Floating Move write, so the TOML/JSON/YAML frontends, the canonical validator, config show/effective and the key's type are unchanged, while its documentation, the bundled default.toml comment and the LayoutConfig field now say so. The 400ms ANIMATED_GEOMETRY_ECHO_BURST branch and the LayoutGeometryEcho::animated field are deleted because their only producer is gone: an application animation's intermediate frames can no longer enter the layout suppression window, and every round keeps the strict WindowServer frame comparison. spec.md, ADR-0041 and ADR-0042 were updated to the new behavior in the same runtime commit. A conventions/spec review closeout then folded spec/ADR/open-question edits into that runtime commit (they are runtime changes, not evidence-only), corrected the now-stale comments that still described the policy as choosing Animated, and extended the tiled-entry test to drive the Insert entry explicitly. All changes are deterministic; no real-machine run was executed in this ticket (the no-dual-transition and instant-fallback checks are registered in ticket 09 as 待人工验收).",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "359 passed (base 358 + 1: an_interactive_preview_never_carries_application_animation). on_screen_real_to_real_writes_follow_the_animation_switch renamed to tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on in the same count."
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "635 passed (base 634 + 1: every_tiled_entry_writes_through_the_instant_port). an_animated_echo_absorbs_an_intermediate_frame_and_outlives_an_instant_burst was deleted with its branch and replaced by a_floating_move_keeps_the_application_animation_switch; a_settled_on_screen_write_uses_animation_but_a_park_stays_instant renamed to a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port (net +1)."
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "325 passed; no platform code touched"
+    },
+    {
+      "command": "cargo test -p spool-config",
+      "status": "PASS",
+      "detail": "86 passed; the key is retained, so every frontend and validator assertion is unchanged"
+    },
+    {
+      "command": "cargo test -p spool --test config_cli",
+      "status": "PASS",
+      "detail": "10 passed; config show/effective still renders windowFrameAnimation in TOML, JSON and YAML"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "1500 passed across 23 suites"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "exit 0; workspace, IPC, ledger, document and real-machine metadata contracts green"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS",
+      "detail": "formatted and clean"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "structural: `rg TransitionKind::Animated crates/` returns only the doc comment and the write_effect match arm; no production code constructs the variant, so the tiled path cannot reach place_animated",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: crates/spool-domain/src/layout.rs::tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on proves an on-screen real→real settled move is Instant and records zero animated writes with windowFrameAnimation on, across a display change, and with it off",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: crates/spool-domain/src/layout.rs::an_interactive_preview_never_carries_application_animation proves the shared interactive (MouseUp / Slot Drag landing) preview transitions are all Instant with the app-side switch on",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port proves a settled apply_layout writes through the instant port with no animated-write event, and a park stays instant too",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::every_tiled_entry_writes_through_the_instant_port drives swap, ratio, Slot Profile set and reset through the command entry, then asserts InsertFocused(First) lands Ok and still writes, and asserts zero animated-write events across all of them",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: crates/spool-daemon/src/engine_host/tests.rs::a_floating_move_keeps_the_application_animation_switch locks the redefinition: Floating Move uses the animated port when the switch is on and the instant port when it is off",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: the deleted 400ms animated echo branch has no successor assertion because it has no producer; an_absorbed_layout_geometry_echo_leaves_one_info_diagnostic_per_round still proves every suppression round now takes the strict WindowServer comparison path",
+      "status": "PASS"
+    },
+    {
+      "check": "guard: the migration ledger records the two renamed and one deleted Rust test identities under layoutconvergencetests-1 with executable evidence, so ./scripts/check-ledger and the pre-commit hook pass",
+      "status": "PASS"
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base": 358,
+    "spool-domain_tests_now": 359,
+    "spool-daemon_tests_base": 634,
+    "spool-daemon_tests_now": 635,
+    "spool-platform_tests_base": 325,
+    "spool-platform_tests_now": 325,
+    "explanation": "Counts are the cargo-test summary lines on the ticket 08 runtime commit e480b1b (branch base f99810f8). Domain +1 (interactive preview guard) with one rename; daemon +1 net after deleting the animated-echo test, adding the Floating Move redefinition test and the broad tiled-entry test, and renaming the settled test; platform is unchanged."
+  },
+  "real_machine": "not-required: all ticket 08 acceptance criteria are deterministic. Ticket 09 has a new 待人工验收 item covering the default-config no-dual-transition observation (real window parked off-screen, only the stand-in trajectory, and windowFrameAnimation not changing tiled behavior) alongside the existing instant-fallback check. No real-machine run was executed in this ticket."
+}
