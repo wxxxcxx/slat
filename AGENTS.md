@@ -2,19 +2,126 @@
 
 本文档为参与 Spool 项目的 AI Agent 提供开发规范与指引。`CLAUDE.md` 被 `.gitignore` 忽略、不随仓库分发；本地需要时创建一行 `@AGENTS.md` 即可让 Claude Code 读到本文件。
 
-## Architecture
+## 代码检索与分析
 
-Rust 是唯一的非 App production 实现：`spool` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、纯数据配置（JSON/TOML/YAML）、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
+**先看工具的自我描述再动手**：`ast-grep` 有配套的 skill（结构查询、规则语法），serena 有 MCP 工具描述（语义查询、编辑）。按它们的说明选工具，比套用固定流程更准；下文的示例只是起点，不是必须遵守的顺序。
 
-产品视觉与策略（替身、焦点气泡、拖拽光圈、分割把手的材质、层级、颜色、尺寸与 collection behavior）定义在 `spool-domain::presentation`；`spool-platform` 只把显式 `PresentationSpec` 映射成 AppKit 原语，不得重新硬编码视觉常量。诊断按 `com.spool` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
+**不要整读大文件。** 这个仓库最大的三个文件是 `engine_host/tests.rs`（25,633 行，约 30 万 token）、`engine_host.rs`（6,653 行，约 9 万 token）、`layout.rs`（4,008 行，约 4.8 万 token）。整读任一个就会把上下文窗口吃光。先看骨架，再只读相关的那一段。
 
-Swift Package 只允许四个 target：`SpoolApp`、`SpoolAppCore`、`SpoolIPCClient`、`SpoolAppCoreTests`。App 只能通过 Local IPC 驱动 Rust daemon；`SpoolIPCClient` 只保留 typeshare DTO、`RPCValue`、socket helper 与 client。不要恢复 Swift daemon、CLI、server、业务引擎、旧业务 DTO、Swift/Rust backend selector 或运行时 fallback。
+### 优先顺序（指引非禁令）
 
-App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.quit` RPC；发现的外部 daemon 必须继续运行。禁止用 `Process.terminate()`/SIGTERM 代替 Local IPC 停止 App-owned daemon。
+- **结构 / 形态查询**（某种写法出现在哪、某模式有几处）→ `ast-grep`：全仓亚秒级，不建索引不编译，`--json=stream` 后只取 `file:line`。
+- **谁定义 / 谁引用 / 谁实现 / 改名** → serena（MCP，背后是 `rust-analyzer`）。仓库自带 `.mcp.json`，任何 Claude 会话进入本仓即有 serena。改名用 `rename_symbol`——纯文本替换会误伤同名局部变量、别的结构体同名字段和字符串里的同名字样（这个仓库 17 万行 Rust，撞名很常见）。
+- **纯文本**（字符串字面量、配置键、日志、文档）→ `rg`。
 
-`scripts/check-workspace` 是这套边界的机械 guard：Cargo DAG、`publish = false`、Apple token/`unsafe` 隔离、Swift target/product/source-root 集合与已删除目录都会检查。改动边界时必须在同一提交同步 guard。
+### 限时降级规则
 
-`spool-testkit` 提供共享 fake ports、scripted desktop 与 parity harness，只允许作为 dev-dependency。`spool-status` 同时暴露 `version` 与 `schema = spool-rpc-v1`，CLI `spool status` 合并显示显示器、Space、权限与窗口事实。
+- 同一个检索目标 ≤3 次尝试或 ≤5 分钟；到限立即切最快能出结果的路径（`rg` 合法），并在汇报里写一行原因。
+- 同一种尝试连续失败 2 次 → 禁止第三次同样尝试，必须换路。
+- serena LSP 返回 None / 未热身 → 不重试，直接 `rg`。
+- 正确工具用了就写进汇报（ast-grep / serena 计数），不做强制。
+
+### ast-grep 用法示例（2026-11-29 在本仓 `crates/` 实测命中）
+
+写 pattern 前先调用 `ast-grep` 技能（Skill）看规则语法；pattern 未命中就换 pattern，不要退回 `rg` 硬扫。
+
+```shell
+# 找函数定义（≈3600 命中）；方法函数加 &self 收窄（≈500）
+ast-grep -p 'fn $NAME($$$PARAMS) $$$RET { $$$BODY }' -l rust crates/
+ast-grep -p 'fn $NAME(&self, $$$PARAMS) $$$RET { $$$BODY }' -l rust crates/
+
+# 找某 struct 的构造点：字面量构造写具体名（WindowFacts 命中 7）；::new 构造（≈3000）
+ast-grep -p 'WindowFacts { $$$FIELDS }' -l rust crates/
+ast-grep -p '$NAME::new($$$ARGS)' -l rust crates/
+
+# 找调用点：宽 pattern 命中上万，只用于统计；定位具体符号把函数名写死（reconcile 命中 1）
+ast-grep -p '$RECV.$METHOD($$$ARGS)' -l rust crates/
+ast-grep -p 'reconcile($$$ARGS)' -l rust crates/
+
+# 找 test 模块（≈80）；trait impl（≈180）
+ast-grep -p 'mod $NAME { $$$BODY }' -l rust crates/
+ast-grep -p 'impl $TRAIT for $TYPE { $$$BODY }' -l rust crates/
+```
+
+只要 `file:line` 清单时给命令加 `--json=stream`。
+
+sed / 裸 `grep` 作为检索命令的旧禁令已撤除；它们在管道下游做文本过滤（`… | grep -c`、`… | sed 's/a/b/'`）仍然合法。
+
+`.serena/` 缓存可达 10MB，本项目未跟踪它，别提交。
+
+### 兜底
+
+文本检索**优先 `rg` 而不是 `grep`**：`rg` 尊重 `.gitignore`（不扫 `target/`、`.build/`）、默认递归、输出带文件名行号；macOS 自带的 `grep` 是 BSD 版，行为和 GNU 不同。
+
+serena 语义查询出现反常结果（明明存在的符号找不到、引用数明显不对）时，先核对它启动的语言服务器版本：
+
+```shell
+$ rustup which rust-analyzer --version   # 必须是 1.95.0，和 Cargo.toml 的 rust-version 一致
+```
+
+serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solidlsp/language_servers/rust_analyzer.py`）。仓库根的 `rust-toolchain.toml` 已经把 rustup 钉在 1.95.0，正常情况下两边一致；对不上说明有环境绕过了它（`rustup override`、`RUSTUP_TOOLCHAIN` 环境变量，或 devshell 外的旧 shell）。
+
+## Verification
+
+迭代中只运行与改动直接相关的 crate / 模块测试，目标是秒级到十几秒反馈。例如：
+
+```shell
+cargo test -p spool-domain
+cargo test -p spool-platform
+swift test --package-path . --filter <相关测试>
+```
+
+跨模块改动同时运行受影响的 package 及其直接下游测试。提交前，在最终代码树上运行一次完整确定性套件（不含真机测试）：
+
+```shell
+cargo test --workspace
+swift test --package-path .
+./scripts/check
+./scripts/test-fast
+./scripts/test-contract
+./scripts/test-e2e
+./scripts/build
+```
+
+`test-e2e` 覆盖 Rust-only 真实 UDS/CLI 与 staged Swift App 菜单、自动启停和 3 秒超时；`test-system` 覆盖 fake 无法证明的 AX/CG/SkyLight/AppKit/ScreenCaptureKit 真机行为。
+
+## Engineering rules
+
+1. 探针与测试的配置走临时目录或显式传入路径，不依赖 `~/.config/spool/profiles.json`、`config.toml`。配置永不自动创建，依赖真实用户目录的测试在干净机器上必红（`RM-INPUT-001`）。
+2. 单窗断言读 WindowServer bounds 与 live facts，不等共享快照发布。读不到记 `UNVERIFIED`（exit 2），不假 FAIL 也不静默通过；共享快照会因通知风暴整代丢弃（`warming`），拿它当单窗事实来源必然抖动。
+3. 提交前 `cargo fmt --all`；票内提交只跑相关 crate，可用 `--no-verify`。本条收窄 `## Verification` 的提交门禁：全量（workspace / swift / `./scripts/check`）只在 spec 收尾提交时跑一次——护栏在合并点跑一次就够，票内全量既慢又贵。
+4. 合并前 agent 自己 `git rebase main` 并重跑相关 crate 测试，把 rebase 结果与测试计数写进汇报；合入 main 由编排者做——冲突由写代码的人解决最便宜。
+5. 失败必须可见：任何 `return` 掉未完成工作的路径要么重试、要么计入失败计数、要么给明确诊断；不静默跳过，也不把“没做到”报成成功。反例：`graceful_restore` 枚举失败时 `return 0`，quit 于是打印干净退出。
+
+## 门禁与证据
+
+`./scripts/check` 只跑结构性护栏（workspace 边界、测试台账、IPC schema、文档契约、runner 契约），**不运行 cargo / swift 测试**；它绿灯不代表测试通过，测试门禁见 `## Verification`。
+
+票的完成度以 `.scratch/<feature>/` 同目录的 `evidence-NN.json`（及 `evidence.json`）为准；`Status:` 是给人和分诊看的注记，可能与现实不同步。
+
+## 真机
+
+启动产品用 `.build/product/spool run`（后台运行，日志重定向到 `/tmp`），不要启动 `SpoolApp`。
+
+桌面是独占资源：同一时刻只有一个 agent 做真机，其余只跑确定性测试。`./scripts/real-machine-regression run` 起跑前会 preflight——外部 daemon 占用 socket 时整轮 `BLOCKED`（exit 3）并落盘证据；Space 切换只由探针 case 级完成，runner 只记录不切换。只改少数模块时先 `run --dry-run --changed <base>` 看会选中哪些 case。细节见 `docs/agents/real-machine-regression.md`。
+
+真机测试（`./scripts/test-system`、`./scripts/real-machine-regression`）只在用户显式要求时运行。Ticket 中的真机项标记为 `待人工验收` 并保持未勾选，不得写成通过；未运行的真实系统行为不能由 deterministic tests 替代。
+
+修改 `spool-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `spool-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md` 确认受影响 case，并将必需的真机项登记为 `待人工验收`。用户显式要求执行时，`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
+
+修改桌面测试入口或 evidence 契约后，读取 `docs/agents/desktop-testing.md`；所有 desktop-disruptive 入口必须通过共享测试锁串行执行。
+
+性能回归、输入延迟或持续 Dirty Mark 问题，先读 `docs/agents/performance-profiling.md`；必须同时记录 Spool profile、daemon CPU 和停止 daemon 后的 WindowServer 基线。
+
+覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录。当前账本 `phase = "complete"`，49 个 suite 全部 terminal；删除、合并或改名测试时，必须在同一提交更新账本并写明可执行替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
+
+已知偶发（重跑即过，不要追）：`RM-WRITE-001`（`AXWindows` 超时）、`RM-PERF-003`（合成拖动未生效）、`RM-RECON-001`（manual reconcile 不收敛）。缺第二台显示器时 `RM-FOCUS-002`、`RM-DISPLAY-001/003/004` 记为 `BLOCKED`，属预期。
+
+## Build
+
+`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SpoolApp` 与 Rust `spool`，并把最终一对外置于 `.build/product/`。`./scripts/test` 聚合 `test-fast`、`test-contract` 与 `test-e2e`；完整提交前验证以 Verification 节列出的不带真机的命令为准，真机系统 probes 使用 `./scripts/test-system`。
+
+不要用 `swift build -c release` 验证改动，它比 debug 慢一个数量级且不增加证据。当前最低支持版本是 macOS 27，记录在 `Package.swift` 的 `platforms` 里；改动它必须同时更新 `.scratch/architecture-reset/spec.md` 中记录的事实。
 
 ## Agent skills
 
@@ -65,95 +172,16 @@ shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` �
 
 不要在 shell 里 `cargo install typeshare-cli`：README 的该步骤是给没有 Nix 的环境写的，在 devshell 里会让 `check-typeshare-version` 看到错版本。rust 工具链同理，`rustup override` 会盖掉 flake 的固定版本。
 
-## 代码检索与分析
+## Architecture（背景）
 
-**先看工具的自我描述再动手**：`ast-grep` 有配套的 skill（结构查询、规则语法），serena 有 MCP 工具描述（语义查询、编辑）。按它们的说明选工具，比套用固定流程更准；下文的示例只是起点，不是必须遵守的顺序。
+Rust 是唯一的非 App production 实现：`spool` 同时是 daemon 与 CLI 入口，窗口引擎、Local IPC server、纯数据配置（JSON/TOML/YAML）、Apple platform adapters、全局热键、对账和恢复全部位于 `crates/`。
 
-**不要整读大文件。** 这个仓库最大的三个文件是 `engine_host/tests.rs`（25,633 行，约 30 万 token）、`engine_host.rs`（6,653 行，约 9 万 token）、`layout.rs`（4,008 行，约 4.8 万 token）。整读任一个就会把上下文窗口吃光。先看骨架，再只读相关的那一段。
+产品视觉与策略（替身、焦点气泡、拖拽光圈、分割把手的材质、层级、颜色、尺寸与 collection behavior）定义在 `spool-domain::presentation`；`spool-platform` 只把显式 `PresentationSpec` 映射成 AppKit 原语，不得重新硬编码视觉常量。诊断按 `com.spool` subsystem 的 `engine` / `desktop` / `capture` / `ipc` / `diagnostics` / `standin-space` category 分层。
 
-按问题类型大致分两类，具体做法听从各工具的描述：
+Swift Package 只允许四个 target：`SpoolApp`、`SpoolAppCore`、`SpoolIPCClient`、`SpoolAppCoreTests`。App 只能通过 Local IPC 驱动 Rust daemon；`SpoolIPCClient` 只保留 typeshare DTO、`RPCValue`、socket helper 与 client。不要恢复 Swift daemon、CLI、server、业务引擎、旧业务 DTO、Swift/Rust backend selector 或运行时 fallback。
 
-- **结构问题**（某种写法出现在哪、某模式有几处）：`ast-grep`。全仓亚秒级，不建索引不编译，`--json=stream` 后只取 `file:line`。
-- **语义问题**（谁定义、谁引用、谁实现、改个名）：serena，背后是 `rust-analyzer`。需要可编译工程，首次激活要起 LSP。
+App 退出时只能对本 App 拉起的 daemon 发送带 30 秒 timeout 的 `.quit` RPC；发现的外部 daemon 必须继续运行。禁止用 `Process.terminate()`/SIGTERM 代替 Local IPC 停止 App-owned daemon。
 
-这两条是**硬约束**：结构问题的第一选择必须是 `ast-grep`，语义问题的第一选择必须是 serena；只有工具确实不可用（未安装、起不来）才允许降级到 `rg`，且必须在汇报里写明降级原因。首次激活 LSP 的等待是可以接受的成本，不作为降级理由。
+`scripts/check-workspace` 是这套边界的机械 guard：Cargo DAG、`publish = false`、Apple token/`unsafe` 隔离、Swift target/product/source-root 集合与已删除目录都会检查。改动边界时必须在同一提交同步 guard。
 
-本仓库自带结构保证：`.mcp.json` 让任何 Claude 会话进入仓库时自动获得 serena MCP；`.claude/settings.json` 的 PreToolUse hook 在 Bash 命令**以 `sed` 或裸 `grep` 作为第一个有效词**（忽略 env 前缀与 `cd`）时拒绝该命令并给出上述指引。管道下游的 grep/sed（如 `… | grep -c`、`… | sed 's/a/b/'`）是文本过滤，不受影响。同一 hook 也拦截**以 `rg` 驱动、pattern 为裸标识符**（含 `EngineCommand::Insert` 类 `::` 路径及 `|` 连接的同类形态）的检索——符号定位走 ast-grep/serena，字符串字面量用 `rg -F "<字面量>"` 并在汇报写理由；pattern 含空格或正则元字符、显式 `-F`、`-t md`/`-g '*.md'` 类文档限定、日志/文档文件目标及管道下游的 rg 不受影响。ast-grep 不在 PATH 时 hook 自动放行（降级模式）；hook 输入解析失败同样放行（fail-open），不阻塞正常工作。
-
-改名请用能看见引用的方式（serena 的 `rename_symbol` 是引用感知的）。纯文本替换会误伤同名局部变量、别的结构体同名字段，以及字符串里的同名字样——这个仓库 17 万行 Rust，撞名很常见。
-
-`.serena/` 缓存可达 10MB，本项目未跟踪它，别提交。
-
-### 兜底
-
-工具不可用、或行为不符合预期时降级，但**优先用 `ripgrep` 而不是 `grep`**：`rg` 尊重 `.gitignore`（不会扫 `target/`、`.build/`）、默认递归、输出带文件名行号。标准 `grep` 在 macOS 上是 BSD 版，连 `--include` 的行为都和 GNU 不同。
-
-同理，看结构可以用 editor 自带的搜索或 `ast-grep outline`，语义问题退化成多读几段代码也可以接受——但要在汇报里说明降级了，别把降级当正常流程。
-
-serena 语义查询出现反常结果（找不到明明存在的符号、引用数明显不对）时，先核对它启动的语言服务器版本：
-
-```shell
-$ rustup which rust-analyzer --version   # 必须是 1.95.0，和 Cargo.toml 的 rust-version 一致
-```
-
-serena 启动 `rust-analyzer` 时**优先走 rustup**，其次才看 `PATH`（`solidlsp/language_servers/rust_analyzer.py`）。仓库根的 `rust-toolchain.toml` 已经把 rustup 钉在 1.95.0，所以正常情况下两边一致；万一对不上，说明有环境绕过了它（`rustup override`、`RUSTUP_TOOLCHAIN` 环境变量，或 devshell 外的旧 shell）。
-
-## Verification
-
-迭代中只运行与改动直接相关的 crate / 模块测试，目标是秒级到十几秒反馈。例如：
-
-```shell
-cargo test -p spool-domain
-cargo test -p spool-platform
-swift test --package-path . --filter <相关测试>
-```
-
-跨模块改动同时运行受影响的 package 及其直接下游测试。提交前，在最终代码树上运行一次完整确定性套件（不含真机测试）：
-
-```shell
-cargo test --workspace
-swift test --package-path .
-./scripts/check
-./scripts/test-fast
-./scripts/test-contract
-./scripts/test-e2e
-./scripts/build
-```
-
-`test-e2e` 覆盖 Rust-only 真实 UDS/CLI 与 staged Swift App 菜单、自动启停和 3 秒超时；`test-system` 覆盖 fake 无法证明的 AX/CG/SkyLight/AppKit/ScreenCaptureKit 真机行为。
-
-真机测试（`./scripts/test-system`、`./scripts/real-machine-regression`）只在用户显式要求时运行。Ticket 中的真机项标记为 `待人工验收` 并保持未勾选，不得写成通过；未运行的真实系统行为不能由 deterministic tests 替代。
-
-修改 `spool-platform`、display/Space、窗口写入、输入/焦点、capture/stand-in、restore/lifecycle 或 `spool-domain::presentation` 后，读取 `docs/agents/real-machine-regression.md` 确认受影响 case，并将必需的真机项登记为 `待人工验收`。用户显式要求执行时，`desktop-disruptive` case 默认允许执行，`human-required` case 必须走 prepare/verify 并附证据。
-修改桌面测试入口或 evidence 契约后，读取 `docs/agents/desktop-testing.md`；所有 desktop-disruptive 入口必须通过共享测试锁串行执行。
-性能回归、输入延迟或持续 Dirty Mark 问题，先读 `docs/agents/performance-profiling.md`；必须同时记录 Spool profile、daemon CPU 和停止 daemon 后的 WindowServer 基线。
-
-覆盖变化由 `.scratch/rust-core-rewrite/test-ledger.toml` 记录。当前账本 `phase = "complete"`，49 个 suite 全部 terminal；删除、合并或改名测试时，必须在同一提交更新账本并写明可执行替代 evidence。Swift 与 Rust 测试数量只作诊断，不是质量 KPI。pre-commit 由 `./scripts/install-pre-commit.sh` 安装；不要使用 `--no-verify` 绕过。
-
-## Engineering rules
-
-1. 探针与测试的配置走临时目录或显式传入路径，不依赖 `~/.config/spool/profiles.json`、`config.toml`。配置永不自动创建，依赖真实用户目录的测试在干净机器上必红（`RM-INPUT-001`）。
-2. 单窗断言读 WindowServer bounds 与 live facts，不等共享快照发布。读不到记 `UNVERIFIED`（exit 2），不假 FAIL 也不静默通过；共享快照会因通知风暴整代丢弃（`warming`），拿它当单窗事实来源必然抖动。
-3. 提交前 `cargo fmt --all`；票内提交只跑相关 crate，可用 `--no-verify`。本条收窄 `## Verification` 的提交门禁：全量（workspace / swift / `./scripts/check`）只在 spec 收尾提交时跑一次——护栏在合并点跑一次就够，票内全量既慢又贵。
-4. 合并前 agent 自己 `git rebase main` 并重跑相关 crate 测试，把 rebase 结果与测试计数写进汇报；合入 main 由编排者做——冲突由写代码的人解决最便宜。
-5. 失败必须可见：任何 `return` 掉未完成工作的路径要么重试、要么计入失败计数、要么给明确诊断；不静默跳过，也不把“没做到”报成成功。反例：`graceful_restore` 枚举失败时 `return 0`，quit 于是打印干净退出。
-
-## 门禁与证据
-
-`./scripts/check` 只跑结构性护栏（workspace 边界、测试台账、IPC schema、文档契约、runner 契约），**不运行 cargo / swift 测试**；它绿灯不代表测试通过。测试门禁是 `cargo test --workspace` 与 `swift test --package-path .`，在 spec 收尾的提交上跑一次；票内跑受影响的 crate（见 `## Engineering rules`）。
-
-票的完成度以 `.scratch/<feature>/` 同目录的 `evidence-NN.json`（及 `evidence.json`）为准；`Status:` 是给人和分诊看的注记，可能与现实不同步。
-
-## 真机
-
-启动产品用 `.build/product/spool run`（后台运行，日志重定向到 `/tmp`），不要启动 `SpoolApp`。
-
-桌面是独占资源：同一时刻只有一个 agent 做真机，其余只跑确定性测试。`./scripts/real-machine-regression run` 起跑前会 preflight——外部 daemon 占用 socket 时整轮 `BLOCKED`（exit 3）并落盘证据；Space 切换只由探针 case 级完成，runner 只记录不切换。只改少数模块时先 `run --dry-run --changed <base>` 看会选中哪些 case。细节见 `docs/agents/real-machine-regression.md`。
-
-已知偶发（重跑即过，不要追）：`RM-WRITE-001`（`AXWindows` 超时）、`RM-PERF-003`（合成拖动未生效）、`RM-RECON-001`（manual reconcile 不收敛）。缺第二台显示器时 `RM-FOCUS-002`、`RM-DISPLAY-001/003/004` 记为 `BLOCKED`，属预期。
-
-## Build
-
-`swift build`、`swift test`、`cargo build --workspace` 与 `cargo test --workspace` 都在仓库根目录执行。完整产品构建使用 `./scripts/build`，它只构建 Swift `SpoolApp` 与 Rust `spool`，并把最终一对外置于 `.build/product/`。`./scripts/test` 聚合 `test-fast`、`test-contract` 与 `test-e2e`；完整提交前验证以 Verification 节列出的不带真机的命令为准，真机系统 probes 使用 `./scripts/test-system`。
-
-不要用 `swift build -c release` 验证改动，它比 debug 慢一个数量级且不增加证据。当前最低支持版本是 macOS 27，记录在 `Package.swift` 的 `platforms` 里；改动它必须同时更新 `.scratch/architecture-reset/spec.md` 中记录的事实。
+`spool-testkit` 提供共享 fake ports、scripted desktop 与 parity harness，只允许作为 dev-dependency。`spool-status` 同时暴露 `version` 与 `schema = spool-rpc-v1`，CLI `spool status` 合并显示显示器、Space、权限与窗口事实。
