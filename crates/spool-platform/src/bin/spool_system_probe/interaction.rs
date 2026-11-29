@@ -326,10 +326,11 @@ fn run_native_input_pass_through(
     ];
     let target_center = center(target_frame);
     for (label, start) in starts {
-        let handle = slot_handle_rect_from_tree(desktop, &tree, source)?;
-        if handle.contains(start) {
+        let handle = slot_handle_placement_from_tree(desktop, &tree, source)?;
+        if handle.handle_rect.contains(start) {
             return Err(ProbeFailure::Failed(format!(
-                "native {label} start {start:?} landed on the Slot Drag Handle {handle:?}; the probe would not prove native pass-through"
+                "native {label} start {start:?} landed on the Slot Drag Handle {:?}; the probe would not prove native pass-through",
+                handle.handle_rect
             )));
         }
         let (poster, dragged_rx, release_tx) =
@@ -730,13 +731,46 @@ fn run_slot_drag_swap(
         )));
     }
 
-    let handle_rect = slot_handle_rect_from_tree(desktop, &tree, source)?;
+    let handle = slot_handle_placement_from_tree(desktop, &tree, source)?;
     let source_frame = live_frame(desktop, source, "source")?;
-    if !source_frame.contains(center(handle_rect)) {
+    // ADR-0038 §4: the Underlay that carries the handle sits below real
+    // windows, so the press must land on the handle's uncovered strip — the
+    // pixels outside the source Slot's own window. The other half stays over
+    // the source window, which is what keeps the handle attached to the Slot
+    // it names, but those pixels are delivered to the window, not to Spool.
+    let handle_click = handle.click_point().ok_or_else(|| {
+        ProbeFailure::Failed(format!(
+            "Slot Drag Handle {:?} keeps no pixel outside the focused Slot #{}(frame {:?}), so no click can reach the Underlay",
+            handle.handle_rect, source.0, source_frame
+        ))
+    })?;
+    if source_frame.contains(handle_click) {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag Handle {:?} was not inside the focused Slot #{}(frame {:?})",
-            handle_rect, source.0, source_frame
+            "Slot Drag Handle click point {handle_click:?} is still covered by the source Slot #{}(frame {:?})",
+            source.0, source_frame
         )));
+    }
+    let attached = Point::new(
+        handle_click.x - handle.handle_rect.size.width / 2.0,
+        handle_click.y,
+    );
+    if !source_frame.contains(attached) {
+        return Err(ProbeFailure::Failed(format!(
+            "Slot Drag Handle {:?} is not attached to the focused Slot #{}(frame {:?})",
+            handle.handle_rect, source.0, source_frame
+        )));
+    }
+    for window_id in window_ids {
+        if *window_id == source {
+            continue;
+        }
+        let neighbour = live_frame(desktop, *window_id, "Slot Drag handle neighbour")?;
+        if neighbour.contains(handle_click) {
+            return Err(ProbeFailure::Failed(format!(
+                "Slot Drag Handle click point {handle_click:?} is covered by tiled window #{}(frame {neighbour:?})",
+                window_id.0
+            )));
+        }
     }
     let target_frame = live_frame(desktop, target, "target")?;
 
@@ -748,16 +782,15 @@ fn run_slot_drag_swap(
         .map_err(|error| ProbeFailure::Failed(format!("stat Slot Drag daemon log: {error}")))?
         .len() as usize;
 
-    let handle_center = center(handle_rect);
     let target_center = center(target_frame);
     probe_log!(
-        "real_daemon_slot_drag_start source:{} target:{} handle:{:?} handle_center:{handle_center:?} target_center:{target_center:?}",
+        "real_daemon_slot_drag_start source:{} target:{} handle:{:?} handle_click:{handle_click:?} target_center:{target_center:?}",
         source.0,
         target.0,
-        handle_rect
+        handle.handle_rect
     );
     post_mouse_sequence(
-        handle_center,
+        handle_click,
         target_center,
         target_center,
         CGEventFlags::empty(),
@@ -1122,11 +1155,11 @@ fn describe_slots(slots: &[SlotObservation], focus: WindowId, focus_slot: usize)
 /// it has no window size to discover. Rebuild the same inputs the daemon used:
 /// the current space tree, the focused tiled WindowID and the owner display's
 /// visible frame.
-fn slot_handle_rect_from_tree(
+fn slot_handle_placement_from_tree(
     desktop: &SystemDesktop,
     tree_response: &str,
     focused: WindowId,
-) -> Result<Rect, ProbeFailure> {
+) -> Result<SlotDragHandlePlacement, ProbeFailure> {
     let (space, tree) = container_tree_from_response(tree_response)?;
     let display = display_for_tree(desktop, &tree)?;
     SlotDragState::handle_placement(
@@ -1136,7 +1169,6 @@ fn slot_handle_rect_from_tree(
         display.visible_frame,
         InteractionPresentationSpec::default(),
     )
-    .map(|handle| handle.handle_rect)
     .ok_or_else(|| {
         ProbeFailure::Failed(format!(
             "Slot Drag tree produced no handle for focused #{}",
@@ -2948,8 +2980,8 @@ pub(super) fn center(rect: Rect) -> Point {
 }
 
 /// A point on the native titlebar that stays clear of the traffic lights and
-/// of the Spool-owned Slot Drag Handle, which is centered at the top of the
-/// focused tiled Slot.
+/// of the Spool-owned Slot Drag Handle, which hangs on the focused tiled
+/// Slot's trailing edge just below its top edge.
 pub(super) fn titlebar_point(rect: Rect) -> Point {
     Point::new(
         rect.origin.x + rect.size.width * 0.3,

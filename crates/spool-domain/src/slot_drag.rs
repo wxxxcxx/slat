@@ -32,6 +32,40 @@ pub struct SlotDragHandlePlacement {
     pub handle_rect: Rect,
 }
 
+impl SlotDragHandlePlacement {
+    /// The handle's pixels that fall outside the source Slot's own window
+    /// rect. The Underlay panel sits below real windows (ADR-0038 §4), so the
+    /// source window hides and swallows every pixel of the handle inside
+    /// `slot_rect`; only this strip is visible and clickable. `None` means the
+    /// handle has no overhang and therefore no reachable pixel at all.
+    pub fn uncovered_rect(&self) -> Option<Rect> {
+        let slot_right = self.slot_rect.origin.x + self.slot_rect.size.width;
+        let handle_right = self.handle_rect.origin.x + self.handle_rect.size.width;
+        let width = handle_right - slot_right;
+        (width > 0.0 && self.handle_rect.size.height > 0.0).then(|| {
+            Rect::new(
+                slot_right,
+                self.handle_rect.origin.y,
+                width,
+                self.handle_rect.size.height,
+            )
+        })
+    }
+
+    /// The pixel a click, a probe or a user has to hit to reach the Underlay
+    /// through the tiling: the centre of [`Self::uncovered_rect`]. It is
+    /// always inside `handle_rect`, so the daemon's handle hit test accepts
+    /// it; what makes it reachable is that no real window covers it.
+    pub fn click_point(&self) -> Option<Point> {
+        self.uncovered_rect().map(|rect| {
+            Point::new(
+                rect.origin.x + rect.size.width / 2.0,
+                rect.origin.y + rect.size.height / 2.0,
+            )
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotDragContext<'a> {
     pub space_id: SpaceId,
@@ -207,6 +241,23 @@ fn source_slot_placement(
     })
 }
 
+/// Place the Slot Drag Handle on the focused Slot's trailing edge, just below
+/// its top edge, straddling the window edge the way a Split Handle straddles a
+/// container seam.
+///
+/// The Underlay panel that carries the handle sits below real windows
+/// (ADR-0038 §1-2), and a tiled window fills its whole leaf, so a handle fully
+/// inside `slot_rect` has no reachable pixel: the WindowServer delivers every
+/// click to the window and the daemon only arms Slot Drag from a `Local`
+/// event (ADR-0038 §4). Hanging the handle on the trailing edge keeps half of
+/// it in the `2 * container_padding` gap (or the Space padding when the Slot
+/// is the last one), where clicks still reach the Underlay, while the half
+/// over the window keeps the handle attached to the Slot it names.
+///
+/// The trailing edge is used rather than the leading one so the visible half
+/// stays clear of the traffic lights, and the handle sits `top_inset` below
+/// the top edge so it never reaches into a Split Handle thumb riding the seam
+/// above the Slot.
 fn handle_rect(slot_rect: Rect, presentation: crate::SlotDragHandlePresentationSpec) -> Rect {
     let width = presentation
         .width
@@ -218,7 +269,7 @@ fn handle_rect(slot_rect: Rect, presentation: crate::SlotDragHandlePresentationS
         .min(slot_rect.size.height.max(0.0));
     let maximum_y = (slot_rect.origin.y + slot_rect.size.height - height).max(slot_rect.origin.y);
     Rect::new(
-        slot_rect.origin.x + (slot_rect.size.width - width) / 2.0,
+        slot_rect.origin.x + slot_rect.size.width - width / 2.0,
         (slot_rect.origin.y + presentation.top_inset).min(maximum_y),
         width,
         height,
@@ -271,7 +322,17 @@ mod tests {
         assert_eq!(handle.source_window, WindowId(2));
         assert!(
             (handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0
-                - (handle.slot_rect.origin.x + handle.slot_rect.size.width / 2.0))
+                - (handle.slot_rect.origin.x + handle.slot_rect.size.width))
+                .abs()
+                < 1e-9,
+            "the handle straddles the Slot's trailing edge"
+        );
+        assert!(
+            (handle.handle_rect.origin.y
+                - (handle.slot_rect.origin.y
+                    + InteractionPresentationSpec::default()
+                        .slot_drag_handle
+                        .top_inset))
                 .abs()
                 < 1e-9
         );
@@ -286,6 +347,74 @@ mod tests {
             )
             .is_none()
         );
+    }
+
+    /// ADR-0038 §4: the Underlay sits below real windows, so a tiled window
+    /// that fills its leaf covers every pixel of the handle inside its own
+    /// slot rect. Whatever the focused Slot, the handle must keep a strip of
+    /// pixels outside *every* tiled window — otherwise Slot Drag has no
+    /// reachable entry point at all (`RM-INPUT-002`).
+    #[test]
+    fn the_handle_keeps_a_clickable_pixel_outside_every_tiled_window() {
+        let tree = tree();
+        let bounds = Rect::new(0.0, 0.0, 900.0, 600.0);
+        let layouts = tree.compute_layout(bounds);
+        let presentation = InteractionPresentationSpec::default();
+        let windows = tree
+            .all_leaves()
+            .iter()
+            .map(|(node, _)| layouts[node])
+            .collect::<Vec<_>>();
+
+        for (slot, (_, window_id)) in tree.all_leaves().iter().enumerate() {
+            let placement = SlotDragState::handle_placement(
+                SpaceId(7),
+                &tree,
+                FocusOwner::Tiling(*window_id),
+                bounds,
+                presentation,
+            )
+            .unwrap_or_else(|| panic!("Slot {slot} exposes a handle"));
+            let uncovered = placement
+                .uncovered_rect()
+                .unwrap_or_else(|| panic!("Slot {slot}'s handle keeps pixels outside its window"));
+            for window in &windows {
+                assert!(
+                    !rects_overlap(uncovered, *window),
+                    "Slot {slot}: uncovered handle strip {uncovered:?} overlaps tiled window {window:?}"
+                );
+            }
+            let point = placement.click_point().expect("the strip has a centre");
+            assert!(placement.handle_rect.contains(point));
+            assert!(
+                windows.iter().all(|window| !window.contains(point)),
+                "Slot {slot}: the handle click point {point:?} must be outside every tiled window"
+            );
+            assert!(
+                SlotDragState::begin(
+                    point,
+                    crate::SlotDragContext {
+                        space_id: SpaceId(7),
+                        tree: &tree,
+                        memory: &LayoutMemory::default(),
+                        focus_owner: FocusOwner::Tiling(*window_id),
+                        profile: &profile(),
+                        screen_bounds: bounds,
+                        presentation,
+                        windows_front_to_back: &[],
+                    },
+                )
+                .is_some(),
+                "Slot {slot}: a click on the uncovered pixel must start Slot Drag"
+            );
+        }
+    }
+
+    fn rects_overlap(left: Rect, right: Rect) -> bool {
+        left.origin.x < right.origin.x + right.size.width
+            && right.origin.x < left.origin.x + left.size.width
+            && left.origin.y < right.origin.y + right.size.height
+            && right.origin.y < left.origin.y + left.size.height
     }
 
     #[test]
