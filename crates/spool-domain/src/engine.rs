@@ -653,6 +653,53 @@ impl EngineState {
             .apply_layout(screen_bounds, desktop, writer, diagnostics, standins)
     }
 
+    /// The settled pass with the transition directive (ADR-0041, ticket 02).
+    pub fn apply_layout_with_transitions(
+        &mut self,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+        transitions: &crate::SettledTransitionDirective<'_>,
+    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
+        self.spaces.apply_layout_with_transitions(
+            screen_bounds,
+            desktop,
+            writer,
+            diagnostics,
+            standins,
+            transitions,
+        )
+    }
+
+    /// Land one finished transition timeline (ADR-0041, ticket 02).
+    // Mirrors the domain landing's parameter list; bundling into a struct
+    // would only move the same eight facts around (restore.rs precedent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn land_transition_window(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        target: Rect,
+        screen_bounds: Rect,
+        offscreen_corner: crate::OffscreenCorner,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> bool {
+        self.spaces.land_transition_window(
+            space,
+            window_id,
+            target,
+            screen_bounds,
+            offscreen_corner,
+            writer,
+            diagnostics,
+            standins,
+        )
+    }
+
     pub fn apply_layout_in_space(
         &mut self,
         space: SpaceId,

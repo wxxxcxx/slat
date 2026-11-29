@@ -214,7 +214,7 @@ keys = [
     assert_eq!(
         String::from_utf8(effective.stdout.clone()).unwrap(),
         format!(
-            "config: {}\nformat: toml\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+shift+h -> swap direction=left\n{NO_RULES_SUMMARY}",
+            "config: {}\nformat: toml\nwindowFrameAnimation: true\nlayoutTransitionAnimation: true\nlayoutTransitionDurationMs: 200\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+shift+h -> swap direction=left\n{NO_RULES_SUMMARY}",
             path.display()
         )
     );
@@ -331,7 +331,7 @@ fn json_config_is_discovered_with_its_format_and_reports_shadowed_candidates() {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nformat: json\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+r -> reconcile\n{NO_RULES_SUMMARY}",
+            "config: {}\nformat: json\nwindowFrameAnimation: true\nlayoutTransitionAnimation: true\nlayoutTransitionDurationMs: 200\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 1\n  alt+r -> reconcile\n{NO_RULES_SUMMARY}",
             json_path.display()
         )
     );
@@ -420,7 +420,7 @@ fn toml_and_yaml_configs_are_discovered_and_checked_with_their_formats() {
     assert_eq!(
         String::from_utf8(effective.stdout).unwrap(),
         format!(
-            "config: {}\nformat: yaml\nwindowFrameAnimation: true\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 0\n{NO_RULES_SUMMARY}",
+            "config: {}\nformat: yaml\nwindowFrameAnimation: true\nlayoutTransitionAnimation: true\nlayoutTransitionDurationMs: 200\nspaceSwitchAnimation: system\nspaceStretchDurationMs: 250\nkeys: 0\n{NO_RULES_SUMMARY}",
             yaml_path.display()
         )
     );

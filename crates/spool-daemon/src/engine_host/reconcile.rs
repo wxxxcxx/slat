@@ -683,6 +683,10 @@ where
         let now = std::time::Instant::now();
         self.layout_geometry_echoes
             .retain(|_, echo| now <= echo.suppress_until);
+        // Transition timelines advance on every loop boundary, before any
+        // reconcile gate: presenting is LoopBoundary presentation work, not
+        // reconcile output (ADR-0014, ADR-0041).
+        self.advance_transitions();
         self.confirm_appeared_writes(now);
         self.poll_session_window_set_if_due();
         // A Maximize layout pass keeps the target's stand-in for one frame.

@@ -28,6 +28,7 @@ mod rules;
 mod slot_drag;
 mod standin;
 mod standin_controls;
+mod transition_timeline;
 mod tree;
 mod window;
 
@@ -42,7 +43,8 @@ pub use chain::{
 };
 pub use config::{
     BackdropConfig, BackdropStateConfig, DEFAULT_RATIO_PRESETS, DEFAULT_RATIO_STEP, FocusWrapping,
-    LayoutConfig, LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
+    LAYOUT_TRANSITION_DURATION_DEFAULT_MS, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig,
+    LayoutPadding, OffscreenCorner, RATIO_SHARE_MAX, RATIO_SHARE_MIN,
     SPACE_STRETCH_DURATION_MAX_MS, SPACE_SWITCH_ANIMATION_DEFAULT,
     SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS, SpaceSwitchAnimation, StandInControlsConfig,
 };
@@ -84,10 +86,12 @@ pub use layout::{
     FrameTransition, InstantTransition, InteractivePreview, InteractivePreviewEntry, LayoutEffect,
     LayoutMemory, LayoutPass, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
     LayoutWindowStatus, MaximizeExitPlacement, MaximizeLayoutContext, ORIGIN_TOLERANCE,
-    OnScreenTransitionPolicy, PlannedWindowWrite, SIZE_TOLERANCE, TransitionKind, TransitionPolicy,
-    WindowTileState, apply_interactive_layout, apply_interactive_layout_with_policy, apply_layout,
-    apply_maximize_exit_placements, apply_maximize_layout, apply_window_state,
-    calculate_offscreen_rect, evaluate_window_state, evaluate_window_state_with_frame,
+    OnScreenTransitionPolicy, PlannedWindowWrite, SIZE_TOLERANCE, SettledTransitionDirective,
+    TransitionBegin, TransitionHold, TransitionKind, TransitionPolicy, WindowTileState,
+    apply_interactive_layout, apply_interactive_layout_with_policy, apply_layout,
+    apply_maximize_exit_placements, apply_maximize_layout, apply_settled_layout_with_transitions,
+    apply_settled_preview_with_transitions, apply_window_state, calculate_offscreen_rect,
+    evaluate_window_state, evaluate_window_state_with_frame, land_transition_window,
     maximize_target_rect, planned_window_write, preview_interactive_layout,
     rectangles_within_tolerance,
 };
@@ -147,6 +151,7 @@ pub use standin_controls::{
     StandInControlState, StandInControlsPresentation, standin_control_band,
     standin_control_cluster, standin_control_menu_layout, standin_control_plateau_size,
 };
+pub use transition_timeline::{TransitionTimeline, ease_out};
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,

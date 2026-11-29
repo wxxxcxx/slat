@@ -93,6 +93,12 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     /// drag stand-in's per-tick rect drift must not park or write the real
     /// window mid-gesture. Passing an empty set restores the linkage.
     fn set_resize_parking_suppressed(&mut self, _windows: &BTreeSet<WindowId>) {}
+    /// The same suppression for windows a layout transition animates
+    /// (ADR-0041): the timeline's per-tick stand-in drift must not park the
+    /// parked-offscreen real window mid-animation. The two sets are
+    /// independent owners — ending one presentation never lifts the other's
+    /// suppression. Passing an empty set restores the linkage.
+    fn set_transition_resize_parking_suppressed(&mut self, _windows: &BTreeSet<WindowId>) {}
     /// Every presented stand-in as `(engine window id, Spool-owned platform
     /// window number)`. Space reconciliation reads the platform window's actual
     /// Spaces from this number; stand-ins without a platform window are absent.
@@ -149,6 +155,10 @@ pub(crate) struct ManagedStandIns {
     /// covers them (ADR-0040): the drag stand-in's per-tick rect drift would
     /// otherwise trigger the aspect-drift `ResizeRequest` parking mid-gesture.
     resize_parking_suppressed: BTreeSet<WindowId>,
+    /// The same suppression for windows a layout transition animates
+    /// (ADR-0041): the timeline's per-tick drift must not park the parked
+    /// real window mid-animation. A separate owner from the drag set.
+    transition_resize_parking_suppressed: BTreeSet<WindowId>,
     /// The `standin-space` diagnostic sink for suppressed parking and other
     /// presentation decisions this wrapper makes on the engine's behalf.
     diagnostics: Box<dyn DiagnosticsReporting>,
@@ -178,6 +188,7 @@ impl ManagedStandIns {
             next_generation: 0,
             control_grace: BTreeSet::new(),
             resize_parking_suppressed: BTreeSet::new(),
+            transition_resize_parking_suppressed: BTreeSet::new(),
             diagnostics,
         }
     }
@@ -304,6 +315,7 @@ impl EngineStandIns for ManagedStandIns {
         self.last_screenshots.clear();
         self.control_grace.clear();
         self.resize_parking_suppressed.clear();
+        self.transition_resize_parking_suppressed.clear();
     }
 
     fn drain_events(&mut self) {
@@ -319,19 +331,35 @@ impl EngineStandIns for ManagedStandIns {
                 continue;
             }
             if let SnapshotWorkerEvent::ResizeRequest { frame, .. } = event {
-                if self.resize_parking_suppressed.contains(&window_id) {
-                    // The Split Handle drag covering this window owns the
-                    // gesture: parking the real window now would write behind
-                    // the user's pointer and pollute `LayoutMemory`
-                    // (ADR-0040). The request stays open — the worker keeps the
-                    // old ratio and asks again on the next refresh — so the
-                    // linkage resumes from live facts once the gesture ends.
+                if self.resize_parking_suppressed.contains(&window_id)
+                    || self
+                        .transition_resize_parking_suppressed
+                        .contains(&window_id)
+                {
+                    // An active presentation owns this window's frame: parking
+                    // the real window now would write behind a drag the user
+                    // holds (ADR-0040) or behind a transition timeline animat-
+                    // ing its stand-in (ADR-0041). The request stays open — the
+                    // worker keeps the old ratio and asks again on the next
+                    // refresh — so the linkage resumes from live facts once the
+                    // presentation ends.
+                    let (reason, message) = if self.resize_parking_suppressed.contains(&window_id) {
+                        (
+                            "splitHandleDrag",
+                            "stand-in resize parking suppressed during split handle drag",
+                        )
+                    } else {
+                        (
+                            "layoutTransition",
+                            "stand-in resize parking suppressed during layout transition",
+                        )
+                    };
                     let mut fields = BTreeMap::new();
                     fields.insert("window".into(), window_id.0.to_string());
-                    fields.insert("reason".into(), "splitHandleDrag".into());
+                    fields.insert("reason".into(), reason.into());
                     self.diagnostics.report(DiagnosticEvent::new(
                         spool_domain::DiagnosticLevel::Notice,
-                        "stand-in resize parking suppressed during split handle drag",
+                        message,
                         fields,
                         BTreeMap::new(),
                     ));
@@ -420,6 +448,7 @@ impl EngineStandIns for ManagedStandIns {
         self.last_screenshots.clear();
         self.control_grace.clear();
         self.resize_parking_suppressed.clear();
+        self.transition_resize_parking_suppressed.clear();
     }
 
     fn retire_all(&mut self) {
@@ -504,6 +533,10 @@ impl EngineStandIns for ManagedStandIns {
 
     fn set_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
         self.resize_parking_suppressed = windows.clone();
+    }
+
+    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
+        self.transition_resize_parking_suppressed = windows.clone();
     }
 
     fn presented_standins(&self) -> Vec<(WindowId, WindowId)> {
@@ -1017,6 +1050,87 @@ mod tests {
                 .iter()
                 .any(|(_, window_id, _)| *window_id == WindowId(59)),
             "once the gesture ends the same window's request is written again"
+        );
+    }
+
+    /// A layout transition animating a window suppresses the aspect-drift
+    /// parking linkage for exactly that window (ADR-0041, ticket 02): the
+    /// request is deferred with its own diagnostic, the real window is never
+    /// written, and the linkage resumes once the animation finishes. The two
+    /// suppression owners are independent: clearing one never lifts the other.
+    #[test]
+    fn a_resize_request_under_a_layout_transition_is_suppressed_until_the_animation_ends() {
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let writer = RecordingWriter::default();
+        let writes = writer.writes.clone();
+        let diagnostics = RecordingDiagnostics::default();
+        let events = diagnostics.0.clone();
+        let mut managed = ManagedStandIns::new(
+            Box::new(Presenter::default()),
+            Box::new(runtime.clone()),
+            Box::new(writer),
+            Box::new(spool_testkit::ScriptedDesktop::default()),
+            Box::new(spool_testkit::ScriptedDesktop::default()),
+            Box::new(diagnostics),
+        );
+        let window_id = WindowId(59);
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        managed.set_transition_resize_parking_suppressed(&BTreeSet::from([window_id]));
+        let request = SnapshotWorkerEvent::ResizeRequest {
+            window_id,
+            generation,
+            frame: Rect::new(1919.0, 1079.0, 800.0, 400.0),
+        };
+        runtime.borrow().events.borrow_mut().push(request.clone());
+        managed.drain_events();
+
+        assert!(
+            writes.borrow().is_empty(),
+            "the animating window's real window is never written mid-animation"
+        );
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[(window_id, generation, ResizeCompletion::Deferred)],
+            "the animating window's skipped resize is deferred, never completed"
+        );
+        let suppressed: Vec<String> = events
+            .borrow()
+            .iter()
+            .filter(|event| {
+                event.message == "stand-in resize parking suppressed during layout transition"
+            })
+            .map(|event| {
+                format!(
+                    "{}|{}|{}",
+                    event.fields.get("window").map(String::as_str).unwrap_or(""),
+                    event.fields.get("reason").map(String::as_str).unwrap_or(""),
+                    event.level == DiagnosticLevel::Notice
+                )
+            })
+            .collect();
+        assert_eq!(
+            suppressed,
+            &["59|layoutTransition|true".to_string()],
+            "the transition suppression is not silent"
+        );
+
+        managed.set_transition_resize_parking_suppressed(&BTreeSet::new());
+        runtime.borrow().events.borrow_mut().push(request);
+        managed.drain_events();
+
+        assert!(
+            writes
+                .borrow()
+                .iter()
+                .any(|(_, window_id, _)| *window_id == WindowId(59)),
+            "once the animation ends the same window's request is written again"
         );
     }
 

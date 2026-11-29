@@ -10,10 +10,10 @@ use crate::parse::ConfigDocument;
 use crate::value::{ConfigValue, ObjectEntry, SourceSpan, ValueKind, field_path, index_path};
 use spool_domain::{
     BackdropColor, BackdropConfig, BackdropStateConfig, FocusWrapping, HotkeyAction, HotkeyCommand,
-    KeyBinding, KeyChord, LayoutConfig, LayoutPadding, OffscreenCorner, PresentationColor,
-    RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleAction, RuleMatch, RuleSet, RuleSpaceTarget,
-    SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceId, SpaceSwitchAnimation, StandInControlsConfig,
-    TitlePattern, WindowRule,
+    KeyBinding, KeyChord, LAYOUT_TRANSITION_DURATION_MAX_MS, LayoutConfig, LayoutPadding,
+    OffscreenCorner, PresentationColor, RATIO_SHARE_MAX, RATIO_SHARE_MIN, RuleAction, RuleMatch,
+    RuleSet, RuleSpaceTarget, SPACE_STRETCH_DURATION_MAX_MS, Size, SpaceId, SpaceSwitchAnimation,
+    StandInControlsConfig, TitlePattern, WindowRule,
 };
 use std::collections::HashMap;
 
@@ -111,6 +111,15 @@ pub(crate) fn validate_document(
         Some(value) => validator.bool(value, "windowFrameAnimation")?,
         None => built_in.window_frame_animation,
     };
+    let layout_transition_animation = match Validator::field(entries, "layoutTransitionAnimation") {
+        Some(value) => validator.bool(value, "layoutTransitionAnimation")?,
+        None => built_in.layout_transition_animation,
+    };
+    let layout_transition_duration_ms =
+        match Validator::field(entries, "layoutTransitionDurationMs") {
+            Some(value) => validator.layout_transition_duration_ms(value)?,
+            None => built_in.layout_transition_duration_ms,
+        };
     let space_switch_animation = match Validator::field(entries, "spaceSwitchAnimation") {
         Some(value) => validator.space_switch_animation(value)?,
         None => built_in.space_switch_animation,
@@ -138,6 +147,8 @@ pub(crate) fn validate_document(
             ratio_presets,
             ratio_step,
             window_frame_animation,
+            layout_transition_animation,
+            layout_transition_duration_ms,
             space_switch_animation,
             space_stretch_duration_ms,
             key_bindings,
@@ -597,6 +608,22 @@ impl Validator<'_> {
                 format!(
                     "expected an integer from 0 through {}, found {number}",
                     SPACE_STRETCH_DURATION_MAX_MS
+                ),
+            ));
+        }
+        Ok(number as u32)
+    }
+
+    fn layout_transition_duration_ms(&self, value: &ConfigValue) -> Result<u32, ConfigError> {
+        let path = "layoutTransitionDurationMs";
+        let number = self.whole_number(value, path)?;
+        if number < 0 || number > LAYOUT_TRANSITION_DURATION_MAX_MS as i64 {
+            return Err(self.value_error(
+                value,
+                path,
+                format!(
+                    "expected an integer from 0 through {}, found {number}",
+                    LAYOUT_TRANSITION_DURATION_MAX_MS
                 ),
             ));
         }

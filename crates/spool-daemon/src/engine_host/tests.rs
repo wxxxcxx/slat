@@ -1284,6 +1284,10 @@ struct RecordingEngineStandIns {
     /// Every `set_resize_parking_suppressed` call, in order: the drag gesture
     /// arms the suppression at MouseDown and clears it at MouseUp or cancel.
     resize_parking_suppressed: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
+    /// Every `set_transition_resize_parking_suppressed` call, in order: the
+    /// transition timeline arms it while windows animate and restores it when
+    /// they finish (ticket 02).
+    transition_resize_parking_suppressed: Rc<RefCell<Vec<BTreeSet<WindowId>>>>,
 }
 
 type RecordedControlMenu = (WindowId, Option<StandInControlMenuPresentation>);
@@ -1402,6 +1406,11 @@ impl EngineStandIns for RecordingEngineStandIns {
     }
     fn set_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
         self.resize_parking_suppressed
+            .borrow_mut()
+            .push(windows.clone());
+    }
+    fn set_transition_resize_parking_suppressed(&mut self, windows: &BTreeSet<WindowId>) {
+        self.transition_resize_parking_suppressed
             .borrow_mut()
             .push(windows.clone());
     }
@@ -1532,6 +1541,9 @@ fn host_with_state_components_and_stage_manager(
                 },
                 ..spool_domain::BackdropConfig::default()
             },
+            // Existing assertions describe the instant layout baseline; the
+            // transition timeline has its own dedicated tests (ticket 02).
+            layout_transition_animation: false,
             ..LayoutConfig::default()
         },
         stand_ins,
@@ -1802,6 +1814,408 @@ fn host_with_scripted_store_and_standins(
     )
 }
 
+/// A scripted host with an explicit layout config and stand-ins: the
+/// transition timeline tests opt into `layoutTransitionAnimation` here.
+fn host_with_scripted_config(
+    scenario: ScriptedScenario,
+    config: LayoutConfig,
+    stand_ins: Box<dyn EngineStandIns>,
+) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
+    let diagnostics = scenario.diagnostics.clone();
+    EngineHost::new(
+        config,
+        EngineHostDependencies {
+            desktop: scenario.desktop,
+            writer: scenario.writer,
+            diagnostics: scenario.diagnostics.clone(),
+            desktop_diagnostics: diagnostics,
+            standin_diagnostics: scenario.diagnostics.clone(),
+            observer: Box::new(scenario.observer),
+            events: Box::new(scenario.events),
+            pointer: Box::new(scenario.pointer),
+            stage_manager: Box::new(scenario.stage_manager),
+            ui: EngineUiPorts::new(stand_ins, Box::new(NullBackdrop), Box::new(TestInteraction)),
+            profile_store: crate::profile_store::SlotProfileStore::default(),
+        },
+    )
+}
+
+/// The transition timeline's keyboard-swap tracer bullet (ADR-0041, ticket 02):
+/// every changed window is covered at its live rect, parks once, advances
+/// monotonically per tick, and lands in two legs exactly once — resize at the
+/// offscreen anchor, then one placement — before the covers leave.
+#[test]
+fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    // The pre-swap live frames: what the timelines' `from` must be.
+    let pre_swap_frames: BTreeMap<_, _> = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .map(|live| (live.id(), live.frame.unwrap()))
+        .collect();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+
+    // Begin: cover first at the live rect, then exactly one park per window,
+    // and no real target write while the timelines run.
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(parks.len(), 2, "each changed window parks once: {writes:?}");
+    assert!(places.is_empty(), "the real write is deferred: {writes:?}");
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        2,
+        "each changed window is covered"
+    );
+    for (window_id, rect, _) in standins.presentations.borrow().iter() {
+        assert_eq!(
+            rect, &pre_swap_frames[window_id],
+            "the cover starts at the live rect"
+        );
+    }
+    // The animating set owns the ResizeRequest suppression.
+    assert_eq!(
+        standins
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last()
+            .cloned()
+            .unwrap(),
+        BTreeSet::from([WindowId(1), WindowId(2)])
+    );
+
+    // Post-swap container frames: where the timelines end.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+
+    // Mid-animation: one present per window, strictly between the endpoints.
+    host.advance_transitions_by(100);
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        4,
+        "one present per animating window per tick"
+    );
+    for (window_id, rect, _) in standins.presentations.borrow().iter().skip(2) {
+        let from = pre_swap_frames[window_id];
+        let to = targets[window_id];
+        for (axis, now) in [
+            ("x", rect.origin.x),
+            ("y", rect.origin.y),
+            ("width", rect.size.width),
+            ("height", rect.size.height),
+        ] {
+            let (from, to) = (axis_value(from, axis), axis_value(to, axis));
+            if (from - to).abs() < f64::EPSILON {
+                assert_eq!(now, from, "{axis} does not move between the endpoints");
+            } else {
+                let lower = from.min(to);
+                let upper = from.max(to);
+                assert!(
+                    now > lower && now < upper,
+                    "{axis} of the mid frame must sit between the endpoints: {now}"
+                );
+            }
+        }
+    }
+
+    // Finish: exactly one two-leg landing per window, then the covers leave.
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        2,
+        "the landing writes each target exactly once: {writes:?}"
+    );
+    for place in &places {
+        assert_eq!(place.frame, Some(targets[&place.window_id]));
+    }
+    let total_parks = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .count();
+    assert_eq!(
+        total_parks, 4,
+        "two begin parks plus two landing resize legs, never more: {writes:?}"
+    );
+    for (window_id, target) in &targets {
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == *window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, *target, "the real window sits at its target");
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the write lands (ADR-0021)"
+    );
+    assert!(
+        standins
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last()
+            .cloned()
+            .unwrap()
+            .is_empty(),
+        "the suppression is restored when the animations finish"
+    );
+}
+
+fn axis_value(rect: Rect, axis: &str) -> f64 {
+    match axis {
+        "x" => rect.origin.x,
+        "y" => rect.origin.y,
+        "width" => rect.size.width,
+        "height" => rect.size.height,
+        _ => unreachable!("unknown axis {axis}"),
+    }
+}
+
+/// A landing write refusal keeps the cover up with both diagnostics and the
+/// remembered effect untouched; the next Manual Reconcile converges with one
+/// placement and the cover leaves (ticket 04 semantics, ticket 02 path).
+#[test]
+fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+
+    writer.reject_window(WindowId(1));
+    host.advance_transitions_by(200);
+
+    assert!(
+        standins.presented_windows().contains(&WindowId(1)),
+        "the refused window's cover is retained"
+    );
+    assert!(
+        !standins.presented_windows().contains(&WindowId(2)),
+        "the accepted window's cover leaves"
+    );
+    let messages: Vec<String> = host
+        .diagnostics
+        .events()
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages.iter().any(|m| m == "window write refused"),
+        "the refusal is diagnosed: {messages:?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|m| m == "layout transition landings retained until reconcile converges"),
+        "the retained cover is announced, never silent: {messages:?}"
+    );
+
+    writer.clear_rejection();
+    let writes_before = writer.writes().borrow().len();
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    let writes = writer.writes();
+    let retries = &writes.borrow()[writes_before..];
+    let retry = retries
+        .iter()
+        .find(|write| {
+            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Place
+        })
+        .unwrap_or_else(|| {
+            panic!("the refused window's landing is retried by reconcile: {retries:?}")
+        });
+    assert_eq!(retry.frame, Some(targets[&WindowId(1)]));
+    assert!(
+        !standins.presented_windows().contains(&WindowId(1)),
+        "the cover leaves once reconcile converges"
+    );
+    let live = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .find(|live| live.id() == WindowId(1))
+        .unwrap()
+        .frame
+        .unwrap();
+    assert_eq!(live, targets[&WindowId(1)]);
+}
+
+/// With `layoutTransitionAnimation` off, the same swap writes instantly —
+/// closing the switch is a real off, not a downgrade to another animation.
+#[test]
+fn a_closed_transition_switch_writes_the_swap_instantly() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig {
+            layout_transition_animation: false,
+            ..LayoutConfig::default()
+        },
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+
+    let writes = writer.writes().borrow().clone();
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        "no park legs on the instant path: {writes:?}"
+    );
+    assert_eq!(
+        writes
+            .iter()
+            .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+            .count(),
+        2
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no covers on the instant path"
+    );
+}
+
+/// A second swap while the first animation runs re-targets every still-moving
+/// window toward the newest layout; the landing writes only the newest
+/// targets and never replays the first leg (ADR-0032; full redirect-from-
+/// progress is ticket 03).
+#[test]
+fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    writer.writes().borrow_mut().clear();
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(50);
+
+    // Swap back: the newest target is the pre-swap layout. The first swap
+    // made the focused window the rightmost leaf, so the return trip is Left.
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(400);
+
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(places.len(), 2, "only the final landing places: {writes:?}");
+    let total_parks = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .count();
+    assert_eq!(
+        total_parks, 4,
+        "two begin parks plus two landing resize legs — a re-targeting window          never parks a third time: {writes:?}"
+    );
+    for place in &places {
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == place.window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, place.frame.expect("the placement carries a frame"));
+    }
+    assert!(standins.presented_windows().is_empty());
+}
+
 fn host_with_scripted_store_standins_and_interaction(
     scenario: ScriptedScenario,
     profile_store: crate::profile_store::SlotProfileStore,
@@ -1817,6 +2231,9 @@ fn host_with_scripted_store_standins_and_interaction(
                 bottom: 0.0,
                 left: 0.0,
             },
+            // Existing assertions describe the instant layout baseline; the
+            // transition timeline has its own dedicated tests (ticket 02).
+            layout_transition_animation: false,
             ..LayoutConfig::default()
         },
         EngineHostDependencies {
@@ -4695,7 +5112,12 @@ fn daemon_restart_does_not_reuse_maximize_state_and_startup_lays_out_all_windows
 
     let make_host = || {
         EngineHost::new(
-            LayoutConfig::default(),
+            // The restart layout asserts the instant baseline; the transition
+            // timeline has its own dedicated tests (ticket 02).
+            LayoutConfig {
+                layout_transition_animation: false,
+                ..LayoutConfig::default()
+            },
             EngineHostDependencies {
                 desktop: TestDesktop(world.clone()),
                 writer: TestWriter(world.clone()),
@@ -20639,6 +21061,9 @@ fn host_with_standin_space_probe(
                 bottom: 0.0,
                 left: 0.0,
             },
+            // Existing assertions describe the instant layout baseline; the
+            // transition timeline has its own dedicated tests (ticket 02).
+            layout_transition_animation: false,
             ..LayoutConfig::default()
         },
         EngineHostDependencies {

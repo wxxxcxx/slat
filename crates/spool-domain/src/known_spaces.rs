@@ -1912,6 +1912,67 @@ impl KnownSpaces {
         )
     }
 
+    /// The settled pass with the transition directive (ADR-0041): changed
+    /// windows the directive hands over are covered and parked instead of
+    /// written; the caller schedules their timelines from the returned
+    /// `TransitionBegin`s.
+    pub fn apply_layout_with_transitions(
+        &mut self,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+        transitions: &crate::SettledTransitionDirective<'_>,
+    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
+        let config = self.config.clone();
+        let Some(state) = self.current_state_mut() else {
+            return (LayoutPassReport::default(), Vec::new());
+        };
+        let tree = state.spine_tree(&config);
+        crate::apply_settled_layout_with_transitions(
+            &tree,
+            screen_bounds,
+            desktop,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+            transitions,
+        )
+    }
+
+    /// Land one finished transition timeline in the named Known Space. The
+    /// window's remembered effect records the target only when the two-leg
+    /// write lands; a refusal leaves the cover up for reconcile to converge.
+    // Mirrors the domain landing's parameter list (restore.rs precedent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn land_transition_window(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        target: Rect,
+        screen_bounds: Rect,
+        offscreen_corner: crate::OffscreenCorner,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> bool {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return false;
+        };
+        crate::land_transition_window(
+            window_id,
+            crate::LayoutEffect::PlaceRealWindow(target),
+            screen_bounds,
+            offscreen_corner,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+        )
+    }
+
     /// Applies the chain layout of a named Known Space. A display topology
     /// exit must restore a Space that may no longer be current.
     pub fn apply_layout_in_space(

@@ -59,6 +59,14 @@ pub(crate) fn run(args: &[String]) -> i32 {
                     document.layout.window_frame_animation
                 );
                 println!(
+                    "layoutTransitionAnimation: {}",
+                    document.layout.layout_transition_animation
+                );
+                println!(
+                    "layoutTransitionDurationMs: {}",
+                    document.layout.layout_transition_duration_ms
+                );
+                println!(
                     "spaceSwitchAnimation: {}",
                     document.layout.space_switch_animation.as_str()
                 );
