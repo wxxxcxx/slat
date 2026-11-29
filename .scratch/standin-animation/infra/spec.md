@@ -23,7 +23,7 @@ Evidence: none（本票为开发基础设施，验收为下方确定性用例表
 
 - 命令**第一个有效词**（忽略 `VAR=value` env 前缀、`sudo`/`nice`/`command`/`time`/`env` 前缀、`cd` 链）是 `sed` 或 `grep` → exit 2 拒绝，stderr 给一行检索规则指引。
 - 管道下游的 grep/sed（`otool -L x | grep -c …`、`… | sed 's/a/b/'`）放行——拦截的是「以 sed/grep 驱动的仓库检索」，不是文本过滤。
-- `rg`、`ast-grep`、其余一切放行。
+- `rg`、`ast-grep`、其余一切放行。（2026-11-29 扩展：见下方「扩展：rg 裸标识符拦截」）
 - `command -v ast-grep` 失败 → 放行（降级模式）。
 - stdin 为空 / JSON 解析失败 → 放行（fail-open）。
 
@@ -57,3 +57,33 @@ Evidence: none（本票为开发基础设施，验收为下方确定性用例表
 - `./scripts/check`：通过（exit 0）。rebase 前的树与 `git rebase refs/heads/main` 后的最终树各跑一次，均绿。
 
 ## Comments
+
+## 扩展：rg 裸标识符拦截（2026-11-29）
+
+rg 是 sed/grep 之后最后一个未设闸的检索路径：worker 用 `rg "SomeSymbol"` 做符号定位（违规）。同一 hook 脚本（`.claude/hooks/block-sed-grep.sh`，settings.json 不变）新增 rg 分支，前置条件不变（ast-grep 不在 → 全放行；JSON 解析失败 → fail-open）：
+
+- 命令第一个有效词是 `rg`（含 cd 链、env 前缀之后；rg 领衔管道仍判定，管道下游 rg 仍放行）→ 提取 pattern（第一个非 flag 参数，`-e`/`--regexp` 的值或裸参数）。
+- pattern 为裸标识符（`[A-Za-z_][A-Za-z0-9_]*`）、`::` 路径（`EngineCommand::Insert`、`Foo::Bar::Baz`、`::Foo`）、或 `|` 连接的同类形态 → deny（exit 2，stderr 指引 ast-grep/serena 与 `rg -F "<字面量>"`）。
+- pattern 含空格/内部引号、显式 `-F`（含 `-nF` 类组合）、`-t md`/`--type=md`/`-g '*.md'` 类文档限定、或目标为日志/文档文件（`.log/.md/.txt/...`，使 `rg "deferred|refused" /tmp/spool.log` 这类日志字面量扫描合法）→ allow。
+- `|` 连接的全纯标识符、无日志/文档目标 → deny（`Foo|Bar` 对源码是符号定位）；有 → allow。
+- 其余拿不准的形态 → allow（宁漏拦不误拦）。
+- 实现注记：connector 归一化从 `s/[;&|]/ ; /g` 收窄为 `s/[;&]/ ; /g`——引号内的 `|` 必须完整到达 pattern 判定；独立 `|` token 由 is_connector 处理，sed/grep 第一有效词逻辑不变（回归 C1–C14 全过）。
+- 旧行 42 `rg -n "foo" crates` 用例在扩展后语义反转为 deny（`foo` 是裸标识符），属本扩展的预期政策变化。
+
+### 扩展验收（2026-11-29 真实执行，`sh /tmp/hook-acceptance-rg.sh`，43/43 通过）
+
+| 用例 | 预期 | 结果 |
+| --- | --- | --- |
+| `rg -n "PassOrigin" crates/` | deny | ✅ exit=2 |
+| `rg -n "EngineCommand::Insert\|EngineCommand::SetSlotProfile" x.rs` | deny | ✅ exit=2 |
+| `rg -l "TransitionScheduler" crates/ --type rust` | deny | ✅ exit=2 |
+| `rg -n "stand-in resize deferred" crates/` | allow（带空格字面量） | ✅ exit=0 |
+| `rg -F "layoutTransitionAnimation" .` | allow | ✅ exit=0 |
+| `rg -n "deferred\|refused" /tmp/spool.log` | allow（日志目标） | ✅ exit=0 |
+| `rg -t md "Slot" docs/` | allow（文档限定） | ✅ exit=0 |
+| `cargo test \| rg failing`（管道下游） | allow | ✅ exit=0 |
+| ast-grep 不存在 + 任一 rg | allow（降级模式） | ✅ exit=0 |
+| 补充边界：`rg -e Sym`（deny）、`Foo::Bar::Baz`（deny）、`-g '*.md'`（allow）、`rg --files`（allow）、`rg -t rust Sym` 不误读 type 值（deny Sym）、伪造 PATH 无 jq 有 ast-grep → python3 兜底 deny（exit=2） | — | ✅ 全过 |
+| 既有 sed/grep 用例（C1–C14）回归 | 与 round-1 一致 | ✅ 14/14 |
+
+AGENTS.md「代码检索与分析」节同步更新 rg 规则；`./scripts/check` 通过（exit 0）。

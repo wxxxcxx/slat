@@ -78,7 +78,7 @@ shellHook 还做了一件容易被忽略的事：把 `/usr/bin` 提到 `PATH` �
 
 这两条是**硬约束**：结构问题的第一选择必须是 `ast-grep`，语义问题的第一选择必须是 serena；只有工具确实不可用（未安装、起不来）才允许降级到 `rg`，且必须在汇报里写明降级原因。首次激活 LSP 的等待是可以接受的成本，不作为降级理由。
 
-本仓库自带结构保证：`.mcp.json` 让任何 Claude 会话进入仓库时自动获得 serena MCP；`.claude/settings.json` 的 PreToolUse hook 在 Bash 命令**以 `sed` 或裸 `grep` 作为第一个有效词**（忽略 env 前缀与 `cd`）时拒绝该命令并给出上述指引。管道下游的 grep/sed（如 `… | grep -c`、`… | sed 's/a/b/'`）是文本过滤，不受影响。ast-grep 不在 PATH 时 hook 自动放行（降级模式）；hook 输入解析失败同样放行（fail-open），不阻塞正常工作。
+本仓库自带结构保证：`.mcp.json` 让任何 Claude 会话进入仓库时自动获得 serena MCP；`.claude/settings.json` 的 PreToolUse hook 在 Bash 命令**以 `sed` 或裸 `grep` 作为第一个有效词**（忽略 env 前缀与 `cd`）时拒绝该命令并给出上述指引。管道下游的 grep/sed（如 `… | grep -c`、`… | sed 's/a/b/'`）是文本过滤，不受影响。同一 hook 也拦截**以 `rg` 驱动、pattern 为裸标识符**（含 `EngineCommand::Insert` 类 `::` 路径及 `|` 连接的同类形态）的检索——符号定位走 ast-grep/serena，字符串字面量用 `rg -F "<字面量>"` 并在汇报写理由；pattern 含空格或正则元字符、显式 `-F`、`-t md`/`-g '*.md'` 类文档限定、日志/文档文件目标及管道下游的 rg 不受影响。ast-grep 不在 PATH 时 hook 自动放行（降级模式）；hook 输入解析失败同样放行（fail-open），不阻塞正常工作。
 
 改名请用能看见引用的方式（serena 的 `rename_symbol` 是引用感知的）。纯文本替换会误伤同名局部变量、别的结构体同名字段，以及字符串里的同名字样——这个仓库 17 万行 Rust，撞名很常见。
 
