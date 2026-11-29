@@ -16,9 +16,11 @@ const MINIMUM_SIZE_SHRINK_SLACK: f64 = 8.0;
 /// The transition strategy selected for one window frame change.
 ///
 /// `Instant` suppresses the target application's own frame animation (the
-/// enhanced-UI guard). `Animated` leaves the guard off for an on-screen
-/// real→real write so the application may interpolate the move/resize. A
-/// park, a restore, or any off-screen leg is always `Instant`.
+/// enhanced-UI guard) and is what every production layout write selects today.
+/// `Animated` leaves the guard off so the application may interpolate the
+/// move/resize; no production path constructs it since ticket 08 (ADR-0041
+/// decision 5), and it stays as the write seam a future degraded policy could
+/// select. A park, a restore, or any off-screen leg is always `Instant`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TransitionKind {
     Instant,
@@ -33,8 +35,9 @@ pub struct FrameTransition {
 }
 
 /// Converts a window's current fact and target frame into the transition that
-/// layout reports. The policy is the only place that decides whether a write
-/// may use the application's own animation.
+/// layout reports. Both production implementations report
+/// `TransitionKind::Instant`; the trait stays as the seam a future degraded
+/// policy could use to select `Animated`.
 pub trait TransitionPolicy {
     fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition;
 }
@@ -1628,9 +1631,11 @@ pub fn transition_decision(
             }
         }
     } else {
-        // The same on-screen test the tiled write path applies. App-side
-        // frame animation is retired (ticket 08, ADR-0041 decision 5), so
-        // this transition is owned by `layoutTransitionAnimation` alone.
+        // App-side frame animation is retired (ticket 08, ADR-0041 decision
+        // 5), so the only animation this transition can join is the stand-in
+        // timeline owned by `layoutTransitionAnimation`. The tiled write path
+        // is unconditionally instant, so the remaining gate is whether that
+        // stand-in timeline may begin on-screen.
         let on_screen = |frame: Rect| crate::restore::frame_is_visible(frame, &[screen_bounds]);
         if may_begin && on_screen(to) && transition_from.is_some_and(on_screen) {
             PresentationDecision::Begin {

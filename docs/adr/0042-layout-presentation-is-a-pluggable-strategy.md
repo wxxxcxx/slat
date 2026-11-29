@@ -12,7 +12,9 @@ ADR-0041 已把布局过渡统一为「diff → 时间线 → 替身呈现」，
 
 1. **入口类型穿参**：`apply_layout_for_directed` 带一个 `command: bool`，从命令分发点（swap / insert / Slot Profile 的 `EngineCommandResult` 分支）一路传到布局调用。动画的**许可**由「哪个代码路径发起了这趟布局」决定，而不是由布局 diff 本身决定。这与「状态驱动」相悖：diff 决定*哪些*窗口动，入口决定*能不能*动。票 04/05（其余命令入口、reconcile 系入口并入）按现状还要逐个改调用点——每加一个动画入口，就要再穿一次参。
 2. **开关内嵌在指令里**：`SettledTransitionDirective` 是 enum（`None` | `Begin { active, enabled, screen_bounds, offscreen_corner }`），`enabled` bool 内嵌其中。它是「策略选择」的半成品表达：选 Instant 还是 TimelineAnim 应该是一次构造期决策，而不是每趟布局重新组装的枚举值。`Begin { enabled: false }` 变体意味着「不开动画」的路径仍然携带 transition 知识（holds 表）——行为上无害（off 时 scheduler 恒空，永远走不到 holds），结构上把两个正交的轴（选哪种呈现实现 × 这趟布局从哪来）压进了同一个 enum。
-3. **第二套动画系统独立决策**：`windowFrameAnimation`（app 侧插值）的开关**在本 ADR 落笔时（票 08 之前）**在 domain 布局 policy 内部被消费并选择 `TransitionKind::Animated`，与 `layoutTransitionAnimation`（替身 tween）的 daemon 侧门控互不相知。两个开关、两个决策点。这是已登记的票 08 范围（Q1），本 ADR 不重裁它，只裁定它的归宿形状：收编后它是 TimelineAnim 策略覆盖范围的变化，不是第二个策略。票 08 已按 Q1 落地：平铺路径不再读该键，恒为 instant。
+3. **第二套动画系统独立决策**：`windowFrameAnimation`（app 侧插值）的开关在 domain 布局 policy 内部被消费并选择 `TransitionKind::Animated`，与 `layoutTransitionAnimation`（替身 tween）的 daemon 侧门控互不相知。两个开关、两个决策点。这是已登记的票 08 范围（Q1），本 ADR 不重裁它，只裁定它的归宿形状：收编后它是 TimelineAnim 策略覆盖范围的变化，不是第二个策略。
+
+> 票 08 补记（2026-11-29，runtime `e480b1b`）：Q1 已裁决并落地——平铺路径不再读 `windowFrameAnimation`，settled 与 interactive 两条写入路径均恒为 `TransitionKind::Instant`，该键重定义为仅管 Floating Move。上方差距描述保持本 ADR 落笔时（票 08 之前）的原样，本节为落地后的新增附注。
 
 owner 在评审开工后补充的指令把这组差距升格为架构决议：
 
@@ -64,5 +66,7 @@ diff 层           SettledPreview：per-window { effect, from→to, changed }（
 
 - 一张 refactor 票（`.scratch/design-anim-decoupling/issues/01-layout-presentation-strategy.md`）：trait 抽取 + 决策点归并 + `command: bool` 退役。行为等价：现有关动画测试、票 01-03 全部断言原样成立。
 - 票 04/05 改道：它们的「逐入口门控」工作收窄为「PassOrigin 数据补齐 + 验收测试」；机制归 TimelineAnim 实现，不再触调用点门控。票 06/07/08/09 不受影响（08 收编后「唯一动画来源」表述由本 ADR 的一个决策点兑现）。
-- `layoutTransitionAnimation` 与 `layoutTransitionDurationMs` 语义不变，仍是策略选择的输入；`windowFrameAnimation` 已由票 08 收编：平铺路径无条件 instant 写，该键重定义为仅管 Floating Move（见 ADR-0041 决策 5）。
+- `layoutTransitionAnimation` 与 `layoutTransitionDurationMs` 语义不变，仍是策略选择的输入；`windowFrameAnimation` 的处置仍归票 08 / Q1。
 - 关闭动画的等价性证据从行为测试升级为结构事实（Instant 实现不含 transition 类型）；现有确定性测试保留作为行为回归网。
+
+> 票 08 补记：`windowFrameAnimation` 已按 Q1 收编——平铺路径无条件 instant 写，该键重定义为仅管 Floating Move（见 ADR-0041 决策 5 后的票 08 补记）。上方后果条目保持落笔原样。

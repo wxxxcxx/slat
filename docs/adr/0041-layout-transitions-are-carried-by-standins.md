@@ -21,7 +21,9 @@ owner 要一套自动的替身动画系统，由布局驱动：拖动、键盘�
 2. **时间线归 daemon presentation，插值数学归 domain 纯值**（ADR-0011 边界）。timeline = `{from, to, start, duration}`；新 diff 到达时 retarget（当前动画帧为新 from，最新目标为 to）；引擎 loop tick（loopHz）推进并逐窗口 `present`——不新增线程、定时器或 run-loop source，不占用事件路径（ADR-0014）。
 3. **两种时钟模式统一在同一 sink 上**：Follow（指针事件时间是钟，1:1，无 tween——拖拽）与 Transition（配置时长缓动 tween——命令/对账）。统一不是一种动画，是同一个呈现层听两种钟。
 4. **动画窗口一律「覆盖 + 离屏停放」**（票 07 语义推广）+ 两段式落位（票 08 原语：屏外改尺寸 → 单次 instant place）。真实窗口的可见几何只有一步：最终落位。ADR-0021 先覆盖后撤离次序在所有路径上不变。
-5. **`window_frame_animation` 的 app 侧插值对平铺路径退场**（Q1 裁决：平铺路径关闭，不再只是默认值翻转；票 08 落地）：平铺布局的 settled 与 interactive 两条写入路径恒为 `TransitionKind::Instant`，动画全部由自有替身时间线承载。`windowFrameAnimation` 键重定义为仅管 Floating Move（无替身的路径保持现状）；`WindowWriting::place_animated` 端口保留给 Floating Move 直接使用，`TransitionKind` 枚举与 `write_effect` 的 Animated 分支作为未来降级路径的写入 seam 保留，不删除。
+5. **`window_frame_animation` 的 app 侧插值对平铺路径退场**（默认值翻转待 owner 裁决，Q1）：动画全部由自有替身承载。`TransitionKind` / `WindowWriting` seam 保留（Floating Move 与降级路径仍用），不删除。
+
+> **票 08 补记（2026-11-29，runtime `e480b1b`）**：Q1 已裁决并落地——平铺路径无条件关闭 app 侧插值，不是只翻转默认值。平铺布局的 settled 与 interactive 两条写入路径恒为 `TransitionKind::Instant`，动画全部由自有替身时间线承载；`windowFrameAnimation` 键重定义为仅管 Floating Move（无替身的路径保持现状）。`WindowWriting::place_animated` 端口保留给 Floating Move 直接使用，`TransitionKind` 枚举与 `write_effect` 的 Animated 分支作为未来降级路径的写入 seam 保留，不删除。回声抑制中只服务 app 侧动画中间帧的 400ms 分支随之删除，中间帧不再进入抑制窗。上方决策 5 保持落笔原文，本节为票 08 之后的新增补记。
 
 ### 与相邻 ADR 的关系（逐条）
 
@@ -49,9 +51,11 @@ owner 要一套自动的替身动画系统，由布局驱动：拖动、键盘�
 ## 后果
 
 - settled 布局路径增加 diff 前置步骤与呈现 sink；写入语义不变（`write_effect` 的 effect 集合与 ADR-0006 skip 逻辑不动）。
-- `window_frame_animation` 对平铺窗口的职责已收编（Q1 裁决后由票 08 落地，见决策 5）：平铺路径无条件 instant 写，键重定义为 Floating Move 专用；回声抑制中只服务 app 侧动画中间帧的 400ms 分支随之删除，中间帧与抑制窗的干扰面不复存在。
+- `window_frame_animation` 对平铺窗口的职责被收编（Q1 裁决后进票翻转默认值）；翻转前两套动画并存的过渡期不阻塞统一层实现。
 - 动画窗口的真实窗口在屏外锚点停留约一个动画时长；截图管线对屏外窗口可能截不到内容，毛玻璃 + 徽标兜底（票 07 成本推广）。
 - aspect-drift `ResizeRequest` 停车联动的抑制范围从拖拽窗口扩大到全部动画中窗口；抑制记诊断。
 - 呈现层新增 timeline 状态与 retarget 语义；诊断沿用 `engine` / `standin-space` category，不新增。
 - 失败可见语义与票 04 一致：落位写拒 → 替身保留 → reconcile 收敛；动画本身无跨进程失败面。
 - 真机验收口径：CGWindow bounds 60Hz 采样单调趋向、一步到位、无裸露、retarget 无回弹、跟手不受损（spec 测试决策节）。
+
+> 票 08 补记：Q1 裁决已由票 08 落地（见决策 5 后的补记）。平铺路径无条件 instant 写，键重定义为 Floating Move 专用；回声抑制中只服务 app 侧动画中间帧的 400ms 分支随之删除，中间帧与抑制窗的干扰面不复存在。上方后果条目保持落笔原样。

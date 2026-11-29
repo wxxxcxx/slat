@@ -1,5 +1,5 @@
 use super::{
-    EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
+    EchoDecision, EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
     GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST,
     LayoutGeometryEcho, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
@@ -17439,18 +17439,41 @@ fn every_tiled_entry_writes_through_the_instant_port() {
     host.engine.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().events.borrow_mut().clear();
 
-    for command in [
-        EngineCommand::Swap(FocusDirection::Right),
-        EngineCommand::Swap(FocusDirection::Left),
-        EngineCommand::AdjustLayoutRatio(spool_domain::LayoutRatioAction::Cycle),
-        EngineCommand::SetSlotProfileRatio {
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Cycle
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
             slot: 0,
             ratio: 0.2,
-        },
-        EngineCommand::ResetSlotProfile,
-    ] {
-        let _ = host.execute(command);
-    }
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    );
+    assert_eq!(
+        host.execute(EngineCommand::ResetSlotProfile),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    );
 
     // The Insert entry is its own command: move the last window to the front
     // and prove it still writes through the instant port.
@@ -17471,6 +17494,56 @@ fn every_tiled_entry_writes_through_the_instant_port() {
             .any(|event| event.starts_with("animated-write:")),
         "no tiled entry may use the app animation port: {events:?}"
     );
+}
+
+/// Ticket 08 successor to the retired animated-echo test: the tiled path has
+/// no application animation to echo, so every tiled write arms only the strict
+/// 100ms `LAYOUT_GEOMETRY_ECHO_BURST` even with `windowFrameAnimation` on. A
+/// frame the application's own animation would have shown mid-flight
+/// contradicts the requested target, so it is a real change, not an absorbed
+/// echo.
+#[test]
+fn a_tiled_write_arms_only_the_instant_echo_burst() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    assert!(host.window_frame_animation);
+    host.layout_geometry_echoes.clear();
+    let _ = host.scheduler.take_for_tick();
+    let display = host.target_display().expect("a target display");
+    let screen = display.visible_frame;
+    for id in [WindowId(1), WindowId(2)] {
+        world.borrow_mut().frames.insert(
+            id,
+            Rect::new(screen.origin.x, screen.origin.y, 200.0, 150.0),
+        );
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+
+    let echo = host
+        .layout_geometry_echoes
+        .get(&WindowId(1))
+        .copied()
+        .expect("a tiled write arms an echo round");
+    assert!(
+        echo.suppress_until <= Instant::now() + LAYOUT_GEOMETRY_ECHO_BURST,
+        "the tiled echo is the strict instant burst, never the retired 400ms animated window"
+    );
+    // An application animation's intermediate frame contradicts the frame the
+    // write asked for, so it is a mismatch rather than an absorbed echo.
+    assert!(matches!(
+        echo.decide(
+            WindowFactChange::Moved(WindowId(1)),
+            Some(Rect::new(-500.0, -500.0, 10.0, 10.0)),
+        ),
+        EchoDecision::Mismatched { .. }
+    ));
 }
 
 #[test]
