@@ -2015,6 +2015,235 @@ fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
     );
 }
 
+/// #120 (`defect-standin-rect-rewrite`): a reconcile that runs while a layout
+/// transition is still in flight must not let the stand-in rect convergence
+/// rewrite the animating cover. The transition cover is not a Snapshot Proxy:
+/// its rect deliberately diverges from Layout Memory, which stays frozen at
+/// the pre-transition frame until the landing records the target.
+/// `check_standin_rect` used to compare the moving cover against that stale
+/// remembered rect and present the cover back at its pre-transition frame — the
+/// mid-timeline bounce the real machine logged at ~104ms of a 161ms timeline.
+/// The rect of an animating cover belongs to the timeline until landing; its
+/// Space membership is still reconciled as before.
+#[test]
+fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let presentations_at_start = standins.presentations.borrow().len();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let begin: Vec<_> = standins.presentations.borrow()[presentations_at_start..].to_vec();
+    assert_eq!(begin.len(), 2, "each changed window is covered at begin");
+
+    // One tick into the timeline: the cover sits strictly between the
+    // endpoints. The platform reports exactly this rect for the stand-in.
+    host.advance_transitions_by(100);
+    let mid: Vec<_> = standins.presentations.borrow()[presentations_at_start + 2..].to_vec();
+    assert_eq!(mid.len(), 2, "one present per animating window this tick");
+    for (window_id, rect, _) in &mid {
+        standins.frames.borrow_mut().insert(*window_id, *rect);
+    }
+    let before_reconcile = standins.presentations.borrow().len();
+
+    // The reconcile that consumed the park's Dirty Mark: the stand-in Space
+    // reconciler walks every presented stand-in, transition covers included.
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    let presentations = standins.presentations.borrow();
+    assert_eq!(
+        presentations.len(),
+        before_reconcile,
+        "an active transition's cover is not a rect-mismatch target, \
+         but a pre-transition frame was presented: {:?}",
+        &presentations[before_reconcile..]
+    );
+}
+
+/// The control for the same defect: the animating-window exemption is scoped
+/// to the animation, not a permanent opt-out. Once the landing records the
+/// target and the timeline is idle, a presented stand-in is a rect-convergence
+/// target again — the next reconcile rewrites a frame the platform clamped
+/// outside the tolerance back onto the landed layout rect.
+#[test]
+fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let desktop_state = scenario.desktop.state();
+    let mut standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(200);
+    assert!(
+        host.presentation.is_idle(),
+        "the landing ends the animation: {:?}",
+        host.presentation.animated_windows()
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the landing dismisses the transition covers: {:?}",
+        standins.presented_windows()
+    );
+
+    // The landed window is covered again by an ordinary stand-in (as a
+    // Snapshot Proxy would be), then the platform clamps that frame.
+    let landed = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .find(|live| live.id() == WindowId(1))
+        .unwrap()
+        .frame
+        .unwrap();
+    standins.present(WindowId(1), landed, StandInContent::Snapshot(None));
+    let before_reconcile = standins.presentations.borrow().len();
+    standins.frames.borrow_mut().insert(
+        WindowId(1),
+        DomainRect::new(
+            landed.origin.x,
+            landed.origin.y,
+            landed.size.width + 40.0,
+            landed.size.height + 40.0,
+        ),
+    );
+
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    let presentations = standins.presentations.borrow();
+    assert_eq!(
+        presentations.len(),
+        before_reconcile + 1,
+        "the landed window's stand-in converges again: {:?}",
+        &presentations[before_reconcile..]
+    );
+    assert_eq!(
+        presentations[before_reconcile].0,
+        WindowId(1),
+        "the rewrite names the drifted stand-in's window"
+    );
+    assert_eq!(
+        presentations[before_reconcile].1, landed,
+        "the rewrite uses the rect the landing recorded in Layout Memory"
+    );
+}
+
+/// #120 / spec.md "抑制记诊断，不静默": skipping rect convergence for an
+/// animating cover is a deliberate suppression, so it is announced in the same
+/// shape as the transition and drag suppression diagnostics (one `Notice` with
+/// `windows` and `reason`). The announcement is episode-scoped: a second
+/// reconcile mid-transition does not repeat it, and after the landing clears
+/// the animation the mark is dropped so the next transition announces again.
+#[test]
+fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let diagnostics = scenario.diagnostics.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+
+    let exemptions = || {
+        diagnostics
+            .events()
+            .borrow()
+            .iter()
+            .filter(|event| {
+                event.message == "stand-in rect convergence exempted during a layout transition"
+            })
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(100);
+
+    // The reconcile that consumes the park's Dirty Mark exempts both animating
+    // covers from rect convergence and says so once per window.
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    let first_pass = exemptions();
+    assert_eq!(
+        first_pass.len(),
+        2,
+        "one exemption Notice per animating window: {:?}",
+        first_pass
+    );
+    let mut exempted = first_pass
+        .iter()
+        .filter_map(|event| event.fields.get("windows").cloned())
+        .collect::<Vec<_>>();
+    exempted.sort();
+    assert_eq!(exempted, vec!["1".to_owned(), "2".to_owned()]);
+    for event in &first_pass {
+        assert_eq!(
+            event.fields.get("reason").map(String::as_str),
+            Some("the layout transition timeline owns the animating cover's rect until landing"),
+            "the exemption is filterable by reason"
+        );
+        assert_eq!(event.level, spool_domain::DiagnosticLevel::Notice);
+    }
+
+    // Still mid-transition: the exemption keeps repeating internally, but the
+    // diagnostic does not flood a per-tick reconcile.
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert_eq!(
+        exemptions().len(),
+        2,
+        "the exemption is announced once per episode, not once per reconcile"
+    );
+
+    // The landing ends the animation; no exemption is announced for it, and
+    // the per-window mark is dropped.
+    host.advance_transitions_by(100);
+    assert!(host.presentation.is_idle());
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert_eq!(exemptions().len(), 2, "the landing is not an exemption");
+
+    // A second transition is a new episode: the same windows announce again.
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Left)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(100);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert_eq!(
+        exemptions().len(),
+        4,
+        "a later animation episode reports its own exemption"
+    );
+}
+
 fn axis_value(rect: Rect, axis: &str) -> f64 {
     match axis {
         "x" => rect.origin.x,
