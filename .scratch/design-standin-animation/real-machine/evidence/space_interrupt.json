@@ -1,0 +1,132 @@
+{
+  "scenario": "space_interrupt",
+  "description": "a Space switch interrupts the transition; no residue and a correct landing remain",
+  "status": "PASS",
+  "focusedWindowId": "241794",
+  "statusLatenciesMs": [
+    17.928333000000407,
+    16.023042000000487,
+    17.955333000003293
+  ],
+  "chain": [
+    241792,
+    241793,
+    241794
+  ],
+  "daemonPid": 3492,
+  "helperPid": 3483,
+  "layoutFocusedWindowId": 241792,
+  "swapDirection": "right",
+  "focusedIndex": 0,
+  "screenshots": [
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/mid-animation.png",
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/after-landing.png"
+  ],
+  "commands": [
+    {
+      "action": 0,
+      "note": "transition starts",
+      "method": "layout",
+      "params": {
+        "operation": "swap",
+        "direction": "right"
+      },
+      "response": {
+        "containerA": "t:1",
+        "containerB": "t:2",
+        "status": "swapped"
+      },
+      "latencyMs": 118.3
+    },
+    {
+      "action": 1,
+      "note": "leave the Space mid-transition",
+      "method": "switchSpace",
+      "params": {
+        "spaceId": "5"
+      },
+      "response": {
+        "outcome": "switched"
+      },
+      "latencyMs": 676.1
+    },
+    {
+      "action": 2,
+      "note": "return to the managed Space",
+      "method": "switchSpace",
+      "params": {
+        "spaceId": "1"
+      },
+      "response": {
+        "outcome": "switched"
+      },
+      "latencyMs": 606.0
+    }
+  ],
+  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591/daemon.log",
+  "analysis": {
+    "verdict": true,
+    "violations": [],
+    "mode": "space-interrupt",
+    "helpers": {
+      "241792": {
+        "pre": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "final": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "onscreenAtEnd": true,
+        "moved": true
+      },
+      "241793": {
+        "pre": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "final": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "onscreenAtEnd": true,
+        "moved": true
+      },
+      "241794": {
+        "pre": [
+          507,
+          609,
+          950,
+          336
+        ],
+        "final": [
+          507,
+          609,
+          950,
+          336
+        ],
+        "onscreenAtEnd": true,
+        "moved": false
+      }
+    },
+    "standinResidue": [],
+    "markers": {
+      "0": 1518109270262125,
+      "1": 1518109769955541,
+      "2": 1518111204373291
+    },
+    "trigger": 1518109270262125
+  },
+  "violations": [],
+  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/space_interrupt-1795969255852-f41591"
+}

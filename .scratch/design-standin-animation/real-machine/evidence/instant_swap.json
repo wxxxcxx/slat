@@ -1,0 +1,186 @@
+{
+  "scenario": "instant_swap",
+  "description": "animation off: the real window moves in one instant write",
+  "status": "PASS",
+  "focusedWindowId": "241697",
+  "statusLatenciesMs": [
+    15.941208000000984,
+    15.375917000000072,
+    17.731707999999458
+  ],
+  "chain": [
+    241695,
+    241696,
+    241697
+  ],
+  "daemonPid": 3187,
+  "helperPid": 3169,
+  "layoutFocusedWindowId": 241695,
+  "swapDirection": "right",
+  "focusedIndex": 0,
+  "screenshots": [
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795969202494-851ce5/mid-animation.png",
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795969202494-851ce5/after-landing.png"
+  ],
+  "commands": [
+    {
+      "action": 0,
+      "note": "layoutTransitionAnimation=false",
+      "method": "layout",
+      "params": {
+        "operation": "swap",
+        "direction": "right"
+      },
+      "response": {
+        "containerA": "t:1",
+        "containerB": "t:2",
+        "status": "swapped"
+      },
+      "latencyMs": 88.6
+    }
+  ],
+  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795969202494-851ce5/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795969202494-851ce5/daemon.log",
+  "analysis": {
+    "verdict": true,
+    "violations": [],
+    "trigger": 1518055912182250,
+    "helpers": {
+      "241695": {
+        "moved": true,
+        "pre": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "final": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "anchor": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "anchorOffscreen": false,
+        "anchorConstant": true,
+        "visibleIntermediateFrames": [],
+        "changeCount": 1,
+        "changes": [
+          {
+            "t": 1518055985723541,
+            "from": [
+              12,
+              46,
+              484,
+              898
+            ],
+            "to": [
+              507,
+              46,
+              950,
+              550
+            ]
+          }
+        ],
+        "landingMs": 73.5,
+        "landingReached": true
+      },
+      "241696": {
+        "moved": true,
+        "pre": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "final": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "anchor": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "anchorOffscreen": false,
+        "anchorConstant": true,
+        "visibleIntermediateFrames": [],
+        "changeCount": 1,
+        "changes": [
+          {
+            "t": 1518055951151125,
+            "from": [
+              507,
+              46,
+              950,
+              550
+            ],
+            "to": [
+              12,
+              46,
+              484,
+              898
+            ]
+          }
+        ],
+        "landingMs": 39.0,
+        "landingReached": true
+      },
+      "241697": {
+        "moved": false,
+        "pre": [
+          507,
+          609,
+          950,
+          336
+        ]
+      }
+    },
+    "standins": [
+      {
+        "wid": 241702,
+        "kind": "daemon-window-unmatched",
+        "frames": 159,
+        "firstInWindow": [
+          1438,
+          936,
+          8,
+          8
+        ]
+      },
+      {
+        "wid": 241704,
+        "kind": "daemon-window-unmatched",
+        "frames": 159,
+        "firstInWindow": [
+          6,
+          40,
+          1009,
+          910
+        ]
+      },
+      {
+        "wid": 241705,
+        "kind": "daemon-window-unmatched",
+        "frames": 159,
+        "firstInWindow": [
+          0,
+          0,
+          1470,
+          956
+        ]
+      }
+    ],
+    "mode": "instant"
+  },
+  "violations": [],
+  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/instant_swap-1795969202494-851ce5"
+}

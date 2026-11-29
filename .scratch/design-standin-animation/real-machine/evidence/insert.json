@@ -1,0 +1,640 @@
+{
+  "scenario": "insert",
+  "description": "layout insert moves through the same transition layer",
+  "status": "FAILED",
+  "focusedWindowId": "241633",
+  "statusLatenciesMs": [
+    16.869333999999014,
+    16.532583000000045,
+    18.977957999993578
+  ],
+  "chain": [
+    241631,
+    241632,
+    241633
+  ],
+  "daemonPid": 3021,
+  "helperPid": 2991,
+  "layoutFocusedWindowId": 241631,
+  "swapDirection": "right",
+  "focusedIndex": 0,
+  "screenshots": [
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/mid-animation.png",
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/after-landing.png"
+  ],
+  "commands": [
+    {
+      "action": 0,
+      "note": "insert entry",
+      "method": "layout",
+      "params": {
+        "operation": "insert",
+        "windowId": "241631",
+        "slot": "1"
+      },
+      "response": {
+        "slot": 1,
+        "status": "inserted"
+      },
+      "latencyMs": 91.7
+    }
+  ],
+  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a/daemon.log",
+  "analysis": {
+    "verdict": false,
+    "violations": [
+      "stand-in 241643 (helper 241631) reversed direction during the transition",
+      "stand-in 241643 (helper 241631) did not end on the target rect",
+      "stand-in 241644 (helper 241632) reversed direction during the transition",
+      "stand-in 241644 (helper 241632) did not end on the target rect"
+    ],
+    "trigger": 1518024205515500,
+    "helpers": {
+      "241631": {
+        "moved": true,
+        "pre": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "final": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "anchor": [
+          1469,
+          924,
+          484,
+          898
+        ],
+        "anchorOffscreen": true,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [],
+        "changeCount": 3,
+        "changes": [
+          {
+            "t": 1518024301404833,
+            "from": [
+              12,
+              46,
+              484,
+              898
+            ],
+            "to": [
+              1469,
+              924,
+              484,
+              898
+            ]
+          },
+          {
+            "t": 1518024442954958,
+            "from": [
+              1469,
+              924,
+              484,
+              898
+            ],
+            "to": [
+              1469,
+              924,
+              950,
+              550
+            ]
+          },
+          {
+            "t": 1518024459234708,
+            "from": [
+              1469,
+              924,
+              950,
+              550
+            ],
+            "to": [
+              507,
+              46,
+              950,
+              550
+            ]
+          }
+        ],
+        "landingMs": 253.7,
+        "landingReached": true
+      },
+      "241632": {
+        "moved": true,
+        "pre": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "final": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "anchor": [
+          1469,
+          924,
+          950,
+          550
+        ],
+        "anchorOffscreen": true,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [],
+        "changeCount": 3,
+        "changes": [
+          {
+            "t": 1518024289089500,
+            "from": [
+              507,
+              46,
+              950,
+              550
+            ],
+            "to": [
+              1469,
+              924,
+              950,
+              550
+            ]
+          },
+          {
+            "t": 1518024484445250,
+            "from": [
+              1469,
+              924,
+              950,
+              550
+            ],
+            "to": [
+              1469,
+              924,
+              484,
+              898
+            ]
+          },
+          {
+            "t": 1518024496279708,
+            "from": [
+              1469,
+              924,
+              484,
+              898
+            ],
+            "to": [
+              12,
+              46,
+              484,
+              898
+            ]
+          }
+        ],
+        "landingMs": 290.8,
+        "landingReached": true
+      },
+      "241633": {
+        "moved": false,
+        "pre": [
+          507,
+          609,
+          950,
+          336
+        ]
+      }
+    },
+    "standins": [
+      {
+        "wid": 241638,
+        "kind": "daemon-window-unmatched",
+        "frames": 232,
+        "firstInWindow": [
+          1438,
+          936,
+          8,
+          8
+        ]
+      },
+      {
+        "wid": 241640,
+        "kind": "daemon-window-unmatched",
+        "frames": 232,
+        "firstInWindow": [
+          6,
+          40,
+          1009,
+          910
+        ]
+      },
+      {
+        "wid": 241641,
+        "kind": "daemon-window-unmatched",
+        "frames": 232,
+        "firstInWindow": [
+          0,
+          0,
+          1470,
+          956
+        ]
+      },
+      {
+        "frames": 21,
+        "start": [
+          77,
+          46,
+          546,
+          852
+        ],
+        "end": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "target": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "startMs": 1518024337389000,
+        "endMs": 1518024428450708,
+        "durationMs": 91.1,
+        "axes": [
+          {
+            "axis": "x",
+            "start": 77,
+            "target": 507,
+            "reversals": [
+              {
+                "t": 1518024359545625,
+                "from": 77,
+                "to": 57
+              },
+              {
+                "t": 1518024379896958,
+                "from": 57,
+                "to": 24
+              },
+              {
+                "t": 1518024395177791,
+                "from": 24,
+                "to": 16
+              },
+              {
+                "t": 1518024410627708,
+                "from": 16,
+                "to": 13
+              }
+            ]
+          },
+          {
+            "axis": "w",
+            "start": 546,
+            "target": 950,
+            "reversals": [
+              {
+                "t": 1518024359545625,
+                "from": 546,
+                "to": 527
+              },
+              {
+                "t": 1518024379896958,
+                "from": 527,
+                "to": 496
+              },
+              {
+                "t": 1518024395177791,
+                "from": 496,
+                "to": 489
+              },
+              {
+                "t": 1518024410627708,
+                "from": 489,
+                "to": 485
+              }
+            ]
+          },
+          {
+            "axis": "h",
+            "start": 852,
+            "target": 550,
+            "reversals": [
+              {
+                "t": 1518024359545625,
+                "from": 852,
+                "to": 867
+              },
+              {
+                "t": 1518024379896958,
+                "from": 867,
+                "to": 890
+              },
+              {
+                "t": 1518024395177791,
+                "from": 890,
+                "to": 895
+              },
+              {
+                "t": 1518024410627708,
+                "from": 895,
+                "to": 898
+              }
+            ]
+          }
+        ],
+        "reversalCount": 12,
+        "regressionSteps": [
+          {
+            "t": 1518024359545625,
+            "from": [
+              77,
+              46,
+              546,
+              852
+            ],
+            "to": [
+              57,
+              46,
+              527,
+              867
+            ],
+            "increasedBy": 20
+          },
+          {
+            "t": 1518024379896958,
+            "from": [
+              57,
+              46,
+              527,
+              867
+            ],
+            "to": [
+              24,
+              46,
+              496,
+              890
+            ],
+            "increasedBy": 33
+          },
+          {
+            "t": 1518024395177791,
+            "from": [
+              24,
+              46,
+              496,
+              890
+            ],
+            "to": [
+              16,
+              46,
+              489,
+              895
+            ],
+            "increasedBy": 8
+          },
+          {
+            "t": 1518024410627708,
+            "from": [
+              16,
+              46,
+              489,
+              895
+            ],
+            "to": [
+              13,
+              46,
+              485,
+              898
+            ],
+            "increasedBy": 3
+          }
+        ],
+        "maxRegression": 33,
+        "plateaus": [],
+        "maxPlateauMs": 0.0,
+        "maxStep": 33,
+        "maxStepFraction": 0.508,
+        "medianIntervalMs": 8.89,
+        "monotonic": false,
+        "endsAtTarget": false,
+        "wid": 241643,
+        "ownerHelper": 241631
+      },
+      {
+        "frames": 21,
+        "start": [
+          441,
+          46,
+          889,
+          597
+        ],
+        "end": [
+          507,
+          46,
+          951,
+          551
+        ],
+        "target": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "startMs": 1518024337320458,
+        "endMs": 1518024428392583,
+        "durationMs": 91.1,
+        "axes": [
+          {
+            "axis": "x",
+            "start": 441,
+            "target": 12,
+            "reversals": [
+              {
+                "t": 1518024359475041,
+                "from": 441,
+                "to": 462
+              },
+              {
+                "t": 1518024379801875,
+                "from": 462,
+                "to": 495
+              },
+              {
+                "t": 1518024395098083,
+                "from": 495,
+                "to": 502
+              },
+              {
+                "t": 1518024410563333,
+                "from": 502,
+                "to": 506
+              }
+            ]
+          },
+          {
+            "axis": "w",
+            "start": 889,
+            "target": 484,
+            "reversals": [
+              {
+                "t": 1518024359475041,
+                "from": 889,
+                "to": 908
+              },
+              {
+                "t": 1518024379801875,
+                "from": 908,
+                "to": 939
+              },
+              {
+                "t": 1518024395098083,
+                "from": 939,
+                "to": 946
+              },
+              {
+                "t": 1518024410563333,
+                "from": 946,
+                "to": 950
+              }
+            ]
+          },
+          {
+            "axis": "h",
+            "start": 597,
+            "target": 898,
+            "reversals": [
+              {
+                "t": 1518024359475041,
+                "from": 597,
+                "to": 583
+              },
+              {
+                "t": 1518024379801875,
+                "from": 583,
+                "to": 559
+              },
+              {
+                "t": 1518024395098083,
+                "from": 559,
+                "to": 554
+              },
+              {
+                "t": 1518024410563333,
+                "from": 554,
+                "to": 552
+              }
+            ]
+          }
+        ],
+        "reversalCount": 12,
+        "regressionSteps": [
+          {
+            "t": 1518024359475041,
+            "from": [
+              441,
+              46,
+              889,
+              597
+            ],
+            "to": [
+              462,
+              46,
+              908,
+              583
+            ],
+            "increasedBy": 21
+          },
+          {
+            "t": 1518024379801875,
+            "from": [
+              462,
+              46,
+              908,
+              583
+            ],
+            "to": [
+              495,
+              46,
+              939,
+              559
+            ],
+            "increasedBy": 33
+          },
+          {
+            "t": 1518024395098083,
+            "from": [
+              495,
+              46,
+              939,
+              559
+            ],
+            "to": [
+              502,
+              46,
+              946,
+              554
+            ],
+            "increasedBy": 7
+          },
+          {
+            "t": 1518024410563333,
+            "from": [
+              502,
+              46,
+              946,
+              554
+            ],
+            "to": [
+              506,
+              46,
+              950,
+              552
+            ],
+            "increasedBy": 4
+          }
+        ],
+        "maxRegression": 33,
+        "plateaus": [],
+        "maxPlateauMs": 0.0,
+        "maxStep": 33,
+        "maxStepFraction": 0.5,
+        "medianIntervalMs": 8.9,
+        "monotonic": false,
+        "endsAtTarget": false,
+        "wid": 241644,
+        "ownerHelper": 241632
+      }
+    ],
+    "coverage": [
+      {
+        "helper": 241631,
+        "standinFrames": 25,
+        "gapsMs": []
+      },
+      {
+        "helper": 241632,
+        "standinFrames": 25,
+        "gapsMs": []
+      }
+    ],
+    "retarget": null,
+    "takeover": null,
+    "markers": {
+      "0": 1518024205515500
+    }
+  },
+  "violations": [
+    "stand-in 241643 (helper 241631) reversed direction during the transition",
+    "stand-in 241643 (helper 241631) did not end on the target rect",
+    "stand-in 241644 (helper 241632) reversed direction during the transition",
+    "stand-in 241644 (helper 241632) did not end on the target rect"
+  ],
+  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/insert-1795969170770-057f8a"
+}

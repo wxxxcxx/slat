@@ -1,0 +1,532 @@
+{
+  "scenario": "swap_retarget",
+  "description": "two rapid swaps: no complete retreat to the first target",
+  "status": "FAILED",
+  "focusedWindowId": "242027",
+  "statusLatenciesMs": [
+    16.80404199999952,
+    15.188082999999963,
+    16.003083000000196
+  ],
+  "chain": [
+    242025,
+    242026,
+    242027
+  ],
+  "daemonPid": 5340,
+  "helperPid": 5327,
+  "layoutFocusedWindowId": 242025,
+  "swapDirection": "right",
+  "focusedIndex": 0,
+  "screenshots": [
+    "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/after-landing.png"
+  ],
+  "commands": [
+    {
+      "action": 0,
+      "note": "first swap",
+      "method": "layout",
+      "params": {
+        "operation": "swap",
+        "direction": "right"
+      },
+      "response": {
+        "containerA": "t:1",
+        "containerB": "t:2",
+        "status": "swapped"
+      },
+      "latencyMs": 99.7
+    },
+    {
+      "action": 1,
+      "note": "second swap retargets the running timeline",
+      "method": "layout",
+      "params": {
+        "operation": "swap",
+        "direction": "right"
+      },
+      "response": {
+        "outcome": "noNeighbour"
+      },
+      "latencyMs": 1.7
+    }
+  ],
+  "rawCg": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/cg.jsonl",
+  "daemonLog": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70/daemon.log",
+  "analysis": {
+    "verdict": false,
+    "violations": [
+      "stand-in 242037 (helper 242025) reversed direction during the transition",
+      "stand-in 242037 (helper 242025) did not end on the target rect",
+      "stand-in 242038 (helper 242026) reversed direction during the transition",
+      "stand-in 242038 (helper 242026) did not end on the target rect"
+    ],
+    "trigger": 1518443449526416,
+    "helpers": {
+      "242025": {
+        "moved": true,
+        "pre": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "final": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "anchor": [
+          1469,
+          924,
+          484,
+          898
+        ],
+        "anchorOffscreen": true,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [],
+        "changeCount": 3,
+        "changes": [
+          {
+            "t": 1518443541873125,
+            "from": [
+              12,
+              46,
+              484,
+              898
+            ],
+            "to": [
+              1469,
+              924,
+              484,
+              898
+            ]
+          },
+          {
+            "t": 1518443712388666,
+            "from": [
+              1469,
+              924,
+              484,
+              898
+            ],
+            "to": [
+              1469,
+              924,
+              950,
+              550
+            ]
+          },
+          {
+            "t": 1518443728733958,
+            "from": [
+              1469,
+              924,
+              950,
+              550
+            ],
+            "to": [
+              507,
+              46,
+              950,
+              550
+            ]
+          }
+        ],
+        "landingMs": 279.2,
+        "landingReached": true
+      },
+      "242026": {
+        "moved": true,
+        "pre": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "final": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "anchor": [
+          1469,
+          924,
+          950,
+          550
+        ],
+        "anchorOffscreen": true,
+        "anchorConstant": false,
+        "visibleIntermediateFrames": [],
+        "changeCount": 3,
+        "changes": [
+          {
+            "t": 1518443511067458,
+            "from": [
+              507,
+              46,
+              950,
+              550
+            ],
+            "to": [
+              1469,
+              924,
+              950,
+              550
+            ]
+          },
+          {
+            "t": 1518443732597666,
+            "from": [
+              1469,
+              924,
+              950,
+              550
+            ],
+            "to": [
+              1469,
+              924,
+              484,
+              898
+            ]
+          },
+          {
+            "t": 1518443760054208,
+            "from": [
+              1469,
+              924,
+              484,
+              898
+            ],
+            "to": [
+              12,
+              46,
+              484,
+              898
+            ]
+          }
+        ],
+        "landingMs": 310.5,
+        "landingReached": true
+      },
+      "242027": {
+        "moved": false,
+        "pre": [
+          507,
+          609,
+          950,
+          336
+        ]
+      }
+    },
+    "standins": [
+      {
+        "wid": 242032,
+        "kind": "daemon-window-unmatched",
+        "frames": 233,
+        "firstInWindow": [
+          1438,
+          936,
+          8,
+          8
+        ]
+      },
+      {
+        "wid": 242034,
+        "kind": "daemon-window-unmatched",
+        "frames": 233,
+        "firstInWindow": [
+          6,
+          40,
+          1009,
+          910
+        ]
+      },
+      {
+        "wid": 242035,
+        "kind": "daemon-window-unmatched",
+        "frames": 233,
+        "firstInWindow": [
+          0,
+          0,
+          1470,
+          956
+        ]
+      },
+      {
+        "frames": 19,
+        "start": [
+          35,
+          46,
+          506,
+          882
+        ],
+        "end": [
+          13,
+          46,
+          485,
+          898
+        ],
+        "target": [
+          507,
+          46,
+          950,
+          550
+        ],
+        "startMs": 1518443609205125,
+        "endMs": 1518443649508208,
+        "durationMs": 40.3,
+        "axes": [
+          {
+            "axis": "x",
+            "start": 35,
+            "target": 507,
+            "reversals": [
+              {
+                "t": 1518443625699291,
+                "from": 35,
+                "to": 16
+              },
+              {
+                "t": 1518443649508208,
+                "from": 16,
+                "to": 13
+              }
+            ]
+          },
+          {
+            "axis": "w",
+            "start": 506,
+            "target": 950,
+            "reversals": [
+              {
+                "t": 1518443625699291,
+                "from": 506,
+                "to": 489
+              },
+              {
+                "t": 1518443649508208,
+                "from": 489,
+                "to": 485
+              }
+            ]
+          },
+          {
+            "axis": "h",
+            "start": 882,
+            "target": 550,
+            "reversals": [
+              {
+                "t": 1518443625699291,
+                "from": 882,
+                "to": 895
+              },
+              {
+                "t": 1518443649508208,
+                "from": 895,
+                "to": 898
+              }
+            ]
+          }
+        ],
+        "reversalCount": 6,
+        "regressionSteps": [
+          {
+            "t": 1518443625699291,
+            "from": [
+              35,
+              46,
+              506,
+              882
+            ],
+            "to": [
+              16,
+              46,
+              489,
+              895
+            ],
+            "increasedBy": 19
+          },
+          {
+            "t": 1518443649508208,
+            "from": [
+              16,
+              46,
+              489,
+              895
+            ],
+            "to": [
+              13,
+              46,
+              485,
+              898
+            ],
+            "increasedBy": 3
+          }
+        ],
+        "maxRegression": 19,
+        "plateaus": [],
+        "maxPlateauMs": 0.0,
+        "maxStep": 19,
+        "maxStepFraction": 0.864,
+        "medianIntervalMs": 7.86,
+        "monotonic": false,
+        "endsAtTarget": false,
+        "wid": 242037,
+        "ownerHelper": 242025
+      },
+      {
+        "frames": 19,
+        "start": [
+          484,
+          46,
+          929,
+          567
+        ],
+        "end": [
+          506,
+          46,
+          950,
+          552
+        ],
+        "target": [
+          12,
+          46,
+          484,
+          898
+        ],
+        "startMs": 1518443608619375,
+        "endMs": 1518443648772583,
+        "durationMs": 40.2,
+        "axes": [
+          {
+            "axis": "x",
+            "start": 484,
+            "target": 12,
+            "reversals": [
+              {
+                "t": 1518443625031166,
+                "from": 484,
+                "to": 502
+              },
+              {
+                "t": 1518443648772583,
+                "from": 502,
+                "to": 506
+              }
+            ]
+          },
+          {
+            "axis": "w",
+            "start": 929,
+            "target": 484,
+            "reversals": [
+              {
+                "t": 1518443625031166,
+                "from": 929,
+                "to": 946
+              },
+              {
+                "t": 1518443648772583,
+                "from": 946,
+                "to": 950
+              }
+            ]
+          },
+          {
+            "axis": "h",
+            "start": 567,
+            "target": 898,
+            "reversals": [
+              {
+                "t": 1518443625031166,
+                "from": 567,
+                "to": 554
+              },
+              {
+                "t": 1518443648772583,
+                "from": 554,
+                "to": 552
+              }
+            ]
+          }
+        ],
+        "reversalCount": 6,
+        "regressionSteps": [
+          {
+            "t": 1518443625031166,
+            "from": [
+              484,
+              46,
+              929,
+              567
+            ],
+            "to": [
+              502,
+              46,
+              946,
+              554
+            ],
+            "increasedBy": 18
+          },
+          {
+            "t": 1518443648772583,
+            "from": [
+              502,
+              46,
+              946,
+              554
+            ],
+            "to": [
+              506,
+              46,
+              950,
+              552
+            ],
+            "increasedBy": 4
+          }
+        ],
+        "maxRegression": 18,
+        "plateaus": [],
+        "maxPlateauMs": 0.0,
+        "maxStep": 18,
+        "maxStepFraction": 0.818,
+        "medianIntervalMs": 7.66,
+        "monotonic": false,
+        "endsAtTarget": false,
+        "wid": 242038,
+        "ownerHelper": 242026
+      }
+    ],
+    "coverage": [
+      {
+        "helper": 242025,
+        "standinFrames": 28,
+        "gapsMs": []
+      },
+      {
+        "helper": 242026,
+        "standinFrames": 26,
+        "gapsMs": []
+      }
+    ],
+    "retarget": {
+      "checked": false,
+      "note": "no adjacent slot rect to use as the first target"
+    },
+    "takeover": null,
+    "markers": {
+      "0": 1518443449526416,
+      "1": 1518443625860500
+    }
+  },
+  "violations": [
+    "stand-in 242037 (helper 242025) reversed direction during the transition",
+    "stand-in 242037 (helper 242025) did not end on the target rect",
+    "stand-in 242038 (helper 242026) reversed direction during the transition",
+    "stand-in 242038 (helper 242026) did not end on the target rect"
+  ],
+  "fixtureRoot": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/rm-t09/runs/swap_retarget-1795969590052-6bdb70"
+}
