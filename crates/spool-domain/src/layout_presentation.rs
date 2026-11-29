@@ -21,9 +21,29 @@ use crate::layout::LayoutEffect;
 pub enum PassOrigin {
     /// A command entry: swap, insert, ratio, Slot Profile.
     Command,
-    /// Every other caller: startup, reconcile, display reflow, rule moves,
-    /// space-switch tails.
+    /// A reconcile pass the user asked for explicitly (Manual Reconcile):
+    /// its corrections are layout changes like any command's, so the settled
+    /// strategy animates the changed visible-Space windows (spec Q5).
+    Reconcile,
+    /// A display topology change reflowing the surviving displays' visible
+    /// Spaces. Parked rescues and restore placements stay instant: they are
+    /// first/last-state placements with no moving cover.
+    DisplayReflow,
+    /// Every other caller: startup adoption, event-driven reconcile, rule
+    /// moves, space-switch tails, layer toggles.
     Background,
+}
+
+impl PassOrigin {
+    /// Whether a settled pass from this origin may begin a new layout
+    /// animation. A running animation is still held or redirected whatever
+    /// the origin; this only decides whether a window with no animation yet
+    /// starts one. Startup, event-driven reconcile, rule moves and
+    /// space-switch tails write instantly (spec entry matrix); Manual
+    /// Reconcile and display reflow join the command entries.
+    pub const fn begins_layout_animation(self) -> bool {
+        matches!(self, Self::Command | Self::Reconcile | Self::DisplayReflow)
+    }
 }
 
 /// The per-pass facts a presentation decision may consult and the park path
@@ -170,7 +190,12 @@ mod tests {
             Rect::new(100.0, 0.0, 100.0, 100.0),
             Rect::new(5000.0, 0.0, 100.0, 100.0),
         ];
-        for origin in [PassOrigin::Command, PassOrigin::Background] {
+        for origin in [
+            PassOrigin::Command,
+            PassOrigin::Reconcile,
+            PassOrigin::DisplayReflow,
+            PassOrigin::Background,
+        ] {
             for to in targets {
                 let pass = PassFacts {
                     origin,
@@ -217,5 +242,17 @@ mod tests {
         instant.abandon(WindowId(1));
         instant.abandon_all();
         assert!(instant.is_idle(), "nothing was ever animated");
+    }
+
+    /// The origin policy (ticket 05): the command entries, Manual Reconcile
+    /// and display reflow may begin a new layout animation; startup,
+    /// event-driven reconcile, rule moves and space-switch tails keep the
+    /// instant semantics of the spec's entry matrix.
+    #[test]
+    fn only_commands_manual_reconcile_and_display_reflow_begin_animations() {
+        assert!(PassOrigin::Command.begins_layout_animation());
+        assert!(PassOrigin::Reconcile.begins_layout_animation());
+        assert!(PassOrigin::DisplayReflow.begins_layout_animation());
+        assert!(!PassOrigin::Background.begins_layout_animation());
     }
 }

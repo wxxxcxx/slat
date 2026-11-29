@@ -14,8 +14,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use spool_domain::{
     AnimationTick, DiagnosticEvent, DiagnosticLevel, FrameTransition, LayoutPassReport,
     LayoutPresentation, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, PassFacts,
-    PassOrigin, PresentationBegin, PresentationDecision, Rect, StandInContent, TransitionHold,
-    TransitionKind, TransitionTimeline, WindowId, WindowWriting, transition_decision,
+    PresentationBegin, PresentationDecision, Rect, StandInContent, TransitionHold, TransitionKind,
+    TransitionTimeline, WindowId, WindowWriting, transition_decision,
 };
 
 use super::{EngineDesktop, EngineHost};
@@ -147,8 +147,9 @@ impl TransitionScheduler {
 /// through stand-in timelines. It owns the scheduler — timeline, redirect,
 /// tick advancement — and answers each changed window with the domain's
 /// [`transition_decision`] body, its branches the pre-strategy decision
-/// verbatim. New animations only begin from command passes; a running one is
-/// held or redirected no matter where the pass came from.
+/// verbatim. New animations begin from the passes [`spool_domain::PassOrigin`]
+/// marks as animating (command entries, Manual Reconcile, display reflow); a
+/// running one is held or redirected no matter where the pass came from.
 pub(crate) struct TimelineAnim {
     scheduler: TransitionScheduler,
 }
@@ -171,7 +172,7 @@ impl LayoutPresentation for TimelineAnim {
         // after the landing), so `holds()` is exactly the state the
         // pre-strategy directive carried into a pass.
         let hold = self.scheduler.holds().get(&window_id).copied();
-        let may_begin = pass.origin == PassOrigin::Command;
+        let may_begin = pass.origin.begins_layout_animation();
         transition_decision(effect, from, hold, may_begin, pass.screen_bounds)
     }
 
@@ -364,11 +365,59 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::{TransitionFrame, TransitionScheduler};
-    use spool_domain::{Rect, TransitionTimeline, WindowId};
+    use super::{TimelineAnim, TransitionFrame, TransitionScheduler};
+    use spool_domain::{
+        LayoutEffect, LayoutPresentation, OffscreenCorner, PassFacts, PassOrigin,
+        PresentationDecision, Rect, TransitionTimeline, WindowId,
+    };
 
     fn window(id: u32) -> WindowId {
         WindowId(id)
+    }
+
+    fn pass(origin: PassOrigin, screen: Rect) -> PassFacts {
+        PassFacts {
+            origin,
+            screen_bounds: screen,
+            offscreen_corner: OffscreenCorner::BottomRight,
+        }
+    }
+
+    /// Ticket 05's origin policy at the strategy: the command entries, Manual
+    /// Reconcile and display reflow begin new animations; startup,
+    /// event-driven reconcile, rule moves and space-switch tails write
+    /// instantly. A decision for an already-running window still holds or
+    /// re-targets whatever the origin.
+    #[test]
+    fn only_animating_origins_begin_a_new_timeline() {
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let from = Rect::new(100.0, 100.0, 200.0, 200.0);
+        let to = Rect::new(400.0, 100.0, 200.0, 200.0);
+        let effect = LayoutEffect::PlaceRealWindow(to);
+        let mut anim = TimelineAnim::new(TransitionScheduler::new(200));
+
+        for origin in [
+            PassOrigin::Command,
+            PassOrigin::Reconcile,
+            PassOrigin::DisplayReflow,
+        ] {
+            assert_eq!(
+                anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),
+                PresentationDecision::Begin {
+                    from,
+                    running: false
+                },
+                "{origin:?} begins a new animation"
+            );
+        }
+        // Every non-animating origin writes instantly: startup, event-driven
+        // reconcile, rule moves and space-switch tails all report Background.
+        let origin = PassOrigin::Background;
+        assert_eq!(
+            anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),
+            PresentationDecision::Write,
+            "{origin:?} writes instantly"
+        );
     }
 
     fn axis_value(rect: Rect, axis: &str) -> f64 {

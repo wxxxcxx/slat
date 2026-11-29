@@ -4,7 +4,9 @@
 
 **阻塞于：** 02（机制贯通）、04（changed 集合规模形态验证过）；owner Q5 裁决。
 
-**Status:** needs-info
+Status: needs-info
+
+Requires: none
 
 - [ ] 手动 reconcile：可见 Space changed 窗口 transition；不可见 Space 零替身动作
 - [ ] DisplaysChanged 重排：幸存显示器可见 Space 的 changed 窗口 transition；parked rescue、restore 保持 instant（入口矩阵「不动画」行）

@@ -75,7 +75,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 | Slot Drag 换位（MouseUp swap） | 落点一次布局 | **Transition 模式** | 拖拽期维持 hover 高亮预览（不变），落点过渡 |
 | 手动 reconcile | instant / app 侧插值 | **Transition 模式**（可见 Space 的 changed 窗口） | 修正型变化同样平滑 |
 | 显示器变化引起的重排 | instant + rescue | **Transition 模式**（可见 Space） | #82 语义不碰；跨屏窗口不动画 |
-| 规则应用（跨 Space move） | space move worker | **不动画**（跨 Space 无 frame 过渡对象） | 目标 Space 若可见，其重排走 Transition |
+| 规则应用（跨 Space move） | space move worker | **不动画**（`PassOrigin::Background`；跨 Space 无 frame 过渡对象） | 目标 Space 若可见，其重排同为 Background/instant（`apply_pending_rule_actions`）；规则移动的动画收口延后到后续票 |
 | rules undo | 同上 | 同上 | 同上 |
 | Space 切换 | 系统过渡（ADR-0033/#108） | **不动画**（系统过渡拥有该动画） | 替身随 Space 绑定隐显（ADR-0028 同构） |
 | Floating Move / 浮动层 | app 侧插值 + readback | **不动画**（浮动无替身） | 边界外，保持现状 |
