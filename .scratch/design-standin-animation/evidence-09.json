@@ -4,7 +4,7 @@
   "outcome": "INCOMPLETE",
   "runtime_commit": "70eb938b",
   "evidence_head": "e499eb48f6a4f3f8e423abc35c6f11852e76ccc0",
-  "note": "Ticket 09 real-machine acceptance. Scenario verdicts are computed from 60Hz CGWindowList streams by .scratch/design-standin-animation/real-machine/real_machine_acceptance.py; screenshots are supporting evidence only. RM-INPUT-002/PERF-002/PERF-003 are the repository's own runner cases and are referenced by run id and commit (manifests stay machine-local). Findings: (1) during an active transition the stand-in rect reconciliation rewrites the cover back to the pre-transition rect ~100ms into the 161ms timeline, producing a ~480pt visible bounce followed by a snap at landing \u2014 reproduced in swap, insert, ratio, retarget and drag-takeover scenarios; (2) the underlay panel is below the real window at the Slot Drag Handle centre, so RM-INPUT-002 and RM-PERF-002 fail their shared precondition; (3) manual reconcile could not be isolated because automatic reconcile corrected the AX drift before the command.",
+  "note": "Ticket 09 real-machine acceptance. Scenario verdicts are computed from 60Hz CGWindowList streams by .scratch/design-standin-animation/real-machine/real_machine_acceptance.py; screenshots are supporting evidence only. RM-INPUT-002/PERF-002/PERF-003 are the repository's own runner cases and are referenced by run id and commit (manifests stay machine-local). Findings: (1) during an active transition the stand-in rect reconciliation rewrites the cover back to the pre-transition rect ~100ms into the 161ms timeline, producing a ~480pt visible bounce followed by a snap at landing — reproduced in swap, insert, ratio, retarget and drag-takeover scenarios; (2) the underlay panel is below the real window at the Slot Drag Handle centre, so RM-INPUT-002 and RM-PERF-002 fail their shared precondition; (3) manual reconcile could not be isolated because automatic reconcile corrected the AX drift before the command.",
   "profiles": {
     "samply": {}
   },
@@ -39,11 +39,21 @@
       "commit": "e499eb48f6a4f3f8e423abc35c6f11852e76ccc0",
       "dirty": false,
       "manifest": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/real-machine-regression/20261129T223623-38938/manifest.json"
+    },
+    {
+      "run_id": "20261130T002840-7077",
+      "case": "RM-INPUT-002",
+      "status": "PASS",
+      "reason": null,
+      "duration_seconds": 13.077,
+      "commit": "15903fe5f068d4472cdf5313f290b913b7f7e5d4",
+      "dirty": false,
+      "manifest": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.build/real-machine-regression/20261130T002840-7077/manifest.json"
     }
   ],
   "manual_observations": [
     {
-      "check": "drag_takeover: \u52a8\u753b\u4e2d\u62d6\u628a\u624b\u63a5\u7ba1\uff1a1:1 \u8ddf\u624b\u3001\u5355\u4e00\u65f6\u949f\u3001\u53d6\u6d88\u540e\u843d\u4f4d",
+      "check": "drag_takeover: 动画中拖把手接管：1:1 跟手、单一时钟、取消后落位",
       "status": "FAIL",
       "violations": [
         "stand-in 240704 (helper 240693) reversed direction during the transition",
@@ -58,7 +68,7 @@
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/drag_takeover.json"
     },
     {
-      "check": "insert: insert \u5165\u53e3 bounds \u5e8f\u5217",
+      "check": "insert: insert 入口 bounds 序列",
       "status": "FAIL",
       "violations": [
         "stand-in 240564 (helper 240553) did not end on the target rect",
@@ -68,7 +78,7 @@
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/insert.json"
     },
     {
-      "check": "instant_insert: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1ainsert \u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
+      "check": "instant_insert: 关闭动画配置：insert 回到 instant 写 — programmatic 60Hz CGWindow verdict",
       "status": "PASS",
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_insert.json",
       "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_insert-1795962451119-835390/cg.jsonl",
@@ -95,7 +105,7 @@
       ]
     },
     {
-      "check": "instant_profile: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1aprofile \u5207\u6362\u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
+      "check": "instant_profile: 关闭动画配置：profile 切换回到 instant 写 — programmatic 60Hz CGWindow verdict",
       "status": "PASS",
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_profile.json",
       "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_profile-1795962441181-768c26/cg.jsonl",
@@ -121,7 +131,7 @@
       ]
     },
     {
-      "check": "instant_swap: \u5173\u95ed\u52a8\u753b\u914d\u7f6e\uff1aswap \u56de\u5230 instant \u5199 \u2014 programmatic 60Hz CGWindow verdict",
+      "check": "instant_swap: 关闭动画配置：swap 回到 instant 写 — programmatic 60Hz CGWindow verdict",
       "status": "PASS",
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/instant_swap.json",
       "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/instant_swap-1795962431214-945140/cg.jsonl",
@@ -148,7 +158,7 @@
       ]
     },
     {
-      "check": "profile_set: Slot Profile \u5207\u6362 bounds \u5e8f\u5217",
+      "check": "profile_set: Slot Profile 切换 bounds 序列",
       "status": "FAIL",
       "violations": [
         "stand-in 240542 (helper 240530) did not end on the target rect",
@@ -159,7 +169,7 @@
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/profile_set.json"
     },
     {
-      "check": "ratio_grow: ratio \u5feb\u6377\u952e\u5165\u53e3 bounds \u5e8f\u5217",
+      "check": "ratio_grow: ratio 快捷键入口 bounds 序列",
       "status": "FAIL",
       "violations": [
         "stand-in 240585 (helper 240573) reversed direction during the transition",
@@ -173,13 +183,13 @@
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/ratio_grow.json"
     },
     {
-      "check": "reconcile: reconcile \u91cd\u6392 bounds \u5e8f\u5217",
+      "check": "reconcile: reconcile 重排 bounds 序列",
       "status": "NOT OBSERVED",
       "reason": "the daemon's automatic reconcile corrected the external drift before the manual reconcile command arrived, so the manual path could not be isolated",
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/reconcile.json"
     },
     {
-      "check": "space_interrupt: \u52a8\u753b\u4e2d\u5207 Space\uff1a\u65e0\u6b8b\u7559\u3001\u843d\u4f4d\u6b63\u786e \u2014 programmatic 60Hz CGWindow verdict",
+      "check": "space_interrupt: 动画中切 Space：无残留、落位正确 — programmatic 60Hz CGWindow verdict",
       "status": "PASS",
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/space_interrupt.json",
       "raw": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.build/rm-t09/runs/space_interrupt-1795962483482-89d516/cg.jsonl",
@@ -230,7 +240,7 @@
       ]
     },
     {
-      "check": "swap_once: \u952e\u76d8\u4ea4\u6362 bounds \u5e8f\u5217 / \u771f\u5b9e\u7a97\u53e3\u5c4f\u5916\u951a\u70b9 / \u4e00\u6b65\u5230\u4f4d",
+      "check": "swap_once: 键盘交换 bounds 序列 / 真实窗口屏外锚点 / 一步到位",
       "status": "FAIL",
       "violations": [
         "stand-in 240500 (helper 240489) reversed direction during the transition",
@@ -242,7 +252,7 @@
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_once.json"
     },
     {
-      "check": "swap_retarget: \u8fde\u6309\u4e24\u6b21\u4ea4\u6362\uff1a\u65e0\u5411\u7b2c\u4e00\u76ee\u6807\u7684\u5b8c\u6574\u56de\u9000\u6bb5",
+      "check": "swap_retarget: 连按两次交换：无向第一目标的完整回退段",
       "status": "FAIL",
       "violations": [
         "stand-in 240521 (helper 240510) reversed direction during the transition",
@@ -254,7 +264,7 @@
       "evidence": "/Users/W/.orca/workspaces/spool/rm-acceptance-t09/.scratch/design-standin-animation/real-machine/evidence/swap_retarget.json"
     },
     {
-      "check": "swap_window_frame_animation_off: windowFrameAnimation \u5f00\u5173\u524d\u540e\u5e73\u94fa\u884c\u4e3a\u4e0d\u53d8\uff08\u65e0\u53cc\u91cd\u8fc7\u6e21\uff09",
+      "check": "swap_window_frame_animation_off: windowFrameAnimation 开关前后平铺行为不变（无双重过渡）",
       "status": "FAIL",
       "violations": [
         "stand-in 240607 (helper 240596) reversed direction during the transition",
@@ -467,5 +477,49 @@
     "restored": true,
     "result": "BLOCKED",
     "after": 106
+  },
+  "retest": {
+    "date": "2026-11-30",
+    "runtime_code_commit": "85bdbc384df04861830a917ff87c0d18d61df33e",
+    "kit_head_commit": "15903fe5f068d4472cdf5313f290b913b7f7e5d4",
+    "summary": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/evidence/retest-summary.json",
+    "corrected_analysis_tool": "/Users/W/.orca/workspaces/spool/rm-smoothness-retest/.scratch/design-standin-animation/real-machine/retest_corrected_analysis.py",
+    "kit_scenario_status": "RED on every animated entry in all 3 rounds (FAILED)",
+    "corrected_scenario_status": {
+      "swap_once": "PASS",
+      "swap_retarget": "PASS",
+      "profile_set": "PASS",
+      "insert": "PASS",
+      "ratio_grow": "PASS",
+      "swap_window_frame_animation_off": "PASS",
+      "instant_swap": "PASS",
+      "instant_profile": "PASS",
+      "instant_insert": "PASS",
+      "space_interrupt": "PASS",
+      "drag_takeover": "未能定性"
+    },
+    "daemon_log_all_13_kit_runs": {
+      "rewrite_events": 0,
+      "exemption_events": 30,
+      "signatures": [
+        "stand-in rect convergence exempted during a layout transition"
+      ],
+      "absent_signatures": [
+        "stand-in rect mismatch rewrote the stand-in frame"
+      ]
+    },
+    "rm_input_002": {
+      "run_id": "20261130T002840-7077",
+      "status": "PASS",
+      "dirty": false,
+      "slot_handle_hit": true,
+      "interactive_layout": "begins=2",
+      "slot_handle_rect": "1446.0,614.4,24.0,18.0"
+    },
+    "conclusion": "#120 rect-convergence gating is active (0 rewrite / 30 exemption events) and the t09 bounce is gone: corrected-attribution 60Hz streams show 0 direction reversals and landing within tolerance (rounds 2-3 clean; round-1 plateaus sit within 7pt of the destination = easing tail). #123 Slot Drag landing passes RM-INPUT-002 (slot_handle_hit=true, begins=2). The ticket-09 kit as-is still reports RED because it lost the standinWindow owner mapping when #120 suppressed the rewrite log.",
+    "residual_defects": [
+      "ticket-09 kit: stand-in->helper owner mapping falls back to ambiguous geometry in swaps once #120 stops emitting the standinWindow rewrite log; it then reports false \"reversed direction\". Needs a plan/space-based mapping or direction-consistent fit (not fixed).",
+      "ticket-09 kit drag_takeover: the synthetic drag starts ~830ms after the swap trigger (drag.swift launch latency), after the ~160ms transition; no stand-in follows the pointer, so drag-during-animation and takeover-cancel are not constructed (NOT OBSERVED)."
+    ]
   }
 }

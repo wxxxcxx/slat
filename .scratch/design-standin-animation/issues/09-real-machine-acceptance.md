@@ -35,3 +35,13 @@
 - 性能三件套：**PASS**（`RM-PERF-003` run `20261129T223623-38938`，dirty=false：idle 56.1Hz / drag 53.6Hz，daemon CPU 5.94%/29.19%，WindowServer 26.23%/46.71%，停 daemon 后 12.47%，4 份 `sample` profile 归档）。
 
 三个缺陷（未修，按票面要求只记录）：(1) 过渡中 stand-in rect 纠正写回动画前 rect；(2) underlay panel 位于真实窗口之下，Slot Drag Handle 命不中；(3) 手动 reconcile 无法隔离——自动 reconcile 在命令前已修正 AX drift，记为 NOT OBSERVED。
+
+2026-11-30 00:45 — 复测轮（#120 rect 收敛门控 + #123 Slot Drag Handle 可达，runtime 85bdbc38，dirty=false；复测 worker `rm-smoothness-retest`）。复用票 09 的 60Hz CGWindow 验收套件（`real-machine/`），逐场景 RED/GREEN；判定口径与票 09 一致。
+
+- **#120 生效**：13 次 kit 运行的 daemon 日志合计 `stand-in rect convergence exempted during a layout transition` 30 次、`stand-in rect mismatch rewrote the stand-in frame` **0 次**——票 09 诊断的回弹写回不再发生。
+- **kit 仍 RED（测量缺陷）**：`real_machine_acceptance.py` 的 `standin_map_from_log` 依赖抽掉后的 rewrite 日志里的 `standinWindow` 映射；#120 去掉该日志后它退回几何匹配，而 swap 的两个 cover 在几何上二义（一个窗口的 12% == 孪生窗口的 88%），于是把 owner 对调、误报「reversed direction」。按方向一致重归属（`real-machine/retest_corrected_analysis.py`）后，各动画入口 cover **0 次反向**，落位在容差内。
+- 逐场景（corrected，3 轮）：`swap_once` / `swap_retarget` / `ratio_grow` 第 2、3 轮 PASS，第 1 轮仅终点尾部伪影（plateau 落在距目标 ≤7pt、endDelta ≤5，均非中途停滞）；`profile_set` / `insert` / `swap_window_frame_animation_off` PASS；`instant_*` PASS；`space_interrupt` PASS（无残留、落在目标）。`drag_takeover`：**未能定性**——合成拖动在交换触发后 ~830ms 才按下（drag.swift 启动延迟），已在 ~160ms transition 结束后，未构造「动画中拖动」，接管取消项亦未覆盖。
+- **#123 生效**：`RM-INPUT-002` run `20261130T002840-7077`（dirty=false，15903fe5）**PASS**：`slot_handle_hit=true`（handle rect `1446.0,614.4,24.0,18.0`，trailing-edge），`probe interactive layout` `begins=2`。对比票 09 的 underlay-panel 前置失败，把手命中路径已成立。
+- 结论：**#120/#123 的修复在真机均成立**；票 09 的平滑口径在纠正 owner 归属后通过，但**票 09 kit 本体仍是 RED**，需修 owner 映射与尾部 plateau/end 规则后才能作为可信门禁（新缺陷，按票面要求只记录不修）。本复测不改源码与护栏。
+
+数据：`real-machine/evidence/retest-summary.json`（逐场景逐轮）、`real-machine/evidence/<scenario>.json` 与 `.build/rm-t09/runs/<scenario>-*/cg.jsonl`（原始 60Hz 流）、`real-machine/retest_corrected_analysis.py`（纠正归属分析器）。
