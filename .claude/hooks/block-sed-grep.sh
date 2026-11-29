@@ -53,9 +53,15 @@ is_connector() {
 }
 
 # Strip one layer of surrounding double/single quotes (tokenization above
-# does not do quote removal on variable expansions).
+# does not do quote removal on variable expansions). Also handles the
+# backslash-escaped form \"…\" (nested-shell-quoting commands reach the hook
+# with literal backslash-quote pairs).
 strip_quotes() {
     _v=$1
+    case $_v in
+        \\\"*) _v=${_v#\\\"}; _v=${_v%\\\"} ;;
+        \\\'*) _v=${_v#\\\'}; _v=${_v%\\\'} ;;
+    esac
     case $_v in
         \"*) _v=${_v#\"}; _v=${_v%\"} ;;
         \'*) _v=${_v#\'}; _v=${_v%\'} ;;
