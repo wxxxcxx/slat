@@ -4,7 +4,7 @@
 >
 > 本文只写设计，不含实现。代码级事实与 file:line 证据见同目录 `research-entry-points.md` 与 `research-architecture.md`（w-research 产出）；方案取舍与被否方案见 ADR-0041。
 >
-> 上游约束：ADR-0011（引擎拥有 presentation）、ADR-0014（事件路径不自察、不阻塞输入）、ADR-0021（先覆盖后撤离）、ADR-0024/0025（替身常驻、统一截图 + 徽标）、ADR-0028（把手常驻、macOS 管显隐）、ADR-0032（新事实胜出、不回滚）、ADR-0033（Space 切换走系统过渡）、ADR-0038（screen object layers）、ADR-0040（拖拽跟随由替身承担，票 01-08 已合入）。
+> 上游约束：ADR-0011（引擎拥有 presentation）、ADR-0014（事件路径不自察、不阻塞输入）、ADR-0021（先覆盖后撤离）、ADR-0024/0025（替身常驻、统一截图 + 徽标）、ADR-0028（把手常驻、macOS 管显隐）、ADR-0032（新事实胜出、不回滚）、ADR-0033（Space 切换走系统过渡）、ADR-0038（screen object layers）、ADR-0040（拖拽跟随由替身承担，票 01-08 已合入）、ADR-0042（布局呈现是可插拔策略：Instant / TimelineAnim 按配置构造期选择——统一层的呈现决策接口，票 04/05 按其 PassOrigin 形状改道）。
 
 ## 问题陈述
 
@@ -114,6 +114,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 ## 实现决策
 
 - **先 diff、后写推广到 settled 路径**：`apply_layout` 系与 `apply_interactive_layout` 系共用同一种 diff 形态（effect / transition / changed），写入与替身呈现都是 diff 的 sink。不新增第二套几何计算。
+- **呈现决策是可插拔策略**（ADR-0042，评审轮增补）：`SettledTransitionDirective` enum + 内嵌 `enabled` 开关升格为 `LayoutPresentation` trait，v1 两个实现（`Instant` / `TimelineAnim`），EngineHost 构造期由配置选择一次；调用点的 `command: bool` 穿参替换为 `PassOrigin` 事实数据。票 04/05 的「逐入口门控」改道为 PassOrigin 补齐 + 验收测试。
 - **时间线是 daemon presentation 状态**：per-window `{from, to, start, duration}` 的可重定向调度器，挂在 EngineHost；插值数学（easing、Rect 插值、`frame_at`）是 domain 纯值。引擎 loop tick 推进，loopHz 是帧率上限；不新增线程、定时器或 run-loop source。
 - **动画窗口一律「覆盖 + 离屏停放」**：transition 模式的进入次序 = ADR-0021（先替身后 park），结束 = 票 08 两段式落位（屏外改尺寸 → 单次 instant place），复用 `ParkedLandingWriter` 与 `calculate_offscreen_rect`。动画期间窗口在屏外是唯一安全形态（cover 离开原 rect 不露底）。
 - **替代集合 = diff 的 changed 集合**：只有目标 effect 与记忆 effect 不同（ADR-0006 同一比较）的窗口参与动画；不变窗口零成本跳过。这天然覆盖三态跨越（跨入/跨出 Snapshot Proxy 的窗口复用既有替身，票 03 语义推广）。
