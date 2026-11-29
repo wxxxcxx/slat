@@ -1821,6 +1821,20 @@ fn host_with_scripted_config(
     config: LayoutConfig,
     stand_ins: Box<dyn EngineStandIns>,
 ) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
+    host_with_scripted_config_and_store(
+        scenario,
+        config,
+        crate::profile_store::SlotProfileStore::default(),
+        stand_ins,
+    )
+}
+
+fn host_with_scripted_config_and_store(
+    scenario: ScriptedScenario,
+    config: LayoutConfig,
+    profile_store: crate::profile_store::SlotProfileStore,
+    stand_ins: Box<dyn EngineStandIns>,
+) -> EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics> {
     let diagnostics = scenario.diagnostics.clone();
     EngineHost::new(
         config,
@@ -1835,7 +1849,7 @@ fn host_with_scripted_config(
             pointer: Box::new(scenario.pointer),
             stage_manager: Box::new(scenario.stage_manager),
             ui: EngineUiPorts::new(stand_ins, Box::new(NullBackdrop), Box::new(TestInteraction)),
-            profile_store: crate::profile_store::SlotProfileStore::default(),
+            profile_store,
         },
     )
 }
@@ -2424,6 +2438,658 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
             .unwrap()
             .is_empty(),
         "the suppression is restored when the animation lands"
+    );
+}
+
+/// The post-command layout targets shared by the ticket-04 entry tests: the
+/// spine tree's per-window frames after the command mutated the engine state.
+fn current_layout_targets(
+    host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
+) -> BTreeMap<WindowId, Rect> {
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    layouts
+        .into_iter()
+        .filter_map(|(node_id, frame)| {
+            tree.find_node(node_id)
+                .and_then(|node| node.window_id())
+                .map(|window_id| (window_id, frame))
+        })
+        .collect()
+}
+
+/// The ticket-04 entry tracer (insert): every changed window is covered at
+/// its live rect, parks once, advances monotonically, and lands in two legs
+/// exactly once before the covers leave — the same presentation the keyboard
+/// swap rides (ADR-0042: the decision reads the pass origin, not the entry).
+#[test]
+fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    // Settle the startup layout so only the insert's writes are observed.
+    let _ = host.scheduler.take_for_tick();
+    host.advance_transitions_by(0);
+    let pre_insert_frames: BTreeMap<_, _> = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .map(|live| (live.id(), live.frame.unwrap()))
+        .collect();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Insert {
+            window_id: WindowId(3),
+            slot: 0,
+        }),
+        EngineCommandResult::Inserted { outcome: Ok(_) }
+    ));
+
+    // Begin: each changed window is covered at its live rect and parks once;
+    // no real target write while the timelines run.
+    let writes = writer.writes().borrow().clone();
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Park),
+        "the insert's only writes are begin parks: {writes:?}"
+    );
+    assert!(!writes.is_empty(), "the insert changed at least one window");
+    let parks: BTreeSet<_> = writes.iter().map(|write| write.window_id).collect();
+    for (window_id, rect, _) in standins.presentations.borrow().iter() {
+        assert_eq!(
+            rect, &pre_insert_frames[window_id],
+            "the cover starts at the live rect"
+        );
+        assert!(parks.contains(window_id), "the covered window parks once");
+    }
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        parks.len(),
+        "one cover per changed window"
+    );
+
+    // Mid-animation: frames strictly between the endpoints.
+    let targets = current_layout_targets(&host);
+    host.advance_transitions_by(100);
+    for (window_id, rect, _) in standins.presentations.borrow().iter().skip(parks.len()) {
+        let from = pre_insert_frames[window_id];
+        let to = targets[window_id];
+        for (axis, now) in [
+            ("x", rect.origin.x),
+            ("y", rect.origin.y),
+            ("width", rect.size.width),
+            ("height", rect.size.height),
+        ] {
+            let (from, to) = (axis_value(from, axis), axis_value(to, axis));
+            if (from - to).abs() < f64::EPSILON {
+                assert_eq!(now, from, "{axis} does not move between the endpoints");
+            } else {
+                let lower = from.min(to);
+                let upper = from.max(to);
+                assert!(
+                    now > lower && now < upper,
+                    "{axis} of the mid frame must sit between the endpoints: {now}"
+                );
+            }
+        }
+    }
+
+    // Finish: exactly one two-leg landing per window, then the covers leave.
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        parks.len(),
+        "the landing writes each target exactly once: {writes:?}"
+    );
+    for place in &places {
+        assert_eq!(place.frame, Some(targets[&place.window_id]));
+    }
+    for (window_id, target) in &targets {
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == *window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, *target, "the real window sits at its target");
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the write lands (ADR-0021)"
+    );
+}
+
+/// The ratio shortcut (alt+0/=/- routes to `AdjustLayoutRatio`) animates its
+/// changed windows the same way, and the profile is persisted at command time
+/// — the persist order is unchanged by the presentation (ticket 04).
+#[test]
+fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
+    let path = std::env::temp_dir().join(format!(
+        "spool-engine-ratio-transition-{}/profiles.json",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    let store = crate::profile_store::SlotProfileStore::at(&path);
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config_and_store(
+        scenario,
+        LayoutConfig::default(),
+        store.clone(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    host.advance_transitions_by(0);
+    let pre_ratio_frames: BTreeMap<_, _> = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .map(|live| (live.id(), live.frame.unwrap()))
+        .collect();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    // The ratio shortcut is the same Slot Profile apply path as
+    // `layout profile set` (EngineCommand::SetSlotProfileRatio): use it to
+    // prove the persist ordering for the whole family.
+    assert!(matches!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.2
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    ));
+
+    // Persist happens at command time, before any timeline lands: the ratio
+    // is already in the store while the covers are still up (persist order
+    // unchanged — the profile write trails the command's apply, not the
+    // animation).
+    assert_eq!(
+        store.load().profiles[&SpaceId(1)].ratio(0),
+        0.2,
+        "the profile persisted at command time"
+    );
+    assert!(
+        !standins.presented_windows().is_empty(),
+        "the changed windows are covered"
+    );
+
+    let targets = current_layout_targets(&host);
+    assert!(
+        targets
+            .iter()
+            .any(|(window_id, target)| *target != pre_ratio_frames[window_id]),
+        "the ratio change moved at least one window"
+    );
+
+    // Mid-animation presents, then the two-leg landing and withdrawal.
+    host.advance_transitions_by(100);
+    assert!(
+        standins.presentations.borrow().len() > standins.presented_windows().len(),
+        "one present per animating window per tick"
+    );
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert!(!places.is_empty(), "the landing writes the targets");
+    for place in &places {
+        assert_eq!(place.frame, Some(targets[&place.window_id]));
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the write lands"
+    );
+    let _ = std::fs::remove_dir_all(path.parent().unwrap());
+}
+
+/// The whole-Space reflow (Slot Profile reset) animates every changed window
+/// at once — no stagger: all covers go up in the same pass and every timeline
+/// finishes on the same tick (spec Q4, ticket 04).
+#[test]
+fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    // A non-default profile before the reset, so the reset changes geometry.
+    assert!(matches!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.2
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    ));
+    let _ = host.scheduler.take_for_tick();
+    // Land the setup command's own animation before testing the reset's.
+    host.advance_transitions_by(500);
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the setup ratios settled before the reset"
+    );
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::ResetSlotProfile),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    ));
+
+    // Every changed window is covered in the same command pass — no stagger.
+    let targets = current_layout_targets(&host);
+    let changed: BTreeSet<_> = targets
+        .iter()
+        .filter_map(|(window_id, target)| {
+            let live = desktop_state
+                .borrow()
+                .windows
+                .iter()
+                .find(|live| live.id() == *window_id)
+                .unwrap()
+                .frame
+                .unwrap();
+            (live != *target).then_some(*window_id)
+        })
+        .collect();
+    assert!(!changed.is_empty(), "the reset changed at least one window");
+    let covered: BTreeSet<_> = standins.presented_windows().into_iter().collect();
+    assert_eq!(
+        covered, changed,
+        "every changed window is covered in the same pass — no stagger: {covered:?} vs {changed:?}"
+    );
+
+    // Same command pass, same clock: the whole Space lands on the same tick.
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: BTreeSet<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .map(|write| write.window_id)
+        .collect();
+    assert_eq!(
+        places, changed,
+        "the landing writes every changed window in one tick"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the landing"
+    );
+}
+
+/// With the transition switch closed, the insert command writes instantly —
+/// every command entry shares the one off switch (ticket 04's equivalence
+/// with ticket 02's closed-switch swap test).
+#[test]
+fn a_closed_transition_switch_writes_the_command_entries_instantly() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig {
+            layout_transition_animation: false,
+            ..LayoutConfig::default()
+        },
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+
+    // Insert: instant places, no covers.
+    assert!(matches!(
+        host.execute(EngineCommand::Insert {
+            window_id: WindowId(3),
+            slot: 0,
+        }),
+        EngineCommandResult::Inserted { outcome: Ok(_) }
+    ));
+    let writes = writer.writes().borrow().clone();
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        "no park legs on the instant path: {writes:?}"
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no covers on the instant path"
+    );
+    let insert_frames: BTreeMap<_, _> = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .map(|live| (live.id(), live.frame.unwrap()))
+        .collect();
+    writer.writes().borrow_mut().clear();
+
+    // Ratio: same instant shape.
+    assert!(matches!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.2
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    ));
+    let writes = writer.writes().borrow().clone();
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        "no park legs on the instant ratio path: {writes:?}"
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no covers on the instant ratio path"
+    );
+    writer.writes().borrow_mut().clear();
+
+    // Profile reset: same instant shape.
+    assert!(matches!(
+        host.execute(EngineCommand::ResetSlotProfile),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    ));
+    let writes = writer.writes().borrow().clone();
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Place),
+        "no park legs on the instant reset path: {writes:?}"
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no covers on the instant reset path"
+    );
+    let _ = insert_frames;
+}
+
+/// The Slot Drag MouseUp commit (interaction.rs's swap + interactive layout)
+/// animates the swapped windows into their new slots: the commit presents and
+/// parks instead of writing, and the drag phase itself never presents a
+/// stand-in follow — the only drag feedback is the hover backdrop (ticket 04,
+/// ADR-0040 open question 4's boundary).
+#[test]
+fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    // Land the startup layout's own writes before observing the drop.
+    host.advance_transitions_by(500);
+    // The pre-drop layout: a slot-drag swap exchanges two leaves without
+    // changing any slot rectangle, so each window's `from` is its live frame.
+    let pre_drop_frames: BTreeMap<_, _> = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .map(|live| (live.id(), live.frame.unwrap()))
+        .collect();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    // The drag phase (down → hover): zero stand-in presentations — the
+    // gesture only paints the hover backdrop, no stand-in follows the
+    // pointer. The synthetic drag walks the frozen targets only.
+    for point in [
+        Point::new(500.0, 300.0),
+        Point::new(600.0, 350.0),
+        Point::new(700.0, 400.0),
+    ] {
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point,
+        });
+    }
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "the drag phase never presents a stand-in follow"
+    );
+
+    // The MouseUp commit: the same engine calls the pointer path makes —
+    // swap the chain contents, then the interactive layout. No live facts
+    // are read (ADR-0014); the presentation is driven by the diff.
+    assert!(
+        host.engine.swap_windows(WindowId(1), WindowId(3)),
+        "the drag's source/target pair is swappable"
+    );
+    let report = host
+        .apply_interactive_layout()
+        .expect("the drop runs one interactive layout");
+    assert!(report.writes == 0, "the commit defers the real write");
+
+    // The two swapped windows are covered at their live rects and parked
+    // once at the offscreen anchor; the slot rectangles themselves do not
+    // move. The commit's park rides the interactive writer chain, whose
+    // `park_interactive` the scripted writer records as a place — so the
+    // parks are identified by their offscreen-anchor frames.
+    let display = host.target_display().unwrap().visible_frame;
+    let corner = host.engine.offscreen_corner();
+    let park_at =
+        |size: spool_domain::Size| spool_domain::calculate_offscreen_rect(size, display, corner);
+    let commit_writes: Vec<_> = writer.writes().borrow().clone();
+    let parked: BTreeSet<_> = commit_writes
+        .iter()
+        .filter(|write| {
+            write.frame
+                == pre_drop_frames
+                    .get(&write.window_id)
+                    .map(|frame| park_at(frame.size))
+        })
+        .map(|write| write.window_id)
+        .collect();
+    assert_eq!(
+        parked,
+        BTreeSet::from([WindowId(1), WindowId(3)]),
+        "the swap's two windows park at the offscreen anchor: {commit_writes:?}"
+    );
+    for (window_id, rect, _) in standins.presentations.borrow().iter() {
+        assert_eq!(
+            rect, &pre_drop_frames[window_id],
+            "the cover starts at the live rect"
+        );
+    }
+
+    // The layouts did not change: the slide carries each window into the
+    // other's slot.
+    let targets = current_layout_targets(&host);
+    assert_eq!(targets[&WindowId(1)], pre_drop_frames[&WindowId(3)]);
+    assert_eq!(targets[&WindowId(3)], pre_drop_frames[&WindowId(1)]);
+
+    // Mid-flight presents, then the two-leg landing and the covers leave.
+    host.advance_transitions_by(100);
+    assert!(
+        standins.presentations.borrow().len() > parked.len(),
+        "one present per animating window per tick"
+    );
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .filter(|write| write.frame != Some(park_at(pre_drop_frames[&write.window_id].size)))
+        .collect();
+    assert_eq!(places.len(), 2, "one landing per swapped window");
+    for place in &places {
+        assert_eq!(place.frame, Some(targets[&place.window_id]));
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == place.window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, place.frame.expect("the placement carries a frame"));
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the write lands (ADR-0021)"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a successful drop still does not enqueue a settled reconcile"
+    );
+}
+
+/// A drop onto windows whose timelines are already running retargets from
+/// the stand-in's current rect instead of parking again (ticket 03's
+/// redirect on the Slot Drag commit path, ticket 04): the redirected
+/// segments run half the configured duration and land on the newest targets.
+#[test]
+fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    host.advance_transitions_by(0);
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    // First a ratio command starts timelines on the changed windows: one
+    // begin park per changed window, no landing yet.
+    assert!(matches!(
+        host.execute(EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.2
+        }),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied
+        }
+    ));
+    host.advance_transitions_by(50);
+    let writes_before_commit = writer.writes().borrow().len();
+    let begin_parks = writes_before_commit;
+    assert_eq!(
+        begin_parks, 3,
+        "the ratio command's begin parked every changed window once"
+    );
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .all(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+    );
+
+    // The drop lands mid-animation: the same swap + interactive commit. The
+    // running timelines redirect from their current progress (no new park),
+    // so the commit itself issues no writes at all.
+    assert!(
+        host.engine.swap_windows(WindowId(1), WindowId(3)),
+        "the drag's source/target pair is swappable"
+    );
+    let report = host
+        .apply_interactive_layout()
+        .expect("the drop runs one interactive layout");
+    assert!(report.writes == 0, "the commit defers the real write");
+    assert!(
+        writer.writes().borrow().len() == writes_before_commit,
+        "a redirect never parks again: the window is already offscreen: {:?}",
+        writer.writes().borrow()
+    );
+
+    let targets = current_layout_targets(&host);
+    // Half the configured duration after the retarget (spec Q8): the
+    // redirected segments end 100ms after the commit — 90ms later nothing
+    // has landed yet; 10ms later the two swapped windows land exactly once
+    // on the newest targets (two legs each: resize at the anchor, place).
+    host.advance_transitions_by(90);
+    assert!(
+        writer.writes().borrow().len() == writes_before_commit,
+        "the redirected segment runs half the duration before landing"
+    );
+    host.advance_transitions_by(10);
+    let writes = writer.writes().borrow().clone();
+    let post_commit = &writes[writes_before_commit..];
+    let places: Vec<_> = post_commit
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(places.len(), 2, "one landing per swapped window");
+    for place in &places {
+        assert_eq!(
+            place.frame,
+            Some(targets[&place.window_id]),
+            "the landing writes the newest target"
+        );
+        let live = desktop_state
+            .borrow()
+            .windows
+            .iter()
+            .find(|live| live.id() == place.window_id)
+            .unwrap()
+            .frame
+            .unwrap();
+        assert_eq!(live, place.frame.expect("the placement carries a frame"));
+    }
+    // The untouched window keeps its original full-duration timeline: its
+    // target is unchanged, so the pass holds it and it lands at 200ms.
+    host.advance_transitions_by(50);
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the landing"
     );
 }
 

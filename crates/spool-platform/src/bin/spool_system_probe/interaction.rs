@@ -837,23 +837,36 @@ fn run_slot_drag_swap(
             "Slot Drag commit performed {layouts} interactive layouts instead of exactly one; appended_log={appended}"
         )));
     }
-    let written = appended
+    // The commit's presentation depends on the transition switch: with the
+    // default animation on, the two swapped windows begin stand-in timelines
+    // (written=0, begins=2); with `layoutTransitionAnimation=false` they are
+    // written instantly (written=2). Exactly one of the two shapes is proof
+    // the commit presented only the source and target.
+    let probe_fields = appended
         .lines()
         .filter(|line| line.contains("\"message\":\"probe interactive layout\""))
         .filter_map(|line| {
             serde_json::from_str::<serde_json::Value>(line)
                 .ok()?
                 .get("fields")?
-                .get("written")?
-                .as_str()?
-                .parse::<usize>()
-                .ok()
+                .as_object()
+                .cloned()
         })
         .next()
-        .unwrap_or(0);
-    if written != 2 {
+        .unwrap_or_default();
+    let parse_field = |name: &str| -> usize {
+        probe_fields
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|raw| raw.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    let written = parse_field("written");
+    let begins = parse_field("begins");
+    let presented = (written, begins);
+    if presented != (0, 2) && presented != (2, 0) {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag commit wrote {written} windows instead of only the source and target; appended_log={appended}"
+            "Slot Drag commit presented {presented:?} (written, begins) instead of only the source and target; appended_log={appended}"
         )));
     }
     let pointer_events = appended
@@ -866,7 +879,7 @@ fn run_slot_drag_swap(
     }
     assert_no_probe_overlay(desktop, daemon_pid, target_center)?;
     probe_log!(
-        "real_daemon_slot_drag=pass source:{} target:{} focus:{} ratios_unchanged:true profile_unchanged:true interactive_layouts:{layouts} written:{written} pointer_events:{pointer_events}",
+        "real_daemon_slot_drag=pass source:{} target:{} focus:{} ratios_unchanged:true profile_unchanged:true interactive_layouts:{layouts} written:{written} begins:{begins} pointer_events:{pointer_events}",
         source.0,
         target.0,
         focus_after.0
