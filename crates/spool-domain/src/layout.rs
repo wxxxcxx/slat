@@ -1,9 +1,10 @@
 //! Pure three-state layout selection and the injected layout pass.
 
 use crate::{
-    ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, LayoutConfig,
-    OffscreenCorner, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
-    WindowLimits, WindowReading, WindowWriteError, WindowWriting,
+    ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, InstantPresentation,
+    LayoutConfig, LayoutPresentation, OffscreenCorner, PassFacts, PresentationDecision, Rect, Size,
+    SnapshotTarget, StandInContent, StandInPresenter, WindowId, WindowLimits, WindowReading,
+    WindowWriteError, WindowWriting,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -954,7 +955,14 @@ impl<'a> LayoutPass<'a> {
             memory,
             transition_policy,
         );
-        apply_settled_preview(diff, writer, diagnostics, standins, memory)
+        // The plain pass has no animation of its own: its landing runs the
+        // instant presentation (ADR-0042 — the event path itself).
+        let facts = PassFacts {
+            origin: crate::PassOrigin::Background,
+            screen_bounds,
+            offscreen_corner: tree.config.offscreen_corner,
+        };
+        apply_settled_preview(diff, writer, diagnostics, standins, memory, facts)
     }
 }
 
@@ -1244,26 +1252,41 @@ pub fn apply_layout(
     .apply(memory)
 }
 
-/// The settled pass split across its two halves with the transition directive
-/// (ADR-0041): one preview traversal, then a landing that hands changed
-/// windows to the transition layer instead of writing them. Pass
-/// `SettledTransitionDirective::None` for the plain instant path.
-// The pass signature plus the transition directive; the same list
-// apply_layout carries, one parameter longer (restore.rs precedent).
+/// The settled pass split across its two halves with the presentation
+/// strategy (ADR-0042): one preview traversal, then a landing that hands
+/// changed windows over to the chosen [`LayoutPresentation`] instead of
+/// writing them. Pass [`InstantPresentation`] for the plain instant path.
+// The pass signature plus the strategy; the same list apply_layout carries,
+// two parameters longer (restore.rs precedent).
 #[allow(clippy::too_many_arguments)]
 pub fn apply_settled_layout_with_transitions(
     tree: &ContainerTree,
-    screen_bounds: Rect,
+    facts: PassFacts,
     desktop: &dyn WindowReading,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
-    transitions: &SettledTransitionDirective<'_>,
+    presentation: &mut dyn LayoutPresentation,
 ) -> (LayoutPassReport, Vec<TransitionBegin>) {
-    let policy = OnScreenTransitionPolicy::new(screen_bounds, &tree.config);
-    let diff = preview_settled_layout(tree, screen_bounds, desktop, diagnostics, memory, &policy);
-    apply_settled_preview_with_transitions(diff, writer, diagnostics, standins, memory, transitions)
+    let policy = OnScreenTransitionPolicy::new(facts.screen_bounds, &tree.config);
+    let diff = preview_settled_layout(
+        tree,
+        facts.screen_bounds,
+        desktop,
+        diagnostics,
+        memory,
+        &policy,
+    );
+    apply_settled_preview_with_transitions(
+        diff,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+        presentation,
+        facts,
+    )
 }
 
 /// What a settled pass decided to do with one leaf window, derived before any
@@ -1582,62 +1605,29 @@ pub struct TransitionHold {
     pub target: Rect,
 }
 
-/// How one settled landing treats the windows whose target changed (ADR-0041).
-pub enum SettledTransitionDirective<'a> {
-    /// No transitions: every changed window writes instantly. This is the
-    /// path when `layoutTransitionAnimation` is off or its duration is 0.
-    None,
-    /// Hand changed windows to the transition layer. A new window is covered
-    /// and parked once, its write deferred to the finished timeline's
-    /// landing; an already-animating window re-targets its timeline toward
-    /// the newest target instead of writing (ADR-0032: newest facts win).
-    Begin {
-        /// The windows currently animating, keyed by id.
-        active: &'a BTreeMap<WindowId, TransitionHold>,
-        /// Whether `layoutTransitionAnimation` is on.
-        enabled: bool,
-        screen_bounds: Rect,
-        offscreen_corner: OffscreenCorner,
-    },
-}
-
-/// What the landing does with one `Write` entry under the directive.
-enum TransitionDecision {
-    /// Write through the real-window writer as before.
-    Write,
-    /// The window animates toward this same target: leave it alone. Its
-    /// landing happens when its timeline finishes.
-    Hold,
-    /// Begin a new timeline (`running: false`) or re-target the running one
-    /// (`running: true`) toward `effect`'s frame.
-    Begin { from: Rect, running: bool },
-}
-
-fn transition_decision(
-    window_id: WindowId,
+/// The transition mechanism's decision body (ADR-0042): how one changed
+/// window is presented under the daemon's `TimelineAnim` strategy. The
+/// branches are the pre-strategy decision verbatim — the `TimelineAnim`
+/// implementation derives `may_begin` from the pass origin and looks the
+/// hold up in its own scheduler; the `InstantPresentation` strategy never
+/// reaches here, which is what makes an off switch structurally off.
+pub fn transition_decision(
     effect: LayoutEffect,
     transition_from: Option<Rect>,
-    transitions: &SettledTransitionDirective<'_>,
-) -> TransitionDecision {
-    let SettledTransitionDirective::Begin {
-        active,
-        enabled,
-        screen_bounds,
-        offscreen_corner: _,
-    } = transitions
-    else {
-        return TransitionDecision::Write;
-    };
+    hold: Option<TransitionHold>,
+    may_begin: bool,
+    screen_bounds: Rect,
+) -> PresentationDecision {
     let LayoutEffect::PlaceRealWindow(to) = effect else {
         // A park or proxy effect is its own presentation state with its own
         // cover-first semantics (`prepare_effect`); it never tweens.
-        return TransitionDecision::Write;
+        return PresentationDecision::Write;
     };
-    if let Some(hold) = active.get(&window_id) {
+    if let Some(hold) = hold {
         if hold.target == to {
-            TransitionDecision::Hold
+            PresentationDecision::Hold
         } else {
-            TransitionDecision::Begin {
+            PresentationDecision::Begin {
                 from: hold.current_rect,
                 running: true,
             }
@@ -1646,14 +1636,14 @@ fn transition_decision(
         // The same on-screen test the app-side policy applies, minus its
         // `windowFrameAnimation` switch: this path is owned by
         // `layoutTransitionAnimation` alone.
-        let on_screen = |frame: Rect| crate::restore::frame_is_visible(frame, &[*screen_bounds]);
-        if *enabled && on_screen(to) && transition_from.is_some_and(on_screen) {
-            TransitionDecision::Begin {
+        let on_screen = |frame: Rect| crate::restore::frame_is_visible(frame, &[screen_bounds]);
+        if may_begin && on_screen(to) && transition_from.is_some_and(on_screen) {
+            PresentationDecision::Begin {
                 from: transition_from.unwrap(),
                 running: false,
             }
         } else {
-            TransitionDecision::Write
+            PresentationDecision::Write
         }
     }
 }
@@ -1669,6 +1659,7 @@ pub fn apply_settled_preview(
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
+    facts: PassFacts,
 ) -> LayoutPassReport {
     apply_settled_preview_with_transitions(
         preview,
@@ -1676,21 +1667,24 @@ pub fn apply_settled_preview(
         diagnostics,
         standins,
         memory,
-        &SettledTransitionDirective::None,
+        &mut InstantPresentation,
+        facts,
     )
     .0
 }
 
-/// [`apply_settled_preview`] with the transition directive: changed windows
-/// the directive hands to the transition layer are covered and parked instead
-/// of written, and the caller receives the `TransitionBegin`s to schedule.
+/// [`apply_settled_preview`] with the presentation strategy: changed windows
+/// the strategy hands to its animation state are covered and parked instead
+/// of written, and the caller receives the `TransitionBegin`s to hand back
+/// through [`LayoutPresentation::began`].
 pub fn apply_settled_preview_with_transitions(
     preview: SettledPreview,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
-    transitions: &SettledTransitionDirective<'_>,
+    presentation: &mut dyn LayoutPresentation,
+    facts: PassFacts,
 ) -> (LayoutPassReport, Vec<TransitionBegin>) {
     let mut report = LayoutPassReport {
         layouts: preview.layouts,
@@ -1713,8 +1707,8 @@ pub fn apply_settled_preview_with_transitions(
                 title,
                 reason,
                 mismatch_retry,
-            } => match transition_decision(window_id, effect, transition.from, transitions) {
-                TransitionDecision::Hold => {
+            } => match presentation.decide(window_id, effect, transition.from, &facts) {
+                PresentationDecision::Hold => {
                     // The window is animating toward this same target;
                     // writing it would fight its stand-in's timeline. The
                     // write happens when the timeline finishes.
@@ -1725,7 +1719,7 @@ pub fn apply_settled_preview_with_transitions(
                         status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
                     });
                 }
-                TransitionDecision::Begin { from, running } => {
+                PresentationDecision::Begin { from, running } => {
                     if !running {
                         // ADR-0021 enter order: cover first, then park once,
                         // so the cover may leave the old rect without
@@ -1745,16 +1739,11 @@ pub fn apply_settled_preview_with_transitions(
                                 best_capture_size: to.size,
                             },
                         );
-                        let SettledTransitionDirective::Begin {
-                            screen_bounds,
-                            offscreen_corner,
-                            ..
-                        } = transitions
-                        else {
-                            unreachable!("a Begin decision implies a Begin directive");
-                        };
-                        let park_at =
-                            calculate_offscreen_rect(from.size, *screen_bounds, *offscreen_corner);
+                        let park_at = calculate_offscreen_rect(
+                            from.size,
+                            facts.screen_bounds,
+                            facts.offscreen_corner,
+                        );
                         match writer.park(window_id, park_at) {
                             Ok(()) => {
                                 begins.push(TransitionBegin {
@@ -1788,7 +1777,7 @@ pub fn apply_settled_preview_with_transitions(
                         });
                     }
                 }
-                TransitionDecision::Write => {
+                PresentationDecision::Write => {
                     if let Some(mismatch) = mismatch_retry {
                         report_frame_mismatch(
                             diagnostics,
@@ -2510,18 +2499,20 @@ pub fn rectangles_within_tolerance(expected: Rect, actual: Rect) -> bool {
 mod tests {
     use super::{
         FrameTransition, LayoutEffect, LayoutMemory, LayoutPass, LayoutWindowReason,
-        LayoutWindowStatus, SettledTransitionDirective, TransitionKind, TransitionPolicy,
-        WindowTileState, apply_interactive_layout, apply_layout, apply_maximize_layout,
+        LayoutWindowStatus, TransitionHold, TransitionKind, TransitionPolicy, WindowTileState,
+        apply_interactive_layout, apply_layout, apply_maximize_layout,
         apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
         land_transition_window, maximize_target_rect, preview_interactive_layout,
         preview_settled_layout, rectangles_within_tolerance,
     };
     use crate::{
-        ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-        DisplayId, LayoutConfig, LayoutPadding, LiveWindow, OnScreenTransitionPolicy, Point,
-        ProcessId, ReadError, Rect, Size, SnapshotTarget, StandIn, StandInContent,
-        StandInPresenter, Window, WindowFilterOptions, WindowId, WindowLayer, WindowLimits,
-        WindowReading, WindowWriteError, WindowWriting,
+        AnimationTick, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel,
+        DiagnosticsReporting, DisplayId, InstantPresentation, LayoutConfig, LayoutPadding,
+        LayoutPresentation, LiveWindow, OffscreenCorner, OnScreenTransitionPolicy, PassFacts,
+        PassOrigin, Point, PresentationBegin, PresentationDecision, ProcessId, ReadError, Rect,
+        Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window,
+        WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
+        WindowWriting,
     };
     use std::cell::RefCell;
     use std::collections::{BTreeMap, HashMap};
@@ -3389,12 +3380,8 @@ mod tests {
             &fixture.diagnostics,
             &mut fixture.standins,
             &mut memory,
-            &SettledTransitionDirective::Begin {
-                active: &BTreeMap::new(),
-                enabled: true,
-                screen_bounds: fixture.screen,
-                offscreen_corner: fixture.tree.config.offscreen_corner,
-            },
+            &mut animated(&BTreeMap::new()),
+            command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
         );
 
         assert_eq!(begins.len(), 2, "every changed window starts a timeline");
@@ -3470,12 +3457,8 @@ mod tests {
             &fixture.diagnostics,
             &mut fixture.standins,
             &mut memory,
-            &SettledTransitionDirective::Begin {
-                active: &BTreeMap::new(),
-                enabled: false,
-                screen_bounds: fixture.screen,
-                offscreen_corner: fixture.tree.config.offscreen_corner,
-            },
+            &mut InstantPresentation,
+            command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
         );
 
         assert!(begins.is_empty());
@@ -3529,16 +3512,73 @@ mod tests {
         }
     }
 
-    fn begin_directive<'a>(
-        active: &'a BTreeMap<WindowId, super::TransitionHold>,
-        screen: Rect,
-    ) -> super::SettledTransitionDirective<'a> {
-        super::SettledTransitionDirective::Begin {
-            active,
-            enabled: true,
-            screen_bounds: screen,
-            offscreen_corner: super::OffscreenCorner::BottomRight,
+    /// A presentation for the landing tests: the production decision body
+    /// over hand-built holds — the state the scheduler would supply in
+    /// production.
+    struct ScriptedPresentation {
+        active: BTreeMap<WindowId, TransitionHold>,
+    }
+
+    impl LayoutPresentation for ScriptedPresentation {
+        fn decide(
+            &mut self,
+            window_id: WindowId,
+            effect: LayoutEffect,
+            from: Option<Rect>,
+            pass: &PassFacts,
+        ) -> PresentationDecision {
+            super::transition_decision(
+                effect,
+                from,
+                self.active.get(&window_id).copied(),
+                pass.origin == PassOrigin::Command,
+                pass.screen_bounds,
+            )
         }
+
+        fn began(&mut self, _: &[PresentationBegin]) {}
+
+        fn animated_windows(&self) -> std::collections::BTreeSet<WindowId> {
+            self.active.keys().copied().collect()
+        }
+
+        fn is_idle(&self) -> bool {
+            self.active.is_empty()
+        }
+
+        fn advance(&mut self, _: u32) -> Vec<AnimationTick> {
+            Vec::new()
+        }
+
+        fn abandon(&mut self, _: WindowId) {}
+
+        fn abandon_all(&mut self) {}
+    }
+
+    fn animated(active: &BTreeMap<WindowId, TransitionHold>) -> ScriptedPresentation {
+        ScriptedPresentation {
+            active: active.clone(),
+        }
+    }
+
+    fn command_pass(screen: Rect, offscreen_corner: OffscreenCorner) -> PassFacts {
+        PassFacts {
+            origin: PassOrigin::Command,
+            screen_bounds: screen,
+            offscreen_corner,
+        }
+    }
+
+    /// ADR-0042 decision 3, as a structural fact: the instant presentation's
+    /// module must not name any transition-machinery type — closing the
+    /// switch makes the animation path type-unreachable, not merely empty.
+    #[test]
+    fn the_instant_presentation_module_carries_no_transition_knowledge() {
+        let source = include_str!("layout_presentation.rs");
+        assert!(
+            !source.to_lowercase().contains("transition"),
+            "the instant presentation module must not reference transition types"
+        );
     }
 
     /// A window already animating toward the same target is held: no write,
@@ -3565,7 +3605,8 @@ mod tests {
             &fixture.diagnostics,
             &mut fixture.standins,
             &mut memory,
-            &begin_directive(&active, screen),
+            &mut animated(&active),
+            command_pass(screen, OffscreenCorner::BottomRight),
         );
 
         assert!(begins.is_empty());
@@ -3604,7 +3645,8 @@ mod tests {
             &fixture.diagnostics,
             &mut fixture.standins,
             &mut memory,
-            &begin_directive(&active, screen),
+            &mut animated(&active),
+            command_pass(screen, OffscreenCorner::BottomRight),
         );
 
         assert_eq!(begins.len(), 1);
@@ -3629,7 +3671,8 @@ mod tests {
             &fixture.diagnostics,
             &mut fixture.standins,
             &mut memory,
-            &begin_directive(&BTreeMap::new(), screen),
+            &mut animated(&BTreeMap::new()),
+            command_pass(screen, OffscreenCorner::BottomRight),
         );
 
         assert!(begins.is_empty());
@@ -3655,7 +3698,8 @@ mod tests {
             &fixture.diagnostics,
             &mut fixture.standins,
             &mut memory,
-            &begin_directive(&BTreeMap::new(), screen),
+            &mut animated(&BTreeMap::new()),
+            command_pass(screen, OffscreenCorner::BottomRight),
         );
 
         assert!(begins.is_empty());

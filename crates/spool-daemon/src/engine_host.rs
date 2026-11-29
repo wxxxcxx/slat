@@ -562,14 +562,13 @@ where
     /// The windows the active Split Handle drag covered at MouseDown, each
     /// with what the gesture must restore when it ends (ADR-0040 + ticket 07).
     split_handle_drag_standins: BTreeMap<WindowId, SplitHandleDragCover>,
-    /// Per-window layout-transition timelines the engine loop advances
-    /// (ADR-0041, ticket 02): begin and play to the end, retarget in 03.
-    transition_scheduler: crate::engine_host::transition::TransitionScheduler,
+    /// The layout presentation strategy (ADR-0042), chosen once from
+    /// configuration at construction time: `InstantPresentation` writes every
+    /// changed window, the daemon's `TimelineAnim` animates them through
+    /// stand-in timelines.
+    presentation: Box<dyn spool_domain::LayoutPresentation>,
     /// The tick the transitions last advanced from, for the elapsed delta.
     last_transition_tick: Option<Instant>,
-    /// Whether command transitions animate at all (`layoutTransitionAnimation`
-    /// with a non-zero duration). Off means every layout change stays instant.
-    layout_transition_animations_enabled: bool,
     slot_drag: Option<SlotDragState>,
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.
@@ -886,11 +885,19 @@ where
         let space_switch_animation = config.space_switch_animation;
         let space_stretch_duration_ms = config.space_stretch_duration_ms;
         let window_frame_animation = config.window_frame_animation;
-        let transition_scheduler = crate::engine_host::transition::TransitionScheduler::new(
-            config.layout_transition_duration_ms,
-        );
-        let layout_transition_animations_enabled =
-            config.layout_transition_animation && config.layout_transition_duration_ms > 0;
+        // The one presentation decision point (ADR-0042): which strategy
+        // `layoutTransitionAnimation` + `layoutTransitionDurationMs` select,
+        // evaluated exactly once — runtime never re-reads the config.
+        let presentation: Box<dyn spool_domain::LayoutPresentation> =
+            if config.layout_transition_animation && config.layout_transition_duration_ms > 0 {
+                Box::new(crate::engine_host::transition::TimelineAnim::new(
+                    crate::engine_host::transition::TransitionScheduler::new(
+                        config.layout_transition_duration_ms,
+                    ),
+                ))
+            } else {
+                Box::new(spool_domain::InstantPresentation)
+            };
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
@@ -947,9 +954,8 @@ where
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
             split_handle_drag_standins: BTreeMap::new(),
-            transition_scheduler,
+            presentation,
             last_transition_tick: None,
-            layout_transition_animations_enabled,
             slot_drag: None,
             slot_drag_hover: None,
             desktop_io_enabled: true,
@@ -6027,7 +6033,7 @@ where
         let Some(display) = self.target_display() else {
             return;
         };
-        self.apply_layout_for_directed(&display, true);
+        self.apply_layout_for_directed(&display, spool_domain::PassOrigin::Command);
     }
 
     /// Layer toggles reflow the Window Chain from cached facts. They must not
@@ -6112,17 +6118,21 @@ where
     }
 
     fn apply_layout_for(&mut self, display: &DisplayInfo) {
-        self.apply_layout_for_directed(display, false);
+        self.apply_layout_for_directed(display, spool_domain::PassOrigin::Background);
     }
 
-    /// The settled layout pass. `command` marks the command-driven entries —
-    /// swap, insert, ratio, Slot Profile (ticket 02's transition scope):
-    /// their changed windows animate through stand-ins when the switch is on.
-    /// Every other caller (startup, reconcile, display reflow) keeps the
-    /// instant semantics, but still holds or re-targets a window whose
-    /// timeline is already running — a running animation never fights a
-    /// reconcile write.
-    fn apply_layout_for_directed(&mut self, display: &DisplayInfo, command: bool) {
+    /// The settled layout pass. `origin` reports where the pass came from —
+    /// the command entries (swap, insert, ratio, Slot Profile, ticket 02's
+    /// transition scope) animate their changed windows through stand-ins
+    /// under the `TimelineAnim` strategy; every other caller (startup,
+    /// reconcile, display reflow) keeps the instant semantics, but still
+    /// holds or re-targets a window whose timeline is already running — a
+    /// running animation never fights a reconcile write.
+    fn apply_layout_for_directed(
+        &mut self,
+        display: &DisplayInfo,
+        origin: spool_domain::PassOrigin,
+    ) {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
@@ -6132,44 +6142,36 @@ where
         }
         let writer =
             standin_controls::ControlGraceWriter::new(&self.writer, self.controls.pending());
-        let transition_holds = self.transition_scheduler.holds();
-        let directive = if command && self.layout_transition_animations_enabled {
-            spool_domain::SettledTransitionDirective::Begin {
-                active: &transition_holds,
-                enabled: true,
-                screen_bounds: display.visible_frame,
-                offscreen_corner: self.engine.offscreen_corner(),
-            }
-        } else if !self.transition_scheduler.is_empty() {
-            spool_domain::SettledTransitionDirective::Begin {
-                active: &transition_holds,
-                enabled: false,
-                screen_bounds: display.visible_frame,
-                offscreen_corner: self.engine.offscreen_corner(),
-            }
-        } else {
-            spool_domain::SettledTransitionDirective::None
+        let facts = spool_domain::PassFacts {
+            origin,
+            screen_bounds: display.visible_frame,
+            offscreen_corner: self.engine.offscreen_corner(),
         };
         let (report, begins) = self.engine.apply_layout_with_transitions(
-            display.visible_frame,
+            facts,
             &self.desktop,
             &writer,
             &self.desktop_diagnostics,
             self.standins.as_mut(),
-            &directive,
+            self.presentation.as_mut(),
         );
         if !begins.is_empty() {
-            for begin in &begins {
-                self.transition_scheduler
-                    .begin(begin.window_id, begin.from, begin.effect.frame());
-            }
+            let handed_over: Vec<spool_domain::PresentationBegin> = begins
+                .iter()
+                .map(|begin| spool_domain::PresentationBegin {
+                    window_id: begin.window_id,
+                    from: begin.from,
+                    to: begin.effect.frame(),
+                })
+                .collect();
+            self.presentation.began(&handed_over);
             self.report_transition_diagnostic(
                 "layout transitions begun",
                 begins.iter().map(|begin| begin.window_id).collect(),
             );
         }
         self.standins
-            .set_transition_resize_parking_suppressed(&self.transition_scheduler.windows());
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.arm_layout_echoes(&report);
         self.present_current_interaction();
         self.defer_layout_if_unreadable(&report);
