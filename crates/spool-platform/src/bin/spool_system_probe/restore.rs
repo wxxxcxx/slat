@@ -435,12 +435,12 @@ pub(super) fn probe_restore_skip_boundaries(
     let unrestored = service.graceful_restore(window_ids, &[]);
     let after_minimized =
         wait_for_settled_live_frame(desktop, window_ids[2], "minimized boundary frame")?;
-    if unrestored != 0 || before_minimized != after_minimized {
+    if unrestored != 1 || before_minimized != after_minimized {
         return Err(ProbeFailure::Failed(format!(
-            "minimized helper was treated as unrestored or moved: before={before_minimized:?} after={after_minimized:?} count={unrestored}"
+            "minimized helper was moved or its skip was not counted: before={before_minimized:?} after={after_minimized:?} count={unrestored}"
         )));
     }
-    probe_log!("graceful_restore_boundary=minimized left_alone");
+    probe_log!("graceful_restore_boundary=minimized left_alone_counted");
 
     park_for_restore(desktop, window_ids[0], visible)?;
     let frame = live_frame(desktop, window_ids[0], "hide boundary frame")?;
@@ -506,12 +506,12 @@ pub(super) fn probe_restore_skip_boundaries(
         let unrestored = service.graceful_restore(&[window_ids[0]], &[]);
         let after_hidden =
             wait_for_settled_live_frame(desktop, window_ids[0], "hidden boundary frame")?;
-        if unrestored != 0 || before_hidden != after_hidden {
+        if unrestored != 1 || before_hidden != after_hidden {
             return Err(ProbeFailure::Failed(format!(
-                "hidden helper was treated as unrestored or moved: before={before_hidden:?} after={after_hidden:?} count={unrestored}"
+                "hidden helper was moved or its skip was not counted: before={before_hidden:?} after={after_hidden:?} count={unrestored}"
             )));
         }
-        probe_log!("graceful_restore_boundary=hidden left_alone");
+        probe_log!("graceful_restore_boundary=hidden left_alone_counted");
     } else {
         let _ = unsafe { libc::kill(helper_pid.0, libc::SIGUSR2) };
         return Err(ProbeFailure::Failed(format!(
