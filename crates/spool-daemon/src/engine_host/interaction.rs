@@ -733,7 +733,7 @@ where
         let Some(split) = tree.find_node(placement.split_id) else {
             return;
         };
-        let policy = OnScreenTransitionPolicy::new(display.visible_frame, &tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         let preview = preview_interactive_layout(&tree, display.visible_frame, &memory, &policy);
         let offscreen_corner = self.engine.offscreen_corner();
         let mut covered = BTreeMap::new();
@@ -858,7 +858,7 @@ where
             };
             (view.spine_tree(), view.layout_memory().clone())
         };
-        let policy = OnScreenTransitionPolicy::new(display.visible_frame, &tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         let preview = preview_interactive_layout(&tree, display.visible_frame, &memory, &policy);
         let covered = self
             .split_handle_drag_standins
@@ -1021,7 +1021,7 @@ where
         let display = spool_domain::owner_display(&displays, space)?;
         let view = self.engine.view(space)?;
         let tree = view.spine_tree();
-        let policy = OnScreenTransitionPolicy::new(display.visible_frame, &tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         preview_interactive_layout(&tree, display.visible_frame, view.layout_memory(), &policy)
             .entries
             .into_iter()

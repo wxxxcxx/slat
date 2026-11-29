@@ -2096,7 +2096,7 @@ impl KnownSpaces {
             return (LayoutPassReport::default(), Vec::new());
         };
         let tree = state.spine_tree(&config);
-        let policy = crate::OnScreenTransitionPolicy::new(facts.screen_bounds, &tree.config);
+        let policy = crate::OnScreenTransitionPolicy::new();
         crate::apply_interactive_layout_with_presentation(
             &tree,
             facts,

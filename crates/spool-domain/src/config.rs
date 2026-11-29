@@ -217,8 +217,11 @@ pub struct LayoutConfig {
     pub ratio_presets: Vec<f64>,
     /// Focused-share delta applied by the grow/shrink shortcuts.
     pub ratio_step: f64,
-    /// Whether an on-screen real→real frame write may use the application's
-    /// own animation. Park/restore and any off-screen leg always stay instant.
+    /// Whether a Floating Move write may use the application's own animation.
+    ///
+    /// Retired for tiled layout (ticket 08, ADR-0041 decision 5): every tiled
+    /// write is instant and the stand-in layer carries the transition. Only
+    /// Floating Move — which has no stand-in — still reads this switch.
     pub window_frame_animation: bool,
     /// Whether layout changes animate their changed windows through stand-in
     /// transitions (ADR-0041). Off means every entry falls back to instant

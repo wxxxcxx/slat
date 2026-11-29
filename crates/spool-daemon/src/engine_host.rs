@@ -46,12 +46,6 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 const LAYOUT_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(100);
-/// An application animating an on-screen frame emits intermediate geometry
-/// facts for longer than an instant AX write's echo. Suppress those facts for
-/// the animation's duration so they neither mark the layout dirty nor get
-/// mistaken for a user drag, while still treating a settled mismatch after the
-/// burst as a real change.
-const ANIMATED_GEOMETRY_ECHO_BURST: Duration = Duration::from_millis(400);
 
 /// A newly launched application animates its first window into place. The
 /// appeared fast path can win that race by writing the tiled frame while the
@@ -151,10 +145,6 @@ struct LayoutGeometryEcho {
     /// pass can write many windows, and each write can echo back both a
     /// `Moved` and a `Resized`, so per-fact logging would flood the file.
     diagnosed: bool,
-    /// Animated rounds absorb intermediate frames instead of comparing every
-    /// fact against the final target; an instant round keeps the strict
-    /// WindowServer comparison.
-    animated: bool,
 }
 
 /// What one geometry fact means for the suppression round it arrived in.
@@ -207,20 +197,14 @@ impl LayoutGeometryEcho {
                 )
             })
             .unwrap_or((true, true));
-        let burst = if transition.kind == spool_domain::TransitionKind::Animated {
-            ANIMATED_GEOMETRY_ECHO_BURST
-        } else {
-            LAYOUT_GEOMETRY_ECHO_BURST
-        };
         let echo = Self {
-            suppress_until: now + burst,
+            suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
             window,
             generation,
             expects_moved: moved,
             expects_resized: resized,
             expected_frame: Some(transition.to),
             diagnosed: false,
-            animated: transition.kind == spool_domain::TransitionKind::Animated,
         };
         (moved || resized).then_some(echo)
     }
@@ -244,12 +228,6 @@ impl LayoutGeometryEcho {
         if !self.expects_fact(change) {
             return EchoDecision::NotAnEcho;
         }
-        if self.animated {
-            // An intermediate frame of the application's animation is not a
-            // user action. Absorb it; the next settled pass checks where the
-            // window actually landed once the burst expires.
-            return EchoDecision::Absorbed;
-        }
         match (self.expected_frame, observed) {
             (Some(expected), Some(observed))
                 if !spool_domain::rectangles_within_tolerance(expected, observed) =>
@@ -269,7 +247,6 @@ impl LayoutGeometryEcho {
             expects_resized: true,
             expected_frame: Some(expected),
             diagnosed: false,
-            animated: false,
         }
     }
 }
@@ -357,15 +334,14 @@ impl<W: WindowWriting> WindowWriting for InteractiveWindowWriter<'_, W> {
 ///
 /// A gesture-parked window's remembered frame still names its pre-drag
 /// on-screen rect — ticket 07's MouseDown park is a raw write that does not
-/// touch `LayoutMemory` — so the landing's transition policy sees two
-/// on-screen endpoints and picks `Animated`, which skips the enhanced-UI
-/// guard and lets the application animate the flight back from the offscreen
-/// anchor. This wrapper rewrites every place-family write for those windows
-/// into two legs: first a `park` write resizes the window at its offscreen
-/// anchor — a write to an offscreen window cannot animate — then one instant
-/// placement carries the final frame. The visible process is a single
-/// placement: no native move/resize animation, and no "old size at the new
-/// position" intermediate state (ADR-0040 addendum).
+/// touch `LayoutMemory`. This wrapper rewrites every place-family write for
+/// those windows into two legs: first a `park` write resizes the window at its
+/// offscreen anchor, then one instant placement carries the final frame. The
+/// visible process is a single placement: no native move/resize animation, and
+/// no "old size at the new position" intermediate state (ADR-0040 addendum).
+/// Ticket 08 keeps the two legs even though the tiled policy is now always
+/// `Instant`: the offscreen resize is what releases the gesture cover without
+/// a size jump.
 struct ParkedLandingWriter<'a, W> {
     inner: &'a W,
     /// Windows the gesture parked offscreen (ticket 07 covers with a
@@ -639,8 +615,9 @@ where
     /// The configured stretch duration in milliseconds, passed alongside the
     /// mode for the `stretch` transport.
     space_stretch_duration_ms: u32,
-    /// Whether an on-screen real→real frame write may use the application's
-    /// own animation; layout passes read the same switch from their tree.
+    /// Whether a Floating Move write may use the application's own animation.
+    /// Tiled layout no longer reads this switch: every tiled write is instant
+    /// and the stand-in layer carries the transition (ticket 08, ADR-0041).
     window_frame_animation: bool,
     /// Session-level rule decisions: one per window, never persisted.
     rule_decisions: RuleDecisionLedger,
@@ -1958,9 +1935,9 @@ where
     ) -> Result<(), WindowWriteError> {
         self.floating_geometry_settling = true;
         self.scheduler.set_gate(ReconcileGate::Settling, false);
-        // Floating Move is an on-screen real→real write, so it follows the
-        // same animation switch as layout. The bounded settle readback below
-        // still observes the frame the application actually applied.
+        // Floating Move has no stand-in, so it is the one path that still
+        // consults `windowFrameAnimation`. The bounded settle readback below
+        // observes the frame the application actually applied.
         let result = if self.window_frame_animation {
             self.writer.place_animated(window_id, requested)
         } else {

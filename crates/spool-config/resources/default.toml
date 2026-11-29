@@ -38,8 +38,10 @@ ratioPresets = [0.2, 0.3333333333333333, 0.382, 0.5, 0.618, 0.6666666666666666, 
 # Focused-share delta applied by the ratio grow/shrink shortcuts.
 ratioStep = 0.05
 
-# On-screen real→real window moves/resizes may use the application's own
-# frame animation. Park, restore and proxy reveal always stay instant.
+# Floating Move may use the application's own frame animation. Tiled layout
+# no longer reads this switch: every tiled write is instant and the stand-in
+# layer carries the transition (ADR-0041). Park, restore and proxy reveal
+# always stay instant.
 windowFrameAnimation = true
 
 # Layout transitions (ADR-0041): changed windows animate through their

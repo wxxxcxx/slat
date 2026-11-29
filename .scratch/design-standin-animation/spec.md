@@ -88,7 +88,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 
 - **全部保留，零重写**：票 01（diff 共享）、02（跟随循环）、03（三态跨越复用替身）、04（失败收敛可见）、05（真机契约）、06（光标同步）、07（离屏停放）、08（两段式落位）就是统一层的 Follow 模式原型。统一层做的是**把它们已验证的 seam 推广**，不改其行为。
 - 唯一名义迁移：`cover_split_handle_drag_windows` / follow 预览的呈现调用从「拖拽专用路径」改挂到统一调度器下（行为等价重构，`RM-INPUT-002` 契约不变）；票 04 的保留诊断、票 07/08 的写入节奏原样上移。
-- `window_frame_animation`（#109 已落地部分）与统一层的关系：统一层落地后，平铺窗口的屏内动画改由替身承载，app 侧插值退场（配置默认值翻转见开放问题 Q1）——时长可控、可 retarget、多窗口一致，是吸收它的论证核心；`TransitionKind`/`WindowWriting` seam 不删除（Floating Move 与降级路径仍用）。
+- `window_frame_animation`（#109 已落地部分）已收编（票 08，Q1 裁决）：平铺窗口的屏内动画全部改由替身承载，app 侧插值在平铺路径**无条件退场**（不是默认值翻转）；`windowFrameAnimation` 键重定义为仅管 Floating Move，回声抑制里只服务 app 侧动画中间帧的 400ms 分支随之删除。`TransitionKind`/`WindowWriting` seam 不删除（Floating Move 与降级路径仍用）。
 
 ## 用户故事
 
@@ -133,7 +133,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
   - retarget：动画中途新命令 → timeline 重定向、落位 rect == 最新目标；同键连按只收敛一次。
   - 中断：动画中拖把手 → follow 接管（每 tick present，零窗口写）；动画中切 Space → 取消、按最新目标落位、无替身残留。
   - 失败：落位被拒 → 替身保留 + 既有收敛语义（票 04 测试形态）；动画中窗口消失 → timeline 取消 + 无残留。
-  - `window_frame_animation` 关闭后：所有入口零 `place_animated` 调用。
+  - 平铺路径全部入口零 `place_animated` 调用（与 `windowFrameAnimation` 开关无关）：settled 与 interactive 两条 diff sink 的 transition 恒为 `Instant`，动画只由 `TimelineAnim` 替身时间线承载。
 - **真机验收**（全部 `待人工验收`，按 `docs/agents/real-machine-regression.md` 登记；入口 desktop-disruptive 锁串行）：
   - **平滑量化**：60Hz 采样全程 CGWindow bounds——替身 bounds 序列单调趋向目标（无回退、无 >1 tick 停滞台阶），真实窗口 bounds 全程恒等于屏外锚点（0 次可见几何变化）。
   - **一步到位**：动画结束的有界 settle 窗口内，真实窗口 CGWindow frame 等于替身终值 rect（origin 1pt / size 2pt 容差），全程只允许一段可见轨迹。
@@ -156,6 +156,6 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 ## 补充说明
 
 - **平滑的诚实边界**：动画中的替身内容是旧截图的等比拉伸（ADR-0025），约 200ms 内窗口内容不重排——与拖拽跟随同一观感成本。想要「内容实时」的过渡只有 app 侧插值一条路（#109 已落地），但它不可控、不可 retarget；统一层选择可控性，观感成本与已合入的拖拽跟随一致。
-- **`window_frame_animation` 现状是本设计最大的既成事实**：2026-11-27 落地（5712bec3，无 ADR），默认开。统一层主张把它对平铺窗口的职责收编（Q1），但这是对已落地行为的翻转，必须 owner 裁决后进票。
+- **`window_frame_animation` 已在票 08 收编**：2026-11-27 落地（5712bec3，无 ADR），默认开。owner 对 Q1 裁决后，平铺路径无条件改为 instant 写，动画全部由替身时间线承载；`windowFrameAnimation` 键重定义为仅管 Floating Move（无替身的路径保持现状）。
 - **入口矩阵的「不动画」不是遗漏**：跨 Space（无 frame 对象）、Space 切换（ADR-0033 归属）、启动/恢复（首末态）、浮动层（无替身）各有无动画的结构理由；「什么都要动画」会把系统过渡、Space 归属对账和 restore 契约一起拖进风险面。
 - **统一层的可裁剪性**：若 owner 只要键盘/命令路径平滑、不要 reconcile/profile 重排动画，矩阵可按行裁剪（每行独立成票），架构不受影响——diff→timeline→sink 的分层不依赖入口数量。
