@@ -3,9 +3,9 @@ use dispatch2::{_dispatch_source_type_signal, DispatchObject, DispatchRetained, 
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::NSRunningApplication;
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSEventMask,
-    NSNormalWindowLevel, NSWindow, NSWindowAnimationBehavior, NSWindowCollectionBehavior,
-    NSWindowStyleMask,
+    NSApplication, NSApplicationActivationOptions, NSApplicationActivationPolicy,
+    NSBackingStoreType, NSEventMask, NSNormalWindowLevel, NSWindow, NSWindowAnimationBehavior,
+    NSWindowCollectionBehavior, NSWindowStyleMask, NSWorkspace,
 };
 use objc2_core_foundation::{
     CFMachPort, CFRetained, CFRunLoop, CFRunLoopSource, CFRunLoopTimer, CFRunLoopTimerContext,
@@ -216,6 +216,19 @@ impl ProbeCase {
     const fn needs_target_user_space(self) -> bool {
         matches!(self, Self::Rules | Self::RulesUndo | Self::RulesAdopt)
     }
+
+    /// Whether the case asserts the per-Space Underlay contract.
+    ///
+    /// That contract's WindowServer hit tests only answer geometrically while
+    /// this process is frontmost, and the fixture activates its helper before
+    /// the case runs. `run_probe` therefore runs the contract before launching
+    /// the helper, and the case functions no longer call it.
+    const fn uses_underlay_contract(self) -> bool {
+        matches!(
+            self,
+            Self::InputSlotDrag | Self::InputLatency | Self::Profile
+        )
+    }
 }
 
 /// Read-only or write Space topology requests used by the runner's preflight.
@@ -352,7 +365,7 @@ use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
     center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
     probe_native_input_pass_through, probe_slot_drag_swap, probe_split_handle_profile_lifecycle,
-    pump_main_loop, retry_settled,
+    pump_main_loop, retry_settled, verify_underlay_contract,
 };
 use reconcile::probe_manual_reconcile;
 use restore_probes::{
@@ -939,6 +952,16 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     };
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
+
+    // The Underlay contract's `NSWindow.windowNumber(at:)` hit tests only run
+    // geometrically while this process is frontmost, and the fixture activates
+    // its helper below. Prove the contract here, before that activation:
+    // `verify_underlay_contract` activates the probe, refuses to read the
+    // WindowServer unless it really is frontmost, and hands activation back
+    // before the helper takes the front.
+    if case.is_some_and(ProbeCase::uses_underlay_contract) {
+        verify_underlay_contract()?;
+    }
 
     let root = std::env::temp_dir().join(format!(
         "spool-system-probe-{}-{}",

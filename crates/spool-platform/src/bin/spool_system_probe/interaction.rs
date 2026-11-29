@@ -626,7 +626,6 @@ pub(super) fn probe_slot_drag_swap(
             fixture.excluded
         );
     }
-    verify_underlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
     verify_idle_layer_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
@@ -1331,6 +1330,217 @@ pub(super) fn retry_settled<T>(
     None
 }
 
+/// Whether the probe process owns the AppKit frontmost slot.
+///
+/// `NSWindow.windowNumber(at:)` only performs a geometric WindowServer hit test
+/// while the calling application is frontmost. A non-front caller is answered
+/// with the frontmost application's key window for every point, so an
+/// underlay-contract read issued then measures a foreign window and reports a
+/// z-order regression the product does not have.
+fn probe_is_frontmost() -> bool {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .is_some_and(|application| application.processIdentifier() == std::process::id() as i32)
+}
+
+/// The application currently frontmost, named for a refusal message.
+fn frontmost_application() -> (i32, Option<String>) {
+    NSWorkspace::sharedWorkspace()
+        .frontmostApplication()
+        .map(|application| {
+            (
+                application.processIdentifier(),
+                application.localizedName().map(|name| name.to_string()),
+            )
+        })
+        .unwrap_or((-1, None))
+}
+
+/// Put the probe in front and prove it, because the underlay contract's
+/// WindowServer hit tests are only truthful for the frontmost application.
+///
+/// The standalone AppKit repro that pinned this defect needed the `.regular`
+/// activation policy; the probe normally runs as an `.accessory` app. Failing
+/// to become frontmost is a failure, never a silent read of another
+/// application's window.
+///
+/// Returns the process that was frontmost before the probe took the front, so
+/// [`restore_previous_frontmost`] can hand it back: a probe left frontmost
+/// keeps the fixture helper from taking the front, which makes the later
+/// capability self-check and focus facts measure the wrong application.
+fn activate_probe_for_windowserver_reads(
+    marker: MainThreadMarker,
+) -> Result<Option<i32>, ProbeFailure> {
+    let own_pid = std::process::id() as i32;
+    let previous = frontmost_application().0;
+    let previous = (previous > 0 && previous != own_pid).then_some(previous);
+    let application = NSApplication::sharedApplication(marker);
+    if !application.setActivationPolicy(NSApplicationActivationPolicy::Regular) {
+        return Err(ProbeFailure::Failed(
+            "the system probe could not take the regular activation policy its underlay hit \
+             tests need"
+                .into(),
+        ));
+    }
+    // `NSRunningApplication.activate` (even with the deprecated ignoring flag)
+    // returned false and left the previous application frontmost on macOS 27;
+    // the `NSApplication` activation entry point is what actually takes the
+    // front for this bundle-less probe.
+    #[allow(deprecated)]
+    application.activateIgnoringOtherApps(true);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if probe_is_frontmost() {
+            return Ok(previous);
+        }
+        if Instant::now() >= deadline {
+            let (pid, name) = frontmost_application();
+            return Err(ProbeFailure::Failed(format!(
+                "the underlay contract must run while the system probe is frontmost, but \
+                 {name:?} (pid {pid}) is; NSWindow.windowNumber(at:) only runs a geometric hit \
+                 test for the frontmost application, so this run cannot assert the underlay \
+                 input shape"
+            )));
+        }
+        pump_main_loop(Duration::from_millis(50));
+    }
+}
+
+/// Hand the front back to the application that had it before the hit tests, and
+/// return to the accessory policy the probe launched with.
+///
+/// This is not cosmetic: macOS's cooperative activation lets an application
+/// reclaim the front from the process that just took it, but it does not let
+/// the probe hand the front to a third application. Leaving the probe active
+/// therefore starves the fixture helper that launches next.
+fn restore_previous_frontmost(
+    marker: MainThreadMarker,
+    previous: Option<i32>,
+) -> Result<(), ProbeFailure> {
+    let application = NSApplication::sharedApplication(marker);
+    let _ = application.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    if let Some(previous) = previous
+        && let Some(previous_application) =
+            NSRunningApplication::runningApplicationWithProcessIdentifier(previous)
+    {
+        let _ = previous_application.activateWithOptions(NSApplicationActivationOptions::empty());
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while probe_is_frontmost() && Instant::now() < deadline {
+            pump_main_loop(Duration::from_millis(50));
+        }
+    }
+    if probe_is_frontmost() {
+        return Err(ProbeFailure::Failed(
+            "the underlay contract could not hand the front back to the application that had \
+             it; a probe left frontmost keeps the fixture helper from taking the front"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The on-screen rectangles that out-stack the probe's `BelowNormal(-1)` panel.
+///
+/// Once the caller is frontmost, `NSWindow.windowNumber(at:)` is a geometric
+/// WindowServer hit test across the whole desktop, not a query scoped to this
+/// application: a `BelowNormal` panel loses to every window at
+/// `NSNormalWindowLevel` or above that covers the point. ADR-0038 accepts
+/// exactly that ("handles reachable only on uncovered pixels"), so the probe's
+/// synthetic handles have to sit on pixels no such window covers.
+fn hit_test_cover_rects(own_process: ProcessId) -> Result<Vec<Rect>, ProbeFailure> {
+    let windows = SystemDesktop::new()
+        .on_screen_window_records()
+        .map_err(|error| {
+            ProbeFailure::Failed(format!(
+                "read on-screen windows for underlay handle placement: {error}"
+            ))
+        })?;
+    let cover_level = (NSNormalWindowLevel - 1) as i32;
+    Ok(windows
+        .into_iter()
+        .filter(|window| window.pid != own_process && window.layer.raw() >= cover_level)
+        .filter_map(|window| window.cg_bounds)
+        .collect())
+}
+
+/// Whether two half-open rectangles overlap.
+fn rects_overlap(left: Rect, right: Rect) -> bool {
+    left.origin.x < right.origin.x + right.size.width
+        && right.origin.x < left.origin.x + left.size.width
+        && left.origin.y < right.origin.y + right.size.height
+        && right.origin.y < left.origin.y + left.size.height
+}
+
+/// Every candidate origin along one axis: a fixed grid, plus the far edge so a
+/// strip shorter than the step is still searched.
+fn scan_axis(origin: f64, extent: f64, size: f64, step: f64) -> impl Iterator<Item = f64> {
+    let last = origin + extent - size;
+    let mut positions = Vec::new();
+    if size > 0.0 && extent >= size {
+        let mut position = origin;
+        while position <= last {
+            positions.push(position);
+            position += step;
+        }
+        if positions
+            .last()
+            .is_none_or(|value| (value - last).abs() > f64::EPSILON)
+        {
+            positions.push(last);
+        }
+    }
+    positions.into_iter()
+}
+
+/// The first rectangle of `width`x`height` inside `bounds`, scanning from the
+/// bounds' top-left, that overlaps neither `blocked` nor `occupied`.
+fn find_uncovered_rect(
+    bounds: Rect,
+    width: f64,
+    height: f64,
+    blocked: &[Rect],
+    occupied: &[Rect],
+) -> Option<Rect> {
+    // 8 pt keeps every free interval at least as wide as either handle on the
+    // grid (the Slot Drag Handle is 24x18, the Split Handle 8x64) while keeping
+    // the scan bounded.
+    const STEP: f64 = 8.0;
+    for y in scan_axis(bounds.origin.y, bounds.size.height, height, STEP) {
+        for x in scan_axis(bounds.origin.x, bounds.size.width, width, STEP) {
+            let candidate = Rect::new(x, y, width, height);
+            if blocked
+                .iter()
+                .chain(occupied.iter())
+                .all(|rect| !rects_overlap(candidate, *rect))
+            {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// The first uncovered pixel rect for one synthetic handle, or a failure that
+/// names why the contract cannot be asserted truthfully.
+fn place_uncovered_handle(
+    bounds: Rect,
+    width: f64,
+    height: f64,
+    blocked: &[Rect],
+    occupied: &[Rect],
+    label: &str,
+) -> Result<Rect, ProbeFailure> {
+    find_uncovered_rect(bounds, width, height, blocked, occupied).ok_or_else(|| {
+        ProbeFailure::Failed(format!(
+            "the underlay {label} has no uncovered pixel in the display visible frame \
+             {bounds:?}: {} on-screen window(s) at or above normal level cover it. ADR-0038 \
+             only makes handles reachable on pixels no window covers, so the probe has no \
+             truthful placement to assert.",
+            blocked.len()
+        ))
+    })
+}
+
 /// The WindowServer's answer to "which window receives a mouse-down here".
 fn hit_test_at(marker: MainThreadMarker, rect: Rect, primary_height: f64) -> isize {
     let point = center(rect);
@@ -1351,6 +1561,11 @@ fn hit_test_at(marker: MainThreadMarker, rect: Rect, primary_height: f64) -> isi
 /// is the minimum wait that makes the read truthful: a fixed sleep would be
 /// both slower and no more correct, and skipping the assertion would hide a
 /// real shape regression.
+///
+/// The WindowServer only runs that geometric hit test for the frontmost
+/// application; a non-front caller gets the frontmost application's key window
+/// for every point. A read without the probe in front is therefore refused
+/// loudly instead of silently measuring a foreign window.
 fn wait_for_panel_hit(
     marker: MainThreadMarker,
     underlay: &spool_platform::SystemUnderlay,
@@ -1360,6 +1575,15 @@ fn wait_for_panel_hit(
     expected: ExpectedHit,
     label: &str,
 ) -> Result<(), ProbeFailure> {
+    if !probe_is_frontmost() {
+        let (pid, name) = frontmost_application();
+        return Err(ProbeFailure::Failed(format!(
+            "underlay panel probe: {label} would read the WindowServer while {name:?} \
+             (pid {pid}) is frontmost; only the frontmost application gets a geometric \
+             NSWindow.windowNumber(at:) answer, so this read is refused instead of measuring \
+             another application's window"
+        )));
+    }
     let mut last_hit = 0;
     let mut last_onscreen = None;
     let settled = retry_settled(
@@ -1399,8 +1623,11 @@ fn wait_for_panel_hit(
 /// Layer counts, the installed shape, the resident-pause behaviour and the
 /// window facts are deterministic AppKit reads. The hit tests are answered by
 /// the WindowServer and are the only part that proves the private shape really
-/// takes effect on a `BelowNormal` window; they need a live GUI session.
-fn verify_underlay_contract() -> Result<(), ProbeFailure> {
+/// takes effect on a `BelowNormal` window; they need a live GUI session and
+/// they need this process to be frontmost (see
+/// [`activate_probe_for_windowserver_reads`]). `run_probe` therefore calls this
+/// before the fixture activates its helper.
+pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("underlay contract needs the main thread".into()))?;
     let presentation = spool_domain::InteractionPresentationSpec::default();
@@ -1423,18 +1650,29 @@ fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     let space = display.current_space.ok_or_else(|| {
         ProbeFailure::Failed("underlay probe display had no current Space".into())
     })?;
-    let slot_handle = Rect::new(
-        display.frame.origin.x + 100.0,
-        display.frame.origin.y + 100.0,
+    // A `BelowNormal` panel only wins the WindowServer hit test on pixels no
+    // Normal window covers (ADR-0038). A fixed screen offset can sit under the
+    // user's browser or editor, which would make the contract report a z-order
+    // failure the product does not have; the synthetic handles are therefore
+    // placed on uncovered pixels of the display actually showing the Space.
+    let own_process = ProcessId(std::process::id() as i32);
+    let covers = hit_test_cover_rects(own_process)?;
+    let slot_handle = place_uncovered_handle(
+        display.visible_frame,
         presentation.slot_drag_handle.width,
         presentation.slot_drag_handle.height,
-    );
-    let split_handle = Rect::new(
-        display.frame.origin.x + 300.0,
-        display.frame.origin.y + 200.0,
+        &covers,
+        &[],
+        "Slot Drag Handle",
+    )?;
+    let split_handle = place_uncovered_handle(
+        display.visible_frame,
         8.0,
         64.0,
-    );
+        &covers,
+        std::slice::from_ref(&slot_handle),
+        "Split Handle",
+    )?;
     let slot_placement = SlotDragHandlePlacement {
         space_id: space,
         source_slot: 0,
@@ -1646,6 +1884,11 @@ fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     // not be committed yet; each assertion waits for its own commit. In-shape
     // handles are asserted first so the shared commit is proven before the
     // pass-through points are read.
+    //
+    // The panel is now ordered in, which is what lets this process actually
+    // become frontmost; activate only here, so the WindowServer hit tests below
+    // run for the frontmost app instead of returning another app's key window.
+    let previous_frontmost = activate_probe_for_windowserver_reads(marker)?;
     wait_for_panel_hit(
         marker,
         &underlay,
@@ -1727,6 +1970,9 @@ fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         ExpectedHit::AnythingElse,
         "the cleared Slot Drag Handle center",
     )?;
+    // Every WindowServer read above needed the probe frontmost; hand the front
+    // back before the fixture launches and activates its helper.
+    restore_previous_frontmost(marker, previous_frontmost)?;
 
     // Fail closed: a presenter told the capability is unavailable keeps
     // painting bands, draws no handle, installs no shape, and takes no clicks.
@@ -1782,8 +2028,19 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
     ] {
         state.background = BackdropColor::Rgba(255, 255, 255, 32);
     }
-    let mut underlay = spool_platform::SystemUnderlay::new(presentation)
-        .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
+    // A band-only presenter is the explicit "input shape unavailable" form.
+    // `SystemUnderlay::new` probes the live capability and enables handles when
+    // it is supported, so it does not model this fail-closed path: the panel
+    // would take clicks and this contract would never hold on a host where the
+    // private shape works. The handle-bearing presenter is covered by
+    // `verify_underlay_contract`.
+    let mut underlay = spool_platform::SystemUnderlay::new_with_handles(
+        presentation,
+        InteractionPresentationSpec::default(),
+        false,
+        None,
+    )
+    .map_err(|error| ProbeFailure::Failed(format!("create Slot Drag probe: {error}")))?;
     // A per-Space panel only orders in while its own Space is visible, and
     // that is what binds it to the Space; the probe must present for the Space
     // a display actually shows, not a synthetic ID.
@@ -1993,7 +2250,6 @@ fn probe_real_daemon_interactions(
     root: &Path,
     profile_lifecycle: bool,
 ) -> Result<(), ProbeFailure> {
-    verify_underlay_contract()?;
     verify_slot_drag_backdrop_contract()?;
     verify_idle_layer_contract()?;
     let daemon = std::env::var_os("SPOOL_RUST_DAEMON_PATH")
@@ -2788,11 +3044,58 @@ pub(super) fn post_mouse_drag_hold_async(
 mod tests {
     use super::{
         ExpectedHit, OverlayHitVerdict, ProbeFailure, classify_overlay_hit,
-        effective_profile_ratios, hit_is_settled, layout_transition_animation_from_config,
-        panel_read_settled, persisted_profile_ratios, required_profile_ratios, retry_settled,
+        effective_profile_ratios, find_uncovered_rect, hit_is_settled,
+        layout_transition_animation_from_config, panel_read_settled, persisted_profile_ratios,
+        place_uncovered_handle, rects_overlap, required_profile_ratios, retry_settled,
         slot_drag_fixture, unsettled_overlay_hit,
     };
-    use spool_domain::{DEFAULT_SLOT_RATIO, ProcessId, SpaceId, Window, WindowId, WindowLayer};
+    use spool_domain::{
+        DEFAULT_SLOT_RATIO, ProcessId, Rect, SpaceId, Window, WindowId, WindowLayer,
+    };
+
+    #[test]
+    fn an_underlay_handle_never_lands_on_a_window_that_out_stacks_the_panel() {
+        let bounds = Rect::new(0.0, 25.0, 1000.0, 700.0);
+        // The left 600 pt are a Normal window; anything the scan returns has to
+        // clear it, because a BelowNormal panel loses the hit test there.
+        let covered = Rect::new(0.0, 25.0, 600.0, 700.0);
+        let handle = find_uncovered_rect(bounds, 24.0, 18.0, &[covered], &[])
+            .expect("the right half is uncovered");
+        assert!(!rects_overlap(handle, covered), "{handle:?}");
+        assert!(bounds.contains_rect(handle), "{handle:?}");
+        assert!(handle.origin.x >= 600.0, "{handle:?}");
+    }
+
+    #[test]
+    fn a_second_handle_stays_clear_of_the_first() {
+        let bounds = Rect::new(0.0, 0.0, 200.0, 200.0);
+        let first = find_uncovered_rect(bounds, 24.0, 18.0, &[], &[]).expect("an empty frame");
+        let second =
+            find_uncovered_rect(bounds, 8.0, 64.0, &[], &[first]).expect("the frame is large");
+        assert!(!rects_overlap(first, second), "{first:?} {second:?}");
+    }
+
+    #[test]
+    fn a_fully_covered_visible_frame_is_a_loud_failure_not_a_guess() {
+        let bounds = Rect::new(0.0, 25.0, 400.0, 300.0);
+        let covered = Rect::new(0.0, 0.0, 400.0, 400.0);
+        assert_eq!(
+            find_uncovered_rect(bounds, 24.0, 18.0, &[covered], &[]),
+            None
+        );
+        let error = place_uncovered_handle(bounds, 24.0, 18.0, &[covered], &[], "Slot Drag Handle")
+            .expect_err("a covered frame must fail, not guess a pixel");
+        assert!(
+            matches!(error, ProbeFailure::Failed(ref text) if text.contains("no uncovered pixel")),
+            "{error:?}"
+        );
+    }
+
+    #[test]
+    fn a_handle_larger_than_the_visible_frame_is_never_placed() {
+        let bounds = Rect::new(0.0, 25.0, 10.0, 10.0);
+        assert_eq!(find_uncovered_rect(bounds, 24.0, 18.0, &[], &[]), None);
+    }
 
     #[test]
     fn overlay_hit_expectation_is_direction_sensitive() {
