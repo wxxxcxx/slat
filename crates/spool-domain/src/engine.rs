@@ -653,23 +653,23 @@ impl EngineState {
             .apply_layout(screen_bounds, desktop, writer, diagnostics, standins)
     }
 
-    /// The settled pass with the transition directive (ADR-0041, ticket 02).
+    /// The settled pass with the presentation strategy (ADR-0042, ticket 02).
     pub fn apply_layout_with_transitions(
         &mut self,
-        screen_bounds: Rect,
+        facts: crate::PassFacts,
         desktop: &dyn WindowReading,
         writer: &dyn WindowWriting,
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
-        transitions: &crate::SettledTransitionDirective<'_>,
+        presentation: &mut dyn crate::LayoutPresentation,
     ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
         self.spaces.apply_layout_with_transitions(
-            screen_bounds,
+            facts,
             desktop,
             writer,
             diagnostics,
             standins,
-            transitions,
+            presentation,
         )
     }
 

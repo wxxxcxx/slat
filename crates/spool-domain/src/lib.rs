@@ -16,6 +16,7 @@ mod ids;
 mod keybinding;
 mod known_spaces;
 mod layout;
+mod layout_presentation;
 mod navigation;
 mod observation;
 mod overlay;
@@ -86,14 +87,18 @@ pub use layout::{
     FrameTransition, InstantTransition, InteractivePreview, InteractivePreviewEntry, LayoutEffect,
     LayoutMemory, LayoutPass, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
     LayoutWindowStatus, MaximizeExitPlacement, MaximizeLayoutContext, ORIGIN_TOLERANCE,
-    OnScreenTransitionPolicy, PlannedWindowWrite, SIZE_TOLERANCE, SettledTransitionDirective,
-    TransitionBegin, TransitionHold, TransitionKind, TransitionPolicy, WindowTileState,
-    apply_interactive_layout, apply_interactive_layout_with_policy, apply_layout,
-    apply_maximize_exit_placements, apply_maximize_layout, apply_settled_layout_with_transitions,
+    OnScreenTransitionPolicy, PlannedWindowWrite, SIZE_TOLERANCE, TransitionBegin, TransitionHold,
+    TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
+    apply_interactive_layout_with_policy, apply_layout, apply_maximize_exit_placements,
+    apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, apply_window_state, calculate_offscreen_rect,
     evaluate_window_state, evaluate_window_state_with_frame, land_transition_window,
     maximize_target_rect, planned_window_write, preview_interactive_layout,
-    rectangles_within_tolerance,
+    rectangles_within_tolerance, transition_decision,
+};
+pub use layout_presentation::{
+    AnimationTick, InstantPresentation, LayoutPresentation, PassFacts, PassOrigin,
+    PresentationBegin, PresentationDecision,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,

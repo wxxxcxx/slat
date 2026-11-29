@@ -1912,18 +1912,18 @@ impl KnownSpaces {
         )
     }
 
-    /// The settled pass with the transition directive (ADR-0041): changed
-    /// windows the directive hands over are covered and parked instead of
-    /// written; the caller schedules their timelines from the returned
-    /// `TransitionBegin`s.
+    /// The settled pass with the presentation strategy (ADR-0042): changed
+    /// windows the strategy hands over are covered and parked instead of
+    /// written; the caller hands the returned `TransitionBegin`s back to the
+    /// strategy through `began`.
     pub fn apply_layout_with_transitions(
         &mut self,
-        screen_bounds: Rect,
+        facts: crate::PassFacts,
         desktop: &dyn WindowReading,
         writer: &dyn WindowWriting,
         diagnostics: &dyn DiagnosticsReporting,
         standins: &mut dyn StandInPresenter,
-        transitions: &crate::SettledTransitionDirective<'_>,
+        presentation: &mut dyn crate::LayoutPresentation,
     ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
         let config = self.config.clone();
         let Some(state) = self.current_state_mut() else {
@@ -1932,13 +1932,13 @@ impl KnownSpaces {
         let tree = state.spine_tree(&config);
         crate::apply_settled_layout_with_transitions(
             &tree,
-            screen_bounds,
+            facts,
             desktop,
             writer,
             diagnostics,
             standins,
             &mut state.layout_memory,
-            transitions,
+            presentation,
         )
     }
 

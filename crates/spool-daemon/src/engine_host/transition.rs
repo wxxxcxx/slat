@@ -12,9 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, FrameTransition, LayoutPassReport, LayoutWindowReason,
-    LayoutWindowReport, LayoutWindowStatus, Rect, StandInContent, TransitionHold, TransitionKind,
-    TransitionTimeline, WindowId, WindowWriting,
+    AnimationTick, DiagnosticEvent, DiagnosticLevel, FrameTransition, LayoutPassReport,
+    LayoutPresentation, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, PassFacts,
+    PassOrigin, PresentationBegin, PresentationDecision, Rect, StandInContent, TransitionHold,
+    TransitionKind, TransitionTimeline, WindowId, WindowWriting, transition_decision,
 };
 
 use super::{EngineDesktop, EngineHost};
@@ -142,6 +143,73 @@ impl TransitionScheduler {
     }
 }
 
+/// The `TimelineAnim` layout presentation (ADR-0042): changed windows animate
+/// through stand-in timelines. It owns the scheduler — timeline, redirect,
+/// tick advancement — and answers each changed window with the domain's
+/// [`transition_decision`] body, its branches the pre-strategy decision
+/// verbatim. New animations only begin from command passes; a running one is
+/// held or redirected no matter where the pass came from.
+pub(crate) struct TimelineAnim {
+    scheduler: TransitionScheduler,
+}
+
+impl TimelineAnim {
+    pub(crate) fn new(scheduler: TransitionScheduler) -> Self {
+        Self { scheduler }
+    }
+}
+
+impl LayoutPresentation for TimelineAnim {
+    fn decide(
+        &mut self,
+        window_id: WindowId,
+        effect: spool_domain::LayoutEffect,
+        from: Option<Rect>,
+        pass: &PassFacts,
+    ) -> PresentationDecision {
+        // The pass never mutates the scheduler (its begins are handed over
+        // after the landing), so `holds()` is exactly the state the
+        // pre-strategy directive carried into a pass.
+        let hold = self.scheduler.holds().get(&window_id).copied();
+        let may_begin = pass.origin == PassOrigin::Command;
+        transition_decision(effect, from, hold, may_begin, pass.screen_bounds)
+    }
+
+    fn began(&mut self, begins: &[PresentationBegin]) {
+        for begin in begins {
+            self.scheduler.begin(begin.window_id, begin.from, begin.to);
+        }
+    }
+
+    fn animated_windows(&self) -> BTreeSet<WindowId> {
+        self.scheduler.windows()
+    }
+
+    fn is_idle(&self) -> bool {
+        self.scheduler.is_empty()
+    }
+
+    fn advance(&mut self, delta_ms: u32) -> Vec<AnimationTick> {
+        self.scheduler
+            .advance(delta_ms)
+            .into_iter()
+            .map(|frame| AnimationTick {
+                window_id: frame.window,
+                rect: frame.rect,
+                finished: frame.finished,
+            })
+            .collect()
+    }
+
+    fn abandon(&mut self, window_id: WindowId) {
+        self.scheduler.cancel(window_id);
+    }
+
+    fn abandon_all(&mut self) {
+        self.scheduler.cancel_all();
+    }
+}
+
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: EngineDesktop,
@@ -173,37 +241,37 @@ where
             self.cancel_running_transitions("tiling disabled");
             return;
         }
-        if self.transition_scheduler.is_empty() {
+        if self.presentation.is_idle() {
             return;
         }
         let mut landed = Vec::new();
         let mut retained = Vec::new();
-        for frame in self.transition_scheduler.advance(delta_ms) {
-            if !frame.finished {
+        for tick in self.presentation.advance(delta_ms) {
+            if !tick.finished {
                 self.standins
-                    .present(frame.window, frame.rect, StandInContent::Snapshot(None));
+                    .present(tick.window_id, tick.rect, StandInContent::Snapshot(None));
                 continue;
             }
             let Some(display) = self.target_display() else {
                 // No readable display: the landing cannot prove an on-screen
                 // rect. Drop the timeline; the cover stays and reconcile
                 // converges (ADR-0032: no rollback to the pre-animation frame).
-                self.transition_scheduler.cancel(frame.window);
-                retained.push(frame.window);
+                self.presentation.abandon(tick.window_id);
+                retained.push(tick.window_id);
                 continue;
             };
-            let Some(space) = self.engine.window_space(frame.window) else {
+            let Some(space) = self.engine.window_space(tick.window_id) else {
                 // The window left every Known Space mid-animation: external
                 // facts won, the timeline goes without a landing.
-                self.transition_scheduler.cancel(frame.window);
-                retained.push(frame.window);
+                self.presentation.abandon(tick.window_id);
+                retained.push(tick.window_id);
                 continue;
             };
             let offscreen_corner = self.engine.offscreen_corner();
             let landed_ok = self.engine.land_transition_window(
                 space,
-                frame.window,
-                frame.rect,
+                tick.window_id,
+                tick.rect,
                 display.visible_frame,
                 offscreen_corner,
                 &self.writer,
@@ -211,13 +279,13 @@ where
                 self.standins.as_mut(),
             );
             if landed_ok {
-                landed.push((frame.window, frame.rect));
+                landed.push((tick.window_id, tick.rect));
             } else {
-                retained.push(frame.window);
+                retained.push(tick.window_id);
             }
         }
         self.standins
-            .set_transition_resize_parking_suppressed(&self.transition_scheduler.windows());
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         if !landed.is_empty() {
             // The landing wrote outside a layout pass, so no pass arms its
             // echo rounds: arm them here with the frame the write asked for.
@@ -250,11 +318,11 @@ where
     /// Cancels every running transition without landing. The covers stay;
     /// the reconcile convergence path owns them from here.
     pub(crate) fn cancel_running_transitions(&mut self, reason: &str) {
-        if self.transition_scheduler.is_empty() {
+        if self.presentation.is_idle() {
             return;
         }
-        let windows = self.transition_scheduler.windows();
-        self.transition_scheduler.cancel_all();
+        let windows = self.presentation.animated_windows();
+        self.presentation.abandon_all();
         self.standins
             .set_transition_resize_parking_suppressed(&BTreeSet::new());
         self.report_transition_diagnostic_reason("layout transitions cancelled", windows, reason);
