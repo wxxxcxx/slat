@@ -2119,6 +2119,844 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     assert_eq!(live, targets[&WindowId(1)]);
 }
 
+/// Ticket 06: a window the application closes mid-animation loses its
+/// timeline the moment the fact arrives. No further frame is presented for
+/// it and the landing tick never writes it; the cover is left to the existing
+/// reconcile convergence path, which dismisses it once the window is gone.
+#[test]
+fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        host.presentation.animated_windows(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "precondition: both windows animate"
+    );
+    assert_eq!(
+        standins.presented_windows().len(),
+        2,
+        "precondition: both covers are up"
+    );
+    host.advance_transitions_by(60);
+
+    let writes_before = writer.writes().borrow().len();
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the vanished window's timeline is cancelled immediately"
+    );
+    assert!(
+        host.presentation.animated_windows().contains(&WindowId(2)),
+        "the surviving window keeps its animation"
+    );
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition cancelled"
+                && event.fields.get("reason").map(String::as_str) == Some("window vanished")
+        }),
+        "the cancellation is filterable by message and reason: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+
+    // The landing tick that would have written the vanished window must not.
+    host.advance_transitions_by(400);
+    let writes = writer.writes();
+    assert!(
+        writes.borrow()[writes_before..]
+            .iter()
+            .all(|write| write.window_id != WindowId(1)),
+        "no landing write is issued for a window that is gone: {:?}",
+        &writes.borrow()[writes_before..]
+    );
+
+    // The reconcile observes the closed window through its ordinary
+    // membership path and the existing convergence path dismisses the cover.
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .retain(|window| window.id() != WindowId(1));
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert!(
+        !standins.presented_windows().contains(&WindowId(1)),
+        "no cover residue after the reconcile: {:?}",
+        standins.presented_windows()
+    );
+}
+
+/// Ticket 06: a window minimized mid-animation loses its timeline at the
+/// fact, exactly like a vanished one. No further frame is presented and no
+/// landing is written; the cover is left mid-frame on purpose for the
+/// existing reconcile convergence path, which removes the minimized window
+/// from management and dismisses it — no mid-frame residue survives.
+#[test]
+fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        host.presentation.animated_windows(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "precondition: both windows animate"
+    );
+    host.advance_transitions_by(60);
+    let writes_before = writer.writes().borrow().len();
+
+    desktop
+        .state()
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|window| window.id() == WindowId(1))
+        .expect("window 1 exists")
+        .is_minimized = true;
+    host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
+
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the minimized window's timeline is cancelled immediately"
+    );
+    assert!(
+        host.presentation.animated_windows().contains(&WindowId(2)),
+        "the surviving window keeps its animation"
+    );
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition cancelled"
+                && event.fields.get("reason").map(String::as_str) == Some("window minimized")
+        }),
+        "the cancellation is filterable by message and reason: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+
+    // The landing tick never writes the minimized window.
+    host.advance_transitions_by(400);
+    let writes = writer.writes();
+    assert!(
+        writes.borrow()[writes_before..]
+            .iter()
+            .all(|write| write.window_id != WindowId(1)),
+        "no landing write is issued for a minimized window: {:?}",
+        &writes.borrow()[writes_before..]
+    );
+
+    // The reconcile removes the minimized window from management and the
+    // existing convergence path dismisses the mid-frame cover.
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert!(
+        !host.engine.tiling_window_ids().contains(&WindowId(1)),
+        "a minimized window is no longer laid out"
+    );
+    assert!(
+        !standins.presented_windows().contains(&WindowId(1)),
+        "no mid-frame cover residue after the reconcile: {:?}",
+        standins.presented_windows()
+    );
+}
+
+/// Ticket 06: when the user leaves the animated Space, the transition is
+/// resolved on the next reconcile tick — the handler itself does no extra
+/// work, so the Space switch is not delayed. The newest target wins
+/// (ADR-0032): both legs of the landing go through the off-Space locator,
+/// because `AXWindows` no longer lists the leaving Space's windows.
+#[test]
+fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+    host.advance_transitions_by(60);
+    let writes_before = writer.writes().borrow().len();
+
+    // Both windows really live on the Space about to become invisible.
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(2));
+        state.current_space = SpaceId(2);
+    }
+    host.on_system_event(SystemEvent::SpaceChanged);
+    assert!(
+        writer.writes().borrow().len() == writes_before,
+        "the Space switch handler itself issues no write: the resolve rides the reconcile tick"
+    );
+
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        host.presentation.is_idle(),
+        "no transition outlives the visible Space: {:?}",
+        host.presentation.animated_windows()
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "both covers leave with the landing: {:?}",
+        standins.presented_windows()
+    );
+    let writes = writer.writes();
+    let resolved = &writes.borrow()[writes_before..];
+    for window_id in [WindowId(1), WindowId(2)] {
+        let off_space: Vec<_> = resolved
+            .iter()
+            .filter(|write| {
+                write.window_id == window_id
+                    && write.kind == spool_testkit::ScriptedWriteKind::OffSpacePlace
+            })
+            .collect();
+        assert_eq!(
+            off_space.len(),
+            2,
+            "two off-Space legs (resize, then place) for {window_id:?}: {resolved:?}"
+        );
+        assert_eq!(
+            off_space.last().unwrap().frame,
+            Some(targets[&window_id]),
+            "the landing is the newest target, not a rollback"
+        );
+    }
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition landed at its newest target"
+                && event.fields.get("reason").map(String::as_str) == Some("space no longer visible")
+        }),
+        "the chosen path is filterable in the diagnostics: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Ticket 06: a display topology change extends the same cancel semantics to
+/// transitions — a Space the surviving displays no longer show is resolved
+/// (newest target, ADR-0032) instead of animating off screen.
+#[test]
+fn a_display_change_resolves_transitions_on_the_display_that_left() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+    host.advance_transitions_by(60);
+
+    // Model unplugging the active display: its Space disappears from the
+    // inventory while the surviving display shows another Space.
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        let mut surviving = state.displays[0].clone();
+        surviving.id = DisplayId("surviving-display".into());
+        surviving.current_space = Some(SpaceId(2));
+        surviving.is_active = true;
+        state.displays = vec![surviving];
+        state.current_space = SpaceId(2);
+    }
+    host.on_system_event(SystemEvent::DisplaysChanged);
+
+    host.sync_windows(spool_domain::PassOrigin::DisplayReflow);
+
+    assert!(
+        host.presentation.is_idle(),
+        "the removed display's transitions do not outlive it"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "no cover residue after the display change"
+    );
+    let writes = writer.writes();
+    let last_write = |window_id: WindowId| {
+        writes
+            .borrow()
+            .iter()
+            .rev()
+            .find(|write| write.window_id == window_id)
+            .cloned()
+    };
+    for window_id in [WindowId(1), WindowId(2)] {
+        let write = last_write(window_id).expect("the interrupted window is resolved");
+        assert_eq!(
+            write.frame,
+            Some(targets[&window_id]),
+            "the newest target lands before the animation is dropped"
+        );
+    }
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition landed at its newest target"
+                && event.fields.get("reason").map(String::as_str) == Some("space no longer visible")
+        }),
+        "the display-change resolve is diagnosed: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Ticket 06: a native fullscreen Space is still visible, so a transition
+/// whose window lives there must not be resolved as if the Space had left.
+/// The interrupt check uses the full Visible set, not the Owned subset; a
+/// fullscreen Space is never written to, so this pass issues no off-Space
+/// landing write at all.
+#[test]
+fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        host.presentation.animated_windows(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "precondition: both windows animate"
+    );
+    host.advance_transitions_by(60);
+    let writes_before = writer.writes().borrow().len();
+
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        // The display now shows the same Space as a native fullscreen Space:
+        // it is Visible, but Spool does not own it.
+        state.displays[0].spaces = Some(vec![
+            SpaceInfo {
+                id: SpaceId(1),
+                kind: SpaceType::FullscreenApp,
+            },
+            SpaceInfo {
+                id: SpaceId(2),
+                kind: SpaceType::UserDesktop,
+            },
+        ]);
+        state.displays[0].current_space = Some(SpaceId(1));
+        state.current_space = SpaceId(1);
+    }
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        writer.writes().borrow()[writes_before..].is_empty(),
+        "the transition layer never writes into a fullscreen Space: {:?}",
+        &writer.writes().borrow()[writes_before..]
+    );
+    let events = diagnostics.events();
+    let messages: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "layout transition landed at its newest target"),
+        "a visible fullscreen Space is not an interruption: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "layout transition restored its pre-animation frame"),
+        "no restore is issued for a visible fullscreen Space: {messages:?}"
+    );
+    // The Space is visible, so the transitions keep animating: neither the
+    // landing nor the restore path may run for them.
+    assert_eq!(
+        host.presentation.animated_windows(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "a visible fullscreen Space keeps its transitions animating"
+    );
+}
+
+/// Ticket 06: when the interrupted transition's newest target cannot be
+/// written (its window left every Known Space), the animation layer restores
+/// the pre-animation frame instead and says which path it took. The cover
+/// leaves after the restore, so nothing is left animating a window no
+/// reconcile will lay out.
+#[test]
+fn an_unobtainable_target_restores_the_pre_animation_frame() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(60);
+    // The pre-animation frame is the rect the cover first showed, not the
+    // scripted default: the startup layout already placed the window.
+    let origin = standins
+        .presentations
+        .borrow()
+        .iter()
+        .find(|(window_id, _, _)| *window_id == WindowId(1))
+        .map(|(_, rect, _)| *rect)
+        .expect("the transition cover recorded the pre-animation frame");
+    // The window leaves every Known Space without a per-window fact: the
+    // landing has nowhere to go, so the pre-animation frame is restored.
+    host.engine
+        .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
+    let writes_before = writer.writes().borrow().len();
+
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(2));
+        state.current_space = SpaceId(2);
+    }
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    let writes = writer.writes();
+    let resolved = &writes.borrow()[writes_before..];
+    let restore = resolved
+        .iter()
+        .rev()
+        .find(|write| write.window_id == WindowId(1))
+        .expect("the interrupted window is written back");
+    assert_eq!(
+        restore.frame,
+        Some(origin),
+        "the pre-animation frame is restored: {resolved:?}"
+    );
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the restored window no longer animates"
+    );
+    assert!(
+        !standins.presented_windows().contains(&WindowId(1)),
+        "the cover leaves after the restore write"
+    );
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition restored its pre-animation frame"
+                && event.fields.get("reason").map(String::as_str) == Some("space no longer visible")
+        }),
+        "the fallback path is diagnosed, not reported as a landing: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Ticket 06 / ticket 04 landing semantics: a refused landing is not a
+/// missing target. The newest target still exists, so no rollback is written:
+/// the cover stays for the reconcile convergence path and the episode is
+/// diagnosed as retained, never as a landing or a restore.
+#[test]
+fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(60);
+    // Only the window whose landing is refused; the other still lands.
+    writer.reject_window(WindowId(1));
+    let writes_before = writer.writes().borrow().len();
+
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        // The covers were presented on the leaving Space; pin their platform
+        // windows there so the ADR-0024 Space-mismatch fallback does not
+        // dismiss them and only the transition path under test moves them.
+        state.window_spaces.insert(WindowId(1001), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(1002), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(2));
+        state.current_space = SpaceId(2);
+    }
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the refused window's timeline is dropped, not left animating"
+    );
+    assert!(
+        standins.presented_windows().contains(&WindowId(1)),
+        "the refused window's cover is retained for reconcile: {:?}",
+        standins.presented_windows()
+    );
+    let writes = writer.writes();
+    assert!(
+        writes.borrow()[writes_before..]
+            .iter()
+            .all(|write| write.window_id != WindowId(1)),
+        "a refused landing writes no rollback to the pre-animation frame: {:?}",
+        &writes.borrow()[writes_before..]
+    );
+    let events = diagnostics.events();
+    let messages: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "window write refused"),
+        "the landing refusal is an Error: {messages:?}"
+    );
+    assert!(
+        messages.iter().any(
+            |message| message == "layout transition landing retained until reconcile converges"
+        ),
+        "the retained state is announced, never reported as a landing: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "layout transition restored its pre-animation frame"),
+        "a refused landing must not also report a restore: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "transition pre-animation restore refused"),
+        "no restore is attempted after a refused landing: {messages:?}"
+    );
+}
+
+/// Ticket 06 / engineering rule 5: when the target is genuinely unavailable
+/// and the pre-animation restore is refused too, the failure is diagnosed as
+/// its own Error and the episode is never reported as a landing or a restore.
+#[test]
+fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(60);
+    // The window leaves every Known Space: there is no target to land on, so
+    // only the pre-animation restore remains — and the writer refuses it.
+    host.engine
+        .remove_windows_from_space(SpaceId(1), &[WindowId(1)]);
+    writer.reject_window(WindowId(1));
+
+    {
+        let state_ref = desktop.state();
+        let mut state = state_ref.borrow_mut();
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
+        state.displays[0].current_space = Some(SpaceId(2));
+        state.current_space = SpaceId(2);
+    }
+    host.sync_windows(spool_domain::PassOrigin::Background);
+
+    assert!(
+        !host.presentation.animated_windows().contains(&WindowId(1)),
+        "the interrupted timeline never survives the resolve"
+    );
+    let events = diagnostics.events();
+    let messages: Vec<_> = events
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|message| message == "transition pre-animation restore refused"),
+        "the refused restore is its own diagnosed failure: {messages:?}"
+    );
+    assert!(
+        messages.iter().any(
+            |message| message == "layout transition landing retained until reconcile converges"
+        ),
+        "the unresolved state is announced: {messages:?}"
+    );
+    assert!(
+        !messages
+            .iter()
+            .any(|message| message == "layout transition restored its pre-animation frame"),
+        "a refused restore must not be reported as a restore: {messages:?}"
+    );
+}
+
+/// Ticket 06: an application terminating has no per-window fact. The
+/// reconcile stops managing its windows and the same pass drops their
+/// timelines, so the dismissed covers are never re-presented by a later tick.
+#[test]
+fn an_application_termination_mid_animation_drops_the_timelines_with_the_window() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(60);
+    let writes_before = writer.writes().borrow().len();
+
+    desktop.state().borrow_mut().windows.clear();
+    host.on_system_event(SystemEvent::ApplicationTerminated(ProcessId(101)));
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        host.presentation.is_idle(),
+        "no timeline outlives the windows it animated: {:?}",
+        host.presentation.animated_windows()
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "no cover residue after the termination: {:?}",
+        standins.presented_windows()
+    );
+    assert!(
+        writer.writes().borrow()[writes_before..]
+            .iter()
+            .all(|write| write.window_id != WindowId(1) && write.window_id != WindowId(2)),
+        "no landing write is issued for a terminated application's window"
+    );
+    let events = diagnostics.events();
+    assert!(
+        events.borrow().iter().any(|event| {
+            event.message == "layout transition cancelled"
+                && event.fields.get("reason").map(String::as_str)
+                    == Some("window no longer managed")
+        }),
+        "the termination cancellation is filterable: {:?}",
+        events
+            .borrow()
+            .iter()
+            .map(|event| &event.message)
+            .collect::<Vec<_>>()
+    );
+}
+
+/// Ticket 06 / ADR-0024: a transition cover is an ordinary stand-in to the
+/// existing Space reconciler. If the Spool-owned window ends up on the wrong
+/// Space, the same destroy-and-rebuild path dismisses and re-presents it —
+/// the transition layer adds no second mechanism.
+#[test]
+fn a_transition_cover_walks_the_existing_space_mismatch_path() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let desktop = scenario.desktop.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert!(
+        standins.presented_windows().contains(&WindowId(1)),
+        "precondition: the transition cover is up"
+    );
+    desktop
+        .state()
+        .borrow_mut()
+        .window_spaces
+        .insert(WindowId(1001), vec![SpaceId(2)]);
+    let events_before_reconcile = diagnostics.events().borrow().len();
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    let events = standins.events.borrow().clone();
+    let dismiss_at = events
+        .iter()
+        .position(|event| event.as_str() == "dismiss:1")
+        .expect("the misplaced cover is dismissed through the presenter");
+    assert!(
+        events
+            .iter()
+            .skip(dismiss_at + 1)
+            .any(|event| event.as_str() == "present:1"),
+        "the same reconciler re-presents the cover in the expected Space"
+    );
+    let diagnostics_sink = diagnostics.events();
+    let reported = diagnostics_sink.borrow();
+    for message in [
+        "stand-in Space mismatch detected",
+        "stand-in Space mismatch dismissed the stand-in",
+        "stand-in Space stand-in rebuilt",
+    ] {
+        assert!(
+            reported.iter().any(|event| event.message == message),
+            "the destroy-rebuild uses the stand-in-space channel: {message}"
+        );
+    }
+    assert!(
+        reported[events_before_reconcile..]
+            .iter()
+            .all(|event| event.message != "layout transition cancelled"),
+        "the transition layer adds no second mismatch mechanism"
+    );
+}
+
 /// With `layoutTransitionAnimation` off, the same swap writes instantly —
 /// closing the switch is a real off, not a downgrade to another animation.
 #[test]

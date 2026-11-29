@@ -1,0 +1,109 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/design-standin-animation/issues/06-transition-failures-and-external-facts.md",
+  "outcome": "PASS",
+  "runtime_commit": "c8453077656d3c657675db78a02cf43f42743158",
+  "note": "Ticket 06: a running layout transition is resolved by external facts instead of outliving them. Vanished/minimized facts cancel the timeline immediately (no further presentation, no landing write); application termination or hide, which has no per-window fact, loses the timeline in the same reconcile pass that drops the window. A window whose Space left the visible set (Space switch or a display topology change) is resolved on the reconcile tick, never in the switch handler: the newest target lands through the off-Space locator (the leaving Space's windows are absent from AXWindows). A refused landing is not a missing target (ticket 04 semantics): the cover stays for reconcile convergence and the episode is diagnosed as retained, never as a restore; only a genuinely unavailable target (no Known Space, or no readable display) restores the pre-animation frame, and a refused restore is its own Error. The Space-visibility check uses the full Visible set, so a native fullscreen Space no longer interrupts its own transitions. The interrupt hand-back is an extension of the ADR-0042 presentation strategy (default no-op for InstantPresentation) kept out of layout_presentation.rs so the decision-3 structural guard is unchanged. ADR-0024 destroy-rebuild remains the only Space-mismatch mechanism for transition covers. Deterministic counts: domain 354->357, daemon 614->625, platform 325 unchanged. All changes are deterministic; no real-machine run was executed in this ticket (ticket 09 owns real-machine acceptance).",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "357 passed (base 354 + 3: the_instant_presentation_has_no_interrupted_animation / an_off_space_landing_writes_two_legs_through_the_off_space_locator / a_refused_off_space_landing_retains_the_cover_with_diagnostics; the field-echo an_interruption_carries_the_target_and_the_pre_animation_frame was replaced by the last one because it only asserted values it had just assigned)"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "625 passed (base 614 + 11: a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing / a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover / an_application_termination_mid_animation_drops_the_timelines_with_the_window / a_space_switch_lands_the_leaving_transitions_on_their_newest_targets / a_display_change_resolves_transitions_on_the_display_that_left / a_fullscreen_space_does_not_interrupt_its_animating_windows / an_unobtainable_target_restores_the_pre_animation_frame / an_unobtainable_target_with_a_refused_restore_is_diagnosed / a_refused_landing_keeps_the_cover_and_lets_reconcile_converge / a_transition_cover_walks_the_existing_space_mismatch_path / interrupt_hands_back_the_newest_target_and_the_original_frame)"
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "325 passed; no platform code touched"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "1488 passed across 23 suites"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "exit 0; workspace, IPC, ledger and document contracts green"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS",
+      "detail": "formatted and clean"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "deterministic: a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing proves the timeline is dropped at the fact (not at the landing tick), the surviving window keeps animating, no landing write is issued for the vanished window, and the existing reconcile convergence dismisses the cover with no residue",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover proves the Minimized fact drops the timeline at once (no further frame, no landing write) and the existing reconcile removes the minimized window and dismisses the mid-frame cover with no residue",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: an_application_termination_mid_animation_drops_the_timelines_with_the_window proves the no-per-window-fact path (terminal/hide) loses the timeline in the same pass that stops managing the window and never re-presents the dismissed cover",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_space_switch_lands_the_leaving_transitions_on_their_newest_targets proves the Space switch handler writes nothing (the resolve rides the reconcile tick) and both windows land on their newest target through two off-Space legs",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_fullscreen_space_does_not_interrupt_its_animating_windows proves the interrupt check sees the full Visible set: a native fullscreen Space's windows keep animating, no landing/restore diagnostic fires, and no write is issued into the system's own Space",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: an_unobtainable_target_restores_the_pre_animation_frame proves the fallback path restores the frame the cover first showed and diagnoses that path instead of reporting a landing",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_display_change_resolves_transitions_on_the_display_that_left proves the existing visible-Space cancel semantics cover transitions: the removed display's transitions neither outlive it nor leave a cover",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_refused_landing_keeps_the_cover_and_lets_reconcile_converge proves ticket 04's landing-refusal semantics on this path: a refused landing keeps the cover for reconcile, writes no rollback to the pre-animation frame, and diagnoses the retained state without any restore message",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: an_unobtainable_target_with_a_refused_restore_is_diagnosed proves engineering rule 5 for the remaining fallback: when the target is unavailable and the restore write is refused too, the refusal is its own Error and the episode is never reported as a landing or a restore",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_transition_cover_walks_the_existing_space_mismatch_path proves ADR-0024 destroy-rebuild is reused for a transition cover (same presenter dismiss/present events and stand-in-space diagnostics, no transition-specific mechanism)",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: interrupt_hands_back_the_newest_target_and_the_original_frame proves the scheduler drops the timeline, keeps the pre-animation origin across a redirect, and never lands through a later tick",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: an_off_space_landing_writes_two_legs_through_the_off_space_locator proves the background-Space landing uses the off-Space locator on both legs, withdraws the cover after the write and records the target",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_refused_off_space_landing_retains_the_cover_with_diagnostics proves the off-Space landing's refusal path (ticket 04): the rejected write keeps the cover, records no target and diagnoses the refusal plus the retained state",
+      "status": "PASS"
+    },
+    {
+      "check": "guard: layout::tests::the_instant_presentation_module_carries_no_transition_knowledge remains unchanged and green; the interrupt extension lives in layout.rs, so the ADR-0042 decision-3 structural off switch is untouched",
+      "status": "PASS"
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base": 354,
+    "spool-domain_tests_now": 357,
+    "spool-daemon_tests_base": 614,
+    "spool-daemon_tests_now": 625,
+    "spool-platform_tests_base": 325,
+    "spool-platform_tests_now": 325,
+    "explanation": "Counts are the cargo-test summary lines on runtime commit c8453077 (based on main a746943a). Delta is +3 domain and +11 daemon; the domain field-echo test was replaced by a real off-Space refused-landing assertion and the daemon restore-refusal test was renamed to the new refused-landing semantics, so no coverage was dropped."
+  },
+  "real_machine": "not-required: all ticket 06 acceptance criteria are deterministic; user-facing smoothness and interruption acceptance is registered for ticket 09 (including the animation-interrupted-by-Space/display-change acceptance item). No real-machine run was executed in this ticket."
+}

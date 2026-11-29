@@ -565,8 +565,10 @@ where
     /// The layout presentation strategy (ADR-0042), chosen once from
     /// configuration at construction time: `InstantPresentation` writes every
     /// changed window, the daemon's `TimelineAnim` animates them through
-    /// stand-in timelines.
-    presentation: Box<dyn spool_domain::LayoutPresentation>,
+    /// stand-in timelines. The interrupt extension (ticket 06) lets an
+    /// external fact resolve a running animation before its next tick; the
+    /// stateless strategy keeps its no-op default.
+    presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation>,
     /// The tick the transitions last advanced from, for the elapsed delta.
     last_transition_tick: Option<Instant>,
     slot_drag: Option<SlotDragState>,
@@ -888,7 +890,7 @@ where
         // The one presentation decision point (ADR-0042): which strategy
         // `layoutTransitionAnimation` + `layoutTransitionDurationMs` select,
         // evaluated exactly once — runtime never re-reads the config.
-        let presentation: Box<dyn spool_domain::LayoutPresentation> =
+        let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
             if config.layout_transition_animation && config.layout_transition_duration_ms > 0 {
                 Box::new(crate::engine_host::transition::TimelineAnim::new(
                     crate::engine_host::transition::TransitionScheduler::new(
@@ -3862,6 +3864,17 @@ where
         // constraint 1's boundary).
         let space_at_pass_start = self.engine.current_space();
         self.cancel_pointer_interactions_not_visible(&owned_space_ids);
+        // The same cancel semantics extend to layout transitions (ticket 06):
+        // a transition whose window left the visible Spaces is resolved now —
+        // landed on its newest target, or kept for reconcile convergence when
+        // that write is refused — instead of animating a Space the user can no
+        // longer see. This is the full Visible set, not the Owned subset: a
+        // native fullscreen Space is visible, so its transitions keep
+        // animating. An unreadable visibility read is not evidence that a
+        // Space left, so nothing is interrupted on doubt.
+        if !visible.is_empty() {
+            self.interrupt_transitions_outside_visible_spaces(&visible_space_ids);
+        }
         let mut complete = true;
         for (space, display) in &visible {
             if owned_space_ids.contains(space) {
@@ -6801,6 +6814,10 @@ where
             .into_iter()
             .collect::<BTreeSet<_>>();
         self.standins.retain_presented(&keep);
+        // A window the reconcile no longer manages (application terminated or
+        // hidden without a per-window fact) must not keep a timeline alive to
+        // re-present a dismissed cover (ticket 06).
+        self.cancel_transitions_not_kept(&keep);
     }
 
     /// Which stand-ins stand in for a window the user can see.

@@ -19,6 +19,19 @@ where
 {
     pub(crate) fn on_window_fact(&mut self, change: WindowFactChange) {
         self.on_standin_control_window_fact(change);
+        // An external fact that takes the window away wins over the animation
+        // the moment it is known (ticket 06): no further frame is presented
+        // and no landing is written for a window that is gone. The cover stays
+        // for the reconcile convergence path to dismiss.
+        match change {
+            WindowFactChange::Vanished(window_id) => {
+                self.cancel_transition_for_external_fact(window_id, "window vanished");
+            }
+            WindowFactChange::Minimized(window_id) => {
+                self.cancel_transition_for_external_fact(window_id, "window minimized");
+            }
+            _ => {}
+        }
         if matches!(
             change,
             WindowFactChange::Appeared(_)

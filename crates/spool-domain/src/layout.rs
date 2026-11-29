@@ -1923,11 +1923,103 @@ pub fn land_transition_window(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> bool {
+    land_transition_window_with_reach(
+        window_id,
+        effect,
+        screen_bounds,
+        offscreen_corner,
+        LandingReach::Visible,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+    )
+}
+
+/// [`land_transition_window`] for a window whose Space is no longer visible
+/// (ticket 06): `AXWindows` does not list a background Space's windows, so
+/// both legs go through the bounded off-Space locator. Everything else — the
+/// two-leg order, the remembered effect, the cover-first withdrawal — is the
+/// same landing, not a second mechanism.
+#[allow(clippy::too_many_arguments)]
+pub fn land_transition_window_off_space(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    screen_bounds: Rect,
+    offscreen_corner: OffscreenCorner,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> bool {
+    land_transition_window_with_reach(
+        window_id,
+        effect,
+        screen_bounds,
+        offscreen_corner,
+        LandingReach::OffSpace,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+    )
+}
+
+/// Which locator a landing's write legs use.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LandingReach {
+    /// `AXWindows` enumerates the window (its Space is visible).
+    Visible,
+    /// The window belongs to a background Space: only the bounded off-Space
+    /// locator can reach it.
+    OffSpace,
+}
+
+impl LandingReach {
+    fn write(
+        self,
+        writer: &dyn WindowWriting,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), crate::WindowWriteError> {
+        match self {
+            // The park leg uses the interactive park (the same instant place
+            // the visible path issues through `park`).
+            Self::Visible => writer.park(window_id, frame),
+            Self::OffSpace => writer.place_off_space_instant(window_id, frame, false),
+        }
+    }
+
+    fn place(
+        self,
+        writer: &dyn WindowWriting,
+        window_id: WindowId,
+        frame: Rect,
+    ) -> Result<(), crate::WindowWriteError> {
+        match self {
+            Self::Visible => writer.place(window_id, frame, false),
+            Self::OffSpace => writer.place_off_space_instant(window_id, frame, false),
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn land_transition_window_with_reach(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    screen_bounds: Rect,
+    offscreen_corner: OffscreenCorner,
+    reach: LandingReach,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> bool {
     let target = effect.frame();
     let resize_at = calculate_offscreen_rect(target.size, screen_bounds, offscreen_corner);
-    let result = writer
-        .park(window_id, resize_at)
-        .and_then(|()| writer.place(window_id, target, false));
+    let result = reach
+        .write(writer, window_id, resize_at)
+        .and_then(|()| reach.place(writer, window_id, target));
     match result {
         Ok(()) => {
             finish_effect(window_id, effect, standins);
@@ -1954,6 +2046,37 @@ pub fn land_transition_window(
         }
     }
 }
+
+/// One running layout animation an external fact interrupted (ticket 06).
+///
+/// It lives here rather than beside [`LayoutPresentation`] on purpose: that
+/// module's structural guard (ADR-0042 decision 3) forbids it from naming any
+/// animation-machinery type, so the stateless `InstantPresentation` gains only
+/// the no-op default of [`InterruptibleLayoutPresentation`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TransitionInterruption {
+    pub window_id: WindowId,
+    /// The frame the real window showed before this animation first covered
+    /// it, preserved across re-targets.
+    pub origin: Rect,
+    /// The newest target the interrupted animation would have landed on.
+    pub target: Rect,
+}
+
+/// [`LayoutPresentation`] plus the interrupt hand-back: a strategy that owns
+/// timelines answers what the caller needs to resolve one of them before its
+/// next tick — land on the newest target (ADR-0032, no rollback) or restore
+/// the pre-animation frame when that write cannot be made. The default
+/// answers `None`, so the stateless implementation carries no interruption
+/// knowledge.
+pub trait InterruptibleLayoutPresentation: LayoutPresentation {
+    fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
+        let _ = window_id;
+        None
+    }
+}
+
+impl InterruptibleLayoutPresentation for InstantPresentation {}
 
 /// Apply tree geometry using only the previous layout effect projection. This
 /// path is for continuous pointer interaction: it must not read live window
@@ -2743,8 +2866,8 @@ mod tests {
         apply_interactive_layout, apply_interactive_layout_with_presentation,
         apply_interactive_preview_with_transitions, apply_layout, apply_maximize_layout,
         apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
-        land_transition_window, maximize_target_rect, preview_interactive_layout,
-        preview_settled_layout, rectangles_within_tolerance,
+        land_transition_window, land_transition_window_off_space, maximize_target_rect,
+        preview_interactive_layout, preview_settled_layout, rectangles_within_tolerance,
     };
     use crate::{
         AnimationTick, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel,
@@ -2765,6 +2888,9 @@ mod tests {
         limits: HashMap<WindowId, WindowLimits>,
         writes: Vec<(WindowId, Rect)>,
         animated_writes: Vec<(WindowId, Rect)>,
+        /// Writes that went through the bounded off-Space locator, so a test
+        /// can tell a background-Space landing from the ordinary one.
+        off_space_writes: Vec<(WindowId, Rect)>,
         events: Vec<String>,
         reject_writes: bool,
         rejected_window: Option<WindowId>,
@@ -2868,6 +2994,29 @@ mod tests {
             let mut state = self.0.borrow_mut();
             state.writes.push((window_id, frame));
             state.events.push(format!("write:{}", window_id.0));
+            if state.reject_writes || state.rejected_window == Some(window_id) {
+                return Err(WindowWriteError::Platform("synthetic refusal".into()));
+            }
+            let mut applied = frame;
+            if let Some(width) = state.clamped_width {
+                applied.size.width = width;
+            }
+            state.windows.get_mut(&window_id).unwrap().frame = Some(applied);
+            Ok(())
+        }
+
+        fn place_off_space(
+            &self,
+            window_id: WindowId,
+            frame: Rect,
+            _clamping: bool,
+        ) -> Result<(), WindowWriteError> {
+            let mut state = self.0.borrow_mut();
+            state.off_space_writes.push((window_id, frame));
+            state.writes.push((window_id, frame));
+            state
+                .events
+                .push(format!("off-space-write:{}", window_id.0));
             if state.reject_writes || state.rejected_window == Some(window_id) {
                 return Err(WindowWriteError::Platform("synthetic refusal".into()));
             }
@@ -4334,6 +4483,45 @@ mod tests {
         );
     }
 
+    /// A landing for a window whose Space is no longer visible (ticket 06)
+    /// issues the same two legs through the off-Space locator: `AXWindows`
+    /// does not list a background Space's windows, so the ordinary legs could
+    /// not reach it. The cover still leaves after the write (ADR-0021 order)
+    /// and the remembered effect records the target.
+    #[test]
+    fn an_off_space_landing_writes_two_legs_through_the_off_space_locator() {
+        let id = WindowId(5_200_096);
+        let target = Rect::new(200.0, 100.0, 300.0, 200.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+
+        let landed = land_transition_window_off_space(
+            id,
+            LayoutEffect::PlaceRealWindow(target),
+            screen,
+            super::OffscreenCorner::BottomRight,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert!(landed);
+        let resize_at =
+            calculate_offscreen_rect(target.size, screen, super::OffscreenCorner::BottomRight);
+        assert_eq!(
+            fixture.state.borrow().off_space_writes,
+            vec![(id, resize_at), (id, target)],
+            "both legs take the off-Space locator, in the two-phase order"
+        );
+        assert!(fixture.standins.dismissals.borrow().contains(&id));
+        assert_eq!(
+            memory.last_applied[&id],
+            LayoutEffect::PlaceRealWindow(target)
+        );
+    }
+
     /// A refused landing keeps the cover up and diagnoses both the refusal
     /// and the retained state; the remembered effect stays untouched so the
     /// next reconcile converges (ticket 04 semantics).
@@ -4375,6 +4563,57 @@ mod tests {
         );
         assert!(fixture.standins.dismissals.borrow().is_empty());
         assert!(!memory.last_applied.contains_key(&id));
+    }
+
+    /// The background-Space landing shares the refusal semantics: a rejected
+    /// off-Space write keeps the cover up, records nothing, and never reports
+    /// the target as written (ticket 04). This replaces the earlier
+    /// field-echo test for the interrupt struct, which asserted only the
+    /// values it had just assigned instead of driving production code.
+    #[test]
+    fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
+        let id = WindowId(5_200_094);
+        let target = Rect::new(200.0, 100.0, 300.0, 200.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        fixture.state.borrow_mut().reject_writes = true;
+
+        let landed = land_transition_window_off_space(
+            id,
+            LayoutEffect::PlaceRealWindow(target),
+            screen,
+            super::OffscreenCorner::BottomRight,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert!(!landed, "a refused write is not a landing");
+        let messages: Vec<_> = fixture
+            .diagnostics
+            .events
+            .borrow()
+            .iter()
+            .map(|event| event.message.clone())
+            .collect();
+        assert!(
+            messages.contains(&"window write refused".to_string()),
+            "{messages:?}"
+        );
+        assert!(
+            messages.contains(&"transition landing retained until reconcile converges".to_string()),
+            "{messages:?}"
+        );
+        assert!(
+            fixture.standins.dismissals.borrow().is_empty(),
+            "the cover stays until reconcile converges"
+        );
+        assert!(
+            !memory.last_applied.contains_key(&id),
+            "a refused landing records no target"
+        );
     }
 
     /// A container crossing its minimum constraint must preview the same
@@ -6152,5 +6391,21 @@ mod tests {
             0,
             "proxy→real restore must never animate"
         );
+    }
+}
+
+/// Ticket 06: the interrupt hand-back contract.
+#[cfg(test)]
+mod interruption_tests {
+    use super::InterruptibleLayoutPresentation;
+    use crate::{InstantPresentation, LayoutPresentation, WindowId};
+
+    /// The stateless strategy never has an interrupted animation to resolve:
+    /// it holds no timeline, so it answers `None` through the default.
+    #[test]
+    fn the_instant_presentation_has_no_interrupted_animation() {
+        let mut instant = InstantPresentation;
+        assert_eq!(instant.interrupt(WindowId(1)), None);
+        assert!(instant.is_idle());
     }
 }
