@@ -746,6 +746,29 @@ impl EngineState {
             .apply_interactive_layout(screen_bounds, writer, diagnostics, standins)
     }
 
+    /// The interactive pass with the presentation strategy (ADR-0042,
+    /// ticket 04): the pointer-command landing whose changed windows may
+    /// begin transitions.
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_interactive_layout_with_transitions(
+        &mut self,
+        facts: crate::PassFacts,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+        presentation: &mut dyn crate::LayoutPresentation,
+        write_through: &BTreeSet<WindowId>,
+    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
+        self.spaces.apply_interactive_layout_with_transitions(
+            facts,
+            writer,
+            diagnostics,
+            standins,
+            presentation,
+            write_through,
+        )
+    }
+
     pub fn apply_maximize_layout(
         &mut self,
         screen_bounds: Rect,

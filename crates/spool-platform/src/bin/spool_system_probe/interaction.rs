@@ -837,23 +837,39 @@ fn run_slot_drag_swap(
             "Slot Drag commit performed {layouts} interactive layouts instead of exactly one; appended_log={appended}"
         )));
     }
-    let written = appended
+    // The commit's presentation depends on the transition switch: with the
+    // animation on, the two swapped windows begin stand-in timelines
+    // (written=0, begins=2); with `layoutTransitionAnimation=false` they are
+    // written instantly (written=2). Read the switch from the config the
+    // daemon loaded and require exactly its shape — accepting either shape
+    // would let a lost animation pass silently.
+    let probe_fields = appended
         .lines()
         .filter(|line| line.contains("\"message\":\"probe interactive layout\""))
         .filter_map(|line| {
             serde_json::from_str::<serde_json::Value>(line)
                 .ok()?
                 .get("fields")?
-                .get("written")?
-                .as_str()?
-                .parse::<usize>()
-                .ok()
+                .as_object()
+                .cloned()
         })
         .next()
-        .unwrap_or(0);
-    if written != 2 {
+        .unwrap_or_default();
+    let parse_field = |name: &str| -> usize {
+        probe_fields
+            .get(name)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|raw| raw.parse::<usize>().ok())
+            .unwrap_or(0)
+    };
+    let written = parse_field("written");
+    let begins = parse_field("begins");
+    let presented = (written, begins);
+    let transition_animation = layout_transition_animation_from_config(probe_root)?;
+    let expected = if transition_animation { (0, 2) } else { (2, 0) };
+    if presented != expected {
         return Err(ProbeFailure::Failed(format!(
-            "Slot Drag commit wrote {written} windows instead of only the source and target; appended_log={appended}"
+            "Slot Drag commit presented {presented:?} (written, begins) but layoutTransitionAnimation={transition_animation} requires {expected:?}; appended_log={appended}"
         )));
     }
     let pointer_events = appended
@@ -866,12 +882,46 @@ fn run_slot_drag_swap(
     }
     assert_no_probe_overlay(desktop, daemon_pid, target_center)?;
     probe_log!(
-        "real_daemon_slot_drag=pass source:{} target:{} focus:{} ratios_unchanged:true profile_unchanged:true interactive_layouts:{layouts} written:{written} pointer_events:{pointer_events}",
+        "real_daemon_slot_drag=pass source:{} target:{} focus:{} ratios_unchanged:true profile_unchanged:true interactive_layouts:{layouts} written:{written} begins:{begins} pointer_events:{pointer_events}",
         source.0,
         target.0,
         focus_after.0
     );
     Ok(())
+}
+
+/// The `layoutTransitionAnimation` value the probe's daemon config selects:
+/// the one explicit `layoutTransitionAnimation = <bool>` entry, else the
+/// documented default (`LayoutConfig::default()`). The Slot Drag commit's
+/// expected presentation shape is derived from this, never accepted both ways.
+fn layout_transition_animation_from_config(probe_root: &Path) -> Result<bool, ProbeFailure> {
+    let path = probe_root.join("config.toml");
+    let config = fs::read_to_string(&path).map_err(|error| {
+        ProbeFailure::Failed(format!(
+            "read Slot Drag daemon config {}: {error}",
+            path.display()
+        ))
+    })?;
+    let mut animation = LayoutConfig::default().layout_transition_animation;
+    for line in config.lines() {
+        let line = line.split('#').next().unwrap_or_default();
+        let Some((key, raw)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "layoutTransitionAnimation" {
+            continue;
+        }
+        animation = match raw.trim() {
+            "true" => true,
+            "false" => false,
+            other => {
+                return Err(ProbeFailure::Failed(format!(
+                    "Slot Drag daemon config has an unreadable layoutTransitionAnimation: {other}"
+                )));
+            }
+        };
+    }
+    Ok(animation)
 }
 
 /// Wait until two consecutive daemon tree reads agree on the Window Chain and
@@ -2738,8 +2788,9 @@ pub(super) fn post_mouse_drag_hold_async(
 mod tests {
     use super::{
         ExpectedHit, OverlayHitVerdict, ProbeFailure, classify_overlay_hit,
-        effective_profile_ratios, hit_is_settled, panel_read_settled, persisted_profile_ratios,
-        required_profile_ratios, retry_settled, slot_drag_fixture, unsettled_overlay_hit,
+        effective_profile_ratios, hit_is_settled, layout_transition_animation_from_config,
+        panel_read_settled, persisted_profile_ratios, required_profile_ratios, retry_settled,
+        slot_drag_fixture, unsettled_overlay_hit,
     };
     use spool_domain::{DEFAULT_SLOT_RATIO, ProcessId, SpaceId, Window, WindowId, WindowLayer};
 
@@ -2942,6 +2993,54 @@ mod tests {
     fn a_missing_hit_target_is_reported_as_no_evidence() {
         let message = unsettled_overlay_hit(&Ok(OverlayHitVerdict::NoHitTarget));
         assert!(message.contains("named no window"), "{message}");
+    }
+
+    /// The Slot Drag commit's expected presentation shape is derived from the
+    /// animation switch the daemon loaded: default on, an explicit off/on
+    /// overrides it, and an unreadable value is a failure rather than a silent
+    /// default. Both shapes must never be accepted at once.
+    #[test]
+    fn the_slot_drag_commit_shape_follows_the_configured_animation_switch() {
+        let root = profile_root("transition-default");
+        std::fs::write(root.join("config.toml"), "keys = []\n").unwrap();
+        assert!(
+            layout_transition_animation_from_config(&root).unwrap(),
+            "an absent key is the documented default (on)"
+        );
+        std::fs::remove_dir_all(&root).ok();
+
+        let root = profile_root("transition-off");
+        std::fs::write(
+            root.join("config.toml"),
+            "layoutTransitionAnimation = false\nkeys = []\n",
+        )
+        .unwrap();
+        assert!(
+            !layout_transition_animation_from_config(&root).unwrap(),
+            "an explicit off selects the instant write shape"
+        );
+        std::fs::remove_dir_all(&root).ok();
+
+        let root = profile_root("transition-on");
+        std::fs::write(
+            root.join("config.toml"),
+            "layoutTransitionAnimation = true\nkeys = []\n",
+        )
+        .unwrap();
+        assert!(layout_transition_animation_from_config(&root).unwrap());
+        std::fs::remove_dir_all(&root).ok();
+
+        let root = profile_root("transition-bad");
+        std::fs::write(
+            root.join("config.toml"),
+            "layoutTransitionAnimation = maybe\nkeys = []\n",
+        )
+        .unwrap();
+        assert!(
+            layout_transition_animation_from_config(&root).is_err(),
+            "an unreadable switch must fail, never silently default"
+        );
+        std::fs::remove_dir_all(&root).ok();
     }
 
     fn profile_root(name: &str) -> std::path::PathBuf {

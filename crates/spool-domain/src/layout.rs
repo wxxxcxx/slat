@@ -6,7 +6,7 @@ use crate::{
     SnapshotTarget, StandInContent, StandInPresenter, WindowId, WindowLimits, WindowReading,
     WindowWriteError, WindowWriting,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub const ORIGIN_TOLERANCE: f64 = 1.0;
 pub const SIZE_TOLERANCE: f64 = 2.0;
@@ -2088,6 +2088,246 @@ pub fn apply_interactive_layout_with_policy(
     apply_interactive_preview(preview, writer, diagnostics, standins, memory)
 }
 
+/// The interactive pass with the presentation strategy (ADR-0042, ticket 04):
+/// the command-entry landing whose changed windows may begin transition
+/// timelines — the Slot Drag MouseUp swap's path. `write_through` names the
+/// windows whose presentation the pointer gesture already owns (its follow
+/// covers), which are written through the caller's writer — a `ParkedLandingWriter`
+/// when the gesture parked them — and never begin a second animation.
+// The pass signature plus the strategy and the follow-write set; the settled
+// pass carries the same list plus one parameter (restore.rs precedent).
+#[allow(clippy::too_many_arguments)]
+pub fn apply_interactive_layout_with_presentation(
+    tree: &ContainerTree,
+    facts: PassFacts,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    presentation: &mut dyn LayoutPresentation,
+    transition_policy: &dyn TransitionPolicy,
+    write_through: &BTreeSet<WindowId>,
+) -> (LayoutPassReport, Vec<TransitionBegin>) {
+    let preview = preview_interactive_layout(tree, facts.screen_bounds, memory, transition_policy);
+    apply_interactive_preview_with_transitions(
+        preview,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+        presentation,
+        facts,
+        write_through,
+    )
+}
+
+/// Apply an interactive preview with the presentation strategy (ADR-0042,
+/// ticket 04): a changed window the strategy hands over begins a transition
+/// timeline instead of being written, exactly like the settled landing's
+/// begin branch — cover first, one park, the caller hands the returned
+/// [`TransitionBegin`]s back through [`LayoutPresentation::began`].
+///
+/// Windows in `write_through` are written at once without consulting the
+/// strategy: their presentation clock is already owned by the pointer gesture
+/// that covered and parked them (ADR-0040 follow mode), and the caller wraps
+/// `writer` in the two-leg landing writer those windows need. Every other
+/// branch is the plain [`apply_interactive_preview`] landing.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_interactive_preview_with_transitions(
+    preview: InteractivePreview,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    presentation: &mut dyn LayoutPresentation,
+    facts: PassFacts,
+    write_through: &BTreeSet<WindowId>,
+) -> (LayoutPassReport, Vec<TransitionBegin>) {
+    let mut report = LayoutPassReport {
+        layouts: preview.layouts,
+        ..LayoutPassReport::default()
+    };
+    let mut begins = Vec::new();
+
+    for entry in preview.entries {
+        let InteractivePreviewEntry {
+            window_id,
+            effect,
+            transition,
+            changed,
+            had_previous,
+        } = entry;
+        if !changed {
+            report.skipped += 1;
+            report.window_results.push(LayoutWindowReport {
+                window_id,
+                transition,
+                status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+            });
+            continue;
+        }
+        if write_through.contains(&window_id) {
+            write_interactive_entry(
+                window_id,
+                effect,
+                transition,
+                had_previous,
+                writer,
+                diagnostics,
+                standins,
+                memory,
+                &mut report,
+            );
+            continue;
+        }
+        match presentation.decide(window_id, effect, transition.from, &facts) {
+            PresentationDecision::Write => {
+                write_interactive_entry(
+                    window_id,
+                    effect,
+                    transition,
+                    had_previous,
+                    writer,
+                    diagnostics,
+                    standins,
+                    memory,
+                    &mut report,
+                );
+            }
+            PresentationDecision::Hold => {
+                // The window animates toward this same target; its write
+                // happens when the timeline finishes (the settled landing's
+                // hold branch, ADR-0041 ticket 02).
+                report.skipped += 1;
+                report.window_results.push(LayoutWindowReport {
+                    window_id,
+                    transition,
+                    status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+                });
+            }
+            PresentationDecision::Begin { from, running } => {
+                if running {
+                    // Already animating toward a new target: re-target from
+                    // the stand-in's current rect without parking again.
+                    begins.push(TransitionBegin {
+                        window_id,
+                        from,
+                        effect,
+                    });
+                    report.skipped += 1;
+                    report.window_results.push(LayoutWindowReport {
+                        window_id,
+                        transition,
+                        status: LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget),
+                    });
+                    continue;
+                }
+                // ADR-0021 enter order: cover first, then park once, so the
+                // cover may leave the old rect without exposing the real
+                // window (ticket 07 semantics).
+                let to = effect.frame();
+                let aspect = if to.size.height > 0.0 {
+                    to.size.width / to.size.height
+                } else {
+                    1.0
+                };
+                standins.present(window_id, from, StandInContent::Snapshot(None));
+                standins.register_snapshot(
+                    window_id,
+                    SnapshotTarget {
+                        target_aspect_ratio: aspect,
+                        best_capture_size: to.size,
+                    },
+                );
+                let park_at = calculate_offscreen_rect(
+                    from.size,
+                    facts.screen_bounds,
+                    facts.offscreen_corner,
+                );
+                match writer.park(window_id, park_at) {
+                    Ok(()) => {
+                        begins.push(TransitionBegin {
+                            window_id,
+                            from,
+                            effect,
+                        });
+                    }
+                    Err(error) => {
+                        // The cover stays over the window where it is; no
+                        // timeline starts, and the next reconcile converges
+                        // the container — the settled begin branch's refusal
+                        // semantics, never silent (engineering rule 5).
+                        report_error(
+                            diagnostics,
+                            "transition park write refused",
+                            window_id,
+                            error.to_string(),
+                            None,
+                            &mut report,
+                        );
+                    }
+                }
+            }
+        }
+    }
+    (report, begins)
+}
+
+/// One interactive entry's instant write — the pre-strategy landing verbatim.
+// Mirrors the interactive preview entry plus the three ports and the report
+// it needs (restore.rs precedent).
+#[allow(clippy::too_many_arguments)]
+fn write_interactive_entry(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    transition: FrameTransition,
+    had_previous: bool,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    report: &mut LayoutPassReport,
+) {
+    report.writes += 1;
+    report.written_windows.push(window_id);
+    let result = apply_effect(
+        window_id,
+        WriteIntent {
+            title: None,
+            kind: transition.kind,
+        },
+        effect,
+        writer,
+        diagnostics,
+        standins,
+        report,
+    );
+    let accepted = result.is_ok();
+    let status = match result {
+        Ok(()) => {
+            report.accepted_windows.push(window_id);
+            LayoutWindowStatus::Written(if had_previous {
+                LayoutWindowReason::TargetChanged
+            } else {
+                LayoutWindowReason::InitialTarget
+            })
+        }
+        Err(error) => LayoutWindowStatus::Rejected {
+            reason: LayoutWindowReason::WriteRefused,
+            error: error.to_string(),
+        },
+    };
+    report.window_results.push(LayoutWindowReport {
+        window_id,
+        transition,
+        status,
+    });
+    if accepted {
+        memory.record_applied(window_id, effect);
+        memory.record_live_frame(window_id, effect.frame());
+    }
+}
+
 /// Land a preview's changed entries through the real-window writer. This is
 /// the interactive landing's only write target; the drag preview consumes the
 /// same entries through the stand-in presenter instead (ADR-0040).
@@ -2500,7 +2740,8 @@ mod tests {
     use super::{
         FrameTransition, LayoutEffect, LayoutMemory, LayoutPass, LayoutWindowReason,
         LayoutWindowStatus, TransitionHold, TransitionKind, TransitionPolicy, WindowTileState,
-        apply_interactive_layout, apply_layout, apply_maximize_layout,
+        apply_interactive_layout, apply_interactive_layout_with_presentation,
+        apply_interactive_preview_with_transitions, apply_layout, apply_maximize_layout,
         apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
         land_transition_window, maximize_target_rect, preview_interactive_layout,
         preview_settled_layout, rectangles_within_tolerance,
@@ -2515,7 +2756,7 @@ mod tests {
         WindowWriting,
     };
     use std::cell::RefCell;
-    use std::collections::{BTreeMap, HashMap};
+    use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::rc::Rc;
 
     #[derive(Default)]
@@ -3329,6 +3570,311 @@ mod tests {
         }
     }
 
+    /// The interactive landing with the presentation strategy (ticket 04):
+    /// a changed on-screen window is covered at its remembered frame, parks
+    /// once, and is handed over as a `TransitionBegin` — the Slot Drag
+    /// MouseUp commit's slide into the new slot — instead of being written.
+    #[test]
+    fn the_interactive_transition_landing_covers_parks_and_hands_over_without_writing() {
+        let ids = [WindowId(5_200_110), WindowId(5_200_111)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        // The remembered pre-change frames: what the timeline's `from` must be.
+        let before: HashMap<_, _> = fixture
+            .state
+            .borrow()
+            .windows
+            .iter()
+            .filter_map(|(window_id, live)| live.frame.map(|frame| (*window_id, frame)))
+            .collect();
+        // One drag tick: shift the root split's ratio like a handle drag does.
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+
+        let (report, begins) = apply_interactive_layout_with_presentation(
+            &fixture.tree,
+            command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &mut animated(&BTreeMap::new()),
+            &policy,
+            &BTreeSet::new(),
+        );
+
+        assert_eq!(begins.len(), 2, "every changed window starts a timeline");
+        for begin in &begins {
+            assert_eq!(begin.from, before[&begin.window_id]);
+            let park_at = calculate_offscreen_rect(
+                begin.from.size,
+                fixture.screen,
+                fixture.tree.config.offscreen_corner,
+            );
+            assert!(
+                fixture
+                    .state
+                    .borrow()
+                    .writes
+                    .contains(&(begin.window_id, park_at)),
+                "the real window parks once at the offscreen anchor"
+            );
+            assert!(
+                fixture.standins.presentations.borrow().iter().any(
+                    |(window_id, rect, _)| *window_id == begin.window_id && *rect == begin.from
+                ),
+                "the cover presents the window's remembered rect first"
+            );
+        }
+        let targets: Vec<_> = begins
+            .iter()
+            .map(|begin| (begin.window_id, begin.effect.frame()))
+            .collect();
+        for (window_id, target) in &targets {
+            assert!(
+                !fixture
+                    .state
+                    .borrow()
+                    .writes
+                    .contains(&(*window_id, *target)),
+                "the landing defers the real write to the finished timeline"
+            );
+        }
+        assert_eq!(report.writes, 0, "no real-window target writes this pass");
+    }
+
+    /// The interactive landing's follow hand-off: windows the pointer gesture
+    /// owns (its parked covers) are written through the caller's writer — a
+    /// `ParkedLandingWriter` two-leg landing in production — and never begin
+    /// a second animation on top of their follow covers (ADR-0040, decision 5).
+    #[test]
+    fn the_interactive_transition_landing_writes_follow_windows_through() {
+        let ids = [WindowId(5_200_120), WindowId(5_200_121)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        let before: HashMap<_, _> = fixture
+            .state
+            .borrow()
+            .windows
+            .iter()
+            .filter_map(|(window_id, live)| live.frame.map(|frame| (*window_id, frame)))
+            .collect();
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let write_through: BTreeSet<WindowId> = ids.iter().copied().collect();
+
+        let (report, begins) = apply_interactive_layout_with_presentation(
+            &fixture.tree,
+            command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &mut animated(&BTreeMap::new()),
+            &policy,
+            &write_through,
+        );
+
+        assert!(begins.is_empty(), "a follow window never begins a timeline");
+        assert_eq!(report.writes, 2, "the gesture's windows write through");
+        let writes = fixture.state.borrow().writes.clone();
+        for window_id in ids {
+            let target = memory.last_applied[&window_id].frame();
+            assert!(
+                writes.contains(&(window_id, target)),
+                "the follow window was written to its new target"
+            );
+            assert_ne!(
+                target, before[&window_id],
+                "the ratio change moved the follow window"
+            );
+        }
+    }
+
+    /// A window already animating retargets from the stand-in's current rect:
+    /// the interactive landing re-begins its timeline without parking again —
+    /// the real window is already offscreen — and the same target holds.
+    #[test]
+    fn the_interactive_transition_landing_retargets_running_timelines() {
+        let id = WindowId(5_200_130);
+        let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let target = Rect::new(200.0, 0.0, 100.0, 100.0);
+        let moved_target = Rect::new(400.0, 0.0, 100.0, 100.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        // The window rests at `from` with a remembered effect pointing at
+        // `target`, as if a command pass began a transition toward it.
+        memory.record_applied(id, LayoutEffect::PlaceRealWindow(target));
+        let active = BTreeMap::from([(
+            id,
+            TransitionHold {
+                current_rect: Rect::new(100.0, 0.0, 100.0, 100.0),
+                target,
+            },
+        )]);
+
+        // The hand-built entries below carry the effect the strategy sees;
+        // `preview_interactive_layout` would diff from the remembered effect
+        // (no change) instead of the moved target, so hand one changed entry.
+        let preview = interactive_preview(vec![interactive_entry(id, Some(from), moved_target)]);
+        let (report, begins) = apply_interactive_preview_with_transitions(
+            preview,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &mut animated(&active),
+            command_pass(screen, OffscreenCorner::BottomRight),
+            &BTreeSet::new(),
+        );
+
+        assert_eq!(begins.len(), 1, "the running timeline re-begins");
+        assert_eq!(begins[0].from, Rect::new(100.0, 0.0, 100.0, 100.0));
+        assert_eq!(begins[0].effect.frame(), moved_target);
+        assert!(report.writes == 0, "the retarget defers the real write");
+        let parks: Vec<_> = fixture
+            .state
+            .borrow()
+            .writes
+            .iter()
+            .filter(|(window_id, _)| *window_id == id)
+            .copied()
+            .collect();
+        assert!(
+            parks.is_empty(),
+            "a retarget never parks again: the window is already offscreen"
+        );
+
+        // The same target holds: no write, no second begin.
+        fixture.state.borrow_mut().writes.clear();
+        let preview = interactive_preview(vec![interactive_entry(id, Some(from), target)]);
+        let (report, begins) = apply_interactive_preview_with_transitions(
+            preview,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &mut animated(&active),
+            command_pass(screen, OffscreenCorner::BottomRight),
+            &BTreeSet::new(),
+        );
+        assert!(begins.is_empty(), "the unchanged target holds");
+        assert_eq!(report.writes, 0);
+    }
+
+    /// With the strategy closed (Instant), the interactive landing is the
+    /// plain instant write — closing the switch is structurally off for the
+    /// Slot Drag commit too (ADR-0042 decision 3, ticket 04's off switch).
+    #[test]
+    fn the_interactive_transition_landing_writes_instantly_under_the_instant_presentation() {
+        let ids = [WindowId(5_200_140), WindowId(5_200_141)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+
+        let (report, begins) = apply_interactive_layout_with_presentation(
+            &fixture.tree,
+            command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &mut InstantPresentation,
+            &policy,
+            &BTreeSet::new(),
+        );
+
+        assert!(begins.is_empty());
+        assert_eq!(report.writes, 2);
+        for window_id in ids {
+            let target = memory.last_applied[&window_id].frame();
+            assert!(
+                fixture.state.borrow().writes.contains(&(window_id, target)),
+                "the real window is written to its new target"
+            );
+        }
+    }
+
+    /// A refused interactive park keeps the cover up with the diagnosed
+    /// refusal and no timeline — the settled begin branch's refusal
+    /// semantics on the pointer-command path (engineering rule 5).
+    #[test]
+    fn a_refused_interactive_park_reports_and_defers_to_reconcile() {
+        let ids = [WindowId(5_200_150), WindowId(5_200_151)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        fixture.state.borrow_mut().reject_writes = true;
+
+        let (report, begins) = apply_interactive_layout_with_presentation(
+            &fixture.tree,
+            command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+            &mut animated(&BTreeMap::new()),
+            &policy,
+            &BTreeSet::new(),
+        );
+
+        assert!(begins.is_empty(), "a refused park starts no timeline");
+        let messages: Vec<_> = fixture
+            .diagnostics
+            .events
+            .borrow()
+            .iter()
+            .map(|event| event.message.clone())
+            .collect();
+        let refused = messages
+            .iter()
+            .filter(|message| *message == "transition park write refused")
+            .count();
+        assert!(
+            refused > 0,
+            "the refusal is diagnosed, never silent: {messages:?}"
+        );
+        assert_eq!(
+            report.errors, refused,
+            "each refused park is counted exactly once — one error per emitted diagnostic"
+        );
+    }
+
     /// A settled landing under the transition directive covers and parks each
     /// changed on-screen window once, defers its write to the timeline's
     /// landing, and reports the `TransitionBegin`s — the write sink and the
@@ -3509,6 +4055,34 @@ mod tests {
             layouts: HashMap::new(),
             entries,
             fact_read_errors: 0,
+        }
+    }
+
+    /// A hand-built interactive entry for the decision-level tests below.
+    fn interactive_entry(
+        window_id: WindowId,
+        from: Option<Rect>,
+        to: Rect,
+    ) -> super::InteractivePreviewEntry {
+        super::InteractivePreviewEntry {
+            window_id,
+            effect: LayoutEffect::PlaceRealWindow(to),
+            transition: FrameTransition {
+                from,
+                to,
+                kind: TransitionKind::Instant,
+            },
+            changed: true,
+            had_previous: true,
+        }
+    }
+
+    fn interactive_preview(
+        entries: Vec<super::InteractivePreviewEntry>,
+    ) -> super::InteractivePreview {
+        super::InteractivePreview {
+            layouts: HashMap::new(),
+            entries,
         }
     }
 

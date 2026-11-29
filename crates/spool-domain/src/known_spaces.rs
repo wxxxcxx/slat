@@ -2045,6 +2045,41 @@ impl KnownSpaces {
         )
     }
 
+    /// The interactive pass with the presentation strategy (ADR-0042, ticket
+    /// 04): changed windows the strategy hands over begin transitions instead
+    /// of being written; `write_through` names the windows the pointer
+    /// gesture's follow presentation already owns (its parked covers), which
+    /// write through the caller's writer unchanged.
+    // Mirrors the settled pass's parameter list (restore.rs precedent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn apply_interactive_layout_with_transitions(
+        &mut self,
+        facts: crate::PassFacts,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+        presentation: &mut dyn crate::LayoutPresentation,
+        write_through: &BTreeSet<crate::WindowId>,
+    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
+        let config = self.config.clone();
+        let Some(state) = self.current_state_mut() else {
+            return (LayoutPassReport::default(), Vec::new());
+        };
+        let tree = state.spine_tree(&config);
+        let policy = crate::OnScreenTransitionPolicy::new(facts.screen_bounds, &tree.config);
+        crate::apply_interactive_layout_with_presentation(
+            &tree,
+            facts,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+            presentation,
+            &policy,
+            write_through,
+        )
+    }
+
     pub fn apply_maximize_layout(
         &mut self,
         screen_bounds: Rect,

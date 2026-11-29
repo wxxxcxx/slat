@@ -6038,7 +6038,9 @@ where
 
     /// Layer toggles reflow the Window Chain from cached facts. They must not
     /// read live window frames: one write per changed slot is enough, and the
-    /// next dirty reconcile owns convergence.
+    /// next dirty reconcile owns convergence. Background origin: a reflow's
+    /// changed windows write instantly (spec's entry matrix), while windows
+    /// already animating keep holding their timelines.
     fn apply_reflow_layout(&mut self) {
         let Some(display) = self.target_display() else {
             return;
@@ -6047,7 +6049,11 @@ where
             self.apply_maximize_layout_for(&display);
             return;
         }
-        let _ = self.apply_interactive_layout_for(&display, &BTreeSet::new());
+        let _ = self.apply_interactive_layout_for(
+            &display,
+            spool_domain::PassOrigin::Background,
+            &BTreeSet::new(),
+        );
     }
 
     fn apply_interactive_layout(&mut self) -> Option<LayoutPassReport> {
@@ -6061,13 +6067,24 @@ where
             .filter(|(_, cover)| cover.parked_from.is_some())
             .map(|(window_id, _)| *window_id)
             .collect();
-        self.apply_interactive_layout_for(&display, &parked)
+        self.apply_interactive_layout_for(
+            &display,
+            // The gesture's MouseUp landing is a user-driven command commit
+            // (Slot Drag swap, ticket 04): its other changed windows animate
+            // their slide into the new slot. Split-handle cascade windows are
+            // handed over as `write_through` — the follow presentation owns
+            // them (ADR-0040, decision 5), so they never begin a second
+            // animation on top of their covers.
+            spool_domain::PassOrigin::Command,
+            &parked,
+        )
     }
 
     fn apply_interactive_layout_for(
         &mut self,
         display: &DisplayInfo,
-        parked: &BTreeSet<WindowId>,
+        origin: spool_domain::PassOrigin,
+        write_through: &BTreeSet<WindowId>,
     ) -> Option<LayoutPassReport> {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return None;
@@ -6077,28 +6094,54 @@ where
             standin_controls::ControlGraceWriter::new(&interactive, self.controls.pending());
         let writer = ParkedLandingWriter {
             inner: &grace,
-            parked,
+            parked: write_through,
             visible_frame: display.visible_frame,
             offscreen_corner: self.engine.offscreen_corner(),
         };
-        let report = self.engine.apply_interactive_layout(
-            display.visible_frame,
+        let facts = spool_domain::PassFacts {
+            origin,
+            screen_bounds: display.visible_frame,
+            offscreen_corner: self.engine.offscreen_corner(),
+        };
+        let (report, begins) = self.engine.apply_interactive_layout_with_transitions(
+            facts,
             &writer,
             &self.desktop_diagnostics,
             self.standins.as_mut(),
+            self.presentation.as_mut(),
+            write_through,
         );
+        if !begins.is_empty() {
+            let handed_over: Vec<spool_domain::PresentationBegin> = begins
+                .iter()
+                .map(|begin| spool_domain::PresentationBegin {
+                    window_id: begin.window_id,
+                    from: begin.from,
+                    to: begin.effect.frame(),
+                })
+                .collect();
+            self.presentation.began(&handed_over);
+            self.report_transition_diagnostic(
+                "layout transitions begun",
+                begins.iter().map(|begin| begin.window_id).collect(),
+            );
+        }
+        self.standins
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.arm_layout_echoes(&report);
         #[cfg(debug_assertions)]
-        self.report_probe_interactive_layout(&report);
+        self.report_probe_interactive_layout(&report, begins.len());
         self.present_current_interaction_from_cache();
         Some(report)
     }
 
     /// Debug-only system-probe evidence: one notice per interactive layout so
     /// `RM-INPUT-002` can prove a Slot Drag commit lays out exactly once and
-    /// native drags never lay out at all.
+    /// native drags never lay out at all. `begins` counts the windows the
+    /// pass handed to a transition timeline instead of writing — with the
+    /// animation on, the commit's presentation is begins, not writes.
     #[cfg(debug_assertions)]
-    fn report_probe_interactive_layout(&self, report: &LayoutPassReport) {
+    fn report_probe_interactive_layout(&self, report: &LayoutPassReport, begins: usize) {
         if crate::debug_seam::system_probe_window_ids().is_none() {
             return;
         }
@@ -6109,6 +6152,7 @@ where
             .count();
         let mut fields = std::collections::BTreeMap::new();
         fields.insert("written".into(), written.to_string());
+        fields.insert("begins".into(), begins.to_string());
         self.diagnostics.report(DiagnosticEvent::new(
             spool_domain::DiagnosticLevel::Notice,
             "probe interactive layout",
