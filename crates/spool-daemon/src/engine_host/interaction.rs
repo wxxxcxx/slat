@@ -3,7 +3,7 @@ use super::EngineHost;
 use super::SplitHandleDragCover;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutEffect,
-    LayoutPassReport, OnScreenTransitionPolicy, PointerCursor, PointerEvent, ReconcileGate,
+    LayoutPassReport, OnScreenTransitionPolicy, PointerCursor, PointerEvent, ReconcileGate, Rect,
     SlotDragState, SlotDragTarget, SnapshotTarget, SpaceId, SplitHandlePlacement, StandInContent,
     WindowId, WindowLayer, WindowWriting, preview_interactive_layout, split_handle_at,
     split_handle_placements,
@@ -737,10 +737,20 @@ where
         let preview = preview_interactive_layout(&tree, display.visible_frame, &memory, &policy);
         let offscreen_corner = self.engine.offscreen_corner();
         let mut covered = BTreeMap::new();
+        let mut taken_over = Vec::new();
         for (node_id, window_id) in split.all_leaves() {
             let Some(rect) = preview.layouts.get(&node_id).copied() else {
                 continue;
             };
+            // Ticket 07: a cascade window whose layout transition is still
+            // running is handed to the follow clock here. Its timeline leaves
+            // without landing, so this gesture's per-tick presents are the
+            // only clock on the window (no double transition), and a canceled
+            // gesture restores the pre-animation frame.
+            let takeover = self.presentation.take_over_for_follow(window_id);
+            if takeover.is_some() {
+                taken_over.push(window_id);
+            }
             let pre_rect = self.standins.stand_in_rect(window_id);
             if pre_rect.is_none() {
                 // Cover first (ADR-0021). Content is the single ADR-0025 kind:
@@ -788,6 +798,7 @@ where
                     SplitHandleDragCover {
                         pre_standin_rect: None,
                         parked_from: Some(rect),
+                        takeover_origin: takeover.map(|takeover| takeover.origin),
                     },
                 );
             } else {
@@ -796,12 +807,25 @@ where
                     SplitHandleDragCover {
                         pre_standin_rect: pre_rect,
                         parked_from: None,
+                        takeover_origin: takeover.map(|takeover| takeover.origin),
                     },
                 );
             }
         }
         if covered.is_empty() {
             return;
+        }
+        if !taken_over.is_empty() {
+            // The taken-over windows are no longer the transition layer's;
+            // cascade-external timelines keep running (Q9) and keep their
+            // ResizeRequest suppression. Announce the hand-over so the one
+            // clock change is never silent.
+            self.standins
+                .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+            self.report_transition_diagnostic(
+                "layout transitions handed over to the split handle drag",
+                taken_over,
+            );
         }
         // The covers' per-tick rect drift must not park the real windows
         // mid-gesture; the linkage resumes when the gesture ends (ADR-0040).
@@ -913,7 +937,24 @@ where
                 .and_then(|space| self.engine.layout_memory_for_space(space))
                 .is_some_and(|memory| memory.parks_real_window(window_id));
             if skipped_at_target && !parks_real_window {
-                if !self.restore_parked_window(window_id, cover) {
+                // Ticket 07: a cover taken over from a running transition has
+                // no gesture park to restore — the transition parked the real
+                // window — and the layout already holds the newest target, so
+                // the landing converges on that target instead of the
+                // pre-animation frame the cancel path restores. A target that
+                // cannot be read falls back to the pre-animation frame.
+                let restored = if cover.takeover_origin.is_some() {
+                    let landing = self
+                        .latest_layout_target(window_id)
+                        .or(cover.takeover_origin);
+                    match landing {
+                        Some(frame) => self.restore_window_to(window_id, frame),
+                        None => true,
+                    }
+                } else {
+                    self.restore_parked_window(window_id, cover)
+                };
+                if !restored {
                     continue; // the restore write failed; the cover stays up
                 }
                 self.standins.dismiss(window_id);
@@ -952,6 +993,17 @@ where
         }
     }
 
+    /// The layout target the current tree holds for one window: where a
+    /// landing that skips its write must converge (ticket 07). The memory
+    /// projection is the same one the landing reads, so this never invents a
+    /// frame the layout pass did not decide.
+    fn latest_layout_target(&self, window_id: WindowId) -> Option<Rect> {
+        let space = self.engine.window_space(window_id)?;
+        self.engine
+            .layout_memory_for_space(space)?
+            .interaction_rect(window_id)
+    }
+
     /// Puts a drag-parked real window back on its pre-drag frame (ticket 07).
     ///
     /// One `place_interactive` write — the same instant on-screen leg the
@@ -960,9 +1012,16 @@ where
     /// order: write first, cover second). Returns whether the write was
     /// accepted; a refusal keeps the cover up and is diagnosed, never silent.
     fn restore_parked_window(&mut self, window_id: WindowId, cover: SplitHandleDragCover) -> bool {
-        let Some(rect) = cover.parked_from else {
-            return true; // the gesture never parked this window
-        };
+        match cover.parked_from {
+            Some(rect) => self.restore_window_to(window_id, rect),
+            None => true, // the gesture never parked this window
+        }
+    }
+
+    /// One restore write to an explicit frame, shared by the gesture's cancel
+    /// path, its pre-drag restore, and the transition-takeover landing. A
+    /// refusal keeps the cover up and is diagnosed.
+    fn restore_window_to(&mut self, window_id: WindowId, rect: Rect) -> bool {
         match self.writer.place_interactive(window_id, rect) {
             Ok(()) => true,
             Err(error) => {
@@ -983,16 +1042,27 @@ where
     /// Cancels the gesture's covers: covers this gesture created are
     /// withdrawn after one restore write puts the parked real window back on
     /// its pre-drag frame (ticket 07); reused pre-existing stand-ins go back
-    /// to their pre-drag rect. A refused restore keeps the cover and the
-    /// parked window for the next reconcile. The ratio preview is not rolled
-    /// back (ADR-0022 semantics unchanged).
+    /// to their pre-drag rect. Covers taken over from a running layout
+    /// transition restore the pre-animation frame instead, then leave — the
+    /// ticket's revised cancel semantics. A refused restore keeps the cover
+    /// and the parked window for the next reconcile. The ratio preview is not
+    /// rolled back (ADR-0022 semantics unchanged).
     fn withdraw_split_handle_drag_standins_after_cancel(&mut self) {
         if self.split_handle_drag_standins.is_empty() {
             return;
         }
         let covered = std::mem::take(&mut self.split_handle_drag_standins);
         let mut withdrawn = Vec::new();
+        let mut restored_from_animation = Vec::new();
         for (window_id, cover) in covered {
+            if let Some(origin) = cover.takeover_origin {
+                if !self.restore_window_to(window_id, origin) {
+                    continue; // the restore write failed; the cover stays up
+                }
+                self.standins.dismiss(window_id);
+                restored_from_animation.push(window_id);
+                continue;
+            }
             if !self.restore_parked_window(window_id, cover) {
                 continue; // the restore write failed; the cover stays up
             }
@@ -1013,6 +1083,12 @@ where
             self.report_drag_standins_diagnostic(
                 "split handle drag covers withdrawn without writing",
                 withdrawn,
+            );
+        }
+        if !restored_from_animation.is_empty() {
+            self.report_transition_diagnostic(
+                "layout transitions restored their pre-animation frame after a canceled drag",
+                restored_from_animation,
             );
         }
     }

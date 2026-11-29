@@ -84,12 +84,12 @@ pub use known_spaces::{
     SpaceCreationOutcome, WindowInsertError,
 };
 pub use layout::{
-    FrameTransition, InstantTransition, InteractivePreview, InteractivePreviewEntry,
-    InterruptibleLayoutPresentation, LayoutEffect, LayoutMemory, LayoutPass, LayoutPassReport,
-    LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
-    MaximizeLayoutContext, ORIGIN_TOLERANCE, OnScreenTransitionPolicy, PlannedWindowWrite,
-    SIZE_TOLERANCE, TransitionBegin, TransitionHold, TransitionInterruption, TransitionKind,
-    TransitionPolicy, WindowTileState, apply_interactive_layout,
+    FollowTakeover, FrameTransition, InstantTransition, InteractivePreview,
+    InteractivePreviewEntry, InterruptibleLayoutPresentation, LayoutEffect, LayoutMemory,
+    LayoutPass, LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
+    MaximizeExitPlacement, MaximizeLayoutContext, ORIGIN_TOLERANCE, OnScreenTransitionPolicy,
+    PlannedWindowWrite, SIZE_TOLERANCE, TransitionBegin, TransitionHold, TransitionInterruption,
+    TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
     apply_interactive_layout_with_policy, apply_interactive_layout_with_presentation, apply_layout,
     apply_maximize_exit_placements, apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, apply_window_state, calculate_offscreen_rect,

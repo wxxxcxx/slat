@@ -2063,6 +2063,21 @@ pub struct TransitionInterruption {
     pub target: Rect,
 }
 
+/// One running layout animation the pointer's follow clock takes over
+/// (ticket 07).
+///
+/// The timeline leaves without landing: the Split Handle gesture owns the
+/// window's presentation from the frame the stand-in shows now, and a
+/// canceled gesture restores the frame the window showed before the animation
+/// first covered it (the ticket's revised cancel semantics).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct FollowTakeover {
+    pub window_id: WindowId,
+    /// The frame the real window showed before the animation first covered
+    /// it, preserved across re-targets. A canceled gesture restores it.
+    pub origin: Rect,
+}
+
 /// [`LayoutPresentation`] plus the interrupt hand-back: a strategy that owns
 /// timelines answers what the caller needs to resolve one of them before its
 /// next tick — land on the newest target (ADR-0032, no rollback) or restore
@@ -2071,6 +2086,17 @@ pub struct TransitionInterruption {
 /// knowledge.
 pub trait InterruptibleLayoutPresentation: LayoutPresentation {
     fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
+        let _ = window_id;
+        None
+    }
+
+    /// Ticket 07: hand `window`'s running animation to the pointer's follow
+    /// clock. The timeline is dropped without landing so the gesture's
+    /// per-tick presents remain the only clock on the window; `None` means
+    /// there was no animation to hand over. The follow clock itself stays off
+    /// the `LayoutPresentation` strategy interface (ADR-0042 decision 5): this
+    /// only transfers ownership at the seam between the two clocks.
+    fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<FollowTakeover> {
         let _ = window_id;
         None
     }
@@ -6406,6 +6432,16 @@ mod interruption_tests {
     fn the_instant_presentation_has_no_interrupted_animation() {
         let mut instant = InstantPresentation;
         assert_eq!(instant.interrupt(WindowId(1)), None);
+        assert!(instant.is_idle());
+    }
+
+    /// The stateless strategy has no timeline to hand to the pointer's follow
+    /// clock either (ticket 07): the default keeps the closed-switch path
+    /// structurally free of the follow hand-over.
+    #[test]
+    fn the_instant_presentation_has_nothing_to_hand_to_the_follow_clock() {
+        let mut instant = InstantPresentation;
+        assert_eq!(instant.take_over_for_follow(WindowId(1)), None);
         assert!(instant.is_idle());
     }
 }

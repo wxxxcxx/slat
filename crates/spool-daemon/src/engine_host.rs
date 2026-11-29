@@ -502,7 +502,10 @@ impl EngineUiPorts {
 /// cover first, park second), so cancel and every landing that skips the
 /// write must put that window back on its pre-drag frame. A reused
 /// pre-existing proxy cover already lives in the park semantics the proxy
-/// state owns, so the gesture neither parks nor restores it.
+/// state owns, so the gesture neither parks nor restores it. A cover taken
+/// over from a running layout transition (ticket 07) keeps the transition's
+/// pre-animation frame instead: a canceled gesture restores that frame, while
+/// a landing that writes it through converges on the newest target.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct SplitHandleDragCover {
     /// The rect of a stand-in this window already showed before the gesture;
@@ -511,6 +514,9 @@ pub(crate) struct SplitHandleDragCover {
     /// The frame the real window had when the gesture parked it offscreen;
     /// `None` when the gesture did not park it.
     pub(crate) parked_from: Option<Rect>,
+    /// The frame the window showed before the layout transition this gesture
+    /// took over first covered it; `None` when no transition was running.
+    pub(crate) takeover_origin: Option<Rect>,
 }
 
 pub(crate) struct EngineHost<D, W, G>
@@ -6086,11 +6092,14 @@ where
         let display = self.target_display()?;
         // Ticket 08: windows this gesture parked offscreen land in two legs —
         // resize at the offscreen anchor, then one placement — so the landing
-        // neither animates nor shows an old-size intermediate frame.
+        // neither animates nor shows an old-size intermediate frame. A window
+        // taken over from a running transition (ticket 07) is parked by that
+        // transition and still needs the same two-leg landing and the
+        // write-through that keeps it from beginning a second animation.
         let parked = self
             .split_handle_drag_standins
             .iter()
-            .filter(|(_, cover)| cover.parked_from.is_some())
+            .filter(|(_, cover)| cover.parked_from.is_some() || cover.takeover_origin.is_some())
             .map(|(window_id, _)| *window_id)
             .collect();
         self.apply_interactive_layout_for(

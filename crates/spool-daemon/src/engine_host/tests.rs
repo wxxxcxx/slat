@@ -31815,3 +31815,467 @@ fn an_unreadable_seed_window_keeps_its_chain_slot() {
         "a seed cannot demote a window on a missing read"
     );
 }
+
+/// Ticket 07: a Split Handle MouseDown during a running layout transition
+/// takes the cascade windows' timelines over for the follow clock. The
+/// scheduler drops them without landing, so from MouseDown on the gesture's
+/// per-tick presents are the only clock: the reused transition covers are not
+/// rebuilt, no real window is written per tick, and a later transition tick
+/// has nothing to present or land. MouseUp converges on the newest layout
+/// target in one two-leg landing per window and then withdraws the covers.
+#[test]
+fn a_split_handle_drag_takes_over_the_cascade_transitions_without_a_second_clock() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    assert_eq!(
+        host.presentation.animated_windows(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "precondition: both cascade windows animate"
+    );
+    let parks_at_begin = writer.writes().borrow().len();
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        2,
+        "precondition: both covers are up"
+    );
+    // Mid-animation: each timeline presented its in-between frame once.
+    host.advance_transitions_by(100);
+    let presentations_mid = standins.presentations.borrow().len();
+    assert_eq!(presentations_mid, 4);
+
+    let start = scripted_first_handle_point(&host);
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    // The hand-over: the transition layer no longer owns either window, the
+    // reused covers are not rebuilt, and nothing is written.
+    assert!(
+        host.presentation.is_idle(),
+        "the cascade timelines were handed to the follow clock"
+    );
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_mid,
+        "a reused transition cover is not presented again at MouseDown"
+    );
+    assert_eq!(
+        writer.writes().borrow().len(),
+        parks_at_begin,
+        "the take-over writes no real window"
+    );
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "layout transitions handed over to the split handle drag"
+        }),
+        "the hand-over is announced, never silent"
+    );
+
+    // Every follow tick presents each covered window once with zero writes.
+    for tick in 1..=3u32 {
+        host.on_pointer_event(PointerEvent::MouseDragged {
+            origin: PointerOrigin::Local,
+            point: Point::new(start.x + 10.0 * tick as f64, start.y),
+        });
+        assert_eq!(
+            writer.writes().borrow().len(),
+            parks_at_begin,
+            "follow tick {tick} writes no real window"
+        );
+        assert_eq!(
+            standins.presentations.borrow().len(),
+            presentations_mid + 2 * tick as usize,
+            "follow tick {tick} presents each covered window exactly once"
+        );
+    }
+
+    // The scheduler has no timeline left: a full transition duration presents
+    // and lands nothing, so no second landing can duplicate the drag's.
+    host.advance_transitions_by(1000);
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_mid + 6,
+        "the taken-over windows never animate again through the scheduler"
+    );
+    assert_eq!(
+        writer.writes().borrow().len(),
+        parks_at_begin,
+        "the scheduler lands nothing after the take-over"
+    );
+
+    // MouseUp: one two-leg landing per window on the newest layout target.
+    let targets = current_layout_targets(&host);
+    let writes_before_landing = writer.writes().borrow().len();
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 30.0, start.y),
+    });
+    let writes = writer.writes().borrow().clone();
+    let landing = &writes[writes_before_landing..];
+    assert_eq!(
+        landing.len(),
+        4,
+        "each taken-over window lands resize + place: {landing:?}"
+    );
+    for window_id in [WindowId(1), WindowId(2)] {
+        let legs = landing
+            .iter()
+            .filter(|write| write.window_id == window_id)
+            .collect::<Vec<_>>();
+        assert_eq!(legs.len(), 2, "one landing per window: {legs:?}");
+        assert_eq!(
+            legs[1].frame,
+            Some(targets[&window_id]),
+            "the placement leg writes the newest layout target"
+        );
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the landing (ADR-0021)"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::new()),
+        "the gesture's suppression is released"
+    );
+}
+
+/// Ticket 07 / Q9: a Split Handle drag takes over only its own cascade. A
+/// window outside it keeps animating while the gesture runs, and its landing
+/// touches no covered window — follow and transition clocks coexist on one
+/// Space without geometric interference.
+#[test]
+fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    standins.presentations.borrow_mut().clear();
+    writer.writes().borrow_mut().clear();
+
+    // Insert animates the whole Space; the inner Split's handle then covers a
+    // strict subset of the animating windows.
+    assert!(matches!(
+        host.execute(EngineCommand::Insert {
+            window_id: WindowId(3),
+            slot: 0,
+        }),
+        EngineCommandResult::Inserted { outcome: Ok(_) }
+    ));
+    assert_eq!(
+        host.presentation.animated_windows(),
+        BTreeSet::from([WindowId(1), WindowId(2), WindowId(3)]),
+        "precondition: the insert animates every window"
+    );
+    let targets = current_layout_targets(&host);
+    host.advance_transitions_by(100);
+
+    let display = host.target_display().unwrap().visible_frame;
+    let tree = current_view(&host.engine).spine_tree().clone();
+    let placements = spool_domain::split_handle_placements(&tree, display);
+    let handle = placements
+        .iter()
+        .find(|placement| {
+            tree.find_node(placement.split_id)
+                .is_some_and(|node| node.all_leaves().len() == 2)
+        })
+        .expect("the three-window tree has an inner Split handle")
+        .clone();
+    let cascade: BTreeSet<WindowId> = tree
+        .find_node(handle.split_id)
+        .unwrap()
+        .all_leaves()
+        .into_iter()
+        .map(|(_, window_id)| window_id)
+        .collect();
+    let outside: BTreeSet<WindowId> = host
+        .presentation
+        .animated_windows()
+        .difference(&cascade)
+        .copied()
+        .collect();
+    assert_eq!(
+        cascade,
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "precondition: the inner Split's cascade is the two lower windows"
+    );
+    assert_eq!(outside, BTreeSet::from([WindowId(3)]));
+
+    let point = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point,
+    });
+    assert_eq!(
+        host.presentation.animated_windows(),
+        outside,
+        "only the cascade left the transition layer; Q9 keeps the rest running"
+    );
+
+    let presentations_before_drag = standins.presentations.borrow().len();
+    let writes_before_tick = writer.writes().borrow().len();
+    // The inner Split is vertical, so the gesture's ratio axis is y.
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(point.x, point.y + 10.0),
+    });
+    let followed = standins.presentations.borrow()[presentations_before_drag..]
+        .iter()
+        .map(|(window_id, _, _)| *window_id)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(
+        followed, cascade,
+        "a follow tick presents exactly the cascade windows"
+    );
+
+    // A mid-animation tick: the outside timeline presents while the follow
+    // covers stay exactly where the gesture put them — two clocks, one Space,
+    // no geometric interference.
+    let cover_rects = cascade
+        .iter()
+        .map(|window_id| (*window_id, standins.stand_in_rect(*window_id)))
+        .collect::<BTreeMap<_, _>>();
+    let presentations_before_mid_tick = standins.presentations.borrow().len();
+    host.advance_transitions_by(50);
+    let mid_tick = standins.presentations.borrow()[presentations_before_mid_tick..]
+        .iter()
+        .map(|(window_id, _, _)| *window_id)
+        .collect::<Vec<_>>();
+    assert_eq!(
+        mid_tick,
+        vec![WindowId(3)],
+        "only the outside window's timeline presents on the transition tick"
+    );
+    for (window_id, rect) in &cover_rects {
+        assert_eq!(
+            standins.stand_in_rect(*window_id),
+            *rect,
+            "the transition tick does not move a follow cover"
+        );
+    }
+
+    // The outside timeline runs to its end during the gesture: it lands alone,
+    // on its own newest target, without touching any follow cover.
+    host.advance_transitions_by(150);
+    assert!(
+        host.presentation.is_idle(),
+        "the outside animation finished"
+    );
+    let writes = writer.writes().borrow().clone();
+    let landed = &writes[writes_before_tick..];
+    assert_eq!(
+        landed
+            .iter()
+            .map(|write| write.window_id)
+            .collect::<BTreeSet<_>>(),
+        outside,
+        "the outside landing writes no cascade window: {landed:?}"
+    );
+    let place = landed
+        .iter()
+        .find(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .expect("the outside window lands with a placement leg");
+    assert_eq!(
+        place.frame,
+        Some(targets[&WindowId(3)]),
+        "the outside window lands on the layout target it was animating toward"
+    );
+    assert!(
+        standins.presented_windows().contains(&WindowId(1))
+            && standins.presented_windows().contains(&WindowId(2)),
+        "the follow covers stay up through the outside landing"
+    );
+}
+
+/// Ticket 07's revised cancel semantics: a gesture canceled while it owns
+/// taken-over windows (Space leaves, application terminates, daemon stops)
+/// restores the frame each window showed before the transition first covered
+/// it — not the in-between transition frame and not the drag preview — then
+/// withdraws the covers.
+#[test]
+fn a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    let pre_animation_frames: BTreeMap<_, _> = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .map(|live| (live.id(), live.frame.unwrap()))
+        .collect();
+    writer.writes().borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(100);
+    let start = scripted_first_handle_point(&host);
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    assert!(host.presentation.is_idle(), "precondition: both released");
+
+    let writes_before_cancel = writer.writes().borrow().len();
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+
+    let writes = writer.writes().borrow().clone();
+    let restores = &writes[writes_before_cancel..];
+    assert_eq!(
+        restores.len(),
+        2,
+        "one restore per taken-over window: {restores:?}"
+    );
+    for restore in restores {
+        assert_eq!(
+            restore.kind,
+            spool_testkit::ScriptedWriteKind::Place,
+            "the restore is an on-screen placement"
+        );
+        assert_eq!(
+            restore.frame,
+            Some(pre_animation_frames[&restore.window_id]),
+            "the restore writes the frame from before the animation, not the transition's in-between frame"
+        );
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the taken-over covers leave after their restores"
+    );
+    assert_eq!(
+        standins.resize_parking_suppressed.borrow().last(),
+        Some(&BTreeSet::new()),
+        "the parking linkage resumes after the cancel"
+    );
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message
+                == "layout transitions restored their pre-animation frame after a canceled drag"
+        }),
+        "the pre-animation restore is announced, never silent"
+    );
+}
+
+/// Ticket 07: releasing the handle without moving it lands every taken-over
+/// window exactly once on the newest layout target. The transition was taken
+/// over at MouseDown, so the MouseUp landing — not a second timeline — is what
+/// brings the parked real windows back on screen.
+#[test]
+fn a_split_handle_drag_release_without_movement_lands_taken_over_windows_once() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let targets = current_layout_targets(&host);
+    host.advance_transitions_by(100);
+    let start = scripted_first_handle_point(&host);
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert!(host.presentation.is_idle());
+
+    let writes_before_mouse_up = writer.writes().borrow().len();
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+
+    let writes = writer.writes().borrow().clone();
+    let landing = &writes[writes_before_mouse_up..];
+    assert_eq!(
+        landing.len(),
+        4,
+        "each taken-over window lands in two legs: {landing:?}"
+    );
+    for window_id in [WindowId(1), WindowId(2)] {
+        let legs = landing
+            .iter()
+            .filter(|write| write.window_id == window_id)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            legs.len(),
+            2,
+            "each taken-over window lands exactly once: {legs:?}"
+        );
+        assert_eq!(
+            legs[1].frame,
+            Some(targets[&window_id]),
+            "the landing converges on the newest layout target"
+        );
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the landing"
+    );
+    assert!(
+        host.presentation.is_idle(),
+        "no timeline outlives the gesture"
+    );
+}
