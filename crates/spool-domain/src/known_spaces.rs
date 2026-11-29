@@ -1973,6 +1973,36 @@ impl KnownSpaces {
         )
     }
 
+    /// [`Self::land_transition_window`] for a window whose Space is no longer
+    /// visible (ticket 06): the same landing through the off-Space locator.
+    // Mirrors the domain landing's parameter list (restore.rs precedent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn land_transition_window_off_space(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        target: Rect,
+        screen_bounds: Rect,
+        offscreen_corner: crate::OffscreenCorner,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> bool {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return false;
+        };
+        crate::land_transition_window_off_space(
+            window_id,
+            crate::LayoutEffect::PlaceRealWindow(target),
+            screen_bounds,
+            offscreen_corner,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+        )
+    }
+
     /// Applies the chain layout of a named Known Space. A display topology
     /// exit must restore a Space that may no longer be current.
     pub fn apply_layout_in_space(

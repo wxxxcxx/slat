@@ -4,7 +4,9 @@
 
 **阻塞于：** 02（transition 存在）、05（reconcile 系入口在场，取消路径与其共享收敛代码）。
 
-**Status:** needs-info
+Status: needs-info
+
+Requires: none
 
 - [ ] 动画中窗口消失：timeline 取消 + 无替身残留 + 无落位写（确定性测试）
 - [ ] 动画中 Space 切换：手势立即生效（Space 切换路径零额外延迟）；原 Space transition 按最新目标落位或恢复动画前 rect，路径二选一有诊断

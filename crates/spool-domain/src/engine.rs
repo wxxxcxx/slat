@@ -700,6 +700,33 @@ impl EngineState {
         )
     }
 
+    /// Land one finished transition whose window's Space is no longer visible
+    /// (ticket 06): same two-leg landing through the off-Space locator.
+    // Mirrors the domain landing's parameter list (restore.rs precedent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn land_transition_window_off_space(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        target: Rect,
+        screen_bounds: Rect,
+        offscreen_corner: crate::OffscreenCorner,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> bool {
+        self.spaces.land_transition_window_off_space(
+            space,
+            window_id,
+            target,
+            screen_bounds,
+            offscreen_corner,
+            writer,
+            diagnostics,
+            standins,
+        )
+    }
+
     pub fn apply_layout_in_space(
         &mut self,
         space: SpaceId,

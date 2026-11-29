@@ -12,9 +12,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use spool_domain::{
-    AnimationTick, DiagnosticEvent, DiagnosticLevel, FrameTransition, LayoutPassReport,
-    LayoutPresentation, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, PassFacts,
-    PresentationBegin, PresentationDecision, Rect, StandInContent, TransitionHold, TransitionKind,
+    AnimationTick, DiagnosticEvent, DiagnosticLevel, DisplayInfo, FrameTransition,
+    InterruptibleLayoutPresentation, LayoutPassReport, LayoutPresentation, LayoutWindowReason,
+    LayoutWindowReport, LayoutWindowStatus, PassFacts, PresentationBegin, PresentationDecision,
+    Rect, SpaceId, StandInContent, TransitionHold, TransitionInterruption, TransitionKind,
     TransitionTimeline, WindowId, WindowWriting, transition_decision,
 };
 
@@ -24,6 +25,11 @@ use super::{EngineDesktop, EngineHost};
 struct ActiveTransition {
     timeline: TransitionTimeline,
     started_at_ms: u64,
+    /// The frame the real window showed before this transition first covered
+    /// it. A redirect keeps it: it is the restore point when an external fact
+    /// makes the newest target unobtainable (ticket 06), not an intermediate
+    /// frame.
+    origin: Rect,
 }
 
 /// A frame the scheduler wants presented on this tick.
@@ -65,6 +71,12 @@ impl TransitionScheduler {
                 (self.clock_ms - running.started_at_ms).min(u64::from(u32::MAX)) as u32;
             running.timeline.frame_at(elapsed_ms)
         });
+        // The pre-animation frame survives a redirect: a later interruption
+        // restores what the window showed before the whole episode began.
+        let origin = self
+            .active
+            .get(&window)
+            .map_or(from, |running| running.origin);
         let (from, duration_ms) = match redirect_from {
             Some(current) => (current, self.duration_ms / 2),
             None => (from, self.duration_ms),
@@ -74,6 +86,7 @@ impl TransitionScheduler {
             ActiveTransition {
                 timeline: TransitionTimeline::new(from, to, duration_ms),
                 started_at_ms: self.clock_ms,
+                origin,
             },
         );
     }
@@ -131,6 +144,18 @@ impl TransitionScheduler {
     /// takes over from here.
     pub fn cancel(&mut self, window: WindowId) {
         self.active.remove(&window);
+    }
+
+    /// Drop `window`'s timeline and hand back the facts needed to resolve it
+    /// away from the next tick (ticket 06): the newest target and the frame
+    /// the window showed before the animation first covered it.
+    pub fn interrupt(&mut self, window: WindowId) -> Option<TransitionInterruption> {
+        let active = self.active.remove(&window)?;
+        Some(TransitionInterruption {
+            window_id: window,
+            origin: active.origin,
+            target: active.timeline.to(),
+        })
     }
 
     /// Drop every timeline without landing (tiling turned off mid-animation).
@@ -208,6 +233,12 @@ impl LayoutPresentation for TimelineAnim {
 
     fn abandon_all(&mut self) {
         self.scheduler.cancel_all();
+    }
+}
+
+impl InterruptibleLayoutPresentation for TimelineAnim {
+    fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
+        self.scheduler.interrupt(window_id)
     }
 }
 
@@ -327,6 +358,162 @@ where
         self.standins
             .set_transition_resize_parking_suppressed(&BTreeSet::new());
         self.report_transition_diagnostic_reason("layout transitions cancelled", windows, reason);
+    }
+
+    /// Resolve every running transition whose window left the visible Spaces
+    /// (ticket 06). A Space switch or a display topology change hands the
+    /// leaving Space's animations here on the reconcile tick, so the switch
+    /// path itself does no extra work; a window still on a visible Space keeps
+    /// animating (a surviving display's reflow re-targets it through the
+    /// normal pass).
+    pub(super) fn interrupt_transitions_outside_visible_spaces(
+        &mut self,
+        visible: &BTreeSet<SpaceId>,
+    ) {
+        let interrupted = self
+            .presentation
+            .animated_windows()
+            .into_iter()
+            .filter(|window_id| {
+                !self
+                    .engine
+                    .window_space(*window_id)
+                    .is_some_and(|space| visible.contains(&space))
+            })
+            .collect::<Vec<_>>();
+        if interrupted.is_empty() {
+            return;
+        }
+        let display = self.target_display();
+        for window_id in interrupted {
+            self.finalize_interrupted_transition(
+                window_id,
+                "space no longer visible",
+                display.as_ref(),
+            );
+        }
+        self.standins
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+    }
+
+    /// One interrupted transition: land on the newest target (ADR-0032: newer
+    /// facts win, no rollback) or, when that write cannot be made, restore the
+    /// pre-animation frame (ADR-0040's cancel semantics). The path taken is
+    /// always diagnosed; a refused restore keeps the cover and says so.
+    fn finalize_interrupted_transition(
+        &mut self,
+        window_id: WindowId,
+        reason: &str,
+        display: Option<&DisplayInfo>,
+    ) {
+        let Some(interruption) = self.presentation.interrupt(window_id) else {
+            return;
+        };
+        // The window's Space just left the visible set, so `AXWindows` no
+        // longer lists it: the landing takes the off-Space locator on both
+        // legs. Same two-leg landing, same ADR-0021 cover order.
+        if let (Some(space), Some(display)) = (self.engine.window_space(window_id), display)
+            && self.engine.land_transition_window_off_space(
+                space,
+                window_id,
+                interruption.target,
+                display.visible_frame,
+                self.engine.offscreen_corner(),
+                &self.writer,
+                &self.desktop_diagnostics,
+                self.standins.as_mut(),
+            )
+        {
+            self.report_transition_diagnostic_reason(
+                "layout transition landed at its newest target",
+                BTreeSet::from([window_id]),
+                reason,
+            );
+            return;
+        }
+        match self
+            .writer
+            .place_off_space_instant(window_id, interruption.origin, false)
+        {
+            Ok(()) => {
+                self.standins.dismiss(window_id);
+                self.standins.unregister_snapshot(window_id);
+                self.report_transition_diagnostic_reason(
+                    "layout transition restored its pre-animation frame",
+                    BTreeSet::from([window_id]),
+                    reason,
+                );
+            }
+            Err(error) => {
+                let mut fields = BTreeMap::new();
+                fields.insert("window".into(), window_id.0.to_string());
+                fields.insert("reason".into(), reason.into());
+                fields.insert("detail".into(), error.to_string());
+                fields.insert("fallback".into(), "reconcile".into());
+                self.desktop_diagnostics.report(DiagnosticEvent::new(
+                    DiagnosticLevel::Error,
+                    "transition pre-animation restore refused",
+                    fields,
+                    BTreeMap::new(),
+                ));
+                self.report_transition_diagnostic_reason(
+                    "layout transition landing retained until reconcile converges",
+                    BTreeSet::from([window_id]),
+                    reason,
+                );
+            }
+        }
+    }
+
+    /// Cancel one window's transition because an external fact (the window
+    /// vanished or was minimized) took it away mid-animation (ticket 06). No
+    /// landing write happens: the cover stays where it is and the reconcile
+    /// convergence path dismisses it. Never silent.
+    pub(super) fn cancel_transition_for_external_fact(
+        &mut self,
+        window_id: WindowId,
+        reason: &str,
+    ) {
+        if self.presentation.interrupt(window_id).is_none() {
+            return;
+        }
+        self.standins
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        self.report_transition_diagnostic_reason(
+            "layout transition cancelled",
+            BTreeSet::from([window_id]),
+            reason,
+        );
+    }
+
+    /// Cancel the timelines of windows the reconcile no longer manages (the
+    /// application terminated or hid them without a per-window fact, ticket
+    /// 06). The covers were already dismissed by `retain_presented`; this
+    /// keeps no timeline alive to re-present one.
+    pub(super) fn cancel_transitions_not_kept(&mut self, keep: &BTreeSet<WindowId>) {
+        let cancelled = self
+            .presentation
+            .animated_windows()
+            .difference(keep)
+            .copied()
+            .collect::<Vec<_>>();
+        if cancelled.is_empty() {
+            return;
+        }
+        let cancelled = cancelled
+            .into_iter()
+            .filter(|window_id| self.presentation.interrupt(*window_id).is_some())
+            .collect::<BTreeSet<_>>();
+        if cancelled.is_empty() {
+            return;
+        }
+        self.standins
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        self.report_transition_diagnostic_reason(
+            "layout transition cancelled",
+            cancelled,
+            "window no longer managed",
+        );
     }
 
     pub(crate) fn report_transition_diagnostic(&self, message: &str, windows: Vec<WindowId>) {
@@ -621,6 +808,36 @@ mod tests {
         assert!(scheduler.advance(100).is_empty());
         assert!(!scheduler.windows().contains(&window(1)));
         assert!(!scheduler.holds().contains_key(&window(1)));
+    }
+
+    /// Ticket 06: an interrupted timeline is handed back instead of landing
+    /// on the next tick — the newest target and the frame the window showed
+    /// before the animation first covered it. A redirect keeps that origin:
+    /// the restore point is the start of the whole episode, not an
+    /// intermediate frame.
+    #[test]
+    fn interrupt_hands_back_the_newest_target_and_the_original_frame() {
+        let (from, first_target) = rects();
+        let second_target = Rect::new(500.0, 100.0, 200.0, 200.0);
+        let mut scheduler = TransitionScheduler::new(200);
+        scheduler.begin(window(1), from, first_target);
+        scheduler.advance(50);
+        scheduler.begin(window(1), from, second_target);
+
+        let interruption = scheduler
+            .interrupt(window(1))
+            .expect("the timeline was running");
+        assert_eq!(interruption.window_id, window(1));
+        assert_eq!(
+            interruption.origin, from,
+            "the restore point is the pre-animation frame, kept across the redirect"
+        );
+        assert_eq!(interruption.target, second_target, "newest target wins");
+        assert!(
+            scheduler.advance(1000).is_empty(),
+            "the interrupted timeline never lands through a tick"
+        );
+        assert!(scheduler.interrupt(window(1)).is_none(), "only once");
     }
 
     #[test]

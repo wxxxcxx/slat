@@ -84,17 +84,18 @@ pub use known_spaces::{
     SpaceCreationOutcome, WindowInsertError,
 };
 pub use layout::{
-    FrameTransition, InstantTransition, InteractivePreview, InteractivePreviewEntry, LayoutEffect,
-    LayoutMemory, LayoutPass, LayoutPassReport, LayoutWindowReason, LayoutWindowReport,
-    LayoutWindowStatus, MaximizeExitPlacement, MaximizeLayoutContext, ORIGIN_TOLERANCE,
-    OnScreenTransitionPolicy, PlannedWindowWrite, SIZE_TOLERANCE, TransitionBegin, TransitionHold,
-    TransitionKind, TransitionPolicy, WindowTileState, apply_interactive_layout,
+    FrameTransition, InstantTransition, InteractivePreview, InteractivePreviewEntry,
+    InterruptibleLayoutPresentation, LayoutEffect, LayoutMemory, LayoutPass, LayoutPassReport,
+    LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
+    MaximizeLayoutContext, ORIGIN_TOLERANCE, OnScreenTransitionPolicy, PlannedWindowWrite,
+    SIZE_TOLERANCE, TransitionBegin, TransitionHold, TransitionInterruption, TransitionKind,
+    TransitionPolicy, WindowTileState, apply_interactive_layout,
     apply_interactive_layout_with_policy, apply_interactive_layout_with_presentation, apply_layout,
     apply_maximize_exit_placements, apply_maximize_layout, apply_settled_layout_with_transitions,
     apply_settled_preview_with_transitions, apply_window_state, calculate_offscreen_rect,
     evaluate_window_state, evaluate_window_state_with_frame, land_transition_window,
-    maximize_target_rect, planned_window_write, preview_interactive_layout,
-    rectangles_within_tolerance, transition_decision,
+    land_transition_window_off_space, maximize_target_rect, planned_window_write,
+    preview_interactive_layout, rectangles_within_tolerance, transition_decision,
 };
 pub use layout_presentation::{
     AnimationTick, InstantPresentation, LayoutPresentation, PassFacts, PassOrigin,

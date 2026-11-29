@@ -339,6 +339,9 @@ pub struct ScriptedWrite {
 pub enum ScriptedWriteKind {
     Place,
     Park,
+    /// A placement through the bounded off-Space locator: the window belongs
+    /// to a Space `AXWindows` does not list (ticket 06 landings and restores).
+    OffSpacePlace,
     Raise,
     Activate,
     Minimize,
@@ -414,6 +417,15 @@ impl WindowWriting for ScriptedWindowWriter {
 
     fn park(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
         self.record(window_id, Some(frame), ScriptedWriteKind::Park)
+    }
+
+    fn place_off_space(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        _clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.record(window_id, Some(frame), ScriptedWriteKind::OffSpacePlace)
     }
 
     fn raise(&self, window_id: WindowId) -> Result<(), WindowWriteError> {
