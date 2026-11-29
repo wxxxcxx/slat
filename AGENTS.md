@@ -11,15 +11,14 @@
 ### 优先顺序（指引非禁令）
 
 - **结构 / 形态查询**（某种写法出现在哪、某模式有几处）→ `ast-grep`：全仓亚秒级，不建索引不编译，`--json=stream` 后只取 `file:line`。
-- **谁定义 / 谁引用 / 谁实现 / 改名** → serena（MCP，背后是 `rust-analyzer`）。仓库自带 `.mcp.json`，任何 Claude 会话进入本仓即有 serena。改名用 `rename_symbol`——纯文本替换会误伤同名局部变量、别的结构体同名字段和字符串里的同名字样（这个仓库 17 万行 Rust，撞名很常见）。
+- **谁定义 / 谁引用 / 谁实现 / 改名** → serena（MCP，背后是 `rust-analyzer`）。仓库自带 `.mcp.json`，任何 Claude 会话进入本仓即有 serena（首次调用会弹 trust 确认，批准一次即可）。典型场景：
+  - 改函数签名 / 改名之前，用 `find_referencing_symbols` 列出该符号的全部引用方，确认影响面再动手；
+  - 排查「这个字段被谁写入 / 这个方法被谁调用」——引用查询按符号解析，不会撞字符串、注释里的同名字样；
+  - trait 有多个实现时，用 `find_implementations` 找某 trait / trait 方法的所有实现；
+  - 改名用 `rename_symbol`（引用感知）——纯文本替换会误伤同名局部变量、别的结构体同名字段和字符串里的同名字样（这个仓库 17 万行 Rust，撞名很常见）。
+
+  具体示例：改 `apply_settled_preview` 的签名前，先对它跑引用查询——serena 返回全部调用方的 file:line 清单（实测：唯一调用方是 `crates/spool-domain/src/layout.rs` 里 `impl LayoutPass` 的 `apply`，layout.rs:964），影响面确认后再改。
 - **纯文本**（字符串字面量、配置键、日志、文档）→ `rg`。
-
-### 限时降级规则
-
-- 同一个检索目标 ≤3 次尝试或 ≤5 分钟；到限立即切最快能出结果的路径（`rg` 合法），并在汇报里写一行原因。
-- 同一种尝试连续失败 2 次 → 禁止第三次同样尝试，必须换路。
-- serena LSP 返回 None / 未热身 → 不重试，直接 `rg`。
-- 正确工具用了就写进汇报（ast-grep / serena 计数），不做强制。
 
 ### ast-grep 用法示例（2026-11-29 在本仓 `crates/` 实测命中）
 
