@@ -18184,11 +18184,23 @@ fn a_click_delivered_elsewhere_does_not_start_a_handle_gesture() {
         "a refused handle click must not take the interactive write path"
     );
 
-    // The same pixel through Spool still arms the handle.
-    let slot_rect = slot_drag_handle(&host).handle_rect;
-    let slot_point = Point::new(
-        slot_rect.origin.x + slot_rect.size.width / 2.0,
-        slot_rect.origin.y + slot_rect.size.height / 2.0,
+    // The same pixel through Spool still arms the handle. The pixel is the
+    // handle's uncovered strip (ADR-0038 §4): in a tiled layout the source
+    // window covers everything inside its own Slot, so this is the pixel a
+    // user can actually reach.
+    let slot_handle = slot_drag_handle(&host);
+    let slot_point = slot_handle
+        .click_point()
+        .expect("the Slot Drag Handle keeps a reachable pixel outside the Slot");
+    assert!(
+        !Rect::new(
+            slot_handle.slot_rect.origin.x,
+            slot_handle.slot_rect.origin.y,
+            slot_handle.slot_rect.size.width,
+            slot_handle.slot_rect.size.height,
+        )
+        .contains(slot_point),
+        "the armed pixel lies outside the source Slot's window rect"
     );
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
