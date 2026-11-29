@@ -352,6 +352,11 @@ pub enum ScriptedWriteKind {
 pub struct ScriptedWindowWriter {
     writes: Rc<RefCell<Vec<ScriptedWrite>>>,
     reject: Rc<RefCell<Option<WindowId>>>,
+    /// Windows whose on-screen lookup fails the way `AXWindows` fails for a
+    /// background Space: `place` answers `WindowNotFound` while the off-Space
+    /// locator still reaches them. Ticket 07's canceled-gesture restore uses
+    /// this to prove the off-Space fallback, not to simulate a refused write.
+    off_visible_space: Rc<RefCell<std::collections::BTreeSet<WindowId>>>,
     desktop: Option<ScriptedDesktop>,
 }
 
@@ -375,6 +380,18 @@ impl ScriptedWindowWriter {
     /// failure-path tests use it to let a following reconcile converge.
     pub fn clear_rejection(&self) {
         *self.reject.borrow_mut() = None;
+    }
+
+    /// Makes `place` answer `WindowNotFound` for `window_id` — the fact
+    /// `AXWindows` reports for a window on a Space the displays do not show —
+    /// while the off-Space locator still reaches it. `park` and the off-Space
+    /// legs are unaffected.
+    pub fn hide_from_visible_space(&self, window_id: WindowId) {
+        self.off_visible_space.borrow_mut().insert(window_id);
+    }
+
+    pub fn show_in_visible_space(&self, window_id: WindowId) {
+        self.off_visible_space.borrow_mut().remove(&window_id);
     }
 
     fn record(
@@ -412,6 +429,9 @@ impl WindowWriting for ScriptedWindowWriter {
         frame: Rect,
         _clamping: bool,
     ) -> Result<(), WindowWriteError> {
+        if self.off_visible_space.borrow().contains(&window_id) {
+            return Err(WindowWriteError::WindowNotFound(window_id));
+        }
         self.record(window_id, Some(frame), ScriptedWriteKind::Place)
     }
 

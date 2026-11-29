@@ -253,6 +253,8 @@ EXPECTED_PUBLIC_FACADE = {
         "pub fn new(category: DiagnosticCategory) -> Self {",
         "pub fn new(state: ScriptedDesktopState) -> Self {",
         "pub fn clear_rejection(&self) {",
+        "pub fn hide_from_visible_space(&self, window_id: WindowId) {",
+        "pub fn show_in_visible_space(&self, window_id: WindowId) {",
         "pub fn reject_window(&self, window_id: WindowId) {",
         "pub fn reregister_count(&self) -> usize {",
         "pub fn emit_current(&self) {",

@@ -1,0 +1,97 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/design-standin-animation/issues/07-drag-takeover-and-scheduler-remount.md",
+  "outcome": "PASS",
+  "runtime_commit": "b2dab0c73baab5fee9981f074bd72cbad2bdbaa8",
+  "note": "Ticket 07: a Split Handle MouseDown during a running layout transition takes the grabbed Split's cascade windows over for the pointer's follow clock. The hand-over goes through the unified presentation contract (FollowTakeover + InterruptibleLayoutPresentation::take_over_for_follow, default None for InstantPresentation): the scheduler drops each taken-over timeline without landing and returns the frame the window showed before the animation first covered it. Cascade-external timelines keep running and land alone (Q9). A taken-over window joins the MouseUp write-through set, so the interactive landing converges on the newest layout target in one two-leg landing instead of beginning a second timeline; the drag path no longer bypasses the transition layer when it owns a window. A canceled gesture (Space leaves, application terminates, daemon stops) lands each taken-over window on the newest layout target — a cancel is not a rollback (ADR-0032, ADR-0041) — reading the same interactive preview the landing uses because LayoutMemory still holds the pre-animation projection while a transition runs; only an unreadable target falls back to the pre-animation frame. The landing retries through the bounded off-space locator when AXWindows no longer lists the window (Space leaving), keeps proxy windows parked behind their cover (ADR-0040:63), and a command issued while the drag is active begins no second timeline on a follow-owned window. Deterministic counts after the review closeout: domain 358, daemon 634, platform 325. All changes are deterministic; no real-machine run was executed in this ticket (the take-over/cancel acceptance is registered in ticket 09 as 待人工验收).",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "358 passed (base 357 + 1: the_instant_presentation_has_nothing_to_hand_to_the_follow_clock)"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "634 passed (ticket 07 base 630 + 4 review additions: a_canceled_drag_restores_off_space_windows_through_the_off_space_locator / a_command_during_a_split_handle_drag_begins_no_second_timeline / a_canceled_drag_keeps_a_proxy_windows_cover_and_parked_frame / a_skipped_takeover_landing_restores_the_parked_window_to_the_layout_target; a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame renamed to a_canceled_drag_lands_taken_over_windows_on_their_newest_target in the same count)"
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "325 passed; no platform code touched"
+    },
+    {
+      "command": "cargo test --workspace",
+      "status": "PASS",
+      "detail": "1498 passed across 23 suites"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "exit 0; workspace, IPC, ledger and document contracts green (the renamed test is recorded in the migration ledger)"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS",
+      "detail": "formatted and clean"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "deterministic: a_canceled_drag_restores_off_space_windows_through_the_off_space_locator proves the H1 fix: with AXWindows no longer listing the windows (a Space left the visible set), the cancel retries through place_off_space_instant, lands both windows on the newest target, withdraws the covers, and reports no refused write",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_command_during_a_split_handle_drag_begins_no_second_timeline proves the S1 fix: with the MouseDown park refused (real window still on screen), a mid-drag ratio command begins no timeline, announces the suppression, still parks the follow-owned window behind its cover, presents nothing on a transition tick, keeps the follow tick as the only presenter with zero writes, and leaves no timeline at MouseUp",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_canceled_drag_keeps_a_proxy_windows_cover_and_parked_frame proves the S2 fix: a mid-drag command that turns a taken-over window into a Snapshot Proxy leaves the cancel writing no on-screen placement for it, keeps the cover as the proxy's own presentation, and announces the retained state (ADR-0040:63)",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_skipped_takeover_landing_restores_the_parked_window_to_the_layout_target covers the landing-skip takeover branch (S9): a manual reconcile corrects a drifted window, the drag takes its timeline over and releases without moving, the interactive landing skips the write and the withdrawal restores the parked real window exactly once on the layout target",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_split_handle_drag_takes_over_the_cascade_transitions_without_a_second_clock proves MouseDown mid-transition drops both cascade timelines (presentation idle), reuses the transition covers without presenting them again, writes no real window at MouseDown or per follow tick, announces the hand-over, leaves the scheduler with nothing to present or land over a full duration, and MouseUp lands each window once in two legs on the newest layout target before the covers leave",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_split_handle_drag_leaves_transitions_outside_its_cascade_running proves Q9: grabbing the inner Split's handle during a three-window insert animation takes over only that Split's cascade, the outside window keeps animating and lands alone on its own newest target during the gesture, and the outside landing writes no covered window",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_canceled_drag_lands_taken_over_windows_on_their_newest_target proves the ADR-aligned cancel semantics (Space leaves / application terminates / daemon stops share cancel_all_pointer_interactions): one on-screen landing per taken-over window on the newest layout target (not the pre-animation frame and not the transition's in-between frame), the covers leave, the parking linkage resumes, and the landing is diagnosed",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_split_handle_drag_release_without_movement_lands_taken_over_windows_once proves MouseUp without a drag still converges: the taken-over windows are written through in the two-leg landing on the newest layout target exactly once, with no second timeline remounted",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: takeover_hands_back_the_pre_animation_frame_without_landing proves the scheduler drops the timeline, hands back the pre-animation origin across a redirect, never lands through a later tick, and answers only once",
+      "status": "PASS"
+    },
+    {
+      "check": "guard: layout::interruption_tests::the_instant_presentation_has_nothing_to_hand_to_the_follow_clock keeps the closed-switch strategy structurally free of the hand-over; layout_presentation.rs is untouched, so ADR-0042 decision-3 and its structural guard are unchanged",
+      "status": "PASS"
+    },
+    {
+      "check": "behavior-equivalence: all pre-existing ticket 01-08 deterministic assertions (split-handle follow, tile 07 offscreen parking, ticket 08 two-leg landing, ticket 04 reused-cover second timeline, transition begin/tick/land/retarget/interrupt) pass unchanged; the RM-INPUT-002 probe contract (written/begins fields, Slot Drag commit) is not modified",
+      "status": "PASS"
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base": 358,
+    "spool-domain_tests_now": 358,
+    "spool-daemon_tests_base": 630,
+    "spool-daemon_tests_now": 634,
+    "spool-platform_tests_base": 325,
+    "spool-platform_tests_now": 325,
+    "explanation": "Counts are the cargo-test summary lines on the ticket 07 review runtime commit b2dab0c7 (branch base 7be4c771). The four new daemon tests are additions, domain and platform are unchanged, and the single renamed test is recorded in the migration ledger."
+  },
+  "real_machine": "not-required: all ticket 07 acceptance criteria are deterministic; the take-over smoothness (no >1 tick handle lag), dual-clock coexistence (including a mid-drag command beginning no second clock), the newest-target cancel landing (off-space locator on a Space leave, proxy parking kept) and the skipped-takeover landing are registered in ticket 09 as 待人工验收. No real-machine run was executed in this ticket."
+}

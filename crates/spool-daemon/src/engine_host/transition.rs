@@ -12,7 +12,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use spool_domain::{
-    AnimationTick, DiagnosticEvent, DiagnosticLevel, DisplayInfo, FrameTransition,
+    AnimationTick, DiagnosticEvent, DiagnosticLevel, DisplayInfo, FollowTakeover, FrameTransition,
     InterruptibleLayoutPresentation, LayoutPassReport, LayoutPresentation, LayoutWindowReason,
     LayoutWindowReport, LayoutWindowStatus, PassFacts, PresentationBegin, PresentationDecision,
     Rect, SpaceId, StandInContent, TransitionHold, TransitionInterruption, TransitionKind,
@@ -158,6 +158,15 @@ impl TransitionScheduler {
         })
     }
 
+    /// Hand `window`'s timeline to the pointer's follow clock (ticket 07):
+    /// the timeline leaves without landing and the caller gets the frame the
+    /// window showed before the animation first covered it. The follow clock
+    /// owns the presentation from here; a canceled gesture lands the newest
+    /// layout target and uses this origin only when no target can be read.
+    pub fn take_over(&mut self, window: WindowId) -> Option<Rect> {
+        self.active.remove(&window).map(|active| active.origin)
+    }
+
     /// Drop every timeline without landing (tiling turned off mid-animation).
     pub fn cancel_all(&mut self) {
         self.active.clear();
@@ -239,6 +248,17 @@ impl LayoutPresentation for TimelineAnim {
 impl InterruptibleLayoutPresentation for TimelineAnim {
     fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
         self.scheduler.interrupt(window_id)
+    }
+
+    /// Ticket 07: the Split Handle drag takes a cascade window's running
+    /// timeline over. The scheduler drops it without landing, so from
+    /// MouseDown on the gesture's per-tick presents are the only presentation
+    /// clock on that window; the hand-back's `origin` is the last-resort frame
+    /// for a cancel that finds no newest target.
+    fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<FollowTakeover> {
+        self.scheduler
+            .take_over(window_id)
+            .map(|origin| FollowTakeover { window_id, origin })
     }
 }
 
@@ -858,6 +878,32 @@ mod tests {
             "the interrupted timeline never lands through a tick"
         );
         assert!(scheduler.interrupt(window(1)).is_none(), "only once");
+    }
+
+    /// Ticket 07: the pointer's follow clock takes a running timeline over.
+    /// The scheduler drops it without landing and hands back the frame the
+    /// window showed before the animation first covered it — the frame a
+    /// canceled gesture restores — even across a re-target.
+    #[test]
+    fn takeover_hands_back_the_pre_animation_frame_without_landing() {
+        let (from, first_target) = rects();
+        let second_target = Rect::new(500.0, 100.0, 200.0, 200.0);
+        let mut scheduler = TransitionScheduler::new(200);
+        scheduler.begin(window(1), from, first_target);
+        scheduler.advance(50);
+        scheduler.begin(window(1), from, second_target);
+
+        assert_eq!(
+            scheduler.take_over(window(1)),
+            Some(from),
+            "the hand-back is the pre-animation frame, not the current or target frame"
+        );
+        assert!(
+            scheduler.advance(1000).is_empty(),
+            "a taken-over timeline never lands through a tick"
+        );
+        assert!(scheduler.is_empty());
+        assert_eq!(scheduler.take_over(window(1)), None, "only once");
     }
 
     #[test]
