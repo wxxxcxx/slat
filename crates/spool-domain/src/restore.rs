@@ -561,12 +561,22 @@ impl<'a> RestoreCore<'a> {
 
         let mut candidates = parked.clone();
         for window in by_id.values() {
-            if managed.contains(&window.id)
-                && window.layer == WindowLayer::Normal
-                && window
-                    .cg_bounds
-                    .is_some_and(|frame| is_offscreen(frame, screens))
-            {
+            if !managed.contains(&window.id) || window.layer != WindowLayer::Normal {
+                continue;
+            }
+            // The shared snapshot can answer from a generation captured before
+            // the park writes, so its `cg_bounds` can still show an onscreen
+            // frame for a window the engine has since written offscreen.
+            // Candidacy follows the WindowServer frame — the generation-free
+            // compositor truth the landing verdict also trusts — and falls
+            // back to the snapshot bounds only when the adapter cannot read
+            // it. Judging by the snapshot alone dropped an offscreen window
+            // from the candidates while quit still reported a clean exit.
+            let frame = self
+                .desktop
+                .window_server_frame(window.id)
+                .or(window.cg_bounds);
+            if frame.is_some_and(|frame| is_offscreen(frame, screens)) {
                 candidates.insert(window.id);
             }
         }
@@ -617,7 +627,11 @@ impl<'a> RestoreCore<'a> {
     }
 
     /// One candidate's complete restore sequence. Returns `true` when the
-    /// window was attempted and did not land (or its Space was unreadable),
+    /// window was not brought back on screen: the write was attempted and did
+    /// not land, its Space was unreadable, or the pass had to skip it — the
+    /// application keeps the window out of the way, refuses to move it, or no
+    /// live read could describe it. A skip is not a success (ADR-0032): the
+    /// candidate stays where it was, so every skip is diagnosed and counted,
     /// which is exactly the count [`RestoreService::graceful_restore`]
     /// reports.
     fn restore_window(
@@ -630,9 +644,37 @@ impl<'a> RestoreCore<'a> {
         let live = self.restore_live_window(window_id);
         match live.as_ref() {
             // A window the application itself is keeping out of the way is
-            // not ours to move.
-            Some(window) if must_leave_alone(window) => return false,
-            Some(window) if !is_parked && !is_worth_restoring(window) => return false,
+            // not ours to move. Leaving it alone still leaves the candidate
+            // where it was — including a parked window Accessibility
+            // describes as minimized — so the skip is diagnosed and counted
+            // instead of hiding behind a clean quit (ADR-0032 — a skipped
+            // write is not a success).
+            Some(window) if must_leave_alone(window) => {
+                report_window_failure(
+                    diagnostics,
+                    "window restore skipped: the application keeps the window out of the way",
+                    window_id,
+                    leave_alone_reason(window),
+                    window.title.as_deref(),
+                    &[],
+                );
+                return true;
+            }
+            // A readable AX element that says `is_movable == false` still
+            // leaves the write to the application. The candidate stays where
+            // it was, so the skip is diagnosed and counted like any other
+            // (ADR-0032 — a skipped write is not a success).
+            Some(window) if !is_parked && !is_worth_restoring(window) => {
+                report_window_failure(
+                    diagnostics,
+                    "window restore skipped: the application reports the window immovable",
+                    window_id,
+                    "is_movable is false and the window carries Accessibility facts".into(),
+                    window.title.as_deref(),
+                    &[],
+                );
+                return true;
+            }
             // A parked window is this engine's own offscreen placement. It
             // must be attempted even when Accessibility cannot describe it:
             // a live AX read can come back empty while the Space scope below
@@ -641,7 +683,17 @@ impl<'a> RestoreCore<'a> {
             // clean exit.
             Some(_) => {}
             None if is_parked => {}
-            None => return false,
+            None => {
+                report_window_failure(
+                    diagnostics,
+                    "window restore skipped: the window could not be read",
+                    window_id,
+                    "no live read answered for the window".into(),
+                    None,
+                    &[],
+                );
+                return true;
+            }
         }
         // A window of a background Space is movable now: the write changes
         // the frame, never the Space membership, so the window is back on
@@ -1229,6 +1281,21 @@ fn must_leave_alone(window: &crate::LiveWindow) -> bool {
     window.is_minimized || window.is_full_screen || window.is_hidden
 }
 
+/// Names the states [`must_leave_alone`] reacted to, for the skip diagnostic.
+fn leave_alone_reason(window: &crate::LiveWindow) -> String {
+    let mut states = Vec::new();
+    if window.is_minimized {
+        states.push("minimized");
+    }
+    if window.is_full_screen {
+        states.push("full screen");
+    }
+    if window.is_hidden {
+        states.push("hidden");
+    }
+    states.join(", ")
+}
+
 fn report_global_error(diagnostics: &dyn DiagnosticsReporting, message: &str, error: ReadError) {
     let mut fields = BTreeMap::new();
     fields.insert("reason".into(), error.to_string());
@@ -1595,6 +1662,15 @@ mod tests {
         writes: Vec<WriteRecord>,
         refused: BTreeSet<WindowId>,
         fail_enumerations: usize,
+        /// Windows whose live read reports the application keeping them out
+        /// of the way (minimized), for the leave-alone boundary.
+        minimized: BTreeSet<WindowId>,
+        /// Windows whose live read reports `is_movable == false` while still
+        /// carrying Accessibility facts.
+        immovable: BTreeSet<WindowId>,
+        /// Windows whose live read answers `Ok(None)`, as when the inventory
+        /// lists a window its Accessibility element cannot describe.
+        unreadable: BTreeSet<WindowId>,
         /// Writes in flight per application, to detect same-app overlap.
         active_by_pid: BTreeMap<ProcessId, usize>,
         /// Writes in flight across all applications, to detect overlap.
@@ -1777,11 +1853,23 @@ mod tests {
 
         fn live_window(&self, window_id: WindowId) -> Result<Option<LiveWindow>, ReadError> {
             let world = self.0.lock().unwrap();
+            if world.unreadable.contains(&window_id) {
+                return Ok(None);
+            }
             Ok(world
                 .windows
                 .iter()
                 .find(|window| window.id == window_id)
-                .map(|window| live(window, world.frames.get(&window_id).copied())))
+                .map(|window| {
+                    let mut live = live(window, world.frames.get(&window_id).copied());
+                    if world.minimized.contains(&window_id) {
+                        live.is_minimized = true;
+                    }
+                    if world.immovable.contains(&window_id) {
+                        live.is_movable = false;
+                    }
+                    live
+                }))
         }
 
         fn size_limits(&self, _window_id: WindowId) -> Result<WindowLimits, ReadError> {
@@ -1919,6 +2007,98 @@ mod tests {
             .filter(|event| event.message == "window write refused")
             .filter_map(|event| event.fields.get("window").cloned())
             .collect()
+    }
+
+    /// A candidate the application keeps out of the way is not written — not
+    /// even when it is this engine's own parked window that Accessibility
+    /// describes as minimized — but the skip is no longer silent: it is
+    /// diagnosed and counted, so `spool quit` cannot print a clean exit while
+    /// a candidate window stays where it was (ADR-0032 — a skipped write is
+    /// not a success).
+    #[test]
+    fn a_window_the_application_keeps_out_of_the_way_is_counted_not_skipped() {
+        let windows = [(10, 1)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
+        desktop.0.lock().unwrap().minimized.insert(WindowId(10));
+        let (managed, parked) = managed_and_parked(&windows);
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &parked);
+
+        assert_eq!(unrestored, 1, "a skipped candidate is not a restored one");
+        assert!(
+            diagnostics.events().iter().any(|event| {
+                event.level == super::DiagnosticLevel::Error
+                    && event.message
+                        == "window restore skipped: the application keeps the window out of the way"
+                    && event.fields.get("window").map(String::as_str) == Some("10")
+            }),
+            "the skip names the window instead of staying silent"
+        );
+        assert!(
+            desktop.0.lock().unwrap().writes.is_empty(),
+            "the window is still not written"
+        );
+    }
+
+    /// A readable AX element that says `is_movable == false` leaves the write
+    /// to the application, but the candidate still stays where it was — so
+    /// the skip is diagnosed and counted instead of reported as a clean quit.
+    #[test]
+    fn a_window_the_application_refuses_to_move_is_counted_not_skipped() {
+        let windows = [(10, 1)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
+        desktop.0.lock().unwrap().immovable.insert(WindowId(10));
+        let managed = vec![WindowId(10)];
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &[]);
+
+        assert_eq!(unrestored, 1, "a skipped candidate is not a restored one");
+        assert!(
+            diagnostics.events().iter().any(|event| {
+                event.message
+                    == "window restore skipped: the application reports the window immovable"
+            }),
+            "the skip names the window instead of staying silent"
+        );
+        assert!(
+            desktop.0.lock().unwrap().writes.is_empty(),
+            "the window is still not written"
+        );
+    }
+
+    /// A non-parked candidate whose live reads both answer nothing stays
+    /// where it was — a missing fact, not "nothing left to restore" (the same
+    /// rule the unreadable-inventory fallback follows) — so the skip is
+    /// diagnosed and counted instead of reported as a clean quit.
+    #[test]
+    fn a_candidate_no_live_read_can_describe_is_counted_not_skipped() {
+        let windows = [(10, 1)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
+        desktop.0.lock().unwrap().unreadable.insert(WindowId(10));
+        let managed = vec![WindowId(10)];
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &[]);
+
+        assert_eq!(
+            unrestored, 1,
+            "an unreadable candidate is not a restored one"
+        );
+        assert!(
+            diagnostics.events().iter().any(|event| {
+                event.message == "window restore skipped: the window could not be read"
+            }),
+            "the skip names the window instead of staying silent"
+        );
+        assert!(
+            desktop.0.lock().unwrap().writes.is_empty(),
+            "nothing was attempted for a window that cannot be read"
+        );
     }
 
     #[test]
@@ -2094,6 +2274,43 @@ mod tests {
                 .frames
                 .values()
                 .all(|frame| super::frame_is_visible(*frame, &[VISIBLE]))
+        );
+    }
+
+    /// The shared snapshot can answer from a generation captured before the
+    /// park writes, so its `cg_bounds` can still show an onscreen frame for a
+    /// window the engine has since written offscreen. Candidacy follows the
+    /// WindowServer frame — the generation-free compositor truth the landing
+    /// verdict already trusts — not the snapshot, or the pass reports a clean
+    /// quit while the window stays parked offscreen.
+    #[test]
+    fn a_stale_snapshot_cg_frame_does_not_hide_an_offscreen_window_from_the_plan() {
+        let windows = [(10, 1)];
+        let (desktop, writer, diagnostics, _) = fake(&windows, &[], 0, 1);
+        {
+            let mut world = desktop.0.lock().unwrap();
+            // The snapshot generation predates the write that parked the
+            // window: its cg_bounds still show the frame the WindowServer has
+            // since replaced with the parked one.
+            world.windows[0].cg_bounds = Some(VISIBLE);
+            world.frames.insert(WindowId(10), OFFSCREEN);
+        }
+        let managed = vec![WindowId(10)];
+
+        let unrestored = RestoreService::new(&desktop, &desktop, &writer, &diagnostics)
+            .with_policy(1, Duration::ZERO)
+            .graceful_restore(&managed, &[]);
+
+        assert_eq!(unrestored, 0);
+        assert_eq!(
+            desktop.0.lock().unwrap().writes.len(),
+            1,
+            "the offscreen window is a candidate even though the snapshot still shows it on screen"
+        );
+        let frame = desktop.0.lock().unwrap().frames[&WindowId(10)];
+        assert!(
+            super::frame_is_visible(frame, &[VISIBLE]),
+            "the window the snapshot wrongly called onscreen is restored: {frame:?}"
         );
     }
 

@@ -12925,7 +12925,10 @@ fn graceful_restore_counts_a_managed_offscreen_window_whose_write_does_not_land(
 /// then sit at their defaults, so `is_minimized` reads false. Restore must ask
 /// the window's owner directly before rewriting the frame — RM-RESTORE-001
 /// caught this when the minimized boundary helper was moved to the centered
-/// restore frame instead of being left alone.
+/// restore frame instead of being left alone. Leaving it alone is still not a
+/// silent success: the skipped candidate is diagnosed and counted, so `quit`
+/// cannot report a clean exit while a candidate window stays where it was
+/// (ADR-0032 — a skipped write is not a success).
 #[test]
 fn graceful_restore_leaves_a_minimized_window_the_snapshot_cannot_describe() {
     let (mut host, world, diagnostics) = host_with_state();
@@ -12949,7 +12952,11 @@ fn graceful_restore_leaves_a_minimized_window_the_snapshot_cannot_describe() {
     let writes = world.borrow().writes;
     let before = diagnostics.0.borrow().len();
 
-    assert_eq!(host.graceful_restore(), 0);
+    assert_eq!(
+        host.graceful_restore(),
+        1,
+        "the skipped candidate is counted: the window stays where the application put it"
+    );
 
     assert_eq!(
         world.borrow().writes,
@@ -12961,10 +12968,14 @@ fn graceful_restore_leaves_a_minimized_window_the_snapshot_cannot_describe() {
         parked,
         "a minimized window must keep the frame its application owns"
     );
-    assert_eq!(
-        diagnostics.0.borrow().len(),
-        before,
-        "leaving a minimized window alone is not a failure"
+    assert!(
+        diagnostics.0.borrow().iter().skip(before).any(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message
+                    == "window restore skipped: the application keeps the window out of the way"
+                && event.fields.get("window") == Some(&"1".to_string())
+        }),
+        "the skip is diagnosed, not silent"
     );
 }
 
@@ -13074,8 +13085,20 @@ fn hidden_and_minimized_managed_windows_are_not_restored() {
             .insert(WindowId(2), Rect::new(2_100.0, 100.0, 500.0, 400.0));
     }
     let before = diagnostics.0.borrow().len();
-    assert_eq!(host.graceful_restore(), 0);
-    assert_eq!(diagnostics.0.borrow().len(), before);
+    assert_eq!(
+        host.graceful_restore(),
+        2,
+        "each skipped candidate is counted: the application keeps both windows out of the way"
+    );
+    let skipped = diagnostics.0.borrow()[before..]
+        .iter()
+        .filter(|event| {
+            event.level == spool_domain::DiagnosticLevel::Error
+                && event.message
+                    == "window restore skipped: the application keeps the window out of the way"
+        })
+        .count();
+    assert_eq!(skipped, 2, "each skip is diagnosed, not silent");
 }
 
 /// A window too large for its display is parked behind a stand-in proxy, which
