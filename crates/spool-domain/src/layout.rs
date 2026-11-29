@@ -52,39 +52,33 @@ impl TransitionPolicy for InstantTransition {
     }
 }
 
-/// Policy for settled and interactive layout passes.
+/// The tiled path's named presentation policy.
 ///
-/// A frame change is animated only when both endpoints lie fully inside the
-/// target display and the configured switch is on. A missing or off-screen
-/// endpoint is a park, a restore, or a proxy reveal, all of which stay instant
-/// (ADR-0021 and the proxy→real restore fix must keep their no-flash contract).
-#[derive(Debug, Clone, Copy)]
-pub struct OnScreenTransitionPolicy {
-    screen_bounds: Rect,
-    animated: bool,
-}
+/// Before ticket 08 an on-screen real→real change could leave the target
+/// application's own frame animation on (`TransitionKind::Animated`) so the
+/// application interpolated the move. That branch is retired (ADR-0041
+/// decision 5, owner Q1): every layout change is carried by the stand-in
+/// layer, so a tiled write is always instant even when both endpoints lie
+/// fully inside the display and `windowFrameAnimation` is on. Park, restore
+/// and proxy reveals keep their historical no-flash instant contract
+/// (ADR-0021).
+///
+/// The type stays as the tiled path's named seam. `WindowWriting::place_animated`
+/// remains for Floating Move (which writes through it directly), and
+/// `TransitionKind::Animated` plus the `write_effect` branch remain as the
+/// write seam a future degraded path could select.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct OnScreenTransitionPolicy;
 
 impl OnScreenTransitionPolicy {
-    pub fn new(screen_bounds: Rect, config: &LayoutConfig) -> Self {
-        Self {
-            screen_bounds,
-            animated: config.window_frame_animation,
-        }
+    pub fn new() -> Self {
+        Self
     }
 }
 
 impl TransitionPolicy for OnScreenTransitionPolicy {
     fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition {
-        let on_screen_both_sides = from
-            .map(|from| crate::restore::frame_is_visible(from, &[self.screen_bounds]))
-            .unwrap_or(false)
-            && crate::restore::frame_is_visible(to, &[self.screen_bounds]);
-        let kind = if self.animated && on_screen_both_sides {
-            TransitionKind::Animated
-        } else {
-            TransitionKind::Instant
-        };
-        FrameTransition { from, to, kind }
+        InstantTransition.transition(from, to)
     }
 }
 
@@ -819,9 +813,10 @@ fn write_effect(
 ) -> Result<(), WindowWriteError> {
     match effect {
         LayoutEffect::PlaceRealWindow(frame) => {
-            // Animated writes are only ever selected by the policy for
-            // on-screen real→real changes. A park, a restore, or a proxy
-            // reveal remains instant and keeps the enhanced-UI guard.
+            // The tiled policy never selects Animated (ticket 08, ADR-0041
+            // decision 5), so a tiled write is always instant. The Animated
+            // branch stays as the write seam a future degraded policy could
+            // select; Floating Move reaches place_animated directly.
             let result = match intent.kind {
                 TransitionKind::Instant => writer.place(window_id, frame, false),
                 TransitionKind::Animated => writer.place_animated(window_id, frame),
@@ -1239,7 +1234,7 @@ pub fn apply_layout(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
-    let policy = OnScreenTransitionPolicy::new(screen_bounds, &tree.config);
+    let policy = OnScreenTransitionPolicy::new();
     LayoutPass::new(
         tree,
         screen_bounds,
@@ -1269,7 +1264,7 @@ pub fn apply_settled_layout_with_transitions(
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
 ) -> (LayoutPassReport, Vec<TransitionBegin>) {
-    let policy = OnScreenTransitionPolicy::new(facts.screen_bounds, &tree.config);
+    let policy = OnScreenTransitionPolicy::new();
     let diff = preview_settled_layout(
         tree,
         facts.screen_bounds,
@@ -1633,9 +1628,9 @@ pub fn transition_decision(
             }
         }
     } else {
-        // The same on-screen test the app-side policy applies, minus its
-        // `windowFrameAnimation` switch: this path is owned by
-        // `layoutTransitionAnimation` alone.
+        // The same on-screen test the tiled write path applies. App-side
+        // frame animation is retired (ticket 08, ADR-0041 decision 5), so
+        // this transition is owned by `layoutTransitionAnimation` alone.
         let on_screen = |frame: Rect| crate::restore::frame_is_visible(frame, &[screen_bounds]);
         if may_begin && on_screen(to) && transition_from.is_some_and(on_screen) {
             PresentationDecision::Begin {
@@ -2118,7 +2113,7 @@ pub fn apply_interactive_layout(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
 ) -> LayoutPassReport {
-    let policy = OnScreenTransitionPolicy::new(screen_bounds, &tree.config);
+    let policy = OnScreenTransitionPolicy::new();
     apply_interactive_layout_with_policy(
         tree,
         screen_bounds,
@@ -3545,6 +3540,37 @@ mod tests {
         assert_eq!(report.errors, 1);
     }
 
+    /// Ticket 08: the interactive landing (drag MouseUp, Slot Drag commit)
+    /// shares the tiled policy, so its preview transitions are instant even
+    /// when both endpoints are on-screen and `windowFrameAnimation` is on.
+    #[test]
+    fn an_interactive_preview_never_carries_application_animation() {
+        let ids = [WindowId(5_200_050), WindowId(5_200_051)];
+        let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+        fixture.tree.config.window_frame_animation = true;
+        let mut memory = LayoutMemory::default();
+        run(&mut fixture, &mut memory);
+
+        let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
+            panic!("dwindle root is a split");
+        };
+        let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
+        fixture
+            .tree
+            .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
+
+        let policy = OnScreenTransitionPolicy::new();
+        let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+        assert!(!preview.entries.is_empty());
+        assert!(
+            preview
+                .entries
+                .iter()
+                .all(|entry| entry.transition.kind == TransitionKind::Instant),
+            "the interactive tiled path never asks the application to animate"
+        );
+    }
+
     /// The shared geometry pass must predict the landing exactly: same tree,
     /// same cached constraints, so the drag preview's frames and the landing's
     /// written frames agree window for window (follow-resize ticket 01).
@@ -3568,7 +3594,7 @@ mod tests {
             .tree
             .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
 
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         let memory_before = memory.clone();
         fixture.state.borrow_mut().events.clear();
         let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
@@ -3699,7 +3725,7 @@ mod tests {
             .tree
             .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
 
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         let settled = preview_settled_layout(
             &fixture.tree,
             fixture.screen,
@@ -3775,7 +3801,7 @@ mod tests {
         fixture
             .tree
             .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
 
         let (report, begins) = apply_interactive_layout_with_presentation(
             &fixture.tree,
@@ -3854,7 +3880,7 @@ mod tests {
         fixture
             .tree
             .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         let write_through: BTreeSet<WindowId> = ids.iter().copied().collect();
 
         let (report, begins) = apply_interactive_layout_with_presentation(
@@ -3974,7 +4000,7 @@ mod tests {
         fixture
             .tree
             .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
 
         let (report, begins) = apply_interactive_layout_with_presentation(
             &fixture.tree,
@@ -4016,7 +4042,7 @@ mod tests {
         fixture
             .tree
             .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         fixture.state.borrow_mut().reject_writes = true;
 
         let (report, begins) = apply_interactive_layout_with_presentation(
@@ -4085,7 +4111,7 @@ mod tests {
             &fixture.desktop,
             &fixture.diagnostics,
             &mut memory,
-            &OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config),
+            &OnScreenTransitionPolicy::new(),
         );
         assert_eq!(
             preview.entries.iter().filter(|entry| entry.changed).count(),
@@ -4172,7 +4198,7 @@ mod tests {
             &fixture.desktop,
             &fixture.diagnostics,
             &mut memory,
-            &OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config),
+            &OnScreenTransitionPolicy::new(),
         );
 
         let (report, begins) = apply_settled_preview_with_transitions(
@@ -4663,7 +4689,7 @@ mod tests {
         run(&mut fixture, &mut memory);
         fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
 
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         fixture.state.borrow_mut().events.clear();
         let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
 
@@ -4756,7 +4782,7 @@ mod tests {
         // Drag back out: the full-width container is over the minimum again,
         // so the shared pass must preview a restoring place ...
         fixture.screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-        let policy = OnScreenTransitionPolicy::new(fixture.screen, &fixture.tree.config);
+        let policy = OnScreenTransitionPolicy::new();
         fixture.state.borrow_mut().events.clear();
         let presentations_before = fixture.standins.presentations.borrow().len();
         let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
@@ -6314,11 +6340,11 @@ mod tests {
         );
         assert!(!matches!(clamped, WindowTileState::Normal { .. }));
     }
-    /// A continuous on-screen real→real move uses the application's own
-    /// animation when the switch is on; the same write stays instant with the
-    /// switch off. Park and proxy→real legs must never animate.
+    /// Ticket 08 retired the application's own animation for the tiled path:
+    /// an on-screen real→real move is instant even with `windowFrameAnimation`
+    /// on. Park and proxy→real legs never animate either.
     #[test]
-    fn on_screen_real_to_real_writes_follow_the_animation_switch() {
+    fn tiled_on_screen_writes_stay_instant_even_with_the_app_side_switch_on() {
         let id = WindowId(5_400_001);
         let mut fixture = fixture(id, WindowLimits::unconstrained());
         fixture.tree.config.window_frame_animation = true;
@@ -6333,22 +6359,23 @@ mod tests {
             .frame = Some(Rect::new(100.0, 100.0, 300.0, 200.0));
         let mut memory = LayoutMemory::default();
 
-        let animated = run(&mut fixture, &mut memory);
+        let on_screen = run(&mut fixture, &mut memory);
         assert_eq!(
-            animated.window_results[0].transition.kind,
-            TransitionKind::Animated
+            on_screen.window_results[0].transition.kind,
+            TransitionKind::Instant
         );
-        assert_eq!(fixture.state.borrow().animated_writes.len(), 1);
+        assert_eq!(fixture.state.borrow().animated_writes.len(), 0);
         assert!(
-            fixture
+            !fixture
                 .state
                 .borrow()
                 .events
-                .contains(&format!("animated-write:{}", id.0))
+                .iter()
+                .any(|event| event.starts_with("animated-write:"))
         );
 
-        // Move the target frame inside the display, then re-run the pass: the
-        // write must remain animated as long as both endpoints are on-screen.
+        // A display change that keeps both endpoints on-screen stays instant
+        // too: the tiled path never consults the app-side switch.
         fixture.screen = Rect::new(0.0, 0.0, 1200.0, 900.0);
         fixture.tree = ContainerTree::new(LayoutConfig {
             window_frame_animation: true,
@@ -6359,14 +6386,13 @@ mod tests {
         let moved = run(&mut fixture, &mut memory);
         assert_eq!(
             moved.window_results[0].transition.kind,
-            TransitionKind::Animated
+            TransitionKind::Instant
         );
-        assert_eq!(fixture.state.borrow().animated_writes.len(), 2);
+        assert_eq!(fixture.state.borrow().animated_writes.len(), 0);
 
-        // With the switch off the same on-screen change is instant.
+        // With the switch off the same on-screen change is instant as well.
         fixture.tree.config.window_frame_animation = false;
         fixture.state.borrow_mut().events.clear();
-        let count = fixture.state.borrow().animated_writes.len();
         fixture.screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
         fixture.tree = ContainerTree::new(LayoutConfig {
             window_frame_animation: false,
@@ -6378,7 +6404,7 @@ mod tests {
             instant.window_results[0].transition.kind,
             TransitionKind::Instant
         );
-        assert_eq!(fixture.state.borrow().animated_writes.len(), count);
+        assert_eq!(fixture.state.borrow().animated_writes.len(), 0);
     }
 
     /// A park (real→off-screen) and a proxy→real reveal stay instant even with

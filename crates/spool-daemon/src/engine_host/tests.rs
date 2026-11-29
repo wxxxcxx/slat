@@ -9657,7 +9657,7 @@ fn a_preexisting_proxy_standin_follows_the_drag_out_and_lands_back_as_a_real_win
          window_id: WindowId| {
             let view = host.engine.view(SpaceId(1)).unwrap();
             let tree = view.spine_tree();
-            let policy = spool_domain::OnScreenTransitionPolicy::new(visible, &tree.config);
+            let policy = spool_domain::OnScreenTransitionPolicy::new();
             spool_domain::preview_interactive_layout(&tree, visible, view.layout_memory(), &policy)
                 .entries
                 .into_iter()
@@ -9830,7 +9830,7 @@ fn a_drag_tick_crossing_into_a_proxy_previews_the_proxy_the_landing_parks() {
          window_id: WindowId| {
             let view = host.engine.view(SpaceId(1)).unwrap();
             let tree = view.spine_tree();
-            let policy = spool_domain::OnScreenTransitionPolicy::new(visible, &tree.config);
+            let policy = spool_domain::OnScreenTransitionPolicy::new();
             spool_domain::preview_interactive_layout(&tree, visible, view.layout_memory(), &policy)
                 .entries
                 .into_iter()
@@ -17298,13 +17298,15 @@ fn move_and_resize_echo() -> LayoutGeometryEcho {
 }
 
 #[test]
-fn a_settled_on_screen_write_uses_animation_but_a_park_stays_instant() {
+fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
     let (mut host, world, _) = host_with_state();
     host.start();
     let _ = host.scheduler.take_for_tick();
     world.borrow_mut().events.borrow_mut().clear();
-    // Both windows start on-screen inside the display; a settled layout writes
-    // them through the animated port when the switch is on.
+    // Both windows start on-screen inside the display. Ticket 08 retired the
+    // application's own animation for the tiled path, so even with
+    // `windowFrameAnimation` on (the host default) the settled write is instant.
+    assert!(host.window_frame_animation);
     let display = host.target_display().expect("a target display");
     let screen = display.visible_frame;
     for id in [WindowId(1), WindowId(2)] {
@@ -17321,25 +17323,28 @@ fn a_settled_on_screen_write_uses_animation_but_a_park_stays_instant() {
         &host.desktop_diagnostics,
         host.standins.as_mut(),
     );
+    assert!(!report.window_results.is_empty());
     assert!(
         report
             .window_results
             .iter()
-            .any(|result| result.transition.kind == spool_domain::TransitionKind::Animated),
-        "an on-screen real→real settled write carries animated intent"
+            .all(|result| result.transition.kind == spool_domain::TransitionKind::Instant),
+        "every tiled settled write is instant"
+    );
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event.starts_with("write:")),
+        "the tiled write uses the instant port"
     );
     assert!(
-        world
-            .borrow()
-            .events
-            .borrow()
+        !events
             .iter()
             .any(|event| event.starts_with("animated-write:")),
-        "the animated port is used for the on-screen write"
+        "no tiled write asks the application to animate"
     );
 
     // A window with a known off-screen frame is parked through the ordinary
-    // instant port even with animation enabled.
+    // instant port as well.
     world.borrow_mut().events.borrow_mut().clear();
     world.borrow_mut().frames.insert(
         WindowId(1),
@@ -17356,47 +17361,115 @@ fn a_settled_on_screen_write_uses_animation_but_a_park_stays_instant() {
         report
             .window_results
             .iter()
-            .any(|result| result.transition.kind == spool_domain::TransitionKind::Instant),
-        "a park is never animated"
+            .all(|result| result.transition.kind == spool_domain::TransitionKind::Instant),
+        "a park stays instant"
+    );
+    assert!(
+        !world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event.starts_with("animated-write:"))
     );
 }
 
+/// The `windowFrameAnimation` key is redefined, not deprecated (ticket 08):
+/// Floating Move has no stand-in, so it is the one path that still asks the
+/// application to animate.
 #[test]
-fn an_animated_echo_absorbs_an_intermediate_frame_and_outlives_an_instant_burst() {
-    let (mut host, world, _) = host_with_state();
-    host.start();
-    host.layout_geometry_echoes.clear();
-    let _ = host.scheduler.take_for_tick();
-    // An intermediate frame of the application's own animation: it contradicts
-    // the requested final frame, so an instant round would call it a real move.
-    world
-        .borrow_mut()
-        .window_server_frames
-        .insert(WindowId(1), Rect::new(10.0, 0.0, 120.0, 100.0));
-    host.layout_geometry_echoes.insert(
-        WindowId(1),
-        LayoutGeometryEcho::for_transition(
-            Instant::now(),
-            WindowId(1),
-            1,
-            spool_domain::FrameTransition {
-                from: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
-                to: Rect::new(20.0, 0.0, 140.0, 100.0),
-                kind: spool_domain::TransitionKind::Animated,
-            },
-        )
-        .expect("an animated move arms a move echo"),
+fn a_floating_move_keeps_the_application_animation_switch() {
+    let (mut host, world, _, id) = host_with_dialog();
+    world.borrow_mut().events.borrow_mut().clear();
+
+    host.window_frame_animation = true;
+    assert_eq!(
+        host.move_floating(FocusDirection::Right),
+        Some(GeometryOutcome::Applied)
     );
-    let echo = host.layout_geometry_echoes.get(&WindowId(1)).unwrap();
     assert!(
-        echo.animated && echo.suppress_until > Instant::now() + LAYOUT_GEOMETRY_ECHO_BURST,
-        "an animated round suppresses intermediate frames for longer"
+        world
+            .borrow()
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == &format!("animated-write:{id}", id = id.0)),
+        "Floating Move uses the application's animation when the switch is on"
     );
 
-    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.window_frame_animation = false;
+    world.borrow_mut().events.borrow_mut().clear();
+    assert_eq!(
+        host.move_floating(FocusDirection::Left),
+        Some(GeometryOutcome::Applied)
+    );
+    let events = world.borrow().events.borrow().clone();
     assert!(
-        host.scheduler.take_for_tick().is_none(),
-        "an intermediate animation frame must not mark the layout dirty"
+        events
+            .iter()
+            .any(|event| event == &format!("write:{}", id.0)),
+        "the switch off makes the Floating Move an instant write"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.starts_with("animated-write:")),
+        "no animated write with the switch off"
+    );
+}
+
+/// Ticket 08: every tiled command entry (swap, insert, ratio, Slot Profile)
+/// shares the one tiled policy, so none of them asks the application to
+/// animate. The host's `windowFrameAnimation` is on; the writes still use the
+/// instant port.
+#[test]
+fn every_tiled_entry_writes_through_the_instant_port() {
+    let (mut host, world, _) = host_with_state();
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    assert!(host.window_frame_animation);
+    let display = host.target_display().expect("a target display");
+    let screen = display.visible_frame;
+    for id in [WindowId(1), WindowId(2)] {
+        world.borrow_mut().frames.insert(
+            id,
+            Rect::new(screen.origin.x, screen.origin.y, 200.0, 150.0),
+        );
+    }
+    host.engine.set_focused_window(Some(WindowId(1)));
+    world.borrow_mut().events.borrow_mut().clear();
+
+    for command in [
+        EngineCommand::Swap(FocusDirection::Right),
+        EngineCommand::Swap(FocusDirection::Left),
+        EngineCommand::AdjustLayoutRatio(spool_domain::LayoutRatioAction::Cycle),
+        EngineCommand::SetSlotProfileRatio {
+            slot: 0,
+            ratio: 0.2,
+        },
+        EngineCommand::ResetSlotProfile,
+    ] {
+        let _ = host.execute(command);
+    }
+
+    // The Insert entry is its own command: move the last window to the front
+    // and prove it still writes through the instant port.
+    host.engine.set_focused_window(Some(WindowId(2)));
+    assert!(matches!(
+        host.execute(EngineCommand::InsertFocused(spool_domain::ChainEdge::First)),
+        EngineCommandResult::Inserted { outcome: Ok(_) }
+    ));
+
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event.starts_with("write:")),
+        "the entries actually wrote: {events:?}"
+    );
+    assert!(
+        !events
+            .iter()
+            .any(|event| event.starts_with("animated-write:")),
+        "no tiled entry may use the app animation port: {events:?}"
     );
 }
 
@@ -17687,7 +17760,6 @@ fn an_echo_without_a_recorded_expectation_is_absorbed_with_a_diagnostic() {
             expects_resized: true,
             expected_frame: None,
             diagnosed: false,
-            animated: false,
         },
     );
 
