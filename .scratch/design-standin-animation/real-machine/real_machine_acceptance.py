@@ -40,6 +40,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -613,6 +614,10 @@ class Action:
     note: str = ""
     drag_dx: int = 0
     drag_hold_ms: int = 160
+    # Dispatched from a thread at its delay from loop start instead of
+    # blocking the sequential loop — used to land a layout command while a
+    # blocking drag action owns the pointer.
+    concurrent: bool = False
 
 
 @dataclass
@@ -717,11 +722,21 @@ SCENARIOS: dict[str, Scenario] = {
         "drag_takeover",
         DEFAULT_CONFIG,
         [
-            Action(0, *swap("$swapDirection"), "transition starts"),
-            Action(60, "drag", None, "drag the focused split handle mid-transition", drag_dx=70),
+            # The swap dispatches concurrently: the sequential loop would block
+            # on its RPC until ~114ms, past the timeline's start (~50ms). The
+            # drag then grabs the handle 60ms later — inside the 161ms
+            # timeline, with the engine's tree already swapped over.
+            Action(0, *swap("$swapDirection"), "transition starts", concurrent=True),
+            Action(
+                60,
+                "drag",
+                None,
+                "grab the target-layout handle mid-transition",
+                drag_dx=70,
+            ),
         ],
         duration_ms=2200,
-        description="a handle drag takes over the running transition 1:1 and lands once",
+        description="a mid-transition handle drag takes over the running timeline 1:1 and lands once",
     ),
     "space_interrupt": Scenario(
         "space_interrupt",
@@ -781,7 +796,8 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
         result["swapDirection"] = swap_direction
         result["focusedIndex"] = focused_index
         drag_handle = None
-        if any(action.drag_dx for action in scenario.actions):
+        drag_action_index = next((index for index, action in enumerate(scenario.actions) if action.drag_dx), None)
+        if drag_action_index is not None:
             drag_handle = find_split_handle(
                 fixture.daemon.pid,
                 fixture.helper_pid,
@@ -789,6 +805,44 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
                 1 if swap_direction == "right" else -1,
             )
             result["dragHandlePlanned"] = list(drag_handle) if drag_handle else None
+            # When a layout command precedes the drag, the transition relocates
+            # the focused slot and the engine's mid-transition handle placement
+            # reads the TARGET tree (begin_slot_drag_at uses
+            # current_space_view), so the handle sits on the post-command
+            # boundary for the whole timeline. Aim the drag there — the
+            # neighbour's trailing edge — instead of the pre-command position,
+            # which the boundary sweeps away from under a fixed click.
+            if any(
+                not action.drag_dx and not action.concurrent
+                for action in scenario.actions[:drag_action_index]
+            ) or any(action.concurrent for action in scenario.actions[:drag_action_index]):
+                neighbour_index = focused_index + (1 if swap_direction == "right" else -1)
+                if 0 <= neighbour_index < len(chain):
+                    target_handle = find_split_handle(
+                        fixture.daemon.pid,
+                        fixture.helper_pid,
+                        chain[neighbour_index],
+                        1 if swap_direction == "right" else -1,
+                    )
+                    if target_handle is None:
+                        # No window on the trailing side (the neighbour's slot
+                        # ends at the display edge, e.g. stacked columns): the
+                        # handle sits on the trailing-edge pixels at the
+                        # display's edge (#123), vertically centered on the
+                        # focused window's post-swap rect.
+                        frames, displays = query_windows([fixture.helper_pid], 0.14)
+                        neighbour_rect = frames.get(chain[neighbour_index])
+                        display_right = max(
+                            (display["x"] + display["w"] for display in displays), default=None
+                        )
+                        if neighbour_rect and display_right:
+                            target_handle = (
+                                display_right - 12.0,
+                                neighbour_rect[1] + neighbour_rect[3] / 2.0,
+                            )
+                    if target_handle is not None:
+                        drag_handle = target_handle
+                        result["dragHandleTargetLayout"] = True
 
         if scenario.drift:
             drifted = focused
@@ -805,26 +859,14 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
 
         markers = [fixture.root / f"marker-{index}.cmd" for index in range(len(scenario.actions))]
         raw_path = fixture.root / "cg.jsonl"
-        pids = ",".join(str(pid) for pid in [fixture.daemon.pid, fixture.helper_pid])
-        sampler = subprocess.Popen(
-            [
-                str(SAMPLER),
-                str(raw_path),
-                f"{scenario.duration_ms / 1000.0 + 0.8:.3f}",
-                "8",
-                pids,
-                ",".join(str(marker) for marker in markers),
-            ],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-        )
-        time.sleep(0.35)
-        # Pre-launch the drag tool gated on a file when the scenario drags.
-        # The tool's startup (launch + dyld + event-source init) used to push
-        # mouseDown ~830ms past the trigger — after the ~160ms transition had
-        # ended — so "drag during the animation" was never constructed. With
-        # the gate, startup happens here and the driver only writes the gate
-        # file at the scheduled drag moment.
+        # Pre-launch the drag tool gated on a file when the scenario drags —
+        # BEFORE the sampler, because the tool's startup (launch + dyld +
+        # CoreGraphics + event-source init) takes ~800ms and must be finished
+        # before the gate opens. The gate is written at the scheduled drag
+        # moment; between gate and mouseDown only the 20ms settle remains.
+        # Launching after the trigger pushed mouseDown ~830ms past it, after
+        # the ~160ms transition had ended, so "drag during the animation" was
+        # never constructed.
         drag_proc = None
         drag_log = fixture.root / "drag.jsonl"
         drag_gate = fixture.root / "drag-go.cmd"
@@ -852,9 +894,71 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
                 stderr=subprocess.PIPE,
                 text=True,
             )
+        pids = ",".join(str(pid) for pid in [fixture.daemon.pid, fixture.helper_pid])
+        sampler = subprocess.Popen(
+            [
+                str(SAMPLER),
+                str(raw_path),
+                f"{scenario.duration_ms / 1000.0 + 0.8:.3f}",
+                "8",
+                pids,
+                ",".join(str(marker) for marker in markers),
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        time.sleep(0.35)
         rpc_log = []
         screenshots = []
+        # Concurrent actions dispatch at their delay from loop start so a
+        # layout command can land while a blocking drag action owns the
+        # pointer; the sequential loop cannot express that ordering.
+        concurrent_errors: list[str] = []
+        threads = []
+
+        def dispatch_concurrent(action: Action, marker: Path, index: int) -> None:
+            try:
+                if action.delay_ms:
+                    time.sleep(action.delay_ms / 1000.0)
+                marker.write_text("go\n")
+                start = time.monotonic()
+                params = action.params
+                if params:
+                    resolved = {}
+                    for key, value in params.items():
+                        if value == "$focused":
+                            resolved[key] = str(focused)
+                        elif value == "$swapDirection":
+                            resolved[key] = swap_direction
+                        elif value in ("$otherSpace", "$currentSpace") and spaces:
+                            resolved[key] = str(spaces[value[1:-5]])
+                        else:
+                            resolved[key] = value
+                    params = resolved
+                response = fixture.rpc.call(action.method, params, timeout=5)
+                latency_ms = (time.monotonic() - start) * 1000
+                rpc_log.append(
+                    {
+                        "action": index,
+                        "note": action.note,
+                        "method": action.method,
+                        "params": params,
+                        "response": response.get("data") or response.get("error"),
+                        "latencyMs": round(latency_ms, 1),
+                    }
+                )
+            except Exception as error:  # noqa: BLE001 - failures must be visible
+                concurrent_errors.append(f"action {index}: {type(error).__name__}: {error}")
+
         for index, (action, marker) in enumerate(zip(scenario.actions, markers)):
+            if not action.concurrent:
+                continue
+            thread = threading.Thread(target=dispatch_concurrent, args=(action, marker, index))
+            thread.start()
+            threads.append(thread)
+        for index, (action, marker) in enumerate(zip(scenario.actions, markers)):
+            if action.concurrent:
+                continue
             if action.delay_ms:
                 time.sleep(action.delay_ms / 1000.0)
             marker.write_text("go\n")
@@ -908,12 +1012,19 @@ def run_scenario(scenario: Scenario, spaces: dict | None = None) -> dict:
                     "latencyMs": round(latency_ms, 1),
                 }
             )
-            if index == 0 and not scenario.expect_retarget:
+            if index == 0 and not scenario.expect_retarget and drag_proc is None:
+                # No mid-animation screenshot when a drag action is pending:
+                # screencapture blocks for hundreds of ms and would push the
+                # gated drag past the end of the transition.
                 time.sleep(0.09)
                 shot = fixture.root / "mid-animation.png"
                 subprocess.run(["screencapture", "-x", str(shot)], capture_output=True, timeout=10)
                 screenshots.append(str(shot))
         sampler.wait(timeout=scenario.duration_ms / 1000.0 + 10)
+        for thread in threads:
+            thread.join(timeout=10)
+        if concurrent_errors:
+            raise RuntimeError(f"concurrent action(s) failed: {concurrent_errors}")
         final_shot = fixture.root / "after-landing.png"
         subprocess.run(["screencapture", "-x", str(final_shot)], capture_output=True, timeout=10)
         screenshots.append(str(final_shot))

@@ -37,9 +37,9 @@ if args.count >= 9, args[args.count - 2] == "--wait-for" {
 
 var logHandle: FileHandle?
 if args.count > 7 {
-    let logPath = waitPath != nil ? args[args.count - 4] : args[7]
-    FileManager.default.createFile(atPath: logPath, contents: nil)
-    logHandle = FileHandle(forWritingAtPath: logPath)
+    // The log path is always the 8th argument; --wait-for trails it.
+    FileManager.default.createFile(atPath: args[7], contents: nil)
+    logHandle = FileHandle(forWritingAtPath: args[7])
 }
 func logPoint(_ event: String, _ point: CGPoint) {
     guard let logHandle else { return }
@@ -47,6 +47,14 @@ func logPoint(_ event: String, _ point: CGPoint) {
     try? logHandle.write(contentsOf: Data(line.utf8))
 }
 
+let source = CGEventSource(stateID: .hidSystemState)
+func post(_ type: CGEventType, _ point: CGPoint) {
+    let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
+    event.post(tap: .cghidEventTap)
+}
+
+// Gate AFTER all expensive startup (dyld, CoreGraphics, event source): between
+// the gate opening and mouseDown only the 20ms moved→down settle remains.
 if let waitPath {
     let deadline = DispatchTime.now().uptimeNanoseconds + 10_000_000_000
     while !FileManager.default.fileExists(atPath: waitPath) {
@@ -56,12 +64,6 @@ if let waitPath {
         }
         usleep(500)
     }
-}
-
-let source = CGEventSource(stateID: .hidSystemState)
-func post(_ type: CGEventType, _ point: CGPoint) {
-    let event = CGEvent(mouseEventSource: source, mouseType: type, mouseCursorPosition: point, mouseButton: .left)!
-    event.post(tap: .cghidEventTap)
 }
 
 let start = CGPoint(x: x1, y: y1)

@@ -24,7 +24,10 @@ OUT = ROOT / ".scratch" / "design-standin-animation" / "evidence-09.json"
 RUNNER_ROOT = ROOT / ".build" / "real-machine-regression"
 CASES = ("RM-INPUT-002", "RM-PERF-002", "RM-PERF-003")
 
-PINNED_RUNTIME_COMMIT = "70eb938b"
+# The product binaries this ticket's real-machine runs executed (daemon built
+# by `./scripts/build-system-probe`); the kit itself is analysis tooling and
+# lives on its own branch commits, recorded in `evidence_head`.
+PINNED_RUNTIME_COMMIT = "85bdbc38"
 SCENARIO_ITEM = {
     "swap_once": "键盘交换 bounds 序列 / 真实窗口屏外锚点 / 一步到位",
     "swap_retarget": "连按两次交换：无向第一目标的完整回退段",
