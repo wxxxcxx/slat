@@ -23,7 +23,7 @@ owner 在评审开工后补充的指令把这组差距升格为架构决议：
 **布局呈现按策略接口设计：一个 `LayoutPresentation` trait，v1 恰好两个实现（`Instant` / `TimelineAnim`），由配置在构造期选择一次；布局调用点不再声明「要不要动画」，只报告「这趟布局从哪来」。**
 
 1. **策略接口的契约**：布局趟把 diff（`SettledPreview`）交给呈现策略，策略对每个 changed 窗口回答一个呈现决定（write / hold / begin-with-from），并持有自己的动画状态。今天 `SettledTransitionDirective` enum + `transition_decision` 函数的组合就是这个契约的数据形态；重构把它升格为 trait + 两个实现，**决策逻辑不重写**——`transition_decision` 的每条分支原样成为 `TimelineAnim` 实现的 body，`Instant` 实现恒答 write。
-2. **一个决策点**：选哪个实现在 EngineHost 构造期由配置决定一次（现 `layout_transition_animations_enabled` bool 的归并）。`command: bool` 穿参退役；调用点改为携带 `PassOrigin`（command / reconcile / display-reflow / startup …）这样的**事实数据**——策略可以按 origin 定策略（如 Q5 裁决 reconcile 不动画），但「知不知道动画存在」不再属于调用点。
+2. **一个决策点**：选哪个实现在 EngineHost 构造期由配置决定一次（现 `layout_transition_animations_enabled` bool 的归并）。`command: bool` 穿参退役；调用点改为携带 `PassOrigin`（command / reconcile / display-reflow / startup …）这样的**事实数据**——策略可以按 origin 定策略（如 Q5 裁决：手动 reconcile 的可见 Space changed 窗口动画，事件驱动 reconcile 保持 instant），但「知不知道动画存在」不再属于调用点。
 3. **Instant 实现零 transition 知识**：关闭动画 = 构造出 `Instant` 实现，transition 类型（holds、begin、retarget）不出现在它的代码路径上。等价性保证从「scheduler 恰好为空」升级为「类型上不可达」。
 4. **TimelineAnim 实现收编现有机制**：scheduler（timeline、retarget、tick 推进）、cover+park 进场、两段式落位、ResizeRequest 抑制都是它的内部，对外只暴露策略契约。落位写本身（真实窗口 writer、echo arming）是两个实现共用的下游基础设施，不进策略。
 5. **Follow 时钟不在本策略接口上**：拖拽跟手（ADR-0040）是同一呈现层的另一种钟，不是另一种布局呈现策略——它没有「diff → 决定 write/hold/begin」的形状。票 07 的「改挂统一调度器」语义不变。

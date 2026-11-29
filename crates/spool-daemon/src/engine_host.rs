@@ -2165,7 +2165,7 @@ where
             // keeps the tail — the user is staying here.
             return SpaceSwitchCommandOutcome::Switched;
         }
-        self.apply_layout_for(&resolved.display);
+        self.apply_layout_for(&resolved.display, spool_domain::PassOrigin::Background);
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
@@ -2503,7 +2503,7 @@ where
             self.focus_window_in_current_space(window_id);
         }
         self.focus_display_id = Some(target_display.id.clone());
-        self.apply_layout_for(&target_display);
+        self.apply_layout_for(&target_display, spool_domain::PassOrigin::Background);
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
@@ -3701,9 +3701,14 @@ where
     }
 
     /// Reconcile every Visible Space and, when a membership read failed, leave
-    /// a retry mark for the next engine loop.
-    pub(super) fn sync_windows(&mut self) -> ReconcileSyncOutcome {
-        let outcome = self.sync_windows_once();
+    /// a retry mark for the next engine loop. `origin` is the layout pass's
+    /// fact data: Manual Reconcile and display reflow animate their changed
+    /// windows, every other reconcile keeps the instant semantics.
+    pub(super) fn sync_windows(
+        &mut self,
+        origin: spool_domain::PassOrigin,
+    ) -> ReconcileSyncOutcome {
+        let outcome = self.sync_windows_once(origin);
         self.schedule_membership_retry(outcome);
         outcome
     }
@@ -3711,14 +3716,14 @@ where
     /// One sync attempt. It does not mark a retry, so a caller that retries
     /// within its own budget (Manual Reconcile) does not leave a stale mark
     /// behind when a later attempt succeeds.
-    fn sync_windows_once(&mut self) -> ReconcileSyncOutcome {
+    fn sync_windows_once(&mut self, origin: spool_domain::PassOrigin) -> ReconcileSyncOutcome {
         if !self.engine.effective_tiling_enabled()
             || !self.desktop_io_enabled
             || e2e_empty_desktop()
         {
             return ReconcileSyncOutcome::Complete;
         }
-        let Some(sync) = self.sync_visible_spaces_with_snapshot_pipeline(true) else {
+        let Some(sync) = self.sync_visible_spaces_with_snapshot_pipeline(true, origin) else {
             return ReconcileSyncOutcome::Complete;
         };
         if let Some(visible) = sync.visible {
@@ -3729,7 +3734,10 @@ where
 
     fn sync_visible_spaces(&mut self, apply_layout: bool) {
         let outcome = self
-            .sync_visible_spaces_with_snapshot_pipeline(apply_layout)
+            .sync_visible_spaces_with_snapshot_pipeline(
+                apply_layout,
+                spool_domain::PassOrigin::Background,
+            )
             .map_or(ReconcileSyncOutcome::Complete, |sync| sync.outcome);
         self.schedule_membership_retry(outcome);
     }
@@ -3755,12 +3763,13 @@ where
     fn sync_visible_spaces_with_snapshot_pipeline(
         &mut self,
         apply_layout: bool,
+        origin: spool_domain::PassOrigin,
     ) -> Option<VisibleSpaceSync> {
         if !self.desktop_io_enabled {
             return None;
         }
         self.desktop.ensure_window_snapshot();
-        let sync = self.sync_visible_spaces_with_snapshot(apply_layout);
+        let sync = self.sync_visible_spaces_with_snapshot(apply_layout, origin);
         self.desktop.commit_window_snapshot();
         self.report_window_limits_availability();
         Some(sync)
@@ -3796,7 +3805,11 @@ where
         ));
     }
 
-    fn sync_visible_spaces_with_snapshot(&mut self, apply_layout: bool) -> VisibleSpaceSync {
+    fn sync_visible_spaces_with_snapshot(
+        &mut self,
+        apply_layout: bool,
+        origin: spool_domain::PassOrigin,
+    ) -> VisibleSpaceSync {
         let displays = match self.desktop.displays() {
             Ok(displays) => displays,
             Err(error) => {
@@ -3860,7 +3873,7 @@ where
                 continue;
             }
             if apply_layout && owned_space_ids.contains(space) {
-                self.apply_layout_for(display);
+                self.apply_layout_for(display, origin);
             }
         }
         // Rule moves run after every Visible Space is classified: they need
@@ -4983,7 +4996,7 @@ where
             return;
         }
         for display in moved_displays {
-            self.apply_layout_for(&display);
+            self.apply_layout_for(&display, spool_domain::PassOrigin::Background);
         }
     }
 
@@ -5430,7 +5443,7 @@ where
                 .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
             return false;
         }
-        self.apply_layout_for(target_display);
+        self.apply_layout_for(target_display, spool_domain::PassOrigin::Background);
         self.refresh_visible_split_handles();
         self.retain_managed_standins();
         self.sync_standin_visibility_from_current_displays();
@@ -6161,17 +6174,17 @@ where
         ));
     }
 
-    fn apply_layout_for(&mut self, display: &DisplayInfo) {
-        self.apply_layout_for_directed(display, spool_domain::PassOrigin::Background);
+    fn apply_layout_for(&mut self, display: &DisplayInfo, origin: spool_domain::PassOrigin) {
+        self.apply_layout_for_directed(display, origin);
     }
 
-    /// The settled layout pass. `origin` reports where the pass came from —
-    /// the command entries (swap, insert, ratio, Slot Profile, ticket 02's
-    /// transition scope) animate their changed windows through stand-ins
-    /// under the `TimelineAnim` strategy; every other caller (startup,
-    /// reconcile, display reflow) keeps the instant semantics, but still
-    /// holds or re-targets a window whose timeline is already running — a
-    /// running animation never fights a reconcile write.
+    /// The settled layout pass. `origin` reports where the pass came from:
+    /// the command entries, Manual Reconcile and display reflow animate their
+    /// changed windows through stand-ins under the `TimelineAnim` strategy
+    /// (tickets 02/04/05); every other origin (startup, event-driven
+    /// reconcile, rule moves, space-switch tails) keeps the instant
+    /// semantics, but still holds or re-targets a window whose timeline is
+    /// already running — a running animation never fights a reconcile write.
     fn apply_layout_for_directed(
         &mut self,
         display: &DisplayInfo,

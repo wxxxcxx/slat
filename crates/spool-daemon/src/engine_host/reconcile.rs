@@ -739,7 +739,20 @@ where
             // the facts it needed. A pass that could not read the display
             // inventory or a Space's membership did not reconcile anything
             // (ADR-0032 constraint 3).
-            let outcome = self.sync_windows();
+            // Ticket 05: only two reconcile classes animate their changed
+            // windows — a display topology change reflowing the surviving
+            // displays, and a Manual Reconcile the user asked for. Every
+            // other dirty reason (window appeared/closed/moved, Space change,
+            // activation) keeps the instant semantics of the spec's entry
+            // matrix, so an event storm never produces animation noise.
+            let origin = if mark.contains(spool_domain::DirtyReason::DisplaysChanged) {
+                spool_domain::PassOrigin::DisplayReflow
+            } else if mark.contains(spool_domain::DirtyReason::ManualReconcile) {
+                spool_domain::PassOrigin::Reconcile
+            } else {
+                spool_domain::PassOrigin::Background
+            };
+            let outcome = self.sync_windows(origin);
             self.desktop.commit_window_snapshot();
             if outcome.is_complete() {
                 self.completed_reconciles += 1;
@@ -886,13 +899,15 @@ where
             // A Manual Reconcile is an explicit user request, so it may wait
             // for a fresh snapshot generation again before giving up. The
             // engine loop cannot count this as an extra automatic reconcile:
-            // the whole retry stays inside this one request.
-            let mut sync = self.sync_windows_once();
+            // the whole retry stays inside this one request. Ticket 05: the
+            // corrections it applies animate (Q5) — visible-Space changed
+            // windows ride the same timeline as a command's layout.
+            let mut sync = self.sync_windows_once(spool_domain::PassOrigin::Reconcile);
             for _ in 1..MANUAL_RECONCILE_SYNC_ATTEMPTS {
                 if sync.is_complete() {
                     break;
                 }
-                sync = self.sync_windows_once();
+                sync = self.sync_windows_once(spool_domain::PassOrigin::Reconcile);
             }
             if !sync.is_complete() {
                 // Still unfinished after the bounded re-read: report it as

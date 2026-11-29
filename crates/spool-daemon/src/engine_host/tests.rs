@@ -26,7 +26,7 @@ use spool_domain::{
 };
 use spool_testkit::{
     FakePointerInput, FakeStageManager, FakeSystemEvents, RecordingDiagnostics, ScriptedDesktop,
-    ScriptedScenario, ScriptedWindowWriter,
+    ScriptedDesktopState, ScriptedScenario, ScriptedWindowWriter,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -2312,6 +2312,532 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
         assert_eq!(live, place.frame.expect("the placement carries a frame"));
     }
     assert!(standins.presented_windows().is_empty());
+}
+
+/// Ticket 05 (owner Q5): a Manual Reconcile's correction animates through the
+/// unified layer exactly like a command's layout. The corrected window is
+/// covered at its live (drifted) rect, parks once, no real write happens while
+/// the timeline runs, and the landing places it once at the slot target before
+/// the cover leaves.
+#[test]
+fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+
+    // Drift window 1 away from its slot: exactly what a reconcile corrects.
+    let drifted = {
+        let mut state = desktop_state.borrow_mut();
+        let live = state
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap();
+        let slot = live.frame.unwrap();
+        // Drift horizontally only: the slot is nearly full height, so a
+        // vertical drift would leave the on-screen test's bounds and the
+        // reconcile would write instantly instead of animating.
+        let moved = Rect::new(
+            slot.origin.x + 60.0,
+            slot.origin.y,
+            slot.size.width,
+            slot.size.height,
+        );
+        live.frame = Some(moved);
+        moved
+    };
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    assert_eq!(
+        parks.len(),
+        1,
+        "only the corrected window parks: {writes:?}"
+    );
+    assert_eq!(parks[0].window_id, WindowId(1));
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+        "the real write is deferred to the landing: {writes:?}"
+    );
+    let presentations = standins.presentations.borrow().clone();
+    assert_eq!(
+        presentations.len(),
+        1,
+        "only the corrected window is covered"
+    );
+    assert_eq!(presentations[0].0, WindowId(1));
+    assert_eq!(
+        presentations[0].1, drifted,
+        "the cover starts at the drifted live rect"
+    );
+    assert_eq!(
+        standins
+            .transition_resize_parking_suppressed
+            .borrow()
+            .last()
+            .cloned()
+            .unwrap(),
+        BTreeSet::from([WindowId(1)]),
+        "the reconcile animation owns the ResizeRequest suppression"
+    );
+
+    // The slot target the landing will write.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let mut targets = BTreeMap::new();
+    for (node_id, frame) in layouts {
+        if let Some(window) = tree.find_node(node_id).and_then(|node| node.window_id()) {
+            targets.insert(window, frame);
+        }
+    }
+    let target = targets[&WindowId(1)];
+
+    // Mid-animation: one interpolated frame between drift and target.
+    host.advance_transitions_by(100);
+    let mid = standins.presentations.borrow().last().cloned().unwrap();
+    assert_eq!(mid.0, WindowId(1));
+    for axis in ["x", "y", "width", "height"] {
+        let (from, now, to) = (
+            axis_value(drifted, axis),
+            axis_value(mid.1, axis),
+            axis_value(target, axis),
+        );
+        if (from - to).abs() < f64::EPSILON {
+            assert_eq!(now, from, "{axis} does not move between the endpoints");
+        } else {
+            let lower = from.min(to);
+            let upper = from.max(to);
+            assert!(
+                now > lower && now < upper,
+                "{axis} of the mid frame must sit between the endpoints: {now}"
+            );
+        }
+    }
+
+    // Finish: one two-leg landing on the slot target, then the cover leaves.
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        1,
+        "the landing writes the target exactly once: {writes:?}"
+    );
+    assert_eq!(places[0].window_id, WindowId(1));
+    assert_eq!(places[0].frame, Some(target));
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the cover leaves after the write lands"
+    );
+}
+
+/// Ticket 05's event-storm defense: a reconcile with no geometry change calls
+/// no stand-in present at all. The effect-skip keeps every window out of the
+/// changed set, so the animation layer is zero-cost on a converged desktop.
+#[test]
+fn a_converged_manual_reconcile_presents_nothing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no geometry change, no cover: the changed set is empty"
+    );
+    assert!(standins.presented_windows().is_empty());
+    let writes = writer.writes().borrow().clone();
+    assert!(
+        writes.iter().all(|write| {
+            write.kind != spool_testkit::ScriptedWriteKind::Park
+                && write.kind != spool_testkit::ScriptedWriteKind::Place
+        }),
+        "no window movement either: {writes:?}"
+    );
+}
+
+/// An event storm of dirty marks with no geometry change never starts an
+/// animation: the engine-loop reconcile's non-animating origins stay instant,
+/// and even a storm of display-change marks finds an empty changed set.
+#[test]
+fn a_no_change_event_storm_presents_nothing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    standins.presentations.borrow_mut().clear();
+
+    for _ in 0..8 {
+        host.on_system_event(spool_domain::SystemEvent::ApplicationActivated(ProcessId(
+            0,
+        )));
+        host.on_tick();
+        host.on_system_event(spool_domain::SystemEvent::DisplaysChanged);
+        host.on_tick();
+    }
+
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "a converged desktop produces no animation noise under an event storm: {:?}",
+        standins.presentations.borrow()
+    );
+    assert!(
+        standins
+            .transition_resize_parking_suppressed
+            .borrow()
+            .iter()
+            .all(BTreeSet::is_empty),
+        "no window ever entered the animating set"
+    );
+}
+
+/// Slide one scripted window off its solved frame, so a layout pass that sees
+/// it would have a changed rect to animate. The drift stays inside the display
+/// (`dx` points inward): an off-screen live rect would settle instantly.
+fn drift_scripted_window(state: &Rc<RefCell<ScriptedDesktopState>>, window: WindowId, dx: f64) {
+    let mut state = state.borrow_mut();
+    let live = state
+        .windows
+        .iter_mut()
+        .find(|candidate| candidate.id() == window)
+        .unwrap();
+    let frame = live.frame.unwrap();
+    live.frame = Some(Rect::new(
+        frame.origin.x + dx,
+        frame.origin.y,
+        frame.size.width,
+        frame.size.height,
+    ));
+}
+
+/// Reconcile only lays out the visible Spaces: a window on an invisible Space
+/// is never covered, parked or written, even when its live frame is drifted.
+///
+/// The scripted desktop's own display-Space filter would hide that window
+/// before the engine ever decides, so this test disables it: the window really
+/// enters the pass and the engine's Visible Space boundary is what keeps it
+/// untouched. The visible-Space arm is the control: the same drift there does
+/// animate, so the invisible arm's silence is the engine's decision rather
+/// than a harness that never looks at the window.
+#[test]
+fn a_manual_reconcile_leaves_an_invisible_spaces_window_untouched() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    {
+        let mut state = desktop_state.borrow_mut();
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(2)]);
+        state.ignore_display_space_filter = true;
+    }
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+
+    // Drift the background Space's window: if it were laid out it would animate.
+    drift_scripted_window(&desktop_state, WindowId(2), 80.0);
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .all(|(window_id, _, _)| *window_id != WindowId(2)),
+        "an invisible Space's window gets no stand-in action: {:?}",
+        standins.presentations.borrow()
+    );
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .all(|write| write.window_id != WindowId(2)),
+        "and no write: {:?}",
+        writer.writes().borrow()
+    );
+
+    // Control arm: the same drift on a visible Space's window is laid out, so
+    // the engine starts a stand-in timeline for it.
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    desktop_state.borrow_mut().ignore_display_space_filter = true;
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+
+    drift_scripted_window(&desktop_state, WindowId(2), -80.0);
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+
+    assert!(
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == WindowId(2)),
+        "a visible Space's drifted window animates (control arm): {:?} writes {:?}",
+        standins.presentations.borrow(),
+        writer.writes().borrow()
+    );
+}
+
+/// Ticket 05: a display change that reshapes the surviving display reflows its
+/// visible Space through the animation layer — the reflowed window is covered
+/// at its old rect, parks once, and lands once at the new layout.
+#[test]
+fn a_display_change_animates_the_surviving_displays_reflow() {
+    let scenario = scripted_scenario(&[1]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let old_frame = desktop_state.borrow().windows[0].frame.unwrap();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    // The surviving display grows: its Space must reflow to the new frame.
+    {
+        let mut state = desktop_state.borrow_mut();
+        let display = &mut state.displays[0];
+        display.frame = Rect::new(
+            display.frame.origin.x,
+            display.frame.origin.y,
+            display.frame.size.width + 200.0,
+            display.frame.size.height,
+        );
+        display.visible_frame = Rect::new(
+            display.visible_frame.origin.x,
+            display.visible_frame.origin.y,
+            display.visible_frame.size.width + 200.0,
+            display.visible_frame.size.height,
+        );
+    }
+    host.on_system_event(spool_domain::SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    assert_eq!(parks.len(), 1, "the reflowed window parks once: {writes:?}");
+    assert_eq!(parks[0].window_id, WindowId(1));
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+        "the display reflow's real write is deferred: {writes:?}"
+    );
+    let presentations = standins.presentations.borrow().clone();
+    assert_eq!(
+        presentations.len(),
+        1,
+        "the surviving display's reflowed window is covered"
+    );
+    assert_eq!(presentations[0].0, WindowId(1));
+    assert_eq!(
+        presentations[0].1, old_frame,
+        "the display reflow's cover starts at the old rect"
+    );
+
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let target = layouts
+        .iter()
+        .find_map(|(node_id, frame)| {
+            tree.find_node(*node_id)
+                .and_then(|node| node.window_id())
+                .filter(|window| *window == WindowId(1))
+                .map(|_| *frame)
+        })
+        .expect("the reflowed window has a new slot");
+
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(places.len(), 1, "one landing for the reflow: {writes:?}");
+    assert_eq!(places[0].frame, Some(target));
+    assert!(standins.presented_windows().is_empty());
+}
+
+/// Ticket 05: a display change's parked rescue stays instant — the rescue
+/// re-anchors the parked real window with a direct placement and never starts
+/// a layout timeline for it (the entry matrix's no-animation row).
+#[test]
+fn a_display_change_rescues_a_parked_window_without_a_layout_timeline() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    {
+        let mut state = desktop_state.borrow_mut();
+        state.displays = vec![
+            DisplayInfo {
+                id: DisplayId("main".into()),
+                frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+                visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+                menu_bar_height: 25.0,
+                spaces: Some(vec![SpaceInfo {
+                    id: SpaceId(1),
+                    kind: SpaceType::UserDesktop,
+                }]),
+                current_space: Some(SpaceId(1)),
+                name: "Main".into(),
+                is_active: true,
+            },
+            DisplayInfo {
+                id: DisplayId("second".into()),
+                frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+                visible_frame: Rect::new(1000.0, 0.0, 1200.0, 900.0),
+                menu_bar_height: 0.0,
+                spaces: Some(vec![SpaceInfo {
+                    id: SpaceId(9),
+                    kind: SpaceType::UserDesktop,
+                }]),
+                current_space: Some(SpaceId(9)),
+                name: "Second".into(),
+                is_active: false,
+            },
+        ];
+        state.current_space = SpaceId(1);
+        state.window_spaces.insert(WindowId(1), vec![SpaceId(1)]);
+        state.window_spaces.insert(WindowId(2), vec![SpaceId(9)]);
+        // Too large for the secondary display's slot: it parks as a proxy.
+        state.limits.insert(
+            WindowId(2),
+            WindowLimits {
+                min_width: Some(2_000.0),
+                min_height: Some(1_200.0),
+                ..WindowLimits::unconstrained()
+            },
+        );
+    }
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    assert!(
+        host.engine.parks_real_window(WindowId(2)),
+        "the oversized window starts parked"
+    );
+    let parked_before = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .frame
+        .unwrap();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+    standins
+        .transition_resize_parking_suppressed
+        .borrow_mut()
+        .clear();
+
+    // Unplug the secondary display: the rescue must re-anchor the parked frame.
+    desktop_state.borrow_mut().displays.remove(1);
+    host.on_system_event(spool_domain::SystemEvent::DisplaysChanged);
+    host.on_tick();
+
+    let rescued = desktop_state
+        .borrow()
+        .windows
+        .iter()
+        .find(|window| window.id() == WindowId(2))
+        .unwrap()
+        .frame
+        .unwrap();
+    assert_ne!(
+        rescued, parked_before,
+        "the rescue re-anchored the park frame"
+    );
+    assert!(
+        writer.writes().borrow().iter().any(|write| {
+            write.window_id == WindowId(2) && write.kind == spool_testkit::ScriptedWriteKind::Place
+        }),
+        "the rescue writes directly, never through a timeline: {:?}",
+        writer.writes().borrow()
+    );
+    assert!(
+        standins
+            .transition_resize_parking_suppressed
+            .borrow()
+            .iter()
+            .all(|windows| !windows.contains(&WindowId(2))),
+        "a parked rescue never joins the animating set"
+    );
+    assert!(
+        standins
+            .presentations
+            .borrow()
+            .iter()
+            .all(|(window_id, _, _)| *window_id != WindowId(2)),
+        "and gets no transition cover: {:?}",
+        standins.presentations.borrow()
+    );
 }
 
 /// Rapid repeated swaps inside one animation — keyboard repeat / 连按: every
@@ -22207,12 +22733,12 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
     );
 
     // The rule dispatches to Space #8; the platform then reports it.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     world
         .borrow_mut()
         .spaces
         .insert(WindowId(1), vec![SpaceId(8)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.rule_decisions
             .get(WindowId(1))
@@ -22241,8 +22767,8 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
             .spaces
             .insert(standin_window_number(WindowId(1)), vec![SpaceId(8)]);
     }
-    host.sync_windows();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         standins.events.borrow().as_slice(),
@@ -23434,7 +23960,7 @@ fn ax_focus_in_an_invisible_space_keeps_the_visible_space_and_backdrop() {
     world.borrow_mut().backdrop_spaces.clear();
     let focus_before = host.engine.focused_window_id();
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
     assert_eq!(
@@ -23538,7 +24064,7 @@ fn ax_focus_in_a_visible_space_still_updates_focus_and_its_display() {
     host.engine.set_focused_window(Some(WindowId(1)));
     world.borrow_mut().focused_window = Some(WindowId(2));
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(host.engine.current_space(), Some(SpaceId(7)));
     assert_eq!(host.engine.focused_window_id(), Some(WindowId(2)));
@@ -23569,7 +24095,7 @@ fn multi_display_sync_restores_the_space_the_pass_started_on_when_the_active_dis
     world.borrow_mut().backdrop.clear();
     world.borrow_mut().backdrop_spaces.clear();
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine.current_space(),
@@ -23597,7 +24123,7 @@ fn multi_display_sync_prefers_the_active_display_space_over_the_starting_space()
     host.engine.ensure_space(SpaceId(8));
     host.engine.switch_space(SpaceId(8));
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine.current_space(),
@@ -23619,7 +24145,7 @@ fn multi_display_sync_falls_back_to_the_active_space_reader_when_the_starting_sp
     host.engine.switch_space(SpaceId(7));
     world.borrow_mut().space = SpaceId(10);
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine.current_space(),
@@ -23643,7 +24169,7 @@ fn multi_display_sync_diagnoses_a_restore_with_no_readable_space() {
     world.borrow_mut().fail_active_space = true;
     diagnostics.0.borrow_mut().clear();
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine.current_space(),
@@ -23675,10 +24201,10 @@ fn repeated_ax_focus_in_the_same_invisible_space_is_diagnosed_once() {
             .count()
     };
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(count(&diagnostics), 1, "the invisible focus is diagnosed");
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         1,
@@ -23704,10 +24230,10 @@ fn a_missing_accessibility_size_limit_source_is_diagnosed_once() {
             .count()
     };
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(count(&diagnostics), 1, "the missing AX source is diagnosed");
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         1,
@@ -23730,7 +24256,7 @@ fn an_unprobed_or_answering_accessibility_source_is_not_diagnosed() {
     };
 
     world.borrow_mut().window_limits_availability = spool_domain::WindowLimitsAvailability::Unknown;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         0,
@@ -23739,7 +24265,7 @@ fn an_unprobed_or_answering_accessibility_source_is_not_diagnosed() {
 
     world.borrow_mut().window_limits_availability =
         spool_domain::WindowLimitsAvailability::Accessibility;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         count(&diagnostics),
         0,
@@ -24359,9 +24885,9 @@ fn a_rebuilt_standin_reuses_the_capabilities_already_read_for_its_window() {
             rect.size.height,
         ),
     );
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     let presentations_before_rebuild = standins.control_presentations.borrow().len();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
         standins
@@ -25057,7 +25583,7 @@ fn a_closed_window_dismisses_its_standin() {
             ..WindowLimits::unconstrained()
         },
     );
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(standins.presented.borrow().contains_key(&WindowId(1)));
 
     world
@@ -25065,7 +25591,7 @@ fn a_closed_window_dismisses_its_standin() {
         .windows
         .retain(|window| window.id() != WindowId(1));
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
         !standins.presented.borrow().contains_key(&WindowId(1)),
@@ -25471,7 +25997,7 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
         "the published grace set is cleared too"
     );
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(
         !standins.presented.borrow().contains_key(&WindowId(1)),
         "membership reconcile removes the minimized window and dismisses its stand-in"
@@ -25484,7 +26010,7 @@ fn minimizing_clears_grace_and_dismisses_the_standin_then_restoring_rebuilds_it(
     let reads_before = world.borrow().control_capability_reads;
     world.borrow_mut().windows[0].is_minimized = false;
     host.on_window_fact(WindowFactChange::Restored(WindowId(1)));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
         standins.presented.borrow().contains_key(&WindowId(1)),
@@ -25770,7 +26296,7 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
 
     world.borrow_mut().windows[0].is_full_screen = true;
     host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
         !host.engine.tiling_window_ids().contains(&WindowId(1)),
@@ -25788,7 +26314,7 @@ fn fullscreen_removes_the_window_and_dismisses_the_standin_then_the_exit_rebuild
     let reads_before = world.borrow().control_capability_reads;
     world.borrow_mut().windows[0].is_full_screen = false;
     host.on_window_fact(WindowFactChange::Restored(WindowId(1)));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
         standins.presented.borrow().contains_key(&WindowId(1)),
@@ -26329,7 +26855,7 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     let decisions = rule_diagnostics(&diagnostics);
@@ -26373,13 +26899,13 @@ fn a_floating_rule_applies_once_to_a_new_window_and_the_user_toggle_wins() {
     assert_eq!(window.rule_application.as_deref(), Some("applied"));
 
     // Reconciles do not replay the rule.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 
     // The user toggles it back to Tiled; the rule must not pull it back.
     assert!(host.engine.focus_floating_window(WindowId(2)));
     host.execute(EngineCommand::ToggleFloating);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
 }
 
@@ -26407,7 +26933,7 @@ fn an_ignore_rule_leaves_the_window_completely_unmanaged_with_no_geometry_write(
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
     assert!(!host.engine.managed_window_ids().contains(&WindowId(2)));
@@ -26428,8 +26954,8 @@ fn an_ignore_rule_leaves_the_window_completely_unmanaged_with_no_geometry_write(
 
     // Later reconciles do not let the classifier pull it back in, and the
     // decision is not replayed.
-    host.sync_windows();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -26455,7 +26981,7 @@ fn a_window_with_no_matching_rule_behaves_exactly_like_today() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(rule_diagnostics(&diagnostics).is_empty());
@@ -26490,7 +27016,7 @@ fn the_first_matching_rule_wins_and_later_rules_do_not_apply() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
     let decisions = rule_diagnostics(&diagnostics);
@@ -26533,7 +27059,7 @@ fn an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass() {
         .bundle_ids
         .insert(pid, Err(ReadError::Timeout("NSRunningApplication".into())));
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         managed_layers(&host, WindowId(2)),
         (true, false),
@@ -26547,7 +27073,7 @@ fn an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass() {
         .borrow_mut()
         .bundle_ids
         .insert(pid, Ok(Some("com.example.rules".into())));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -26580,7 +27106,7 @@ fn a_definite_absent_bundle_id_is_a_no_match_and_is_not_retried() {
         .bundle_ids
         .insert(pid, Ok(None));
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(matches!(
         host.rule_decisions.get(WindowId(2)),
@@ -26612,7 +27138,7 @@ fn first_window_of_app_is_the_first_window_observed_for_the_pid() {
     first.title = Some("Scripted first".into());
     desktop.state().borrow_mut().windows = vec![first, second];
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         managed_layers(&host, WindowId(3)),
         (false, true),
@@ -26642,7 +27168,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(host.rule_decisions.contains(WindowId(2)));
     assert_eq!(
         host.engine.rule_class_override(WindowId(2)),
@@ -26654,7 +27180,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .borrow_mut()
         .windows
         .retain(|window| window.id() != WindowId(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(!host.rule_decisions.contains(WindowId(2)));
     assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
 }
@@ -26683,7 +27209,7 @@ fn a_disabled_rule_set_evaluates_nothing() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(rule_diagnostics(&diagnostics).is_empty());
@@ -26711,7 +27237,7 @@ fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, false));
 
     // The user focuses the ignored window and presses the toggle chord.
@@ -26737,7 +27263,7 @@ fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
     );
 
     // A later reconcile keeps the user's choice and does not replay the rule.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -26762,7 +27288,7 @@ fn a_title_regex_rule_reads_only_current_facts() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
 
     // A different current title stops matching; the recorded decision keeps
@@ -26775,7 +27301,7 @@ fn a_title_regex_rule_reads_only_current_facts() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .title = Some("Renamed".into());
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
 }
 
@@ -26802,7 +27328,7 @@ fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_fu
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
     let writes_before = writer.writes().borrow().len();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // Q16 and ticket 06: `ignore`/`floating` are class overrides, not window
     // writes, so they apply while the window is fullscreen. Spool never exits
@@ -26850,7 +27376,7 @@ fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_fu
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -26961,7 +27487,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // The first pass classified the window into the visible Space and
     // dispatched the platform move; nothing is committed before readback.
@@ -26993,7 +27519,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(2)));
     assert_eq!(
@@ -27022,7 +27548,7 @@ fn a_space_index_rule_moves_a_new_window_only_after_membership_readback() {
     assert_eq!(window.space_id, 2);
 
     // Later passes never replay the action.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
     assert_eq!(rule_diagnostics(&diagnostics).len(), 1);
 }
@@ -27046,7 +27572,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // Q16: the window matches, but a move waits for writability. Spool never
     // exits full screen on its own and never writes a Space move. An
@@ -27070,7 +27596,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // The writable pass dispatches exactly one move and waits for readback.
     assert_eq!(
@@ -27082,7 +27608,7 @@ fn a_fullscreen_window_defers_a_space_move_until_it_is_writable() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -27112,19 +27638,19 @@ fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_p
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
     );
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending),
         "a second unconfirmed readback is still pending"
     );
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27171,7 +27697,7 @@ fn a_move_that_never_confirms_fails_after_three_ticks_and_leaves_the_window_in_p
     );
 
     // Terminal: no further attempts.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27200,7 +27726,7 @@ fn a_space_index_out_of_range_fails_with_a_diagnostic_and_no_write() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27243,7 +27769,7 @@ fn an_unreadable_display_space_inventory_defers_the_index_resolution() {
         .push(scripted_window(2));
     desktop.state().borrow_mut().displays[0].spaces = None;
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Deferred),
@@ -27269,7 +27795,7 @@ fn an_unreadable_display_space_inventory_defers_the_index_resolution() {
             kind: SpaceType::UserDesktop,
         },
     ]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))]
@@ -27296,7 +27822,7 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     let view = host.engine.current_space_view().unwrap();
     assert_eq!(
@@ -27332,7 +27858,7 @@ fn a_rule_slot_is_one_based_and_clamps_to_the_chain_tail() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.engine
             .current_space_view()
@@ -27364,7 +27890,7 @@ fn a_slot_action_on_a_non_tiling_window_fails_the_whole_action() {
     dialog.subrole = Some("AXDialog".into());
     dialog.has_titlebar = false;
     desktop.state().borrow_mut().windows.push(dialog);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27404,7 +27930,7 @@ fn a_floating_window_migrates_as_a_floating_container() {
     panel.subrole = Some("AXDialog".into());
     panel.has_titlebar = false;
     desktop.state().borrow_mut().windows.push(panel);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (false, true));
 
     desktop
@@ -27412,7 +27938,7 @@ fn a_floating_window_migrates_as_a_floating_container() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27460,7 +27986,7 @@ fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
         .borrow_mut()
         .windows
         .push(scripted_window(3));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 2);
 
     // The platform reports the target Space; WindowServer also clears
@@ -27479,7 +28005,7 @@ fn a_space_and_slot_rule_moves_and_inserts_in_one_atomic_action() {
     for window in &mut desktop.state().borrow_mut().windows {
         window.window.is_on_screen = false;
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27521,7 +28047,7 @@ fn a_user_move_during_a_pending_rule_move_wins_and_the_rule_gives_up() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
@@ -27534,7 +28060,7 @@ fn a_user_move_during_a_pending_rule_move_wins_and_the_rule_gives_up() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(9)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27568,14 +28094,14 @@ fn a_layer_switch_during_a_pending_move_wins_and_the_rule_gives_up() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(managed_layers(&host, WindowId(2)).0);
 
     // The user switches the window to floating while the rule waits for
     // readback. The container the move started from no longer exists.
     host.engine
         .set_rule_class_override(WindowId(2), WindowClass::Floating);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27613,7 +28139,7 @@ fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().current_space,
         SpaceId(1),
@@ -27625,7 +28151,7 @@ fn follow_true_switches_the_display_only_after_the_move_is_confirmed() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(desktop.state().borrow().current_space, SpaceId(2));
     assert_eq!(host.engine.current_space(), Some(SpaceId(2)));
@@ -27675,7 +28201,7 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         state.windows.push(scripted_window(2));
         state.window_spaces.insert(WindowId(2), vec![SpaceId(9)]);
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // Index 1 is resolved on the window's Owner Display (the second one), so
     // it names Space #8. The focus display would have named Space #1 instead.
@@ -27695,7 +28221,7 @@ fn a_space_index_resolves_against_the_windows_owner_display() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(8)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -27728,7 +28254,7 @@ fn a_rule_space_id_that_no_display_lists_fails_instead_of_guessing() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27782,7 +28308,7 @@ fn a_cross_display_rule_move_fails_with_the_multi_display_ticket_reference() {
         name: "Second".into(),
         is_active: false,
     });
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27819,19 +28345,19 @@ fn an_unreadable_readback_still_runs_out_the_bounded_retry() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .unreadable_window_spaces
         .insert(WindowId(2));
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
     );
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -27872,14 +28398,14 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .unreadable_window_spaces
         .insert(WindowId(2));
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending),
@@ -27901,7 +28427,7 @@ fn an_unreadable_membership_readback_defers_instead_of_failing() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -27929,7 +28455,7 @@ fn a_minimized_window_matches_and_defers_until_restored() {
     minimized.is_minimized = true;
     minimized.window.is_on_screen = false;
     desktop.state().borrow_mut().windows.push(minimized);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // Q16: a minimized window is still a match candidate; the move waits.
     assert!(desktop.state().borrow().space_moves.is_empty());
@@ -27957,7 +28483,7 @@ fn a_minimized_window_matches_and_defers_until_restored() {
         .unwrap()
         .window
         .is_on_screen = true;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))],
@@ -27969,7 +28495,7 @@ fn a_minimized_window_matches_and_defers_until_restored() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -28000,7 +28526,7 @@ fn a_refused_follow_keeps_the_confirmed_move_and_never_switches_the_user() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
@@ -28011,7 +28537,7 @@ fn a_refused_follow_keeps_the_confirmed_move_and_never_switches_the_user() {
         .borrow_mut()
         .space_switch_outcomes
         .push_back(SpaceSwitchOutcome::Unsupported);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -28051,7 +28577,7 @@ fn a_space_id_target_moves_a_window_after_readback() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(2)], SpaceId(2))]
@@ -28061,7 +28587,7 @@ fn a_space_id_target_moves_a_window_after_readback() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -28120,7 +28646,7 @@ fn a_platform_refusal_or_unsupported_move_fails_the_action_once() {
             .borrow_mut()
             .move_space_outcomes
             .push_back(outcome);
-        host.sync_windows();
+        host.sync_windows(spool_domain::PassOrigin::Background);
 
         assert_eq!(
             rule_application(&host, WindowId(2)),
@@ -28139,7 +28665,7 @@ fn a_platform_refusal_or_unsupported_move_fails_the_action_once() {
             Some(SpaceId(1)),
             "a refused write never moves engine membership"
         );
-        host.sync_windows();
+        host.sync_windows(spool_domain::PassOrigin::Background);
         assert_eq!(desktop.state().borrow().space_moves.len(), 1);
     }
 }
@@ -28169,7 +28695,7 @@ fn an_indeterminate_dispatch_waits_for_readback_like_a_dispatch() {
         .borrow_mut()
         .move_space_outcomes
         .push_back(WindowSpaceMoveOutcome::Indeterminate);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending)
@@ -28180,7 +28706,7 @@ fn an_indeterminate_dispatch_waits_for_readback_like_a_dispatch() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -28208,14 +28734,14 @@ fn a_platform_that_applies_membership_immediately_confirms_on_the_next_tick() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Pending),
         "the dispatch tick still waits for the next reconcile's read"
     );
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         rule_application(&host, WindowId(2)),
         Some(RuleApplication::Applied)
@@ -28239,7 +28765,7 @@ fn a_move_recorded_outside_the_sync_pass_marks_the_scheduler_dirty() {
     );
     host.start();
     // Establish the baseline with only the startup window present.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     let _ = host.scheduler.take_for_tick();
     desktop
         .state()
@@ -28289,7 +28815,7 @@ fn an_unreadable_live_window_spends_the_bounded_retry_and_fails() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     // The write is already dispatched; the facts needed to read it back now
     // fail, which must still spend the bounded retry.
     desktop
@@ -28297,9 +28823,9 @@ fn an_unreadable_live_window_spends_the_bounded_retry_and_fails() {
         .borrow_mut()
         .unreadable_live_windows
         .insert(WindowId(2));
-    host.sync_windows();
-    host.sync_windows();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.rule_decisions
@@ -28380,7 +28906,7 @@ fn an_unreadable_window_display_spends_the_bounded_retry_and_fails() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert!(host.engine.managed_window_ids().contains(&WindowId(2)));
     let rule = RuleRef {
         index: 1,
@@ -28440,7 +28966,7 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
         .push(scripted_window(2));
     desktop.state().borrow_mut().displays[0].spaces = None;
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     let decision = host.rule_decisions.get(WindowId(2)).unwrap();
     assert_eq!(decision.application(), Some(RuleApplication::Deferred));
     assert!(
@@ -28463,7 +28989,7 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
             kind: SpaceType::UserDesktop,
         },
     ]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.rule_decisions
             .get(WindowId(2))
@@ -28503,7 +29029,7 @@ fn a_failed_space_and_floating_action_rolls_the_floating_override_back() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         rule_application(&host, WindowId(2)),
@@ -28516,7 +29042,7 @@ fn a_failed_space_and_floating_action_rolls_the_floating_override_back() {
     );
 
     // The next classification is the classifier's, not the rule's.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
 }
 
@@ -28538,7 +29064,7 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.rule_decisions
             .get(WindowId(2))
@@ -28561,7 +29087,7 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.rule_decisions
@@ -28605,7 +29131,7 @@ fn a_background_space_window_never_gets_a_decision_or_first_seen_claim() {
         state.window_spaces.insert(WindowId(2), vec![SpaceId(2)]);
         state.window_spaces.insert(WindowId(3), vec![SpaceId(1)]);
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
         !host.rule_decisions.contains(WindowId(2)),
@@ -28643,7 +29169,7 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2), SpaceId(1)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.rule_decisions
             .get(WindowId(2))
@@ -28659,7 +29185,7 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_ne!(
         host.rule_decisions
@@ -28681,7 +29207,7 @@ fn a_follow_verification_failure_restores_the_source_space() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // A confirmed move is already committed; only the follow verification
     // fails because the live membership read does not answer.
@@ -28749,7 +29275,7 @@ fn rules_explain_reports_the_matched_rule_and_matches_the_dump() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     let explain = host.explain_rule_window(WindowId(2));
     assert_eq!(explain.exists, Some(true));
@@ -28810,7 +29336,7 @@ fn rules_explain_distinguishes_no_match_unmanaged_not_found_and_unreadable() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // A window that existed at startup was never adopted: the Decision says
     // so, and `status --windows` prints the same terminal state.
@@ -28903,13 +29429,13 @@ fn moved_window_host(
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.engine.window_space(WindowId(2)),
         Some(SpaceId(2)),
@@ -28979,8 +29505,8 @@ fn rules_undo_moves_a_rule_moved_window_back_and_clears_its_state() {
     );
 
     // The still-matching rule must not move the window straight back.
-    host.sync_windows();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves.len(),
         moves_after_first
@@ -29079,7 +29605,7 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     // adoptExisting=false leaves the pre-existing window unadopted.
     assert_eq!(
         host.rule_decisions.get(WindowId(2)),
@@ -29100,8 +29626,8 @@ fn rules_undo_works_on_a_fresh_host_and_still_matching_rule() {
     // The rule still matches the window, but the terminal Undone state keeps
     // it from moving again after the reconcile adopts the visible Space.
     let moves = desktop.state().borrow().space_moves.len();
-    host.sync_windows();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), moves);
     assert_eq!(host.engine.window_space(WindowId(2)), Some(SpaceId(1)));
 }
@@ -29127,7 +29653,7 @@ fn rules_undo_clears_a_rule_class_override_without_moving_the_window() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.engine.rule_class_override(WindowId(2)),
         Some(WindowClass::Floating)
@@ -29164,7 +29690,7 @@ fn adopt_existing_true_adopts_a_visible_startup_window_once() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // The window existed before the daemon started, and the rule dispatched a
     // move for it exactly like it would for a new window.
@@ -29193,7 +29719,7 @@ fn adopt_existing_true_adopts_a_visible_startup_window_once() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
@@ -29201,8 +29727,8 @@ fn adopt_existing_true_adopts_a_visible_startup_window_once() {
     assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(2)));
 
     // One Decision, never replayed: later ticks do not dispatch again.
-    host.sync_windows();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 
     let explain = host.explain_rule_window(WindowId(1));
@@ -29233,7 +29759,7 @@ fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // The safe default: an existing window never enters the rule pipeline.
     assert_eq!(
@@ -29257,7 +29783,7 @@ fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
         .borrow_mut()
         .windows
         .push(scripted_window(2));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.engine.rule_class_override(WindowId(2)),
         Some(WindowClass::Ignored)
@@ -29298,7 +29824,7 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine.rule_class_override(WindowId(1)),
@@ -29340,7 +29866,7 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
         // visible; ADR-0034 gives it current facts at that point.
         state.windows[1].window.is_on_screen = true;
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.rule_decisions.get(WindowId(2)),
         Some(&RuleDecision::NotAdopted)
@@ -29383,7 +29909,7 @@ fn adopt_existing_true_defers_a_minimized_startup_window_without_waking_it() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),
@@ -29411,7 +29937,7 @@ fn adopt_existing_true_defers_a_minimized_startup_window_without_waking_it() {
         state.windows[0].is_minimized = false;
         state.windows[0].window.is_on_screen = true;
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))]
@@ -29421,12 +29947,12 @@ fn adopt_existing_true_defers_a_minimized_startup_window_without_waking_it() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves.len(),
         1,
@@ -29458,7 +29984,7 @@ fn adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),
@@ -29479,7 +30005,7 @@ fn adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it() {
         let mut state = desktop_state.borrow_mut();
         state.windows[0].is_full_screen = false;
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))]
@@ -29489,12 +30015,12 @@ fn adopt_existing_true_defers_a_fullscreen_startup_window_without_exiting_it() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 }
 
@@ -29539,7 +30065,7 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Deferred)
@@ -29556,7 +30082,7 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         state.displays[0].current_space = Some(SpaceId(1));
         state.current_space = SpaceId(1);
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))],
@@ -29568,13 +30094,13 @@ fn a_fullscreen_startup_window_retries_after_leaving_its_fullscreen_space() {
         .borrow_mut()
         .window_spaces
         .insert(WindowId(1), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Applied)
     );
     assert_eq!(host.engine.window_space(WindowId(1)), Some(SpaceId(2)));
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(desktop.state().borrow().space_moves.len(), 1);
 }
 
@@ -29611,7 +30137,7 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
         !host.rule_decisions.contains(WindowId(1)) && !host.rule_decisions.contains(WindowId(2)),
@@ -29634,7 +30160,7 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
         state.window_spaces.insert(WindowId(1), vec![SpaceId(2)]);
         state.window_spaces.insert(WindowId(2), vec![SpaceId(1)]);
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         host.rule_decisions.get(WindowId(1)),
         Some(&RuleDecision::NotAdopted)
@@ -29674,7 +30200,7 @@ fn adopt_existing_true_defers_a_hidden_startup_window_until_it_is_unhidden() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),
@@ -29692,7 +30218,7 @@ fn adopt_existing_true_defers_a_hidden_startup_window_until_it_is_unhidden() {
         state.windows[0].is_hidden = false;
         state.windows[0].window.is_on_screen = true;
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         desktop.state().borrow().space_moves,
         vec![(vec![WindowId(1)], SpaceId(2))]
@@ -29723,7 +30249,7 @@ fn a_user_move_during_a_deferred_startup_adoption_wins() {
         )]),
     );
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
         decision_application(&host, WindowId(1)),
         Some(RuleApplication::Deferred)
@@ -29738,7 +30264,7 @@ fn a_user_move_during_a_deferred_startup_adoption_wins() {
         state.windows[0].is_minimized = false;
         state.windows[0].window.is_on_screen = true;
     }
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         decision_application(&host, WindowId(1)),
@@ -29772,7 +30298,7 @@ fn rule_diagnostics_emit_one_line_per_episode_and_never_a_title() {
     let mut fullscreen = scripted_window(2);
     fullscreen.is_full_screen = true;
     desktop.state().borrow_mut().windows.push(fullscreen);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
@@ -29781,13 +30307,13 @@ fn rule_diagnostics_emit_one_line_per_episode_and_never_a_title() {
         .find(|window| window.id() == WindowId(2))
         .unwrap()
         .is_full_screen = false;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     desktop
         .state()
         .borrow_mut()
         .window_spaces
         .insert(WindowId(2), vec![SpaceId(2)]);
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     // Episode 2: a move that never confirms ends in exactly one failure.
     desktop
@@ -29796,11 +30322,11 @@ fn rule_diagnostics_emit_one_line_per_episode_and_never_a_title() {
         .windows
         .push(scripted_window(3));
     for _ in 0..3 {
-        host.sync_windows();
+        host.sync_windows(spool_domain::PassOrigin::Background);
     }
     // Repeated ticks add no diagnostic.
-    host.sync_windows();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     let decisions = rule_diagnostics(&diagnostics);
     let rendered = decisions
@@ -29986,7 +30512,7 @@ fn a_deferred_window_that_becomes_writable_in_the_rule_target_space_is_applied()
     // container and the setup itself never dispatches the rule's move.
     let mut host = host_with_scripted_rules(scenario, RuleSet::empty());
     host.start();
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(1)), (true, false));
     host.set_rule_set(startup_rule_set(vec![rule]));
 
@@ -30269,7 +30795,7 @@ fn leaving_fullscreen_readopts_the_window_and_leaves_the_sibling_alone() {
         kind: SpaceType::UserDesktop,
     }]);
     world.borrow_mut().displays = displays;
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine.window_space(returning),
@@ -30324,7 +30850,7 @@ fn a_fullscreen_active_display_never_becomes_the_engine_current_space() {
     host.engine.ensure_space(SpaceId(2));
     host.engine.switch_space(SpaceId(2));
 
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine.current_space(),
@@ -30397,7 +30923,7 @@ fn a_non_resizable_window_never_enters_the_window_chain() {
 
     // A real seeded Space is laid out next; the fixed window must receive no
     // write, and the chain must not shrink when classification reads it.
-    host.sync_windows();
+    host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
         host.engine

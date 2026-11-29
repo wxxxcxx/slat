@@ -1134,6 +1134,106 @@ mod tests {
         );
     }
 
+    /// Ticket 05: one window can sit in both suppression owners at once — a
+    /// Split Handle drag covering a window that is also mid-transition. The
+    /// aspect-drift request is deferred once and diagnosed exactly once: the
+    /// drag reason wins and the transition owner adds no second line. When the
+    /// drag ends, the transition owner still owns the suppression.
+    #[test]
+    fn a_window_in_both_suppression_owners_reports_one_diagnostic() {
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let writer = RecordingWriter::default();
+        let writes = writer.writes.clone();
+        let diagnostics = RecordingDiagnostics::default();
+        let events = diagnostics.0.clone();
+        let mut managed = ManagedStandIns::new(
+            Box::new(Presenter::default()),
+            Box::new(runtime.clone()),
+            Box::new(writer),
+            Box::new(spool_testkit::ScriptedDesktop::default()),
+            Box::new(spool_testkit::ScriptedDesktop::default()),
+            Box::new(diagnostics),
+        );
+        let window_id = WindowId(59);
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        let both = BTreeSet::from([window_id]);
+        managed.set_resize_parking_suppressed(&both);
+        managed.set_transition_resize_parking_suppressed(&both);
+        let request = SnapshotWorkerEvent::ResizeRequest {
+            window_id,
+            generation,
+            frame: Rect::new(1919.0, 1079.0, 800.0, 400.0),
+        };
+        runtime.borrow().events.borrow_mut().push(request.clone());
+        managed.drain_events();
+
+        assert!(
+            writes.borrow().is_empty(),
+            "a window under either owner is never parked"
+        );
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[(window_id, generation, ResizeCompletion::Deferred)],
+            "the request is deferred exactly once"
+        );
+        let suppression: Vec<String> = events
+            .borrow()
+            .iter()
+            .filter(|event| {
+                event
+                    .message
+                    .starts_with("stand-in resize parking suppressed during")
+            })
+            .map(|event| {
+                format!(
+                    "{}|{}",
+                    event.fields.get("reason").map(String::as_str).unwrap_or(""),
+                    event.fields.get("window").map(String::as_str).unwrap_or("")
+                )
+            })
+            .collect();
+        assert_eq!(
+            suppression,
+            &["splitHandleDrag|59".to_string()],
+            "two owners, one diagnostic: the drag reason wins and nothing is double-counted"
+        );
+
+        // Ending the drag does not lift the transition owner's suppression.
+        managed.set_resize_parking_suppressed(&BTreeSet::new());
+        runtime.borrow().events.borrow_mut().push(request.clone());
+        managed.drain_events();
+        assert!(
+            writes.borrow().is_empty(),
+            "the still-animating window's request stays suppressed"
+        );
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[
+                (window_id, generation, ResizeCompletion::Deferred),
+                (window_id, generation, ResizeCompletion::Deferred)
+            ],
+            "each request is deferred once, still never completed"
+        );
+
+        managed.set_transition_resize_parking_suppressed(&BTreeSet::new());
+        runtime.borrow().events.borrow_mut().push(request);
+        managed.drain_events();
+        assert!(
+            writes
+                .borrow()
+                .iter()
+                .any(|(_, written, _)| *written == window_id),
+            "once both owners release, the request is written again"
+        );
+    }
+
     #[test]
     fn a_deferred_resize_never_wakes_a_dismissed_standin() {
         let runtime = Rc::new(RefCell::new(Runtime::default()));

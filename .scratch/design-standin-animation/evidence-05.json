@@ -1,0 +1,72 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/design-standin-animation/issues/05-reconcile-and-display-entries.md",
+  "outcome": "PASS",
+  "runtime_commit": "c30799c2487a41f430dde58f06c0f1c1699d18fb",
+  "note": "Ticket 05: the settled layout pass gained two animating PassOrigin facts (Manual Reconcile and display reflow) threaded from the reconcile entry into apply_layout_for. The visible-Space changed windows of a manual reconcile or a display topology change now begin stand-in timelines under the existing TimelineAnim strategy; startup, event-driven reconcile, rule moves, space-switch tails and layer toggles stay Background, so an event storm produces no animation noise. Parked rescue and restore stay instant (direct writes, never through LayoutPresentation). The drag and transition ResizeRequest suppression owners report one diagnostic when both mark the same window. The review closeout folds the ADR-0042/spec wording fixes and the strengthened invisible-Space test into the runtime commit (the window now really enters the pass, with a visible-Space animation control arm); deterministic counts are unchanged. All changes are deterministic; no real-machine run was executed in this ticket.",
+  "profiles": {},
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "354 passed (base 353 + 1 new: only_commands_manual_reconcile_and_display_reflow_begin_animations); existing assertions unmodified"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "614 passed (base 606 + 8 new: a_manual_reconcile_animates_the_corrected_window_and_lands_once / a_converged_manual_reconcile_presents_nothing / a_no_change_event_storm_presents_nothing / a_manual_reconcile_leaves_an_invisible_spaces_window_untouched / a_display_change_animates_the_surviving_displays_reflow / a_display_change_rescues_a_parked_window_without_a_layout_timeline / only_animating_origins_begin_a_new_timeline / a_window_in_both_suppression_owners_reports_one_diagnostic); existing assertions unmodified except the invisible-Space test strengthened in the review closeout"
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "325 passed; no platform code touched"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "exit 0; workspace, IPC, ledger and document contracts green"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS",
+      "detail": "formatted and clean"
+    }
+  ],
+  "runs": [],
+  "manual_observations": [
+    {
+      "check": "deterministic: a_manual_reconcile_animates_the_corrected_window_and_lands_once proves cover-at-drift, one park, no real write mid-animation, one two-leg landing on the slot target, cover leaves",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_converged_manual_reconcile_presents_nothing and a_no_change_event_storm_presents_nothing prove zero present calls when the changed set is empty (effect-skip)",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_manual_reconcile_leaves_an_invisible_spaces_window_untouched proves no stand-in action or write for an invisible Space whose window really enters the pass (display Space filter disabled), while a visible-Space drift animates in the same test as control",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_display_change_animates_the_surviving_displays_reflow proves the surviving display's reflow covers, parks and lands once",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_display_change_rescues_a_parked_window_without_a_layout_timeline proves the parked rescue re-anchors by direct placement and never joins the animating set",
+      "status": "PASS"
+    },
+    {
+      "check": "deterministic: a_window_in_both_suppression_owners_reports_one_diagnostic proves the drag and transition suppression owners emit one diagnostic for a doubly-suppressed window",
+      "status": "PASS"
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base": 353,
+    "spool-domain_tests_now": 354,
+    "spool-daemon_tests_base": 606,
+    "spool-daemon_tests_now": 614,
+    "spool-platform_tests_base": 325,
+    "spool-platform_tests_now": 325,
+    "explanation": "Counts are the rtk cargo-test summary lines on runtime commit bfb40819 (based on main 33d2fa74). Delta is +1 domain and +8 daemon; no existing test was removed, renamed, or had its assertions weakened."
+  },
+  "real_machine": "pending-human: display-change reflow smoothness is registered 待人工验收 under ticket 09; no real-machine run was executed in this ticket."
+}

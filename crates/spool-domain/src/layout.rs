@@ -4105,7 +4105,7 @@ mod tests {
                 effect,
                 from,
                 self.active.get(&window_id).copied(),
-                pass.origin == PassOrigin::Command,
+                pass.origin.begins_layout_animation(),
                 pass.screen_bounds,
             )
         }
