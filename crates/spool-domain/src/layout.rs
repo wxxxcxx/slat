@@ -2265,7 +2265,6 @@ pub fn apply_interactive_preview_with_transitions(
                             None,
                             &mut report,
                         );
-                        report.errors += 1;
                     }
                 }
             }
@@ -3855,7 +3854,6 @@ mod tests {
         );
 
         assert!(begins.is_empty(), "a refused park starts no timeline");
-        assert!(report.errors > 0, "the refusal is diagnosed, never silent");
         let messages: Vec<_> = fixture
             .diagnostics
             .events
@@ -3863,11 +3861,17 @@ mod tests {
             .iter()
             .map(|event| event.message.clone())
             .collect();
+        let refused = messages
+            .iter()
+            .filter(|message| *message == "transition park write refused")
+            .count();
         assert!(
-            messages
-                .iter()
-                .any(|message| message == "transition park write refused"),
-            "the park refusal is reported: {messages:?}"
+            refused > 0,
+            "the refusal is diagnosed, never silent: {messages:?}"
+        );
+        assert_eq!(
+            report.errors, refused,
+            "each refused park is counted exactly once — one error per emitted diagnostic"
         );
     }
 

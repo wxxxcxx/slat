@@ -312,7 +312,7 @@ Agent 读取返回的 `human-instructions.md`，完成自己能够执行的布�
 - Granularity：One temporary daemon fixture proves the two isolation directions together: a real handle-originated Slot Drag must swap and lay out exactly once, and a native drag that crosses another Slot must stay unowned. Splitting them would run two fixtures without proving the same daemon input path distinguishes the two gestures.
 
 - Method：用三个 helper window 启动临时 production daemon，先 `layout profileSet` 写入非默认 Slot Profile 并等待链/profile 稳定；从聚焦 Slot 的 24x18 Slot Drag Handle 中心拖到另一个 Slot 中心松手；然后分别从原生标题栏与内容区域开始，拖过一个不同 Slot 后松手。逐项读取 `tree`、`status`、`profiles.json` 与 debug-only daemon 日志。
-- Pass：Slot Drag 只交换源/目标 Slot 内容，其他 Window Chain 项、Slot Profile 与槽位几何不变；Focus 仍是被拖动的源 WindowID，daemon 继续保持响应；提交恰好产生一次 interactive layout，且其呈现只涉及源/目标两个窗口——默认动画开时表现为 `begins=2`（替身过渡），`layoutTransitionAnimation=false` 时表现为 `written=2`（instant 写），二选一即为通过。松手后目标处没有残留 overlay。原生标题栏/内容拖动产生零 interactive layout、零 Slot Drag/Split Handle arm，链/profile/focus 不变。缺少 accessibility 或 input-monitoring 时为 `BLOCKED`，不得写成 `PASS`。
+- Pass：Slot Drag 只交换源/目标 Slot 内容，其他 Window Chain 项、Slot Profile 与槽位几何不变；Focus 仍是被拖动的源 WindowID，daemon 继续保持响应；提交恰好产生一次 interactive layout，且其呈现只涉及源/目标两个窗口——默认动画开时表现为 `begins=2`（替身过渡），`layoutTransitionAnimation=false` 时表现为 `written=2`（instant 写）；探针从 daemon 加载的配置读取该开关并只接受与之对应的形状，不符即失败。松手后目标处没有残留 overlay。原生标题栏/内容拖动产生零 interactive layout、零 Slot Drag/Split Handle arm，链/profile/focus 不变。缺少 accessibility 或 input-monitoring 时为 `BLOCKED`，不得写成 `PASS`。
 - Evidence boundary：本 case 用调试构建的 `probe pointer event` 与 `probe interactive layout` 诊断证明“未 arm”与“恰好一次布局”；替身过渡的平滑观感由 ticket 09 的真机项统一验收，本 case 不替代它，也不覆盖 Chrome 标签转移。
 
 ### RM-FOCUS-001 — Focus, focus backdrop, and floating layer

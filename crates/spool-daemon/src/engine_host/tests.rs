@@ -7290,6 +7290,145 @@ fn split_handle_drag_follows_through_standins_without_writing_until_the_landing(
     );
 }
 
+/// Ticket 04: a Split Handle MouseUp commit hands a window whose cover the
+/// gesture reused (`parked_from = None`) to the command landing, not the
+/// write-through set — so the commit starts a transition timeline over that
+/// already-standing cover (ADR-0042). The timeline parks the window once,
+/// animates it, and writes its final frame in the two-leg landing before the
+/// cover leaves; the sibling the gesture parked itself still lands instantly
+/// through the write-through set. Pins the second timeline's start, stop and
+/// landing (animation on) — the write-through path alone is covered by
+/// `split_handle_drag_follows_through_standins_without_writing_until_the_landing`.
+#[test]
+fn a_split_handle_landing_starts_a_second_timeline_over_a_reused_cover() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+
+    let start = scripted_first_handle_point(&host);
+    // A cover is already up over leaf 1 (a retained stand-in from an earlier
+    // landing); the gesture reuses it instead of creating and parking anew.
+    let reused_rect = current_layout_targets(&host)[&WindowId(1)];
+    standins.present(WindowId(1), reused_rect, StandInContent::Snapshot(None));
+
+    let writes_at_mouse_down = writer.writes().borrow().len();
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    // The reused-cover window is never parked at MouseDown: only leaf 2 is.
+    let mouse_down_parks: BTreeSet<_> = writer.writes().borrow()[writes_at_mouse_down..]
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .map(|write| write.window_id)
+        .collect();
+    assert_eq!(
+        mouse_down_parks,
+        BTreeSet::from([WindowId(2)]),
+        "only the freshly covered window parks at MouseDown"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 20.0, start.y),
+    });
+    let writes_before_up = writer.writes().borrow().len();
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 20.0, start.y),
+    });
+    let targets = current_layout_targets(&host);
+
+    // Start: the commit begins a timeline for the reused-cover window only
+    // (the sibling writes through instantly), parking it once more.
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "layout transitions begun"
+                && event.fields.get("windows").map(String::as_str) == Some("1")
+        }),
+        "the commit begins a timeline for the reused-cover window: {:?}",
+        diagnostics.events().borrow()
+    );
+    let commit_writes = writer.writes().borrow()[writes_before_up..].to_vec();
+    let visible = host.target_display().unwrap().visible_frame;
+    let window_one_writes: Vec<_> = commit_writes
+        .iter()
+        .filter(|write| write.window_id == WindowId(1))
+        .collect();
+    assert_eq!(
+        window_one_writes.len(),
+        1,
+        "the new timeline parks the reused-cover window exactly once: {commit_writes:?}"
+    );
+    let parked = window_one_writes[0]
+        .frame
+        .expect("the timeline's park carries a frame");
+    let inside = parked.origin.x >= visible.origin.x
+        && parked.origin.y >= visible.origin.y
+        && parked.origin.x + parked.size.width <= visible.origin.x + visible.size.width
+        && parked.origin.y + parked.size.height <= visible.origin.y + visible.size.height;
+    assert!(
+        !inside,
+        "the timeline parks the reused-cover window offscreen: {parked:?} vs {visible:?}"
+    );
+    assert_ne!(
+        Some(parked),
+        Some(targets[&WindowId(1)]),
+        "the reused-cover window is not written to its target before the timeline lands"
+    );
+    assert!(
+        commit_writes.iter().any(|write| {
+            write.window_id == WindowId(2) && write.frame == Some(targets[&WindowId(2)])
+        }),
+        "the write-through sibling lands its final frame at once: {commit_writes:?}"
+    );
+
+    // Running: the second timeline presents the window mid-flight, cover up.
+    let presents_before_tick = standins.presentations.borrow().len();
+    host.advance_transitions_by(100);
+    assert!(
+        standins.presentations.borrow().len() > presents_before_tick,
+        "the second timeline has not started presenting"
+    );
+    assert!(
+        standins.presented_windows().contains(&WindowId(1)),
+        "the reused cover rides its timeline"
+    );
+
+    // Stop and land: the two-leg landing writes the final frame, then the
+    // cover leaves.
+    host.advance_transitions_by(200);
+    assert!(
+        !standins.presented_windows().contains(&WindowId(1)),
+        "the cover leaves after its timeline lands"
+    );
+    let landing_places: Vec<_> = writer
+        .writes()
+        .borrow()
+        .iter()
+        .filter(|write| {
+            write.kind == spool_testkit::ScriptedWriteKind::Place && write.window_id == WindowId(1)
+        })
+        .cloned()
+        .collect();
+    let last = landing_places
+        .last()
+        .expect("the timeline lands the reused-cover window");
+    assert_eq!(
+        last.frame,
+        Some(targets[&WindowId(1)]),
+        "the landing writes the window's final frame"
+    );
+}
+
 /// Ticket 08: a refused offscreen resize leg stops the two-leg placement —
 /// the placement never runs, the cover stays up (ADR-0021: the stand-in is
 /// the only visible surface over the container), and the sibling still lands
