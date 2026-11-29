@@ -32119,16 +32119,15 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     );
 }
 
-/// Ticket 07's revised cancel semantics: a gesture canceled while it owns
-/// taken-over windows (Space leaves, application terminates, daemon stops)
-/// restores the frame each window showed before the transition first covered
-/// it — not the in-between transition frame and not the drag preview — then
-/// withdraws the covers.
+/// Ticket 07 review (H2): a gesture canceled while it owns taken-over windows
+/// (Space leaves, application terminates, daemon stops) lands each window on
+/// the newest layout target — a cancel is not a rollback (ADR-0032,
+/// ADR-0041) — not on the transition's in-between frame and not on the frame
+/// from before the animation. The covers leave after the landing.
 #[test]
-fn a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame() {
+fn a_canceled_drag_lands_taken_over_windows_on_their_newest_target() {
     let scenario = scripted_scenario(&[1, 2]);
     let writer = scenario.writer.clone();
-    let desktop_state = scenario.desktop.state();
     let standins = RecordingEngineStandIns::default();
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_config(
@@ -32139,12 +32138,6 @@ fn a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame() {
     host.start();
     host.engine.set_focused_window(Some(WindowId(1)));
     let _ = host.scheduler.take_for_tick();
-    let pre_animation_frames: BTreeMap<_, _> = desktop_state
-        .borrow()
-        .windows
-        .iter()
-        .map(|live| (live.id(), live.frame.unwrap()))
-        .collect();
     writer.writes().borrow_mut().clear();
 
     assert!(matches!(
@@ -32165,6 +32158,9 @@ fn a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame() {
         point: Point::new(start.x + 10.0, start.y),
     });
     assert!(host.presentation.is_idle(), "precondition: both released");
+    // The drag moved the Split, so the newest target is the ratio the gesture
+    // committed, not the swap target the transition was flying toward.
+    let targets = current_layout_targets(&host);
 
     let writes_before_cancel = writer.writes().borrow().len();
     host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
@@ -32174,23 +32170,23 @@ fn a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame() {
     assert_eq!(
         restores.len(),
         2,
-        "one restore per taken-over window: {restores:?}"
+        "one landing per taken-over window: {restores:?}"
     );
     for restore in restores {
         assert_eq!(
             restore.kind,
             spool_testkit::ScriptedWriteKind::Place,
-            "the restore is an on-screen placement"
+            "the cancel lands through an on-screen placement"
         );
         assert_eq!(
             restore.frame,
-            Some(pre_animation_frames[&restore.window_id]),
-            "the restore writes the frame from before the animation, not the transition's in-between frame"
+            Some(targets[&restore.window_id]),
+            "the cancel lands the newest layout target, not the pre-animation frame"
         );
     }
     assert!(
         standins.presented_windows().is_empty(),
-        "the taken-over covers leave after their restores"
+        "the taken-over covers leave after their landings"
     );
     assert_eq!(
         standins.resize_parking_suppressed.borrow().last(),
@@ -32199,10 +32195,86 @@ fn a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame() {
     );
     assert!(
         diagnostics.events().borrow().iter().any(|event| {
-            event.message
-                == "layout transitions restored their pre-animation frame after a canceled drag"
+            event.message == "layout transitions landed their newest target after a canceled drag"
         }),
-        "the pre-animation restore is announced, never silent"
+        "the cancel landing is announced, never silent"
+    );
+}
+
+/// Ticket 07 review (H1): a cancel caused by a Space leaving addresses
+/// windows `AXWindows` no longer lists, so the on-screen placement answers
+/// `WindowNotFound`. The landing retries through the off-Space locator: the
+/// real window is put back and the cover leaves instead of staying up over a
+/// stale Error.
+#[test]
+fn a_canceled_drag_restores_off_space_windows_through_the_off_space_locator() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    let targets = current_layout_targets(&host);
+    host.advance_transitions_by(100);
+    let start = scripted_first_handle_point(&host);
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert!(host.presentation.is_idle(), "precondition: both released");
+    // The Space the gesture lives on just left the visible set: the same
+    // windows are still reachable, but not through `AXWindows`.
+    writer.hide_from_visible_space(WindowId(1));
+    writer.hide_from_visible_space(WindowId(2));
+
+    let writes_before_cancel = writer.writes().borrow().len();
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+
+    let writes = writer.writes().borrow().clone();
+    let restores = &writes[writes_before_cancel..];
+    assert_eq!(
+        restores.len(),
+        2,
+        "one off-Space landing per taken-over window: {restores:?}"
+    );
+    for restore in restores {
+        assert_eq!(
+            restore.kind,
+            spool_testkit::ScriptedWriteKind::OffSpacePlace,
+            "the off-space window is reached through the bounded locator: {restores:?}"
+        );
+        assert_eq!(
+            restore.frame,
+            Some(targets[&restore.window_id]),
+            "the off-Space landing still writes the newest layout target"
+        );
+    }
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the off-Space landing"
+    );
+    assert!(
+        !diagnostics
+            .events()
+            .borrow()
+            .iter()
+            .any(|event| event.message == "split handle drag restore write refused"),
+        "the off-Space fallback is not a refused write"
     );
 }
 
@@ -32273,6 +32345,299 @@ fn a_split_handle_drag_release_without_movement_lands_taken_over_windows_once() 
     assert!(
         standins.presented_windows().is_empty(),
         "the covers leave after the landing"
+    );
+    assert!(
+        host.presentation.is_idle(),
+        "no timeline outlives the gesture"
+    );
+}
+
+/// Ticket 07 review (S1): a command issued while the Split Handle drag owns
+/// the cascade must not begin a second presentation clock. The gesture's park
+/// write was refused, so the real window is still on screen and the pass would
+/// otherwise answer `Begin`; the suppressed timeline leaves the follow cover
+/// as the only clock, and MouseUp leaves no timeline behind.
+#[test]
+fn a_command_during_a_split_handle_drag_begins_no_second_timeline() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+
+    // The MouseDown park write for window 1 fails: its cover stays over the
+    // still-visible real window, which is exactly the precondition under which
+    // a later pass reads an on-screen `from` and would begin a timeline.
+    writer.reject_window(WindowId(1));
+    let start = scripted_first_handle_point(&host);
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert_eq!(
+        host.split_handle_drag_standins
+            .keys()
+            .copied()
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from([WindowId(1), WindowId(2)]),
+        "precondition: the gesture covers the cascade"
+    );
+    writer.clear_rejection();
+
+    let writes_before_command = writer.writes().borrow().len();
+    assert_eq!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Grow
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    );
+    assert!(
+        host.presentation.is_idle(),
+        "the command begins no timeline on a follow-owned window"
+    );
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "layout transitions suppressed for the split handle drag follow clock"
+                && event
+                    .fields
+                    .get("windows")
+                    .is_some_and(|windows| windows.split(',').any(|id| id == "1"))
+        }),
+        "the suppression is announced, never silent"
+    );
+    let command_writes = writer.writes().borrow()[writes_before_command..].to_vec();
+    assert!(
+        command_writes.iter().any(|write| {
+            write.window_id == WindowId(1) && write.kind == spool_testkit::ScriptedWriteKind::Park
+        }),
+        "the pass still parks the taken-over window behind its cover: {command_writes:?}"
+    );
+
+    // No timeline exists, so a full transition duration presents nothing.
+    let presentations_before_tick = standins.presentations.borrow().len();
+    host.advance_transitions_by(1000);
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_before_tick,
+        "no suppressed timeline presents after the command"
+    );
+
+    // The follow clock is the only presenter: one present per covered window,
+    // zero real-window writes.
+    let writes_before_follow = writer.writes().borrow().len();
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    assert_eq!(
+        standins.presentations.borrow().len(),
+        presentations_before_tick + 2,
+        "the follow tick presents each covered window once"
+    );
+    assert_eq!(
+        writer.writes().borrow().len(),
+        writes_before_follow,
+        "the follow tick writes no real window"
+    );
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: Point::new(start.x + 10.0, start.y),
+    });
+    assert!(
+        host.presentation.is_idle(),
+        "no timeline outlives the gesture"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the landing"
+    );
+}
+
+/// Ticket 07 review (S2): a taken-over window whose layout effect parks its
+/// real window (proxy state) must keep that parking. The cancel writes no
+/// on-screen placement for it and leaves the cover as the proxy's own
+/// presentation (ADR-0040:63), instead of pulling the real window to the front
+/// and withdrawing the cover.
+#[test]
+fn a_canceled_drag_keeps_a_proxy_windows_cover_and_parked_frame() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let diagnostics = scenario.diagnostics.clone();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+
+    assert!(matches!(
+        host.execute(EngineCommand::Swap(FocusDirection::Right)),
+        EngineCommandResult::Swapped {
+            outcome: ContainerSwapOutcome::Swapped { .. }
+        }
+    ));
+    host.advance_transitions_by(100);
+    let start = scripted_first_handle_point(&host);
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert!(host.presentation.is_idle(), "precondition: both released");
+
+    // A mid-drag command narrows window 1 below its minimum: the layout now
+    // parks it as a Snapshot Proxy while the gesture still owns its cover.
+    desktop_state.borrow_mut().limits.insert(
+        WindowId(1),
+        WindowLimits::from_sizes(Some(spool_domain::Size::new(900.0, 100.0)), None),
+    );
+    assert!(matches!(
+        host.execute(EngineCommand::AdjustLayoutRatio(
+            spool_domain::LayoutRatioAction::Shrink
+        )),
+        EngineCommandResult::SlotProfileEdited {
+            outcome: spool_domain::SlotProfileEditOutcome::Applied,
+        }
+    ));
+    let space = host.engine.window_space(WindowId(1)).unwrap();
+    assert!(
+        host.engine
+            .layout_memory_for_space(space)
+            .unwrap()
+            .parks_real_window(WindowId(1)),
+        "precondition: the layout parks window 1 as a proxy"
+    );
+
+    let writes_before_cancel = writer.writes().borrow().len();
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::new());
+    let writes = writer.writes().borrow().clone();
+    assert!(
+        !writes[writes_before_cancel..]
+            .iter()
+            .any(|write| write.window_id == WindowId(1)
+                && matches!(
+                    write.kind,
+                    spool_testkit::ScriptedWriteKind::Place
+                        | spool_testkit::ScriptedWriteKind::OffSpacePlace
+                )),
+        "the cancel never pulls the proxy's real window on screen: {:?}",
+        &writes[writes_before_cancel..]
+    );
+    assert!(
+        standins.presented_windows().contains(&WindowId(1)),
+        "the proxy cover stays as the layout's own presentation"
+    );
+    assert!(
+        diagnostics.events().borrow().iter().any(|event| {
+            event.message == "split handle drag covers retained for the layout's proxy state"
+        }),
+        "the retained proxy cover is announced, never silent"
+    );
+}
+
+/// Ticket 07 review (S9): the landing-skip takeover branch. A manual reconcile
+/// corrects a drifted window — its remembered effect already equals the target
+/// — and a drag takes the timeline over and releases without moving. The
+/// interactive landing skips the write (`Skipped(AlreadyAtTarget)`), so the
+/// withdrawal path puts the parked real window on the layout target once.
+#[test]
+fn a_skipped_takeover_landing_restores_the_parked_window_to_the_layout_target() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        LayoutConfig::default(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.set_focused_window(Some(WindowId(1)));
+    let _ = host.scheduler.take_for_tick();
+
+    // Drift window 1 away from its slot; the reconcile animation corrects it.
+    let target = {
+        let mut state = desktop_state.borrow_mut();
+        let live = state
+            .windows
+            .iter_mut()
+            .find(|window| window.id() == WindowId(1))
+            .unwrap();
+        let slot = live.frame.unwrap();
+        live.frame = Some(Rect::new(
+            slot.origin.x + 60.0,
+            slot.origin.y,
+            slot.size.width,
+            slot.size.height,
+        ));
+        slot
+    };
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    assert_eq!(
+        host.presentation.animated_windows(),
+        BTreeSet::from([WindowId(1)]),
+        "precondition: the reconcile animates the corrected window"
+    );
+
+    let start = scripted_first_handle_point(&host);
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert!(
+        host.presentation.is_idle(),
+        "the gesture took the timeline over"
+    );
+
+    let writes_before_mouse_up = writer.writes().borrow().len();
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    let writes = writer.writes().borrow().clone();
+    let landing = &writes[writes_before_mouse_up..];
+    let placements = landing
+        .iter()
+        .filter(|write| {
+            write.window_id == WindowId(1)
+                && matches!(
+                    write.kind,
+                    spool_testkit::ScriptedWriteKind::Place
+                        | spool_testkit::ScriptedWriteKind::OffSpacePlace
+                )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        placements.len(),
+        1,
+        "the skipped takeover window is restored exactly once: {landing:?}"
+    );
+    assert_eq!(
+        placements[0].frame,
+        Some(target),
+        "the restore writes the layout target, not the pre-animation frame"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the covers leave after the restore"
     );
     assert!(
         host.presentation.is_idle(),

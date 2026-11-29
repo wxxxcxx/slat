@@ -161,8 +161,8 @@ impl TransitionScheduler {
     /// Hand `window`'s timeline to the pointer's follow clock (ticket 07):
     /// the timeline leaves without landing and the caller gets the frame the
     /// window showed before the animation first covered it. The follow clock
-    /// owns the presentation from here, so a canceled gesture can restore
-    /// that frame without replaying the covered path.
+    /// owns the presentation from here; a canceled gesture lands the newest
+    /// layout target and uses this origin only when no target can be read.
     pub fn take_over(&mut self, window: WindowId) -> Option<Rect> {
         self.active.remove(&window).map(|active| active.origin)
     }
@@ -253,8 +253,8 @@ impl InterruptibleLayoutPresentation for TimelineAnim {
     /// Ticket 07: the Split Handle drag takes a cascade window's running
     /// timeline over. The scheduler drops it without landing, so from
     /// MouseDown on the gesture's per-tick presents are the only presentation
-    /// clock on that window; the hand-back's `origin` is the frame a canceled
-    /// gesture restores.
+    /// clock on that window; the hand-back's `origin` is the last-resort frame
+    /// for a cancel that finds no newest target.
     fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<FollowTakeover> {
         self.scheduler
             .take_over(window_id)

@@ -95,7 +95,7 @@ legacy_declaration_count = 13
 contracts = ["dragreconciletests-1"]
 owner = "20 + 21"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/reconcile.rs dirty-mark and gate-survival tests", "crates/spool-domain/src/observation.rs fact-to-dirty classification tests", "legacy drag-reconcile behavior is superseded by ADR-0017 and the chain-layout phase: ordinary native drags no longer create Spool candidates, Drop Zones, swaps, or drag Dirty Marks; replacement executable evidence is the remaining reconcile/observation suites plus chain-layout 01 native-pass-through validation" ]
+replacement = [ "crates/spool-domain/src/reconcile.rs dirty-mark and gate-survival tests", "crates/spool-domain/src/observation.rs fact-to-dirty classification tests", "legacy drag-reconcile behavior is superseded by ADR-0017 and the chain-layout phase: ordinary native drags no longer create Spool candidates, Drop Zones, swaps, or drag Dirty Marks; replacement executable evidence is the remaining reconcile/observation suites plus chain-layout 01 native-pass-through validation", "crates/spool-daemon/src/engine_host/tests.rs::a_canceled_drag_restores_taken_over_windows_to_their_pre_animation_frame renamed to a_canceled_drag_lands_taken_over_windows_on_their_newest_target (ticket 07 review: canceled drags land the newest layout target, ADR-0032/ADR-0041)" ]
 evidence = [ "cargo test -p spool-domain reconcile::tests", "cargo test -p spool-domain observation::tests", "cargo test -p spool-daemon engine_host::tests", "cargo test -p spool-platform system_observation::tests" ]
 coverage_retained = false
 

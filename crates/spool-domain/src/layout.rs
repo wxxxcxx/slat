@@ -2067,14 +2067,17 @@ pub struct TransitionInterruption {
 /// (ticket 07).
 ///
 /// The timeline leaves without landing: the Split Handle gesture owns the
-/// window's presentation from the frame the stand-in shows now, and a
-/// canceled gesture restores the frame the window showed before the animation
-/// first covered it (the ticket's revised cancel semantics).
+/// window's presentation from the frame the stand-in shows now. A canceled
+/// gesture lands the window on the newest layout target — a cancel is not a
+/// rollback (ADR-0032, ADR-0041) — and falls back to the frame the window
+/// showed before the animation first covered it only when no newest target can
+/// be read.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FollowTakeover {
     pub window_id: WindowId,
     /// The frame the real window showed before the animation first covered
-    /// it, preserved across re-targets. A canceled gesture restores it.
+    /// it, preserved across re-targets. A canceled gesture never returns here
+    /// while the layout still holds a target.
     pub origin: Rect,
 }
 

@@ -1004,6 +1004,41 @@ where
             .interaction_rect(window_id)
     }
 
+    /// The frame an interactive landing would write for one window now, read
+    /// from the same preview traversal the landing itself uses.
+    ///
+    /// The canceled gesture's takeover branch needs this rather than the
+    /// remembered effect: a running transition has not recorded its target yet
+    /// (memory keeps the pre-animation projection until the landing), so the
+    /// memory answer is the frame ADR-0032 forbids restoring. The preview is
+    /// pure tree geometry plus cached facts, so no live window is read. The
+    /// window's own Space picks the display: a cancel caused by a Space leaving
+    /// still reads the departed Space's geometry, not whatever Space is current
+    /// now.
+    fn latest_landing_target(&self, window_id: WindowId) -> Option<Rect> {
+        let space = self.engine.window_space(window_id)?;
+        let displays = self.desktop.displays().ok()?;
+        let display = spool_domain::owner_display(&displays, space)?;
+        let view = self.engine.view(space)?;
+        let tree = view.spine_tree();
+        let policy = OnScreenTransitionPolicy::new(display.visible_frame, &tree.config);
+        preview_interactive_layout(&tree, display.visible_frame, view.layout_memory(), &policy)
+            .entries
+            .into_iter()
+            .find(|entry| entry.window_id == window_id)
+            .map(|entry| entry.effect.frame())
+    }
+
+    /// Whether the layout's remembered effect for `window_id` parks its real
+    /// window (Snapshot Proxy or Maximize). A gesture must never write such a
+    /// window on screen while the layout wants it parked (ADR-0040:63).
+    fn window_parks_real_window(&self, window_id: WindowId) -> bool {
+        self.engine
+            .window_space(window_id)
+            .and_then(|space| self.engine.layout_memory_for_space(space))
+            .is_some_and(|memory| memory.parks_real_window(window_id))
+    }
+
     /// Puts a drag-parked real window back on its pre-drag frame (ticket 07).
     ///
     /// One `place_interactive` write — the same instant on-screen leg the
@@ -1021,8 +1056,27 @@ where
     /// One restore write to an explicit frame, shared by the gesture's cancel
     /// path, its pre-drag restore, and the transition-takeover landing. A
     /// refusal keeps the cover up and is diagnosed.
+    ///
+    /// `place_interactive` locates the window through `AXWindows`, which lists
+    /// only the Spaces the displays currently show (ticket 07 review, H1). A
+    /// gesture canceled by a Space leaving therefore answers `WindowNotFound`
+    /// for exactly the windows the cancel must put back. `AXWindows` *is* the
+    /// visibility test here — a window it cannot name is by definition not on a
+    /// visible Space — so a `WindowNotFound` retries through the bounded
+    /// off-Space locator (the same instant leg the interrupted-transition
+    /// landing and `restore.rs` use). Any other error is the write's own
+    /// refusal and keeps the cover up.
     fn restore_window_to(&mut self, window_id: WindowId, rect: Rect) -> bool {
-        match self.writer.place_interactive(window_id, rect) {
+        let result = self
+            .writer
+            .place_interactive(window_id, rect)
+            .or_else(|error| match error {
+                spool_domain::WindowWriteError::WindowNotFound(_) => {
+                    self.writer.place_off_space_instant(window_id, rect, false)
+                }
+                other => Err(other),
+            });
+        match result {
             Ok(()) => true,
             Err(error) => {
                 let mut fields = BTreeMap::new();
@@ -1042,25 +1096,52 @@ where
     /// Cancels the gesture's covers: covers this gesture created are
     /// withdrawn after one restore write puts the parked real window back on
     /// its pre-drag frame (ticket 07); reused pre-existing stand-ins go back
-    /// to their pre-drag rect. Covers taken over from a running layout
-    /// transition restore the pre-animation frame instead, then leave — the
-    /// ticket's revised cancel semantics. A refused restore keeps the cover
-    /// and the parked window for the next reconcile. The ratio preview is not
-    /// rolled back (ADR-0022 semantics unchanged).
+    /// to their pre-drag rect. A cover taken over from a running layout
+    /// transition lands the window on the newest layout target instead — a
+    /// canceled gesture is not a rollback (ADR-0032, ADR-0041 decision; the
+    /// earlier revised ticket wording was the design round's mistake) — and
+    /// only falls back to the pre-animation frame when no target can be read,
+    /// exactly as the interrupted-transition landing does. A refused landing
+    /// keeps the cover and the parked window for the next reconcile. The ratio
+    /// preview is not rolled back (ADR-0022 semantics unchanged).
     fn withdraw_split_handle_drag_standins_after_cancel(&mut self) {
         if self.split_handle_drag_standins.is_empty() {
             return;
         }
         let covered = std::mem::take(&mut self.split_handle_drag_standins);
         let mut withdrawn = Vec::new();
+        let mut landed_from_animation = Vec::new();
         let mut restored_from_animation = Vec::new();
+        let mut retained_for_proxy = Vec::new();
         for (window_id, cover) in covered {
             if let Some(origin) = cover.takeover_origin {
-                if !self.restore_window_to(window_id, origin) {
-                    continue; // the restore write failed; the cover stays up
+                // A proxy-origin window's real frame is parked by the layout,
+                // not by this gesture. Pulling it on screen would break
+                // ADR-0040:63 the same way the landing's skip branch would, so
+                // the cover stays as the proxy state's own presentation and
+                // reconcile owns it from here.
+                if self.window_parks_real_window(window_id) {
+                    retained_for_proxy.push(window_id);
+                    continue;
                 }
-                self.standins.dismiss(window_id);
-                restored_from_animation.push(window_id);
+                match self.latest_landing_target(window_id) {
+                    Some(target) => {
+                        if !self.restore_window_to(window_id, target) {
+                            continue; // the landing write failed; the cover stays up
+                        }
+                        self.standins.dismiss(window_id);
+                        landed_from_animation.push(window_id);
+                    }
+                    None => {
+                        // No readable target: the pre-animation frame is the
+                        // only fact left (ticket 09's documented fallback).
+                        if !self.restore_window_to(window_id, origin) {
+                            continue; // the restore write failed; the cover stays up
+                        }
+                        self.standins.dismiss(window_id);
+                        restored_from_animation.push(window_id);
+                    }
+                }
                 continue;
             }
             if !self.restore_parked_window(window_id, cover) {
@@ -1085,10 +1166,22 @@ where
                 withdrawn,
             );
         }
+        if !landed_from_animation.is_empty() {
+            self.report_transition_diagnostic(
+                "layout transitions landed their newest target after a canceled drag",
+                landed_from_animation,
+            );
+        }
         if !restored_from_animation.is_empty() {
             self.report_transition_diagnostic(
                 "layout transitions restored their pre-animation frame after a canceled drag",
                 restored_from_animation,
+            );
+        }
+        if !retained_for_proxy.is_empty() {
+            self.report_drag_standins_diagnostic(
+                "split handle drag covers retained for the layout's proxy state",
+                retained_for_proxy,
             );
         }
     }
