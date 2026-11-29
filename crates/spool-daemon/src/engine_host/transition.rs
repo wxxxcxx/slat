@@ -365,7 +365,9 @@ where
     /// leaving Space's animations here on the reconcile tick, so the switch
     /// path itself does no extra work; a window still on a visible Space keeps
     /// animating (a surviving display's reflow re-targets it through the
-    /// normal pass).
+    /// normal pass). `visible` is the full Visible set: a native fullscreen
+    /// Space is still visible to the user, so its transitions are not
+    /// interrupted just because Spool does not own the Space.
     pub(super) fn interrupt_transitions_outside_visible_spaces(
         &mut self,
         visible: &BTreeSet<SpaceId>,
@@ -397,9 +399,13 @@ where
     }
 
     /// One interrupted transition: land on the newest target (ADR-0032: newer
-    /// facts win, no rollback) or, when that write cannot be made, restore the
-    /// pre-animation frame (ADR-0040's cancel semantics). The path taken is
-    /// always diagnosed; a refused restore keeps the cover and says so.
+    /// facts win, no rollback). A refused landing is *not* a missing target:
+    /// the cover stays and the reconcile convergence path owns it, exactly as
+    /// ticket 04 decided for every landing. Only when there is genuinely no
+    /// target — the window left every Known Space, or no display is readable —
+    /// is the pre-animation frame restored (ADR-0040's cancel semantics). The
+    /// path taken is always diagnosed, and the landing/restore diagnoses are
+    /// mutually exclusive.
     fn finalize_interrupted_transition(
         &mut self,
         window_id: WindowId,
@@ -409,11 +415,14 @@ where
         let Some(interruption) = self.presentation.interrupt(window_id) else {
             return;
         };
-        // The window's Space just left the visible set, so `AXWindows` no
-        // longer lists it: the landing takes the off-Space locator on both
-        // legs. Same two-leg landing, same ADR-0021 cover order.
-        if let (Some(space), Some(display)) = (self.engine.window_space(window_id), display)
-            && self.engine.land_transition_window_off_space(
+        // A readable Space and display are the only things the landing needs;
+        // without both the target is genuinely unavailable and the fallback
+        // below applies.
+        if let (Some(space), Some(display)) = (self.engine.window_space(window_id), display) {
+            // The window's Space just left the visible set, so `AXWindows` no
+            // longer lists it: the landing takes the off-Space locator on both
+            // legs. Same two-leg landing, same ADR-0021 cover order.
+            if self.engine.land_transition_window_off_space(
                 space,
                 window_id,
                 interruption.target,
@@ -422,13 +431,24 @@ where
                 &self.writer,
                 &self.desktop_diagnostics,
                 self.standins.as_mut(),
-            )
-        {
-            self.report_transition_diagnostic_reason(
-                "layout transition landed at its newest target",
-                BTreeSet::from([window_id]),
-                reason,
-            );
+            ) {
+                self.report_transition_diagnostic_reason(
+                    "layout transition landed at its newest target",
+                    BTreeSet::from([window_id]),
+                    reason,
+                );
+            } else {
+                // The target exists but the write was refused. Rolling back
+                // here would overwrite the newest intent (ADR-0032) and
+                // contradict the retained-until-reconcile state the landing
+                // already announced, so no restore is attempted: the cover
+                // stays and reconcile converges.
+                self.report_transition_diagnostic_reason(
+                    "layout transition landing retained until reconcile converges",
+                    BTreeSet::from([window_id]),
+                    reason,
+                );
+            }
             return;
         }
         match self

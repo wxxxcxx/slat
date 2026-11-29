@@ -3866,12 +3866,14 @@ where
         self.cancel_pointer_interactions_not_visible(&owned_space_ids);
         // The same cancel semantics extend to layout transitions (ticket 06):
         // a transition whose window left the visible Spaces is resolved now —
-        // landed on its newest target, or restored to its pre-animation frame
-        // when that write cannot be made — instead of animating a Space the
-        // user can no longer see. An unreadable visibility read is not
-        // evidence that a Space left, so nothing is interrupted on doubt.
+        // landed on its newest target, or kept for reconcile convergence when
+        // that write is refused — instead of animating a Space the user can no
+        // longer see. This is the full Visible set, not the Owned subset: a
+        // native fullscreen Space is visible, so its transitions keep
+        // animating. An unreadable visibility read is not evidence that a
+        // Space left, so nothing is interrupted on doubt.
         if !visible.is_empty() {
-            self.interrupt_transitions_outside_visible_spaces(&owned_space_ids);
+            self.interrupt_transitions_outside_visible_spaces(&visible_space_ids);
         }
         let mut complete = true;
         for (space, display) in &visible {

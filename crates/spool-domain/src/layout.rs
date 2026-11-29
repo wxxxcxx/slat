@@ -4565,6 +4565,57 @@ mod tests {
         assert!(!memory.last_applied.contains_key(&id));
     }
 
+    /// The background-Space landing shares the refusal semantics: a rejected
+    /// off-Space write keeps the cover up, records nothing, and never reports
+    /// the target as written (ticket 04). This replaces the earlier
+    /// field-echo test for the interrupt struct, which asserted only the
+    /// values it had just assigned instead of driving production code.
+    #[test]
+    fn a_refused_off_space_landing_retains_the_cover_with_diagnostics() {
+        let id = WindowId(5_200_094);
+        let target = Rect::new(200.0, 100.0, 300.0, 200.0);
+        let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        fixture.state.borrow_mut().reject_writes = true;
+
+        let landed = land_transition_window_off_space(
+            id,
+            LayoutEffect::PlaceRealWindow(target),
+            screen,
+            super::OffscreenCorner::BottomRight,
+            &fixture.writer,
+            &fixture.diagnostics,
+            &mut fixture.standins,
+            &mut memory,
+        );
+
+        assert!(!landed, "a refused write is not a landing");
+        let messages: Vec<_> = fixture
+            .diagnostics
+            .events
+            .borrow()
+            .iter()
+            .map(|event| event.message.clone())
+            .collect();
+        assert!(
+            messages.contains(&"window write refused".to_string()),
+            "{messages:?}"
+        );
+        assert!(
+            messages.contains(&"transition landing retained until reconcile converges".to_string()),
+            "{messages:?}"
+        );
+        assert!(
+            fixture.standins.dismissals.borrow().is_empty(),
+            "the cover stays until reconcile converges"
+        );
+        assert!(
+            !memory.last_applied.contains_key(&id),
+            "a refused landing records no target"
+        );
+    }
+
     /// A container crossing its minimum constraint must preview the same
     /// Snapshot Proxy the landing presents — the three-state decision is part
     /// of the shared pass, not landing-only logic.
@@ -6346,8 +6397,8 @@ mod tests {
 /// Ticket 06: the interrupt hand-back contract.
 #[cfg(test)]
 mod interruption_tests {
-    use super::{InterruptibleLayoutPresentation, TransitionInterruption};
-    use crate::{InstantPresentation, LayoutPresentation, Rect, WindowId};
+    use super::InterruptibleLayoutPresentation;
+    use crate::{InstantPresentation, LayoutPresentation, WindowId};
 
     /// The stateless strategy never has an interrupted animation to resolve:
     /// it holds no timeline, so it answers `None` through the default.
@@ -6356,19 +6407,5 @@ mod interruption_tests {
         let mut instant = InstantPresentation;
         assert_eq!(instant.interrupt(WindowId(1)), None);
         assert!(instant.is_idle());
-    }
-
-    /// The hand-back carries the two facts the caller resolves with: the
-    /// newest target to land on and the pre-animation frame to restore.
-    #[test]
-    fn an_interruption_carries_the_target_and_the_pre_animation_frame() {
-        let interruption = TransitionInterruption {
-            window_id: WindowId(7),
-            origin: Rect::new(10.0, 20.0, 300.0, 200.0),
-            target: Rect::new(400.0, 20.0, 600.0, 400.0),
-        };
-        assert_eq!(interruption.window_id, WindowId(7));
-        assert_eq!(interruption.origin.size.width, 300.0);
-        assert_eq!(interruption.target.size.width, 600.0);
     }
 }
