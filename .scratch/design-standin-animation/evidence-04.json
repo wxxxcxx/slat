@@ -1,0 +1,48 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "ticket": ".scratch/design-standin-animation/issues/04-remaining-discrete-entries.md",
+  "outcome": "PASS",
+  "runtime_commit": "0e4a8d8ff4b14056e061626c1d1161ab5a7f3a90",
+  "note": "Ticket 04 (narrowed by review round R1): the four discrete command entries ride the LayoutPresentation trait via the existing PassOrigin::Command dispatch; no new PassOrigin variant was needed and the ADR-0042 contract is unchanged. The only new mechanism is the interactive landing's presentation seam (Slot Drag MouseUp commit): domain apply_interactive_preview_with_transitions mirrors the settled landing's Write/Hold/Begin branches over cached facts, and the daemon hands the gesture's follow-owned windows through write_through so ADR-0040 follow covers never start a second timeline. The probe diagnostic of RM-INPUT-002 gained a begins field; the runbook case text was updated in the same commit.",
+  "commands": [
+    {
+      "command": "cargo test -p spool-domain",
+      "status": "PASS",
+      "detail": "353 passed on the rebased tree (344 base + 5 new: the_interactive_transition_landing_covers_parks_and_hands_over_without_writing / _writes_follow_windows_through / _retargets_running_timelines / _writes_instantly_under_the_instant_presentation / a_refused_interactive_park_reports_and_defers_to_reconcile; plus 4 inherited from main's restore work); all existing assertions unmodified"
+    },
+    {
+      "command": "cargo test -p spool-daemon",
+      "status": "PASS",
+      "detail": "605 passed (base 599 + 6 new: an_insert_animates_changed_windows_through_standins_and_lands_once / a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time / a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger / a_closed_transition_switch_writes_the_command_entries_instantly / a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots / a_slot_drag_commit_mid_animation_retargets_the_running_timelines); ticket 01-03 transition assertions unmodified"
+    },
+    {
+      "command": "cargo test -p spool-platform",
+      "status": "PASS",
+      "detail": "324 passed; the RM-INPUT-002 probe (spool_system_probe/interaction.rs) now accepts (written=0,begins=2) under the default animation or (written=2,begins=0) with the switch closed"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "exit 0; structural guards green including the updated test-ledger.toml entry (append-only note on standinpresentertests-1)"
+    },
+    {
+      "command": "cargo fmt --all",
+      "status": "PASS"
+    },
+    {
+      "command": "serena + ast-grep verification",
+      "status": "PASS",
+      "detail": "serena find_referencing_symbols: apply_layout_for_directed has exactly the two pre-existing callers (Command 6036 / Background 6120), apply_interactive_layout_for has exactly apply_reflow_layout (Background) and apply_interactive_layout (Command, write_through = split-handle parked set); transition_decision production callers remain TimelineAnim::decide only. No PassOrigin variant added; pass.origin consumers remain the two may_begin sites."
+    }
+  ],
+  "test_counts": {
+    "spool-domain_tests_base_07e1bd65": 344,
+    "spool-domain_tests_now": 353,
+    "spool-daemon_tests_base": 599,
+    "spool-daemon_tests_now": 605,
+    "spool-platform_tests_base": 324,
+    "spool-platform_tests_now": 324,
+    "explanation": "Counts are the rtk cargo-test summary lines on the rebased tree (runtime commit 0e4a8d8f, rebased onto main 12c3760c). This ticket's delta is +5 domain and +6 daemon new tests over its base 344/599; the rebase additionally brought main's quit-restore work (+4 domain restore tests, +daemon assertions), so 353 = 349 (344 + 5 ticket) + 4 inherited. No existing test declaration was removed, renamed, or had its assertions changed. The ledger entry appends a ticket-04 note to standinpresentertests-1's replacement list."
+  },
+  "real_machine": "pending-human: the entries' smoothness/one-step/no-bare-desk observations are registered 待人工验收 under ticket 09 (no real-machine run was executed in this ticket); RM-INPUT-002's deterministic probe contract was updated for the animation-on commit shape (begins=2)."
+}
