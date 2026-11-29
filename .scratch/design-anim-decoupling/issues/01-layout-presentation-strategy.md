@@ -12,12 +12,25 @@
 
 **Evidence:** `.scratch/design-anim-decoupling/evidence-01.json`
 
-**Status:** ready-for-agent
+**Status:** resolved（2026-11-29 实现轮完成，提交 34ad3780；行为等价重构，既有断言零改动全绿）
 
-- [ ] domain 定义 `LayoutPresentation` trait 与 `PassOrigin`；`Instant` 实现的决策恒 write 且其模块不引用任何 transition 类型（结构断言或测试断言）
-- [ ] `TimelineAnim` 实现：`transition_decision` 各分支原样内迁；holds / begin / retarget 行为与现状逐一等价（票 01-03 全部既有断言不改断言内容通过）
-- [ ] EngineHost 构造期单点求值实现；`layout_transition_animations_enabled` bool 退役；运行期不重读配置
-- [ ] `command: bool` 穿参退役：全部布局调用点改传 `PassOrigin`，命令入口行为（swap / insert / Slot Profile 动画，其余 instant）与现状完全一致
-- [ ] `SettledTransitionDirective` 退役（或降为 trait 的内部类型），外部不再构造 `Begin { enabled: false }`
-- [ ] 关动画等价性测试保留并通过：关开关的 swap 写序列与纯 instant 路径一致（既有测试原样跑绿）
-- [ ] `cargo fmt --all`；受影响 crate（spool-domain、spool-daemon）测试绿
+- [x] domain 定义 `LayoutPresentation` trait 与 `PassOrigin`；`Instant` 实现的决策恒 write 且其模块不引用任何 transition 类型（结构断言或测试断言）
+- [x] `TimelineAnim` 实现：`transition_decision` 各分支原样内迁；holds / begin / retarget 行为与现状逐一等价（票 01-03 全部既有断言不改断言内容通过）
+- [x] EngineHost 构造期单点求值实现；`layout_transition_animations_enabled` bool 退役；运行期不重读配置
+- [x] `command: bool` 穿参退役：全部布局调用点改传 `PassOrigin`，命令入口行为（swap / insert / Slot Profile 动画，其余 instant）与现状完全一致
+- [x] `SettledTransitionDirective` 退役（或降为 trait 的内部类型），外部不再构造 `Begin { enabled: false }`
+- [x] 关动画等价性测试保留并通过：关开关的 swap 写序列与纯 instant 路径一致（既有测试原样跑绿）
+- [x] `cargo fmt --all`；受影响 crate（spool-domain、spool-daemon）测试绿
+
+实现事实（ticket 01，2026-11-29）：
+
+- 契约模块 `crates/spool-domain/src/layout_presentation.rs`（`presentation.rs` 名已被 ADR-0011 的视觉 spec 模块占用）：`LayoutPresentation` trait 七个方法——`decide`（决策契约）+ 动画态操作（`began` / `animated_windows` / `is_idle` / `advance` / `abandon` / `abandon_all`，引擎 loop 与结算落地需要的全部驱动点，Instant 全部为平凡实现）；`PassOrigin` v1 恰好 `Command` / `Background` 两变体（票 04/05 按入口补齐更多变体）；`PassFacts { origin, screen_bounds, offscreen_corner }` 随趟携带。
+- **`transition_decision` 分支原样保留为 domain 纯函数**（spec 测试决策要求分支纯值可测），签名改为 `(effect, from, hold: Option<TransitionHold>, may_begin, screen_bounds) -> PresentationDecision`——决策 enum 升格为契约类型 `PresentationDecision`（变体名不变），`enabled` 参数化为 `may_begin`（TimelineAnim 内按 `origin == Command` 推导，TimelineAnim 存在即动画开关为开，语义逐分支等价）。serena 引用查询证实其生产调用者唯一：`TimelineAnim::decide`。
+- `TimelineAnim`（`crates/spool-daemon/src/engine_host/transition.rs`）持有 `TransitionScheduler`，调度器/timeline/redirect/tick 机制零改动；`began`/`advance`/`abandon` 系把既有 daemon 流程改走 trait 契约类型（`PresentationBegin` / `AnimationTick` 为新契约类型，`TransitionBegin` / `TransitionFrame` / `TransitionHold` 签名不变）。
+- EngineHost 构造期单点求值：`layout_transition_animation && duration > 0` → `Box<dyn LayoutPresentation>`（TimelineAnim），否则 InstantPresentation；`layout_transition_animations_enabled` bool 字段退役。
+- 等价性核对：旧指令三元（`command && enabled` → Begin{enabled:true}；scheduler 非空 → Begin{enabled:false}；否则 None）在新实现下逐 case 等价——Background+空 scheduler=Write（旧 None）、Background+非空=仅 hold/redirect（旧 enabled:false）、Command=可 begin（旧 enabled:true）；Instant 实现恒 Write 覆盖旧 None。
+- 结构断言：domain 测试 `the_instant_presentation_module_carries_no_transition_knowledge` 用 `include_str!` 断言 `layout_presentation.rs` 全文不含 "transition"（大小写不敏感）；Instant 决策恒 write 有专项测试。
+- domain 测试夹具：原来构造 `SettledTransitionDirective` 的 6 个 landing 测试改用 `ScriptedPresentation`（生产决策纯函数 + 手工 holds——scheduler 在 daemon，domain 无法构造真实现），断言零改动。
+- `check-workspace` guard 同步：`layout_presentation.rs` 加入 PUBLIC_FILE_ALLOWLIST 与 spool-domain façade 清单（同一提交）。
+- 测试计数：domain 341→344（+3 新测试，既有 341 零改动）、daemon 599→599；`cargo test -p spool-domain` 344 passed、`cargo test -p spool-daemon` 599 passed（rebase main 后复跑，exit 0，日志 /tmp/spool-domain.log、/tmp/spool-daemon.log）。
+- 真机项：本票无独立真机项（`Requires: none`，确定性测试）。
