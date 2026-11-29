@@ -87,3 +87,9 @@ rg 是 sed/grep 之后最后一个未设闸的检索路径：worker 用 `rg "Som
 | 既有 sed/grep 用例（C1–C14）回归 | 与 round-1 一致 | ✅ 14/14 |
 
 AGENTS.md「代码检索与分析」节同步更新 rg 规则；`./scripts/check` 通过（exit 0）。
+
+### 补遗：引号形态复核与加固（2026-11-29 第二轮）
+
+coordinator 在 main 树复测报 `rg -n "PassOrigin" …` exit 0。复现定位：其复测 harness 用字符串拼接生成 stdin JSON，命令内层引号未转义 → **非法 JSON** → jq/python3 解析双双失败 → 按契约 fail-open 放行（同一 harness 里无引号用例 JSON 合法 → 正常 deny，与观测完全一致）。真实 Claude Code 路径发送合法转义 JSON，原实现即 deny（`sh` 词元化不移除变量展开结果中的引号，`strip_quotes` 负责剥引号）。
+
+顺带加固一个真实缺口：嵌套 shell 引用的命令在 hook 输入里含字面 `\"` 对（如 `rg -n \"Foo\" x`），strip_quotes 现在同时剥 `\"…\"` / `\'…\'` 外层 → deny。用例表 `/tmp/hook-retest-coord.sh` 12/12（含 coordinator 两条失败用例，stdin JSON 逐条打印可复测）；原 43 条 harness 仍 43/43。fail-open 对非法 JSON 放行是设计契约，不是漏洞。
