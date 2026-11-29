@@ -455,8 +455,8 @@ legacy_declaration_count = 4
 contracts = ["standinpresentertests-1"]
 owner = "22"
 disposition = "X"
-replacement = [ "crates/spool-domain/src/layout.rs snapshot/icon content, present-before-park ordering and one-time dismissal tests", "crates/spool-daemon/src/standin_host.rs permission degradation, restoration and exactly-once lifecycle tests", "spool-system-probe.rs real production stand-in presentation and dismissal" ]
-evidence = [ "cargo test -p spool-domain layout::tests", "cargo test -p spool-daemon standin_host::tests", "./scripts/test-system" ]
+replacement = [ "crates/spool-domain/src/layout.rs snapshot/icon content, present-before-park ordering and one-time dismissal tests", "crates/spool-daemon/src/standin_host.rs permission degradation, restoration and exactly-once lifecycle tests", "spool-system-probe.rs real production stand-in presentation and dismissal", "ticket 03 renamed crates/spool-daemon/src/engine_host/transition.rs::beginning_over_a_running_timeline_restarts_toward_the_latest_target -> crates/spool-daemon/src/engine_host/transition.rs::retargeting_redirects_from_current_progress_over_half_the_duration; the replacement asserts the redirect continues from the retarget progress over a half-duration segment (spec Q8) instead of restarting the full timeline, plus a rapid-retarget convergence test in the same suite" ]
+evidence = [ "cargo test -p spool-domain layout::tests", "cargo test -p spool-daemon standin_host::tests", "cargo test -p spool-daemon engine_host::transition", "./scripts/test-system" ]
 coverage_retained = true
 
 

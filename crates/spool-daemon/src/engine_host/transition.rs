@@ -4,9 +4,10 @@
 //! The scheduler owns no ports and reads no live facts: the layout path hands
 //! it from/to rects, the engine loop advances the millisecond clock once per
 //! tick, and the caller presents the returned frames through the stand-in
-//! presenter. Redirecting a running timeline from its current progress is
-//! ticket 03; beginning over a running timeline restarts it toward the latest
-//! target so the eventual landing always matches the newest layout.
+//! presenter. Beginning over a running timeline redirects it from the frame
+//! it shows now (ticket 03) toward the newest target over half the configured
+//! duration (spec Q8), so the eventual landing always matches the newest
+//! layout and the animation never replays the path it has already covered.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -52,14 +53,25 @@ impl TransitionScheduler {
     }
 
     /// Begin a transition for `window` from `from` to `to` at the current
-    /// clock. A window that is already animating restarts the full timeline
-    /// from `from`; that keeps the landing on the latest target until ticket
-    /// 03 replaces the restart with a redirect from current progress.
+    /// clock. A window that is already animating redirects from progress
+    /// (ticket 03, ADR-0032: newest facts win): the timeline it shows now
+    /// becomes the new `from` — the caller's `from` is ignored — and the
+    /// redirected segment runs half the configured duration (spec Q8), so
+    /// rapid retargets still converge and never replay the covered path.
     pub fn begin(&mut self, window: WindowId, from: Rect, to: Rect) {
+        let redirect_from = self.active.get(&window).map(|running| {
+            let elapsed_ms =
+                (self.clock_ms - running.started_at_ms).min(u64::from(u32::MAX)) as u32;
+            running.timeline.frame_at(elapsed_ms)
+        });
+        let (from, duration_ms) = match redirect_from {
+            Some(current) => (current, self.duration_ms / 2),
+            None => (from, self.duration_ms),
+        };
         self.active.insert(
             window,
             ActiveTransition {
-                timeline: TransitionTimeline::new(from, to, self.duration_ms),
+                timeline: TransitionTimeline::new(from, to, duration_ms),
                 started_at_ms: self.clock_ms,
             },
         );
@@ -285,10 +297,20 @@ where
 #[cfg(test)]
 mod tests {
     use super::{TransitionFrame, TransitionScheduler};
-    use spool_domain::{Rect, WindowId};
+    use spool_domain::{Rect, TransitionTimeline, WindowId};
 
     fn window(id: u32) -> WindowId {
         WindowId(id)
+    }
+
+    fn axis_value(rect: Rect, axis: &str) -> f64 {
+        match axis {
+            "x" => rect.origin.x,
+            "y" => rect.origin.y,
+            "width" => rect.size.width,
+            "height" => rect.size.height,
+            _ => unreachable!("unknown axis {axis}"),
+        }
     }
 
     fn rects() -> (Rect, Rect) {
@@ -350,22 +372,99 @@ mod tests {
     }
 
     #[test]
-    fn beginning_over_a_running_timeline_restarts_toward_the_latest_target() {
-        let (from, _) = rects();
+    fn retargeting_redirects_from_current_progress_over_half_the_duration() {
+        let (from, first_target) = rects();
         let second_target = Rect::new(500.0, 100.0, 200.0, 200.0);
         let mut scheduler = TransitionScheduler::new(200);
-        scheduler.begin(window(1), from, rects().1);
+        scheduler.begin(window(1), from, first_target);
         scheduler.advance(50);
+        // The progress the redirect continues from: where the old timeline
+        // shows the stand-in at the retarget moment.
+        let progress = TransitionTimeline::new(from, first_target, 200).frame_at(50);
+        // The caller still passes the stale `from`; the redirect ignores it
+        // and starts from the frame the timeline shows now.
         scheduler.begin(window(1), from, second_target);
         assert_eq!(
             scheduler.holds()[&window(1)].target,
             second_target,
             "the running timeline ends on the newest target"
         );
-        let frames = scheduler.advance(200);
+        // First frame after the retarget: it continues from `progress` toward
+        // the new target — no jump back to `from`, no teleport to the target.
+        let frames = scheduler.advance(1);
+        assert_eq!(frames.len(), 1);
+        assert!(!frames[0].finished);
+        for axis in ["x", "y", "width", "height"] {
+            let (before, now, target) = (
+                axis_value(progress, axis),
+                axis_value(frames[0].rect, axis),
+                axis_value(second_target, axis),
+            );
+            let lower = before.min(target);
+            let upper = before.max(target);
+            assert!(
+                now > lower && now < upper,
+                "{axis} must continue from the progress at the retarget: {now}"
+            );
+        }
+        // Half of 200ms (spec Q8): the redirected segment ends 100ms after
+        // the retarget — not yet at 99ms, done at 100ms on the newest target.
+        let frames = scheduler.advance(98);
+        assert_eq!(frames.len(), 1);
+        assert!(!frames[0].finished, "the redirected segment runs 100ms");
+        let frames = scheduler.advance(1);
+        assert_eq!(
+            frames,
+            vec![TransitionFrame {
+                window: window(1),
+                rect: second_target,
+                finished: true,
+            }]
+        );
+        assert!(scheduler.is_empty());
+    }
+
+    #[test]
+    fn rapid_retargets_keep_converging_on_the_newest_target() {
+        // Keyboard repeat: a retarget every 3ms tick, 30 in a row. The
+        // animation never replays from its start and, once the commands stop,
+        // lands on the last target within the redirected half duration.
+        let (from, first_target) = rects();
+        let mut scheduler = TransitionScheduler::new(200);
+        scheduler.begin(window(1), from, first_target);
+        let mut latest_target = first_target;
+        for step in 0..30u32 {
+            let frames = scheduler.advance(3);
+            assert_eq!(frames.len(), 1, "tick {step}");
+            let frame = frames[0];
+            assert!(!frame.finished, "the storm must not outlive every segment");
+            assert_ne!(frame.rect, from, "tick {step} replayed the start");
+            for axis in ["x", "y", "width", "height"] {
+                let (before, now, target) = (
+                    axis_value(from, axis),
+                    axis_value(frame.rect, axis),
+                    axis_value(latest_target, axis),
+                );
+                if (before - target).abs() < f64::EPSILON {
+                    assert_eq!(now, target, "{axis} left its target at tick {step}");
+                } else {
+                    let lower = before.min(target);
+                    let upper = before.max(target);
+                    assert!(
+                        now > lower && now < upper,
+                        "{axis} left the covered path at tick {step}: {now}"
+                    );
+                }
+            }
+            latest_target = Rect::new(500.0 + f64::from(step), 100.0, 200.0, 200.0);
+            scheduler.begin(window(1), from, latest_target);
+        }
+        // Half of the full 200ms after the last retarget: converged.
+        let frames = scheduler.advance(100);
         assert_eq!(frames.len(), 1);
         assert!(frames[0].finished);
-        assert_eq!(frames[0].rect, second_target);
+        assert_eq!(frames[0].rect, latest_target);
+        assert!(scheduler.is_empty());
     }
 
     #[test]
