@@ -1412,6 +1412,7 @@ mod tests {
             source_window: WindowId(1),
             slot_rect: Rect::new(rect.origin.x, rect.origin.y, 400.0, 300.0),
             handle_rect: rect,
+            visible_rects: Vec::new(),
         }
     }
 

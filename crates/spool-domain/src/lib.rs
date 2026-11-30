@@ -127,7 +127,8 @@ pub use presentation::{
     BackdropPaint, BackdropPresentationSpec, BackdropState, BackdropStateStyle, BackdropStyle,
     InteractionPresentationSpec, PresentationBlending, PresentationCollectionBehavior,
     PresentationColor, PresentationMaterial, PresentationState, PresentationWindowLevel,
-    SlotDragHandlePresentationSpec, StandInControlsPresentationSpec, StandInPresentationSpec,
+    SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY, SlotDragHandlePresentationSpec,
+    StandInControlsPresentationSpec, StandInPresentationSpec,
 };
 pub use reconcile::{
     DirtyMark, DirtyReason, ManualReconcileOutcome, ReconcileGate, ReconcileScheduler,
@@ -145,6 +146,7 @@ pub use rules::{
 };
 pub use slot_drag::{
     SlotDragContext, SlotDragHandlePlacement, SlotDragState, SlotDragTarget, SlotDragWindowRect,
+    visible_rect_difference,
 };
 pub use standin::{
     ProxyFacts, ProxyInventory, SnapshotTarget, StandIn, StandInContent, StandInLanding,

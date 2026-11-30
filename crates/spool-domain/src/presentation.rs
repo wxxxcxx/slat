@@ -569,6 +569,16 @@ impl Default for SlotDragHandlePresentationSpec {
     }
 }
 
+/// How long the pointer must stay inside a Slot Drag Handle's visible region
+/// before the handle reveals (ADR-0043 §5). Absorbs a pass-through gesture:
+/// a pointer that leaves again within this delay never reveals the handle.
+pub const SLOT_DRAG_HANDLE_ENTER_DELAY: std::time::Duration = std::time::Duration::from_millis(80);
+
+/// How long the pointer must stay outside after leaving before the revealed
+/// handle hides (ADR-0043 §5). Longer than the enter delay so the hide trails
+/// the reveal: a quick exit-and-return inside this window does not flicker.
+pub const SLOT_DRAG_HANDLE_EXIT_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
     pub handle_window_level: PresentationWindowLevel,

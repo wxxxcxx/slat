@@ -55,6 +55,16 @@ impl Rect {
             && other.origin.x + other.size.width <= self.origin.x + self.size.width + EPSILON
             && other.origin.y + other.size.height <= self.origin.y + self.size.height + EPSILON
     }
+
+    /// Whether the two rects share at least one pixel. Touching edges do not
+    /// count: half-open containment means an edge at exactly the boundary is
+    /// outside both, which is what visible-difference subtraction relies on.
+    pub fn intersects(&self, other: Rect) -> bool {
+        self.origin.x < other.origin.x + other.size.width
+            && other.origin.x < self.origin.x + self.size.width
+            && self.origin.y < other.origin.y + other.size.height
+            && other.origin.y < self.origin.y + self.size.height
+    }
 }
 
 #[cfg(test)]

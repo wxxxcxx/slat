@@ -998,6 +998,9 @@ struct RecordingInteraction {
     events: Rc<RefCell<Vec<String>>>,
     retained: Rc<RefCell<Vec<BTreeSet<SpaceId>>>>,
     placements: RecordedPlacements,
+    /// The Slot Drag Handle placements this presenter last received per Space,
+    /// including the daemon-computed visible difference (ADR-0043 §2).
+    slot_placements: Rc<RefCell<Vec<spool_domain::SlotDragHandlePlacement>>>,
     /// Simulated layer identity per Space and per split boundary. The
     /// production presenter keys its layers the same way, so an unchanged key
     /// after an update is the seam-level proof that the layer was reused
@@ -1055,6 +1058,7 @@ impl InteractionPresenting for RecordingInteraction {
     ) {
         match placement {
             Some(placement) => {
+                self.slot_placements.borrow_mut().push(placement.clone());
                 let window = {
                     let mut windows = self.slot_handle_windows.borrow_mut();
                     if let Some(window) = windows.get(&space) {
@@ -34268,5 +34272,284 @@ fn split_handle_gate_still_closes_and_opens_through_producer_counts() {
     assert!(
         host.scheduler.gates_open(),
         "the Split Handle release reopens the drag gate"
+    );
+}
+
+// ---- Slot Drag Handle hover reveal (ADR-0043 §2/§5, item #132 ticket 01). ----
+
+/// The Slot Drag Handle placement the interaction presenter last received for
+/// the current Space, including the daemon-computed visible difference
+/// (ADR-0043 §2). This is the delivered fact, not a re-derivation.
+fn last_slot_handle_placement(
+    interaction: &RecordingInteraction,
+) -> spool_domain::SlotDragHandlePlacement {
+    interaction
+        .slot_placements
+        .borrow()
+        .last()
+        .cloned()
+        .expect("the presenter received a Slot Drag Handle placement")
+}
+
+/// The handle rect of the focused Slot, per the engine the same way the
+/// presenter derives it.
+fn handle_hit_point(placement: &spool_domain::SlotDragHandlePlacement) -> Option<Point> {
+    placement.visible_rects.first().map(|rect| {
+        Point::new(
+            rect.origin.x + rect.size.width / 2.0,
+            rect.origin.y + rect.size.height / 2.0,
+        )
+    })
+}
+
+/// A resident handle host whose handle hangs in the Space padding above the
+/// focused Slot's trailing edge, with the hit-test inventory pre-populated so
+/// the visible-difference recompute can answer.
+fn hover_handle_host() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    RecordingInteraction,
+    TestDiagnostics,
+) {
+    let interaction = RecordingInteraction::default();
+    let (mut host, world, diagnostics) = host_with_state_components(
+        Box::new(TestStandIns::default()),
+        Box::new(interaction.clone()),
+    );
+    host.start();
+    install_drag_tree(&mut host);
+    // Pin the focus so a reconcile's focus adoption never moves the handle's
+    // source Slot between the test's trigger and its assertion.
+    world.borrow_mut().focused_window = Some(WindowId(1));
+    host.engine.set_focused_window(Some(WindowId(1)));
+    host.present_current_interaction();
+    (host, world, interaction, diagnostics)
+}
+
+#[test]
+fn the_visible_difference_follows_the_window_stack_without_polling() {
+    let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    let handle = last_slot_handle_placement(&interaction).handle_rect;
+    // An occluder covering the handle's right half, in front of everything.
+    let occluder_rect = Rect::new(
+        handle.origin.x + handle.size.width / 2.0,
+        handle.origin.y,
+        handle.size.width,
+        handle.size.height,
+    );
+    world.borrow_mut().hit_test_order = vec![hit_test_window(
+        WindowId(9),
+        WindowLayer::Normal,
+        occluder_rect,
+        false,
+    )];
+    interaction.slot_placements.borrow_mut().clear();
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(9)));
+    host.on_tick();
+    host.present_current_interaction();
+
+    let refreshed = last_slot_handle_placement(&interaction);
+    assert!(
+        !refreshed.visible_rects.is_empty(),
+        "the handle keeps its uncovered left half"
+    );
+    let visible = &refreshed.visible_rects[0];
+    assert!(
+        visible.size.width < handle.size.width && visible.origin.x <= handle.origin.x,
+        "only the left (uncovered) half survives: {visible:?} of {handle:?}"
+    );
+    let point = handle_hit_point(&refreshed).expect("the left half has a centre");
+    assert!(
+        refreshed.handle_rect.contains(point) && !occluder_rect.contains(point),
+        "the surviving pixel is handle pixels outside the occluder"
+    );
+}
+
+#[test]
+fn a_fully_covered_handle_carries_an_empty_difference_and_no_hoverable_pixel() {
+    let (mut host, world, interaction, diagnostics) = hover_handle_host();
+    world.borrow_mut().hit_test_order = vec![hit_test_window(
+        WindowId(9),
+        WindowLayer::Normal,
+        Rect::new(0.0, 0.0, 10_000.0, 10_000.0),
+        false,
+    )];
+    interaction.slot_placements.borrow_mut().clear();
+    host.on_window_fact(WindowFactChange::Moved(WindowId(9)));
+    host.on_tick();
+    host.present_current_interaction();
+
+    let covered = last_slot_handle_placement(&interaction);
+    assert!(
+        covered.visible_rects.is_empty(),
+        "a handle behind a full-screen window has no reachable pixel"
+    );
+    assert!(
+        !diagnostics
+            .0
+            .borrow()
+            .iter()
+            .any(|event| event.message.contains("slot drag handle visibility")),
+        "an empty difference is a first-class answer, not an error: {:?}",
+        diagnostics.0.borrow()
+    );
+}
+
+#[test]
+fn an_unreadable_hit_test_inventory_clears_the_difference_and_diagnoses_once() {
+    let (mut host, world, interaction, diagnostics) = hover_handle_host();
+    world.borrow_mut().fail_hit_test_order = true;
+    host.on_window_fact(WindowFactChange::Moved(WindowId(9)));
+    host.on_tick();
+    host.present_current_interaction();
+
+    let cleared = last_slot_handle_placement(&interaction);
+    assert!(
+        cleared.visible_rects.is_empty(),
+        "an unreadable enumeration never silently keeps the old difference"
+    );
+    let failures = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "slot drag handle visibility unreadable")
+        .count();
+    assert_eq!(failures, 1, "one outage episode reports one line");
+
+    host.on_window_fact(WindowFactChange::Moved(WindowId(9)));
+    host.on_tick();
+    host.present_current_interaction();
+    assert_eq!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .filter(|event| event.message == "slot drag handle visibility unreadable")
+            .count(),
+        1,
+        "the same outage episode does not repeat the diagnostic"
+    );
+}
+
+#[test]
+fn a_layout_pass_recomputes_the_difference_from_the_new_stack() {
+    let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    let handle = last_slot_handle_placement(&interaction).handle_rect;
+    // No occluder at first: the difference covers the whole handle.
+    world.borrow_mut().hit_test_order = vec![];
+    interaction.slot_placements.borrow_mut().clear();
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.on_tick();
+    host.present_current_interaction();
+    let open = last_slot_handle_placement(&interaction);
+    assert_eq!(open.visible_rects, vec![handle]);
+
+    // The stack closes over the handle; a fresh layout pass must shrink the
+    // difference without any pointer involvement.
+    world.borrow_mut().hit_test_order = vec![hit_test_window(
+        WindowId(9),
+        WindowLayer::Normal,
+        handle,
+        false,
+    )];
+    interaction.slot_placements.borrow_mut().clear();
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.on_tick();
+    host.present_current_interaction();
+    let closed = last_slot_handle_placement(&interaction);
+    assert!(
+        closed.visible_rects.is_empty(),
+        "the layout pass recomputed the difference against the new stack: {:?}",
+        closed.visible_rects
+    );
+}
+
+#[test]
+fn a_pointer_inside_the_difference_enters_and_a_pass_through_never_reveals() {
+    let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    world.borrow_mut().hit_test_order = vec![];
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.on_tick();
+    host.present_current_interaction();
+    let point = handle_hit_point(&last_slot_handle_placement(&interaction))
+        .expect("an unoccluded handle has a visible centre");
+
+    // A quick crossing: inside then out before the enter delay elapses.
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Global,
+        point,
+    });
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Global,
+        point: Point::new(5000.0, 5000.0),
+    });
+    host.on_tick();
+    assert!(
+        last_slot_handle_placement(&interaction)
+            .handle_rect
+            .contains(point),
+        "the placement survives a pass-through: the machine never got to reveal"
+    );
+}
+
+#[test]
+fn gestures_freeze_the_reveal_machine() {
+    let (mut host, world, interaction, _diagnostics) = hover_handle_host();
+    world.borrow_mut().hit_test_order = vec![];
+    host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+    host.on_tick();
+    let point = handle_hit_point(&last_slot_handle_placement(&interaction))
+        .expect("an unoccluded handle has a visible centre");
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Global,
+        point,
+    });
+    // A Split Handle drag takes the pointer; motion events must not touch the
+    // machine afterwards.
+    let tree = host.engine.current_space_view().unwrap().spine_tree();
+    let split =
+        spool_domain::split_handle_placements(&tree, host.target_display().unwrap().visible_frame)
+            .into_iter()
+            .next()
+            .expect("two windows expose one split handle");
+    let split_point = Point::new(
+        split.handle_rect.origin.x + split.handle_rect.size.width / 2.0,
+        split.handle_rect.origin.y + split.handle_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: split_point,
+    });
+    assert!(
+        host.split_handle_drag.is_active(),
+        "the Split Handle drag started"
+    );
+    host.on_pointer_event(PointerEvent::MouseMoved {
+        origin: PointerOrigin::Global,
+        point: split_point,
+    });
+    host.on_tick();
+    assert!(
+        last_slot_handle_placement(&interaction)
+            .handle_rect
+            .contains(point),
+        "a frozen machine leaves the placement untouched"
+    );
+}
+
+#[test]
+fn tiling_off_resets_the_reveal_context() {
+    let (mut host, _world, interaction, _diagnostics) = hover_handle_host();
+    host.execute(EngineCommand::Toggle);
+    assert!(
+        interaction
+            .events
+            .borrow()
+            .iter()
+            .any(|event| event == "clear-presentation"),
+        "tiling-off clears the interaction presentation: {:?}",
+        interaction.events.borrow()
     );
 }

@@ -10,6 +10,7 @@ use spool_domain::{
     split_handle_placements,
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::time::Instant;
 
 impl<D, W, G> EngineHost<D, W, G>
 where
@@ -17,6 +18,23 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
+    /// Feeds one pointer position into the Slot Drag Handle's reveal machine
+    /// (ADR-0043 §5).
+    ///
+    /// Membership is judged against the current visible difference, so a
+    /// pointer over a covered pixel is simply outside. While a Slot Drag or
+    /// Split Handle gesture owns the pointer the machine is frozen: the
+    /// reveal neither enters nor exits on motion, and the gesture's cancel
+    /// paths own the reset. The machine's verdict is consumed by the draw
+    /// migration (ticket 02); this ticket only keeps it driven and its state
+    /// deterministic.
+    fn update_slot_handle_hover(&mut self, point: spool_domain::Point) {
+        if self.slot_drag.is_some() || self.split_handle_drag.is_active() {
+            return;
+        }
+        self.slot_handle_hover.pointer_moved(point, Instant::now());
+    }
+
     pub(crate) fn on_pointer_event(&mut self, event: PointerEvent) {
         if crate::debug_seam::pointer_debug_enabled() {
             let mut fields = std::collections::BTreeMap::new();
@@ -52,9 +70,11 @@ where
         self.report_probe_pointer_event(&event);
         match event {
             PointerEvent::MouseDown { origin, point, .. } => {
+                self.update_slot_handle_hover(point);
                 self.begin_pointer_interaction(origin, point);
             }
             PointerEvent::MouseMoved { point, .. } => {
+                self.update_slot_handle_hover(point);
                 self.update_standin_control_hover(point);
                 self.refresh_pointer_cursor_at(point);
             }
@@ -761,7 +781,9 @@ where
         split_handle_placements(&tree, display.visible_frame)
     }
 
-    fn current_slot_drag_handle_placement(&self) -> Option<spool_domain::SlotDragHandlePlacement> {
+    pub(crate) fn current_slot_drag_handle_placement(
+        &self,
+    ) -> Option<spool_domain::SlotDragHandlePlacement> {
         let display = self.target_display()?;
         let space = self.engine.current_space()?;
         let view = self.engine.current_space_view()?;

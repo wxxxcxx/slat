@@ -1711,6 +1711,7 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         source_window: WindowId(1),
         slot_rect: display.visible_frame,
         handle_rect: slot_handle,
+        visible_rects: Vec::new(),
     };
     let split_placement = SplitHandlePlacement {
         split_id: spool_domain::NodeId(1),
