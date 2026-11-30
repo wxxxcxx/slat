@@ -1,0 +1,495 @@
+{
+ "phase": "red",
+ "spool": "/tmp/rm130/target-base/debug/spool",
+ "scenarios": {
+  "ratio": {
+   "scenario": "rm130-red-ratio",
+   "spool": "/tmp/rm130/target-base/debug/spool",
+   "status": "COMPLETED",
+   "newWindowId": 244553,
+   "chainWithNew": [
+    244544,
+    244553,
+    244545,
+    244546
+   ],
+   "preFrames": {
+    "244553": [
+     660,
+     43,
+     1247,
+     629
+    ],
+    "244542": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244540": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244554": [
+     660,
+     683,
+     767,
+     385
+    ],
+    "244551": [
+     0,
+     0,
+     1920,
+     1080
+    ],
+    "244550": [
+     650,
+     523,
+     1270,
+     551
+    ],
+    "244548": [
+     1888,
+     1060,
+     8,
+     8
+    ],
+    "244546": [
+     1919,
+     1048,
+     1247,
+     1021
+    ],
+    "244545": [
+     1919,
+     1048,
+     1255,
+     629
+    ],
+    "244544": [
+     12,
+     43,
+     637,
+     1025
+    ],
+    "244541": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244555": [
+     1438,
+     683,
+     470,
+     385
+    ],
+    "244543": [
+     0,
+     0,
+     1920,
+     30
+    ]
+   },
+   "triggerResponse": {
+    "status": "applied"
+   },
+   "midSampleSeconds": 0.273,
+   "mid2SampleSeconds": 0.412,
+   "postFrames": {
+    "244553": [
+     1919,
+     31,
+     1247,
+     1049
+    ],
+    "244542": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244540": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244559": [
+     1194,
+     43,
+     714,
+     629
+    ],
+    "244554": [
+     1194,
+     683,
+     437,
+     385
+    ],
+    "244551": [
+     0,
+     0,
+     1920,
+     1080
+    ],
+    "244550": [
+     1184,
+     523,
+     736,
+     551
+    ],
+    "244548": [
+     1888,
+     1060,
+     8,
+     8
+    ],
+    "244546": [
+     1919,
+     31,
+     1247,
+     1049
+    ],
+    "244545": [
+     1919,
+     31,
+     1255,
+     1049
+    ],
+    "244544": [
+     12,
+     43,
+     1171,
+     1025
+    ],
+    "244541": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244555": [
+     1643,
+     683,
+     265,
+     385
+    ],
+    "244543": [
+     0,
+     0,
+     1920,
+     30
+    ]
+   },
+   "lateFrames": {
+    "244553": [
+     1919,
+     31,
+     1247,
+     1049
+    ],
+    "244542": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244540": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244559": [
+     1194,
+     43,
+     714,
+     629
+    ],
+    "244554": [
+     1194,
+     683,
+     437,
+     385
+    ],
+    "244551": [
+     0,
+     0,
+     1920,
+     1080
+    ],
+    "244550": [
+     1184,
+     523,
+     736,
+     551
+    ],
+    "244548": [
+     1888,
+     1060,
+     8,
+     8
+    ],
+    "244546": [
+     1919,
+     31,
+     1247,
+     1049
+    ],
+    "244545": [
+     1919,
+     31,
+     1255,
+     1049
+    ],
+    "244544": [
+     12,
+     43,
+     1171,
+     1025
+    ],
+    "244541": [
+     0,
+     0,
+     1920,
+     30
+    ],
+    "244555": [
+     1643,
+     683,
+     265,
+     385
+    ],
+    "244543": [
+     0,
+     0,
+     1920,
+     30
+    ]
+   },
+   "logFacts": {
+    "deferred_capture": 1,
+    "suppressed_transition": 2,
+    "suppressed_drag": 0,
+    "lines": 136,
+    "events": [
+     {
+      "t": 1796048301.182488,
+      "kind": "begun",
+      "windows": "244544"
+     },
+     {
+      "t": 1796048301.197803,
+      "kind": "suppressed_transition",
+      "window": "244544"
+     },
+     {
+      "t": 1796048301.197991,
+      "kind": "deferred",
+      "window": "244544"
+     },
+     {
+      "t": 1796048301.629491,
+      "kind": "suppressed_transition",
+      "window": "244544"
+     },
+     {
+      "t": 1796048301.651586,
+      "kind": "landed",
+      "windows": "244544"
+     }
+    ]
+   },
+   "movedWindows": [
+    244544,
+    244553
+   ],
+   "covers": {
+    "244544": {
+     "preRect": [
+      12,
+      43,
+      637,
+      1025
+     ],
+     "postRect": [
+      12,
+      43,
+      1171,
+      1025
+     ],
+     "mid1_vs_base_diff": 1.0,
+     "mid1_uniformity": {
+      "unique": 38,
+      "spread": 87
+     },
+     "mid2_vs_base_diff": 1.0,
+     "mid2_uniformity": {
+      "unique": 38,
+      "spread": 86
+     }
+    },
+    "244553": {
+     "preRect": [
+      660,
+      43,
+      1247,
+      629
+     ],
+     "postRect": [
+      1919,
+      31,
+      1247,
+      1049
+     ],
+     "mid1_vs_base_diff": 0.999,
+     "mid1_uniformity": {
+      "unique": 137,
+      "spread": 149
+     },
+     "mid2_vs_base_diff": 0.9932,
+     "mid2_uniformity": {
+      "unique": 71,
+      "spread": 98
+     }
+    }
+   },
+   "verdicts": {
+    "transition_suppression_diagnostics": {
+     "verdict": "PASS",
+     "count": 2,
+     "windows": [
+      "244544"
+     ],
+     "events": [
+      {
+       "t": 1796048301.182488,
+       "kind": "begun",
+       "windows": "244544"
+      },
+      {
+       "t": 1796048301.197803,
+       "kind": "suppressed_transition",
+       "window": "244544"
+      },
+      {
+       "t": 1796048301.197991,
+       "kind": "deferred",
+       "window": "244544"
+      },
+      {
+       "t": 1796048301.629491,
+       "kind": "suppressed_transition",
+       "window": "244544"
+      },
+      {
+       "t": 1796048301.651586,
+       "kind": "landed",
+       "windows": "244544"
+      }
+     ]
+    },
+    "deferred_capture_diagnostics": {
+     "verdict": "PASS",
+     "count": 1,
+     "events": [
+      {
+       "t": 1796048301.197991,
+       "kind": "deferred",
+       "window": "244544"
+      }
+     ]
+    },
+    "standin_content_during_animation": {
+     "verdict": "FAIL",
+     "detail": {
+      "244544": {
+       "inSuppressionSet": true,
+       "capturePresent": false,
+       "perSample": [
+        false,
+        false
+       ],
+       "diffs": [
+        1.0,
+        1.0
+       ],
+       "uniformities": [
+        {
+         "unique": 38,
+         "spread": 87
+        },
+        {
+         "unique": 38,
+         "spread": 86
+        }
+       ]
+      },
+      "244553": {
+       "inSuppressionSet": false,
+       "capturePresent": true,
+       "perSample": [
+        true,
+        true
+       ],
+       "diffs": [
+        0.999,
+        0.9932
+       ],
+       "uniformities": [
+        {
+         "unique": 137,
+         "spread": 149
+        },
+        {
+         "unique": 71,
+         "spread": 98
+        }
+       ]
+      }
+     },
+     "note": "cover top-band retains title-bar structure = captured frame; washed out = blank glass (RED signature)"
+    },
+    "landing_no_rebound": {
+     "verdict": "PASS",
+     "detail": {
+      "244544": {
+       "post": [
+        12,
+        43,
+        1171,
+        1025
+       ],
+       "late": [
+        12,
+        43,
+        1171,
+        1025
+       ],
+       "stable": true
+      },
+      "244553": {
+       "post": [
+        1919,
+        31,
+        1247,
+        1049
+       ],
+       "late": [
+        1919,
+        31,
+        1247,
+        1049
+       ],
+       "stable": true
+      }
+     }
+    }
+   },
+   "fixtureRoot": "/tmp/rm130/runs/rm130-red-ratio-1796048293976-5a5536"
+  }
+ }
+}
