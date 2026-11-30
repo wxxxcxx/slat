@@ -531,31 +531,6 @@ impl EngineUiPorts {
     }
 }
 
-/// What one Split Handle drag cover makes the gesture restore when it ends
-/// (ticket 07). A cover the gesture created rides above a real window the
-/// gesture itself parked offscreen at MouseDown (ADR-0021's enter order:
-/// cover first, park second), so cancel and every landing that skips the
-/// write must put that window back on its pre-drag frame. A reused
-/// pre-existing proxy cover already lives in the park semantics the proxy
-/// state owns, so the gesture neither parks nor restores it. A cover taken
-/// over from a running layout transition (ticket 07) keeps the transition's
-/// pre-animation frame only as a last resort: a canceled gesture lands the
-/// newest layout target (ADR-0032, no rollback) and falls back to this frame
-/// when no target can be read. A landing that writes it through converges on
-/// the newest target.
-#[derive(Clone, Copy, Debug)]
-pub(crate) struct SplitHandleDragCover {
-    /// The rect of a stand-in this window already showed before the gesture;
-    /// `None` when the gesture created the cover.
-    pub(crate) pre_standin_rect: Option<Rect>,
-    /// The frame the real window had when the gesture parked it offscreen;
-    /// `None` when the gesture did not park it.
-    pub(crate) parked_from: Option<Rect>,
-    /// The frame the window showed before the layout transition this gesture
-    /// took over first covered it; `None` when no transition was running.
-    pub(crate) takeover_origin: Option<Rect>,
-}
-
 /// The settled-reconcile gate's producers, one half each.
 ///
 /// `ReconcileScheduler::set_gate` is a boolean switch, but three independent
@@ -646,9 +621,6 @@ where
     profile_store: SlotProfileStore,
     split_handle_drag: SplitHandleDrag,
     split_handle_profile_changed: bool,
-    /// The windows the active Split Handle drag covered at MouseDown, each
-    /// with what the gesture must restore when it ends (ADR-0040 + ticket 07).
-    split_handle_drag_standins: BTreeMap<WindowId, SplitHandleDragCover>,
     /// The layout presentation strategy (ADR-0042), chosen once from
     /// configuration at construction time: `InstantPresentation` writes every
     /// changed window, the daemon's `CompositePresentation` animates them —
@@ -1067,7 +1039,6 @@ where
             profile_store: profile_store.clone(),
             split_handle_drag: SplitHandleDrag::default(),
             split_handle_profile_changed: false,
-            split_handle_drag_standins: BTreeMap::new(),
             presentation,
             layout_transition_duration_ms,
             last_transition_tick: None,
@@ -6290,28 +6261,15 @@ where
 
     fn apply_interactive_layout(&mut self) -> Option<LayoutPassReport> {
         let display = self.target_display()?;
-        // Ticket 08: windows this gesture parked offscreen land in two legs —
-        // resize at the offscreen anchor, then one placement — so the landing
-        // neither animates nor shows an old-size intermediate frame. A window
-        // taken over from a running transition (ticket 07) is parked by that
-        // transition and still needs the same two-leg landing and the
-        // write-through that keeps it from beginning a second animation.
-        let parked = self
-            .split_handle_drag_standins
-            .iter()
-            .filter(|(_, cover)| cover.parked_from.is_some() || cover.takeover_origin.is_some())
-            .map(|(window_id, _)| *window_id)
-            .collect();
+        // The gesture's MouseUp landing is a user-driven command commit
+        // (Slot Drag swap, ticket 04): its changed windows animate their
+        // slide into the new slot. The Split Handle release uses its own
+        // entry (`PassOrigin::SplitHandleRelease`, ADR-0044 §6) and never
+        // reaches this wrapper.
         self.apply_interactive_layout_for(
             &display,
-            // The gesture's MouseUp landing is a user-driven command commit
-            // (Slot Drag swap, ticket 04): its other changed windows animate
-            // their slide into the new slot. Split-handle cascade windows are
-            // handed over as `write_through` — the follow presentation owns
-            // them (ADR-0040, decision 5), so they never begin a second
-            // animation on top of their covers.
             spool_domain::PassOrigin::Command,
-            &parked,
+            &BTreeSet::new(),
         )
     }
 
@@ -6322,6 +6280,20 @@ where
         write_through: &BTreeSet<WindowId>,
     ) -> Option<LayoutPassReport> {
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
+            return None;
+        }
+        // ADR-0044 §6: while the Split Handle drag is live the gesture owns
+        // zero-write semantics — every pass (command, window-gone refill,
+        // reflow) defers, and the MouseUp release pass lands the newest tree.
+        // The release pass itself is outside this gate: `end_pointer_interaction`
+        // ends the drag before it lands.
+        if self.split_handle_drag.is_active() {
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "layout pass deferred while the split handle drag is live",
+                BTreeMap::new(),
+                BTreeMap::new(),
+            ));
             return None;
         }
         let interactive = InteractiveWindowWriter(&self.writer);
@@ -6358,13 +6330,6 @@ where
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        let (begins, follow_owned) = self.split_follow_owned_begins(begins);
-        if !follow_owned.is_empty() {
-            self.report_transition_diagnostic(
-                "layout transitions suppressed for the split handle drag follow clock",
-                follow_owned,
-            );
-        }
         if !begins.is_empty() {
             let handed_over: Vec<spool_domain::PresentationBegin> = begins
                 .iter()
@@ -6435,6 +6400,18 @@ where
         if !self.engine.effective_tiling_enabled() || !self.desktop_io_enabled {
             return;
         }
+        // ADR-0044 §6: same zero-write deferral as the interactive pass —
+        // a command or window-gone pass issued mid-drag must not write the
+        // cascade the gesture will land on MouseUp.
+        if self.split_handle_drag.is_active() {
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "layout pass deferred while the split handle drag is live",
+                BTreeMap::new(),
+                BTreeMap::new(),
+            ));
+            return;
+        }
         if self.engine.is_maximizing() {
             self.apply_maximize_layout_for(display);
             return;
@@ -6486,13 +6463,6 @@ where
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        let (begins, follow_owned) = self.split_follow_owned_begins(begins);
-        if !follow_owned.is_empty() {
-            self.report_transition_diagnostic(
-                "layout transitions suppressed for the split handle drag follow clock",
-                follow_owned,
-            );
-        }
         if !begins.is_empty() {
             let handed_over: Vec<spool_domain::PresentationBegin> = begins
                 .iter()
@@ -6520,48 +6490,6 @@ where
         self.slot_handle_hover.mark_diff_dirty();
         self.present_current_interaction();
         self.defer_layout_if_unreadable(&report);
-    }
-
-    /// Ticket 07 review (S1): a layout pass that runs *while the pointer drag
-    /// is still active* must not begin a second presentation clock on a window
-    /// the gesture owns.
-    ///
-    /// `take_over_for_follow` only runs at MouseDown, so a command issued
-    /// mid-drag (hotkey, RPC) reaches [`LayoutPresentation::decide`] with no
-    /// timeline to hold and may answer `Begin` — the pass read the window's
-    /// live frame, which a refused park write can leave on screen. Handing that
-    /// timeline to the strategy would make the follow cover and the tween
-    /// present the same stand-in every tick, and the timeline would outlive
-    /// MouseUp. The follow clock stays off the strategy interface (ADR-0042
-    /// decision 5), so the daemon drops the begin here instead: the pass has
-    /// already covered and parked the window, the follow cover remains the only
-    /// clock, and the MouseUp landing writes the newest tree target. Never
-    /// silent.
-    ///
-    /// The MouseUp landing is deliberately outside this gate: `MouseUp` ends
-    /// the drag before it lands, so a commit may still begin a timeline over a
-    /// reused cover (ticket 04 semantics) — the gesture is over and the
-    /// transition layer legitimately owns the window again.
-    fn split_follow_owned_begins(
-        &self,
-        begins: Vec<spool_domain::TransitionBegin>,
-    ) -> (Vec<spool_domain::TransitionBegin>, Vec<WindowId>) {
-        if !self.split_handle_drag.is_active() {
-            return (begins, Vec::new());
-        }
-        let mut kept = Vec::with_capacity(begins.len());
-        let mut suppressed = Vec::new();
-        for begin in begins {
-            if self
-                .split_handle_drag_standins
-                .contains_key(&begin.window_id)
-            {
-                suppressed.push(begin.window_id);
-            } else {
-                kept.push(begin);
-            }
-        }
-        (kept, suppressed)
     }
 
     /// A settled pass that could not read a window's facts skipped its write.
