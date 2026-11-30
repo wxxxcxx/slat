@@ -9,7 +9,7 @@
 //! is wanted. The visual presentation specs (`crate::presentation`) are a
 //! separate concern.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::geometry::Rect;
 use crate::ids::WindowId;
@@ -68,6 +68,83 @@ pub struct PassFacts {
     pub screen_bounds: Rect,
     /// Where parked windows wait offscreen.
     pub offscreen_corner: crate::OffscreenCorner,
+}
+
+/// The frames of the real windows still present on screen during one layout
+/// pass (ADR-0044 §1). Sourced from the pass's own diff: the live frames of
+/// the entries whose effect keeps the real window visible. A window parked
+/// offscreen, or leaving the screen entirely, holds no frame that can
+/// collide.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct PresentFrames {
+    frames: BTreeMap<WindowId, Rect>,
+}
+
+impl FromIterator<(WindowId, Rect)> for PresentFrames {
+    fn from_iter<I: IntoIterator<Item = (WindowId, Rect)>>(frames: I) -> Self {
+        Self {
+            frames: frames.into_iter().collect(),
+        }
+    }
+}
+
+impl PresentFrames {
+    /// The ADR-0044 §1 containment check: can the target container hold the
+    /// real window right now? It can when the target frame intersects no
+    /// other still-present window's current frame — the operating reading of
+    /// "放不下": the target region is occupied, or the container is smaller
+    /// than the window. The window's own current frame never blocks it
+    /// (a resize or move in place starts from itself); touching edges do
+    /// not overlap (`Rect::intersects` is half-open).
+    pub fn accommodates(&self, target: Rect, except: WindowId) -> bool {
+        self.frames
+            .iter()
+            .all(|(id, frame)| *id == except || !frame.intersects(target))
+    }
+}
+
+/// Where an animation would start from (ADR-0044 §1's two rows).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimationStart {
+    /// The real window is on screen at the effect's `from` frame.
+    RealWindow,
+    /// The real window is parked and a stand-in already carries the motion;
+    /// the flight retargets from wherever the stand-in is now.
+    StandInFlight,
+}
+
+/// Which of the ADR-0044 §1 four branches one changed window takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnimationRoute {
+    /// Real start, accommodated: one ordinary write; the system tweens it
+    /// (the direct-write path).
+    DirectWrite,
+    /// Real start, not accommodated: stand-in covers first, the real window
+    /// parks, the stand-in carries the motion and lands at the endpoint.
+    ParkPath,
+    /// Stand-in start, not accommodated: the stand-in flies to the target
+    /// and stays stand-in — no identity switch while the target is occupied.
+    StandInFlight,
+    /// Stand-in start, accommodated: the stand-in flies and the endpoint
+    /// switches identity (the two-phase landing) once the size matches.
+    StandInFlightWithLanding,
+}
+
+/// Route one changed window through the ADR-0044 §1 four branches. Pure:
+/// the caller gathers the present frames from the pass's own diff.
+pub fn animation_route(
+    start: AnimationStart,
+    target: Rect,
+    present: &PresentFrames,
+    window_id: WindowId,
+) -> AnimationRoute {
+    let accommodated = present.accommodates(target, window_id);
+    match (start, accommodated) {
+        (AnimationStart::RealWindow, true) => AnimationRoute::DirectWrite,
+        (AnimationStart::RealWindow, false) => AnimationRoute::ParkPath,
+        (AnimationStart::StandInFlight, false) => AnimationRoute::StandInFlight,
+        (AnimationStart::StandInFlight, true) => AnimationRoute::StandInFlightWithLanding,
+    }
 }
 
 /// How one changed window of a settled pass is presented (the
@@ -268,5 +345,72 @@ mod tests {
         assert!(PassOrigin::DisplayReflow.begins_layout_animation());
         assert!(PassOrigin::WindowGone.begins_layout_animation());
         assert!(!PassOrigin::Background.begins_layout_animation());
+    }
+
+    fn present(frames: &[(WindowId, Rect)]) -> PresentFrames {
+        frames.iter().copied().collect()
+    }
+
+    /// ADR-0044 §1: a target is accommodated when no other still-present
+    /// window's current frame intersects it. The window's own frame never
+    /// blocks it, and touching edges do not overlap.
+    #[test]
+    fn containment_ignores_the_window_itself_and_touching_edges() {
+        let a = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let b = Rect::new(400.0, 0.0, 400.0, 300.0);
+        let frames = present(&[(WindowId(1), a), (WindowId(2), b)]);
+        // Window 1 grows to exactly window 2's left edge: accommodated.
+        assert!(frames.accommodates(Rect::new(0.0, 0.0, 400.0, 300.0), WindowId(1)));
+        // Window 1 grows one pixel into window 2: not accommodated.
+        assert!(!frames.accommodates(Rect::new(0.0, 0.0, 401.0, 300.0), WindowId(1)));
+        // A window with no frames present at all is always accommodated.
+        assert!(PresentFrames::default().accommodates(a, WindowId(1)));
+    }
+
+    /// The four branches (ADR-0044 §1): a swap target is occupied → park
+    /// path; a survivor's vacated region is free → direct write; a stand-in
+    /// retarget stays stand-in while occupied, and lands once free.
+    #[test]
+    fn routing_follows_the_four_branches() {
+        let a = Rect::new(0.0, 0.0, 400.0, 300.0);
+        let b = Rect::new(400.0, 0.0, 400.0, 300.0);
+        let frames = present(&[(WindowId(1), a), (WindowId(2), b)]);
+
+        // Swap: window 1's target is window 2's current frame → park path.
+        assert_eq!(
+            animation_route(AnimationStart::RealWindow, b, &frames, WindowId(1)),
+            AnimationRoute::ParkPath
+        );
+        // Survivor refill: window 3 moves into window 1's vacated region
+        // once window 1 leaves the screen (no longer present) → direct
+        // write.
+        let vacated = present(&[(WindowId(2), b)]);
+        assert_eq!(
+            animation_route(AnimationStart::RealWindow, a, &vacated, WindowId(3)),
+            AnimationRoute::DirectWrite
+        );
+        // Stand-in retarget while the target region is occupied: the
+        // identity switch waits — no landing.
+        assert_eq!(
+            animation_route(AnimationStart::StandInFlight, b, &frames, WindowId(1)),
+            AnimationRoute::StandInFlight
+        );
+        // Stand-in retarget once the region is free: the endpoint switches
+        // identity.
+        assert_eq!(
+            animation_route(AnimationStart::StandInFlight, a, &vacated, WindowId(1)),
+            AnimationRoute::StandInFlightWithLanding
+        );
+    }
+
+    /// A parked real window reads back at its offscreen anchor, so it never
+    /// blocks an on-screen target: present frames carry whatever the pass
+    /// saw, and the caller gathers them from the diff (visible entries
+    /// only).
+    #[test]
+    fn parked_windows_do_not_block_on_screen_targets() {
+        let parked = Rect::new(-2000.0, -2000.0, 400.0, 300.0);
+        let frames = present(&[(WindowId(1), parked)]);
+        assert!(frames.accommodates(Rect::new(0.0, 0.0, 400.0, 300.0), WindowId(2)));
     }
 }

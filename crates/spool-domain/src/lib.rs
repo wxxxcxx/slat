@@ -98,8 +98,8 @@ pub use layout::{
     preview_interactive_layout, rectangles_within_tolerance, transition_decision,
 };
 pub use layout_presentation::{
-    AnimationTick, InstantPresentation, LayoutPresentation, PassFacts, PassOrigin,
-    PresentationBegin, PresentationDecision,
+    AnimationRoute, AnimationStart, AnimationTick, InstantPresentation, LayoutPresentation,
+    PassFacts, PassOrigin, PresentFrames, PresentationBegin, PresentationDecision, animation_route,
 };
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
