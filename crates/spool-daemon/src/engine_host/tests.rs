@@ -4200,6 +4200,286 @@ fn move_and_resize_facts_still_reconcile_instantly() {
     }
 }
 
+/// Item #131 Fix C: an AX enumeration lag can postpone a closed window's
+/// removal past the real WindowVanished pass, so the pass that actually
+/// removes it runs on an unrelated reason (ApplicationActivated in the
+/// diag-131b timeline) with origin `Background`. Without the fix that pass
+/// writes the survivors' fill instantly — the WindowGone origin was already
+/// consumed by the empty earlier pass and the removal's reflow never
+/// animates. The membership reconcile now defers the fill: it marks
+/// `WindowVanished` and skips its own layout step, so the next tick re-runs
+/// the layout with the `WindowGone` origin and the survivor begins a
+/// timeline like any other removal.
+#[test]
+fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
+
+    // The snapshot lag: window 1 disappears from the AX enumeration without
+    // its fact arriving, so no dirty mark carries the removal. The engine
+    // tree still holds it (the enumeration is the membership truth, not the
+    // fact stream).
+    desktop_state
+        .borrow_mut()
+        .windows
+        .retain(|live| live.id() != WindowId(1));
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    // An unrelated reason drives the pass that catches up with the lag.
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(999)));
+    host.on_tick();
+
+    // The deferred fill: no write, no cover this pass.
+    assert!(
+        writer.writes().borrow().is_empty(),
+        "the lagged pass must not write the fill instantly: {:?}",
+        writer.writes().borrow()
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "the lagged pass starts no cover: {:?}",
+        standins.presentations.borrow()
+    );
+    // The mark it leaves: the next tick runs with the WindowGone origin.
+    // Peek and requeue: taking alone would consume the mark the next tick
+    // needs (the scheduler has no read-only peek).
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("the lagged removal leaves a dirty mark");
+    assert_eq!(
+        mark.pass_origin(),
+        spool_domain::PassOrigin::WindowGone,
+        "the deferred fill rides the WindowGone origin: {:?}",
+        mark.reasons().collect::<Vec<_>>()
+    );
+    host.scheduler.requeue_for_tick(mark);
+
+    // The next tick: the survivor animates into the freed space.
+    host.on_tick();
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    assert_eq!(parks.len(), 1, "only the survivor parks, once: {writes:?}");
+    assert_eq!(parks[0].window_id, WindowId(2));
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+        "the survivor's real write is deferred to its landing: {writes:?}"
+    );
+    let presentations = standins.presentations.borrow().clone();
+    assert_eq!(
+        presentations.len(),
+        1,
+        "only the survivor is covered: {presentations:?}"
+    );
+    assert_eq!(presentations[0].0, WindowId(2));
+    assert_eq!(
+        presentations[0].1, survivor_old_frame,
+        "the cover starts at the survivor's pre-reflow rect"
+    );
+
+    // Finish: the survivor lands on the full display, once.
+    host.advance_transitions_by(300);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        1,
+        "one landing for the deferred fill: {writes:?}"
+    );
+    assert_eq!(places[0].window_id, WindowId(2));
+    assert!(standins.presented_windows().is_empty());
+}
+
+/// Item #131 Fix C's dedup: a tiling member removed inside a pass whose
+/// origin already animates must not defer again. The pass ran with the
+/// WindowGone origin (the real Vanished fact's own tick), its layout step
+/// animates the survivors, and no extra mark is left behind — a second mark
+/// would re-run the layout and double-animate the same reflow.
+#[test]
+fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
+
+    // The removal rides its own fact: the enumeration and the fact arrive
+    // together, so the WindowVanished pass itself does the removal.
+    desktop_state
+        .borrow_mut()
+        .windows
+        .retain(|live| live.id() != WindowId(1));
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    // The pass animated: the survivor is covered at its old rect and parked,
+    // the timeline owns the fill.
+    let presentations = standins.presentations.borrow().clone();
+    assert_eq!(
+        presentations.len(),
+        1,
+        "the WindowGone pass covers the survivor: {presentations:?}"
+    );
+    assert_eq!(presentations[0].1, survivor_old_frame);
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    assert_eq!(parks.len(), 1, "the survivor parks once: {writes:?}");
+
+    // No second mark: the reflow ran once, the next tick re-runs no layout.
+    // The timeline's own per-tick presents continue (that is the animation
+    // running), but no second park and no second cover-up appear.
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "an animatable pass leaves no deferred mark behind"
+    );
+    let writes_before = writer.writes().borrow().len();
+    let presentations_before = standins.presentations.borrow().len();
+    host.on_tick();
+    let writes = writer.writes().borrow().clone();
+    assert_eq!(
+        writes.len(),
+        writes_before,
+        "the next tick issues no second park: {writes:?}"
+    );
+    assert!(
+        standins.presentations.borrow().len() >= presentations_before,
+        "the running timeline keeps presenting (the animation is alive)"
+    );
+    let still_the_only_cover = standins.presented_windows();
+    assert_eq!(
+        still_the_only_cover,
+        vec![WindowId(2)],
+        "exactly one cover, the survivor's: {still_the_only_cover:?}"
+    );
+}
+
+/// Item #131 Fix C's scope: a floating member's removal reflows nothing —
+/// the chain keeps its shape — so the pass neither defers the fill nor
+/// leaves a mark. The Background origin's instant semantics stay intact.
+#[test]
+fn a_floating_removal_in_a_background_pass_defers_nothing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    host.engine.add_floating_window(WindowId(1));
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    desktop_state
+        .borrow_mut()
+        .windows
+        .retain(|live| live.id() != WindowId(1));
+
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(999)));
+    host.on_tick();
+
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a floating departure reflows nothing and marks nothing"
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no cover for a floating departure: {:?}",
+        standins.presentations.borrow()
+    );
+}
+
+/// Item #131 Fix C's chain-membership scope: a window that was never a
+/// tiling member (unknown to the chain, e.g. adopted-and-demoted) leaves no
+/// deferred mark either — the chain did not shrink, so no survivor reflows.
+#[test]
+fn a_removal_of_a_window_outside_the_chain_defers_nothing() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    // Window 3 is adopted into the engine's roster but demoted to the
+    // Floating Layer by a rule override: it occupies no chain slot. The
+    // override needs one reconcile pass to move it out of the chain.
+    desktop_state.borrow_mut().windows.push(scripted_window(3));
+    host.on_window_fact(WindowFactChange::Appeared(WindowId(3)));
+    host.on_tick();
+    host.engine
+        .set_rule_class_override(WindowId(3), WindowClass::Floating);
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(3)));
+    host.on_tick();
+    assert!(
+        !current_view(&host.engine)
+            .window_chain()
+            .contains(WindowId(3)),
+        "precondition: the demoted window holds no chain slot"
+    );
+    // The demotion pass itself shrank the chain (3 was a chain member when
+    // the override landed) and began a survivor timeline; let it land so the
+    // observations below are the departure's, not the demotion's.
+    host.advance_transitions_by(300);
+    let _ = host.scheduler.take_for_tick();
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    desktop_state
+        .borrow_mut()
+        .windows
+        .retain(|live| live.id() != WindowId(3));
+
+    host.on_system_event(SystemEvent::ApplicationActivated(ProcessId(999)));
+    host.on_tick();
+
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a non-chain departure reflows no survivor and marks nothing"
+    );
+    assert!(
+        standins.presentations.borrow().is_empty(),
+        "no cover for a non-chain departure: {:?}",
+        standins.presentations.borrow()
+    );
+}
+
 /// Ticket 05: a display change's parked rescue stays instant — the rescue
 /// re-anchors the parked real window with a direct placement and never starts
 /// a layout timeline for it (the entry matrix's no-animation row).

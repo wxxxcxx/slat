@@ -4046,12 +4046,22 @@ where
             if owned_space_ids.contains(space) {
                 complete &= self.adopt_space_if_needed(*space, display, &displays);
             }
-            if let Err(error) = self.reconcile_membership(*space, display, &displays) {
-                self.report_error("reconcile read failed", error);
-                complete = false;
-                continue;
-            }
-            if apply_layout && owned_space_ids.contains(space) {
+            let membership = self.reconcile_membership(*space, display, &displays, origin);
+            let layout_deferred = match membership {
+                Ok(layout_deferred) => layout_deferred,
+                Err(error) => {
+                    self.report_error("reconcile read failed", error);
+                    complete = false;
+                    // An unreadable membership skips this Space's layout
+                    // step entirely — the original guard this loop kept.
+                    continue;
+                }
+            };
+            // Item #131 Fix C: the pass just removed a tiling member while its
+            // origin cannot animate. The fill this pass would write instantly
+            // belongs to the next pass's WindowGone animation, so the layout
+            // step stays off it (the mark is already in the scheduler).
+            if apply_layout && owned_space_ids.contains(space) && !layout_deferred {
                 self.apply_layout_for(display, origin);
             }
         }
@@ -4306,12 +4316,23 @@ where
         true
     }
 
+    /// Reconciles one Visible Space's membership against the live snapshot.
+    ///
+    /// Returns whether the space's settled layout is deferred to the next
+    /// reconcile (item #131 Fix C): the pass removed at least one tiling
+    /// member while its origin cannot begin an animation, so the reflow the
+    /// removal owes is left to the next pass, which runs with the `WindowGone`
+    /// origin the mark below schedules. Writing the survivors here would
+    /// spend the fill instantly — the exact lagged-removal behavior the fix
+    /// removes (diag-131b: an `ApplicationActivated` pass wrote the fill with
+    /// `may_begin=false` 4.2s after the close).
     fn reconcile_membership(
         &mut self,
         current_space: spool_domain::SpaceId,
         display: &DisplayInfo,
         inventory: &[DisplayInfo],
-    ) -> Result<(), String> {
+        origin: spool_domain::PassOrigin,
+    ) -> Result<bool, String> {
         self.apply_window_rules(display);
         let current_windows =
             self.current_managed_live_windows(current_space, display, inventory)?;
@@ -4393,6 +4414,18 @@ where
             .live_windows(&readable_missing)
             .into_iter()
             .collect::<HashMap<_, _>>();
+        // Item #131 Fix C: which of this Space's tiling members the pass is
+        // about to remove. The chain shrinks here, so the survivors' slots
+        // reflow — the reflow must animate (#131), which needs a pass whose
+        // origin may begin a timeline. A snapshot lag can postpone the
+        // removal past the real WindowVanished pass, so this pass's own
+        // origin is not the removal's origin; judge it, don't assume it.
+        let current_chain_before = self
+            .engine
+            .view(current_space)
+            .map(|view| view.window_chain().window_ids())
+            .unwrap_or_default();
+        let mut tiling_removals = Vec::new();
         for window_id in readable_missing {
             let live = match missing_live.remove(&window_id) {
                 Some(Ok(live)) => live,
@@ -4414,7 +4447,6 @@ where
                 removals.push(window_id);
                 continue;
             }
-
             match self.desktop.spaces_of_window(window_id) {
                 Ok(Some(spaces))
                     if spool_domain::visible_space_for_window(inventory, &spaces)
@@ -4455,8 +4487,32 @@ where
             }
         }
         if !removals.is_empty() {
+            // The chain-membership check happens before the removal: after it
+            // the window is gone from every layer and `is_floating_container`
+            // can no longer tell a floating departure from a tiling one.
+            tiling_removals = removals
+                .iter()
+                .copied()
+                .filter(|window_id| {
+                    !self.engine.is_floating_container(*window_id)
+                        && current_chain_before.contains(window_id)
+                })
+                .collect();
             self.engine
                 .remove_windows_from_space(current_space, &removals);
+        }
+        // Item #131 Fix C: a tiling member left the chain in a pass whose
+        // origin cannot begin an animation. Mark `WindowVanished` so the next
+        // tick re-runs the layout with the `WindowGone` origin and the
+        // survivors animate into the freed space — the intent the lagged
+        // removal otherwise loses to an instant Background write. The
+        // animatable origins (Command, Reconcile, DisplayReflow, WindowGone)
+        // already animate this pass, so their fills are not deferred twice;
+        // a floating departure reflows nothing and marks nothing.
+        let layout_deferred = !tiling_removals.is_empty() && !origin.begins_layout_animation();
+        if layout_deferred {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::WindowVanished);
         }
         for (window_id, target_space, was_floating) in moves {
             self.standins.dismiss(window_id);
@@ -4620,7 +4676,7 @@ where
         self.retain_rule_ledgers(&all_open_ids);
         let managed_ids = self.engine.managed_window_ids();
         self.observe_managed_applications(&managed_ids);
-        Ok(())
+        Ok(layout_deferred)
     }
 
     fn retain_rule_ledgers(&mut self, inventory: &BTreeSet<WindowId>) {
