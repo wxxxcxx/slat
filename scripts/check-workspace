@@ -282,6 +282,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub ignore_display_space_filter: bool,",
         "pub unreadable_live_windows: std::collections::BTreeSet<WindowId>,",
         "pub unreadable_window_spaces: std::collections::BTreeSet<WindowId>,",
+        "pub window_server_frames: BTreeMap<WindowId, Rect>,",
         "pub struct FakeStageManager {",
         "pub struct FakePointerInput {",
         "pub struct FakeSystemEvents {",

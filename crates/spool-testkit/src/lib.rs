@@ -42,6 +42,11 @@ pub struct ScriptedDesktopState {
     /// Windows whose live fact read fails, for the "window facts unreadable"
     /// branch.
     pub unreadable_live_windows: std::collections::BTreeSet<WindowId>,
+    /// The WindowServer's frame per window, injected to make the compositor's
+    /// truth agree with — or contradict — the frame the scripted AX snapshot
+    /// reports. A window with no entry answers `None`: the compositor is
+    /// unreadable, the same default the production fake falls back to.
+    pub window_server_frames: BTreeMap<WindowId, Rect>,
     /// One outcome per `switch_space` call, consumed in order; the call after
     /// the script runs out answers `Switched`.
     pub space_switch_outcomes: std::collections::VecDeque<SpaceSwitchOutcome>,
@@ -79,6 +84,7 @@ impl Default for ScriptedDesktopState {
             move_applies_membership: false,
             unreadable_window_spaces: std::collections::BTreeSet::new(),
             unreadable_live_windows: std::collections::BTreeSet::new(),
+            window_server_frames: BTreeMap::new(),
             space_switch_outcomes: std::collections::VecDeque::new(),
             space_switch_modes: Vec::new(),
             space_switch_origins: Vec::new(),
@@ -200,6 +206,14 @@ impl WindowReading for ScriptedDesktop {
 
     fn window_ids_at(&self, _point: spool_domain::Point) -> Result<Vec<WindowId>, ReadError> {
         Ok(self.0.borrow().layer_order.clone())
+    }
+
+    fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
+        self.0
+            .borrow()
+            .window_server_frames
+            .get(&window_id)
+            .copied()
     }
 }
 

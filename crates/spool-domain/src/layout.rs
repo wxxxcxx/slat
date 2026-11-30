@@ -450,6 +450,10 @@ pub struct LayoutMemory {
     last_applied: HashMap<WindowId, LayoutEffect>,
     window_facts: HashMap<WindowId, LayoutWindowFacts>,
     mismatches: HashMap<WindowId, LayoutMismatch>,
+    /// Windows whose last applied effect the WindowServer has confirmed, with
+    /// the effect it confirmed: a confirmation covers only the write it
+    /// followed, so it is keyed by effect and reset by every write.
+    compositor_confirmed: HashMap<WindowId, LayoutEffect>,
 }
 
 impl LayoutMemory {
@@ -457,12 +461,14 @@ impl LayoutMemory {
         self.last_applied.clear();
         self.window_facts.clear();
         self.mismatches.clear();
+        self.compositor_confirmed.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
         self.last_applied.remove(&window_id);
         self.window_facts.remove(&window_id);
         self.mismatches.remove(&window_id);
+        self.compositor_confirmed.remove(&window_id);
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -569,8 +575,33 @@ impl LayoutMemory {
         }
     }
 
+    /// Whether the WindowServer still owes `effect`'s last write one landing
+    /// read. A write resets the check and one readable answer settles it, so
+    /// the compositor cross-check costs one read per written window — not one
+    /// per settled pass for every window that has long converged.
+    fn compositor_check_due(&self, window_id: WindowId, effect: LayoutEffect) -> bool {
+        self.compositor_confirmed.get(&window_id) != Some(&effect)
+    }
+
+    /// Record that the WindowServer's frame agreed with `effect`'s write: the
+    /// settled pass stops cross-checking this window until it writes again.
+    fn confirm_compositor(&mut self, window_id: WindowId, effect: LayoutEffect) {
+        self.compositor_confirmed.insert(window_id, effect);
+    }
+
+    /// Record the effect a window was found already presenting. Unlike
+    /// [`Self::record_applied`] no write happened here, so the compositor
+    /// confirmation this pass may just have read stays valid.
+    fn reaffirm_applied(&mut self, window_id: WindowId, effect: LayoutEffect) {
+        self.last_applied.insert(window_id, effect);
+    }
+
     fn record_applied(&mut self, window_id: WindowId, effect: LayoutEffect) {
         self.last_applied.insert(window_id, effect);
+        // A landed write invalidates the confirmation the compositor gave the
+        // previous one: the next settled pass asks it once whether the new
+        // frame really landed.
+        self.compositor_confirmed.remove(&window_id);
     }
 
     fn record_window_facts(
@@ -1155,7 +1186,7 @@ pub fn apply_maximize_layout(
                 finish_effect(window_id, effect, standins);
             }
             memory.clear_mismatch(window_id);
-            memory.record_applied(window_id, effect);
+            memory.reaffirm_applied(window_id, effect);
             report.skipped += 1;
             report.window_results.push(LayoutWindowReport {
                 window_id,
@@ -1481,14 +1512,40 @@ pub fn preview_settled_layout(
         );
         let effect = LayoutEffect::from_state(&state);
         let already_applied = previous == Some(effect);
-        let in_place_now = in_place(effect, live.frame);
+        // A window this engine wrote and the snapshot already claims in place
+        // is exactly the window whose write the application may have silently
+        // refused: the AX snapshot echoes the requested frame the moment the
+        // write is accepted, whether or not the window moved, so judging the
+        // echo alone lets a refused write read back "settled" forever
+        // (engineering rule 5; diag-131b: a Chrome window sat at its pre-write
+        // frame for minutes while every pass skipped it). The WindowServer
+        // frame is the compositor's truth, readable without an AX snapshot
+        // generation, so a written window settles only when that frame agrees
+        // too; a contradiction is judged by the compositor's frame and flows
+        // into the bounded mismatch retry below with its visible diagnostics.
+        // An unreadable compositor frame is a missing fact, not a refusal
+        // (ADR-0032): the pass keeps judging by the snapshot, and a window
+        // this engine did not write has no echo to distrust at all.
+        let compositor_frame = if already_applied && memory.compositor_check_due(window_id, effect)
+        {
+            desktop.window_server_frame(window_id)
+        } else {
+            None
+        };
+        let (in_place_now, readback) = match compositor_frame {
+            Some(frame) if !in_place(effect, Some(frame)) => (false, Some(frame)),
+            _ => (in_place(effect, live.frame), live.frame),
+        };
 
         if in_place_now {
             memory.clear_mismatch(window_id);
-            memory.record_applied(window_id, effect);
+            memory.reaffirm_applied(window_id, effect);
+            if compositor_frame.is_some() {
+                memory.confirm_compositor(window_id, effect);
+            }
             entries.push(settled_entry(
                 window_id,
-                live.frame,
+                readback,
                 effect,
                 previous,
                 transition_policy,
@@ -1501,26 +1558,26 @@ pub fn preview_settled_layout(
         }
 
         let (reason, mismatch_retry) = if already_applied {
-            match memory.record_mismatch(window_id, effect, live.frame) {
+            match memory.record_mismatch(window_id, effect, readback) {
                 MismatchProgress::Retry { streak } => (
                     LayoutWindowReason::GeometryMismatch,
                     Some(MismatchRetryContext {
                         streak,
-                        live_frame: live.frame,
+                        live_frame: readback,
                         limits: diagnostic_limits,
                     }),
                 ),
                 MismatchProgress::Clamped { streak, first } => {
                     entries.push(settled_entry(
                         window_id,
-                        live.frame,
+                        readback,
                         effect,
                         previous,
                         transition_policy,
                         SettledDiffAction::Clamped {
                             context: MismatchRetryContext {
                                 streak,
-                                live_frame: live.frame,
+                                live_frame: readback,
                                 limits: diagnostic_limits,
                             },
                             first_report: first,
@@ -1541,7 +1598,7 @@ pub fn preview_settled_layout(
 
         entries.push(settled_entry(
             window_id,
-            live.frame,
+            readback,
             effect,
             previous,
             transition_policy,
@@ -2909,6 +2966,12 @@ mod tests {
         unreadable_frame: bool,
         unreadable_limits: bool,
         unreadable_window_for: Option<WindowId>,
+        /// The WindowServer's frame per window, injected to contradict — or
+        /// confirm — what the AX snapshot echoes. Absent means unreadable,
+        /// the production fake's default.
+        window_server_frames: HashMap<WindowId, Rect>,
+        /// How often the settled pass asked for the compositor's frame.
+        compositor_reads: usize,
     }
 
     struct FakeDesktop(Rc<RefCell<DesktopState>>);
@@ -2965,6 +3028,12 @@ mod tests {
 
         fn focused_window(&self) -> Result<Option<LiveWindow>, ReadError> {
             Ok(None)
+        }
+
+        fn window_server_frame(&self, window_id: WindowId) -> Option<Rect> {
+            let mut world = self.0.borrow_mut();
+            world.compositor_reads += 1;
+            world.window_server_frames.get(&window_id).copied()
         }
 
         fn window_ids_at(&self, _point: Point) -> Result<Vec<WindowId>, ReadError> {
@@ -5222,6 +5291,239 @@ mod tests {
         assert_eq!(
             mismatch.fields.get("sizeLimits").map(String::as_str),
             Some("unreadable")
+        );
+    }
+
+    // The compositor cross-check (diag-131b Fix A): a window this engine wrote
+    // and the AX snapshot already claims in place is exactly the window whose
+    // write the application may have silently refused — the snapshot echoes the
+    // requested frame the moment the write is accepted, whether or not the
+    // window moved. The tests below judge that echo by the WindowServer frame.
+
+    /// After a write the application refused to apply, the AX snapshot echoes
+    /// the requested frame while the WindowServer still reports the old one:
+    /// the pass must not settle in place, must rewrite through the bounded
+    /// mismatch path, and must say so.
+    #[test]
+    fn a_written_window_the_window_server_refutes_is_not_settled_by_the_ax_echo() {
+        let id = WindowId(5_300_018);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
+
+        run(&mut fixture, &mut memory);
+        assert_eq!(
+            fixture.state.borrow().windows[&id].frame,
+            Some(Rect::new(12.0, 12.0, 976.0, 776.0)),
+            "the write is accepted and the snapshot echoes it"
+        );
+        fixture
+            .state
+            .borrow_mut()
+            .window_server_frames
+            .insert(id, stuck);
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(
+            report.writes, 1,
+            "the echoed frame is not in place: the pass rewrites"
+        );
+        assert_eq!(report.skipped, 0, "not a SettleInPlace pass");
+        assert!(report.clamped_windows.is_empty());
+        let events = fixture.diagnostics.events.borrow();
+        let mismatch = events
+            .iter()
+            .find(|event| event.message == "window frame not as requested on consecutive passes")
+            .expect("the refused write is diagnosed, not swallowed");
+        assert_eq!(
+            mismatch.fields.get("expectedFrame").map(String::as_str),
+            Some("12.0,12.0,976.0,776.0")
+        );
+        assert_eq!(
+            mismatch.fields.get("actualFrame").map(String::as_str),
+            Some("500.0,400.0,640.0,480.0"),
+            "the diagnostic reports the compositor's frame, the one that contradicts"
+        );
+        assert_eq!(
+            mismatch.fields.get("retryStreak").map(String::as_str),
+            Some("1")
+        );
+    }
+
+    /// A compositor frame that agrees with the write settles in place as
+    /// before — the effect-skip must not regress — and the confirmation
+    /// latches: one readable answer is all the pass asks for.
+    #[test]
+    fn a_window_server_frame_that_agrees_settles_in_place_and_is_asked_once() {
+        let id = WindowId(5_300_019);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let target = Rect::new(12.0, 12.0, 976.0, 776.0);
+
+        run(&mut fixture, &mut memory);
+        fixture
+            .state
+            .borrow_mut()
+            .window_server_frames
+            .insert(id, target);
+
+        let first = run(&mut fixture, &mut memory);
+        assert_eq!(first.writes, 0);
+        assert_eq!(first.skipped, 1);
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            1,
+            "one written window is cross-checked once"
+        );
+
+        let second = run(&mut fixture, &mut memory);
+        assert_eq!(second.writes, 0);
+        assert_eq!(second.skipped, 1);
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            1,
+            "the agreeing answer settles the check until the next write"
+        );
+        assert!(
+            !fixture
+                .diagnostics
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event.message.starts_with("window frame")),
+            "an agreeing compositor never diagnoses a mismatch"
+        );
+    }
+
+    /// An unreadable compositor frame is a missing fact, not a refusal and not
+    /// an agreement: the pass judges by the AX frame as before and asks again
+    /// on the next pass.
+    #[test]
+    fn an_unreadable_window_server_frame_keeps_the_accessibility_judgment() {
+        let id = WindowId(5_300_020);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+
+        run(&mut fixture, &mut memory);
+        let first = run(&mut fixture, &mut memory);
+        assert_eq!(first.writes, 0);
+        assert_eq!(first.skipped, 1);
+        assert_eq!(fixture.state.borrow().compositor_reads, 1);
+
+        let second = run(&mut fixture, &mut memory);
+        assert_eq!(second.writes, 0);
+        assert_eq!(second.skipped, 1);
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            2,
+            "no answer is never remembered as agreement"
+        );
+        assert!(
+            !fixture
+                .diagnostics
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event.message.starts_with("window frame")),
+            "the AX judgment stands: no mismatch is reported"
+        );
+    }
+
+    /// The echo the WindowServer keeps refuting is rewritten through the same
+    /// bound as any other mismatch, and the give-up is reported once.
+    #[test]
+    fn a_refuted_echo_is_rewritten_a_bounded_number_of_times() {
+        let id = WindowId(5_300_021);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
+
+        run(&mut fixture, &mut memory);
+        fixture
+            .state
+            .borrow_mut()
+            .window_server_frames
+            .insert(id, stuck);
+        let reports = (0..9)
+            .map(|_| run(&mut fixture, &mut memory))
+            .collect::<Vec<_>>();
+
+        assert_eq!(
+            fixture.state.borrow().writes.len(),
+            super::CLAMPED_RETRY_LIMIT,
+            "the initial write plus three corrective rewrites, then nothing"
+        );
+        assert!(
+            reports[super::CLAMPED_RETRY_LIMIT - 1..]
+                .iter()
+                .all(|report| report.writes == 0 && report.skipped == 1),
+            "every pass after the bound leaves the clamped window alone"
+        );
+
+        let events = fixture.diagnostics.events.borrow();
+        assert_eq!(
+            events
+                .iter()
+                .filter(
+                    |event| event.message == "window frame not as requested on consecutive passes"
+                )
+                .count(),
+            super::CLAMPED_RETRY_LIMIT - 1
+        );
+        let terminals = events
+            .iter()
+            .filter(|event| event.message == "window frame stays clamped after repeated writes")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            terminals.len(),
+            1,
+            "the give-up is reported once, not on every later pass: {events:?}"
+        );
+        assert_eq!(
+            terminals[0].fields.get("retryStreak").map(String::as_str),
+            Some("4")
+        );
+        assert_eq!(
+            terminals[0].fields.get("actualFrame").map(String::as_str),
+            Some("500.0,400.0,640.0,480.0")
+        );
+        assert_eq!(
+            terminals[0].fields.get("giveUpReason").map(String::as_str),
+            Some("application-clamped")
+        );
+    }
+
+    /// The cross-check distrusts only this engine's own echo: a window found
+    /// already at its target that nobody wrote is judged by the AX frame and
+    /// never asked for the compositor's.
+    #[test]
+    fn an_unwritten_window_is_never_judged_by_the_window_server_frame() {
+        let id = WindowId(5_300_022);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let target = fixture.tree.compute_layout(fixture.screen)[&fixture.tree.all_leaves()[0].0];
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .unwrap()
+            .frame = Some(target);
+        fixture
+            .state
+            .borrow_mut()
+            .window_server_frames
+            .insert(id, Rect::new(500.0, 400.0, 640.0, 480.0));
+        let mut memory = LayoutMemory::default();
+
+        let report = run(&mut fixture, &mut memory);
+
+        assert_eq!(report.writes, 0);
+        assert_eq!(report.skipped, 1);
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            0,
+            "no write, no echo to distrust, no compositor read"
         );
     }
 
