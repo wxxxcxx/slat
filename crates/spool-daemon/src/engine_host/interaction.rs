@@ -3,8 +3,8 @@ use super::EngineHost;
 use super::NativePress;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutPassReport,
-    PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, SplitHandlePlacement,
-    WindowId, WindowLayer, WindowWriting, split_handle_at, split_handle_placements,
+    PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
+    WindowWriting, split_handle_at, split_handle_placements,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -854,7 +854,6 @@ where
             self.persist_slot_profiles();
         }
     }
-
 
     pub(super) fn cancel_pointer_interactions_not_visible(
         &mut self,

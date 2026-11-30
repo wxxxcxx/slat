@@ -453,6 +453,10 @@ impl WindowWriting for ScriptedWindowWriter {
         self.record(window_id, Some(frame), ScriptedWriteKind::Park)
     }
 
+    fn park_interactive(&self, window_id: WindowId, frame: Rect) -> Result<(), WindowWriteError> {
+        self.park(window_id, frame)
+    }
+
     fn place_off_space(
         &self,
         window_id: WindowId,

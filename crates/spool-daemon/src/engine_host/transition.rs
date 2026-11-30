@@ -13,11 +13,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use spool_domain::{
     AnimationRoute, AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel,
-    DisplayInfo, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect,
-    LayoutPassReport, LayoutPresentation, LayoutWindowReason, LayoutWindowReport,
-    LayoutWindowStatus, NativeAnim, PassFacts, PresentationBegin, PresentationDecision, Rect,
-    SpaceId, StandInContent, StandInFlight, TransitionHold, TransitionInterruption, TransitionKind,
-    TransitionTimeline, WindowId, WindowWriting, transition_decision,
+    DisplayInfo, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
+    LayoutPresentation, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, NativeAnim,
+    PassFacts, PresentationBegin, PresentationDecision, Rect, SpaceId, StandInContent,
+    StandInFlight, TransitionHold, TransitionInterruption, TransitionKind, TransitionTimeline,
+    WindowId, WindowWriting, transition_decision,
 };
 
 use super::{EngineDesktop, EngineHost};
@@ -332,8 +332,7 @@ impl LayoutPresentation for CompositePresentation {
                     pass.origin,
                     spool_domain::PassOrigin::WindowGone
                         | spool_domain::PassOrigin::SplitHandleRelease
-                )
-                    && self.timeline.hold(window_id).is_none()
+                ) && self.timeline.hold(window_id).is_none()
                 {
                     let on_screen =
                         |frame: Rect| spool_domain::frame_is_visible(frame, &[pass.screen_bounds]);
