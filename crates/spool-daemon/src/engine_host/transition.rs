@@ -202,6 +202,7 @@ impl LayoutPresentation for TimelineAnim {
         effect: spool_domain::LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
+        _: &spool_domain::PresentFrames,
     ) -> PresentationDecision {
         // The pass never mutates the scheduler (its begins are handed over
         // after the landing), so `holds()` is exactly the state the
@@ -631,7 +632,13 @@ mod tests {
             PassOrigin::WindowGone,
         ] {
             assert_eq!(
-                anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),
+                anim.decide(
+                    WindowId(1),
+                    effect,
+                    Some(from),
+                    &pass(origin, screen),
+                    &spool_domain::PresentFrames::default(),
+                ),
                 PresentationDecision::Begin {
                     from,
                     running: false
@@ -644,7 +651,13 @@ mod tests {
         // tails all report Background.
         let origin = PassOrigin::Background;
         assert_eq!(
-            anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),
+            anim.decide(
+                WindowId(1),
+                effect,
+                Some(from),
+                &pass(origin, screen),
+                &spool_domain::PresentFrames::default(),
+            ),
             PresentationDecision::Write,
             "{origin:?} writes instantly"
         );

@@ -181,6 +181,31 @@ pub struct AnimationTick {
     pub finished: bool,
 }
 
+/// One AppKit-native stand-in flight the presentation wants issued: the
+/// stand-in flies from wherever it is to `target` in one animation
+/// (ADR-0044 §3). The engine host issues it between the pass and the next
+/// loop boundary — cancel first, then start the new animation.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StandInFlight {
+    pub window_id: WindowId,
+    pub target: Rect,
+}
+
+/// What a completed AppKit animation means for the window's identity
+/// switch (ADR-0044 §3): the engine host serially emits the landings the
+/// presentation queues, never more than one window's landing write burst
+/// per loop boundary.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionDisposition {
+    /// The flight carried a landing intent: the endpoint switches identity.
+    Land,
+    /// The flight was a stand-in retarget with no landing intent: the
+    /// stand-in stays.
+    Hold,
+    /// The window has no flight this presentation knows of.
+    Unknown,
+}
+
 /// The pluggable layout presentation (ADR-0042): a settled pass hands its
 /// diff to the strategy, the strategy answers one decision per changed
 /// window and holds its own animation state. v1 has exactly two
@@ -188,12 +213,16 @@ pub struct AnimationTick {
 /// — chosen once from configuration at construction time.
 pub trait LayoutPresentation {
     /// Answer one changed window's presentation decision for this pass.
+    /// `present` carries the still-present real-window frames the pass read
+    /// (ADR-0044 §1): the containment check consults them, so the decision
+    /// never needs engine plumbing beyond the pass's own diff.
     fn decide(
         &mut self,
         window_id: WindowId,
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
+        present: &PresentFrames,
     ) -> PresentationDecision;
 
     /// Take over the windows the pass covered and parked (in pass order).
@@ -217,6 +246,30 @@ pub trait LayoutPresentation {
 
     /// Drop every animation without landing.
     fn abandon_all(&mut self);
+
+    /// The AppKit-native flights queued but not yet issued (ADR-0044 §3):
+    /// the engine host issues each between the pass and the next loop
+    /// boundary — cancel the running animation first, then start the new
+    /// one. Issued flights leave this queue; `notify_animation_completed`
+    /// reports their end. Default: no native flights (the timeline and
+    /// instant implementations never queue any).
+    fn pending_stand_in_flights(&mut self) -> Vec<StandInFlight> {
+        Vec::new()
+    }
+
+    /// An AppKit animation for `window_id` reached its target: the
+    /// completion callback registered the fact (no engine work on the
+    /// callback thread, ADR-0014); the engine loop boundary drains it here.
+    /// Default: nothing is flying.
+    fn notify_animation_completed(&mut self, _window_id: WindowId) -> CompletionDisposition {
+        CompletionDisposition::Unknown
+    }
+
+    /// The engine host reports a landing write's outcome back: `true` for
+    /// landed (the stand-in withdraws), `false` for refused (the stand-in
+    /// stays at the target and the retry loop re-queues the landing).
+    /// Default: nothing to report to.
+    fn notify_landing_outcome(&mut self, _window_id: WindowId, _landed: bool) {}
 }
 
 /// The instant presentation: every changed window writes at once, and no
@@ -233,6 +286,7 @@ impl LayoutPresentation for InstantPresentation {
         _: LayoutEffect,
         _: Option<Rect>,
         _: &PassFacts,
+        _: &PresentFrames,
     ) -> PresentationDecision {
         PresentationDecision::Write
     }
@@ -295,7 +349,8 @@ mod tests {
                         WindowId(1),
                         LayoutEffect::PlaceRealWindow(to),
                         Some(screen),
-                        &pass
+                        &pass,
+                        &PresentFrames::default(),
                     ),
                     PresentationDecision::Write
                 );
@@ -310,7 +365,13 @@ mod tests {
             best_capture_size: screen.size,
         };
         assert_eq!(
-            instant.decide(WindowId(1), proxy, None, &command_pass(screen)),
+            instant.decide(
+                WindowId(1),
+                proxy,
+                None,
+                &command_pass(screen),
+                &PresentFrames::default(),
+            ),
             PresentationDecision::Write
         );
     }
