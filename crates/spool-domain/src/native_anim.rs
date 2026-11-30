@@ -279,24 +279,6 @@ impl NativeAnim {
     pub fn clear_claim(&mut self, window_id: WindowId) {
         self.claims.remove(&window_id);
     }
-
-    /// Hand `window`'s flight to the pointer's follow clock (ticket 07): the
-    /// flight leaves without landing and the caller gets the frame the
-    /// window showed before the episode began.
-    ///
-    /// Known transient (review m3): the platform's AppKit tween keeps
-    /// running until the follow clock's first per-tick present, whose
-    /// instant frame write cancels it first (ADR-0044 §2 iron rule in
-    /// `present`). The gesture's per-tick presents are the only clock from
-    /// MouseDown on; the double motion lasts at most `duration_ms` and
-    /// self-heals, and the take-over must not write windows from here
-    /// (the state machine owns no writer).
-    pub fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<Rect> {
-        let flight = self.flights.remove(&window_id)?;
-        self.landing_queue.retain(|id| *id != window_id);
-        self.claims.remove(&window_id);
-        Some(flight.origin)
-    }
 }
 
 fn intent_for(route: AnimationRoute) -> FlightIntent {

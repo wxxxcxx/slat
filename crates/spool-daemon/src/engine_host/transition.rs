@@ -13,11 +13,11 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use spool_domain::{
     AnimationRoute, AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel,
-    DisplayInfo, FollowTakeover, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect,
-    LayoutPassReport, LayoutPresentation, LayoutWindowReason, LayoutWindowReport,
-    LayoutWindowStatus, NativeAnim, PassFacts, PresentationBegin, PresentationDecision, Rect,
-    SpaceId, StandInContent, StandInFlight, TransitionHold, TransitionInterruption, TransitionKind,
-    TransitionTimeline, WindowId, WindowWriting, transition_decision,
+    DisplayInfo, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
+    LayoutPresentation, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, NativeAnim,
+    PassFacts, PresentationBegin, PresentationDecision, Rect, SpaceId, StandInContent,
+    StandInFlight, TransitionHold, TransitionInterruption, TransitionKind, TransitionTimeline,
+    WindowId, WindowWriting, transition_decision,
 };
 
 use super::{EngineDesktop, EngineHost};
@@ -159,15 +159,6 @@ impl TransitionScheduler {
         })
     }
 
-    /// Hand `window`'s timeline to the pointer's follow clock (ticket 07):
-    /// the timeline leaves without landing and the caller gets the frame the
-    /// window showed before the animation first covered it. The follow clock
-    /// owns the presentation from here; a canceled gesture lands the newest
-    /// layout target and uses this origin only when no target can be read.
-    pub fn take_over(&mut self, window: WindowId) -> Option<Rect> {
-        self.active.remove(&window).map(|active| active.origin)
-    }
-
     /// Drop every timeline without landing (tiling turned off mid-animation).
     pub fn cancel_all(&mut self) {
         self.active.clear();
@@ -260,17 +251,6 @@ impl InterruptibleLayoutPresentation for TimelineAnim {
     fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
         self.scheduler.interrupt(window_id)
     }
-
-    /// Ticket 07: the Split Handle drag takes a cascade window's running
-    /// timeline over. The scheduler drops it without landing, so from
-    /// MouseDown on the gesture's per-tick presents are the only presentation
-    /// clock on that window; the hand-back's `origin` is the last-resort frame
-    /// for a cancel that finds no newest target.
-    fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<FollowTakeover> {
-        self.scheduler
-            .take_over(window_id)
-            .map(|origin| FollowTakeover { window_id, origin })
-    }
 }
 
 /// The expansion-period composite presentation (ADR-0044 §6): yielding
@@ -318,13 +298,17 @@ impl LayoutPresentation for CompositePresentation {
             );
             return self.native.decide(window_id, from, to, route);
         }
-        // Expansion period (ADR-0044 §6): only the swap entry reroutes its
-        // yielding windows to the AppKit-native park path. Every other
-        // origin — insert, ratio, Slot Profile, Manual Reconcile, display
-        // reflow, the interactive passes — keeps the legacy timeline
-        // verbatim until the later tickets flip them. PassOrigin::Swap is
-        // itself an animatable origin, so the bare equality is the gate.
-        let may_begin = pass.origin == spool_domain::PassOrigin::Swap;
+        // Expansion period (ADR-0044 §6): only the swap entry and the Split
+        // Handle release commit (ticket 03) reroute their changed windows to
+        // the AppKit-native dual path. Every other origin — insert, ratio,
+        // Slot Profile, Manual Reconcile, display reflow, the interactive
+        // passes — keeps the legacy timeline verbatim until the later
+        // tickets flip them. Both entries are animatable origins, so the
+        // equality list is the gate.
+        let may_begin = matches!(
+            pass.origin,
+            spool_domain::PassOrigin::Swap | spool_domain::PassOrigin::SplitHandleRelease
+        );
         let route = spool_domain::animation_route(
             spool_domain::AnimationStart::RealWindow,
             to,
@@ -334,16 +318,21 @@ impl LayoutPresentation for CompositePresentation {
         match route {
             AnimationRoute::DirectWrite => {
                 // Ticket 02 (ADR-0044 §1): the WindowGone entry reroutes its
-                // survivor refill to the direct-write path — one ordinary
-                // write with animation intent, no stand-in, no park. The
-                // window must be free: a running timeline holds the real
-                // window parked behind its stand-in (the flight check above
-                // already gave native flights their say), and the on-screen
-                // gate keeps an off-screen leg instant, the park-path gate's
-                // rule applied to the same ends. Every other origin keeps
-                // the legacy timeline verbatim.
-                if pass.origin == spool_domain::PassOrigin::WindowGone
-                    && self.timeline.hold(window_id).is_none()
+                // survivor refill to the direct-write path, and ticket 03
+                // (ADR-0044 §6) routes the Split Handle release commit's
+                // fitting windows the same way — one ordinary write with
+                // animation intent, no stand-in, no park. The window must be
+                // free: a running timeline holds the real window parked
+                // behind its stand-in (the flight check above already gave
+                // native flights their say), and the on-screen gate keeps an
+                // off-screen leg instant, the park-path gate's rule applied
+                // to the same ends. Every other origin keeps the legacy
+                // timeline verbatim.
+                if matches!(
+                    pass.origin,
+                    spool_domain::PassOrigin::WindowGone
+                        | spool_domain::PassOrigin::SplitHandleRelease
+                ) && self.timeline.hold(window_id).is_none()
                 {
                     let on_screen =
                         |frame: Rect| spool_domain::frame_is_visible(frame, &[pass.screen_bounds]);
@@ -448,13 +437,6 @@ impl InterruptibleLayoutPresentation for CompositePresentation {
         self.native
             .interrupt(window_id)
             .or_else(|| self.timeline.interrupt(window_id))
-    }
-
-    fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<FollowTakeover> {
-        self.native
-            .take_over_for_follow(window_id)
-            .map(|origin| FollowTakeover { window_id, origin })
-            .or_else(|| self.timeline.take_over_for_follow(window_id))
     }
 }
 
@@ -1135,32 +1117,6 @@ mod tests {
             "the interrupted timeline never lands through a tick"
         );
         assert!(scheduler.interrupt(window(1)).is_none(), "only once");
-    }
-
-    /// Ticket 07: the pointer's follow clock takes a running timeline over.
-    /// The scheduler drops it without landing and hands back the frame the
-    /// window showed before the animation first covered it — the frame a
-    /// canceled gesture restores — even across a re-target.
-    #[test]
-    fn takeover_hands_back_the_pre_animation_frame_without_landing() {
-        let (from, first_target) = rects();
-        let second_target = Rect::new(500.0, 100.0, 200.0, 200.0);
-        let mut scheduler = TransitionScheduler::new(200);
-        scheduler.begin(window(1), from, first_target);
-        scheduler.advance(50);
-        scheduler.begin(window(1), from, second_target);
-
-        assert_eq!(
-            scheduler.take_over(window(1)),
-            Some(from),
-            "the hand-back is the pre-animation frame, not the current or target frame"
-        );
-        assert!(
-            scheduler.advance(1000).is_empty(),
-            "a taken-over timeline never lands through a tick"
-        );
-        assert!(scheduler.is_empty());
-        assert_eq!(scheduler.take_over(window(1)), None, "only once");
     }
 
     #[test]

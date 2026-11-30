@@ -41,6 +41,12 @@ pub enum PassOrigin {
     /// leaving window's own convergence (cover dismissal, unbind) is exactly
     /// the pre-animation path.
     WindowGone,
+    /// The Split Handle MouseUp commit (ADR-0044 §6): the gesture updated
+    /// only ratios, the handle overlay and the Focus Backdrop while live, so
+    /// the release pass is the first layout write of the whole episode and
+    /// takes the ADR-0044 §1 dual path — yielding windows park-fly, fitting
+    /// windows direct-write with the system tween.
+    SplitHandleRelease,
     /// Every other caller: startup adoption, event-driven reconcile (moves,
     /// resizes, activations — the event-storm noise the spec's instant
     /// semantics guard), rule moves, space-switch tails, layer toggles.
@@ -53,12 +59,18 @@ impl PassOrigin {
     /// the origin; this only decides whether a window with no animation yet
     /// starts one. Event-driven move/resize reconcile writes instantly
     /// (spec entry matrix: an event storm must never produce animation
-    /// noise); the command entries, Manual Reconcile, display reflow and the
-    /// removal reflows (window closed/minimized/hidden, item #131) join.
+    /// noise); the command entries, Manual Reconcile, display reflow, the
+    /// removal reflows (window closed/minimized/hidden, item #131) and the
+    /// Split Handle release commit (ADR-0044 §6) join.
     pub const fn begins_layout_animation(self) -> bool {
         matches!(
             self,
-            Self::Command | Self::Swap | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
+            Self::Command
+                | Self::Swap
+                | Self::Reconcile
+                | Self::DisplayReflow
+                | Self::WindowGone
+                | Self::SplitHandleRelease
         )
     }
 }

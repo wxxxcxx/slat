@@ -1,13 +1,10 @@
 use super::ActivationSpaceOrigin;
 use super::EngineHost;
 use super::NativePress;
-use super::SplitHandleDragCover;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutEffect,
-    LayoutPassReport, OnScreenTransitionPolicy, PointerCursor, PointerEvent, Rect, SlotDragState,
-    SlotDragTarget, SnapshotTarget, SpaceId, SplitHandlePlacement, StandInContent, WindowId,
-    WindowLayer, WindowWriting, preview_interactive_layout, split_handle_at,
-    split_handle_placements,
+    DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutPassReport,
+    PointerCursor, PointerEvent, SlotDragState, SlotDragTarget, SpaceId, WindowLayer,
+    WindowWriting, split_handle_at, split_handle_placements,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -214,7 +211,6 @@ where
                 .is_some_and(|space| self.split_handle_drag.begin(space, point, &placements))
         {
             self.split_handle_profile_changed = false;
-            self.cover_split_handle_drag_windows(point, &placements, &displays);
             self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
             self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
@@ -659,7 +655,6 @@ where
                         .update_split_handles_for_space(space, &placements);
                 }
                 self.present_backdrop();
-                self.follow_split_handle_drag_with_preview();
             }
         }
         self.refresh_pointer_cursor_at(point);
@@ -721,10 +716,10 @@ where
             self.present_backdrop();
             self.set_drag_producer(super::DragGateProducer::SplitHandle, false);
             self.refresh_pointer_cursor_at(point);
-            // ADR-0021 order: the landing writes the real windows while the
-            // drag covers are still up; only then are the covers withdrawn.
-            let report = self.apply_interactive_layout();
-            self.withdraw_split_handle_drag_standins_after_landing(report.as_ref());
+            // ADR-0044 §6: the drag wrote nothing, so this pass is the first
+            // and only layout write of the episode; it lands through the
+            // §1 dual path.
+            let _report = self.apply_split_handle_release_layout();
             if profile_changed {
                 self.persist_slot_profiles();
             }
@@ -831,523 +826,33 @@ where
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
 
+    /// Lands the Split Handle release commit (ADR-0044 §6): the gesture
+    /// updated only ratios, the handle overlay and the Focus Backdrop and
+    /// wrote no real windows, so the MouseUp pass is the first and only
+    /// layout write of the whole episode. The pass runs with
+    /// `PassOrigin::SplitHandleRelease`, which the presentation maps onto the
+    /// ADR-0044 §1 dual path — windows whose new frame does not fit their
+    /// current real frame park and fly, windows that fit direct-write with
+    /// the system tween.
+    fn apply_split_handle_release_layout(&mut self) -> Option<LayoutPassReport> {
+        let display = self.target_display()?;
+        self.apply_interactive_layout_for(
+            &display,
+            spool_domain::PassOrigin::SplitHandleRelease,
+            &BTreeSet::new(),
+        )
+    }
+
     fn cancel_split_handle_drag(&mut self) {
         let profile_changed = self.split_handle_profile_changed;
         self.split_handle_profile_changed = false;
         self.split_handle_drag.end();
-        self.withdraw_split_handle_drag_standins_after_cancel();
         self.present_backdrop();
         self.set_drag_producer(super::DragGateProducer::SplitHandle, false);
         self.interaction.set_cursor(PointerCursor::Arrow);
         if profile_changed {
             self.persist_slot_profiles();
         }
-    }
-
-    /// Covers the cascade windows of the Split the pointer grabbed (ADR-0040).
-    ///
-    /// The cascade set is every leaf under the dragged Split's node: a ratio
-    /// change on that Split can only move frames inside its two subtrees, so
-    /// covering them at MouseDown presents exactly the windows the gesture can
-    /// affect. A window that already shows a stand-in keeps it — the cover is
-    /// reused, never rebuilt — and its pre-drag rect is remembered so a cancel
-    /// can restore it. Each cover the gesture creates is followed by one park
-    /// write that moves the real window offscreen (ticket 07, ADR-0021's
-    /// enter order: cover first, park second; ADR-0040 addendum), so the
-    /// original window is hidden, not merely overlapped. Presentation and
-    /// parking both go in before the drag gate opens.
-    fn cover_split_handle_drag_windows(
-        &mut self,
-        point: spool_domain::Point,
-        placements: &[SplitHandlePlacement],
-        displays: &[spool_domain::DisplayInfo],
-    ) {
-        let Some(placement) = split_handle_at(point, placements) else {
-            return;
-        };
-        let Some(display) = self.target_display_in(displays) else {
-            return;
-        };
-        let (tree, memory) = {
-            let Some(view) = self.engine.current_space_view() else {
-                return;
-            };
-            (view.spine_tree(), view.layout_memory().clone())
-        };
-        let Some(split) = tree.find_node(placement.split_id) else {
-            return;
-        };
-        let policy = OnScreenTransitionPolicy::new();
-        let preview = preview_interactive_layout(&tree, display.visible_frame, &memory, &policy);
-        let offscreen_corner = self.engine.offscreen_corner();
-        let mut covered = BTreeMap::new();
-        let mut taken_over = Vec::new();
-        for (node_id, window_id) in split.all_leaves() {
-            let Some(rect) = preview.layouts.get(&node_id).copied() else {
-                continue;
-            };
-            // Ticket 07: a cascade window whose layout transition is still
-            // running is handed to the follow clock here. Its timeline leaves
-            // without landing, so this gesture's per-tick presents are the
-            // only clock on the window (no double transition), and a canceled
-            // gesture restores the pre-animation frame.
-            let takeover = self.presentation.take_over_for_follow(window_id);
-            if takeover.is_some() {
-                taken_over.push(window_id);
-            }
-            let pre_rect = self.standins.stand_in_rect(window_id);
-            if pre_rect.is_none() {
-                // Cover first (ADR-0021). Content is the single ADR-0025 kind:
-                // glass + badge until the refresh loop delivers the real
-                // screenshot; presentation failure degrades to the same
-                // fallback and never blocks the gesture.
-                let aspect = if rect.size.height > 0.0 {
-                    rect.size.width / rect.size.height
-                } else {
-                    1.0
-                };
-                self.standins
-                    .present(window_id, rect, StandInContent::Snapshot(None));
-                self.standins.register_snapshot(
-                    window_id,
-                    SnapshotTarget {
-                        target_aspect_ratio: aspect,
-                        best_capture_size: rect.size,
-                    },
-                );
-                // Then park the real window offscreen (ticket 07): the cover
-                // must hide the original window, not only overlap it, or the
-                // real window shows the moment the cover leaves its rect.
-                // The write rides the same primitive the proxy park uses; a
-                // refusal keeps the cover up and is diagnosed below rather
-                // than blocking the gesture.
-                let park_rect = spool_domain::calculate_offscreen_rect(
-                    rect.size,
-                    display.visible_frame,
-                    offscreen_corner,
-                );
-                if let Err(error) = self.writer.park(window_id, park_rect) {
-                    let mut fields = BTreeMap::new();
-                    fields.insert("window".into(), window_id.0.to_string());
-                    fields.insert("reason".into(), error.to_string());
-                    self.diagnostics.report(DiagnosticEvent::new(
-                        spool_domain::DiagnosticLevel::Error,
-                        "split handle drag park write refused",
-                        fields,
-                        BTreeMap::new(),
-                    ));
-                }
-                covered.insert(
-                    window_id,
-                    SplitHandleDragCover {
-                        pre_standin_rect: None,
-                        parked_from: Some(rect),
-                        takeover_origin: takeover.map(|takeover| takeover.origin),
-                    },
-                );
-            } else {
-                covered.insert(
-                    window_id,
-                    SplitHandleDragCover {
-                        pre_standin_rect: pre_rect,
-                        parked_from: None,
-                        takeover_origin: takeover.map(|takeover| takeover.origin),
-                    },
-                );
-            }
-        }
-        if covered.is_empty() {
-            return;
-        }
-        if !taken_over.is_empty() {
-            // The taken-over windows are no longer the transition layer's;
-            // cascade-external timelines keep running (Q9) and keep their
-            // ResizeRequest suppression. Announce the hand-over so the one
-            // clock change is never silent.
-            self.standins
-                .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
-            self.report_transition_diagnostic(
-                "layout transitions handed over to the split handle drag",
-                taken_over,
-            );
-        }
-        // The covers' per-tick rect drift must not park the real windows
-        // mid-gesture; the linkage resumes when the gesture ends (ADR-0040).
-        let suppressed: BTreeSet<WindowId> = covered.keys().copied().collect();
-        self.standins.set_resize_parking_suppressed(&suppressed);
-        self.report_drag_standins_diagnostic(
-            "split handle drag covers cascade windows",
-            covered.keys().copied().collect(),
-        );
-        self.split_handle_drag_standins = covered;
-    }
-
-    /// Moves every covered stand-in to the preview traversal's rect (ADR-0040).
-    ///
-    /// One `present` per covered window per merged pointer tick, at exactly
-    /// the rect an interactive landing would write for it (the same tree, the
-    /// same cached constraints, the same three-state evaluation). The real
-    /// windows stay untouched: zero writes, zero AX reads — ADR-0014 §4
-    /// applies unchanged to the preview path.
-    fn follow_split_handle_drag_with_preview(&mut self) {
-        if self.split_handle_drag_standins.is_empty() {
-            return;
-        }
-        let Some(display) = self.target_display() else {
-            return;
-        };
-        let (tree, memory) = {
-            let Some(view) = self.engine.current_space_view() else {
-                return;
-            };
-            (view.spine_tree(), view.layout_memory().clone())
-        };
-        let policy = OnScreenTransitionPolicy::new();
-        let preview = preview_interactive_layout(&tree, display.visible_frame, &memory, &policy);
-        let covered = self
-            .split_handle_drag_standins
-            .keys()
-            .copied()
-            .collect::<BTreeSet<WindowId>>();
-        for entry in &preview.entries {
-            if !covered.contains(&entry.window_id) {
-                continue;
-            }
-            let rect = match entry.effect {
-                LayoutEffect::PlaceRealWindow(frame) => frame,
-                LayoutEffect::SnapshotProxy { proxy_rect, .. } => proxy_rect,
-                LayoutEffect::ParkedRealWindow { offscreen_rect } => offscreen_rect,
-            };
-            self.standins
-                .present(entry.window_id, rect, StandInContent::Snapshot(None));
-        }
-    }
-
-    /// Withdraws the covers the landing did not already consume. ADR-0021
-    /// order: the landing writes the real frames while every cover is still
-    /// up; only then do the covers leave.
-    ///
-    /// The landing itself dismisses each cover it successfully replaced
-    /// (`apply_effect` writes, then dismisses). What can remain on screen
-    /// afterwards: a window the landing skipped because the cached facts
-    /// already place it at its target — its real window sits parked offscreen
-    /// since MouseDown (ticket 07), so the cover only goes after one restore
-    /// write puts it back on its pre-drag frame — a window that landed in the
-    /// proxy state, and a window whose write was refused. A skipped window
-    /// whose restore write is refused keeps its cover until the next
-    /// reconcile converges; refusals are already diagnosed by the write path,
-    /// and every remaining cover is announced once here (ticket 04), so a
-    /// retained state is never silent (engineering rule 5).
-    fn withdraw_split_handle_drag_standins_after_landing(
-        &mut self,
-        report: Option<&LayoutPassReport>,
-    ) {
-        let Some(report) = report else {
-            // No landing ran, so no real window moved: the covers must not
-            // outlive the gesture. Withdraw them the cancel way.
-            self.withdraw_split_handle_drag_standins_after_cancel();
-            return;
-        };
-        let covered: Vec<(WindowId, SplitHandleDragCover)> = self
-            .split_handle_drag_standins
-            .iter()
-            .map(|(window_id, cover)| (*window_id, *cover))
-            .collect();
-        let covered_window_ids = covered
-            .iter()
-            .map(|(window_id, _)| *window_id)
-            .collect::<Vec<_>>();
-        let mut withdrawn = Vec::new();
-        for (window_id, cover) in covered {
-            if self.standins.stand_in_rect(window_id).is_none() {
-                continue; // the landing already consumed this cover
-            }
-            let Some(result) = report
-                .window_results
-                .iter()
-                .find(|result| result.window_id == window_id)
-            else {
-                continue; // the window left the tree mid-drag; reconcile converges
-            };
-            let skipped_at_target = matches!(
-                result.status,
-                spool_domain::LayoutWindowStatus::Skipped(
-                    spool_domain::LayoutWindowReason::AlreadyAtTarget
-                )
-            );
-            let parks_real_window = self
-                .engine
-                .current_space()
-                .and_then(|space| self.engine.layout_memory_for_space(space))
-                .is_some_and(|memory| memory.parks_real_window(window_id));
-            if skipped_at_target && !parks_real_window {
-                // Ticket 07: a cover taken over from a running transition has
-                // no gesture park to restore — the transition parked the real
-                // window — and the layout already holds the newest target, so
-                // the landing converges on that target instead of the
-                // pre-animation frame the cancel path restores. A target that
-                // cannot be read falls back to the pre-animation frame.
-                let restored = if cover.takeover_origin.is_some() {
-                    let landing = self
-                        .latest_layout_target(window_id)
-                        .or(cover.takeover_origin);
-                    match landing {
-                        Some(frame) => self.restore_window_to(window_id, frame),
-                        None => true,
-                    }
-                } else {
-                    self.restore_parked_window(window_id, cover)
-                };
-                if !restored {
-                    continue; // the restore write failed; the cover stays up
-                }
-                self.standins.dismiss(window_id);
-                withdrawn.push(window_id);
-            }
-        }
-        self.split_handle_drag_standins.clear();
-        self.standins
-            .set_resize_parking_suppressed(&BTreeSet::new());
-        if !withdrawn.is_empty() {
-            self.report_drag_standins_diagnostic(
-                "split handle drag covers withdrawn after landing",
-                withdrawn,
-            );
-        }
-        // Engineering rule 5: a cover the landing left standing — its write
-        // was refused, or the landing made no decision for its window — stays
-        // the only surface over its container until reconcile converges
-        // (ADR-0021, open question 3). Announce every retained cover so the
-        // retained state is never silent, even when the write refusal itself
-        // was already diagnosed by the layout pass.
-        let presented = self
-            .standins
-            .presented_windows()
-            .into_iter()
-            .collect::<BTreeSet<_>>();
-        let retained = covered_window_ids
-            .into_iter()
-            .filter(|window_id| presented.contains(window_id))
-            .collect::<Vec<_>>();
-        if !retained.is_empty() {
-            self.report_drag_standins_diagnostic(
-                "split handle drag covers retained until reconcile converges",
-                retained,
-            );
-        }
-    }
-
-    /// The layout target the current tree holds for one window: where a
-    /// landing that skips its write must converge (ticket 07). The memory
-    /// projection is the same one the landing reads, so this never invents a
-    /// frame the layout pass did not decide.
-    fn latest_layout_target(&self, window_id: WindowId) -> Option<Rect> {
-        let space = self.engine.window_space(window_id)?;
-        self.engine
-            .layout_memory_for_space(space)?
-            .interaction_rect(window_id)
-    }
-
-    /// The frame an interactive landing would write for one window now, read
-    /// from the same preview traversal the landing itself uses.
-    ///
-    /// The canceled gesture's takeover branch needs this rather than the
-    /// remembered effect: a running transition has not recorded its target yet
-    /// (memory keeps the pre-animation projection until the landing), so the
-    /// memory answer is the frame ADR-0032 forbids restoring. The preview is
-    /// pure tree geometry plus cached facts, so no live window is read. The
-    /// window's own Space picks the display: a cancel caused by a Space leaving
-    /// still reads the departed Space's geometry, not whatever Space is current
-    /// now.
-    fn latest_landing_target(&self, window_id: WindowId) -> Option<Rect> {
-        let space = self.engine.window_space(window_id)?;
-        let displays = self.desktop.displays().ok()?;
-        let display = spool_domain::owner_display(&displays, space)?;
-        let view = self.engine.view(space)?;
-        let tree = view.spine_tree();
-        let policy = OnScreenTransitionPolicy::new();
-        preview_interactive_layout(&tree, display.visible_frame, view.layout_memory(), &policy)
-            .entries
-            .into_iter()
-            .find(|entry| entry.window_id == window_id)
-            .map(|entry| entry.effect.frame())
-    }
-
-    /// Whether the layout's remembered effect for `window_id` parks its real
-    /// window (Snapshot Proxy or Maximize). A gesture must never write such a
-    /// window on screen while the layout wants it parked (ADR-0040:63).
-    fn window_parks_real_window(&self, window_id: WindowId) -> bool {
-        self.engine
-            .window_space(window_id)
-            .and_then(|space| self.engine.layout_memory_for_space(space))
-            .is_some_and(|memory| memory.parks_real_window(window_id))
-    }
-
-    /// Puts a drag-parked real window back on its pre-drag frame (ticket 07).
-    ///
-    /// One `place_interactive` write — the same instant on-screen leg the
-    /// landing's restore uses — issued while the cover still rides above, so
-    /// the window reappears without a bare-desktop frame (ADR-0021 restore
-    /// order: write first, cover second). Returns whether the write was
-    /// accepted; a refusal keeps the cover up and is diagnosed, never silent.
-    fn restore_parked_window(&mut self, window_id: WindowId, cover: SplitHandleDragCover) -> bool {
-        match cover.parked_from {
-            Some(rect) => self.restore_window_to(window_id, rect),
-            None => true, // the gesture never parked this window
-        }
-    }
-
-    /// One restore write to an explicit frame, shared by the gesture's cancel
-    /// path, its pre-drag restore, and the transition-takeover landing. A
-    /// refusal keeps the cover up and is diagnosed.
-    ///
-    /// `place_interactive` locates the window through `AXWindows`, which lists
-    /// only the Spaces the displays currently show (ticket 07 review, H1). A
-    /// gesture canceled by a Space leaving therefore answers `WindowNotFound`
-    /// for exactly the windows the cancel must put back. `AXWindows` *is* the
-    /// visibility test here — a window it cannot name is by definition not on a
-    /// visible Space — so a `WindowNotFound` retries through the bounded
-    /// off-Space locator (the same instant leg the interrupted-transition
-    /// landing and `restore.rs` use). Any other error is the write's own
-    /// refusal and keeps the cover up.
-    fn restore_window_to(&mut self, window_id: WindowId, rect: Rect) -> bool {
-        let result = self
-            .writer
-            .place_interactive(window_id, rect)
-            .or_else(|error| match error {
-                spool_domain::WindowWriteError::WindowNotFound(_) => {
-                    self.writer.place_off_space_instant(window_id, rect, false)
-                }
-                other => Err(other),
-            });
-        match result {
-            Ok(()) => true,
-            Err(error) => {
-                let mut fields = BTreeMap::new();
-                fields.insert("window".into(), window_id.0.to_string());
-                fields.insert("reason".into(), error.to_string());
-                self.diagnostics.report(DiagnosticEvent::new(
-                    spool_domain::DiagnosticLevel::Error,
-                    "split handle drag restore write refused",
-                    fields,
-                    BTreeMap::new(),
-                ));
-                false
-            }
-        }
-    }
-
-    /// Cancels the gesture's covers: covers this gesture created are
-    /// withdrawn after one restore write puts the parked real window back on
-    /// its pre-drag frame (ticket 07); reused pre-existing stand-ins go back
-    /// to their pre-drag rect. A cover taken over from a running layout
-    /// transition lands the window on the newest layout target instead — a
-    /// canceled gesture is not a rollback (ADR-0032, ADR-0041 decision; the
-    /// earlier revised ticket wording was the design round's mistake) — and
-    /// only falls back to the pre-animation frame when no target can be read,
-    /// exactly as the interrupted-transition landing does. A refused landing
-    /// keeps the cover and the parked window for the next reconcile. The ratio
-    /// preview is not rolled back (ADR-0022 semantics unchanged).
-    fn withdraw_split_handle_drag_standins_after_cancel(&mut self) {
-        if self.split_handle_drag_standins.is_empty() {
-            return;
-        }
-        let covered = std::mem::take(&mut self.split_handle_drag_standins);
-        let mut withdrawn = Vec::new();
-        let mut landed_from_animation = Vec::new();
-        let mut restored_from_animation = Vec::new();
-        let mut retained_for_proxy = Vec::new();
-        for (window_id, cover) in covered {
-            if let Some(origin) = cover.takeover_origin {
-                // A proxy-origin window's real frame is parked by the layout,
-                // not by this gesture. Pulling it on screen would break
-                // ADR-0040:63 the same way the landing's skip branch would, so
-                // the cover stays as the proxy state's own presentation and
-                // reconcile owns it from here.
-                if self.window_parks_real_window(window_id) {
-                    retained_for_proxy.push(window_id);
-                    continue;
-                }
-                match self.latest_landing_target(window_id) {
-                    Some(target) => {
-                        if !self.restore_window_to(window_id, target) {
-                            continue; // the landing write failed; the cover stays up
-                        }
-                        self.standins.dismiss(window_id);
-                        landed_from_animation.push(window_id);
-                    }
-                    None => {
-                        // No readable target: the pre-animation frame is the
-                        // only fact left (ticket 09's documented fallback).
-                        if !self.restore_window_to(window_id, origin) {
-                            continue; // the restore write failed; the cover stays up
-                        }
-                        self.standins.dismiss(window_id);
-                        restored_from_animation.push(window_id);
-                    }
-                }
-                continue;
-            }
-            if !self.restore_parked_window(window_id, cover) {
-                continue; // the restore write failed; the cover stays up
-            }
-            match cover.pre_standin_rect {
-                Some(rect) => {
-                    self.standins
-                        .present(window_id, rect, StandInContent::Snapshot(None));
-                }
-                None => {
-                    self.standins.dismiss(window_id);
-                }
-            }
-            withdrawn.push(window_id);
-        }
-        self.standins
-            .set_resize_parking_suppressed(&BTreeSet::new());
-        if !withdrawn.is_empty() {
-            self.report_drag_standins_diagnostic(
-                "split handle drag covers withdrawn without writing",
-                withdrawn,
-            );
-        }
-        if !landed_from_animation.is_empty() {
-            self.report_transition_diagnostic(
-                "layout transitions landed their newest target after a canceled drag",
-                landed_from_animation,
-            );
-        }
-        if !restored_from_animation.is_empty() {
-            self.report_transition_diagnostic(
-                "layout transitions restored their pre-animation frame after a canceled drag",
-                restored_from_animation,
-            );
-        }
-        if !retained_for_proxy.is_empty() {
-            self.report_drag_standins_diagnostic(
-                "split handle drag covers retained for the layout's proxy state",
-                retained_for_proxy,
-            );
-        }
-    }
-
-    /// One Notice per cover-lifecycle step, so a gesture's presentation
-    /// decisions stay visible without a per-tick diagnostic flood.
-    fn report_drag_standins_diagnostic(&self, message: &str, windows: Vec<WindowId>) {
-        let mut fields = BTreeMap::new();
-        fields.insert(
-            "windows".into(),
-            windows
-                .iter()
-                .map(|window_id| window_id.0.to_string())
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-        self.diagnostics.report(DiagnosticEvent::new(
-            spool_domain::DiagnosticLevel::Notice,
-            message,
-            fields,
-            BTreeMap::new(),
-        ));
     }
 
     pub(super) fn cancel_pointer_interactions_not_visible(
