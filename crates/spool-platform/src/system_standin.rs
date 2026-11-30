@@ -1,20 +1,25 @@
 //! AppKit implementation of the StandInPresenter engine port.
 
+use block2::RcBlock;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSImage, NSImageScaling, NSImageView, NSRunningApplication, NSView, NSVisualEffectView,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSImage,
+    NSImageScaling, NSImageView, NSRunningApplication, NSView, NSVisualEffectView,
     NSWindowCollectionBehavior,
 };
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CALayer;
+use objc2_foundation::{NSData, NSDictionary, NSPoint, NSRect, NSSize};
+use objc2_quartz_core::{CALayer, CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut};
 use spool_domain::{
     DisplayAndSpaceReading, ProcessId, ProxyFacts, ProxyInventory, ReadError, Rect, SnapshotTarget,
     StandIn, StandInContent, StandInControl, StandInControlMenuPresentation,
     StandInControlsPresentation, StandInControlsPresentationSpec, StandInLanding,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowReading,
 };
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::rc::Rc;
 
 use super::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
 
@@ -243,6 +248,15 @@ pub struct SystemStandInPresenter {
     /// stand-in whose green control opened it.
     menu: Option<super::standin_menu::StandInMenuPanel>,
     menu_standin: Option<StandIn>,
+    /// One generation counter per stand-in flight (ADR-0044 §3): every new
+    /// animation bumps its stand-in's counter, and a completion older than
+    /// the current generation is stale — it belongs to a canceled or
+    /// superseded flight and is filtered out at the drain.
+    flight_generations: BTreeMap<StandIn, u64>,
+    /// The mailbox AppKit completion callbacks push into. The callback runs
+    /// on the main run loop and only registers the fact (ADR-0014); the
+    /// engine loop boundary drains it. Main-thread only, hence `Rc`.
+    completed_flights: Rc<RefCell<Vec<(StandIn, u64)>>>,
 }
 
 impl SystemStandInPresenter {
@@ -263,6 +277,8 @@ impl SystemStandInPresenter {
             windows: BTreeMap::new(),
             menu: None,
             menu_standin: None,
+            flight_generations: BTreeMap::new(),
+            completed_flights: Rc::new(RefCell::new(Vec::new())),
         })
     }
 
@@ -525,6 +541,23 @@ impl SystemStandInPresenter {
         let controls_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         band_view.setAutoresizesSubviews(false);
         controls_view.setAutoresizesSubviews(false);
+        // During an AppKit-native flight (ADR-0044 §3) only the window frame
+        // animates; the content view resizes with it and the children must
+        // track it by autoresizing, or the flight shows yesterday's layout
+        // stretched over the wrong rect. The snapshot, band and controls fill
+        // the bounds; the badge is centered and scales with the window.
+        effect_view.setAutoresizesSubviews(true);
+        let fill = NSAutoresizingMaskOptions::ViewWidthSizable
+            | NSAutoresizingMaskOptions::ViewHeightSizable;
+        let centered = fill
+            | NSAutoresizingMaskOptions::ViewMinXMargin
+            | NSAutoresizingMaskOptions::ViewMaxXMargin
+            | NSAutoresizingMaskOptions::ViewMinYMargin
+            | NSAutoresizingMaskOptions::ViewMaxYMargin;
+        snapshot_view.setAutoresizingMask(fill);
+        icon_view.setAutoresizingMask(centered);
+        band_view.setAutoresizingMask(fill);
+        controls_view.setAutoresizingMask(fill);
         snapshot_view.setHidden(true);
         effect_view.addSubview(&snapshot_view);
         effect_view.addSubview(&band_view);
@@ -594,6 +627,10 @@ impl StandInPresenter for SystemStandInPresenter {
             Ok(rect) => rect,
             Err(_) => return,
         };
+        // An instant present must win over a flight in progress: the frame
+        // write below does not stop a running AppKit animation (spike), so
+        // cancel it explicitly first (ADR-0044 §2).
+        self.cancel_stand_in_animation(stand_in);
         self.ensure_standin(stand_in);
         let Some(proxy) = self.proxies.get(stand_in) else {
             return;
@@ -658,6 +695,9 @@ impl StandInPresenter for SystemStandInPresenter {
         if self.menu_standin == Some(stand_in) {
             self.hide_control_menu();
         }
+        // A flight of a dismissed stand-in can never land: drop its flight
+        // bookkeeping with the window.
+        self.cancel_stand_in_animation(stand_in);
         // Content goes away and the proxy is retired: the daemon's Space and
         // rect convergence rebuilds a stand-in from scratch so the new window
         // binds to the target Space (ADR-0024), and that destroy path stays
@@ -680,6 +720,7 @@ impl StandInPresenter for SystemStandInPresenter {
                 if self.menu_standin == Some(stand_in) {
                     self.hide_control_menu();
                 }
+                self.cancel_stand_in_animation(stand_in);
                 self.windows.remove(&stand_in);
                 self.proxies.hide(stand_in);
             }
@@ -687,6 +728,71 @@ impl StandInPresenter for SystemStandInPresenter {
                 self.keep_shown(stand_in);
             }
         }
+    }
+
+    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) {
+        let window = self
+            .proxies
+            .get(stand_in)
+            .map(|proxy| proxy.retained_window());
+        let Some(window) = window else {
+            return;
+        };
+        let Ok(app_kit_rect) = self.app_kit_rect(rect) else {
+            return;
+        };
+        // ADR-0044 §2 iron rule: cancel first. A plain frame write does not
+        // interrupt a running animation (spike), so the reset of the
+        // `animations` dictionary is the cancel, and it must precede the new
+        // animation unconditionally.
+        self.cancel_stand_in_animation(stand_in);
+        let generation = self
+            .flight_generations
+            .entry(stand_in)
+            .and_modify(|generation| *generation += 1)
+            .or_insert(1);
+        let generation = *generation;
+        let completions = self.completed_flights.clone();
+        // The completion callback only registers the fact (ADR-0014): no
+        // engine work here, the engine loop boundary drains the mailbox.
+        let completion = RcBlock::new(move || {
+            completions.borrow_mut().push((stand_in, generation));
+        });
+        let changes = RcBlock::new(move |context: NonNull<NSAnimationContext>| {
+            let context = unsafe { context.as_ref() };
+            context.setDuration(duration_ms as f64 / 1000.0);
+            context.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
+                kCAMediaTimingFunctionEaseOut
+            })));
+            // One animation interpolating origin and size together: the
+            // stand-in flies and scales in the same motion (ADR-0044 §3).
+            window.animator().setFrame_display(app_kit_rect, true);
+        });
+        NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&completion));
+    }
+
+    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
+        if let Some(proxy) = self.proxies.get(stand_in) {
+            let window = proxy.window();
+            // The AppKit cancel idiom: reset the window's `animations`
+            // dictionary to empty. There is no removeAllAnimations on
+            // NSWindow (spike research).
+            unsafe { window.setAnimations(&NSDictionary::dictionary()) };
+        }
+        // The canceled flight's completion still fires; dropping the
+        // generation marks it stale so the drain filters it.
+        self.flight_generations.remove(&stand_in);
+    }
+
+    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
+        let completions = std::mem::take(&mut *self.completed_flights.borrow_mut());
+        completions
+            .into_iter()
+            .filter(|(stand_in, generation)| {
+                self.flight_generations.get(stand_in) == Some(generation)
+            })
+            .map(|(stand_in, _)| stand_in)
+            .collect()
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
