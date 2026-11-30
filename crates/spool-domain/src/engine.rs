@@ -495,6 +495,18 @@ impl EngineState {
         self.spaces.ensure_space(space);
     }
 
+    /// World-import seam: clears the current Known Space without touching the
+    /// Space roster, so a fixture can exercise a pass against a named Owned
+    /// Space while no Space is current.
+    ///
+    /// No runtime path may call this. Only `#[cfg(test)]` fixtures use it;
+    /// production selects the current Space through [`Self::switch_space`]
+    /// behind confirmed Space facts. `scripts/check-workspace` fails on any
+    /// other caller.
+    pub fn clear_current_space(&mut self) {
+        self.spaces.clear_current_space();
+    }
+
     /// Drops a window from every Known Space except `keep`; see
     /// [`KnownSpaces::forget_window_in_other_spaces`]. Reports whether another
     /// Known Space still held the window.

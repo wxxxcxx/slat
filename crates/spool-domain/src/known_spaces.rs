@@ -629,6 +629,13 @@ impl KnownSpaces {
         KnownSpaceSwitchOutcome::Switched
     }
 
+    /// World-import seam: no Known Space is current until a confirmed Space
+    /// fact selects one again. Fixtures only; see
+    /// [`crate::EngineState::clear_current_space`].
+    pub fn clear_current_space(&mut self) {
+        self.current_space = None;
+    }
+
     pub fn current_view(&self) -> Option<KnownSpaceView<'_>> {
         self.view(self.current_space?)
     }

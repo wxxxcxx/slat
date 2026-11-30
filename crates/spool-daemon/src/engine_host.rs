@@ -6117,10 +6117,9 @@ where
             screen_bounds: display.visible_frame,
             offscreen_corner: self.engine.offscreen_corner(),
         };
-        // The layout pass runs directly against the current Known Space's
-        // state (ADR-0042: the daemon owns origin, writer wrapping and the
-        // presentation strategy; the engine only projects the pass state).
-        // No current Space is the empty report, not a skipped pass tail.
+        // The interactive pass runs directly against the current Known
+        // Space's state, like the settled pass below (see the wiring note
+        // there); no current Space is the empty report, not a skipped tail.
         let (report, begins) = match self.engine.layout_pass_state(None) {
             Some((tree, memory)) => {
                 let policy = spool_domain::OnScreenTransitionPolicy::new();
@@ -6228,7 +6227,8 @@ where
         // The layout pass runs directly against the current Known Space's
         // state (ADR-0042: the daemon owns origin, writer wrapping and the
         // presentation strategy; the engine only projects the pass state).
-        // No current Space is the empty report, not a skipped pass tail.
+        // No current Space is the empty report, not a skipped pass tail:
+        // the post-pass tail below still runs on the empty report.
         let (report, begins) = match self.engine.layout_pass_state(None) {
             Some((tree, memory)) => spool_domain::apply_settled_layout_with_transitions(
                 &tree,
