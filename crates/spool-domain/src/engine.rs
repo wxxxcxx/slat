@@ -641,36 +641,16 @@ impl EngineState {
         self.spaces.config().floating_move_step
     }
 
-    pub fn apply_layout(
+    /// The layout pass's per-Space state: the current (or named) Known
+    /// Space's Spine Tree and Layout Memory. The daemon owns the pass wiring
+    /// — origin, writer wrapping, presentation — and calls the layout pass
+    /// entry points directly with these; this is a state projection, not a
+    /// pass of its own.
+    pub fn layout_pass_state(
         &mut self,
-        screen_bounds: Rect,
-        desktop: &dyn WindowReading,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
-        self.spaces
-            .apply_layout(screen_bounds, desktop, writer, diagnostics, standins)
-    }
-
-    /// The settled pass with the presentation strategy (ADR-0042, ticket 02).
-    pub fn apply_layout_with_transitions(
-        &mut self,
-        facts: crate::PassFacts,
-        desktop: &dyn WindowReading,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-        presentation: &mut dyn crate::LayoutPresentation,
-    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
-        self.spaces.apply_layout_with_transitions(
-            facts,
-            desktop,
-            writer,
-            diagnostics,
-            standins,
-            presentation,
-        )
+        space: Option<SpaceId>,
+    ) -> Option<(ContainerTree, &mut LayoutMemory)> {
+        self.spaces.layout_pass_state(space)
     }
 
     /// Land one finished transition timeline (ADR-0041, ticket 02).
@@ -727,25 +707,6 @@ impl EngineState {
         )
     }
 
-    pub fn apply_layout_in_space(
-        &mut self,
-        space: SpaceId,
-        screen_bounds: Rect,
-        desktop: &dyn WindowReading,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
-        self.spaces.apply_layout_in_space(
-            space,
-            screen_bounds,
-            desktop,
-            writer,
-            diagnostics,
-            standins,
-        )
-    }
-
     /// Apply a resolved Maximize exit plan without reading live window facts.
     /// Callers build the placements from the Window Chain and Layout Memory so
     /// the exit lands in the same command even though Maximize's own writes
@@ -762,40 +723,9 @@ impl EngineState {
             .apply_maximize_exit_placements(space, placements, writer, diagnostics, standins)
     }
 
-    pub fn apply_interactive_layout(
-        &mut self,
-        screen_bounds: Rect,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
-        self.spaces
-            .apply_interactive_layout(screen_bounds, writer, diagnostics, standins)
-    }
-
-    /// The interactive pass with the presentation strategy (ADR-0042,
-    /// ticket 04): the pointer-command landing whose changed windows may
-    /// begin transitions.
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply_interactive_layout_with_transitions(
-        &mut self,
-        facts: crate::PassFacts,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-        presentation: &mut dyn crate::LayoutPresentation,
-        write_through: &BTreeSet<WindowId>,
-    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
-        self.spaces.apply_interactive_layout_with_transitions(
-            facts,
-            writer,
-            diagnostics,
-            standins,
-            presentation,
-            write_through,
-        )
-    }
-
+    /// Run the Maximize pass over the current Known Space. The pass reads the
+    /// Space's recorded Maximize state and live window facts, so this stays a
+    /// real pass of the layout family rather than a wrapper.
     pub fn apply_maximize_layout(
         &mut self,
         screen_bounds: Rect,

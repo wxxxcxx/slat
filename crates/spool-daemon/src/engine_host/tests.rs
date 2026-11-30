@@ -7028,14 +7028,28 @@ fn host_with_a_window_parked_on_the_secondary_display() -> (
     );
     park_too_large(WindowId(2), &world);
     let display = world.borrow().displays[1].visible_frame;
-    let report = host.engine.apply_layout_in_space(
-        SpaceId(9),
-        display,
-        &host.desktop,
-        &host.writer,
-        &host.desktop_diagnostics,
-        host.standins.as_mut(),
-    );
+    let facts = spool_domain::PassFacts {
+        origin: spool_domain::PassOrigin::Background,
+        screen_bounds: display,
+        offscreen_corner: host.engine.offscreen_corner(),
+    };
+    let mut presentation = spool_domain::InstantPresentation;
+    let report = match host.engine.layout_pass_state(Some(SpaceId(9))) {
+        Some((tree, memory)) => {
+            spool_domain::apply_settled_layout_with_transitions(
+                &tree,
+                facts,
+                &host.desktop,
+                &host.writer,
+                &host.desktop_diagnostics,
+                host.standins.as_mut(),
+                memory,
+                &mut presentation,
+            )
+            .0
+        }
+        None => spool_domain::LayoutPassReport::default(),
+    };
     assert_eq!(report.writes, 1, "the oversized window is parked offscreen");
     assert!(host.engine.parks_real_window(WindowId(2)));
     (host, world, diagnostics)
@@ -17526,6 +17540,35 @@ fn move_and_resize_echo() -> LayoutGeometryEcho {
     .expect("a move and a resize arm both echo kinds")
 }
 
+/// Run one instant-presentation settled pass over the current Known Space of
+/// `host`'s engine, the way the daemon's own `apply_layout_for_directed` does
+/// but with the plain instant presentation instead of the host's strategy.
+fn run_settled_pass_on_engine(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    screen_bounds: Rect,
+) -> spool_domain::LayoutPassReport {
+    let facts = spool_domain::PassFacts {
+        origin: spool_domain::PassOrigin::Background,
+        screen_bounds,
+        offscreen_corner: host.engine.offscreen_corner(),
+    };
+    let Some((tree, memory)) = host.engine.layout_pass_state(None) else {
+        return spool_domain::LayoutPassReport::default();
+    };
+    let mut presentation = spool_domain::InstantPresentation;
+    spool_domain::apply_settled_layout_with_transitions(
+        &tree,
+        facts,
+        &host.desktop,
+        &host.writer,
+        &host.desktop_diagnostics,
+        host.standins.as_mut(),
+        memory,
+        &mut presentation,
+    )
+    .0
+}
+
 #[test]
 fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
     let (mut host, world, _) = host_with_state();
@@ -17545,13 +17588,7 @@ fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
         );
     }
 
-    let report = host.engine.apply_layout(
-        screen,
-        &host.desktop,
-        &host.writer,
-        &host.desktop_diagnostics,
-        host.standins.as_mut(),
-    );
+    let report = run_settled_pass_on_engine(&mut host, screen);
     assert!(!report.window_results.is_empty());
     assert!(
         report
@@ -17579,13 +17616,7 @@ fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
         WindowId(1),
         Rect::new(screen.origin.x - 500.0, screen.origin.y, 200.0, 150.0),
     );
-    let report = host.engine.apply_layout(
-        screen,
-        &host.desktop,
-        &host.writer,
-        &host.desktop_diagnostics,
-        host.standins.as_mut(),
-    );
+    let report = run_settled_pass_on_engine(&mut host, screen);
     assert!(
         report
             .window_results

@@ -1888,58 +1888,21 @@ impl KnownSpaces {
         }
     }
 
-    pub fn apply_layout(
+    /// The layout pass's per-Space state: the current (or named) Known
+    /// Space's Spine Tree and Layout Memory, assembled for a layout pass.
+    /// `None` means the Space has no state yet; callers decide what an
+    /// absent Space means instead of running a pass over nothing.
+    pub fn layout_pass_state(
         &mut self,
-        screen_bounds: Rect,
-        desktop: &dyn WindowReading,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
+        space: Option<SpaceId>,
+    ) -> Option<(ContainerTree, &mut LayoutMemory)> {
         let config = self.config.clone();
-        let Some(state) = self.current_state_mut() else {
-            return LayoutPassReport::default();
+        let state = match space {
+            Some(space) => self.spaces.get_mut(&space)?,
+            None => self.current_state_mut()?,
         };
         let tree = state.spine_tree(&config);
-        crate::apply_layout(
-            &tree,
-            screen_bounds,
-            desktop,
-            writer,
-            diagnostics,
-            standins,
-            &mut state.layout_memory,
-        )
-    }
-
-    /// The settled pass with the presentation strategy (ADR-0042): changed
-    /// windows the strategy hands over are covered and parked instead of
-    /// written; the caller hands the returned `TransitionBegin`s back to the
-    /// strategy through `began`.
-    pub fn apply_layout_with_transitions(
-        &mut self,
-        facts: crate::PassFacts,
-        desktop: &dyn WindowReading,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-        presentation: &mut dyn crate::LayoutPresentation,
-    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
-        let config = self.config.clone();
-        let Some(state) = self.current_state_mut() else {
-            return (LayoutPassReport::default(), Vec::new());
-        };
-        let tree = state.spine_tree(&config);
-        crate::apply_settled_layout_with_transitions(
-            &tree,
-            facts,
-            desktop,
-            writer,
-            diagnostics,
-            standins,
-            &mut state.layout_memory,
-            presentation,
-        )
+        Some((tree, &mut state.layout_memory))
     }
 
     /// Land one finished transition timeline in the named Known Space. The
@@ -2003,33 +1966,6 @@ impl KnownSpaces {
         )
     }
 
-    /// Applies the chain layout of a named Known Space. A display topology
-    /// exit must restore a Space that may no longer be current.
-    pub fn apply_layout_in_space(
-        &mut self,
-        space: SpaceId,
-        screen_bounds: Rect,
-        desktop: &dyn WindowReading,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
-        let config = self.config.clone();
-        let Some(state) = self.spaces.get_mut(&space) else {
-            return LayoutPassReport::default();
-        };
-        let tree = state.spine_tree(&config);
-        crate::apply_layout(
-            &tree,
-            screen_bounds,
-            desktop,
-            writer,
-            diagnostics,
-            standins,
-            &mut state.layout_memory,
-        )
-    }
-
     /// Applies a Maximize exit plan to a named Known Space. The plan is already
     /// resolved from the Window Chain and recorded constraints, so this reads no
     /// live window facts and never waits for an Accessibility generation.
@@ -2050,63 +1986,6 @@ impl KnownSpaces {
             diagnostics,
             standins,
             &mut state.layout_memory,
-        )
-    }
-
-    pub fn apply_interactive_layout(
-        &mut self,
-        screen_bounds: Rect,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-    ) -> LayoutPassReport {
-        let config = self.config.clone();
-        let Some(state) = self.current_state_mut() else {
-            return LayoutPassReport::default();
-        };
-        let tree = state.spine_tree(&config);
-        crate::apply_interactive_layout(
-            &tree,
-            screen_bounds,
-            writer,
-            diagnostics,
-            standins,
-            &mut state.layout_memory,
-        )
-    }
-
-    /// The interactive pass with the presentation strategy (ADR-0042, ticket
-    /// 04): changed windows the strategy hands over begin transitions instead
-    /// of being written; `write_through` names the windows the pointer
-    /// gesture's follow presentation already owns (its parked covers), which
-    /// write through the caller's writer unchanged.
-    // Mirrors the settled pass's parameter list (restore.rs precedent).
-    #[allow(clippy::too_many_arguments)]
-    pub fn apply_interactive_layout_with_transitions(
-        &mut self,
-        facts: crate::PassFacts,
-        writer: &dyn WindowWriting,
-        diagnostics: &dyn DiagnosticsReporting,
-        standins: &mut dyn StandInPresenter,
-        presentation: &mut dyn crate::LayoutPresentation,
-        write_through: &BTreeSet<crate::WindowId>,
-    ) -> (LayoutPassReport, Vec<crate::TransitionBegin>) {
-        let config = self.config.clone();
-        let Some(state) = self.current_state_mut() else {
-            return (LayoutPassReport::default(), Vec::new());
-        };
-        let tree = state.spine_tree(&config);
-        let policy = crate::OnScreenTransitionPolicy::new();
-        crate::apply_interactive_layout_with_presentation(
-            &tree,
-            facts,
-            writer,
-            diagnostics,
-            standins,
-            &mut state.layout_memory,
-            presentation,
-            &policy,
-            write_through,
         )
     }
 

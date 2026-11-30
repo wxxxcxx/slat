@@ -6117,14 +6117,27 @@ where
             screen_bounds: display.visible_frame,
             offscreen_corner: self.engine.offscreen_corner(),
         };
-        let (report, begins) = self.engine.apply_interactive_layout_with_transitions(
-            facts,
-            &writer,
-            &self.desktop_diagnostics,
-            self.standins.as_mut(),
-            self.presentation.as_mut(),
-            write_through,
-        );
+        // The layout pass runs directly against the current Known Space's
+        // state (ADR-0042: the daemon owns origin, writer wrapping and the
+        // presentation strategy; the engine only projects the pass state).
+        // No current Space is the empty report, not a skipped pass tail.
+        let (report, begins) = match self.engine.layout_pass_state(None) {
+            Some((tree, memory)) => {
+                let policy = spool_domain::OnScreenTransitionPolicy::new();
+                spool_domain::apply_interactive_layout_with_presentation(
+                    &tree,
+                    facts,
+                    &writer,
+                    &self.desktop_diagnostics,
+                    self.standins.as_mut(),
+                    memory,
+                    self.presentation.as_mut(),
+                    &policy,
+                    write_through,
+                )
+            }
+            None => (LayoutPassReport::default(), Vec::new()),
+        };
         let (begins, follow_owned) = self.split_follow_owned_begins(begins);
         if !follow_owned.is_empty() {
             self.report_transition_diagnostic(
@@ -6212,14 +6225,23 @@ where
             screen_bounds: display.visible_frame,
             offscreen_corner: self.engine.offscreen_corner(),
         };
-        let (report, begins) = self.engine.apply_layout_with_transitions(
-            facts,
-            &self.desktop,
-            &writer,
-            &self.desktop_diagnostics,
-            self.standins.as_mut(),
-            self.presentation.as_mut(),
-        );
+        // The layout pass runs directly against the current Known Space's
+        // state (ADR-0042: the daemon owns origin, writer wrapping and the
+        // presentation strategy; the engine only projects the pass state).
+        // No current Space is the empty report, not a skipped pass tail.
+        let (report, begins) = match self.engine.layout_pass_state(None) {
+            Some((tree, memory)) => spool_domain::apply_settled_layout_with_transitions(
+                &tree,
+                facts,
+                &self.desktop,
+                &writer,
+                &self.desktop_diagnostics,
+                self.standins.as_mut(),
+                memory,
+                self.presentation.as_mut(),
+            ),
+            None => (LayoutPassReport::default(), Vec::new()),
+        };
         let (begins, follow_owned) = self.split_follow_owned_begins(begins);
         if !follow_owned.is_empty() {
             self.report_transition_diagnostic(
