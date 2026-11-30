@@ -182,8 +182,9 @@ impl TransitionScheduler {
 /// tick advancement — and answers each changed window with the domain's
 /// [`transition_decision`] body, its branches the pre-strategy decision
 /// verbatim. New animations begin from the passes [`spool_domain::PassOrigin`]
-/// marks as animating (command entries, Manual Reconcile, display reflow); a
-/// running one is held or redirected no matter where the pass came from.
+/// marks as animating (command entries, Manual Reconcile, display reflow,
+/// removal reflows); a running one is held or redirected no matter where the
+/// pass came from.
 pub(crate) struct TimelineAnim {
     scheduler: TransitionScheduler,
 }
@@ -610,11 +611,11 @@ mod tests {
         }
     }
 
-    /// Ticket 05's origin policy at the strategy: the command entries, Manual
-    /// Reconcile and display reflow begin new animations; startup,
-    /// event-driven reconcile, rule moves and space-switch tails write
-    /// instantly. A decision for an already-running window still holds or
-    /// re-targets whatever the origin.
+    /// Ticket 05's origin policy at the strategy (item #131 extends it): the
+    /// command entries, Manual Reconcile, display reflow and removal reflows
+    /// begin new animations; the event-driven move/resize reconcile, startup,
+    /// rule moves and space-switch tails write instantly. A decision for an
+    /// already-running window still holds or re-targets whatever the origin.
     #[test]
     fn only_animating_origins_begin_a_new_timeline() {
         let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
@@ -627,6 +628,7 @@ mod tests {
             PassOrigin::Command,
             PassOrigin::Reconcile,
             PassOrigin::DisplayReflow,
+            PassOrigin::WindowGone,
         ] {
             assert_eq!(
                 anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),
@@ -637,8 +639,9 @@ mod tests {
                 "{origin:?} begins a new animation"
             );
         }
-        // Every non-animating origin writes instantly: startup, event-driven
-        // reconcile, rule moves and space-switch tails all report Background.
+        // Every non-animating origin writes instantly: startup, the
+        // event-driven move/resize reconcile, rule moves and space-switch
+        // tails all report Background.
         let origin = PassOrigin::Background;
         assert_eq!(
             anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),

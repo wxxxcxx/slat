@@ -20,6 +20,14 @@
 - [x] 关闭动画配置：全部入口回到 instant 写的真机抽查
 - [x] 性能三件套（Spool profile / daemon CPU / WindowServer 基线）齐备并归档
 
+### #131 新增真机验收项（窗口关闭/最小化/隐藏入口动画，待人工验收）
+
+- [ ] 关闭单窗：邻居窗口替身动画铺满腾出的空间（单调趋向、一步到位，口径同上）
+- [ ] 最小化单窗：同上；被最小化窗口自身的替身收敛路径与改前一致
+- [ ] 隐藏 App：该 App 全部窗口离场，其余窗口动画铺满
+- [ ] 动画中连续关闭第二个窗口：运行中的替身 retarget 到最新布局（latest-wins，无回弹、无叠加动画）
+- [ ] 高频 dirty 原因（WindowMoved/WindowResized）仍 instant，无动画噪声回归
+
 ## Comments
 
 2026-11-29 22:45 — 真机验收已执行（owner 解锁后；70eb938b 构建，探针/场景脚本在 `.scratch/design-standin-animation/real-machine/`，证据 `evidence-09.json`）。逐项结论：

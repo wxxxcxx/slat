@@ -80,7 +80,7 @@ owner 原话：「我想做的其实是一套自动的替身动画系统，由�
 | Space 切换 | 系统过渡（ADR-0033/#108） | **不动画**（系统过渡拥有该动画） | 替身随 Space 绑定隐显（ADR-0028 同构） |
 | Floating Move / 浮动层 | app 侧插值 + readback | **不动画**（浮动无替身） | 边界外，保持现状 |
 | 新窗口出现 | instant + placeholder cover | **不动画**（v1） | 出现动画（淡入/缩放）列开放问题 |
-| 窗口关闭 / 最小化 | reconcile unbind | **不动画** | 替身收敛路径不变 |
+| 窗口关闭 / 最小化 / 隐藏 App（#131，`PassOrigin::WindowGone`） | reconcile unbind，邻居瞬移 | **Transition 模式**（仅存活的 changed 窗口） | 离场窗口自身收敛路径不变（替身消失/unbind 照旧）；动画中再关一个窗口走既有 retarget latest-wins（票 03）。高频 dirty 原因（WindowMoved/WindowResized）仍 `Background`/instant，事件风暴不产生动画噪声 |
 | 启动 adopt / 退出 restore / rescue / Toggle off 恢复 | instant | **不动画** | 首末态放置，无过渡对象 |
 | Maximize | 自有 stand-in settle | **不动画**（v1，语义独立） | 后续可并入统一层 |
 

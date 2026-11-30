@@ -3797,6 +3797,476 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     assert!(standins.presented_windows().is_empty());
 }
 
+/// Item #131: closing a tiled window lets the survivors animate into the
+/// freed space through the same stand-in timelines a command uses. The
+/// closing window itself is gone before the pass runs, so it never animates —
+/// only its neighbours park and tween to their new slots.
+#[test]
+fn a_closed_windows_neighbours_animate_into_the_freed_space() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
+
+    // The user closes window 1: the fact removes it from the scripted
+    // desktop, exactly what a real disappearance leaves behind.
+    desktop_state
+        .borrow_mut()
+        .windows
+        .retain(|live| live.id() != WindowId(1));
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    assert_eq!(parks.len(), 1, "only the survivor parks, once: {writes:?}");
+    assert_eq!(parks[0].window_id, WindowId(2));
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+        "the survivor's real write is deferred to its landing: {writes:?}"
+    );
+    let presentations = standins.presentations.borrow().clone();
+    assert_eq!(
+        presentations.len(),
+        1,
+        "only the survivor is covered: {presentations:?}"
+    );
+    assert_eq!(presentations[0].0, WindowId(2));
+    assert_eq!(
+        presentations[0].1, survivor_old_frame,
+        "the cover starts at the survivor's pre-reflow rect"
+    );
+
+    // The survivor's new target: the full display, since its neighbour left.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let target = layouts
+        .iter()
+        .find_map(|(node_id, frame)| {
+            tree.find_node(*node_id)
+                .and_then(|node| node.window_id())
+                .filter(|window| *window == WindowId(2))
+                .map(|_| *frame)
+        })
+        .expect("the survivor keeps its slot");
+
+    // Mid-animation: the tween is strictly between the old rect and the slot.
+    host.advance_transitions_by(100);
+    let mid = standins.presentations.borrow().last().cloned().unwrap();
+    assert_eq!(mid.0, WindowId(2));
+    for axis in ["x", "y", "width", "height"] {
+        let (from, now, to) = (
+            axis_value(survivor_old_frame, axis),
+            axis_value(mid.1, axis),
+            axis_value(target, axis),
+        );
+        if (from - to).abs() < f64::EPSILON {
+            assert_eq!(now, from, "{axis} does not move between the endpoints");
+        } else {
+            let lower = from.min(to);
+            let upper = from.max(to);
+            assert!(
+                now > lower && now < upper,
+                "{axis} of the mid frame must sit between the endpoints: {now}"
+            );
+        }
+    }
+
+    // Finish: one two-leg landing on the slot, then the cover leaves.
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        1,
+        "the survivor lands exactly once: {writes:?}"
+    );
+    assert_eq!(places[0].window_id, WindowId(2));
+    assert_eq!(places[0].frame, Some(target));
+    assert!(
+        standins.presented_windows().is_empty(),
+        "the cover leaves after the write lands"
+    );
+}
+
+/// Item #131: the minimized window's own cover stays with the existing
+/// convergence (KeepShown), and the survivors animate into the freed space.
+#[test]
+fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
+    let scenario = scripted_scenario(&[1, 2]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
+
+    desktop_state
+        .borrow_mut()
+        .windows
+        .iter_mut()
+        .find(|live| live.id() == WindowId(1))
+        .unwrap()
+        .is_minimized = true;
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
+    host.on_tick();
+
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    assert_eq!(parks.len(), 1, "only the survivor parks: {writes:?}");
+    assert_eq!(parks[0].window_id, WindowId(2));
+    let presentations = standins.presentations.borrow().clone();
+    assert_eq!(
+        presentations
+            .iter()
+            .filter(|(window_id, _, _)| *window_id == WindowId(2))
+            .count(),
+        1,
+        "the survivor is covered once: {presentations:?}"
+    );
+    assert_eq!(
+        presentations[0].1, survivor_old_frame,
+        "the cover starts at the survivor's pre-reflow rect"
+    );
+
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        1,
+        "the survivor lands on the freed layout: {writes:?}"
+    );
+    assert_eq!(places[0].window_id, WindowId(2));
+    assert!(standins.presented_windows().is_empty());
+}
+
+/// Item #131: hiding the owning application (App-level ApplicationHidden)
+/// animates the same survivor reflow. Windows 1 and 2 are scripted onto one
+/// pid, so hiding takes both of them off-screen; window 3 (its own pid) is
+/// untouched and animates into the freed space.
+#[test]
+fn hiding_an_app_animates_the_surviving_windows_reflow() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+    let survivor_old_frame = desktop_state.borrow().windows[2].frame.unwrap();
+    // One application owns windows 1 and 2; window 3 belongs to another.
+    {
+        let mut state = desktop_state.borrow_mut();
+        for live in state.windows.iter_mut() {
+            live.window.pid = match live.id() {
+                WindowId(3) => ProcessId(200),
+                _ => ProcessId(101),
+            };
+        }
+    }
+
+    {
+        let mut state = desktop_state.borrow_mut();
+        for live in state.windows.iter_mut() {
+            if live.window.pid == ProcessId(101) {
+                live.is_hidden = true;
+                live.window.is_on_screen = false;
+            }
+        }
+    }
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    host.on_system_event(SystemEvent::ApplicationHidden);
+    host.on_tick();
+
+    let writes = writer.writes().borrow().clone();
+    let parks: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .collect();
+    assert_eq!(parks.len(), 1, "only window 3 parks: {writes:?}");
+    assert_eq!(parks[0].window_id, WindowId(3));
+    let presentations = standins.presentations.borrow().clone();
+    assert_eq!(
+        presentations
+            .iter()
+            .filter(|(window_id, _, _)| *window_id == WindowId(3))
+            .count(),
+        1,
+        "window 3 is covered once: {presentations:?}"
+    );
+    assert_eq!(
+        presentations[0].1, survivor_old_frame,
+        "the cover starts at window 3's pre-reflow rect"
+    );
+
+    host.advance_transitions_by(200);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        1,
+        "window 3 lands on the freed layout: {writes:?}"
+    );
+    assert_eq!(places[0].window_id, WindowId(3));
+    assert!(standins.presented_windows().is_empty());
+}
+
+/// Item #131's retarget requirement: a second window closes while the
+/// removal animation is still running, and the running survivor timeline
+/// redirects from its current progress toward the newest layout (ticket 03's
+/// latest-wins), never restarting from its pre-animation rect.
+#[test]
+fn a_second_closure_mid_animation_retargets_the_running_survivor() {
+    let scenario = scripted_scenario(&[1, 2, 3]);
+    let writer = scenario.writer.clone();
+    let desktop_state = scenario.desktop.state();
+    let standins = RecordingEngineStandIns::default();
+    let mut host = host_with_scripted_config(
+        scenario,
+        pinned_transition_mechanism_config(),
+        Box::new(standins.clone()),
+    );
+    host.start();
+
+    desktop_state
+        .borrow_mut()
+        .windows
+        .retain(|live| live.id() != WindowId(1));
+    writer.writes().borrow_mut().clear();
+    standins.presentations.borrow_mut().clear();
+
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
+    host.on_tick();
+    standins
+        .presentations
+        .borrow()
+        .iter()
+        .find(|(window_id, _, _)| *window_id == WindowId(2))
+        .expect("the survivor is covered at its old rect");
+
+    host.advance_transitions_by(100);
+    // The begin rect is what a replay would jump back to: the survivor's
+    // first presentation in this run.
+    let begin_rect = standins
+        .presentations
+        .borrow()
+        .iter()
+        .find(|(window_id, _, _)| *window_id == WindowId(2))
+        .map(|(_, rect, _)| *rect)
+        .expect("the survivor's begin presentation is recorded");
+    // The frame the survivor's stand-in shows at the retarget moment (the
+    // redirect continues from exactly this rect, ticket 03).
+    let progress = *standins
+        .presentations
+        .borrow()
+        .iter()
+        .rev()
+        .find(|(window_id, _, _)| *window_id == WindowId(2))
+        .map(|(_, rect, _)| rect)
+        .expect("the timeline presented a mid frame for the survivor");
+    let presentations_at_retarget = standins.presentations.borrow().len();
+
+    // The second closure mid-animation: window 3 also leaves, so the
+    // survivor's timeline must redirect toward the full display.
+    desktop_state
+        .borrow_mut()
+        .windows
+        .retain(|live| live.id() != WindowId(3));
+    host.on_window_fact(WindowFactChange::Vanished(WindowId(3)));
+    host.on_tick();
+
+    let mid: Vec<_> = standins.presentations.borrow()[presentations_at_retarget..].to_vec();
+    assert!(
+        !mid.is_empty(),
+        "the redirect presents on the same tick: {:?}",
+        standins.presentations.borrow()
+    );
+    for (window_id, rect, _) in &mid {
+        assert_eq!(*window_id, WindowId(2));
+        assert_ne!(
+            rect, &begin_rect,
+            "the redirect never replays the covered path"
+        );
+    }
+
+    // The redirected segment runs half the duration (spec Q8): 90ms after the
+    // retarget the timeline is still running — no landing yet — and every
+    // frame continues monotonically from the retarget progress toward the
+    // newest target, never jumping back to the begin rect.
+    host.advance_transitions_by(90);
+    // The newest target: window 2 alone, the full display slot.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let newest_target = layouts
+        .iter()
+        .find_map(|(node_id, frame)| {
+            tree.find_node(*node_id)
+                .and_then(|node| node.window_id())
+                .filter(|window| *window == WindowId(2))
+                .map(|_| *frame)
+        })
+        .expect("the survivor keeps its slot");
+    {
+        let redirected: Vec<_> =
+            standins.presentations.borrow()[presentations_at_retarget + mid.len()..].to_vec();
+        assert!(
+            !redirected.is_empty(),
+            "the redirected segment keeps presenting"
+        );
+        let mut previous = progress;
+        for (window_id, rect, _) in &redirected {
+            assert_eq!(*window_id, WindowId(2));
+            for axis in ["x", "y", "width", "height"] {
+                let (from, now, to) = (
+                    axis_value(previous, axis),
+                    axis_value(*rect, axis),
+                    axis_value(newest_target, axis),
+                );
+                if (from - to).abs() < f64::EPSILON {
+                    assert_eq!(now, from, "{axis} left its already-settled value");
+                } else {
+                    let lower = from.min(to);
+                    let upper = from.max(to);
+                    assert!(
+                        now >= lower && now <= upper,
+                        "{axis} must continue from the retarget progress toward the newest target: {now}"
+                    );
+                }
+            }
+            assert_ne!(
+                *rect, begin_rect,
+                "the redirected segment never revisits the begin rect"
+            );
+            previous = *rect;
+        }
+    }
+    assert!(
+        writer
+            .writes()
+            .borrow()
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
+        "the redirected segment runs half the duration before landing"
+    );
+    // Landing: exactly one place write, on the post-second-closure layout.
+    host.advance_transitions_by(10);
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
+        .iter()
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(places.len(), 1, "one landing, on the newest target");
+    assert_eq!(
+        places[0].frame,
+        Some(newest_target),
+        "the landing writes the post-second-closure layout"
+    );
+    assert!(standins.presented_windows().is_empty());
+}
+
+/// Item #131's event-storm defense stays intact: a WindowMoved/WindowResized
+/// reconcile keeps its instant semantics — a drifted window covered by a
+/// move- or resize-fact reconcile writes at once with no cover, park or
+/// timeline, even under the default animation configuration.
+#[test]
+fn move_and_resize_facts_still_reconcile_instantly() {
+    for fact in [
+        WindowFactChange::Moved(WindowId(2)),
+        WindowFactChange::Resized(WindowId(2)),
+    ] {
+        let scenario = scripted_scenario(&[1, 2]);
+        let writer = scenario.writer.clone();
+        let desktop_state = scenario.desktop.state();
+        let standins = RecordingEngineStandIns::default();
+        let mut host = host_with_scripted_config(
+            scenario,
+            pinned_transition_mechanism_config(),
+            Box::new(standins.clone()),
+        );
+        host.start();
+        drift_scripted_window(&desktop_state, WindowId(2), 60.0);
+        writer.writes().borrow_mut().clear();
+        standins.presentations.borrow_mut().clear();
+
+        host.on_window_fact(fact);
+        host.on_tick();
+
+        let writes = writer.writes().borrow().clone();
+        assert!(
+            writes
+                .iter()
+                .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+            "{fact:?}: no park legs on the instant path: {writes:?}"
+        );
+        assert!(
+            writes.iter().any(
+                |write| write.kind == spool_testkit::ScriptedWriteKind::Place
+                    && write.window_id == WindowId(2)
+            ),
+            "{fact:?}: the drifted window is placed at once: {writes:?}"
+        );
+        assert!(
+            standins.presentations.borrow().is_empty(),
+            "{fact:?}: a move-fact reconcile starts no cover: {:?}",
+            standins.presentations.borrow()
+        );
+        assert!(
+            standins
+                .transition_resize_parking_suppressed
+                .borrow()
+                .iter()
+                .all(BTreeSet::is_empty),
+            "{fact:?}: no window ever entered the animating set"
+        );
+    }
+}
+
 /// Ticket 05: a display change's parked rescue stays instant — the rescue
 /// re-anchors the parked real window with a direct placement and never starts
 /// a layout timeline for it (the entry matrix's no-animation row).

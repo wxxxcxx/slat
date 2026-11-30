@@ -29,8 +29,16 @@ pub enum PassOrigin {
     /// Spaces. Parked rescues and restore placements stay instant: they are
     /// first/last-state placements with no moving cover.
     DisplayReflow,
-    /// Every other caller: startup adoption, event-driven reconcile, rule
-    /// moves, space-switch tails, layer toggles.
+    /// A tile left the layout — the window was closed, minimized or hidden
+    /// (per-window `WindowVanished`/`WindowMinimized`, or the App-level
+    /// `ApplicationHidden`/`ApplicationTerminated`) and the pass reflows the
+    /// survivors into the freed space. Only the survivors animate: the
+    /// leaving window's own convergence (cover dismissal, unbind) is exactly
+    /// the pre-animation path.
+    WindowGone,
+    /// Every other caller: startup adoption, event-driven reconcile (moves,
+    /// resizes, activations — the event-storm noise the spec's instant
+    /// semantics guard), rule moves, space-switch tails, layer toggles.
     Background,
 }
 
@@ -38,11 +46,15 @@ impl PassOrigin {
     /// Whether a settled pass from this origin may begin a new layout
     /// animation. A running animation is still held or redirected whatever
     /// the origin; this only decides whether a window with no animation yet
-    /// starts one. Startup, event-driven reconcile, rule moves and
-    /// space-switch tails write instantly (spec entry matrix); Manual
-    /// Reconcile and display reflow join the command entries.
+    /// starts one. Event-driven move/resize reconcile writes instantly
+    /// (spec entry matrix: an event storm must never produce animation
+    /// noise); the command entries, Manual Reconcile, display reflow and the
+    /// removal reflows (window closed/minimized/hidden, item #131) join.
     pub const fn begins_layout_animation(self) -> bool {
-        matches!(self, Self::Command | Self::Reconcile | Self::DisplayReflow)
+        matches!(
+            self,
+            Self::Command | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
+        )
     }
 }
 
@@ -244,15 +256,17 @@ mod tests {
         assert!(instant.is_idle(), "nothing was ever animated");
     }
 
-    /// The origin policy (ticket 05): the command entries, Manual Reconcile
-    /// and display reflow may begin a new layout animation; startup,
-    /// event-driven reconcile, rule moves and space-switch tails keep the
-    /// instant semantics of the spec's entry matrix.
+    /// The origin policy (ticket 05, item #131): the command entries, Manual
+    /// Reconcile, display reflow and removal reflows may begin a new layout
+    /// animation; the event-driven move/resize reconcile, startup, rule moves
+    /// and space-switch tails keep the instant semantics of the spec's entry
+    /// matrix.
     #[test]
-    fn only_commands_manual_reconcile_and_display_reflow_begin_animations() {
+    fn only_animatable_origins_begin_animations() {
         assert!(PassOrigin::Command.begins_layout_animation());
         assert!(PassOrigin::Reconcile.begins_layout_animation());
         assert!(PassOrigin::DisplayReflow.begins_layout_animation());
+        assert!(PassOrigin::WindowGone.begins_layout_animation());
         assert!(!PassOrigin::Background.begins_layout_animation());
     }
 }

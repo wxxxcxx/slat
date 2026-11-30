@@ -100,6 +100,32 @@ impl DirtyMark {
     pub fn reasons(&self) -> impl Iterator<Item = DirtyReason> + '_ {
         self.reasons.iter().copied()
     }
+
+    /// The layout pass origin this mark reconciles under (ADR-0042). The
+    /// animatable reasons win in a fixed priority order over `Background`:
+    /// a display topology change reflows first, then the user's explicit
+    /// Manual Reconcile, then a tile removal (closed/minimized/hidden,
+    /// item #131). Everything else — WindowMoved/WindowResized event churn
+    /// above all — stays instant so an event storm never animates.
+    pub fn pass_origin(&self) -> crate::PassOrigin {
+        if self.reasons.contains(&DirtyReason::DisplaysChanged) {
+            crate::PassOrigin::DisplayReflow
+        } else if self.reasons.contains(&DirtyReason::ManualReconcile) {
+            crate::PassOrigin::Reconcile
+        } else if self.reasons.iter().any(|reason| {
+            matches!(
+                reason,
+                DirtyReason::WindowVanished
+                    | DirtyReason::WindowMinimized
+                    | DirtyReason::ApplicationHidden
+                    | DirtyReason::ApplicationTerminated
+            )
+        }) {
+            crate::PassOrigin::WindowGone
+        } else {
+            crate::PassOrigin::Background
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -331,6 +357,70 @@ mod tests {
                 .take_for_tick()
                 .expect("requeued mark survives to next tick")
                 .contains(DirtyReason::WindowMoved)
+        );
+    }
+
+    /// Item #131's origin mapping: each removal entry animates the survivors,
+    /// the display/manual entries keep their ticket-05 origins, and a plain
+    /// move/resize churn stays Background-instant even when it shares a mark
+    /// with an animatable reason (priority is fixed, not "any reason wins
+    /// over Background" — but noise alone never lifts the origin).
+    #[test]
+    fn dirty_marks_pick_their_pass_origin_by_reason() {
+        use crate::PassOrigin;
+
+        let mark_of = |reasons: &[DirtyReason]| {
+            let mut scheduler = ReconcileScheduler::new();
+            for reason in reasons {
+                scheduler.mark_dirty(*reason);
+            }
+            scheduler
+                .take_for_tick()
+                .map(|mark| mark.pass_origin())
+                .unwrap_or(PassOrigin::Background)
+        };
+        // The removal entries (item #131).
+        assert_eq!(
+            mark_of(&[DirtyReason::WindowVanished]),
+            PassOrigin::WindowGone
+        );
+        assert_eq!(
+            mark_of(&[DirtyReason::WindowMinimized]),
+            PassOrigin::WindowGone
+        );
+        assert_eq!(
+            mark_of(&[DirtyReason::ApplicationHidden]),
+            PassOrigin::WindowGone
+        );
+        assert_eq!(
+            mark_of(&[DirtyReason::ApplicationTerminated]),
+            PassOrigin::WindowGone
+        );
+        // The ticket-05 entries keep their origins.
+        assert_eq!(
+            mark_of(&[DirtyReason::DisplaysChanged]),
+            PassOrigin::DisplayReflow
+        );
+        assert_eq!(
+            mark_of(&[DirtyReason::ManualReconcile]),
+            PassOrigin::Reconcile
+        );
+        // Event-storm noise and unrelated facts stay instant.
+        assert_eq!(mark_of(&[DirtyReason::WindowMoved]), PassOrigin::Background);
+        assert_eq!(
+            mark_of(&[DirtyReason::WindowResized]),
+            PassOrigin::Background
+        );
+        assert_eq!(
+            mark_of(&[DirtyReason::ApplicationActivated]),
+            PassOrigin::Background
+        );
+        assert_eq!(mark_of(&[]), PassOrigin::Background);
+        // A removal plus move noise in one mark still animates once — the
+        // coalesced pass carries the animatable reason.
+        assert_eq!(
+            mark_of(&[DirtyReason::WindowMoved, DirtyReason::WindowVanished]),
+            PassOrigin::WindowGone
         );
     }
 }
