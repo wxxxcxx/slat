@@ -546,25 +546,58 @@ impl BackdropPresentationSpec {
     }
 }
 
+/// The Slot Drag Handle's grip look (ADR-0043 §3, ticket 03): a resident
+/// 2×3 grid of white dots inside an invisible hit rectangle, with one color
+/// per interaction state. The hit rectangle itself is never painted — it
+/// drives the hover diff, the input shape and the drag hit test; the dot
+/// grid is the only visible drawing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SlotDragHandlePresentationSpec {
-    pub width: f64,
-    pub height: f64,
-    pub top_inset: f64,
+    /// Dot grid shape: (columns, rows) of the 2×3 grip.
+    pub dot_count: (usize, usize),
+    /// One dot's diameter in points.
+    pub dot_diameter: f64,
+    /// Center-to-center distance between adjacent dots, in points.
+    pub dot_spacing: f64,
+    /// Minimum inset between the dot grid's outer edge and the hit rect's
+    /// edge. The grid is centered in the hit rect, so the actual inset is
+    /// this value plus the centering slack.
+    pub grip_padding: f64,
+    /// The hit/hover rectangle (width, height): invisible, but it drives the
+    /// visible-rect diff, the input shape and the drag hit test.
+    pub hit_size: (f64, f64),
+    /// Static state before the pointer hovers: a faint, inert resident grip.
+    pub rest_color: PresentationColor,
+    pub rest_alpha: f64,
+    /// Pointer inside the visible diff (ADR-0043 §5's reveal verdict).
+    pub hover_color: PresentationColor,
+    pub hover_alpha: f64,
+    /// Mouse down while revealed, until mouse up — system-style press
+    /// feedback, effective the frame the click lands.
+    pub pressed_color: PresentationColor,
+    pub pressed_alpha: f64,
+    /// The hit rect's corner radius. The rect is never painted; the radius
+    /// rides the grip container layer for symmetry with the hit geometry.
     pub corner_radius: f64,
-    pub fill_color: PresentationColor,
-    pub fill_alpha: f64,
+    pub top_inset: f64,
 }
 
 impl Default for SlotDragHandlePresentationSpec {
     fn default() -> Self {
         Self {
-            width: 24.0,
-            height: 18.0,
+            dot_count: (2, 3),
+            dot_diameter: 3.0,
+            dot_spacing: 4.0,
+            grip_padding: 4.0,
+            hit_size: (20.0, 20.0),
+            rest_color: PresentationColor::White,
+            rest_alpha: 0.55,
+            hover_color: PresentationColor::White,
+            hover_alpha: 0.90,
+            pressed_color: PresentationColor::Accent,
+            pressed_alpha: 1.0,
+            corner_radius: 4.0,
             top_inset: 6.0,
-            corner_radius: 6.0,
-            fill_color: PresentationColor::Accent,
-            fill_alpha: 0.68,
         }
     }
 }
@@ -582,7 +615,7 @@ pub const SLOT_DRAG_HANDLE_EXIT_DELAY: std::time::Duration = std::time::Duration
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct InteractionPresentationSpec {
     pub handle_window_level: PresentationWindowLevel,
-    /// Layer order inside the overlay: pills above pure-drawing outlines.
+    /// Layer order inside the overlay: the grip sits above pure-drawing outlines.
     pub handle_layer_z: f64,
     pub decoration_layer_z: f64,
     pub handle_corner_radius: f64,
@@ -622,7 +655,8 @@ impl Default for InteractionPresentationSpec {
 mod tests {
     use super::{
         BackdropColor, BackdropPresentationSpec, BackdropState, InteractionPresentationSpec,
-        PresentationColor, PresentationWindowLevel, StandInPresentationSpec,
+        PresentationColor, PresentationWindowLevel, SlotDragHandlePresentationSpec,
+        StandInPresentationSpec,
     };
 
     #[test]
@@ -824,12 +858,34 @@ mod tests {
         assert!(!interaction.collection_behavior.can_join_all_spaces);
         assert_eq!(interaction.handle_layer_z, 1.0);
         assert_eq!(interaction.decoration_layer_z, 0.0);
-        assert_eq!(interaction.slot_drag_handle.width, 24.0);
-        assert_eq!(interaction.slot_drag_handle.height, 18.0);
         assert_eq!(interaction.slot_drag_handle.top_inset, 6.0);
-        assert_eq!(
-            interaction.slot_drag_handle.fill_color,
-            PresentationColor::Accent
-        );
+    }
+
+    /// ADR-0043 §3 (ticket 03): the grip constants are the single source of
+    /// truth for the hit rectangle, the dot grid and the three state colors.
+    #[test]
+    fn slot_drag_handle_grip_constants_match_the_adr_table() {
+        let spec = SlotDragHandlePresentationSpec::default();
+        assert_eq!(spec.dot_count, (2, 3));
+        assert_eq!(spec.dot_diameter, 3.0);
+        assert_eq!(spec.dot_spacing, 4.0);
+        assert_eq!(spec.grip_padding, 4.0);
+        assert_eq!(spec.hit_size, (20.0, 20.0));
+        assert_eq!(spec.corner_radius, 4.0);
+        assert_eq!(spec.top_inset, 6.0);
+        assert_eq!(spec.rest_color, PresentationColor::White);
+        assert_eq!(spec.rest_alpha, 0.55);
+        assert_eq!(spec.hover_color, PresentationColor::White);
+        assert_eq!(spec.hover_alpha, 0.90);
+        assert_eq!(spec.pressed_color, PresentationColor::Accent);
+        assert_eq!(spec.pressed_alpha, 1.0);
+
+        // The dot grid must fit inside the hit rect with at least the
+        // declared padding on every side, or the grip would paint past the
+        // hover geometry it lives in.
+        let (columns, rows) = spec.dot_count;
+        let extent = |count| (count - 1) as f64 * spec.dot_spacing + spec.dot_diameter;
+        assert!(extent(columns) + 2.0 * spec.grip_padding <= spec.hit_size.0);
+        assert!(extent(rows) + 2.0 * spec.grip_padding <= spec.hit_size.1);
     }
 }

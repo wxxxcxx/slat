@@ -11,6 +11,7 @@ mod overlay;
 mod presentation;
 mod proxy;
 mod skylight;
+mod slot_grip;
 mod standin_controls;
 mod standin_menu;
 mod system_capture;

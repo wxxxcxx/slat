@@ -281,14 +281,9 @@ fn source_slot_placement(
 /// the top edge so it never reaches into a Split Handle thumb riding the seam
 /// above the Slot.
 fn handle_rect(slot_rect: Rect, presentation: crate::SlotDragHandlePresentationSpec) -> Rect {
-    let width = presentation
-        .width
-        .max(0.0)
-        .min(slot_rect.size.width.max(0.0));
-    let height = presentation
-        .height
-        .max(0.0)
-        .min(slot_rect.size.height.max(0.0));
+    let (hit_width, hit_height) = presentation.hit_size;
+    let width = hit_width.max(0.0).min(slot_rect.size.width.max(0.0));
+    let height = hit_height.max(0.0).min(slot_rect.size.height.max(0.0));
     let maximum_y = (slot_rect.origin.y + slot_rect.size.height - height).max(slot_rect.origin.y);
     Rect::new(
         slot_rect.origin.x + slot_rect.size.width - width / 2.0,
