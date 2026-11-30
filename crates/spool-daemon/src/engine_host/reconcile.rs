@@ -792,19 +792,15 @@ where
             // the facts it needed. A pass that could not read the display
             // inventory or a Space's membership did not reconcile anything
             // (ADR-0032 constraint 3).
-            // Ticket 05: only two reconcile classes animate their changed
-            // windows — a display topology change reflowing the surviving
-            // displays, and a Manual Reconcile the user asked for. Every
-            // other dirty reason (window appeared/closed/moved, Space change,
-            // activation) keeps the instant semantics of the spec's entry
-            // matrix, so an event storm never produces animation noise.
-            let origin = if mark.contains(spool_domain::DirtyReason::DisplaysChanged) {
-                spool_domain::PassOrigin::DisplayReflow
-            } else if mark.contains(spool_domain::DirtyReason::ManualReconcile) {
-                spool_domain::PassOrigin::Reconcile
-            } else {
-                spool_domain::PassOrigin::Background
-            };
+            // The pass origin is the dirty mark's own mapping (item #131,
+            // ADR-0042): a display topology change reflows its surviving
+            // displays, a Manual Reconcile animates its corrections, and a
+            // tile removal (window closed/minimized/hidden, App hidden or
+            // terminated) animates the survivors into the freed space. Every
+            // other reason — window moves/resizes above all — keeps the
+            // instant semantics of the spec's entry matrix, so an event storm
+            // never produces animation noise.
+            let origin = mark.pass_origin();
             let outcome = self.sync_windows(origin);
             self.desktop.commit_window_snapshot();
             if outcome.is_complete() {
