@@ -692,6 +692,45 @@ where
         }
     }
 
+    /// Reports a native press that has outlived a full drag's expectation.
+    ///
+    /// Purely diagnostic: the state is not changed and the gate is not
+    /// reopened. There is deliberately no timeout that clears the press
+    /// (owner decision, item 127) — an automatic reopen mid-drag would pull
+    /// the window back during a legitimate long drag. The Notice satisfies
+    /// the "failure must be visible" rule while the manual reconcile RPC
+    /// stays the one way to force the gate open.
+    fn report_overdue_native_press(&mut self, now: std::time::Instant) {
+        const NATIVE_PRESS_OVERDUE_AFTER: std::time::Duration = std::time::Duration::from_secs(10);
+        let Some(press) = self.native_press else {
+            return;
+        };
+        if self.native_press_reported_overdue {
+            return;
+        }
+        if now.duration_since(press.started_at) < NATIVE_PRESS_OVERDUE_AFTER {
+            return;
+        }
+        self.native_press_reported_overdue = true;
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), press.window_id.0.to_string());
+        fields.insert("space".into(), press.space.0.to_string());
+        fields.insert(
+            "age_secs".into(),
+            now.duration_since(press.started_at).as_secs().to_string(),
+        );
+        fields.insert(
+            "remedy".into(),
+            "run spool reconcile to force the gate open".into(),
+        );
+        self.diagnostics.report(DiagnosticEvent::new(
+            DiagnosticLevel::Notice,
+            "native drag press outlives expectation",
+            fields,
+            BTreeMap::new(),
+        ));
+    }
+
     pub(crate) fn on_tick(&mut self) {
         let now = std::time::Instant::now();
         self.layout_geometry_echoes
@@ -728,6 +767,7 @@ where
         // read here, before the gate, so pointing at a stand-in reveals its
         // cluster in this engine-loop iteration.
         self.refresh_hovered_standin_control_capabilities();
+        self.report_overdue_native_press(now);
         if let Some(mark) = self.scheduler.take_for_tick() {
             self.finish_maximize_lifecycle_exits();
             // A display change's parked rescue runs after those exits: the

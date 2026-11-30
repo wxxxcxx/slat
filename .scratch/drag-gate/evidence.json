@@ -1,0 +1,41 @@
+{
+  "schema": "spool-feature-evidence-v1",
+  "outcome": "UNVERIFIED",
+  "runtime_commit": "57db6a1b",
+  "profiles": {
+    "macos-27": "UNVERIFIED",
+    "input-monitoring": "UNVERIFIED"
+  },
+  "commands": [
+    {
+      "command": "cargo test -p spool-daemon -p spool-domain",
+      "status": "PASS",
+      "detail": "657 daemon + 360 domain tests green after rebase on main c0df2214"
+    },
+    {
+      "command": "cargo clippy -p spool-daemon",
+      "status": "PASS",
+      "detail": "0 warnings"
+    },
+    {
+      "command": "./scripts/check",
+      "status": "PASS",
+      "detail": "14 hook tests passed, exit 0"
+    }
+  ],
+  "runs": [],
+  "pending_human_acceptance": [
+    {
+      "id": "RM-INPUT-002-drag-gate",
+      "title": "原生拖动期间引擎零 settled 写、MouseUp 后一次收敛",
+      "status": "待人工验收",
+      "reason": "合成拖动与 AX 事实路径必须真机验证；deterministic tests 覆盖 fake 路径（13 个 native-press 测试）"
+    },
+    {
+      "id": "RM-INPUT-002-gate-leak",
+      "title": "gate 泄漏观察：reconcile 持续 queued，手动 reconcile 开闸并报 Notice",
+      "status": "待人工验收",
+      "reason": "泄漏仅在真实 tap 异常/事件丢失下出现，fake 无法构造"
+    }
+  ]
+}
