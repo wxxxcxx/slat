@@ -34565,3 +34565,111 @@ fn tiling_off_resets_the_reveal_context() {
         interaction.events.borrow()
     );
 }
+
+/// Item #132 ticket 03: the three grip states are color targets the daemon's
+/// existing reveal machine and pointer path already drive — no new state
+/// machine. The fake presenter must therefore see exactly this placement
+/// sequence: rest (delivered, not revealed, non-empty difference), hover
+/// (revealed after the enter delay), armed/pressed (revealed while the drag
+/// gate holds), hover again on release, and rest after the pointer leaves and
+/// the exit delay elapses.
+mod slot_drag_grip_states {
+    use super::*;
+    use spool_domain::{SLOT_DRAG_HANDLE_ENTER_DELAY, SLOT_DRAG_HANDLE_EXIT_DELAY};
+
+    fn revealed_sequence(interaction: &RecordingInteraction) -> Vec<bool> {
+        interaction
+            .slot_placements
+            .borrow()
+            .iter()
+            .map(|placement| placement.revealed)
+            .collect()
+    }
+
+    /// One daemon step may present more than once (the arm path presents and
+    /// so does an explicit pass); the state checkpoint is that every delivery
+    /// in the step carries the same verdict.
+    fn assert_step_revealed(interaction: &RecordingInteraction, message: &str) {
+        let sequence = revealed_sequence(interaction);
+        assert!(!sequence.is_empty(), "{message}: no delivery");
+        assert!(
+            sequence.iter().all(|revealed| *revealed),
+            "{message}: {sequence:?}"
+        );
+    }
+
+    #[test]
+    fn enter_down_up_and_leave_drive_the_three_grip_states_through_the_presenter() {
+        let (mut host, _world, interaction, _diagnostics) = hover_handle_host();
+        _world.borrow_mut().hit_test_order = vec![];
+        host.on_window_fact(WindowFactChange::Resized(WindowId(1)));
+        host.on_tick();
+        host.present_current_interaction();
+
+        // Rest: the placement is delivered (the grip draws its rest color)
+        // but not revealed, and the difference is non-empty.
+        let rest = last_slot_handle_placement(&interaction);
+        assert!(!rest.revealed, "before the reveal verdict the grip rests");
+        assert!(
+            !rest.visible_rects.is_empty(),
+            "the rest grip is visible but inert: the difference still holds"
+        );
+        let point = handle_hit_point(&rest).expect("an unoccluded handle has a visible centre");
+
+        // Enter: one pointer move plus one advance through the enter delay.
+        interaction.slot_placements.borrow_mut().clear();
+        let enter_at = Instant::now();
+        host.slot_handle_hover.pointer_moved(point, enter_at);
+        host.slot_handle_hover
+            .advance(enter_at + SLOT_DRAG_HANDLE_ENTER_DELAY);
+        host.present_current_interaction();
+        assert_step_revealed(
+            &interaction,
+            "the enter verdict reveals the grip (hover color)",
+        );
+
+        // Down: the press arms the drag and re-presents; the machine is
+        // frozen, so the delivery stays revealed (pressed color on the grip).
+        interaction.slot_placements.borrow_mut().clear();
+        host.on_pointer_event(PointerEvent::MouseDown {
+            modifiers: spool_domain::KeyModifiers::empty(),
+            origin: PointerOrigin::Local,
+            point,
+        });
+        assert!(host.slot_drag.is_some(), "the press arms the drag");
+        host.present_current_interaction();
+        assert_step_revealed(
+            &interaction,
+            "the armed drag keeps the grip revealed (pressed color)",
+        );
+
+        // Up: the drag ends over the handle; the hover verdict still holds.
+        interaction.slot_placements.borrow_mut().clear();
+        host.on_pointer_event(PointerEvent::MouseUp {
+            origin: PointerOrigin::Local,
+            point,
+        });
+        host.present_current_interaction();
+        assert!(host.slot_drag.is_none(), "the release ends the drag");
+        assert_step_revealed(
+            &interaction,
+            "the release over the handle returns the grip to hover",
+        );
+
+        // Leave: one pointer move out plus one advance through the exit
+        // delay parks the machine back at rest.
+        interaction.slot_placements.borrow_mut().clear();
+        let leave_at = Instant::now();
+        host.slot_handle_hover
+            .pointer_moved(Point::new(5000.0, 5000.0), leave_at);
+        host.slot_handle_hover
+            .advance(leave_at + SLOT_DRAG_HANDLE_EXIT_DELAY);
+        host.present_current_interaction();
+        let sequence = revealed_sequence(&interaction);
+        assert!(!sequence.is_empty(), "the exit verdict: no delivery");
+        assert!(
+            sequence.iter().all(|revealed| !revealed),
+            "the exit verdict parks the grip back at rest: {sequence:?}"
+        );
+    }
+}
