@@ -45,8 +45,9 @@ pub const SPACE_SWITCH_ANIMATION_DEFAULT: SpaceSwitchAnimation = SpaceSwitchAnim
 pub const SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS: u32 = 250;
 /// Inclusive upper bound for `spaceStretchDurationMs`.
 pub const SPACE_STRETCH_DURATION_MAX_MS: u32 = 1000;
-/// The single runtime default for `layoutTransitionDurationMs` (owner ruling Q2).
-pub const LAYOUT_TRANSITION_DURATION_DEFAULT_MS: u32 = 200;
+/// The single runtime default for `layoutTransitionDurationMs` (owner ruling
+/// Q2 set 200ms; item 128 raised the default to 500ms).
+pub const LAYOUT_TRANSITION_DURATION_DEFAULT_MS: u32 = 500;
 /// Inclusive upper bound for `layoutTransitionDurationMs`; 0 turns transitions off.
 pub const LAYOUT_TRANSITION_DURATION_MAX_MS: u32 = 1000;
 
@@ -305,11 +306,11 @@ mod tests {
 
     #[test]
     fn layout_transition_defaults_do_not_drift() {
-        assert_eq!(LAYOUT_TRANSITION_DURATION_DEFAULT_MS, 200);
+        assert_eq!(LAYOUT_TRANSITION_DURATION_DEFAULT_MS, 500);
         assert_eq!(LAYOUT_TRANSITION_DURATION_MAX_MS, 1000);
         let config = LayoutConfig::default();
         assert!(config.layout_transition_animation);
-        assert_eq!(config.layout_transition_duration_ms, 200);
+        assert_eq!(config.layout_transition_duration_ms, 500);
     }
 
     #[test]

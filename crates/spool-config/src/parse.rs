@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(config.space_stretch_duration_ms, 250);
         assert_eq!(config.key_bindings.len(), 50);
         assert!(config.layout_transition_animation);
-        assert_eq!(config.layout_transition_duration_ms, 200);
+        assert_eq!(config.layout_transition_duration_ms, 500);
         let chords = config
             .key_bindings
             .iter()
@@ -542,7 +542,7 @@ mod tests {
 
     #[test]
     fn layout_transition_duration_accepts_its_whole_range() {
-        assert_eq!(parse("").unwrap().layout_transition_duration_ms, 200);
+        assert_eq!(parse("").unwrap().layout_transition_duration_ms, 500);
         for source in [
             "layoutTransitionDurationMs = 0",
             "layoutTransitionDurationMs = 1000",
