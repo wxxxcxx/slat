@@ -7,6 +7,7 @@ use crate::{
     WindowLimits, WindowReading, WindowWriteError, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 pub const ORIGIN_TOLERANCE: f64 = 1.0;
 pub const SIZE_TOLERANCE: f64 = 2.0;
@@ -26,6 +27,18 @@ pub enum TransitionKind {
     Instant,
     Animated,
 }
+
+/// The bounded reconciliation exemption window around an animation-intent
+/// write (ticket 02, ADR-0044 §4). The application tweens the frame over its
+/// measured bound — 0.27s at the slowest of the four spike apps (Ghostty,
+/// Chrome, Safari, Finder; `.scratch/native-anim-spike/conclusions.md`) —
+/// while its accessibility readback already reports the target, so every
+/// geometry echo and Fix A's compositor cross-check inside this window are
+/// absorbed instead of judged, and both resume when it expires. The value is
+/// the measured upper bound plus margin for scheduling jitter and slower
+/// machines. It is a reconciliation correctness envelope, not a user
+/// preference: a fixed constant, deliberately not configuration.
+pub const LAYOUT_TRANSITION_ECHO_EXEMPTION: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameTransition {
@@ -454,6 +467,12 @@ pub struct LayoutMemory {
     /// the effect it confirmed: a confirmation covers only the write it
     /// followed, so it is keyed by effect and reset by every write.
     compositor_confirmed: HashMap<WindowId, LayoutEffect>,
+    /// Deadlines until which a window's compositor cross-check is exempt
+    /// (ticket 02, ADR-0044 §4): the window was written with animation
+    /// intent and the application may still be tweening the frame, so the
+    /// cross-check waits until the deadline passes, then judges the settled
+    /// frame. The daemon owns the clock; the constant is the domain's.
+    tween_exemptions: BTreeMap<WindowId, Instant>,
 }
 
 impl LayoutMemory {
@@ -462,6 +481,7 @@ impl LayoutMemory {
         self.window_facts.clear();
         self.mismatches.clear();
         self.compositor_confirmed.clear();
+        self.tween_exemptions.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
@@ -469,6 +489,7 @@ impl LayoutMemory {
         self.window_facts.remove(&window_id);
         self.mismatches.remove(&window_id);
         self.compositor_confirmed.remove(&window_id);
+        self.tween_exemptions.remove(&window_id);
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -579,8 +600,36 @@ impl LayoutMemory {
     /// read. A write resets the check and one readable answer settles it, so
     /// the compositor cross-check costs one read per written window — not one
     /// per settled pass for every window that has long converged.
-    fn compositor_check_due(&self, window_id: WindowId, effect: LayoutEffect) -> bool {
+    ///
+    /// A window inside its tween exemption (ticket 02, ADR-0044 §4) is not
+    /// due: the application is still animating the frame toward the written
+    /// target, so judging the compositor's intermediate frame would misread
+    /// the tween as a mismatch and rewrite mid-flight. The check resumes at
+    /// the deadline, then converges through the existing bounded retry.
+    fn compositor_check_due(
+        &self,
+        window_id: WindowId,
+        effect: LayoutEffect,
+        now: Instant,
+    ) -> bool {
+        if self
+            .tween_exemptions
+            .get(&window_id)
+            .is_some_and(|until| now < *until)
+        {
+            return false;
+        }
         self.compositor_confirmed.get(&window_id) != Some(&effect)
+    }
+
+    /// Arm the bounded compositor-check exemption for an animation-intent
+    /// write (ticket 02, ADR-0044 §4): until `until`, the window's
+    /// compositor cross-check waits. The caller owns the clock — the daemon
+    /// stamps `now + LAYOUT_TRANSITION_ECHO_EXEMPTION` after the pass — so
+    /// deterministic tests inject both ends. A fresh write supersedes:
+    /// [`Self::record_applied`] clears the previous deadline first.
+    pub fn arm_tween_exemption(&mut self, window_id: WindowId, until: Instant) {
+        self.tween_exemptions.insert(window_id, until);
     }
 
     /// Record that the WindowServer's frame agreed with `effect`'s write: the
@@ -600,8 +649,11 @@ impl LayoutMemory {
         self.last_applied.insert(window_id, effect);
         // A landed write invalidates the confirmation the compositor gave the
         // previous one: the next settled pass asks it once whether the new
-        // frame really landed.
+        // frame really landed. It also supersedes the previous write's tween
+        // exemption (ticket 02): the daemon re-arms one for an animation-
+        // intent write after the pass; an instant write leaves none.
         self.compositor_confirmed.remove(&window_id);
+        self.tween_exemptions.remove(&window_id);
     }
 
     fn record_window_facts(
@@ -983,6 +1035,11 @@ impl<'a> LayoutPass<'a> {
             diagnostics,
             memory,
             transition_policy,
+            // The plain pass never arms a tween exemption itself, but the
+            // memory may still carry one an earlier animation-intent write
+            // armed: the cross-check delay applies to this pass too, so it
+            // needs the same clock the daemon-owned passes stamp.
+            Instant::now(),
         );
         // The plain pass has no animation of its own: its landing runs the
         // instant presentation (ADR-0042 — the event path itself).
@@ -1275,6 +1332,7 @@ pub fn apply_settled_layout_with_transitions(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
+    now: Instant,
 ) -> (LayoutPassReport, Vec<TransitionBegin>) {
     let policy = OnScreenTransitionPolicy::new();
     let diff = preview_settled_layout(
@@ -1284,6 +1342,7 @@ pub fn apply_settled_layout_with_transitions(
         diagnostics,
         memory,
         &policy,
+        now,
     );
     apply_settled_preview_with_transitions(
         diff,
@@ -1439,6 +1498,7 @@ pub fn preview_settled_layout(
     diagnostics: &dyn DiagnosticsReporting,
     memory: &mut LayoutMemory,
     transition_policy: &dyn TransitionPolicy,
+    now: Instant,
 ) -> SettledPreview {
     let layouts = tree.compute_layout(screen_bounds);
     let mut entries = Vec::new();
@@ -1526,12 +1586,12 @@ pub fn preview_settled_layout(
         // An unreadable compositor frame is a missing fact, not a refusal
         // (ADR-0032): the pass keeps judging by the snapshot, and a window
         // this engine did not write has no echo to distrust at all.
-        let compositor_frame = if already_applied && memory.compositor_check_due(window_id, effect)
-        {
-            desktop.window_server_frame(window_id)
-        } else {
-            None
-        };
+        let compositor_frame =
+            if already_applied && memory.compositor_check_due(window_id, effect, now) {
+                desktop.window_server_frame(window_id)
+            } else {
+                None
+            };
         let (in_place_now, readback) = match compositor_frame {
             Some(frame) if !in_place(effect, Some(frame)) => (false, Some(frame)),
             _ => (in_place(effect, live.frame), live.frame),
@@ -3028,6 +3088,7 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::rc::Rc;
+    use std::time::Instant;
 
     #[derive(Default)]
     struct DesktopState {
@@ -3363,6 +3424,7 @@ mod tests {
             &mut fixture.standins,
             memory,
             &mut presentation,
+            Instant::now(),
         )
         .0
     }
@@ -3876,6 +3938,7 @@ mod tests {
             &fixture.diagnostics,
             &mut memory,
             &policy,
+            Instant::now(),
         );
         let interactive =
             preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
@@ -4255,6 +4318,7 @@ mod tests {
             &fixture.diagnostics,
             &mut memory,
             &OnScreenTransitionPolicy::new(),
+            Instant::now(),
         );
         assert_eq!(
             preview.entries.iter().filter(|entry| entry.changed).count(),
@@ -4342,6 +4406,7 @@ mod tests {
             &fixture.diagnostics,
             &mut memory,
             &OnScreenTransitionPolicy::new(),
+            Instant::now(),
         );
 
         let (report, begins) = apply_settled_preview_with_transitions(

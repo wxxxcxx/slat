@@ -18099,6 +18099,7 @@ fn run_settled_pass_on_engine(
         host.standins.as_mut(),
         memory,
         &mut presentation,
+        Instant::now(),
     )
     .0
 }
@@ -18627,6 +18628,7 @@ fn an_echo_without_a_recorded_expectation_is_absorbed_with_a_diagnostic() {
             expects_resized: true,
             expected_frame: None,
             diagnosed: false,
+            exempt_tween: false,
         },
     );
 

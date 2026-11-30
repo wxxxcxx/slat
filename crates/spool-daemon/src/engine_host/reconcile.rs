@@ -58,9 +58,17 @@ where
             // right after the write that invalidated the AX snapshot.
             let (decision, observed) = match self.layout_geometry_echoes.get(&window_id) {
                 Some(echo) if now <= echo.suppress_until && echo.expects_fact(change) => {
-                    let observed = echo
-                        .expected_frame
-                        .and_then(|_| self.desktop.window_server_frame(window_id));
+                    // A tween-exempt round (ticket 02, ADR-0044 §4) absorbs
+                    // without frame judgment, so the compositor read is
+                    // skipped: the intermediate frame carries no evidence the
+                    // decision could use, and Fix A's cross-check at expiry
+                    // judges the settled frame instead.
+                    let observed = if echo.exempt_tween {
+                        None
+                    } else {
+                        echo.expected_frame
+                            .and_then(|_| self.desktop.window_server_frame(window_id))
+                    };
                     (echo.decide(change, observed), observed)
                 }
                 _ => (super::EchoDecision::NotAnEcho, None),
@@ -79,10 +87,14 @@ where
                                 return None;
                             }
                             echo.diagnosed = true;
-                            let evidence = match (echo.expected_frame, observed) {
-                                (Some(_), Some(_)) => "matched",
-                                (Some(_), None) => "unreadable",
-                                (None, _) => "expectation-missing",
+                            let evidence = if echo.exempt_tween {
+                                "tween-in-flight"
+                            } else {
+                                match (echo.expected_frame, observed) {
+                                    (Some(_), Some(_)) => "matched",
+                                    (Some(_), None) => "unreadable",
+                                    (None, _) => "expectation-missing",
+                                }
                             };
                             Some((
                                 echo.window,

@@ -147,6 +147,14 @@ struct LayoutGeometryEcho {
     /// pass can write many windows, and each write can echo back both a
     /// `Moved` and a `Resized`, so per-fact logging would flood the file.
     diagnosed: bool,
+    /// Ticket 02 (ADR-0044 §4): the write carried animation intent, so the
+    /// application tweens the frame toward the written target over its
+    /// measured bound (0.27s across Ghostty/Chrome/Safari/Finder). For the
+    /// whole exemption window the echo absorbs expected facts WITHOUT judging
+    /// the WindowServer frame — every intermediate frame IS the expectation.
+    /// At expiry the echo falls out and Fix A's compositor cross-check judges
+    /// the settled frame through the existing bounded retry.
+    exempt_tween: bool,
 }
 
 /// What one geometry fact means for the suppression round it arrived in.
@@ -179,11 +187,51 @@ struct DumpWindowPlacement<'a> {
 }
 
 impl LayoutGeometryEcho {
+    /// The ordinary write's echo burst: an echo window just long enough to
+    /// cover the write's own landing (100ms), with frame judgment on.
     fn for_transition(
         now: Instant,
         window: WindowId,
         generation: u64,
         transition: spool_domain::FrameTransition,
+    ) -> Option<Self> {
+        Self::for_window(
+            now,
+            window,
+            generation,
+            transition,
+            LAYOUT_GEOMETRY_ECHO_BURST,
+            false,
+        )
+    }
+
+    /// The animation-intent variant (ticket 02, ADR-0044 §4): the exemption
+    /// window covers the tween's measured upper bound plus margin —
+    /// [`spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION`] — and expected
+    /// facts are absorbed without frame judgment for its whole duration.
+    fn for_tween_transition(
+        now: Instant,
+        window: WindowId,
+        generation: u64,
+        transition: spool_domain::FrameTransition,
+    ) -> Option<Self> {
+        Self::for_window(
+            now,
+            window,
+            generation,
+            transition,
+            spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION,
+            true,
+        )
+    }
+
+    fn for_window(
+        now: Instant,
+        window: WindowId,
+        generation: u64,
+        transition: spool_domain::FrameTransition,
+        suppression: Duration,
+        exempt_tween: bool,
     ) -> Option<Self> {
         let (moved, resized) = transition
             .from
@@ -200,13 +248,14 @@ impl LayoutGeometryEcho {
             })
             .unwrap_or((true, true));
         let echo = Self {
-            suppress_until: now + LAYOUT_GEOMETRY_ECHO_BURST,
+            suppress_until: now + suppression,
             window,
             generation,
             expects_moved: moved,
             expects_resized: resized,
             expected_frame: Some(transition.to),
             diagnosed: false,
+            exempt_tween,
         };
         (moved || resized).then_some(echo)
     }
@@ -230,6 +279,13 @@ impl LayoutGeometryEcho {
         if !self.expects_fact(change) {
             return EchoDecision::NotAnEcho;
         }
+        // A tween-exempt round (ticket 02, ADR-0044 §4) absorbs the expected
+        // fact without judging the frame: the application is mid-tween, so
+        // every WindowServer frame short of the target is the expectation,
+        // not a mismatch. The cross-check at expiry judges the settled frame.
+        if self.exempt_tween {
+            return EchoDecision::Absorbed;
+        }
         match (self.expected_frame, observed) {
             (Some(expected), Some(observed))
                 if !spool_domain::rectangles_within_tolerance(expected, observed) =>
@@ -249,6 +305,7 @@ impl LayoutGeometryEcho {
             expects_resized: true,
             expected_frame: Some(expected),
             diagnosed: false,
+            exempt_tween: false,
         }
     }
 }
@@ -6395,16 +6452,38 @@ where
         // No current Space is the empty report, not a skipped pass tail:
         // the post-pass tail below still runs on the empty report.
         let (report, begins) = match self.engine.layout_pass_state(None) {
-            Some((tree, memory)) => spool_domain::apply_settled_layout_with_transitions(
-                &tree,
-                facts,
-                &self.desktop,
-                &writer,
-                &self.desktop_diagnostics,
-                self.standins.as_mut(),
-                memory,
-                self.presentation.as_mut(),
-            ),
+            Some((tree, memory)) => {
+                let pass_now = Instant::now();
+                let (report, begins) = spool_domain::apply_settled_layout_with_transitions(
+                    &tree,
+                    facts,
+                    &self.desktop,
+                    &writer,
+                    &self.desktop_diagnostics,
+                    self.standins.as_mut(),
+                    memory,
+                    self.presentation.as_mut(),
+                    pass_now,
+                );
+                // Ticket 02 (ADR-0044 §4): an animation-intent write arms the
+                // bounded compositor-check exemption — the application tweens
+                // the frame over its measured bound, so Fix A's cross-check
+                // waits until the window expires, then judges the settled
+                // frame through the existing bounded retry. `record_applied`
+                // cleared any earlier deadline during the pass; this arms the
+                // fresh one from the pass's own clock.
+                for result in &report.window_results {
+                    if matches!(result.status, LayoutWindowStatus::Written(_))
+                        && result.transition.kind == spool_domain::TransitionKind::Animated
+                    {
+                        memory.arm_tween_exemption(
+                            result.window_id,
+                            pass_now + spool_domain::LAYOUT_TRANSITION_ECHO_EXEMPTION,
+                        );
+                    }
+                }
+                (report, begins)
+            }
             None => (LayoutPassReport::default(), Vec::new()),
         };
         let (begins, follow_owned) = self.split_follow_owned_begins(begins);
@@ -6519,12 +6598,26 @@ where
             .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
         {
             let generation = self.next_layout_echo_generation();
-            if let Some(echo) = LayoutGeometryEcho::for_transition(
-                now,
-                result.window_id,
-                generation,
-                result.transition,
-            ) {
+            // An animation-intent write (ticket 02, ADR-0044 §4) arms the
+            // tween exemption instead of the landing burst: the application
+            // tweens the frame over the measured bound, so expected facts are
+            // absorbed without frame judgment until the window expires.
+            let echo = if result.transition.kind == spool_domain::TransitionKind::Animated {
+                LayoutGeometryEcho::for_tween_transition(
+                    now,
+                    result.window_id,
+                    generation,
+                    result.transition,
+                )
+            } else {
+                LayoutGeometryEcho::for_transition(
+                    now,
+                    result.window_id,
+                    generation,
+                    result.transition,
+                )
+            };
+            if let Some(echo) = echo {
                 self.layout_geometry_echoes.insert(result.window_id, echo);
             }
         }
