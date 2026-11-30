@@ -4212,54 +4212,59 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
 
 /// Item #131's event-storm defense stays intact: a WindowMoved/WindowResized
 /// reconcile keeps its instant semantics — a drifted window covered by a
-/// move-fact reconcile writes at once with no cover, park or timeline, even
-/// under the default animation configuration.
+/// move- or resize-fact reconcile writes at once with no cover, park or
+/// timeline, even under the default animation configuration.
 #[test]
 fn move_and_resize_facts_still_reconcile_instantly() {
-    let scenario = scripted_scenario(&[1, 2]);
-    let writer = scenario.writer.clone();
-    let desktop_state = scenario.desktop.state();
-    let standins = RecordingEngineStandIns::default();
-    let mut host = host_with_scripted_config(
-        scenario,
-        pinned_transition_mechanism_config(),
-        Box::new(standins.clone()),
-    );
-    host.start();
-    drift_scripted_window(&desktop_state, WindowId(2), 60.0);
-    writer.writes().borrow_mut().clear();
-    standins.presentations.borrow_mut().clear();
+    for fact in [
+        WindowFactChange::Moved(WindowId(2)),
+        WindowFactChange::Resized(WindowId(2)),
+    ] {
+        let scenario = scripted_scenario(&[1, 2]);
+        let writer = scenario.writer.clone();
+        let desktop_state = scenario.desktop.state();
+        let standins = RecordingEngineStandIns::default();
+        let mut host = host_with_scripted_config(
+            scenario,
+            pinned_transition_mechanism_config(),
+            Box::new(standins.clone()),
+        );
+        host.start();
+        drift_scripted_window(&desktop_state, WindowId(2), 60.0);
+        writer.writes().borrow_mut().clear();
+        standins.presentations.borrow_mut().clear();
 
-    host.on_window_fact(WindowFactChange::Moved(WindowId(2)));
-    host.on_tick();
+        host.on_window_fact(fact);
+        host.on_tick();
 
-    let writes = writer.writes().borrow().clone();
-    assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
-        "no park legs on the instant path: {writes:?}"
-    );
-    assert!(
-        writes.iter().any(
-            |write| write.kind == spool_testkit::ScriptedWriteKind::Place
-                && write.window_id == WindowId(2)
-        ),
-        "the drifted window is placed at once: {writes:?}"
-    );
-    assert!(
-        standins.presentations.borrow().is_empty(),
-        "a move-fact reconcile starts no cover: {:?}",
-        standins.presentations.borrow()
-    );
-    assert!(
-        standins
-            .transition_resize_parking_suppressed
-            .borrow()
-            .iter()
-            .all(BTreeSet::is_empty),
-        "no window ever entered the animating set"
-    );
+        let writes = writer.writes().borrow().clone();
+        assert!(
+            writes
+                .iter()
+                .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+            "{fact:?}: no park legs on the instant path: {writes:?}"
+        );
+        assert!(
+            writes.iter().any(
+                |write| write.kind == spool_testkit::ScriptedWriteKind::Place
+                    && write.window_id == WindowId(2)
+            ),
+            "{fact:?}: the drifted window is placed at once: {writes:?}"
+        );
+        assert!(
+            standins.presentations.borrow().is_empty(),
+            "{fact:?}: a move-fact reconcile starts no cover: {:?}",
+            standins.presentations.borrow()
+        );
+        assert!(
+            standins
+                .transition_resize_parking_suppressed
+                .borrow()
+                .iter()
+                .all(BTreeSet::is_empty),
+            "{fact:?}: no window ever entered the animating set"
+        );
+    }
 }
 
 /// Ticket 05: a display change's parked rescue stays instant — the rescue
