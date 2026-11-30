@@ -3792,10 +3792,11 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     assert!(standins.presented_windows().is_empty());
 }
 
-/// Item #131: closing a tiled window lets the survivors animate into the
-/// freed space through the same stand-in timelines a command uses. The
-/// closing window itself is gone before the pass runs, so it never animates —
-/// only its neighbours park and tween to their new slots.
+/// Ticket 02 (ADR-0044 §1): closing a tiled window refills the survivors
+/// through the direct-write path — one ordinary write with animation intent
+/// lets the system tween carry the survivor into the freed space. No
+/// stand-in covers the survivor and nothing parks; the closing window itself
+/// is gone before the pass runs, so it never animates.
 #[test]
 fn a_closed_windows_neighbours_animate_into_the_freed_space() {
     let scenario = scripted_scenario(&[1, 2]);
@@ -3808,7 +3809,6 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         Box::new(standins.clone()),
     );
     host.start();
-    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
 
     // The user closes window 1: the fact removes it from the scripted
     // desktop, exactly what a real disappearance leaves behind.
@@ -3821,31 +3821,6 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     host.on_tick();
-
-    let writes = writer.writes().borrow().clone();
-    let parks: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .collect();
-    assert_eq!(parks.len(), 1, "only the survivor parks, once: {writes:?}");
-    assert_eq!(parks[0].window_id, WindowId(2));
-    assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
-        "the survivor's real write is deferred to its landing: {writes:?}"
-    );
-    let presentations = standins.presentations.borrow().clone();
-    assert_eq!(
-        presentations.len(),
-        1,
-        "only the survivor is covered: {presentations:?}"
-    );
-    assert_eq!(presentations[0].0, WindowId(2));
-    assert_eq!(
-        presentations[0].1, survivor_old_frame,
-        "the cover starts at the survivor's pre-reflow rect"
-    );
 
     // The survivor's new target: the full display, since its neighbour left.
     let display = host.target_display().unwrap().visible_frame;
@@ -3863,30 +3838,6 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
         })
         .expect("the survivor keeps its slot");
 
-    // Mid-animation: the tween is strictly between the old rect and the slot.
-    host.advance_transitions_by(100);
-    let mid = standins.presentations.borrow().last().cloned().unwrap();
-    assert_eq!(mid.0, WindowId(2));
-    for axis in ["x", "y", "width", "height"] {
-        let (from, now, to) = (
-            axis_value(survivor_old_frame, axis),
-            axis_value(mid.1, axis),
-            axis_value(target, axis),
-        );
-        if (from - to).abs() < f64::EPSILON {
-            assert_eq!(now, from, "{axis} does not move between the endpoints");
-        } else {
-            let lower = from.min(to);
-            let upper = from.max(to);
-            assert!(
-                now > lower && now < upper,
-                "{axis} of the mid frame must sit between the endpoints: {now}"
-            );
-        }
-    }
-
-    // Finish: one two-leg landing on the slot, then the cover leaves.
-    host.advance_transitions_by(200);
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
@@ -3895,18 +3846,30 @@ fn a_closed_windows_neighbours_animate_into_the_freed_space() {
     assert_eq!(
         places.len(),
         1,
-        "the survivor lands exactly once: {writes:?}"
+        "one direct write carries the survivor into the freed space: {writes:?}"
     );
     assert_eq!(places[0].window_id, WindowId(2));
     assert_eq!(places[0].frame, Some(target));
     assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        "the refill is the direct-write path: nothing parks"
+    );
+    assert!(
         standins.presented_windows().is_empty(),
-        "the cover leaves after the write lands"
+        "no stand-in covers the survivor"
+    );
+    assert!(
+        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        "the animation-intent write arms the tween exemption"
     );
 }
 
-/// Item #131: the minimized window's own cover stays with the existing
-/// convergence (KeepShown), and the survivors animate into the freed space.
+/// Ticket 02 (ADR-0044 §1): the minimized window's own cover stays with the
+/// existing convergence (KeepShown), and the survivor refills the freed
+/// space through the direct-write path — one animation-intent write, no
+/// stand-in over the survivor, nothing parks.
 #[test]
 fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
     let scenario = scripted_scenario(&[1, 2]);
@@ -3919,7 +3882,6 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
         Box::new(standins.clone()),
     );
     host.start();
-    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
 
     desktop_state
         .borrow_mut()
@@ -3934,28 +3896,22 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
     host.on_window_fact(WindowFactChange::Minimized(WindowId(1)));
     host.on_tick();
 
-    let writes = writer.writes().borrow().clone();
-    let parks: Vec<_> = writes
+    // The survivor's new target: the full display, since its neighbour left.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let target = layouts
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .collect();
-    assert_eq!(parks.len(), 1, "only the survivor parks: {writes:?}");
-    assert_eq!(parks[0].window_id, WindowId(2));
-    let presentations = standins.presentations.borrow().clone();
-    assert_eq!(
-        presentations
-            .iter()
-            .filter(|(window_id, _, _)| *window_id == WindowId(2))
-            .count(),
-        1,
-        "the survivor is covered once: {presentations:?}"
-    );
-    assert_eq!(
-        presentations[0].1, survivor_old_frame,
-        "the cover starts at the survivor's pre-reflow rect"
-    );
+        .find_map(|(node_id, frame)| {
+            tree.find_node(*node_id)
+                .and_then(|node| node.window_id())
+                .filter(|window| *window == WindowId(2))
+                .map(|_| *frame)
+        })
+        .expect("the survivor keeps its slot");
 
-    host.advance_transitions_by(200);
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
@@ -3964,16 +3920,36 @@ fn a_minimized_windows_neighbours_animate_into_the_freed_space() {
     assert_eq!(
         places.len(),
         1,
-        "the survivor lands on the freed layout: {writes:?}"
+        "one direct write carries the survivor into the freed space: {writes:?}"
     );
     assert_eq!(places[0].window_id, WindowId(2));
-    assert!(standins.presented_windows().is_empty());
+    assert_eq!(places[0].frame, Some(target));
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        "the refill is the direct-write path: nothing parks"
+    );
+    assert!(
+        !standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == WindowId(2)),
+        "no stand-in covers the survivor"
+    );
+    assert!(
+        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        "the animation-intent write arms the tween exemption"
+    );
 }
 
-/// Item #131: hiding the owning application (App-level ApplicationHidden)
-/// animates the same survivor reflow. Windows 1 and 2 are scripted onto one
-/// pid, so hiding takes both of them off-screen; window 3 (its own pid) is
-/// untouched and animates into the freed space.
+/// Ticket 02 (ADR-0044 §1): hiding the owning application (App-level
+/// ApplicationHidden) refills the untouched survivor through the
+/// direct-write path. Windows 1 and 2 are scripted onto one pid, so hiding
+/// takes both of them off-screen; window 3 (its own pid) is untouched and
+/// direct-writes into the freed space with animation intent — no cover, no
+/// park.
 #[test]
 fn hiding_an_app_animates_the_surviving_windows_reflow() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -3986,7 +3962,6 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
         Box::new(standins.clone()),
     );
     host.start();
-    let survivor_old_frame = desktop_state.borrow().windows[2].frame.unwrap();
     // One application owns windows 1 and 2; window 3 belongs to another.
     {
         let mut state = desktop_state.borrow_mut();
@@ -4013,28 +3988,22 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
     host.on_system_event(SystemEvent::ApplicationHidden);
     host.on_tick();
 
-    let writes = writer.writes().borrow().clone();
-    let parks: Vec<_> = writes
+    // Window 3's new target: the full display, since its neighbours left.
+    let display = host.target_display().unwrap().visible_frame;
+    let layouts = current_view(&host.engine)
+        .spine_tree()
+        .compute_layout(display);
+    let tree = current_view(&host.engine).spine_tree();
+    let target = layouts
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .collect();
-    assert_eq!(parks.len(), 1, "only window 3 parks: {writes:?}");
-    assert_eq!(parks[0].window_id, WindowId(3));
-    let presentations = standins.presentations.borrow().clone();
-    assert_eq!(
-        presentations
-            .iter()
-            .filter(|(window_id, _, _)| *window_id == WindowId(3))
-            .count(),
-        1,
-        "window 3 is covered once: {presentations:?}"
-    );
-    assert_eq!(
-        presentations[0].1, survivor_old_frame,
-        "the cover starts at window 3's pre-reflow rect"
-    );
+        .find_map(|(node_id, frame)| {
+            tree.find_node(*node_id)
+                .and_then(|node| node.window_id())
+                .filter(|window| *window == WindowId(3))
+                .map(|_| *frame)
+        })
+        .expect("window 3 keeps its slot");
 
-    host.advance_transitions_by(200);
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
@@ -4043,16 +4012,37 @@ fn hiding_an_app_animates_the_surviving_windows_reflow() {
     assert_eq!(
         places.len(),
         1,
-        "window 3 lands on the freed layout: {writes:?}"
+        "one direct write carries window 3 into the freed space: {writes:?}"
     );
     assert_eq!(places[0].window_id, WindowId(3));
-    assert!(standins.presented_windows().is_empty());
+    assert_eq!(places[0].frame, Some(target));
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        "the refill is the direct-write path: nothing parks"
+    );
+    assert!(
+        !standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == WindowId(3)),
+        "no stand-in covers window 3"
+    );
+    assert!(
+        host.layout_geometry_echoes[&WindowId(3)].exempt_tween,
+        "the animation-intent write arms the tween exemption"
+    );
 }
 
-/// Item #131's retarget requirement: a second window closes while the
-/// removal animation is still running, and the running survivor timeline
-/// redirects from its current progress toward the newest layout (ticket 03's
-/// latest-wins), never restarting from its pre-animation rect.
+/// Ticket 02's retarget requirement (ADR-0044 §1): a second window closes
+/// while the survivor's first tween is still running, and the fresh pass
+/// direct-writes the newest layout with animation intent — the application
+/// keeps tweening toward the newest target (retarget semantics are smooth,
+/// spike conclusion) and the tween exemption re-arms for the fresh write.
+/// A neighbour whose own refill still overlaps present frames keeps the
+/// ticket-01 stand-in timeline.
 #[test]
 fn a_second_closure_mid_animation_retargets_the_running_survivor() {
     let scenario = scripted_scenario(&[1, 2, 3]);
@@ -4075,63 +4065,41 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
 
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     host.on_tick();
-    standins
-        .presentations
-        .borrow()
-        .iter()
-        .find(|(window_id, _, _)| *window_id == WindowId(2))
-        .expect("the survivor is covered at its old rect");
 
-    host.advance_transitions_by(100);
-    // The begin rect is what a replay would jump back to: the survivor's
-    // first presentation in this run.
-    let begin_rect = standins
-        .presentations
-        .borrow()
+    // First refill: window 2's target is disjoint from every still-present
+    // frame, so it direct-writes once; window 3's target overlaps window 2's
+    // present frame, so window 3 keeps the park timeline.
+    let writes = writer.writes().borrow().clone();
+    let places: Vec<_> = writes
         .iter()
-        .find(|(window_id, _, _)| *window_id == WindowId(2))
-        .map(|(_, rect, _)| *rect)
-        .expect("the survivor's begin presentation is recorded");
-    // The frame the survivor's stand-in shows at the retarget moment (the
-    // redirect continues from exactly this rect, ticket 03).
-    let progress = *standins
-        .presentations
-        .borrow()
-        .iter()
-        .rev()
-        .find(|(window_id, _, _)| *window_id == WindowId(2))
-        .map(|(_, rect, _)| rect)
-        .expect("the timeline presented a mid frame for the survivor");
-    let presentations_at_retarget = standins.presentations.borrow().len();
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
+        .collect();
+    assert_eq!(
+        places.len(),
+        1,
+        "the accommodated survivor direct-writes once: {writes:?}"
+    );
+    assert_eq!(places[0].window_id, WindowId(2));
+    assert!(
+        !standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == WindowId(2)),
+        "no stand-in covers the direct-written survivor"
+    );
+    let first_write_frame = places[0].frame;
 
-    // The second closure mid-animation: window 3 also leaves, so the
-    // survivor's timeline must redirect toward the full display.
+    // The second closure mid-animation: window 3 also leaves, so the fresh
+    // pass direct-writes the newest layout — the running tween retargets.
     desktop_state
         .borrow_mut()
         .windows
         .retain(|live| live.id() != WindowId(3));
+    writer.writes().borrow_mut().clear();
     host.on_window_fact(WindowFactChange::Vanished(WindowId(3)));
     host.on_tick();
 
-    let mid: Vec<_> = standins.presentations.borrow()[presentations_at_retarget..].to_vec();
-    assert!(
-        !mid.is_empty(),
-        "the redirect presents on the same tick: {:?}",
-        standins.presentations.borrow()
-    );
-    for (window_id, rect, _) in &mid {
-        assert_eq!(*window_id, WindowId(2));
-        assert_ne!(
-            rect, &begin_rect,
-            "the redirect never replays the covered path"
-        );
-    }
-
-    // The redirected segment runs half the duration (spec Q8): 90ms after the
-    // retarget the timeline is still running — no landing yet — and every
-    // frame continues monotonically from the retarget progress toward the
-    // newest target, never jumping back to the begin rect.
-    host.advance_transitions_by(90);
     // The newest target: window 2 alone, the full display slot.
     let display = host.target_display().unwrap().visible_frame;
     let layouts = current_view(&host.engine)
@@ -4147,62 +4115,40 @@ fn a_second_closure_mid_animation_retargets_the_running_survivor() {
                 .map(|_| *frame)
         })
         .expect("the survivor keeps its slot");
-    {
-        let redirected: Vec<_> =
-            standins.presentations.borrow()[presentations_at_retarget + mid.len()..].to_vec();
-        assert!(
-            !redirected.is_empty(),
-            "the redirected segment keeps presenting"
-        );
-        let mut previous = progress;
-        for (window_id, rect, _) in &redirected {
-            assert_eq!(*window_id, WindowId(2));
-            for axis in ["x", "y", "width", "height"] {
-                let (from, now, to) = (
-                    axis_value(previous, axis),
-                    axis_value(*rect, axis),
-                    axis_value(newest_target, axis),
-                );
-                if (from - to).abs() < f64::EPSILON {
-                    assert_eq!(now, from, "{axis} left its already-settled value");
-                } else {
-                    let lower = from.min(to);
-                    let upper = from.max(to);
-                    assert!(
-                        now >= lower && now <= upper,
-                        "{axis} must continue from the retarget progress toward the newest target: {now}"
-                    );
-                }
-            }
-            assert_ne!(
-                *rect, begin_rect,
-                "the redirected segment never revisits the begin rect"
-            );
-            previous = *rect;
-        }
-    }
-    assert!(
-        writer
-            .writes()
-            .borrow()
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
-        "the redirected segment runs half the duration before landing"
-    );
-    // Landing: exactly one place write, on the post-second-closure layout.
-    host.advance_transitions_by(10);
     let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
         .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
         .collect();
-    assert_eq!(places.len(), 1, "one landing, on the newest target");
+    assert_eq!(places.len(), 1, "the fresh pass writes once: {writes:?}");
+    assert_eq!(places[0].window_id, WindowId(2));
+    assert_ne!(
+        places[0].frame, first_write_frame,
+        "the fresh write targets the newest layout, not the old one"
+    );
     assert_eq!(
         places[0].frame,
         Some(newest_target),
-        "the landing writes the post-second-closure layout"
+        "the fresh write carries the post-second-closure layout (latest-wins)"
     );
-    assert!(standins.presented_windows().is_empty());
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        "nothing parks on the survivor's refill"
+    );
+    assert!(
+        !standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, _, _)| *window_id == WindowId(2)),
+        "the survivor is never covered by a stand-in"
+    );
+    assert!(
+        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        "the fresh animation-intent write re-arms the tween exemption"
+    );
 }
 
 /// Item #131's event-storm defense stays intact: a WindowMoved/WindowResized
@@ -34917,6 +34863,249 @@ mod native_anim_tracer {
             recording.presentations.borrow().len(),
             2,
             "the covers present once at begin; AppKit owns every frame after"
+        );
+    }
+}
+
+/// Ticket 02 (ADR-0044 §1/§4): the WindowGone survivor refill direct-writes
+/// once with animation intent, and the write arms the bounded tween
+/// exemption — the echo absorbs mid-tween frames without judging them, the
+/// compositor cross-check waits until the window expires, and at expiry the
+/// existing bounded retry judges the settled frame.
+mod window_gone_direct_write {
+    use super::*;
+
+    /// The tween echo absorbs a mid-flight WindowServer frame — neither the
+    /// origin nor the target — without a Dirty Mark, and says so
+    /// ("tween-in-flight"). The exemption window covers the tween's measured
+    /// upper bound (0.27s) plus margin, far past the landing burst; at
+    /// expiry the same fact is judged again.
+    #[test]
+    fn a_tween_echo_absorbs_a_mid_flight_frame_and_expires_into_a_real_change() {
+        let (mut host, world, diagnostics) = host_with_state();
+        host.start();
+        host.layout_geometry_echoes.clear();
+        let _ = host.scheduler.take_for_tick();
+        let from = Rect::new(0.0, 0.0, 100.0, 100.0);
+        let to = Rect::new(20.0, 0.0, 100.0, 100.0);
+        // The tween is mid-flight: the compositor's frame is neither the
+        // origin nor the target — exactly what the exemption must not judge.
+        world
+            .borrow_mut()
+            .window_server_frames
+            .insert(WindowId(1), Rect::new(12.0, 0.0, 100.0, 100.0));
+        host.layout_geometry_echoes.insert(
+            WindowId(1),
+            LayoutGeometryEcho::for_tween_transition(
+                Instant::now(),
+                WindowId(1),
+                1,
+                spool_domain::FrameTransition {
+                    from: Some(from),
+                    to,
+                    kind: spool_domain::TransitionKind::Animated,
+                },
+            )
+            .expect("a move arms a tween echo"),
+        );
+
+        host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+        assert!(
+            host.scheduler.take_for_tick().is_none(),
+            "a mid-tween frame is the expectation, not a user move"
+        );
+        let absorbed = absorbed_echo_diagnostics(&diagnostics, 0);
+        assert_eq!(absorbed.len(), 1, "the absorb is visible, not silent");
+        assert_eq!(
+            absorbed[0].fields.get("evidence").map(String::as_str),
+            Some("tween-in-flight"),
+            "the diagnostic says the tween is in flight, not that frames matched"
+        );
+        let echo = host.layout_geometry_echoes[&WindowId(1)];
+        let remaining = echo.suppress_until.duration_since(Instant::now());
+        assert!(
+            remaining >= Duration::from_millis(300),
+            "the exemption covers the 270ms tween bound + margin, not the landing burst: {remaining:?}"
+        );
+        assert!(
+            echo.exempt_tween,
+            "the tween echo absorbs without frame judgment"
+        );
+
+        std::thread::sleep(Duration::from_millis(420));
+        host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+        assert!(
+            host.scheduler
+                .take_for_tick()
+                .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+            "at expiry the fact is judged again: the tween's settle, or a real move"
+        );
+    }
+
+    /// A WindowGone pass refills the survivors through the direct-write path:
+    /// one ordinary write per survivor, zero park, and the tween exemption
+    /// armed for every written survivor. A mid-flight compositor frame is
+    /// absorbed; at expiry the fact is judged again.
+    #[test]
+    fn a_window_gone_pass_direct_writes_the_survivors_and_arms_the_tween_exemption() {
+        let scenario = scripted_scenario(&[1, 2, 3]);
+        let desktop = scenario.desktop.clone();
+        let writer = scenario.writer.clone();
+        let mut host = host_with_scripted_config(
+            scenario,
+            pinned_transition_mechanism_config(),
+            Box::new(TestStandIns::default()),
+        );
+        host.start();
+        for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
+            host.on_window_fact(WindowFactChange::Moved(window_id));
+            host.on_window_fact(WindowFactChange::Resized(window_id));
+        }
+        let _ = host.scheduler.take_for_tick();
+        writer.writes().borrow_mut().clear();
+        host.layout_geometry_echoes.clear();
+
+        // The removal: window 2 vanishes; the survivors refill the freed
+        // space. With equal slots both remaining windows re-slot, and both
+        // targets are disjoint from every still-present frame.
+        desktop
+            .state()
+            .borrow_mut()
+            .windows
+            .retain(|window| window.id() != WindowId(2));
+        host.scheduler
+            .mark_dirty(spool_domain::DirtyReason::WindowVanished);
+        host.on_tick();
+
+        let mut geometry_writes = writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| {
+                matches!(
+                    write.kind,
+                    spool_testkit::ScriptedWriteKind::Place
+                        | spool_testkit::ScriptedWriteKind::Park
+                )
+            })
+            .map(|write| write.window_id)
+            .collect::<Vec<_>>();
+        geometry_writes.sort();
+        assert_eq!(
+            geometry_writes,
+            vec![WindowId(3)],
+            "the surviving tail window refills through one ordinary write"
+        );
+        assert!(
+            writer
+                .writes()
+                .borrow()
+                .iter()
+                .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+            "zero park: the refill is the direct-write path (ADR-0044 §1)"
+        );
+        let echo = &host.layout_geometry_echoes[&WindowId(3)];
+        assert!(
+            echo.exempt_tween,
+            "the animation-intent write arms the tween exemption, not the burst"
+        );
+        let remaining = echo.suppress_until.duration_since(Instant::now());
+        assert!(
+            remaining >= Duration::from_millis(300),
+            "the exemption covers the tween's measured bound: {remaining:?}"
+        );
+        assert!(
+            !host.layout_geometry_echoes.contains_key(&WindowId(1)),
+            "an untouched survivor arms no echo"
+        );
+
+        // Mid-flight: window 3's compositor frame is between origin and
+        // target. The exemption absorbs the echo without judging it.
+        desktop
+            .state()
+            .borrow_mut()
+            .window_server_frames
+            .insert(WindowId(3), Rect::new(0.0, 0.0, 10.0, 10.0));
+        host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
+        assert!(
+            host.scheduler.take_for_tick().is_none(),
+            "a mid-tween frame is not a user move"
+        );
+
+        // Expiry: the same fact is judged again and marks the reconcile —
+        // the bounded retry path converges from here.
+        std::thread::sleep(Duration::from_millis(420));
+        host.on_window_fact(WindowFactChange::Moved(WindowId(3)));
+        assert!(
+            host.scheduler
+                .take_for_tick()
+                .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::WindowMoved)),
+            "at expiry the fact is judged again"
+        );
+    }
+
+    /// With `layoutTransitionAnimation = false` the pass stays instant
+    /// (ADR-0042's strategy selection): the writes arm the landing burst, not
+    /// the tween exemption.
+    #[test]
+    fn the_instant_configuration_arms_the_burst_not_the_tween_exemption() {
+        let scenario = scripted_scenario(&[1, 2, 3]);
+        let desktop = scenario.desktop.clone();
+        let writer = scenario.writer.clone();
+        let mut host = host_with_scripted_config(
+            scenario,
+            LayoutConfig {
+                layout_transition_animation: false,
+                ..pinned_transition_mechanism_config()
+            },
+            Box::new(TestStandIns::default()),
+        );
+        host.start();
+        for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
+            host.on_window_fact(WindowFactChange::Moved(window_id));
+            host.on_window_fact(WindowFactChange::Resized(window_id));
+        }
+        let _ = host.scheduler.take_for_tick();
+        writer.writes().borrow_mut().clear();
+        host.layout_geometry_echoes.clear();
+
+        desktop
+            .state()
+            .borrow_mut()
+            .windows
+            .retain(|window| window.id() != WindowId(2));
+        host.scheduler
+            .mark_dirty(spool_domain::DirtyReason::WindowVanished);
+        host.on_tick();
+
+        let mut geometry_writes = writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| {
+                matches!(
+                    write.kind,
+                    spool_testkit::ScriptedWriteKind::Place
+                        | spool_testkit::ScriptedWriteKind::Park
+                )
+            })
+            .map(|write| write.window_id)
+            .collect::<Vec<_>>();
+        geometry_writes.sort();
+        assert_eq!(
+            geometry_writes,
+            vec![WindowId(3)],
+            "the instant strategy writes the survivor once, with no tween"
+        );
+        let echo = &host.layout_geometry_echoes[&WindowId(3)];
+        assert!(
+            !echo.exempt_tween,
+            "an instant write arms the landing burst, not the tween exemption"
+        );
+        let remaining = echo.suppress_until.duration_since(Instant::now());
+        assert!(
+            remaining <= Duration::from_millis(150),
+            "the burst stays the 100ms landing window: {remaining:?}"
         );
     }
 }

@@ -1176,4 +1176,184 @@ mod tests {
         assert_eq!(holds[&window(1)].current_rect, from);
         assert!(!holds.contains_key(&window(2)));
     }
+
+    // Ticket 02 (ADR-0044 §1/§4): the WindowGone entry reroutes its survivor
+    // refill to the direct-write path — one ordinary write with animation
+    // intent, no stand-in, no park. The composite decides; these tests pin
+    // the four-branch judgment at the strategy level.
+    mod window_gone_direct_write {
+        use super::super::CompositePresentation;
+        use super::{pass, window};
+        use spool_domain::{
+            LayoutPresentation, PassFacts, PassOrigin, PresentFrames, PresentationBegin,
+            PresentationDecision, Rect,
+        };
+
+        fn survivor_pass(screen: Rect) -> PassFacts {
+            pass(PassOrigin::WindowGone, screen)
+        }
+
+        /// The survivor's target is disjoint from the still-present window's
+        /// live frame: the target is accommodated, so the refill is one
+        /// ordinary write with animation intent (ADR-0044 §1, “放得下”).
+        #[test]
+        fn a_disjoint_survivor_refill_direct_writes_with_animation_intent() {
+            let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+            let from = Rect::new(400.0, 100.0, 200.0, 200.0);
+            let to = Rect::new(100.0, 100.0, 200.0, 200.0);
+            let effect = spool_domain::LayoutEffect::PlaceRealWindow(to);
+            let mut anim = CompositePresentation::new(200);
+            let present =
+                PresentFrames::from_iter([(window(2), Rect::new(700.0, 500.0, 200.0, 200.0))]);
+
+            assert_eq!(
+                anim.decide(
+                    window(1),
+                    effect,
+                    Some(from),
+                    &survivor_pass(screen),
+                    &present,
+                ),
+                PresentationDecision::WriteAnimated,
+                "the accommodated refill writes once with animation intent"
+            );
+        }
+
+        /// A command pass with the same geometry keeps the strategy that owns
+        /// it: the timeline begins its own animation, it never direct-writes.
+        #[test]
+        fn other_origins_keep_their_own_strategy() {
+            let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+            let from = Rect::new(400.0, 100.0, 200.0, 200.0);
+            let to = Rect::new(100.0, 100.0, 200.0, 200.0);
+            let effect = spool_domain::LayoutEffect::PlaceRealWindow(to);
+            let mut anim = CompositePresentation::new(200);
+            let present =
+                PresentFrames::from_iter([(window(2), Rect::new(700.0, 500.0, 200.0, 200.0))]);
+
+            assert_eq!(
+                anim.decide(
+                    window(1),
+                    effect,
+                    Some(from),
+                    &pass(PassOrigin::Command, screen),
+                    &present,
+                ),
+                PresentationDecision::Begin {
+                    from,
+                    running: false
+                },
+                "a command pass begins the timeline as before"
+            );
+        }
+
+        /// The refill must not fight a running timeline: a held window keeps
+        /// the timeline's retarget/hold semantics (the real window is parked
+        /// behind its stand-in).
+        #[test]
+        fn a_held_window_stays_on_the_timeline() {
+            let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+            let from = Rect::new(400.0, 100.0, 200.0, 200.0);
+            let to = Rect::new(100.0, 100.0, 200.0, 200.0);
+            let effect = spool_domain::LayoutEffect::PlaceRealWindow(to);
+            let mut anim = CompositePresentation::new(200);
+            anim.began(&[PresentationBegin {
+                window_id: window(1),
+                from,
+                to,
+            }]);
+            let present =
+                PresentFrames::from_iter([(window(2), Rect::new(700.0, 500.0, 200.0, 200.0))]);
+
+            assert_eq!(
+                anim.decide(
+                    window(1),
+                    effect,
+                    Some(from),
+                    &survivor_pass(screen),
+                    &present,
+                ),
+                PresentationDecision::Hold,
+                "a held window holds instead of direct-writing"
+            );
+        }
+
+        /// The target overlapping a still-present window is NOT accommodated:
+        /// the park path owns it (ticket 01's four-branch judgment), so the
+        /// entry never direct-writes.
+        #[test]
+        fn an_overlapping_refill_does_not_direct_write() {
+            let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+            let from = Rect::new(400.0, 100.0, 200.0, 200.0);
+            let to = Rect::new(100.0, 100.0, 200.0, 200.0);
+            let effect = spool_domain::LayoutEffect::PlaceRealWindow(to);
+            let mut anim = CompositePresentation::new(200);
+            let present =
+                PresentFrames::from_iter([(window(2), Rect::new(150.0, 150.0, 200.0, 200.0))]);
+
+            assert_eq!(
+                anim.decide(
+                    window(1),
+                    effect,
+                    Some(from),
+                    &survivor_pass(screen),
+                    &present,
+                ),
+                PresentationDecision::Begin {
+                    from,
+                    running: false
+                },
+                "the overlapped refill keeps the begin path (expansion period: the timeline)"
+            );
+        }
+
+        /// An off-screen leg never animates: the park-path gate's on-screen
+        /// rule applies to the direct write too (ADR-0044 §1).
+        #[test]
+        fn an_off_screen_refill_does_not_direct_write() {
+            let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+            let from = Rect::new(400.0, 100.0, 200.0, 200.0);
+            let to = Rect::new(-600.0, 100.0, 200.0, 200.0);
+            let effect = spool_domain::LayoutEffect::PlaceRealWindow(to);
+            let mut anim = CompositePresentation::new(200);
+            let present = PresentFrames::default();
+
+            assert_ne!(
+                anim.decide(
+                    window(1),
+                    effect,
+                    Some(from),
+                    &survivor_pass(screen),
+                    &present,
+                ),
+                PresentationDecision::WriteAnimated,
+                "an off-screen leg stays instant"
+            );
+        }
+
+        /// A survivor whose write leaves the screen bounds (the removal
+        /// leg of its own convergence) keeps the legacy path: only the
+        /// on-screen survivor refill direct-writes.
+        #[test]
+        fn an_off_screen_origin_frame_does_not_direct_write() {
+            let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+            let from = Rect::new(-600.0, 100.0, 200.0, 200.0);
+            let to = Rect::new(100.0, 100.0, 200.0, 200.0);
+            let effect = spool_domain::LayoutEffect::PlaceRealWindow(to);
+            let mut anim = CompositePresentation::new(200);
+            let present = PresentFrames::default();
+
+            assert_ne!(
+                anim.decide(
+                    window(1),
+                    effect,
+                    Some(from),
+                    &survivor_pass(screen),
+                    &present,
+                ),
+                PresentationDecision::WriteAnimated,
+                "a return from off-screen stays on the legacy path"
+            );
+        }
+    }
 }

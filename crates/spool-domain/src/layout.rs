@@ -3088,7 +3088,9 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::rc::Rc;
-    use std::time::Instant;
+    use std::time::{Duration, Instant};
+
+    use crate::LAYOUT_TRANSITION_ECHO_EXEMPTION;
 
     #[derive(Default)]
     struct DesktopState {
@@ -5636,6 +5638,108 @@ mod tests {
         assert_eq!(
             terminals[0].fields.get("giveUpReason").map(String::as_str),
             Some("application-clamped")
+        );
+    }
+
+    // Ticket 02 (ADR-0044 §4): the daemon arms a bounded tween exemption on
+    // the memory after an animation-intent write. While it runs, the
+    // compositor cross-check waits — the application is still tweening the
+    // frame toward the written target, so the compositor's intermediate
+    // frame must not be judged a mismatch. At expiry the check resumes and
+    // judges the settled frame through the existing bounded retry.
+
+    /// An exempt window is not cross-checked: the pass settles by the AX
+    /// echo exactly as if the compositor had agreed, and no compositor read
+    /// happens. At expiry the same refuting frame is judged: the check asks
+    /// once, the mismatch path rewrites, retry streak 1.
+    #[test]
+    fn a_tween_exemption_delays_the_compositor_cross_check_until_it_expires() {
+        let id = WindowId(5_300_022);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
+
+        run(&mut fixture, &mut memory);
+        memory.arm_tween_exemption(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
+        fixture
+            .state
+            .borrow_mut()
+            .window_server_frames
+            .insert(id, stuck);
+
+        let exempt = run(&mut fixture, &mut memory);
+        assert_eq!(
+            exempt.writes, 0,
+            "the tween is in flight: the refuting frame is not judged"
+        );
+        assert_eq!(
+            exempt.skipped, 1,
+            "the AX echo still settles the pass in place"
+        );
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            0,
+            "the exempt window is not asked for the compositor's frame"
+        );
+        assert!(
+            !fixture
+                .diagnostics
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event.message.starts_with("window frame")),
+            "a mid-tween frame never diagnoses a mismatch"
+        );
+
+        // Expiry: the deadline passes, the check resumes and judges the
+        // settled frame — the existing bounded retry converges from here.
+        memory.arm_tween_exemption(id, Instant::now() - Duration::from_millis(1));
+        let expired = run(&mut fixture, &mut memory);
+        assert_eq!(
+            expired.writes, 1,
+            "the settled frame contradicts the write: the bounded retry rewrites"
+        );
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            1,
+            "the resumed check asks the compositor once"
+        );
+        let events = fixture.diagnostics.events.borrow();
+        let mismatch = events
+            .iter()
+            .find(|event| event.message == "window frame not as requested on consecutive passes")
+            .expect("expiry judges the frame the tween left behind");
+        assert_eq!(
+            mismatch.fields.get("retryStreak").map(String::as_str),
+            Some("1")
+        );
+    }
+
+    /// The exemption delays the compositor judgment, never a needed write: a
+    /// window whose AX frame genuinely differs from the target is written
+    /// while exempt, and the fresh write supersedes the old deadline.
+    #[test]
+    fn a_tween_exemption_never_blocks_a_needed_write() {
+        let id = WindowId(5_300_023);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let displaced = Rect::new(480.0, 380.0, 600.0, 450.0);
+
+        run(&mut fixture, &mut memory);
+        memory.arm_tween_exemption(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
+        // The AX frame itself moved: this is a real change, exempt or not.
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .expect("the fixture tracks the window")
+            .frame = Some(displaced);
+
+        let report = run(&mut fixture, &mut memory);
+        assert_eq!(
+            report.writes, 1,
+            "the exemption delays the cross-check, not the write"
         );
     }
 
