@@ -129,6 +129,10 @@ where
             // schedules the settled pass that confirms and corrects it.
             self.place_appeared_window(window_id);
         }
+        // A window-stack fact invalidates the handle's visible difference
+        // (ADR-0043 §2): the mark schedules the recompute at the next tick
+        // boundary, it is never a synchronous recompute per fact.
+        self.slot_handle_hover.mark_diff_dirty();
         self.scheduler.mark_dirty(change.dirty_reason());
     }
 
@@ -672,6 +676,9 @@ where
                 if enabled {
                     self.cancel_all_pointer_interactions();
                     self.clear_standin_controls();
+                    // Stage Manager disables tiling: the reveal context dies
+                    // with it (ADR-0043 §5).
+                    self.slot_handle_hover.clear_context();
                     self.interaction.clear_interaction_presentation();
                     self.standins.dismiss_all();
                     self.clear_standin_space_rebuilds();
@@ -739,6 +746,10 @@ where
         // reconcile gate: presenting is LoopBoundary presentation work, not
         // reconcile output (ADR-0014, ADR-0041).
         self.advance_transitions();
+        // The reveal machine rides the same boundary: its debounce deadlines
+        // are loop-boundary work, and the recompute triggers the window-stack
+        // events marked are consumed here (ADR-0043 §2/§5).
+        self.advance_slot_handle_hover(now);
         self.confirm_appeared_writes(now);
         self.poll_session_window_set_if_due();
         // A Maximize layout pass keeps the target's stand-in for one frame.

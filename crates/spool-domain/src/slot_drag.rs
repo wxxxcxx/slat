@@ -30,6 +30,16 @@ pub struct SlotDragHandlePlacement {
     pub source_window: WindowId,
     pub slot_rect: Rect,
     pub handle_rect: Rect,
+    /// The handle pixels the current window stack leaves visible
+    /// (ADR-0043 §2): `handle_rect` minus every occluding window above the
+    /// carrier, computed by the daemon with
+    /// [`crate::visible_rect_difference`] over the WindowServer's
+    /// front-to-back order. Empty means no pixel is reachable — the handle
+    /// is correctly hidden at this placement, whatever the reveal state
+    /// machine decides. The daemon fills this before delivering the
+    /// placement through the interaction port; it is the single input for
+    /// the Overlay input shape and the hover judgement.
+    pub visible_rects: Vec<Rect>,
 }
 
 impl SlotDragHandlePlacement {
@@ -153,6 +163,9 @@ impl SlotDragState {
             source_window: source.source_window,
             slot_rect: source.slot_rect,
             handle_rect: source.handle_rect,
+            // The raw geometry placement carries no occlusion knowledge; the
+            // daemon computes the difference before delivering it (ADR-0043 §2).
+            visible_rects: Vec::new(),
         })
     }
 
@@ -276,13 +289,250 @@ fn handle_rect(slot_rect: Rect, presentation: crate::SlotDragHandlePresentationS
     )
 }
 
+/// The sub-rectangles of `hit_rect` that no window in `occluders_front_to_back`
+/// covers (ADR-0043 §2).
+///
+/// `occluders_front_to_back` lists window rects in the WindowServer's
+/// front-to-back stacking order — the order
+/// [`WindowReading::window_hit_test_order`](crate::WindowReading::window_hit_test_order)
+/// reports, with each window's `cg_bounds` as the rect. Both the hit rect and
+/// the occluders live in the same CoreGraphics global coordinate space; the
+/// function itself is unit-agnostic. An occluder only matters where it
+/// overlaps the hit rect, so callers may pass whatever superset is cheap to
+/// enumerate.
+///
+/// The result is the set of visible pixels: a pointer in any returned rect
+/// sees the hit rect's content, a pointer outside all of them does not. An
+/// empty result is a first-class answer — the hit rect is fully covered, so
+/// whatever it names is currently unreachable (correctly hidden, not an
+/// error).
+///
+/// Order within the result is unspecified; treat it as a set.
+pub fn visible_rect_difference(hit_rect: Rect, occluders_front_to_back: &[Rect]) -> Vec<Rect> {
+    if !rect_is_usable(hit_rect) {
+        return Vec::new();
+    }
+    let mut remaining = vec![hit_rect];
+    for occluder in occluders_front_to_back {
+        if !rect_is_usable(*occluder) {
+            continue;
+        }
+        let mut next = Vec::new();
+        for rect in &remaining {
+            next.extend(subtract_rect(*rect, *occluder));
+        }
+        remaining = next;
+        if remaining.is_empty() {
+            break;
+        }
+    }
+    remaining
+}
+
+fn rect_is_usable(rect: Rect) -> bool {
+    rect.origin.x.is_finite()
+        && rect.origin.y.is_finite()
+        && rect.size.width.is_finite()
+        && rect.size.height.is_finite()
+        && rect.size.width > 0.0
+        && rect.size.height > 0.0
+}
+
+/// `rect` minus `cut`: zero pieces when `cut` covers it, one when they are
+/// disjoint, up to four strips otherwise. Touching edges subtract nothing.
+fn subtract_rect(rect: Rect, cut: Rect) -> Vec<Rect> {
+    let cut_right = cut.origin.x + cut.size.width;
+    let cut_bottom = cut.origin.y + cut.size.height;
+    let rect_right = rect.origin.x + rect.size.width;
+    let rect_bottom = rect.origin.y + rect.size.height;
+    if cut_right <= rect.origin.x
+        || cut.origin.x >= rect_right
+        || cut_bottom <= rect.origin.y
+        || cut.origin.y >= rect_bottom
+    {
+        return vec![rect];
+    }
+    let inside_left = cut.origin.x.max(rect.origin.x);
+    let inside_top = cut.origin.y.max(rect.origin.y);
+    let inside_right = cut_right.min(rect_right);
+    let inside_bottom = cut_bottom.min(rect_bottom);
+    let mut pieces = Vec::with_capacity(4);
+    if inside_left > rect.origin.x {
+        pieces.push(Rect::new(
+            rect.origin.x,
+            rect.origin.y,
+            inside_left - rect.origin.x,
+            rect.size.height,
+        ));
+    }
+    if rect_right > inside_right {
+        pieces.push(Rect::new(
+            inside_right,
+            rect.origin.y,
+            rect_right - inside_right,
+            rect.size.height,
+        ));
+    }
+    if inside_top > rect.origin.y {
+        pieces.push(Rect::new(
+            inside_left,
+            rect.origin.y,
+            inside_right - inside_left,
+            inside_top - rect.origin.y,
+        ));
+    }
+    if rect_bottom > inside_bottom {
+        pieces.push(Rect::new(
+            inside_left,
+            inside_bottom,
+            inside_right - inside_left,
+            rect_bottom - inside_bottom,
+        ));
+    }
+    pieces
+}
+
 #[cfg(test)]
 mod tests {
-    use super::SlotDragState;
+    use super::{SlotDragState, visible_rect_difference};
     use crate::{
         ContainerNode, ContainerTree, FocusOwner, InteractionPresentationSpec, LayoutConfig,
         LayoutMemory, NodeId, Point, Rect, SlotProfile, SpaceId, SplitOrientation, WindowId,
     };
+
+    /// ADR-0043 §2: the visible difference is a table over occlusion shapes.
+    /// Each case names the hit rect, the occluders front-to-back, and the
+    /// expected set of visible rects (order-independent; area-equal pieces).
+    #[test]
+    fn visible_rect_difference_covers_the_occlusion_table() {
+        let hit = Rect::new(100.0, 100.0, 40.0, 20.0);
+        let cases: Vec<(&str, Rect, Vec<Rect>, Vec<Rect>)> = vec![
+            // No occluder: the hit rect survives whole.
+            ("no occluders", hit, vec![], vec![hit]),
+            // Empty window list is the same answer.
+            ("empty window list", hit, vec![], vec![hit]),
+            // A window behind nothing in front — the list order is the z order,
+            // and an occluder away from the hit rect subtracts nothing.
+            (
+                "disjoint occluder",
+                hit,
+                vec![Rect::new(0.0, 0.0, 50.0, 50.0)],
+                vec![hit],
+            ),
+            // Corner occlusion: one quarter gone. The decomposition cuts
+            // left/right strips first, so the top strip only spans the
+            // occluder's x-range.
+            (
+                "corner occluded",
+                hit,
+                vec![Rect::new(110.0, 110.0, 60.0, 60.0)],
+                vec![
+                    Rect::new(100.0, 100.0, 10.0, 20.0),
+                    Rect::new(110.0, 100.0, 30.0, 10.0),
+                ],
+            ),
+            // Edge occlusion: a strip along one edge.
+            (
+                "edge occluded",
+                hit,
+                vec![Rect::new(100.0, 100.0, 20.0, 20.0)],
+                vec![Rect::new(120.0, 100.0, 20.0, 20.0)],
+            ),
+            // Horizontal occlusion splitting the rect into two stacks.
+            (
+                "crossed horizontally",
+                hit,
+                vec![Rect::new(100.0, 105.0, 40.0, 10.0)],
+                vec![
+                    Rect::new(100.0, 100.0, 40.0, 5.0),
+                    Rect::new(100.0, 115.0, 40.0, 5.0),
+                ],
+            ),
+            // Complete occlusion: the empty difference is a first-class output.
+            ("fully occluded", hit, vec![hit], vec![]),
+            (
+                "fully occluded by a larger window",
+                hit,
+                vec![Rect::new(0.0, 0.0, 1000.0, 1000.0)],
+                vec![],
+            ),
+            // Two overlapping occluders: the second only subtracts what the
+            // first left.
+            (
+                "two overlapping occluders",
+                hit,
+                vec![
+                    Rect::new(100.0, 100.0, 40.0, 10.0),
+                    Rect::new(100.0, 105.0, 40.0, 10.0),
+                ],
+                vec![Rect::new(100.0, 115.0, 40.0, 5.0)],
+            ),
+            // An occluder behind a front occluder cannot resurrect pixels.
+            (
+                "back occluder after front occluder",
+                hit,
+                vec![
+                    Rect::new(100.0, 100.0, 40.0, 15.0),
+                    Rect::new(100.0, 100.0, 40.0, 5.0),
+                ],
+                vec![Rect::new(100.0, 115.0, 40.0, 5.0)],
+            ),
+            // Degenerate hit rect: nothing is visible because nothing exists.
+            (
+                "zero-width hit rect",
+                Rect::new(100.0, 100.0, 0.0, 20.0),
+                vec![],
+                vec![],
+            ),
+            (
+                "negative-height hit rect",
+                Rect::new(100.0, 100.0, 40.0, -1.0),
+                vec![],
+                vec![],
+            ),
+            // Degenerate and non-finite occluders subtract nothing.
+            (
+                "degenerate occluder",
+                hit,
+                vec![Rect::new(100.0, 100.0, 0.0, 20.0)],
+                vec![hit],
+            ),
+            (
+                "non-finite occluder",
+                hit,
+                vec![Rect::new(f64::NAN, 100.0, 40.0, 20.0)],
+                vec![hit],
+            ),
+            // Touching edges do not subtract: half-open containment means a
+            // window ending exactly at the hit rect's left edge leaves it whole.
+            (
+                "occluder touching the left edge",
+                hit,
+                vec![Rect::new(60.0, 100.0, 40.0, 20.0)],
+                vec![hit],
+            ),
+        ];
+        for (name, hit_rect, occluders, expected) in cases {
+            let visible = visible_rect_difference(hit_rect, &occluders);
+            assert!(
+                same_rect_set(&visible, &expected),
+                "{name}: got {visible:?}, expected {expected:?}"
+            );
+        }
+    }
+
+    /// Order-independent set comparison: same count, and every actual rect is
+    /// covered by exactly one expected rect and vice versa.
+    fn same_rect_set(actual: &[Rect], expected: &[Rect]) -> bool {
+        if actual.len() != expected.len() {
+            return false;
+        }
+        expected.iter().all(|want| {
+            actual
+                .iter()
+                .any(|got| got.origin == want.origin && got.size == want.size)
+        })
+    }
 
     fn tree() -> ContainerTree {
         let root = ContainerNode::split(
