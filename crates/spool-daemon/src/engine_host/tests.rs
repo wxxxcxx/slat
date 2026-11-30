@@ -1,7 +1,7 @@
 use super::{
     EchoDecision, EngineHost, EngineHostDependencies, EngineUiPorts, FOCUS_READ_RETRY_LIMIT,
     GracefulRestoreRunner, INVISIBLE_AX_FOCUS_MESSAGE, LAYOUT_GEOMETRY_ECHO_BURST,
-    LayoutGeometryEcho, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
+    LayoutGeometryEcho, NativePress, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
 };
 use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
 use crate::standin_host::{EngineStandIns, ManagedStandIns, SnapshotRuntime};
@@ -33105,5 +33105,688 @@ fn a_skipped_takeover_landing_restores_the_parked_window_to_the_layout_target() 
     assert!(
         host.presentation.is_idle(),
         "no timeline outlives the gesture"
+    );
+}
+
+/// The world a native-drag press test needs: two managed windows on one
+/// display, the WindowServer hit-test order naming window 1 under the
+/// pointer, and a settled baseline so a later write is attributable to the
+/// convergence pass, not the start-up layout.
+fn native_press_world() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let (mut host, world, diagnostics) = host_with_state();
+    world.borrow_mut().displays = vec![DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(7)),
+        name: "Main".into(),
+        is_active: true,
+    }];
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    // The start-up pass registered geometry echoes for the windows it wrote;
+    // clear them so a test's moved fact is a genuine external move, not an
+    // absorbed echo of the fixture's own write.
+    absorb_settled_layout_echoes(&mut host);
+    world.borrow_mut().hit_test_order = vec![
+        hit_test_window(
+            WindowId(1),
+            WindowLayer::Normal,
+            Rect::new(0.0, 25.0, 500.0, 750.0),
+            false,
+        ),
+        hit_test_window(
+            WindowId(2),
+            WindowLayer::Normal,
+            Rect::new(500.0, 25.0, 500.0, 750.0),
+            false,
+        ),
+    ];
+    (host, world, diagnostics)
+}
+
+fn native_press_mouse_down(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    point: Point,
+) {
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Global,
+        point,
+    });
+}
+
+#[test]
+fn a_native_press_on_a_managed_window_closes_the_drag_gate() {
+    let (mut host, _world, _diagnostics) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+
+    native_press_mouse_down(&mut host, press_point);
+
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the press half closes the drag gate: dirty facts must not run a pass"
+    );
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "a moved fact during the native drag must not trigger the settled pass"
+    );
+    // A press arms silently: only the release, the cancel and the overdue
+    // diagnostic report, so an ordinary click on a managed window stays quiet.
+}
+
+#[test]
+fn a_press_on_an_unmanaged_or_own_window_never_closes_the_gate() {
+    let (mut host, world, _) = native_press_world();
+    // Window 3 is on screen but not a member of any Known Space.
+    world.borrow_mut().hit_test_order = vec![hit_test_window(
+        WindowId(3),
+        WindowLayer::Normal,
+        Rect::new(0.0, 25.0, 500.0, 750.0),
+        false,
+    )];
+    let press_point = Point::new(250.0, 400.0);
+
+    native_press_mouse_down(&mut host, press_point);
+
+    assert!(
+        host.native_press.is_none(),
+        "an unmanaged topmost window must not arm a native press"
+    );
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(
+        host.scheduler.take_for_tick().is_some(),
+        "without a press the moved fact reconciles as before"
+    );
+
+    // Spool's own windows (stand-ins, overlays) are excluded the same way:
+    // the pid filter keeps their presses from gating the engine. The fake's
+    // `own` flag stamps pid 999, but the daemon compares against the real
+    // process id, so the window's pid is set directly.
+    let (mut host, world, _) = native_press_world();
+    let own_window = {
+        let mut window = hit_test_window(
+            WindowId(1),
+            WindowLayer::Normal,
+            Rect::new(0.0, 25.0, 500.0, 750.0),
+            true,
+        );
+        window.pid = ProcessId(std::process::id() as i32);
+        window
+    };
+    world.borrow_mut().hit_test_order = vec![own_window];
+    native_press_mouse_down(&mut host, press_point);
+    assert!(
+        host.native_press.is_none(),
+        "a press that reached a Spool-owned window must not arm a native press"
+    );
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "no dirty facts yet"
+    );
+
+    // The window the press landed on is the front-to-back first window whose
+    // bounds contain the point. An unmanaged window in front of a managed one
+    // receives the press, so the managed window behind it must not gate.
+    let (mut host, world, _) = native_press_world();
+    world.borrow_mut().hit_test_order = vec![
+        hit_test_window(
+            WindowId(3),
+            WindowLayer::Normal,
+            Rect::new(0.0, 25.0, 500.0, 750.0),
+            false,
+        ),
+        hit_test_window(
+            WindowId(1),
+            WindowLayer::Normal,
+            Rect::new(0.0, 25.0, 500.0, 750.0),
+            false,
+        ),
+    ];
+    native_press_mouse_down(&mut host, press_point);
+    assert!(
+        host.native_press.is_none(),
+        "a press the WindowServer delivered to the unmanaged front window must not arm a native press"
+    );
+    assert!(host.scheduler.gates_open());
+}
+
+#[test]
+fn a_stand_in_under_the_pointer_never_arms_a_native_press() {
+    let stand_ins = TestStandIns {
+        stand_in: Some((WindowId(1), Rect::new(0.0, 25.0, 500.0, 750.0))),
+    };
+    let (mut host, world, _) = host_with_state_and_stand_ins(Box::new(stand_ins));
+    world.borrow_mut().displays = vec![DisplayInfo {
+        id: DisplayId("main".into()),
+        frame: Rect::new(0.0, 0.0, 1000.0, 800.0),
+        visible_frame: Rect::new(0.0, 25.0, 1000.0, 750.0),
+        menu_bar_height: 25.0,
+        spaces: Some(vec![SpaceInfo {
+            id: SpaceId(7),
+            kind: SpaceType::UserDesktop,
+        }]),
+        current_space: Some(SpaceId(7)),
+        name: "Main".into(),
+        is_active: true,
+    }];
+    host.start();
+    install_drag_tree(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().hit_test_order = vec![hit_test_window(
+        WindowId(1),
+        WindowLayer::Normal,
+        Rect::new(0.0, 25.0, 500.0, 750.0),
+        false,
+    )];
+    let press_point = Point::new(250.0, 400.0);
+
+    native_press_mouse_down(&mut host, press_point);
+
+    assert!(
+        host.native_press.is_none(),
+        "a stand-in hit at the press point must be excluded from the native press"
+    );
+}
+
+#[test]
+fn mouse_up_after_a_native_drag_converges_in_one_pass() {
+    let (mut host, world, diagnostics) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(host.scheduler.take_for_tick().is_none());
+    let writes_before_release = world.borrow().writes;
+
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: Point::new(450.0, 400.0),
+    });
+
+    assert!(
+        host.native_press.is_none(),
+        "MouseUp releases the native press"
+    );
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("the next tick after MouseUp runs the convergence pass");
+    assert!(
+        mark.contains(spool_domain::DirtyReason::WindowMoved),
+        "the drag's end state converges: {mark:?}"
+    );
+    host.on_tick();
+    assert!(
+        world.borrow().writes > writes_before_release,
+        "the convergence pass writes the window back into its Slot"
+    );
+    let messages: Vec<String> = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages.iter().any(|m| m == "native drag press released"),
+        "the release is diagnosed: {messages:?}"
+    );
+}
+
+#[test]
+fn a_second_mouse_down_while_a_native_press_is_live_is_refused() {
+    let (mut host, _world, _) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+    let first_press = host.native_press.unwrap();
+
+    // A second MouseDown (two-finger tap, synthetic duplicate) must not arm a
+    // second press: its MouseUp would reopen the gate under the first drag.
+    native_press_mouse_down(&mut host, press_point);
+
+    assert_eq!(
+        host.native_press.map(|press| press.window_id),
+        Some(first_press.window_id),
+        "the first press stays armed and owns the gate half"
+    );
+    assert!(host.native_press.unwrap().started_at == first_press.started_at);
+
+    // The first MouseUp releases everything: the gate opens on the release
+    // of the only live producer, not on a stale second state.
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: press_point,
+    });
+    assert!(host.native_press.is_none());
+    assert!(
+        host.scheduler.gates_open(),
+        "the gate opens after the single live press releases"
+    );
+}
+
+#[test]
+fn mouse_up_ordering_with_slot_drag_keeps_producers_independent() {
+    // The begin guard makes a native press and a Slot Drag mutually
+    // exclusive, so a MouseUp while a Slot Drag is live releases the drag's
+    // half, never the press's. Ordering assert: the slot branch returns
+    // before the press branch can run.
+    let (mut host, _world, _) = native_press_world();
+    let slot_handle = slot_drag_handle(&host);
+    let slot_point = slot_handle.click_point().unwrap();
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: slot_point,
+    });
+    assert!(
+        host.slot_drag.is_some() && host.native_press.is_none(),
+        "a Local handle click arms the Slot Drag, not a native press"
+    );
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: slot_point,
+    });
+    assert!(
+        host.slot_drag.is_none() && host.native_press.is_none(),
+        "the slot branch releases only its own half"
+    );
+    assert!(
+        host.scheduler.gates_open(),
+        "both producers released: the gate is open"
+    );
+}
+
+#[test]
+fn cancel_all_pointer_interactions_releases_a_native_press() {
+    let (mut host, _world, diagnostics) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(host.scheduler.take_for_tick().is_none());
+
+    host.cancel_all_pointer_interactions();
+
+    assert!(
+        host.native_press.is_none(),
+        "the cancel path clears the press"
+    );
+    assert!(
+        host.scheduler.gates_open(),
+        "the cancel path reopens the gate"
+    );
+    let mark = host
+        .scheduler
+        .take_for_tick()
+        .expect("the moved fact survived the gated interval");
+    assert!(mark.contains(spool_domain::DirtyReason::WindowMoved));
+    let messages: Vec<String> = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages.iter().any(|m| m == "native drag press canceled"),
+        "the cancel is diagnosed: {messages:?}"
+    );
+}
+
+#[test]
+fn a_space_change_outside_the_press_space_cancels_the_native_press() {
+    let (mut host, _world, _) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+    assert!(host.native_press.is_some());
+
+    // The press's Space is no longer visible: the event path must release
+    // the press (this is the only live self-healing while the pass is gated).
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::from([SpaceId(8)]));
+
+    assert!(host.native_press.is_none());
+    assert!(host.scheduler.gates_open());
+
+    // A press whose Space is still visible survives.
+    let (mut host, _world, _) = native_press_world();
+    native_press_mouse_down(&mut host, press_point);
+    host.cancel_pointer_interactions_not_visible(&BTreeSet::from([SpaceId(7)]));
+    assert!(
+        host.native_press.is_some(),
+        "the visible Space keeps the live press"
+    );
+}
+
+#[test]
+fn an_unreadable_hit_test_order_leaves_the_gate_open() {
+    let (mut host, world, diagnostics) = native_press_world();
+    world.borrow_mut().fail_hit_test_order = true;
+    let press_point = Point::new(250.0, 400.0);
+
+    native_press_mouse_down(&mut host, press_point);
+
+    assert!(
+        host.native_press.is_none(),
+        "an unreadable inventory must not arm a press"
+    );
+    assert!(
+        host.scheduler.gates_open(),
+        "read failure degrades to the pre-fix behavior, never to a stuck gate"
+    );
+    let events = diagnostics.0.borrow();
+    assert!(
+        events
+            .iter()
+            .any(|event| event.message == "window hit-test order unreadable"),
+        "the read failure is visible: {events:?}"
+    );
+}
+
+#[test]
+fn manual_reconcile_forces_the_native_press_gate_open() {
+    let (mut host, world, diagnostics) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(host.scheduler.take_for_tick().is_none());
+    let writes_before = world.borrow().writes;
+
+    assert!(
+        host.force_release_drag_gate(),
+        "the closed gate is reported as force-released"
+    );
+    assert!(host.native_press.is_none());
+    assert!(
+        host.scheduler.gates_open(),
+        "the user request reopens the gate even mid-drag"
+    );
+    assert_eq!(host.request_reconcile(), ManualReconcileOutcome::Ran);
+    host.on_tick();
+    assert!(
+        world.borrow().writes > writes_before,
+        "the convergence the user asked for runs immediately"
+    );
+    let messages: Vec<String> = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .map(|event| event.message.clone())
+        .collect();
+    assert!(
+        messages
+            .iter()
+            .any(|m| m == "drag gate force-released by user request"),
+        "the force release is diagnosed: {messages:?}"
+    );
+
+    // An open gate is a no-op force release: no duplicate diagnostic.
+    let notice_count = diagnostics.0.borrow().len();
+    assert!(!host.force_release_drag_gate());
+    assert_eq!(diagnostics.0.borrow().len(), notice_count);
+}
+
+#[test]
+fn a_force_release_keeps_a_live_slot_drag_gated() {
+    // The user's manual reconcile outranks the application-owned native drag,
+    // but a Slot Drag is a Spool-owned interaction: its "exactly one
+    // interactive layout at the commit" contract must survive a queued
+    // reconcile, so the force release only clears the native press half.
+    let (mut host, _world, _) = native_press_world();
+    let slot_handle = slot_drag_handle(&host);
+    let slot_point = slot_handle.click_point().unwrap();
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: slot_point,
+    });
+    assert!(host.slot_drag.is_some());
+    assert!(!host.scheduler.gates_open());
+
+    assert!(host.force_release_drag_gate());
+
+    assert!(
+        !host.scheduler.gates_open(),
+        "the live Slot Drag keeps its half: the gate stays closed"
+    );
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: slot_point,
+    });
+    assert!(
+        host.scheduler.gates_open(),
+        "the Slot Drag's own release reopens the gate"
+    );
+}
+
+#[test]
+fn the_e2e_debug_gate_rides_the_producer_counts() {
+    // The e2e seam closes the drag gate without a gesture; a user-request
+    // force release on the same RPC must clear it through the same counts
+    // instead of leaving a stuck debug half behind.
+    let (mut host, _world, _) = native_press_world();
+
+    host.close_drag_gate_for_e2e();
+    assert!(!host.scheduler.gates_open());
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    assert!(
+        host.scheduler.take_for_tick().is_none(),
+        "the debug half gates exactly like a gesture half"
+    );
+
+    assert!(host.force_release_drag_gate());
+    assert!(
+        host.scheduler.gates_open(),
+        "the debug half releases with the user request"
+    );
+}
+
+#[test]
+fn a_long_lived_native_press_reports_once_after_ten_seconds() {
+    let (mut host, _world, diagnostics) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+    let press = host.native_press.unwrap();
+    // Age the press past the diagnostic threshold without a wall-clock wait.
+    host.native_press = Some(NativePress {
+        started_at: Instant::now() - Duration::from_secs(11),
+        ..press
+    });
+
+    host.on_tick();
+
+    let overdue: Vec<_> = diagnostics
+        .0
+        .borrow()
+        .iter()
+        .filter(|event| event.message == "native drag press outlives expectation")
+        .cloned()
+        .collect();
+    assert_eq!(
+        overdue.len(),
+        1,
+        "the overdue press reports exactly once: {:?}",
+        diagnostics.0.borrow()
+    );
+    assert!(
+        overdue[0]
+            .fields
+            .get("remedy")
+            .is_some_and(|remedy| remedy.contains("reconcile")),
+        "the diagnostic names the manual reconcile remedy: {overdue:?}"
+    );
+    assert!(
+        host.native_press.is_some() && host.scheduler.take_for_tick().is_none(),
+        "the diagnostic does not clear the state or reopen the gate"
+    );
+
+    // The next tick does not repeat the report.
+    let notice_count = diagnostics.0.borrow().len();
+    host.on_tick();
+    assert_eq!(diagnostics.0.borrow().len(), notice_count);
+}
+
+#[test]
+fn a_fresh_native_press_reports_no_overdue_diagnostic() {
+    let (mut host, _world, diagnostics) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+
+    host.on_tick();
+
+    assert!(
+        diagnostics
+            .0
+            .borrow()
+            .iter()
+            .all(|event| event.message != "native drag press outlives expectation"),
+        "a fresh press is not overdue"
+    );
+}
+
+#[test]
+fn native_drag_does_not_rewrite_the_window_until_mouse_up() {
+    // The contract the pull-back defect broke, as a deterministic test: the
+    // settled pass must not write the dragged window while the user holds
+    // it, and must converge it in exactly one pass after MouseUp.
+    let (mut host, world, _) = native_press_world();
+    let press_point = Point::new(250.0, 400.0);
+    native_press_mouse_down(&mut host, press_point);
+    let writes_at_press = world.borrow().writes;
+
+    // The user drags the window off its Slot; each OS event marks dirty.
+    for _ in 0..3 {
+        host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+        host.on_tick();
+        assert_eq!(
+            world.borrow().writes,
+            writes_at_press,
+            "no settled write may land while the drag is held"
+        );
+    }
+
+    // MouseUp: the next open tick converges once.
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Global,
+        point: Point::new(450.0, 400.0),
+    });
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_tick();
+    let converged = world.borrow().writes;
+    assert!(
+        converged > writes_at_press,
+        "MouseUp converges the window in one pass"
+    );
+    host.on_window_fact(WindowFactChange::Moved(WindowId(1)));
+    host.on_tick();
+    let echoed = world.borrow().writes;
+    assert_eq!(converged, echoed, "the convergence writes exactly once");
+}
+
+#[test]
+fn slot_drag_gate_still_commits_one_interactive_layout_through_producer_counts() {
+    // R2 lock: the producer refactor must not change the accepted Slot Drag
+    // contract (RM-INPUT-002: exactly one interactive layout at commit).
+    let (mut host, world, _) = native_press_world();
+    world
+        .borrow_mut()
+        .windows
+        .extend([scripted_window(3), scripted_window(4)]);
+    for window_id in [WindowId(3), WindowId(4)] {
+        world
+            .borrow_mut()
+            .spaces
+            .insert(window_id, vec![SpaceId(7)]);
+    }
+    let _ = install_slot_drag_tree(
+        &mut host,
+        &[WindowId(1), WindowId(2), WindowId(3), WindowId(4)],
+    );
+    host.apply_current_layout();
+    absorb_settled_layout_echoes(&mut host);
+    let _ = host.scheduler.take_for_tick();
+    let tree = current_view(&host.engine).spine_tree();
+    let (target_node, _) = tree
+        .all_leaves()
+        .into_iter()
+        .find(|(_, window)| *window == WindowId(3))
+        .unwrap();
+    let target_rect =
+        tree.compute_layout(host.target_display().unwrap().visible_frame)[&target_node];
+    let handle = slot_drag_handle(&host);
+    let handle_center = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    let target_center = Point::new(
+        target_rect.origin.x + target_rect.size.width / 2.0,
+        target_rect.origin.y + target_rect.size.height / 2.0,
+    );
+    let interactive_before = world.borrow().interactive_writes;
+
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: handle_center,
+    });
+    assert!(
+        !host.scheduler.gates_open(),
+        "the Slot Drag still closes the drag gate"
+    );
+    host.on_pointer_event(PointerEvent::MouseDragged {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: target_center,
+    });
+    assert!(host.scheduler.gates_open());
+    assert_eq!(
+        world.borrow().interactive_writes - interactive_before,
+        2,
+        "exactly one interactive layout at the commit (two swapped windows)"
+    );
+}
+
+#[test]
+fn split_handle_gate_still_closes_and_opens_through_producer_counts() {
+    // R2 lock: the Split Handle path keeps its gate behavior through the
+    // producer refactor.
+    let (mut host, _world, _) = native_press_world();
+    let visible = host.target_display().unwrap().visible_frame;
+    let tree = host.engine.view(SpaceId(7)).unwrap().spine_tree();
+    let handle = spool_domain::split_handle_placements(&tree, visible)
+        .into_iter()
+        .next()
+        .expect("two windows expose one split handle");
+    let start = Point::new(
+        handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
+        handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
+    );
+    host.on_pointer_event(PointerEvent::MouseDown {
+        modifiers: spool_domain::KeyModifiers::empty(),
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert!(
+        !host.scheduler.gates_open(),
+        "the Split Handle drag still closes the drag gate"
+    );
+    host.on_pointer_event(PointerEvent::MouseUp {
+        origin: PointerOrigin::Local,
+        point: start,
+    });
+    assert!(
+        host.scheduler.gates_open(),
+        "the Split Handle release reopens the drag gate"
     );
 }

@@ -1,11 +1,12 @@
 use super::ActivationSpaceOrigin;
 use super::EngineHost;
+use super::NativePress;
 use super::SplitHandleDragCover;
 use spool_domain::{
     DiagnosticEvent, DiagnosticsReporting, InteractionPresentationSpec, LayoutEffect,
-    LayoutPassReport, OnScreenTransitionPolicy, PointerCursor, PointerEvent, ReconcileGate, Rect,
-    SlotDragState, SlotDragTarget, SnapshotTarget, SpaceId, SplitHandlePlacement, StandInContent,
-    WindowId, WindowLayer, WindowWriting, preview_interactive_layout, split_handle_at,
+    LayoutPassReport, OnScreenTransitionPolicy, PointerCursor, PointerEvent, Rect, SlotDragState,
+    SlotDragTarget, SnapshotTarget, SpaceId, SplitHandlePlacement, StandInContent, WindowId,
+    WindowLayer, WindowWriting, preview_interactive_layout, split_handle_at,
     split_handle_placements,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -147,17 +148,22 @@ where
         origin: spool_domain::PointerOrigin,
         point: spool_domain::Point,
     ) {
-        // Split Handles and the focused Slot's Slot Drag Handle are the only
-        // pointer interactions owned by chain layout. Ordinary window and
-        // content drags remain application/macOS input.
-        if self.split_handle_drag.is_active() || self.slot_drag.is_some() {
+        // Split Handles, the focused Slot's Slot Drag Handle and a native
+        // press on a managed window are the pointer interactions owned by
+        // chain layout. Ordinary content drags remain application/macOS
+        // input, but the settled pass they used to trigger is gated by the
+        // native press below.
+        if self.split_handle_drag.is_active()
+            || self.slot_drag.is_some()
+            || self.native_press.is_some()
+        {
             return;
         }
         let slot_drag = self.begin_slot_drag_at(origin, point);
         if let Some(slot_drag) = slot_drag {
             self.slot_drag = Some(slot_drag);
             self.slot_drag_hover = None;
-            self.scheduler.set_gate(ReconcileGate::Dragging, false);
+            self.set_drag_producer(super::DragGateProducer::SlotDrag, true);
             self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
             return;
@@ -189,7 +195,7 @@ where
         {
             self.split_handle_profile_changed = false;
             self.cover_split_handle_drag_windows(point, &placements, &displays);
-            self.scheduler.set_gate(ReconcileGate::Dragging, false);
+            self.set_drag_producer(super::DragGateProducer::SplitHandle, true);
             self.present_backdrop();
             self.refresh_pointer_cursor_at(point);
             return;
@@ -211,7 +217,107 @@ where
             self.focus_window_in_current_space(window_id);
             self.activate_in_visible_space(window_id, ActivationSpaceOrigin::Pointer);
             self.present_backdrop();
+            return;
         }
+        // A press that reached a managed real window starts a native drag the
+        // application owns. The engine must not write frames while the user
+        // holds the window: every AX moved fact would otherwise run a settled
+        // pass that pulls the window back mid-drag. The press half of the
+        // drag gate closes here and reopens on MouseUp, a cancel-path event,
+        // or an explicit manual reconcile — never on a timeout.
+        self.begin_native_press_hit_test(point, &displays);
+    }
+
+    /// Recognizes a native drag press on a managed real window at `point`.
+    ///
+    /// The hit test reads the WindowServer's front-to-back order, so the
+    /// window that actually received the press decides — not the layout's
+    /// guess. The press belongs to the first window on screen that contains
+    /// the point; it arms the gate only when that window is one of the
+    /// engine's tree/floating members and is not Spool's own (stand-ins and
+    /// overlays share this process and their presses carry no real-window
+    /// move facts; a stand-in hit returned before this runs). An unreadable
+    /// inventory or an unmanaged press target leaves the gate open — the
+    /// behavior then degrades to the pre-fix status quo, never to a stuck
+    /// gate.
+    fn begin_native_press_hit_test(
+        &mut self,
+        point: spool_domain::Point,
+        displays: &[spool_domain::DisplayInfo],
+    ) {
+        let windows = match self.desktop.window_hit_test_order() {
+            Ok(windows) => windows,
+            Err(error) => {
+                self.report_error("window hit-test order unreadable", error.to_string());
+                return;
+            }
+        };
+        let own_pid = spool_domain::ProcessId(std::process::id() as i32);
+        // The window the press landed on is the first on-screen window whose
+        // bounds contain the point; earlier entries without the point (or
+        // without readable bounds, which the WindowServer treats as not
+        // hit-testable here) do not receive it. A window in front of a
+        // managed one that contains the point owns the press, so the managed
+        // window below it must not gate anything.
+        let Some(hit) = windows
+            .iter()
+            .filter(|window| window.is_on_screen)
+            .find(|window| {
+                window.pid != own_pid
+                    && window
+                        .cg_bounds
+                        .is_some_and(|bounds| bounds.contains(point))
+            })
+        else {
+            return;
+        };
+        // A stand-in covering the real window receives the press itself; its
+        // handling above already returned, so reaching this point means the
+        // press landed on the real window. Keep the explicit check anyway:
+        // stand-in rects and CG bounds can disagree while a transition runs.
+        if self.standins.stand_in_at(point).is_some() {
+            return;
+        }
+        if !self.engine.managed_window_ids().contains(&hit.id) {
+            return;
+        }
+        let Some(space) = self
+            .visible_space_under_pointer(point, displays)
+            .or_else(|| self.engine.current_space())
+        else {
+            return;
+        };
+        self.native_press = Some(NativePress {
+            window_id: hit.id,
+            space,
+            started_at: std::time::Instant::now(),
+        });
+        self.native_press_reported_overdue = false;
+        self.set_drag_producer(super::DragGateProducer::NativePress, true);
+    }
+
+    /// Releases the native press: the shared release path behind MouseUp,
+    /// the cancel paths and the manual reconcile's force release. The dirty
+    /// marks accumulated while the gate was closed converge on the next open
+    /// tick.
+    fn release_native_press(&mut self, message: &str, reason: Option<&str>) {
+        let press = self.native_press.take();
+        self.native_press_reported_overdue = false;
+        self.set_drag_producer(super::DragGateProducer::NativePress, false);
+        let Some(press) = press else {
+            return;
+        };
+        let mut fields = BTreeMap::new();
+        fields.insert("window".into(), press.window_id.0.to_string());
+        if let Some(reason) = reason {
+            fields.insert("reason".into(), reason.to_string());
+        }
+        self.diagnostics.report(DiagnosticEvent::new(
+            spool_domain::DiagnosticLevel::Notice,
+            message,
+            fields,
+            BTreeMap::new(),
+        ));
     }
 
     /// Whether a stand-in hit is inside the Visible Space under the pointer.
@@ -564,7 +670,7 @@ where
             }
             self.slot_drag_hover = None;
             self.present_backdrop();
-            self.scheduler.set_gate(ReconcileGate::Dragging, true);
+            self.set_drag_producer(super::DragGateProducer::SlotDrag, false);
             self.refresh_pointer_cursor_at(point);
             if let Some(SlotDragTarget { window_id, .. }) = target
                 && self
@@ -593,7 +699,7 @@ where
             self.split_handle_profile_changed = false;
             self.split_handle_drag.end();
             self.present_backdrop();
-            self.scheduler.set_gate(ReconcileGate::Dragging, true);
+            self.set_drag_producer(super::DragGateProducer::SplitHandle, false);
             self.refresh_pointer_cursor_at(point);
             // ADR-0021 order: the landing writes the real windows while the
             // drag covers are still up; only then are the covers withdrawn.
@@ -602,6 +708,14 @@ where
             if profile_changed {
                 self.persist_slot_profiles();
             }
+        } else if self.native_press.is_some() {
+            // Last branch by design: the begin guard makes a native press
+            // mutually exclusive with slot/split gestures, so a MouseUp that
+            // reaches here releases the press and lets the next open tick
+            // converge the drag's end state in one settled pass.
+            self.release_native_press("native drag press released", None);
+            self.present_backdrop();
+            self.refresh_pointer_cursor_at(point);
         }
     }
 
@@ -683,7 +797,7 @@ where
             self.backdrop.present(Some(space), &[]);
         }
         self.present_backdrop();
-        self.scheduler.set_gate(ReconcileGate::Dragging, true);
+        self.set_drag_producer(super::DragGateProducer::SlotDrag, false);
         self.interaction.set_cursor(PointerCursor::Arrow);
     }
 
@@ -693,7 +807,7 @@ where
         self.split_handle_drag.end();
         self.withdraw_split_handle_drag_standins_after_cancel();
         self.present_backdrop();
-        self.scheduler.set_gate(ReconcileGate::Dragging, true);
+        self.set_drag_producer(super::DragGateProducer::SplitHandle, false);
         self.interaction.set_cursor(PointerCursor::Arrow);
         if profile_changed {
             self.persist_slot_profiles();
@@ -1210,6 +1324,21 @@ where
         &mut self,
         visible_spaces: &BTreeSet<SpaceId>,
     ) {
+        // A native press on a window that left the visible Spaces is dead:
+        // its MouseUp would land somewhere the user is not looking, and the
+        // press half of the gate must not outlive the drag's Space. This
+        // event path is the only live self-healing while the settled pass is
+        // gated off.
+        if self
+            .native_press
+            .as_ref()
+            .is_some_and(|press| !visible_spaces.contains(&press.space))
+        {
+            self.release_native_press(
+                "native drag press canceled",
+                Some("press space no longer visible"),
+            );
+        }
         if self
             .split_handle_drag
             .space_id()
@@ -1231,11 +1360,15 @@ where
     /// this: macOS owns handle visibility through Space collection affinity,
     /// and destroying the windows here would force a rebuild on return.
     pub(super) fn cancel_all_pointer_interactions(&mut self) {
+        self.release_native_press(
+            "native drag press canceled",
+            Some("all pointer interactions canceled"),
+        );
         self.hide_standin_controls();
         self.cancel_split_handle_drag();
         self.slot_drag = None;
         self.slot_drag_hover = None;
-        self.scheduler.set_gate(ReconcileGate::Dragging, true);
+        self.set_drag_producer(super::DragGateProducer::SlotDrag, false);
         self.present_backdrop();
         self.interaction.set_cursor(PointerCursor::Arrow);
     }

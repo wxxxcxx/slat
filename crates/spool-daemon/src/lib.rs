@@ -975,9 +975,17 @@ fn dispatch_value(
             }),
         ),
         RPCMethod::Reconcile => {
+            // An explicit user request outranks a live native drag (ADR-0032:
+            // the user asked for exactly this convergence, even mid-drag).
+            // Clearing the press and forcing the gate open here makes `spool
+            // reconcile` the leak remedy the drag-gate contract promises; the
+            // hotkey rides the same RPC. Without it a queued request would
+            // never drain, because `request_manual` only queues behind a
+            // closed gate.
+            engine.force_release_drag_gate();
             #[cfg(debug_assertions)]
             if std::env::var_os("SPOOL_E2E_QUEUE_RECONCILE").is_some() {
-                engine.set_gate(spool_domain::ReconcileGate::Dragging, false);
+                engine.close_drag_gate_for_e2e();
             }
             let outcome = engine.request_reconcile();
             RPCResponse::success(request.id.clone(), json!({"status": outcome.as_str()}))
