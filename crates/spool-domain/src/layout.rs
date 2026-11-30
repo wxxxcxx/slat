@@ -2,9 +2,9 @@
 
 use crate::{
     ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, InstantPresentation,
-    LayoutConfig, LayoutPresentation, OffscreenCorner, PassFacts, PresentationDecision, Rect, Size,
-    SnapshotTarget, StandInContent, StandInPresenter, WindowId, WindowLimits, WindowReading,
-    WindowWriteError, WindowWriting,
+    LayoutConfig, LayoutPresentation, OffscreenCorner, PassFacts, PresentFrames,
+    PresentationDecision, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
+    WindowLimits, WindowReading, WindowWriteError, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -1730,6 +1730,16 @@ pub fn apply_settled_preview_with_transitions(
     };
     report.errors += preview.fact_read_errors;
     let mut begins = Vec::new();
+    // The still-present real-window frames this pass read (ADR-0044 §1):
+    // entries whose effect keeps the real window visible, at their live
+    // frames. Parked and proxy entries leave the screen and hold no frame
+    // that can collide.
+    let present = PresentFrames::from_iter(preview.entries.iter().filter_map(|entry| {
+        match (entry.effect, entry.transition.from) {
+            (LayoutEffect::PlaceRealWindow(_), Some(from)) => Some((entry.window_id, from)),
+            _ => None,
+        }
+    }));
 
     for entry in preview.entries {
         let SettledPreviewEntry {
@@ -1745,7 +1755,7 @@ pub fn apply_settled_preview_with_transitions(
                 title,
                 reason,
                 mismatch_retry,
-            } => match presentation.decide(window_id, effect, transition.from, &facts) {
+            } => match presentation.decide(window_id, effect, transition.from, &facts, &present) {
                 PresentationDecision::Hold => {
                     // The window is animating toward this same target;
                     // writing it would fight its stand-in's timeline. The
@@ -2338,6 +2348,14 @@ pub fn apply_interactive_preview_with_transitions(
         ..LayoutPassReport::default()
     };
     let mut begins = Vec::new();
+    // The still-present real-window frames this pass read (ADR-0044 §1),
+    // same contract as the settled pass.
+    let present = PresentFrames::from_iter(preview.entries.iter().filter_map(|entry| {
+        match (entry.effect, entry.transition.from) {
+            (LayoutEffect::PlaceRealWindow(_), Some(from)) => Some((entry.window_id, from)),
+            _ => None,
+        }
+    }));
 
     for entry in preview.entries {
         let InteractivePreviewEntry {
@@ -2370,7 +2388,7 @@ pub fn apply_interactive_preview_with_transitions(
             );
             continue;
         }
-        match presentation.decide(window_id, effect, transition.from, &facts) {
+        match presentation.decide(window_id, effect, transition.from, &facts, &present) {
             PresentationDecision::Write => {
                 write_interactive_entry(
                     window_id,
@@ -2941,8 +2959,8 @@ mod tests {
         AnimationTick, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel,
         DiagnosticsReporting, DisplayId, InstantPresentation, LayoutConfig, LayoutPadding,
         LayoutPresentation, LiveWindow, OffscreenCorner, OnScreenTransitionPolicy, PassFacts,
-        PassOrigin, Point, PresentationBegin, PresentationDecision, ProcessId, ReadError, Rect,
-        Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window,
+        PassOrigin, Point, PresentFrames, PresentationBegin, PresentationDecision, ProcessId,
+        ReadError, Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window,
         WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
         WindowWriting,
     };
@@ -4368,6 +4386,7 @@ mod tests {
             effect: LayoutEffect,
             from: Option<Rect>,
             pass: &PassFacts,
+            _: &PresentFrames,
         ) -> PresentationDecision {
             super::transition_decision(
                 effect,

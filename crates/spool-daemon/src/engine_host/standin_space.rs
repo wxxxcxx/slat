@@ -701,15 +701,15 @@ where
     }
 
     /// One Notice per animation episode for a cover whose rect convergence was
-    /// skipped. The exemption is deliberate (the timeline owns the rect), so it
-    /// must be filterable by message and window, in the same shape as the
-    /// transition and drag suppression diagnostics.
+    /// skipped. The exemption is deliberate (the AppKit animation owns the
+    /// rect), so it must be filterable by message and window, in the same
+    /// shape as the transition and drag suppression diagnostics.
     fn report_standin_rect_exemption(&self, window_id: WindowId) {
         let mut fields = BTreeMap::new();
         fields.insert("windows".into(), window_id.0.to_string());
         fields.insert(
             "reason".into(),
-            "the layout transition timeline owns the animating cover's rect until landing".into(),
+            "the AppKit animation owns the animating cover's rect until landing".into(),
         );
         self.report_standin_space(
             DiagnosticLevel::Notice,

@@ -93,9 +93,12 @@ pub(crate) trait EngineStandIns: StandInPresenter {
     /// drag stand-in's per-tick rect drift must not park or write the real
     /// window mid-gesture. Passing an empty set restores the linkage.
     fn set_resize_parking_suppressed(&mut self, _windows: &BTreeSet<WindowId>) {}
-    /// The same suppression for windows a layout transition animates
-    /// (ADR-0041): the timeline's per-tick stand-in drift must not park the
-    /// parked-offscreen real window mid-animation. The two sets are
+    /// The same suppression for windows in an active layout animation
+    /// (ADR-0041, ADR-0044): a window whose stand-in is being animated by
+    /// AppKit (or drifted by the legacy timeline, ticket 04 retires it) must
+    /// not have its parked-offscreen real window parked again mid-animation.
+    /// The condition this set represents was "timeline advancing" and is now
+    /// "AppKit animation in flight". The two sets are
     /// independent owners — ending one presentation never lifts the other's
     /// suppression. Passing an empty set restores the linkage.
     fn set_transition_resize_parking_suppressed(&mut self, _windows: &BTreeSet<WindowId>) {}
@@ -298,6 +301,19 @@ impl StandInPresenter for ManagedStandIns {
 
     fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
         self.presenter.stand_in_window_frame(stand_in)
+    }
+
+    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) -> bool {
+        self.presenter
+            .animate_stand_in_frame(stand_in, rect, duration_ms)
+    }
+
+    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
+        self.presenter.cancel_stand_in_animation(stand_in);
+    }
+
+    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
+        self.presenter.drain_completed_stand_in_animations()
     }
 }
 

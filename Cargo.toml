@@ -18,7 +18,7 @@ saphyr-parser = "=0.4.1"
 toml_edit = { version = "=0.25.21", default-features = false, features = ["parse"] }
 objc2 = { version = "0.6.5", features = ["exception"] }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-  "std", "libc", "block2", "NSApplication", "NSCell", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSGraphics",
+  "std", "libc", "block2", "NSAnimation", "NSAnimationContext", "NSApplication", "NSCell", "NSColor", "NSControl", "NSCursor", "NSEvent", "NSGraphics",
   "NSFont", "NSImage", "NSImageCell", "NSImageView", "NSPanel", "NSResponder", "NSRunningApplication",
   "NSScreen", "NSTextField", "NSTrackingArea",
   "NSView",
@@ -39,7 +39,7 @@ objc2-core-graphics = { version = "0.3.2", default-features = false, features = 
   "CGBitmapContext", "CGColor", "CGColorSpace", "CGContext",
 ] }
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = [
-  "std", "CALayer", "CATransaction", "objc2-core-foundation", "objc2-core-graphics",
+  "std", "CALayer", "CAMediaTimingFunction", "CATransaction", "objc2-core-foundation", "objc2-core-graphics",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std", "block2", "NSArray", "NSData", "NSDate", "NSError",

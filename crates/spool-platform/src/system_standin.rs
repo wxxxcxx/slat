@@ -1,20 +1,25 @@
 //! AppKit implementation of the StandInPresenter engine port.
 
+use block2::RcBlock;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, rc::Retained};
 use objc2_app_kit::{
-    NSImage, NSImageScaling, NSImageView, NSRunningApplication, NSView, NSVisualEffectView,
+    NSAnimatablePropertyContainer, NSAnimationContext, NSAutoresizingMaskOptions, NSImage,
+    NSImageScaling, NSImageView, NSRunningApplication, NSView, NSVisualEffectView,
     NSWindowCollectionBehavior,
 };
-use objc2_foundation::{NSData, NSPoint, NSRect, NSSize};
-use objc2_quartz_core::CALayer;
+use objc2_foundation::{NSData, NSDictionary, NSPoint, NSRect, NSSize};
+use objc2_quartz_core::{CALayer, CAMediaTimingFunction, kCAMediaTimingFunctionEaseOut};
 use spool_domain::{
     DisplayAndSpaceReading, ProcessId, ProxyFacts, ProxyInventory, ReadError, Rect, SnapshotTarget,
     StandIn, StandInContent, StandInControl, StandInControlMenuPresentation,
     StandInControlsPresentation, StandInControlsPresentationSpec, StandInLanding,
     StandInPresentationSpec, StandInPresenter, WindowId, WindowReading,
 };
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::ffi::c_void;
+use std::ptr::NonNull;
+use std::rc::Rc;
 
 use super::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
 
@@ -223,6 +228,47 @@ fn badge_owner_pid(
         .or_else(|| cg_lookup(stand_in).ok().flatten().filter(|pid| pid.0 > 0))
 }
 
+/// Flight generation bookkeeping (ADR-0044 §2): a per-stand-in monotonic
+/// counter that cancellation must never reset, plus the currently valid
+/// generation per stand-in. Review finding M1: `cancel` used to remove the
+/// counter's entry, so the next flight re-seeded at 1 and a canceled
+/// flight's stale completion aliased the new flight's generation — the
+/// drain delivered it and the engine landed a window whose stand-in was
+/// still mid-air. The counter survives cancellation; only the `active`
+/// entry is removed, so every stale completion misses the equality filter.
+#[derive(Debug, Default)]
+struct FlightGenerations {
+    counters: BTreeMap<StandIn, u64>,
+    active: BTreeMap<StandIn, u64>,
+}
+
+impl FlightGenerations {
+    /// Start one flight: bump the stand-in's counter (never reset) and
+    /// record it as the generation completions must match.
+    fn begin_flight(&mut self, stand_in: StandIn) -> u64 {
+        let counter = self
+            .counters
+            .entry(stand_in)
+            .and_modify(|counter| *counter += 1)
+            .or_insert(1);
+        let generation = *counter;
+        self.active.insert(stand_in, generation);
+        generation
+    }
+
+    /// Cancel: invalidate the current generation without touching the
+    /// counter. The canceled flight's completion still fires and carries
+    /// its generation; it is stale because no active generation matches it.
+    fn cancel_flight(&mut self, stand_in: StandIn) {
+        self.active.remove(&stand_in);
+    }
+
+    /// Whether a completion's generation is the stand-in's current flight.
+    fn is_current(&self, stand_in: StandIn, generation: u64) -> bool {
+        self.active.get(&stand_in) == Some(&generation)
+    }
+}
+
 pub struct SystemStandInPresenter {
     marker: MainThreadMarker,
     desktop: super::SystemDesktop,
@@ -243,6 +289,15 @@ pub struct SystemStandInPresenter {
     /// stand-in whose green control opened it.
     menu: Option<super::standin_menu::StandInMenuPanel>,
     menu_standin: Option<StandIn>,
+    /// One generation counter per stand-in flight (ADR-0044 §3): every new
+    /// animation bumps its stand-in's counter, and a completion older than
+    /// the current generation is stale — it belongs to a canceled or
+    /// superseded flight and is filtered out at the drain.
+    flight_generations: FlightGenerations,
+    /// The mailbox AppKit completion callbacks push into. The callback runs
+    /// on the main run loop and only registers the fact (ADR-0014); the
+    /// engine loop boundary drains it. Main-thread only, hence `Rc`.
+    completed_flights: Rc<RefCell<Vec<(StandIn, u64)>>>,
 }
 
 impl SystemStandInPresenter {
@@ -263,6 +318,8 @@ impl SystemStandInPresenter {
             windows: BTreeMap::new(),
             menu: None,
             menu_standin: None,
+            flight_generations: FlightGenerations::default(),
+            completed_flights: Rc::new(RefCell::new(Vec::new())),
         })
     }
 
@@ -525,6 +582,23 @@ impl SystemStandInPresenter {
         let controls_view = NSView::initWithFrame(NSView::alloc(marker), frame);
         band_view.setAutoresizesSubviews(false);
         controls_view.setAutoresizesSubviews(false);
+        // During an AppKit-native flight (ADR-0044 §3) only the window frame
+        // animates; the content view resizes with it and the children must
+        // track it by autoresizing, or the flight shows yesterday's layout
+        // stretched over the wrong rect. The snapshot, band and controls fill
+        // the bounds; the badge is centered and scales with the window.
+        effect_view.setAutoresizesSubviews(true);
+        let fill = NSAutoresizingMaskOptions::ViewWidthSizable
+            | NSAutoresizingMaskOptions::ViewHeightSizable;
+        let centered = fill
+            | NSAutoresizingMaskOptions::ViewMinXMargin
+            | NSAutoresizingMaskOptions::ViewMaxXMargin
+            | NSAutoresizingMaskOptions::ViewMinYMargin
+            | NSAutoresizingMaskOptions::ViewMaxYMargin;
+        snapshot_view.setAutoresizingMask(fill);
+        icon_view.setAutoresizingMask(centered);
+        band_view.setAutoresizingMask(fill);
+        controls_view.setAutoresizingMask(fill);
         snapshot_view.setHidden(true);
         effect_view.addSubview(&snapshot_view);
         effect_view.addSubview(&band_view);
@@ -594,6 +668,10 @@ impl StandInPresenter for SystemStandInPresenter {
             Ok(rect) => rect,
             Err(_) => return,
         };
+        // An instant present must win over a flight in progress: the frame
+        // write below does not stop a running AppKit animation (spike), so
+        // cancel it explicitly first (ADR-0044 §2).
+        self.cancel_stand_in_animation(stand_in);
         self.ensure_standin(stand_in);
         let Some(proxy) = self.proxies.get(stand_in) else {
             return;
@@ -658,6 +736,9 @@ impl StandInPresenter for SystemStandInPresenter {
         if self.menu_standin == Some(stand_in) {
             self.hide_control_menu();
         }
+        // A flight of a dismissed stand-in can never land: drop its flight
+        // bookkeeping with the window.
+        self.cancel_stand_in_animation(stand_in);
         // Content goes away and the proxy is retired: the daemon's Space and
         // rect convergence rebuilds a stand-in from scratch so the new window
         // binds to the target Space (ADR-0024), and that destroy path stays
@@ -680,6 +761,7 @@ impl StandInPresenter for SystemStandInPresenter {
                 if self.menu_standin == Some(stand_in) {
                     self.hide_control_menu();
                 }
+                self.cancel_stand_in_animation(stand_in);
                 self.windows.remove(&stand_in);
                 self.proxies.hide(stand_in);
             }
@@ -687,6 +769,69 @@ impl StandInPresenter for SystemStandInPresenter {
                 self.keep_shown(stand_in);
             }
         }
+    }
+
+    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) -> bool {
+        let window = self
+            .proxies
+            .get(stand_in)
+            .map(|proxy| proxy.retained_window());
+        let Some(window) = window else {
+            return false;
+        };
+        let Ok(app_kit_rect) = self.app_kit_rect(rect) else {
+            return false;
+        };
+        // ADR-0044 §2 iron rule: cancel first. A plain frame write does not
+        // interrupt a running animation (spike), so the reset of the
+        // `animations` dictionary is the cancel, and it must precede the new
+        // animation unconditionally.
+        self.cancel_stand_in_animation(stand_in);
+        let generation = self.flight_generations.begin_flight(stand_in);
+        let completions = self.completed_flights.clone();
+        // The completion callback only registers the fact (ADR-0014): no
+        // engine work here, the engine loop boundary drains the mailbox.
+        let completion = RcBlock::new(move || {
+            completions.borrow_mut().push((stand_in, generation));
+        });
+        let changes = RcBlock::new(move |context: NonNull<NSAnimationContext>| {
+            let context = unsafe { context.as_ref() };
+            context.setDuration(duration_ms as f64 / 1000.0);
+            context.setTimingFunction(Some(&CAMediaTimingFunction::functionWithName(unsafe {
+                kCAMediaTimingFunctionEaseOut
+            })));
+            // One animation interpolating origin and size together: the
+            // stand-in flies and scales in the same motion (ADR-0044 §3).
+            window.animator().setFrame_display(app_kit_rect, true);
+        });
+        NSAnimationContext::runAnimationGroup_completionHandler(&changes, Some(&completion));
+        true
+    }
+
+    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
+        if let Some(proxy) = self.proxies.get(stand_in) {
+            let window = proxy.window();
+            // The AppKit cancel idiom: reset the window's `animations`
+            // dictionary to empty. There is no removeAllAnimations on
+            // NSWindow (spike research).
+            unsafe { window.setAnimations(&NSDictionary::dictionary()) };
+        }
+        // The canceled flight's completion still fires; dropping the ACTIVE
+        // generation marks it stale so the drain filters it. The counter is
+        // deliberately never reset: review M1 — resetting re-seeded the
+        // next flight at generation 1 and the stale completion aliased it.
+        self.flight_generations.cancel_flight(stand_in);
+    }
+
+    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
+        let completions = std::mem::take(&mut *self.completed_flights.borrow_mut());
+        completions
+            .into_iter()
+            .filter(|(stand_in, generation)| {
+                self.flight_generations.is_current(*stand_in, *generation)
+            })
+            .map(|(stand_in, _)| stand_in)
+            .collect()
     }
 
     fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
@@ -773,8 +918,8 @@ impl StandInPresenter for SystemStandInPresenter {
 #[cfg(test)]
 mod tests {
     use super::{
-        SNAPSHOT_IMAGE_SCALING, StandInPresentationSpec, badge_owner_pid, child_visibility,
-        configure_effect_layer, resized_child_frames,
+        FlightGenerations, SNAPSHOT_IMAGE_SCALING, StandInPresentationSpec, badge_owner_pid,
+        child_visibility, configure_effect_layer, resized_child_frames,
     };
     use crate::proxy::PROXY_ANIMATION_BEHAVIOR;
     use objc2_app_kit::{NSImageScaling, NSWindowAnimationBehavior};
@@ -990,5 +1135,39 @@ mod tests {
     fn standin_windows_select_the_explicit_no_animation_behavior() {
         assert_eq!(PROXY_ANIMATION_BEHAVIOR, NSWindowAnimationBehavior::None);
         assert_ne!(PROXY_ANIMATION_BEHAVIOR, NSWindowAnimationBehavior::Default);
+    }
+
+    #[test]
+    fn flight_generations_mark_a_canceled_flights_completion_stale() {
+        let mut generations = FlightGenerations::default();
+        assert_eq!(generations.begin_flight(WindowId(1)), 1);
+        assert!(generations.is_current(WindowId(1), 1));
+        generations.cancel_flight(WindowId(1));
+        // The canceled flight's completion (generation 1) must not match.
+        assert!(!generations.is_current(WindowId(1), 1));
+    }
+
+    #[test]
+    fn flight_generations_increment_across_cancel_reanimate_cycles() {
+        let mut generations = FlightGenerations::default();
+        assert_eq!(generations.begin_flight(WindowId(1)), 1);
+        generations.cancel_flight(WindowId(1));
+        // Review M1: the counter must NOT re-seed at 1 — resetting let a
+        // canceled flight's stale completion alias the next flight's
+        // generation and the drain delivered it mid-flight.
+        assert_eq!(generations.begin_flight(WindowId(1)), 2);
+        assert!(!generations.is_current(WindowId(1), 1));
+        assert!(generations.is_current(WindowId(1), 2));
+        // Repeat cancel→animate: generations keep growing, stale
+        // completions from every earlier flight stay filtered.
+        generations.cancel_flight(WindowId(1));
+        assert_eq!(generations.begin_flight(WindowId(1)), 3);
+        assert!(!generations.is_current(WindowId(1), 1));
+        assert!(!generations.is_current(WindowId(1), 2));
+        assert!(generations.is_current(WindowId(1), 3));
+        // Cancellation of one stand-in leaves another's flight intact.
+        assert_eq!(generations.begin_flight(WindowId(2)), 1);
+        generations.cancel_flight(WindowId(1));
+        assert!(generations.is_current(WindowId(2), 1));
     }
 }

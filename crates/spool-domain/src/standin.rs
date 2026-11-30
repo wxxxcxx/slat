@@ -112,6 +112,40 @@ pub trait StandInPresenter {
             self.dismiss(stand_in);
         }
     }
+
+    /// Start one AppKit-native flight of the stand-in window toward `rect`
+    /// (ADR-0044 §3): a single animation interpolating origin and size
+    /// together, `duration_ms` long. The caller cancels any running flight
+    /// first; the completion callback only registers the fact — the engine
+    /// loop boundary drains it (`drain_completed_stand_in_animations`).
+    /// Presenters without platform windows do nothing.
+    ///
+    /// Returns whether the flight actually started. `false` means no
+    /// completion will ever fire — the caller must emit its failure
+    /// diagnostic and drop the flight state so a later pass re-routes from
+    /// live facts instead of waiting forever (failures must stay visible,
+    /// engineering rule 5).
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _rect: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
+
+    /// Cancel a stand-in's in-flight AppKit animation without moving it.
+    /// Every new flight and every endpoint commit calls this first: the
+    /// spike proved a plain frame write does not interrupt a running
+    /// animation, so cancel must be explicit (ADR-0044 §2).
+    fn cancel_stand_in_animation(&mut self, _stand_in: StandIn) {}
+
+    /// The stand-ins whose AppKit animation completed since the last drain.
+    /// Completions from canceled or superseded flights are filtered here;
+    /// presenters without real animations answer the empty list.
+    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
+        Vec::new()
+    }
 }
 
 /// What a finished stand-in presentation owes the screen.

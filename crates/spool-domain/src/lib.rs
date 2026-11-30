@@ -17,6 +17,7 @@ mod keybinding;
 mod known_spaces;
 mod layout;
 mod layout_presentation;
+mod native_anim;
 mod navigation;
 mod observation;
 mod overlay;
@@ -98,9 +99,11 @@ pub use layout::{
     preview_interactive_layout, rectangles_within_tolerance, transition_decision,
 };
 pub use layout_presentation::{
-    AnimationTick, InstantPresentation, LayoutPresentation, PassFacts, PassOrigin,
-    PresentationBegin, PresentationDecision,
+    AnimationRoute, AnimationStart, AnimationTick, CompletionDisposition, InstantPresentation,
+    LayoutPresentation, PassFacts, PassOrigin, PresentFrames, PresentationBegin,
+    PresentationDecision, StandInFlight, animation_route,
 };
+pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
 pub use navigation::{
     ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
     SpaceTarget, active_display, adjacent_display, adjacent_space, focus_display,

@@ -12,10 +12,11 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use spool_domain::{
-    AnimationTick, DiagnosticEvent, DiagnosticLevel, DisplayInfo, FollowTakeover, FrameTransition,
-    InterruptibleLayoutPresentation, LayoutPassReport, LayoutPresentation, LayoutWindowReason,
-    LayoutWindowReport, LayoutWindowStatus, PassFacts, PresentationBegin, PresentationDecision,
-    Rect, SpaceId, StandInContent, TransitionHold, TransitionInterruption, TransitionKind,
+    AnimationRoute, AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel,
+    DisplayInfo, FollowTakeover, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect,
+    LayoutPassReport, LayoutPresentation, LayoutWindowReason, LayoutWindowReport,
+    LayoutWindowStatus, NativeAnim, PassFacts, PresentationBegin, PresentationDecision, Rect,
+    SpaceId, StandInContent, StandInFlight, TransitionHold, TransitionInterruption, TransitionKind,
     TransitionTimeline, WindowId, WindowWriting, transition_decision,
 };
 
@@ -202,6 +203,7 @@ impl LayoutPresentation for TimelineAnim {
         effect: spool_domain::LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
+        _: &spool_domain::PresentFrames,
     ) -> PresentationDecision {
         // The pass never mutates the scheduler (its begins are handed over
         // after the landing), so `holds()` is exactly the state the
@@ -263,6 +265,173 @@ impl InterruptibleLayoutPresentation for TimelineAnim {
     }
 }
 
+/// The expansion-period composite presentation (ADR-0044 §6): yielding
+/// windows (the park path) fly their stand-ins with one AppKit animation
+/// through [`NativeAnim`]; every other entry keeps today's
+/// [`TimelineAnim`] behavior verbatim, so non-rerouted entries stay byte-for-
+/// byte compatible until ticket 04 retires the timeline. The swap entry
+/// therefore consumes zero scheduler entries.
+pub(crate) struct CompositePresentation {
+    timeline: TimelineAnim,
+    native: NativeAnim,
+}
+
+impl CompositePresentation {
+    pub(crate) fn new(duration_ms: u32) -> Self {
+        Self {
+            timeline: TimelineAnim::new(TransitionScheduler::new(duration_ms)),
+            native: NativeAnim::default(),
+        }
+    }
+}
+
+impl LayoutPresentation for CompositePresentation {
+    fn decide(
+        &mut self,
+        window_id: WindowId,
+        effect: spool_domain::LayoutEffect,
+        from: Option<Rect>,
+        pass: &PassFacts,
+        present: &spool_domain::PresentFrames,
+    ) -> PresentationDecision {
+        // Park and proxy effects have their own cover-first semantics; they
+        // never fly. They stay on the legacy path exactly as today.
+        let LayoutEffect::PlaceRealWindow(to) = effect else {
+            return self.timeline.decide(window_id, effect, from, pass, present);
+        };
+        if self.native.flight(window_id).is_some() {
+            // A flight owns this window: retarget/cancel is the flight's
+            // business, whatever the current pass can see.
+            let route = spool_domain::animation_route(
+                spool_domain::AnimationStart::StandInFlight,
+                to,
+                present,
+                window_id,
+            );
+            return self.native.decide(window_id, from, to, route);
+        }
+        // Expansion period (ADR-0044 §6): only the swap entry reroutes its
+        // yielding windows to the AppKit-native park path. Every other
+        // origin — insert, ratio, Slot Profile, Manual Reconcile, display
+        // reflow, the interactive passes — keeps the legacy timeline
+        // verbatim until the later tickets flip them. PassOrigin::Swap is
+        // itself an animatable origin, so the bare equality is the gate.
+        let may_begin = pass.origin == spool_domain::PassOrigin::Swap;
+        let route = spool_domain::animation_route(
+            spool_domain::AnimationStart::RealWindow,
+            to,
+            present,
+            window_id,
+        );
+        match route {
+            AnimationRoute::DirectWrite => {
+                self.timeline.decide(window_id, effect, from, pass, present)
+            }
+            // Park-path begins gate exactly like the timeline's fresh
+            // begins: animating origins only, and on-screen frames both
+            // ends. Everything else writes instantly through the timeline.
+            _ => {
+                let on_screen =
+                    |frame: Rect| spool_domain::frame_is_visible(frame, &[pass.screen_bounds]);
+                if may_begin && from.is_some_and(on_screen) && on_screen(to) {
+                    self.native.decide(window_id, from, to, route)
+                } else {
+                    self.timeline.decide(window_id, effect, from, pass, present)
+                }
+            }
+        }
+    }
+
+    /// Route each hand-over to the owner that claimed it in `decide`. A
+    /// native claim whose target no longer matches the begin was left
+    /// behind by an aborted pass (for example the park write failed after
+    /// decide) — handing it to `native.began` would drop the begin and the
+    /// timeline would never receive it (review m4), so the stale claim is
+    /// cleared and the timeline takes the begin.
+    fn began(&mut self, begins: &[PresentationBegin]) {
+        let mut native_begins = Vec::new();
+        let mut timeline_begins = Vec::new();
+        for begin in begins {
+            if self.native.has_claim(begin.window_id) {
+                if self.native.claim_target(begin.window_id) == Some(begin.to) {
+                    native_begins.push(*begin);
+                } else {
+                    self.native.clear_claim(begin.window_id);
+                    timeline_begins.push(*begin);
+                }
+            } else {
+                timeline_begins.push(*begin);
+            }
+        }
+        if !native_begins.is_empty() {
+            self.native.began(&native_begins);
+        }
+        if !timeline_begins.is_empty() {
+            self.timeline.began(&timeline_begins);
+        }
+    }
+
+    fn animated_windows(&self) -> BTreeSet<WindowId> {
+        let mut windows = self.timeline.animated_windows();
+        windows.extend(self.native.animated_windows());
+        windows
+    }
+
+    fn is_idle(&self) -> bool {
+        self.timeline.is_idle() && self.native.is_idle()
+    }
+
+    fn advance(&mut self, delta_ms: u32) -> Vec<AnimationTick> {
+        let mut ticks = Vec::new();
+        // The landing request is due work: emit it before the timeline's
+        // per-tick frames (ADR-0044 §3: one landing per loop boundary).
+        if let Some(tick) = self.native.advance() {
+            ticks.push(tick);
+        }
+        ticks.extend(self.timeline.advance(delta_ms));
+        ticks
+    }
+
+    fn abandon(&mut self, window_id: WindowId) {
+        self.native.abandon(window_id);
+        self.timeline.abandon(window_id);
+    }
+
+    fn abandon_all(&mut self) {
+        self.native.abandon_all();
+        self.timeline.abandon_all();
+    }
+
+    fn pending_stand_in_flights(&mut self) -> Vec<StandInFlight> {
+        self.native.pending_stand_in_flights()
+    }
+
+    fn notify_animation_completed(&mut self, window_id: WindowId) -> CompletionDisposition {
+        self.native.notify_animation_completed(window_id)
+    }
+
+    fn notify_landing_outcome(&mut self, window_id: WindowId, landed: bool) {
+        self.native.notify_landing_outcome(window_id, landed);
+    }
+}
+
+impl InterruptibleLayoutPresentation for CompositePresentation {
+    /// A window is owned by exactly one of the two state machines, so the
+    /// first hit wins.
+    fn interrupt(&mut self, window_id: WindowId) -> Option<TransitionInterruption> {
+        self.native
+            .interrupt(window_id)
+            .or_else(|| self.timeline.interrupt(window_id))
+    }
+
+    fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<FollowTakeover> {
+        self.native
+            .take_over_for_follow(window_id)
+            .map(|origin| FollowTakeover { window_id, origin })
+            .or_else(|| self.timeline.take_over_for_follow(window_id))
+    }
+}
+
 impl<D, W, G> EngineHost<D, W, G>
 where
     D: EngineDesktop,
@@ -287,12 +456,47 @@ where
         self.advance_transitions_by(delta_ms);
     }
 
+    /// Hand queued park-path flights to the platform (ADR-0044 §2): cancel
+    /// any animation the stand-in still runs — the spike showed a direct
+    /// frame write does not stop one — then start the flight's single
+    /// AppKit animation toward the target. One write per flight, zero
+    /// per-frame work. A flight the platform cannot start (no proxy, or the
+    /// rect conversion failed) drops its flight state with a diagnostic:
+    /// no completion would ever fire, and waiting forever hides the
+    /// failure (engineering rule 5); the next pass re-routes from live
+    /// facts exactly like a refused landing.
+    pub(super) fn fly_pending_stand_in_flights(&mut self) {
+        for flight in self.presentation.pending_stand_in_flights() {
+            self.standins.cancel_stand_in_animation(flight.window_id);
+            let started = self.standins.animate_stand_in_frame(
+                flight.window_id,
+                flight.target,
+                self.layout_transition_duration_ms,
+            );
+            if !started {
+                self.report_transition_diagnostic(
+                    "stand-in flight failed to start; re-routing on the next pass",
+                    vec![flight.window_id],
+                );
+                self.presentation.abandon(flight.window_id);
+            }
+        }
+    }
+
     /// The tick body with an explicit delta, so tests drive the timeline
     /// deterministically instead of waiting on the wall clock.
     pub(crate) fn advance_transitions_by(&mut self, delta_ms: u32) {
         if !self.engine.effective_tiling_enabled() {
             self.cancel_running_transitions("tiling disabled");
             return;
+        }
+        // AppKit completion callbacks land on the main run loop between
+        // engine iterations; reading their mailbox here is the engine-loop
+        // boundary serialization ADR-0044 §3 asks for (no new thread, timer,
+        // or run-loop source — ADR-0014). A finished flight may be the only
+        // pending work, so the drain runs before the idle gate.
+        for stand_in in self.standins.drain_completed_stand_in_animations() {
+            self.presentation.notify_animation_completed(stand_in);
         }
         if self.presentation.is_idle() {
             return;
@@ -332,8 +536,12 @@ where
                 self.standins.as_mut(),
             );
             if landed_ok {
+                self.presentation
+                    .notify_landing_outcome(tick.window_id, true);
                 landed.push((tick.window_id, tick.rect));
             } else {
+                self.presentation
+                    .notify_landing_outcome(tick.window_id, false);
                 retained.push(tick.window_id);
             }
         }
@@ -375,6 +583,9 @@ where
             return;
         }
         let windows = self.presentation.animated_windows();
+        for window in &windows {
+            self.standins.cancel_stand_in_animation(*window);
+        }
         self.presentation.abandon_all();
         self.standins
             .set_transition_resize_parking_suppressed(&BTreeSet::new());
@@ -436,6 +647,7 @@ where
         let Some(interruption) = self.presentation.interrupt(window_id) else {
             return;
         };
+        self.standins.cancel_stand_in_animation(window_id);
         // A readable Space and display are the only things the landing needs;
         // without both the target is genuinely unavailable and the fallback
         // below applies.
@@ -518,6 +730,7 @@ where
         if self.presentation.interrupt(window_id).is_none() {
             return;
         }
+        self.standins.cancel_stand_in_animation(window_id);
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.report_transition_diagnostic_reason(
@@ -547,6 +760,9 @@ where
             .collect::<BTreeSet<_>>();
         if cancelled.is_empty() {
             return;
+        }
+        for window in &cancelled {
+            self.standins.cancel_stand_in_animation(*window);
         }
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
@@ -631,7 +847,13 @@ mod tests {
             PassOrigin::WindowGone,
         ] {
             assert_eq!(
-                anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),
+                anim.decide(
+                    WindowId(1),
+                    effect,
+                    Some(from),
+                    &pass(origin, screen),
+                    &spool_domain::PresentFrames::default(),
+                ),
                 PresentationDecision::Begin {
                     from,
                     running: false
@@ -644,7 +866,13 @@ mod tests {
         // tails all report Background.
         let origin = PassOrigin::Background;
         assert_eq!(
-            anim.decide(WindowId(1), effect, Some(from), &pass(origin, screen)),
+            anim.decide(
+                WindowId(1),
+                effect,
+                Some(from),
+                &pass(origin, screen),
+                &spool_domain::PresentFrames::default(),
+            ),
             PresentationDecision::Write,
             "{origin:?} writes instantly"
         );
