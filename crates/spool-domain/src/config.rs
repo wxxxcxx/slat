@@ -45,8 +45,7 @@ pub const SPACE_SWITCH_ANIMATION_DEFAULT: SpaceSwitchAnimation = SpaceSwitchAnim
 pub const SPACE_SWITCH_STRETCH_DURATION_DEFAULT_MS: u32 = 250;
 /// Inclusive upper bound for `spaceStretchDurationMs`.
 pub const SPACE_STRETCH_DURATION_MAX_MS: u32 = 1000;
-/// The single runtime default for `layoutTransitionDurationMs` (owner ruling
-/// Q2 set 200ms; item 128 raised the default to 500ms).
+/// The single runtime default for `layoutTransitionDurationMs`.
 pub const LAYOUT_TRANSITION_DURATION_DEFAULT_MS: u32 = 500;
 /// Inclusive upper bound for `layoutTransitionDurationMs`; 0 turns transitions off.
 pub const LAYOUT_TRANSITION_DURATION_MAX_MS: u32 = 1000;
