@@ -2,12 +2,13 @@
 //! Overlay.
 //!
 //! `EngineHost` still calls one `InteractionPresenting` and one
-//! `BackdropPresenting`. Both ports now resolve to the Underlay panel for
-//! resident members (bands, the maximized border, the Slot Drag Handle and
-//! every Split Handle); the Floating overlay keeps only transient feedback
-//! (drag outlines, the split resize highlight) and contributes no handles and
-//! no input shape (ADR-0038). This module owns the only handle to the shared
-//! presenters and forwards the unchanged port calls.
+//! `BackdropPresenting`. The ports split by carrier (ADR-0038, revised by
+//! ADR-0043 ticket 02): the Underlay keeps the resident bands, the maximized
+//! border and every Split Handle; the Floating Overlay keeps the transient
+//! feedback (drag outlines, the split resize highlight) plus the resident Slot
+//! Drag Handle, whose hover-gated input shape it installs only while the
+//! daemon's reveal verdict says so. This module owns the only handle to the
+//! shared presenters and forwards the port calls.
 
 use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropSurface, InteractionPresenting,
@@ -36,9 +37,16 @@ impl SharedInteraction {
 
 impl InteractionPresenting for SharedInteraction {
     fn update_slot_drag_handle(&mut self, placement: Option<SlotDragHandlePlacement>) {
-        self.underlay
-            .borrow_mut()
-            .update_slot_drag_handle(placement);
+        // The Slot Drag Handle rides the Floating Overlay (ADR-0043, ticket
+        // 02). The Space-less entry routes through the per-Space method; a
+        // `None` has no Space to name, so it clears the slot presentation on
+        // every resident overlay.
+        match placement {
+            Some(placement) => {
+                self.update_slot_drag_handle_for_space(placement.space_id, Some(placement));
+            }
+            None => self.overlay.borrow_mut().clear_slot_handle_presentation(),
+        }
     }
 
     fn update_slot_drag_handle_for_space(
@@ -46,7 +54,7 @@ impl InteractionPresenting for SharedInteraction {
         space: SpaceId,
         placement: Option<SlotDragHandlePlacement>,
     ) {
-        self.underlay
+        self.overlay
             .borrow_mut()
             .update_slot_drag_handle_for_space(space, placement);
     }
@@ -64,6 +72,8 @@ impl InteractionPresenting for SharedInteraction {
         space: SpaceId,
         placements: &[SplitHandlePlacement],
     ) {
+        // Split Handles stay in the Underlay (ADR-0043 §1): their registration
+        // and entry points are untouched by this migration.
         self.underlay
             .borrow_mut()
             .update_split_handles_for_space(space, placements);
@@ -71,11 +81,13 @@ impl InteractionPresenting for SharedInteraction {
 
     fn clear_interaction_presentation(&mut self) {
         // Global pause keeps every panel and overlay resident; only the layers
-        // and the input shape go away so nothing stays clickable.
+        // and the input shapes go away so nothing stays clickable. The clear
+        // splits by carrier: the Overlay's slot part and the Underlay's split
+        // part.
         self.underlay.borrow_mut().clear_interaction_presentation();
-        self.overlay
-            .borrow_mut()
-            .present_overlay_surfaces(None, &[]);
+        let mut overlay = self.overlay.borrow_mut();
+        overlay.clear_slot_handle_presentation();
+        overlay.present_overlay_surfaces(None, &[]);
     }
 
     fn retain_split_handle_spaces(&mut self, spaces: &BTreeSet<SpaceId>) {
@@ -89,8 +101,11 @@ impl InteractionPresenting for SharedInteraction {
         // The daemon cancels gestures by setting the arrow cursor. That is the
         // one signal that a frozen drag shape must be released even if the
         // matching mouse up never arrived (Space switch, pause, lost display).
+        // Both carriers freeze: the Underlay's split union and the Overlay's
+        // slot handle shape.
         if cursor == PointerCursor::Arrow {
             self.underlay.borrow_mut().release_drag_freeze();
+            self.overlay.borrow_mut().release_slot_drag_freeze();
         }
         self.overlay.borrow_mut().set_cursor(cursor);
     }

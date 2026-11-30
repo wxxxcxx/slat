@@ -40,6 +40,13 @@ pub struct SlotDragHandlePlacement {
     /// placement through the interaction port; it is the single input for
     /// the Overlay input shape and the hover judgement.
     pub visible_rects: Vec<Rect>,
+    /// Whether the daemon's reveal state machine currently presents the handle
+    /// (ADR-0043 §5). Hover reveal is a daemon-side decision — debounce timing
+    /// is not platform state — so the delivery is purely declarative: `true`
+    /// shows the layer and installs the input shape over `visible_rects`;
+    /// `false` hides it and passes every click through. A hidden handle stays
+    /// resident at its placement: the next reveal re-uses the same carrier.
+    pub revealed: bool,
 }
 
 impl SlotDragHandlePlacement {
@@ -164,8 +171,10 @@ impl SlotDragState {
             slot_rect: source.slot_rect,
             handle_rect: source.handle_rect,
             // The raw geometry placement carries no occlusion knowledge; the
-            // daemon computes the difference before delivering it (ADR-0043 §2).
+            // daemon computes the difference and the reveal verdict before
+            // delivering it (ADR-0043 §2/§5).
             visible_rects: Vec::new(),
+            revealed: false,
         })
     }
 

@@ -1,18 +1,19 @@
 //! AppKit Underlay adapter. All Apple objects stay inside this module.
 //!
 //! One transparent `BelowNormal(1)` panel per Space. Every resident member is
-//! a layer inside that panel: backdrop bands, the Slot Drag Handle and every
-//! Split Handle. No member owns a child `NSWindow` (ADR-0038). Panels are
-//! reused across layout passes and Space switches; only a shrinking Known
-//! Space set retires them (ADR-0028).
+//! a layer inside that panel: backdrop bands and every Split Handle. The Slot
+//! Drag Handle is not a member — it is a layer of the Floating Overlay with a
+//! hover-gated input shape (ADR-0043, ticket 02). No member owns a child
+//! `NSWindow` (ADR-0038). Panels are reused across layout passes and Space
+//! switches; only a shrinking Known Space set retires them (ADR-0028).
 //!
 //! Input: the panel is a borderless non-activating panel, and the private input
-//! shape is the static union of the current Space's handle rectangles. A click
-//! on a visible handle therefore reaches Spool; every other pixel — including
-//! every handle pixel a normal or floating window covers, because the panel
-//! sits below them — reaches the application underneath. Bands and outlines
-//! never enter the shape. The shape freezes between mouse down and mouse up, so
-//! a drag that leaves the handle keeps working.
+//! shape is the static union of the current Space's Split Handle rectangles. A
+//! click on a visible handle therefore reaches Spool; every other pixel —
+//! including every handle pixel a normal or floating window covers, because the
+//! panel sits below them — reaches the application underneath. Bands and
+//! outlines never enter the shape. The shape freezes between mouse down and
+//! mouse up, so a drag that leaves the handle keeps working.
 //!
 //! Material: a panel cannot host one `NSVisualEffectView` per layer, but the
 //! only band state that paints a material is `Focus`, and a Space has at most
@@ -38,8 +39,8 @@ use objc2_quartz_core::CALayer;
 use spool_domain::{
     BackdropPresentationSpec, BackdropPresenting, BackdropState, BackdropStyle, BackdropSurface,
     BackdropSurfaceKey, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    InteractionPresentationSpec, NodeId, PresentationColor, Rect, SlotDragHandlePlacement, SpaceId,
-    SplitHandlePlacement, SplitOrientation, WindowId,
+    InteractionPresentationSpec, NodeId, PresentationColor, Rect, SpaceId, SplitHandlePlacement,
+    SplitOrientation, WindowId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -71,24 +72,16 @@ pub(crate) struct SplitHandleKey {
     left_child_index: usize,
 }
 
-/// The handle members of one Space's underlay: the Slot Drag Handle and every
-/// Split Handle, each with the engine-space rectangle the panel draws and the
-/// input shape installs.
+/// The Split Handle members of one Space's underlay, each with the engine-space
+/// rectangle the panel draws and the input shape installs. The Slot Drag Handle
+/// is not a member: since ADR-0043 it is a layer of the Floating Overlay
+/// (its hover reveal rides the Overlay's input shape; ticket 02).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct HandlePlan {
-    slot: Option<SlotDragHandlePlacement>,
     splits: BTreeMap<SplitHandleKey, SplitHandlePlacement>,
 }
 
 impl HandlePlan {
-    pub(crate) fn set_slot(&mut self, placement: Option<SlotDragHandlePlacement>) -> bool {
-        if self.slot == placement {
-            return false;
-        }
-        self.slot = placement;
-        true
-    }
-
     /// Replace the Split Handle set. Returns whether the set changed; unchanged
     /// means every key reuses its existing layer.
     pub(crate) fn replace_splits(&mut self, placements: &[SplitHandlePlacement]) -> bool {
@@ -112,33 +105,21 @@ impl HandlePlan {
     }
 
     pub(crate) fn is_empty(&self) -> bool {
-        self.slot.is_none() && self.splits.is_empty()
-    }
-
-    pub(crate) fn slot(&self) -> Option<&SlotDragHandlePlacement> {
-        self.slot.as_ref()
+        self.splits.is_empty()
     }
 
     pub(crate) fn splits(&self) -> impl Iterator<Item = &SplitHandlePlacement> {
         self.splits.values()
     }
 
-    pub(crate) fn handle_count(&self) -> usize {
-        usize::from(self.slot.is_some()) + self.splits.len()
-    }
-
     /// The engine-space rectangles the input shape installs: interactive
     /// handles only. Bands, drag outlines and the maximized border are never
     /// part of it.
     pub(crate) fn input_rects(&self) -> Vec<Rect> {
-        let mut rects = Vec::with_capacity(self.handle_count());
-        if let Some(slot) = &self.slot {
-            rects.push(slot.handle_rect);
-        }
-        for split in self.splits.values() {
-            rects.push(split.handle_rect);
-        }
-        rects
+        self.splits
+            .values()
+            .map(|split| split.handle_rect)
+            .collect()
     }
 }
 
@@ -338,10 +319,6 @@ struct UnderlayPanel {
     shape: Rc<ShapeState>,
     handles_enabled: bool,
     layers: BTreeMap<BackdropSurfaceKey, PanelLayer>,
-    /// The pill layer is created once and only hidden between presentations.
-    slot_layer: Option<objc2::rc::Retained<CALayer>>,
-    slot: Option<SlotDragHandlePlacement>,
-    slot_drawn: bool,
     splits: BTreeMap<SplitHandleKey, SplitHandlePlacement>,
     split_layers: BTreeMap<SplitHandleKey, objc2::rc::Retained<CALayer>>,
 }
@@ -539,22 +516,6 @@ impl SystemUnderlay {
 
     // ---- Handle input (the `InteractionPresenting` half of the panel). ----
 
-    /// Present the Slot Drag Handle for one Space. `None` hides it; the panel
-    /// stays resident.
-    pub fn update_slot_drag_handle_for_space(
-        &mut self,
-        space: SpaceId,
-        placement: Option<SlotDragHandlePlacement>,
-    ) {
-        self.active_space = Some(space);
-        let mut handles = self.handles.remove(&space).unwrap_or_default();
-        handles.set_slot(placement);
-        if !handles.is_empty() {
-            self.handles.insert(space, handles);
-        }
-        self.refresh(space, visible_spaces());
-    }
-
     /// Replace one Space's Split Handles.
     pub fn update_split_handles_for_space(
         &mut self,
@@ -568,21 +529,6 @@ impl SystemUnderlay {
             self.handles.insert(space, handles);
         }
         self.refresh(space, visible_spaces());
-    }
-
-    /// Legacy Space-less entry: `Some` can name its Space, `None` hides every
-    /// resident Slot Drag Handle. Other Spaces keep their split handles.
-    pub fn update_slot_drag_handle(&mut self, placement: Option<SlotDragHandlePlacement>) {
-        match placement {
-            Some(placement) => {
-                self.update_slot_drag_handle_for_space(placement.space_id, Some(placement));
-            }
-            None => {
-                for space in self.handles.keys().copied().collect::<Vec<_>>() {
-                    self.update_slot_drag_handle_for_space(space, None);
-                }
-            }
-        }
     }
 
     /// Pause, tiling-off or Stage Manager: drop every handle layer and clear
@@ -884,9 +830,6 @@ impl UnderlayPanel {
             shape,
             handles_enabled,
             layers: BTreeMap::new(),
-            slot_layer: None,
-            slot: None,
-            slot_drawn: false,
             splits: BTreeMap::new(),
             split_layers: BTreeMap::new(),
         })
@@ -944,7 +887,7 @@ impl UnderlayPanel {
     }
 
     fn handle_layer_count(&self) -> usize {
-        usize::from(self.slot_drawn) + self.split_layers.len()
+        self.split_layers.len()
     }
 
     /// Apply the desired band and handle state: drop vanished keys, reuse the
@@ -1026,41 +969,10 @@ impl UnderlayPanel {
         presentation: InteractionPresentationSpec,
     ) -> Result<(), UnderlayError> {
         let z = handle_z(self.layers.len(), presentation.handle_layer_z);
-        // Slot Drag Handle: the layer is created once and hidden between
-        // presentations.
-        if self.handles_enabled {
-            match handles.slot() {
-                Some(placement) => {
-                    let layer = match &self.slot_layer {
-                        Some(layer) => objc2::rc::Retained::clone(layer),
-                        None => {
-                            let spec = presentation.slot_drag_handle;
-                            let layer =
-                                pill_layer(spec.fill_color, spec.fill_alpha, spec.corner_radius, z);
-                            self.root.addSublayer(&layer);
-                            self.slot_layer = Some(objc2::rc::Retained::clone(&layer));
-                            layer
-                        }
-                    };
-                    layer.setZPosition(z);
-                    layer.setHidden(false);
-                    self.slot = Some(placement.clone());
-                    self.slot_drawn = true;
-                }
-                None => {
-                    if let Some(layer) = &self.slot_layer {
-                        layer.setHidden(true);
-                    }
-                    self.slot = None;
-                    self.slot_drawn = false;
-                }
-            }
-        } else {
-            self.slot = None;
-            self.slot_drawn = false;
-        }
 
-        // Split Handles: same reuse rules as bands, keyed by the boundary.
+        // Split Handles: same reuse rules as bands, keyed by the boundary. The
+        // Slot Drag Handle is not a member here: it lives in the Floating
+        // Overlay with its hover-gated input shape (ADR-0043, ticket 02).
         let active: BTreeMap<SplitHandleKey, SplitHandlePlacement> = if self.handles_enabled {
             handles
                 .splits()
@@ -1090,7 +1002,7 @@ impl UnderlayPanel {
         }
         for key in active.keys() {
             if !self.split_layers.contains_key(key) {
-                let layer = pill_layer(
+                let layer = super::interaction_input::handle_pill_layer(
                     PresentationColor::Label,
                     presentation.handle_thumb_alpha,
                     presentation.handle_corner_radius,
@@ -1111,11 +1023,6 @@ impl UnderlayPanel {
     fn place_handles(&self, presentation: InteractionPresentationSpec) {
         if !self.handles_enabled {
             return;
-        }
-        if self.slot_drawn
-            && let (Some(layer), Some(placement)) = (&self.slot_layer, &self.slot)
-        {
-            place_layer(layer, self.layer_frame(placement.handle_rect));
         }
         for (key, placement) in &self.splits {
             if let Some(layer) = self.split_layers.get(key) {
@@ -1140,11 +1047,6 @@ impl UnderlayPanel {
         for (_, layer) in std::mem::take(&mut self.layers) {
             self.remove_layer(layer);
         }
-        if let Some(layer) = self.slot_layer.take() {
-            layer.removeFromSuperlayer();
-        }
-        self.slot = None;
-        self.slot_drawn = false;
         for (_, layer) in std::mem::take(&mut self.split_layers) {
             layer.removeFromSuperlayer();
         }
@@ -1157,8 +1059,6 @@ impl UnderlayPanel {
     /// Input is unavailable: stop drawing handles and let every click through.
     fn disable_handles(&mut self) {
         self.handles_enabled = false;
-        self.slot = None;
-        self.slot_drawn = false;
         for (_, layer) in std::mem::take(&mut self.split_layers) {
             layer.removeFromSuperlayer();
         }
@@ -1358,24 +1258,6 @@ pub(crate) fn split_handle_pill_rect(
     }
 }
 
-fn pill_layer(
-    color: PresentationColor,
-    alpha: f64,
-    corner_radius: f64,
-    z: f64,
-) -> objc2::rc::Retained<CALayer> {
-    let layer = CALayer::new();
-    layer.setBackgroundColor(Some(
-        &super::presentation::color(color)
-            .colorWithAlphaComponent(alpha)
-            .CGColor(),
-    ));
-    layer.setCornerRadius(corner_radius);
-    layer.setMasksToBounds(true);
-    layer.setZPosition(z);
-    layer
-}
-
 #[cfg(test)]
 mod tests {
     use super::{
@@ -1384,8 +1266,8 @@ mod tests {
     };
     use spool_domain::{
         BackdropColor, BackdropPresentationSpec, BackdropState, BackdropSurface,
-        BackdropSurfaceKey, InteractionPresentationSpec, NodeId, Rect, SlotDragHandlePlacement,
-        SpaceId, SplitHandlePlacement, SplitOrientation, WindowId,
+        BackdropSurfaceKey, InteractionPresentationSpec, NodeId, Rect, SplitHandlePlacement,
+        SplitOrientation, WindowId,
     };
 
     fn surface(key: BackdropSurfaceKey, state: BackdropState, rect: Rect) -> BackdropSurface {
@@ -1403,17 +1285,6 @@ mod tests {
             BackdropState::Focus,
             rect,
         )
-    }
-
-    fn slot(rect: Rect) -> SlotDragHandlePlacement {
-        SlotDragHandlePlacement {
-            space_id: SpaceId(3),
-            source_slot: 0,
-            source_window: WindowId(1),
-            slot_rect: Rect::new(rect.origin.x, rect.origin.y, 400.0, 300.0),
-            handle_rect: rect,
-            visible_rects: Vec::new(),
-        }
     }
 
     fn placement(orientation: SplitOrientation, handle: Rect) -> SplitHandlePlacement {
@@ -1717,13 +1588,11 @@ mod tests {
     // ---- Handle planning and input shape. ----
 
     #[test]
-    fn the_input_shape_is_exactly_the_handle_rectangles() {
+    fn the_input_shape_is_exactly_the_split_handle_rectangles() {
         let mut handles = HandlePlan::default();
-        let slot_rect = Rect::new(10.0, 20.0, 24.0, 18.0);
         let split_rect = Rect::new(200.0, 30.0, 8.0, 64.0);
-        handles.set_slot(Some(slot(slot_rect)));
         handles.replace_splits(&[placement(SplitOrientation::Horizontal, split_rect)]);
-        assert_eq!(handles.input_rects(), vec![slot_rect, split_rect]);
+        assert_eq!(handles.input_rects(), vec![split_rect]);
 
         // A band over the same Space never joins the shape, even though the
         // panel frame must cover it.
@@ -1739,16 +1608,17 @@ mod tests {
     }
 
     #[test]
-    fn no_handles_produce_no_input_rectangles() {
+    fn no_split_handles_produce_no_input_rectangles() {
         let mut handles = HandlePlan::default();
         assert!(handles.is_empty());
         assert_eq!(handles.input_rects(), Vec::new());
-        assert!(handles.set_slot(Some(slot(Rect::new(0.0, 0.0, 24.0, 18.0)))));
-        assert!(!handles.set_slot(Some(slot(Rect::new(0.0, 0.0, 24.0, 18.0)))));
-        assert_eq!(handles.handle_count(), 1);
+        let split = placement(SplitOrientation::Horizontal, Rect::new(0.0, 0.0, 8.0, 64.0));
+        assert!(handles.replace_splits(std::slice::from_ref(&split)));
+        assert!(!handles.replace_splits(std::slice::from_ref(&split)));
+        assert_eq!(handles.input_rects(), vec![split.handle_rect]);
         let mut clears = HandlePlan::default();
-        clears.set_slot(Some(slot(Rect::new(0.0, 0.0, 24.0, 18.0))));
-        clears.set_slot(None);
+        clears.replace_splits(std::slice::from_ref(&split));
+        clears.replace_splits(&[]);
         assert!(clears.is_empty());
         assert_eq!(clears.input_rects(), Vec::new());
     }
@@ -1759,11 +1629,11 @@ mod tests {
         let split = placement(SplitOrientation::Vertical, Rect::new(10.0, 10.0, 64.0, 8.0));
         assert!(handles.replace_splits(std::slice::from_ref(&split)));
         assert!(!handles.replace_splits(std::slice::from_ref(&split)));
-        assert_eq!(handles.handle_count(), 1);
+        assert_eq!(handles.input_rects(), vec![split.handle_rect]);
     }
 
     #[test]
-    fn a_handle_outside_every_band_expands_the_panel_frame() {
+    fn a_split_handle_outside_every_band_expands_the_panel_frame() {
         let presentation = BackdropPresentationSpec::default();
         let mut plan = UnderlayPlan::default();
         plan.replace(
@@ -1771,19 +1641,25 @@ mod tests {
             &[focus(1, Rect::new(100.0, 100.0, 200.0, 100.0))],
         );
         let mut handles = HandlePlan::default();
-        handles.set_slot(Some(slot(Rect::new(500.0, 400.0, 24.0, 18.0))));
+        handles.replace_splits(&[placement(
+            SplitOrientation::Horizontal,
+            Rect::new(500.0, 400.0, 8.0, 64.0),
+        )]);
         assert_eq!(
             panel_frame(&plan, &handles),
-            Some(Rect::new(100.0, 100.0, 424.0, 318.0)),
+            Some(Rect::new(100.0, 100.0, 408.0, 364.0)),
             "the panel must grow to draw a handle that no band contains"
         );
 
         // A Space with only handles still needs a panel; without either, none.
         let mut handles_only = HandlePlan::default();
-        handles_only.set_slot(Some(slot(Rect::new(5.0, 6.0, 24.0, 18.0))));
+        handles_only.replace_splits(&[placement(
+            SplitOrientation::Vertical,
+            Rect::new(5.0, 6.0, 64.0, 8.0),
+        )]);
         assert_eq!(
             panel_frame(&UnderlayPlan::default(), &handles_only),
-            Some(Rect::new(5.0, 6.0, 24.0, 18.0))
+            Some(Rect::new(5.0, 6.0, 64.0, 8.0))
         );
         assert_eq!(
             panel_frame(&UnderlayPlan::default(), &HandlePlan::default()),

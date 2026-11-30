@@ -752,8 +752,16 @@ where
                         .map(PointerCursor::for_handle)
                 })
                 .or_else(|| {
+                    // ADR-0043 §5 (ticket 02): the handle's cursor follows the
+                    // reveal verdict, not the raw placement rectangle. A
+                    // hidden handle gives no directional cursor, so leaving
+                    // the visible region restores the arrow instead of
+                    // sticking to the open hand.
                     self.current_slot_drag_handle_placement()
-                        .filter(|placement| placement.handle_rect.contains(point))
+                        .filter(|_| {
+                            self.slot_handle_hover.presents()
+                                && self.slot_handle_hover.contains(point)
+                        })
                         .map(|_| PointerCursor::OpenHand)
                 })
                 .unwrap_or(PointerCursor::Arrow)

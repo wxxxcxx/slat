@@ -230,7 +230,6 @@ impl ProbeCase {
         )
     }
 }
-
 /// Read-only or write Space topology requests used by the runner's preflight.
 ///
 /// `State` is the runner preflight's evidence read. `Switch` is a manual test
@@ -365,7 +364,7 @@ use hotkey_probes::probe_global_hotkeys;
 use interaction_probes::{
     center, fact_kind, post_mouse_pair_async, probe_interactive_latency, probe_mouse_monitors,
     probe_native_input_pass_through, probe_slot_drag_swap, probe_split_handle_profile_lifecycle,
-    pump_main_loop, retry_settled, verify_underlay_contract,
+    pump_main_loop, retry_settled, verify_overlay_slot_contract, verify_underlay_contract,
 };
 use reconcile::probe_manual_reconcile;
 use restore_probes::{
@@ -953,14 +952,15 @@ fn run_probe(case: Option<ProbeCase>) -> Result<ProbeOutcome, ProbeFailure> {
     let marker = MainThreadMarker::new()
         .ok_or_else(|| ProbeFailure::Failed("system probe must run on the main thread".into()))?;
 
-    // The Underlay contract's `NSWindow.windowNumber(at:)` hit tests only run
-    // geometrically while this process is frontmost, and the fixture activates
-    // its helper below. Prove the contract here, before that activation:
-    // `verify_underlay_contract` activates the probe, refuses to read the
-    // WindowServer unless it really is frontmost, and hands activation back
+    // The Underlay and Overlay-slot contracts' `NSWindow.windowNumber(at:)`
+    // hit tests only run geometrically while this process is frontmost, and
+    // the fixture activates its helper below. Prove the contracts here, before
+    // that activation: they activate the probe, refuse to read the
+    // WindowServer unless it really is frontmost, and hand activation back
     // before the helper takes the front.
     if case.is_some_and(ProbeCase::uses_underlay_contract) {
         verify_underlay_contract()?;
+        verify_overlay_slot_contract()?;
     }
 
     let root = std::env::temp_dir().join(format!(

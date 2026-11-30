@@ -19859,11 +19859,23 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
 
     let chain_before = current_view(&host.engine).window_chain().window_ids();
     let writes_before = world.borrow().interactive_writes;
+
+    // ADR-0043 §5: the ordinary hover cursor exists only while the handle is
+    // revealed. Drive the reveal machine directly — a pointer move into the
+    // visible difference, then one advance through the enter delay — instead
+    // of through `on_tick`, whose session-window poll would re-adopt the
+    // second live window into this test's single-window tree.
     let handle = slot_drag_handle(&host);
     let handle_center = Point::new(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     );
+    let hover_at = Instant::now();
+    host.slot_handle_hover
+        .adopt_region(vec![handle.handle_rect], true, hover_at);
+    host.slot_handle_hover
+        .advance(hover_at + spool_domain::SLOT_DRAG_HANDLE_ENTER_DELAY);
+    host.slot_handle_hover.take_verdict_flip();
 
     host.on_pointer_event(PointerEvent::MouseDown {
         modifiers: spool_domain::KeyModifiers::empty(),
@@ -19888,7 +19900,7 @@ fn slot_drag_without_a_target_cancels_and_reopens_the_gate() {
     assert_eq!(
         interaction.events.borrow().last().map(String::as_str),
         Some("cursor:OpenHand"),
-        "an invalid release over the Handle restores its ordinary hover cursor"
+        "an invalid release over the revealed Handle restores its hover cursor"
     );
     assert!(!last_backdrop_has_drag_state(&world));
 }

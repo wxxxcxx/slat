@@ -243,6 +243,20 @@ pub(crate) fn ensure_supported_with_diagnostics(
     result
 }
 
+/// The probe's conclusion as a plain `bool`, recording the one-time
+/// conclusion when a diagnostics sink is attached. The composition root uses
+/// this to fail the Slot Drag Handle closed when the private shape is not
+/// available.
+pub(crate) fn ensure_supported_with_diagnostics_or_none(
+    marker: MainThreadMarker,
+    diagnostics: Option<&dyn spool_domain::DiagnosticsReporting>,
+) -> bool {
+    match diagnostics {
+        Some(diagnostics) => ensure_supported_with_diagnostics(marker, diagnostics).is_ok(),
+        None => ensure_supported(marker).is_ok(),
+    }
+}
+
 /// Record the capability conclusion exactly as the daemon's `desktop` category
 /// receives it. Separated from the live probe so the payload is deterministic.
 fn record_capability(

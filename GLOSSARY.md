@@ -324,20 +324,24 @@ ADR-0015 的历史 UI 契约，已由 ADR-0020 废止。当前交互以 Slot 为
 _避免_：原生 drag-to-swap、拖拽移动、Drop Zone、drag-to-insert
 
 **Slot Drag Handle（槽位拖动把手）**：
-挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个 layer，placement 随该 Space 的聚焦平铺 Slot 变化；当前 Space 没有平铺焦点时 layer 隐藏，overlay 保留。
+挂在聚焦平铺 Slot 上的 Spool 自有控件，是 Slot Drag 的唯一入口。它接收属于自己的按下与拖动，不把普通窗口标题栏或应用内容拖动解释为 Slot Drag。它是所属 Space 的 **Interaction Overlay** 里的一个常驻 layer，placement 随该 Space 的聚焦平铺 Slot 变化；可见性由 daemon 侧 hover 显现状态机控制——指针进入把手的可见差集（placement 减去更高 z 序窗口，见 **Visible Difference**）并停过 enter delay 才显现，离开过 exit delay 后隐藏；完全被盖住时差集为空，把手保持隐藏（ADR-0043）。
 
 **Interaction Overlay（交互 overlay）**：
-每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的 Split Handle、
-Slot Drag Handle、拖动轮廓与最大化边框。窗口以 Space 为键常驻，`can_join_all_spaces = false`，
-Space 显隐由 macOS 管理；布局变化只增删/移动 `CALayer`，拖动不创建窗口。全局暂停、tiling off
-与 Stage Manager 暂停只清空 layer 与输入形状，窗口保持 ordered-in；只有 Known Space 集合收缩
-或 daemon 停止才销毁。见 ADR-0028 的阶段 1 修订与 `.scratch/overlay-composition/spec.md`。
+每个 Known Space 一个的常驻 Floating 全屏非激活 panel，承载该 Space 的拖动轮廓与
+Slot Drag Handle；Split Handle 与背景带属于 BelowNormal 的 **Underlay panel**
+（ADR-0038；ADR-0043 修订：Slot Drag Handle 因系统性遮挡回 Overlay，Split Handle 留守）。
+窗口以 Space 为键常驻，`can_join_all_spaces = false`，Space 显隐由 macOS 管理；布局变化只
+增删/移动 `CALayer`，拖动不创建窗口。全局暂停、tiling off 与 Stage Manager 暂停只清空 layer
+与输入形状，窗口保持 ordered-in；只有 Known Space 集合收缩或 daemon 停止才销毁。
+见 ADR-0028 的阶段 1 修订与 `.scratch/overlay-composition/spec.md`。
 
 **Input Shape（输入形状）**：
-Interaction Overlay 的可交互区域，等于当前 Space 全部可交互把手矩形（Slot Drag Handle +
-每个 Split Handle）的静态并集，使用窗口局部、左上原点、points、`y` 向下的坐标。并集之外的
-像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、最大化边框）永不进入。
-私有 `SLSSetWindowEventShape` 不可用时没有 overlay（fail closed）。拖动期间形状保持开始时的并集。
+一个交互 panel 的可交互区域，使用窗口局部、左上原点、points、`y` 向下的坐标。Underlay
+panel 的形状等于当前 Space 每个 Split Handle 矩形的静态并集；Interaction Overlay 的形状
+只在 Slot Drag Handle 显现时装入它的**可见差集**矩形集合，隐藏时为空（整窗穿透）。
+并集/差集之外的像素对 WindowServer 透明，点击落到下面的真实窗口；纯绘制层（拖动轮廓、
+最大化边框）永不进入。私有 `SLSSetWindowEventShape` 不可用时把手 fail closed（不显现、
+不装形状）。拖动期间形状保持 mouse down 时的冻结集（ADR-0029，ADR-0043 §4）。
 
 **Resident Handle Window（常驻把手窗口）**：
 Split Handle 与 Slot Drag Handle 的历史生命周期模型，阶段 1 后由 **Interaction Overlay**
