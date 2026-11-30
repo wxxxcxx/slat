@@ -78,21 +78,32 @@ impl NativeAnim {
         route: AnimationRoute,
     ) -> PresentationDecision {
         if let Some(flight) = self.flights.get(&window_id) {
-            if flight.target == to
-                && flight.phase == FlightPhase::Completed
-                && flight.intent == FlightIntent::Land
-                && self.landing_queue.contains(&window_id)
-            {
-                // The landing for this exact target is already queued.
-                return PresentationDecision::Hold;
-            }
-            if flight.target == to && flight.phase != FlightPhase::Queued {
+            if flight.target == to && flight.phase == FlightPhase::Completed {
+                // The stand-in already sits at the target. A hover flight
+                // (retargeted while a third window blocked the container)
+                // upgrades to a landing once the fresh route says the target
+                // fits again; no AppKit work is needed for that.
+                if flight.intent == FlightIntent::Hover
+                    && route == AnimationRoute::StandInFlightWithLanding
+                {
+                    if let Some(flight) = self.flights.get_mut(&window_id) {
+                        flight.intent = FlightIntent::Land;
+                    }
+                    self.landing_queue.push_back(window_id);
+                }
                 // Same target: the flight or the landing still owns this
                 // window; nothing to do this pass.
                 return PresentationDecision::Hold;
             }
+            if flight.target == to && flight.phase != FlightPhase::Queued {
+                // Same target mid-flight: nothing to do this pass.
+                return PresentationDecision::Hold;
+            }
             // Retarget (or re-issue a queued flight): the platform cancels
             // the old animation before starting the new one (ADR-0044 §2).
+            // A landing queued by the previous episode is obsolete — the new
+            // flight re-queues on completion.
+            self.landing_queue.retain(|id| *id != window_id);
             self.claims.insert(window_id, (to, intent_for(route)));
             return PresentationDecision::Begin {
                 from: flight.target,
@@ -177,9 +188,16 @@ impl NativeAnim {
     }
 
     /// The engine loop boundary's landing outcome (ADR-0044 §4): a refused
-    /// landing keeps the stand-in at the target and retries on later passes.
+    /// landing keeps the stand-in at the target and hands the window back to
+    /// the passes. The flight drops so the next pass re-routes from live
+    /// facts (the parked real window reads offscreen, so the settled pass
+    /// writes it directly — the exact convergence the legacy timeline
+    /// produced); the cover stays up until that write lands.
     pub fn notify_landing_outcome(&mut self, window_id: WindowId, landed: bool) {
-        if landed {
+        if !landed {
+            self.flights.remove(&window_id);
+            self.landing_queue.retain(|id| *id != window_id);
+        } else {
             self.flights.remove(&window_id);
         }
     }
@@ -356,25 +374,34 @@ mod tests {
     }
 
     #[test]
-    fn refused_landing_keeps_stand_in_at_target_and_requeues() {
+    fn refused_landing_drops_the_flight_and_the_next_pass_reroutes_fresh() {
         let from = rect(0.0, 0.0, 100.0, 100.0);
         let to = rect(200.0, 0.0, 100.0, 100.0);
         let mut native = park_flight_to(WindowId(4), from, to);
         let _ = native.pending_stand_in_flights();
         let _ = native.notify_animation_completed(WindowId(4));
-
-        // The landing write is refused: the stand-in stays at the target and
-        // the next pass re-queues the landing (ADR-0044 §4).
-        native.notify_landing_outcome(WindowId(4), false);
-        assert!(native.flight(WindowId(4)).is_some());
-        let decision = native.decide(WindowId(4), Some(from), to, AnimationRoute::ParkPath);
-        assert_eq!(decision, PresentationDecision::Hold);
         assert_eq!(
-            native.advance().expect("re-queued landing"),
+            native.advance().expect("landing request"),
             AnimationTick {
                 window_id: WindowId(4),
                 rect: to,
                 finished: true,
+            }
+        );
+
+        // The landing write is refused: the stand-in stays at the target and
+        // the flight drops, so the next pass re-routes from live facts — the
+        // parked real window reads offscreen and the settled pass writes it
+        // directly (ADR-0044 §4, the legacy convergence).
+        native.notify_landing_outcome(WindowId(4), false);
+        assert!(native.flight(WindowId(4)).is_none());
+        assert!(native.is_idle());
+        let decision = native.decide(WindowId(4), Some(from), to, AnimationRoute::ParkPath);
+        assert_eq!(
+            decision,
+            PresentationDecision::Begin {
+                from,
+                running: false
             }
         );
     }
@@ -475,5 +502,76 @@ mod tests {
         assert_eq!(native.advance().unwrap().window_id, WindowId(11));
         assert_eq!(native.advance().unwrap().window_id, WindowId(10));
         assert!(native.advance().is_none());
+    }
+
+    #[test]
+    fn retarget_drops_the_stale_landing_request() {
+        let from = rect(0.0, 0.0, 100.0, 100.0);
+        let to_a = rect(200.0, 0.0, 100.0, 100.0);
+        let to_b = rect(400.0, 0.0, 100.0, 100.0);
+        let mut native = park_flight_to(WindowId(12), from, to_a);
+        let _ = native.pending_stand_in_flights();
+        assert_eq!(
+            native.notify_animation_completed(WindowId(12)),
+            CompletionDisposition::Land
+        );
+
+        // A pass retargets before the boundary drains the landing: the old
+        // landing request is obsolete. Without the cleanup the next boundary
+        // would land the real window at the newest target while the
+        // retargeted flight has only just started (mid-flight landing).
+        let decision = native.decide(WindowId(12), Some(from), to_b, AnimationRoute::ParkPath);
+        assert!(matches!(decision, PresentationDecision::Begin { .. }));
+        native.began(&[begin(WindowId(12), to_a, to_b)]);
+        assert!(native.advance().is_none());
+
+        // The new flight completes and lands once, at the newest target.
+        let _ = native.pending_stand_in_flights();
+        assert_eq!(
+            native.notify_animation_completed(WindowId(12)),
+            CompletionDisposition::Land
+        );
+        let tick = native.advance().expect("one landing for the new flight");
+        assert_eq!(tick.window_id, WindowId(12));
+        assert_eq!(tick.rect, to_b);
+        assert!(native.advance().is_none());
+    }
+
+    #[test]
+    fn completed_hover_lands_when_the_target_fits_again() {
+        let from = rect(0.0, 0.0, 100.0, 100.0);
+        let to = rect(200.0, 0.0, 100.0, 100.0);
+        let mut native = NativeAnim::default();
+        // A stand-in-start flight whose target does not fit ends hover-only:
+        // the stand-in carries the window at the target, no identity switch.
+        native.decide(WindowId(13), None, to, AnimationRoute::StandInFlight);
+        native.began(&[begin(WindowId(13), from, to)]);
+        let _ = native.pending_stand_in_flights();
+        assert_eq!(
+            native.notify_animation_completed(WindowId(13)),
+            CompletionDisposition::Hold
+        );
+
+        // While the container stays blocked, the completed flight holds.
+        let decision = native.decide(WindowId(13), None, to, AnimationRoute::StandInFlight);
+        assert!(matches!(decision, PresentationDecision::Hold));
+        assert!(native.advance().is_none());
+
+        // The blocking window moves away: the fresh route flips to
+        // StandInFlightWithLanding and the completed hover upgrades to a
+        // landing — no AppKit work, the stand-in already sits at the target.
+        let decision = native.decide(
+            WindowId(13),
+            None,
+            to,
+            AnimationRoute::StandInFlightWithLanding,
+        );
+        assert!(matches!(decision, PresentationDecision::Hold));
+        let tick = native.advance().expect("the upgrade queued the landing");
+        assert_eq!(tick.window_id, WindowId(13));
+        assert_eq!(tick.rect, to);
+        assert!(tick.finished);
+        native.notify_landing_outcome(WindowId(13), true);
+        assert!(native.is_idle());
     }
 }
