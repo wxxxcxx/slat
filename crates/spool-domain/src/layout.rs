@@ -1715,6 +1715,76 @@ fn apply_settled_preview(
 /// the strategy hands to its animation state are covered and parked instead
 /// of written, and the caller receives the `TransitionBegin`s to hand back
 /// through [`LayoutPresentation::began`].
+/// One ordinary write for a changed settled window (ADR-0044 §1): the
+/// size→pos→size protocol is unchanged — only the write intent differs. An
+/// `Animated` intent leaves the enhanced-UI no-animation guard off so the
+/// application tweens the frame over its measured bound, and stamps the
+/// report's transition kind so the engine host arms the bounded
+/// reconciliation exemption around the tween (ADR-0044 §4).
+#[allow(clippy::too_many_arguments)]
+fn write_changed_window(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    title: Option<&str>,
+    reason: LayoutWindowReason,
+    mismatch_retry: Option<MismatchRetryContext>,
+    transition: FrameTransition,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    report: &mut LayoutPassReport,
+) {
+    if let Some(mismatch) = mismatch_retry {
+        report_frame_mismatch(
+            diagnostics,
+            window_id,
+            effect,
+            mismatch.live_frame,
+            mismatch.limits,
+            mismatch.streak,
+            report,
+        );
+    }
+    report.writes += 1;
+    report.written_windows.push(window_id);
+    let result = apply_effect(
+        window_id,
+        WriteIntent {
+            title,
+            kind: transition.kind,
+        },
+        effect,
+        writer,
+        diagnostics,
+        standins,
+        report,
+    );
+    let accepted = result.is_ok();
+    let status = match result {
+        Ok(()) => {
+            report.accepted_windows.push(window_id);
+            LayoutWindowStatus::Written(reason)
+        }
+        Err(error) => LayoutWindowStatus::Rejected {
+            reason: LayoutWindowReason::WriteRefused,
+            error: error.to_string(),
+        },
+    };
+    report.window_results.push(LayoutWindowReport {
+        window_id,
+        transition,
+        status,
+    });
+    // The gate reads the remembered effect the preview saw: the landing has
+    // not touched this window's record yet.
+    let keeps_parked_proxy =
+        !accepted && memory.parks_real_window(window_id) && !effect.parks_real_window();
+    if !keeps_parked_proxy {
+        memory.record_applied(window_id, effect);
+    }
+}
+
 pub fn apply_settled_preview_with_transitions(
     preview: SettledPreview,
     writer: &dyn WindowWriting,
@@ -1826,55 +1896,42 @@ pub fn apply_settled_preview_with_transitions(
                     }
                 }
                 PresentationDecision::Write => {
-                    if let Some(mismatch) = mismatch_retry {
-                        report_frame_mismatch(
-                            diagnostics,
-                            window_id,
-                            effect,
-                            mismatch.live_frame,
-                            mismatch.limits,
-                            mismatch.streak,
-                            &mut report,
-                        );
-                    }
-                    report.writes += 1;
-                    report.written_windows.push(window_id);
-                    let result = apply_effect(
+                    write_changed_window(
                         window_id,
-                        WriteIntent {
-                            title: title.as_deref(),
-                            kind: transition.kind,
-                        },
                         effect,
+                        title.as_deref(),
+                        reason,
+                        mismatch_retry,
+                        transition,
                         writer,
                         diagnostics,
                         standins,
+                        memory,
                         &mut report,
                     );
-                    let accepted = result.is_ok();
-                    let status = match result {
-                        Ok(()) => {
-                            report.accepted_windows.push(window_id);
-                            LayoutWindowStatus::Written(reason)
-                        }
-                        Err(error) => LayoutWindowStatus::Rejected {
-                            reason: LayoutWindowReason::WriteRefused,
-                            error: error.to_string(),
-                        },
-                    };
-                    report.window_results.push(LayoutWindowReport {
+                }
+                PresentationDecision::WriteAnimated => {
+                    // ADR-0044 §1: the same ordinary write with animation
+                    // intent — the platform leaves the enhanced-UI guard off
+                    // so the application tweens, and the stamped transition
+                    // kind arms the bounded reconciliation exemption
+                    // (ADR-0044 §4) in the engine host.
+                    write_changed_window(
                         window_id,
-                        transition,
-                        status,
-                    });
-                    // The gate reads the remembered effect the preview saw: the
-                    // landing has not touched this window's record yet.
-                    let keeps_parked_proxy = !accepted
-                        && memory.parks_real_window(window_id)
-                        && !effect.parks_real_window();
-                    if !keeps_parked_proxy {
-                        memory.record_applied(window_id, effect);
-                    }
+                        effect,
+                        title.as_deref(),
+                        reason,
+                        mismatch_retry,
+                        FrameTransition {
+                            kind: TransitionKind::Animated,
+                            ..transition
+                        },
+                        writer,
+                        diagnostics,
+                        standins,
+                        memory,
+                        &mut report,
+                    );
                 }
             },
             SettledDiffAction::SettleInPlace {
@@ -2389,7 +2446,11 @@ pub fn apply_interactive_preview_with_transitions(
             continue;
         }
         match presentation.decide(window_id, effect, transition.from, &facts, &present) {
-            PresentationDecision::Write => {
+            PresentationDecision::Write | PresentationDecision::WriteAnimated => {
+                // The animation-intent decision (ADR-0044 §1) is a settled
+                // reflow concept; the interactive pass keeps its own write
+                // entry (drag-follow, ticket 03) and never sees the
+                // WindowGone reroute that produces it.
                 write_interactive_entry(
                     window_id,
                     effect,

@@ -194,6 +194,14 @@ impl TimelineAnim {
     pub(crate) fn new(scheduler: TransitionScheduler) -> Self {
         Self { scheduler }
     }
+
+    /// The window's running timeline entry, if any: the same hold state
+    /// [`LayoutPresentation::decide`] reads, exposed for reroute gates that
+    /// must not take a window the timeline already holds parked behind its
+    /// stand-in (ticket 02's direct-write reroute, ADR-0044 §1).
+    pub(crate) fn hold(&self, window_id: WindowId) -> Option<TransitionHold> {
+        self.scheduler.holds().get(&window_id).copied()
+    }
 }
 
 impl LayoutPresentation for TimelineAnim {
@@ -325,6 +333,24 @@ impl LayoutPresentation for CompositePresentation {
         );
         match route {
             AnimationRoute::DirectWrite => {
+                // Ticket 02 (ADR-0044 §1): the WindowGone entry reroutes its
+                // survivor refill to the direct-write path — one ordinary
+                // write with animation intent, no stand-in, no park. The
+                // window must be free: a running timeline holds the real
+                // window parked behind its stand-in (the flight check above
+                // already gave native flights their say), and the on-screen
+                // gate keeps an off-screen leg instant, the park-path gate's
+                // rule applied to the same ends. Every other origin keeps
+                // the legacy timeline verbatim.
+                if pass.origin == spool_domain::PassOrigin::WindowGone
+                    && self.timeline.hold(window_id).is_none()
+                {
+                    let on_screen =
+                        |frame: Rect| spool_domain::frame_is_visible(frame, &[pass.screen_bounds]);
+                    if from.is_some_and(on_screen) && on_screen(to) {
+                        return PresentationDecision::WriteAnimated;
+                    }
+                }
                 self.timeline.decide(window_id, effect, from, pass, present)
             }
             // Park-path begins gate exactly like the timeline's fresh
