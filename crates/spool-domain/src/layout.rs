@@ -1228,33 +1228,11 @@ pub fn apply_maximize_layout(
     report
 }
 
-pub fn apply_layout(
-    tree: &ContainerTree,
-    screen_bounds: Rect,
-    desktop: &dyn WindowReading,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
-) -> LayoutPassReport {
-    let policy = OnScreenTransitionPolicy::new();
-    LayoutPass::new(
-        tree,
-        screen_bounds,
-        desktop,
-        writer,
-        diagnostics,
-        standins,
-        &policy,
-    )
-    .apply(memory)
-}
-
-/// The settled pass split across its two halves with the presentation
-/// strategy (ADR-0042): one preview traversal, then a landing that hands
-/// changed windows over to the chosen [`LayoutPresentation`] instead of
-/// writing them. Pass [`InstantPresentation`] for the plain instant path.
-// The pass signature plus the strategy; the same list apply_layout carries,
+/// The settled pass with the presentation strategy (ADR-0042): one preview
+/// traversal, then a landing that hands changed windows over to the chosen
+/// [`LayoutPresentation`] instead of writing them. Pass
+/// [`InstantPresentation`] for the plain instant path.
+// The pass signature plus the strategy; the same list the plain pass carried,
 // two parameters longer (restore.rs precedent).
 #[allow(clippy::too_many_arguments)]
 pub fn apply_settled_layout_with_transitions(
@@ -1649,11 +1627,14 @@ pub fn transition_decision(
 }
 
 /// Land a settled preview's decisions through the real-window writer. This is
-/// the settled diff's write sink; the presentation sink (ticket 02 onward)
-/// consumes the same entries. The write sequence is the preview's entry order
-/// — exactly the sequence the pre-split pass issued — and the stand-in
-/// prepare/finish of every window still brackets that window's own write.
-pub fn apply_settled_preview(
+/// the settled diff's instant-write sink: the presentation sink (ticket 02
+/// onward) consumes the same entries. The write sequence is the preview's
+/// entry order — exactly the sequence the pre-split pass issued — and the
+/// stand-in prepare/finish of every window still brackets that window's own
+/// write. Internal convenience over
+/// [`apply_settled_preview_with_transitions`] with the instant presentation;
+/// callers with a presentation strategy use that entry directly.
+fn apply_settled_preview(
     preview: SettledPreview,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,
@@ -2893,10 +2874,11 @@ mod tests {
         FrameTransition, LayoutEffect, LayoutMemory, LayoutPass, LayoutWindowReason,
         LayoutWindowStatus, TransitionHold, TransitionKind, TransitionPolicy, WindowTileState,
         apply_interactive_layout, apply_interactive_layout_with_presentation,
-        apply_interactive_preview_with_transitions, apply_layout, apply_maximize_layout,
-        apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
-        land_transition_window, land_transition_window_off_space, maximize_target_rect,
-        preview_interactive_layout, preview_settled_layout, rectangles_within_tolerance,
+        apply_interactive_preview_with_transitions, apply_maximize_layout,
+        apply_settled_layout_with_transitions, apply_settled_preview_with_transitions,
+        calculate_offscreen_rect, evaluate_window_state, land_transition_window,
+        land_transition_window_off_space, maximize_target_rect, preview_interactive_layout,
+        preview_settled_layout, rectangles_within_tolerance,
     };
     use crate::{
         AnimationTick, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel,
@@ -3218,15 +3200,23 @@ mod tests {
     }
 
     fn run(fixture: &mut Fixture, memory: &mut LayoutMemory) -> super::LayoutPassReport {
-        apply_layout(
+        let facts = PassFacts {
+            origin: PassOrigin::Background,
+            screen_bounds: fixture.screen,
+            offscreen_corner: fixture.tree.config.offscreen_corner,
+        };
+        let mut presentation = InstantPresentation;
+        apply_settled_layout_with_transitions(
             &fixture.tree,
-            fixture.screen,
+            facts,
             &fixture.desktop,
             &fixture.writer,
             &fixture.diagnostics,
             &mut fixture.standins,
             memory,
+            &mut presentation,
         )
+        .0
     }
 
     #[test]

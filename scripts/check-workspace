@@ -652,6 +652,7 @@ SYSTEM_PROBE_BINARIES = Path("crates/spool-platform/src/bin")
 WORLD_IMPORT_SEAMS = {
     "set_tree_root": "self.spaces.set_tree_root(",
     "clear_layout_memory": None,
+    "clear_current_space": "self.spaces.clear_current_space(",
 }
 
 

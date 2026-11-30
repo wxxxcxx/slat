@@ -7028,14 +7028,7 @@ fn host_with_a_window_parked_on_the_secondary_display() -> (
     );
     park_too_large(WindowId(2), &world);
     let display = world.borrow().displays[1].visible_frame;
-    let report = host.engine.apply_layout_in_space(
-        SpaceId(9),
-        display,
-        &host.desktop,
-        &host.writer,
-        &host.desktop_diagnostics,
-        host.standins.as_mut(),
-    );
+    let report = run_settled_pass_on_engine(&mut host, Some(SpaceId(9)), display);
     assert_eq!(report.writes, 1, "the oversized window is parked offscreen");
     assert!(host.engine.parks_real_window(WindowId(2)));
     (host, world, diagnostics)
@@ -7094,6 +7087,71 @@ fn unplugging_the_display_that_holds_a_parked_window_reanchors_it_to_a_remaining
             .iter()
             .skip(before)
             .collect::<Vec<_>>()
+    );
+}
+
+/// The engine has no current Space while a display still shows an Owned Known
+/// Space: the active display reports no current Space, only Space 7 is
+/// Visible, and the active-Space read fails. The traversal's own adoption
+/// leaves Space 7 current (ADR-0032 constraint 1's boundary is not crossed —
+/// Space 7 is Visible, so adopting it is fact-backed), but the pass itself
+/// must still run its post-pass tail — echo arming and the deferral
+/// bookkeeping — on the projected state, not skip it.
+#[test]
+fn a_layout_pass_without_a_current_space_still_runs_its_post_pass_tail() {
+    let (mut host, world, _diagnostics) = host_with_state();
+    world.borrow_mut().displays =
+        displays_where_only_one_space_is_visible_and_the_active_display_reports_none(SpaceId(7));
+    world.borrow_mut().fail_active_space = true;
+    host.start();
+    let _ = host.scheduler.take_for_tick();
+    world.borrow_mut().events.borrow_mut().clear();
+    let screen = world.borrow().displays[0].visible_frame;
+
+    // Drop the current Space without touching the Known Spaces: the engine
+    // still owns Space 7's Chain, but no Space is current. The sync below
+    // re-adopts the Visible Space (a fact-backed switch), so the assertions
+    // target the pass mechanics, not the current-Space selection.
+    host.engine.clear_current_space();
+    assert_eq!(host.engine.current_space(), None);
+    // Windows 1 and 2 start at (0,0,100,100) on a 1000x750 display: the spine
+    // targets differ, so the pass has real writes to issue.
+    world.borrow_mut().frames.insert(WindowId(1), screen);
+    world.borrow_mut().frames.insert(WindowId(2), screen);
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert_eq!(
+        host.engine.current_space(),
+        Some(SpaceId(7)),
+        "the traversal adopts the only Visible Space from the fact"
+    );
+
+    // The pass was not skipped: both windows were written and echoes armed.
+    let events = world.borrow().events.borrow().clone();
+    assert!(
+        events.iter().any(|event| event.starts_with("write:")),
+        "the Owned Space's windows are laid out despite no current Space"
+    );
+    assert!(
+        host.layout_geometry_echoes.contains_key(&WindowId(1))
+            && host.layout_geometry_echoes.contains_key(&WindowId(2)),
+        "the post-pass tail arms the write echoes on the empty-report path"
+    );
+
+    // The deferral bookkeeping rides the same tail: an unreadable window of
+    // the next pass defers through it, so the scheduler retries.
+    world.borrow_mut().events.borrow_mut().clear();
+    world.borrow_mut().fail_live_window_for = Some(WindowId(1));
+    host.scheduler.take_for_tick();
+    host.sync_windows(spool_domain::PassOrigin::Background);
+    assert!(
+        host.layout_deferred(),
+        "the empty-report path still marks a deferred write for retry"
+    );
+    assert!(
+        host.scheduler
+            .take_for_tick()
+            .is_some_and(|mark| mark.contains(spool_domain::DirtyReason::LayoutFactsUnreadable)),
+        "the deferral dirties the scheduler through the post-pass tail"
     );
 }
 
@@ -17526,6 +17584,37 @@ fn move_and_resize_echo() -> LayoutGeometryEcho {
     .expect("a move and a resize arm both echo kinds")
 }
 
+/// Run one instant-presentation settled pass over the current (or named)
+/// Known Space of `host`'s engine, the way the daemon's own
+/// `apply_layout_for_directed` does but with the plain instant presentation
+/// instead of the host's strategy. A Space with no state is the empty report.
+fn run_settled_pass_on_engine(
+    host: &mut EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    space: Option<SpaceId>,
+    screen_bounds: Rect,
+) -> spool_domain::LayoutPassReport {
+    let facts = spool_domain::PassFacts {
+        origin: spool_domain::PassOrigin::Background,
+        screen_bounds,
+        offscreen_corner: host.engine.offscreen_corner(),
+    };
+    let Some((tree, memory)) = host.engine.layout_pass_state(space) else {
+        return spool_domain::LayoutPassReport::default();
+    };
+    let mut presentation = spool_domain::InstantPresentation;
+    spool_domain::apply_settled_layout_with_transitions(
+        &tree,
+        facts,
+        &host.desktop,
+        &host.writer,
+        &host.desktop_diagnostics,
+        host.standins.as_mut(),
+        memory,
+        &mut presentation,
+    )
+    .0
+}
+
 #[test]
 fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
     let (mut host, world, _) = host_with_state();
@@ -17545,13 +17634,7 @@ fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
         );
     }
 
-    let report = host.engine.apply_layout(
-        screen,
-        &host.desktop,
-        &host.writer,
-        &host.desktop_diagnostics,
-        host.standins.as_mut(),
-    );
+    let report = run_settled_pass_on_engine(&mut host, None, screen);
     assert!(!report.window_results.is_empty());
     assert!(
         report
@@ -17579,13 +17662,7 @@ fn a_settled_tiled_write_stays_instant_and_a_park_keeps_the_instant_port() {
         WindowId(1),
         Rect::new(screen.origin.x - 500.0, screen.origin.y, 200.0, 150.0),
     );
-    let report = host.engine.apply_layout(
-        screen,
-        &host.desktop,
-        &host.writer,
-        &host.desktop_diagnostics,
-        host.standins.as_mut(),
-    );
+    let report = run_settled_pass_on_engine(&mut host, None, screen);
     assert!(
         report
             .window_results
