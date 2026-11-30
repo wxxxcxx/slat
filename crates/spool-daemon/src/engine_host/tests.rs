@@ -4153,9 +4153,8 @@ fn move_and_resize_facts_still_reconcile_instantly() {
         WindowFactChange::Moved(WindowId(2)),
         WindowFactChange::Resized(WindowId(2)),
     ] {
-        let mut scenario = scripted_scenario(&[1, 2]);
+        let scenario = scripted_scenario(&[1, 2]);
         let writer = scenario.writer.clone();
-        let diagnostics = scenario.diagnostics.clone();
         let desktop_state = scenario.desktop.state();
         let standins = RecordingEngineStandIns::default();
         let mut host = host_with_scripted_config(
@@ -9171,22 +9170,6 @@ fn scripted_first_handle_point(
         handle.handle_rect.origin.x + handle.handle_rect.size.width / 2.0,
         handle.handle_rect.origin.y + handle.handle_rect.size.height / 2.0,
     )
-}
-
-/// The last frame a `Place` write gave a window up to `end` (exclusive).
-fn last_place_frame(
-    writes: &[spool_testkit::ScriptedWrite],
-    window_id: WindowId,
-    end: usize,
-) -> Rect {
-    writes[..end]
-        .iter()
-        .rev()
-        .find(|write| {
-            write.window_id == window_id && write.kind == spool_testkit::ScriptedWriteKind::Place
-        })
-        .and_then(|write| write.frame)
-        .expect("the layout wrote the window's frame")
 }
 
 /// 票 06: the handle pill tracks the cursor tick for tick — including the
@@ -31227,7 +31210,6 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let scenario = scripted_scenario(&[1, 2, 3]);
     let writer = scenario.writer.clone();
     let standins = RecordingEngineStandIns::default();
-    let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_config(
         scenario,
         pinned_transition_mechanism_config(),
