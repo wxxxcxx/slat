@@ -7,6 +7,7 @@ use crate::{
     WindowLimits, WindowReading, WindowWriteError, WindowWriting,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::time::{Duration, Instant};
 
 pub const ORIGIN_TOLERANCE: f64 = 1.0;
 pub const SIZE_TOLERANCE: f64 = 2.0;
@@ -26,6 +27,18 @@ pub enum TransitionKind {
     Instant,
     Animated,
 }
+
+/// The bounded reconciliation exemption window around an animation-intent
+/// write (ticket 02, ADR-0044 §4). The application tweens the frame over its
+/// measured bound — 0.27s at the slowest of the four spike apps (Ghostty,
+/// Chrome, Safari, Finder; `.scratch/native-anim-spike/conclusions.md`) —
+/// while its accessibility readback already reports the target, so every
+/// geometry echo and Fix A's compositor cross-check inside this window are
+/// absorbed instead of judged, and both resume when it expires. The value is
+/// the measured upper bound plus margin for scheduling jitter and slower
+/// machines. It is a reconciliation correctness envelope, not a user
+/// preference: a fixed constant, deliberately not configuration.
+pub const LAYOUT_TRANSITION_ECHO_EXEMPTION: Duration = Duration::from_millis(400);
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct FrameTransition {
@@ -454,6 +467,12 @@ pub struct LayoutMemory {
     /// the effect it confirmed: a confirmation covers only the write it
     /// followed, so it is keyed by effect and reset by every write.
     compositor_confirmed: HashMap<WindowId, LayoutEffect>,
+    /// Deadlines until which a window's compositor cross-check is exempt
+    /// (ticket 02, ADR-0044 §4): the window was written with animation
+    /// intent and the application may still be tweening the frame, so the
+    /// cross-check waits until the deadline passes, then judges the settled
+    /// frame. The daemon owns the clock; the constant is the domain's.
+    tween_exemptions: BTreeMap<WindowId, Instant>,
 }
 
 impl LayoutMemory {
@@ -462,6 +481,7 @@ impl LayoutMemory {
         self.window_facts.clear();
         self.mismatches.clear();
         self.compositor_confirmed.clear();
+        self.tween_exemptions.clear();
     }
 
     pub fn forget(&mut self, window_id: WindowId) {
@@ -469,6 +489,7 @@ impl LayoutMemory {
         self.window_facts.remove(&window_id);
         self.mismatches.remove(&window_id);
         self.compositor_confirmed.remove(&window_id);
+        self.tween_exemptions.remove(&window_id);
     }
 
     /// Windows whose last applied effect parked the real window offscreen.
@@ -579,8 +600,36 @@ impl LayoutMemory {
     /// read. A write resets the check and one readable answer settles it, so
     /// the compositor cross-check costs one read per written window — not one
     /// per settled pass for every window that has long converged.
-    fn compositor_check_due(&self, window_id: WindowId, effect: LayoutEffect) -> bool {
+    ///
+    /// A window inside its tween exemption (ticket 02, ADR-0044 §4) is not
+    /// due: the application is still animating the frame toward the written
+    /// target, so judging the compositor's intermediate frame would misread
+    /// the tween as a mismatch and rewrite mid-flight. The check resumes at
+    /// the deadline, then converges through the existing bounded retry.
+    fn compositor_check_due(
+        &self,
+        window_id: WindowId,
+        effect: LayoutEffect,
+        now: Instant,
+    ) -> bool {
+        if self
+            .tween_exemptions
+            .get(&window_id)
+            .is_some_and(|until| now < *until)
+        {
+            return false;
+        }
         self.compositor_confirmed.get(&window_id) != Some(&effect)
+    }
+
+    /// Arm the bounded compositor-check exemption for an animation-intent
+    /// write (ticket 02, ADR-0044 §4): until `until`, the window's
+    /// compositor cross-check waits. The caller owns the clock — the daemon
+    /// stamps `now + LAYOUT_TRANSITION_ECHO_EXEMPTION` after the pass — so
+    /// deterministic tests inject both ends. A fresh write supersedes:
+    /// [`Self::record_applied`] clears the previous deadline first.
+    pub fn arm_tween_exemption(&mut self, window_id: WindowId, until: Instant) {
+        self.tween_exemptions.insert(window_id, until);
     }
 
     /// Record that the WindowServer's frame agreed with `effect`'s write: the
@@ -600,8 +649,11 @@ impl LayoutMemory {
         self.last_applied.insert(window_id, effect);
         // A landed write invalidates the confirmation the compositor gave the
         // previous one: the next settled pass asks it once whether the new
-        // frame really landed.
+        // frame really landed. It also supersedes the previous write's tween
+        // exemption (ticket 02): the daemon re-arms one for an animation-
+        // intent write after the pass; an instant write leaves none.
         self.compositor_confirmed.remove(&window_id);
+        self.tween_exemptions.remove(&window_id);
     }
 
     fn record_window_facts(
@@ -983,6 +1035,11 @@ impl<'a> LayoutPass<'a> {
             diagnostics,
             memory,
             transition_policy,
+            // The plain pass never arms a tween exemption itself, but the
+            // memory may still carry one an earlier animation-intent write
+            // armed: the cross-check delay applies to this pass too, so it
+            // needs the same clock the daemon-owned passes stamp.
+            Instant::now(),
         );
         // The plain pass has no animation of its own: its landing runs the
         // instant presentation (ADR-0042 — the event path itself).
@@ -1275,6 +1332,7 @@ pub fn apply_settled_layout_with_transitions(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
+    now: Instant,
 ) -> (LayoutPassReport, Vec<TransitionBegin>) {
     let policy = OnScreenTransitionPolicy::new();
     let diff = preview_settled_layout(
@@ -1284,6 +1342,7 @@ pub fn apply_settled_layout_with_transitions(
         diagnostics,
         memory,
         &policy,
+        now,
     );
     apply_settled_preview_with_transitions(
         diff,
@@ -1439,6 +1498,7 @@ pub fn preview_settled_layout(
     diagnostics: &dyn DiagnosticsReporting,
     memory: &mut LayoutMemory,
     transition_policy: &dyn TransitionPolicy,
+    now: Instant,
 ) -> SettledPreview {
     let layouts = tree.compute_layout(screen_bounds);
     let mut entries = Vec::new();
@@ -1526,12 +1586,12 @@ pub fn preview_settled_layout(
         // An unreadable compositor frame is a missing fact, not a refusal
         // (ADR-0032): the pass keeps judging by the snapshot, and a window
         // this engine did not write has no echo to distrust at all.
-        let compositor_frame = if already_applied && memory.compositor_check_due(window_id, effect)
-        {
-            desktop.window_server_frame(window_id)
-        } else {
-            None
-        };
+        let compositor_frame =
+            if already_applied && memory.compositor_check_due(window_id, effect, now) {
+                desktop.window_server_frame(window_id)
+            } else {
+                None
+            };
         let (in_place_now, readback) = match compositor_frame {
             Some(frame) if !in_place(effect, Some(frame)) => (false, Some(frame)),
             _ => (in_place(effect, live.frame), live.frame),
@@ -1715,6 +1775,76 @@ fn apply_settled_preview(
 /// the strategy hands to its animation state are covered and parked instead
 /// of written, and the caller receives the `TransitionBegin`s to hand back
 /// through [`LayoutPresentation::began`].
+/// One ordinary write for a changed settled window (ADR-0044 §1): the
+/// size→pos→size protocol is unchanged — only the write intent differs. An
+/// `Animated` intent leaves the enhanced-UI no-animation guard off so the
+/// application tweens the frame over its measured bound, and stamps the
+/// report's transition kind so the engine host arms the bounded
+/// reconciliation exemption around the tween (ADR-0044 §4).
+#[allow(clippy::too_many_arguments)]
+fn write_changed_window(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    title: Option<&str>,
+    reason: LayoutWindowReason,
+    mismatch_retry: Option<MismatchRetryContext>,
+    transition: FrameTransition,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+    report: &mut LayoutPassReport,
+) {
+    if let Some(mismatch) = mismatch_retry {
+        report_frame_mismatch(
+            diagnostics,
+            window_id,
+            effect,
+            mismatch.live_frame,
+            mismatch.limits,
+            mismatch.streak,
+            report,
+        );
+    }
+    report.writes += 1;
+    report.written_windows.push(window_id);
+    let result = apply_effect(
+        window_id,
+        WriteIntent {
+            title,
+            kind: transition.kind,
+        },
+        effect,
+        writer,
+        diagnostics,
+        standins,
+        report,
+    );
+    let accepted = result.is_ok();
+    let status = match result {
+        Ok(()) => {
+            report.accepted_windows.push(window_id);
+            LayoutWindowStatus::Written(reason)
+        }
+        Err(error) => LayoutWindowStatus::Rejected {
+            reason: LayoutWindowReason::WriteRefused,
+            error: error.to_string(),
+        },
+    };
+    report.window_results.push(LayoutWindowReport {
+        window_id,
+        transition,
+        status,
+    });
+    // The gate reads the remembered effect the preview saw: the landing has
+    // not touched this window's record yet.
+    let keeps_parked_proxy =
+        !accepted && memory.parks_real_window(window_id) && !effect.parks_real_window();
+    if !keeps_parked_proxy {
+        memory.record_applied(window_id, effect);
+    }
+}
+
 pub fn apply_settled_preview_with_transitions(
     preview: SettledPreview,
     writer: &dyn WindowWriting,
@@ -1826,55 +1956,42 @@ pub fn apply_settled_preview_with_transitions(
                     }
                 }
                 PresentationDecision::Write => {
-                    if let Some(mismatch) = mismatch_retry {
-                        report_frame_mismatch(
-                            diagnostics,
-                            window_id,
-                            effect,
-                            mismatch.live_frame,
-                            mismatch.limits,
-                            mismatch.streak,
-                            &mut report,
-                        );
-                    }
-                    report.writes += 1;
-                    report.written_windows.push(window_id);
-                    let result = apply_effect(
+                    write_changed_window(
                         window_id,
-                        WriteIntent {
-                            title: title.as_deref(),
-                            kind: transition.kind,
-                        },
                         effect,
+                        title.as_deref(),
+                        reason,
+                        mismatch_retry,
+                        transition,
                         writer,
                         diagnostics,
                         standins,
+                        memory,
                         &mut report,
                     );
-                    let accepted = result.is_ok();
-                    let status = match result {
-                        Ok(()) => {
-                            report.accepted_windows.push(window_id);
-                            LayoutWindowStatus::Written(reason)
-                        }
-                        Err(error) => LayoutWindowStatus::Rejected {
-                            reason: LayoutWindowReason::WriteRefused,
-                            error: error.to_string(),
-                        },
-                    };
-                    report.window_results.push(LayoutWindowReport {
+                }
+                PresentationDecision::WriteAnimated => {
+                    // ADR-0044 §1: the same ordinary write with animation
+                    // intent — the platform leaves the enhanced-UI guard off
+                    // so the application tweens, and the stamped transition
+                    // kind arms the bounded reconciliation exemption
+                    // (ADR-0044 §4) in the engine host.
+                    write_changed_window(
                         window_id,
-                        transition,
-                        status,
-                    });
-                    // The gate reads the remembered effect the preview saw: the
-                    // landing has not touched this window's record yet.
-                    let keeps_parked_proxy = !accepted
-                        && memory.parks_real_window(window_id)
-                        && !effect.parks_real_window();
-                    if !keeps_parked_proxy {
-                        memory.record_applied(window_id, effect);
-                    }
+                        effect,
+                        title.as_deref(),
+                        reason,
+                        mismatch_retry,
+                        FrameTransition {
+                            kind: TransitionKind::Animated,
+                            ..transition
+                        },
+                        writer,
+                        diagnostics,
+                        standins,
+                        memory,
+                        &mut report,
+                    );
                 }
             },
             SettledDiffAction::SettleInPlace {
@@ -2389,7 +2506,11 @@ pub fn apply_interactive_preview_with_transitions(
             continue;
         }
         match presentation.decide(window_id, effect, transition.from, &facts, &present) {
-            PresentationDecision::Write => {
+            PresentationDecision::Write | PresentationDecision::WriteAnimated => {
+                // The animation-intent decision (ADR-0044 §1) is a settled
+                // reflow concept; the interactive pass keeps its own write
+                // entry (drag-follow, ticket 03) and never sees the
+                // WindowGone reroute that produces it.
                 write_interactive_entry(
                     window_id,
                     effect,
@@ -2967,6 +3088,9 @@ mod tests {
     use std::cell::RefCell;
     use std::collections::{BTreeMap, BTreeSet, HashMap};
     use std::rc::Rc;
+    use std::time::{Duration, Instant};
+
+    use crate::LAYOUT_TRANSITION_ECHO_EXEMPTION;
 
     #[derive(Default)]
     struct DesktopState {
@@ -3302,6 +3426,7 @@ mod tests {
             &mut fixture.standins,
             memory,
             &mut presentation,
+            Instant::now(),
         )
         .0
     }
@@ -3815,6 +3940,7 @@ mod tests {
             &fixture.diagnostics,
             &mut memory,
             &policy,
+            Instant::now(),
         );
         let interactive =
             preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
@@ -4194,6 +4320,7 @@ mod tests {
             &fixture.diagnostics,
             &mut memory,
             &OnScreenTransitionPolicy::new(),
+            Instant::now(),
         );
         assert_eq!(
             preview.entries.iter().filter(|entry| entry.changed).count(),
@@ -4281,6 +4408,7 @@ mod tests {
             &fixture.diagnostics,
             &mut memory,
             &OnScreenTransitionPolicy::new(),
+            Instant::now(),
         );
 
         let (report, begins) = apply_settled_preview_with_transitions(
@@ -5510,6 +5638,108 @@ mod tests {
         assert_eq!(
             terminals[0].fields.get("giveUpReason").map(String::as_str),
             Some("application-clamped")
+        );
+    }
+
+    // Ticket 02 (ADR-0044 §4): the daemon arms a bounded tween exemption on
+    // the memory after an animation-intent write. While it runs, the
+    // compositor cross-check waits — the application is still tweening the
+    // frame toward the written target, so the compositor's intermediate
+    // frame must not be judged a mismatch. At expiry the check resumes and
+    // judges the settled frame through the existing bounded retry.
+
+    /// An exempt window is not cross-checked: the pass settles by the AX
+    /// echo exactly as if the compositor had agreed, and no compositor read
+    /// happens. At expiry the same refuting frame is judged: the check asks
+    /// once, the mismatch path rewrites, retry streak 1.
+    #[test]
+    fn a_tween_exemption_delays_the_compositor_cross_check_until_it_expires() {
+        let id = WindowId(5_300_022);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let stuck = Rect::new(500.0, 400.0, 640.0, 480.0);
+
+        run(&mut fixture, &mut memory);
+        memory.arm_tween_exemption(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
+        fixture
+            .state
+            .borrow_mut()
+            .window_server_frames
+            .insert(id, stuck);
+
+        let exempt = run(&mut fixture, &mut memory);
+        assert_eq!(
+            exempt.writes, 0,
+            "the tween is in flight: the refuting frame is not judged"
+        );
+        assert_eq!(
+            exempt.skipped, 1,
+            "the AX echo still settles the pass in place"
+        );
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            0,
+            "the exempt window is not asked for the compositor's frame"
+        );
+        assert!(
+            !fixture
+                .diagnostics
+                .events
+                .borrow()
+                .iter()
+                .any(|event| event.message.starts_with("window frame")),
+            "a mid-tween frame never diagnoses a mismatch"
+        );
+
+        // Expiry: the deadline passes, the check resumes and judges the
+        // settled frame — the existing bounded retry converges from here.
+        memory.arm_tween_exemption(id, Instant::now() - Duration::from_millis(1));
+        let expired = run(&mut fixture, &mut memory);
+        assert_eq!(
+            expired.writes, 1,
+            "the settled frame contradicts the write: the bounded retry rewrites"
+        );
+        assert_eq!(
+            fixture.state.borrow().compositor_reads,
+            1,
+            "the resumed check asks the compositor once"
+        );
+        let events = fixture.diagnostics.events.borrow();
+        let mismatch = events
+            .iter()
+            .find(|event| event.message == "window frame not as requested on consecutive passes")
+            .expect("expiry judges the frame the tween left behind");
+        assert_eq!(
+            mismatch.fields.get("retryStreak").map(String::as_str),
+            Some("1")
+        );
+    }
+
+    /// The exemption delays the compositor judgment, never a needed write: a
+    /// window whose AX frame genuinely differs from the target is written
+    /// while exempt, and the fresh write supersedes the old deadline.
+    #[test]
+    fn a_tween_exemption_never_blocks_a_needed_write() {
+        let id = WindowId(5_300_023);
+        let mut fixture = fixture(id, WindowLimits::unconstrained());
+        let mut memory = LayoutMemory::default();
+        let displaced = Rect::new(480.0, 380.0, 600.0, 450.0);
+
+        run(&mut fixture, &mut memory);
+        memory.arm_tween_exemption(id, Instant::now() + LAYOUT_TRANSITION_ECHO_EXEMPTION);
+        // The AX frame itself moved: this is a real change, exempt or not.
+        fixture
+            .state
+            .borrow_mut()
+            .windows
+            .get_mut(&id)
+            .expect("the fixture tracks the window")
+            .frame = Some(displaced);
+
+        let report = run(&mut fixture, &mut memory);
+        assert_eq!(
+            report.writes, 1,
+            "the exemption delays the cross-check, not the write"
         );
     }
 
