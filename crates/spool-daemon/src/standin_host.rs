@@ -1134,6 +1134,85 @@ mod tests {
         );
     }
 
+    /// While a layout transition suppresses the resize (the real worker
+    /// answers `Deferred`), a never-captured stand-in still receives one
+    /// old-ratio `Ready` frame — the cover shows the stretched screenshot
+    /// instead of blank glass for the whole animation.
+    #[test]
+    fn a_suppressed_transition_standin_still_receives_one_old_ratio_frame() {
+        let runtime = Rc::new(RefCell::new(Runtime::default()));
+        let writer = RecordingWriter::default();
+        let writes = writer.writes.clone();
+        let presented = Rc::new(RefCell::new(Vec::new()));
+        let presenter = Presenter {
+            events: presented.clone(),
+            ..Presenter::default()
+        };
+        let mut managed = managed(
+            Box::new(presenter),
+            Box::new(runtime.clone()),
+            Box::new(writer),
+        );
+        let window_id = WindowId(59);
+        managed.present(
+            window_id,
+            Rect::new(0.0, 0.0, 400.0, 200.0),
+            StandInContent::Snapshot(None),
+        );
+        managed.register_snapshot(
+            window_id,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let generation = managed.generation_for(window_id).unwrap();
+        managed.set_transition_resize_parking_suppressed(&BTreeSet::from([window_id]));
+
+        let request = SnapshotWorkerEvent::ResizeRequest {
+            window_id,
+            generation,
+            frame: Rect::new(1919.0, 1079.0, 800.0, 400.0),
+        };
+        runtime.borrow().events.borrow_mut().push(request.clone());
+        managed.drain_events();
+        assert_eq!(
+            runtime.borrow().resize_results.borrow().as_slice(),
+            &[(window_id, generation, ResizeCompletion::Deferred)],
+            "the suppression still defers the write"
+        );
+        // Simulate the worker's first-deferral capture (the fix under test):
+        // the `Ready` frame flows into the cover even while suppressed.
+        runtime
+            .borrow()
+            .events
+            .borrow_mut()
+            .push(SnapshotWorkerEvent::Ready {
+                window_id,
+                generation,
+                screenshot: screenshot(4),
+            });
+        runtime.borrow().events.borrow_mut().push(request.clone());
+        managed.drain_events();
+
+        let contents: Vec<StandInContent> = presented
+            .borrow()
+            .iter()
+            .filter(|(stand_in, _)| *stand_in == window_id)
+            .map(|(_, content)| content.clone())
+            .collect();
+        assert!(
+            contents
+                .iter()
+                .any(|content| matches!(content, StandInContent::Snapshot(Some(_)))),
+            "the animating stand-in received the old-ratio frame: {contents:?}"
+        );
+        assert!(
+            writes.borrow().is_empty(),
+            "the suppressed episode never wrote the real window"
+        );
+    }
+
     /// Ticket 05: one window can sit in both suppression owners at once — a
     /// Split Handle drag covering a window that is also mid-transition. The
     /// aspect-drift request is deferred once and diagnosed exactly once: the

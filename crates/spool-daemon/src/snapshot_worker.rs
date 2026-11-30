@@ -163,9 +163,8 @@ where
     target.resize_requested = false;
     if completion == ResizeCompletion::Deferred {
         // Nothing was written, so the old ratio still describes the window.
-        // Leave one diagnosable record per deferral episode (a grace period can
-        // span several refreshes) and let the next refresh re-issue the request
-        // instead of capturing a frame the stand-in would stretch.
+        // Leave one diagnosable record per deferral episode (a grace period
+        // can span several refreshes); the next refresh re-issues the request.
         if !target.deferred_reported {
             target.deferred_reported = true;
             diagnostics.report(DiagnosticEvent::new(
@@ -174,6 +173,16 @@ where
                 diagnostic_fields(target.window_id, Some("deferred")),
                 BTreeMap::new(),
             ));
+        }
+        // A window whose resize is suppressed for a whole episode (ADR-0041
+        // layout transitions, ADR-0040 drags) and never captured yet would
+        // otherwise starve its stand-in of any frame — the cover renders as
+        // blank glass. Let one old-ratio capture through; the presenter
+        // stretches it, the accepted degraded look for a suppressed episode.
+        // A failed capture keeps `last_captured_ratio` unset, so the next
+        // deferral retries rather than silently dropping the attempt.
+        if target.last_captured_ratio.is_none() {
+            return capture_target(target, capture, diagnostics);
         }
         return None;
     }
@@ -461,6 +470,7 @@ mod tests {
         WindowFilterOptions, WindowId, WindowLayer, WindowReading, WindowScreenshot,
     };
     use std::cell::RefCell;
+    use std::sync::atomic::AtomicUsize;
     use std::sync::{Arc, Condvar, Mutex};
     use std::time::{Duration, Instant};
 
@@ -699,7 +709,20 @@ mod tests {
             first,
             Some(super::SnapshotWorkerEvent::ResizeRequest { .. })
         ));
+        let inflight = refresh_target(&mut target, &desktop, &capture, &diagnostics);
+        assert!(
+            inflight.is_none(),
+            "an in-flight resize gates capture until the loop answers it"
+        );
+        assert_eq!(
+            *capture.captures.borrow(),
+            0,
+            "no capture while the resize request is still open"
+        );
 
+        // The animation suppresses the resize (ADR-0041), so the first
+        // deferral of an uncaptured window captures the old-ratio frame — the
+        // new stand-in shows a stretched screenshot instead of blank glass.
         let deferred = finish_resize(
             &mut target,
             ResizeCompletion::Deferred,
@@ -708,8 +731,11 @@ mod tests {
         );
 
         assert!(
-            deferred.is_none(),
-            "a skipped resize must not capture the window at its old ratio"
+            matches!(
+                deferred,
+                Some(super::SnapshotWorkerEvent::Ready { generation: 1, .. })
+            ),
+            "the first deferral of a never-captured window yields the old-ratio frame"
         );
         assert_eq!(
             target.resized_ratio, None,
@@ -721,8 +747,8 @@ mod tests {
         );
         assert_eq!(
             *capture.captures.borrow(),
-            0,
-            "no capture may follow a deferred resize"
+            1,
+            "exactly one old-ratio capture follows the first deferral"
         );
         assert!(
             diagnostics.events.borrow().iter().any(|event| {
@@ -747,7 +773,15 @@ mod tests {
             &capture,
             &diagnostics,
         );
-        assert!(deferred_again.is_none());
+        assert!(
+            deferred_again.is_none(),
+            "later deferrals do not keep recapturing; the next refresh retries the resize"
+        );
+        assert_eq!(
+            *capture.captures.borrow(),
+            1,
+            "the deferral episode leaves one old-ratio frame, however many deferrals it spans"
+        );
         assert_eq!(
             diagnostics
                 .events
@@ -774,7 +808,89 @@ mod tests {
             Some(2.0),
             "the ratio is recorded only once the write was issued"
         );
-        assert_eq!(*capture.captures.borrow(), 1);
+        assert_eq!(*capture.captures.borrow(), 2);
+    }
+
+    /// A window whose resize is deferred before it was ever captured
+    /// still gets one old-ratio frame through the real worker thread — the
+    /// animating stand-in must receive a `Ready` event, not stay blank.
+    #[test]
+    fn a_deferred_resize_still_yields_a_ready_event_through_the_worker_thread() {
+        #[derive(Clone)]
+        struct CountingCapture(Arc<AtomicUsize>);
+
+        impl Capture for CountingCapture {
+            fn capture(&self, _window_id: WindowId) -> Result<WindowScreenshot, CaptureFailure> {
+                self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(screenshot())
+            }
+        }
+
+        let captures = Arc::new(AtomicUsize::new(0));
+        let mut worker = super::ThreadedSnapshotWorker::new(
+            10_000,
+            SendDesktop(Arc::new(Mutex::new(live(Rect::new(
+                0.0, 0.0, 800.0, 400.0,
+            ))))),
+            CountingCapture(captures.clone()),
+            SendDiagnostics,
+        );
+        worker.start();
+        worker.register(
+            WindowId(7),
+            1,
+            SnapshotTarget {
+                target_aspect_ratio: 2.0,
+                best_capture_size: Size::new(800.0, 400.0),
+            },
+        );
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut resize_request = None;
+        while Instant::now() < deadline && resize_request.is_none() {
+            resize_request = worker
+                .drain_events()
+                .into_iter()
+                .find_map(|event| match event {
+                    super::SnapshotWorkerEvent::ResizeRequest {
+                        window_id,
+                        generation,
+                        ..
+                    } => Some((window_id, generation)),
+                    _ => None,
+                });
+            if resize_request.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        let (window_id, generation) =
+            resize_request.expect("the worker asks for the resize before capturing");
+        worker.resize_completed(window_id, generation, ResizeCompletion::Deferred);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let mut ready = None;
+        while Instant::now() < deadline && ready.is_none() {
+            ready = worker
+                .drain_events()
+                .into_iter()
+                .find_map(|event| match event {
+                    super::SnapshotWorkerEvent::Ready { generation, .. } => Some(generation),
+                    _ => None,
+                });
+            if ready.is_none() {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+        }
+        worker.stop();
+        assert_eq!(
+            ready,
+            Some(generation),
+            "a deferred resize must not starve the stand-in of its first frame"
+        );
+        assert_eq!(
+            captures.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the deferral captured exactly one old-ratio frame"
+        );
     }
 
     #[derive(Clone)]
