@@ -48,7 +48,7 @@ windowFrameAnimation = true
 # stand-ins for layoutTransitionDurationMs milliseconds (0..1000); 0 turns
 # transitions off and every layout change falls back to instant writes.
 layoutTransitionAnimation = true
-layoutTransitionDurationMs = 200
+layoutTransitionDurationMs = 500
 
 # Space Switch transition. `system` plays macOS's own transition; `stretch`
 # plays a controllable swipe of spaceStretchDurationMs milliseconds (0..1000);

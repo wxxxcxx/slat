@@ -1816,6 +1816,16 @@ fn host_with_scripted_store_and_standins(
 
 /// A scripted host with an explicit layout config and stand-ins: the
 /// transition timeline tests opt into `layoutTransitionAnimation` here.
+/// Mechanism tests that assert against transition timeline progress pin the
+/// duration to 200ms so their numeric advances do not drift with the
+/// configured default (`layoutTransitionDurationMs`).
+fn pinned_transition_mechanism_config() -> LayoutConfig {
+    LayoutConfig {
+        layout_transition_duration_ms: 200,
+        ..LayoutConfig::default()
+    }
+}
+
 fn host_with_scripted_config(
     scenario: ScriptedScenario,
     config: LayoutConfig,
@@ -1866,7 +1876,7 @@ fn keyboard_swap_animates_changed_windows_through_standins_and_lands_once() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2031,7 +2041,7 @@ fn a_reconcile_mid_transition_does_not_rewrite_the_animating_cover() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2083,7 +2093,7 @@ fn a_reconcile_after_landing_converges_a_drifted_standin_again() {
     let mut standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2161,7 +2171,7 @@ fn a_reconcile_mid_transition_reports_the_rect_exemption_once_per_episode() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2265,7 +2275,7 @@ fn a_refused_transition_landing_keeps_the_cover_and_reconcile_converges() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2361,7 +2371,7 @@ fn a_window_that_vanishes_mid_animation_cancels_the_timeline_without_a_landing()
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2449,7 +2459,7 @@ fn a_window_minimized_mid_animation_cancels_the_timeline_and_leaves_no_cover() {
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2539,7 +2549,7 @@ fn a_space_switch_lands_the_leaving_transitions_on_their_newest_targets() {
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2639,7 +2649,7 @@ fn a_display_change_resolves_transitions_on_the_display_that_left() {
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2735,7 +2745,7 @@ fn a_fullscreen_space_does_not_interrupt_its_animating_windows() {
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2822,7 +2832,7 @@ fn an_unobtainable_target_restores_the_pre_animation_frame() {
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2907,7 +2917,7 @@ fn a_refused_landing_keeps_the_cover_and_lets_reconcile_converge() {
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -2999,7 +3009,7 @@ fn an_unobtainable_target_with_a_refused_restore_is_diagnosed() {
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -3069,7 +3079,7 @@ fn an_application_termination_mid_animation_drops_the_timelines_with_the_window(
     let desktop = scenario.desktop.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -3246,7 +3256,7 @@ fn a_swap_during_an_animation_retargets_to_the_latest_layout() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -3394,7 +3404,7 @@ fn a_manual_reconcile_animates_the_corrected_window_and_lands_once() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -3708,7 +3718,7 @@ fn a_display_change_animates_the_surviving_displays_reflow() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -3920,7 +3930,7 @@ fn rapid_repeated_swaps_execute_every_command_and_land_once_on_the_last_layout()
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -4066,7 +4076,7 @@ fn an_insert_animates_changed_windows_through_standins_and_lands_once() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -4190,7 +4200,7 @@ fn a_ratio_shortcut_animates_changed_windows_and_persists_at_command_time() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config_and_store(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         store.clone(),
         Box::new(standins.clone()),
     );
@@ -4276,7 +4286,7 @@ fn a_slot_profile_reset_animates_the_whole_space_at_once_without_stagger() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -4455,7 +4465,7 @@ fn a_slot_drag_mouseup_swap_animates_the_swapped_windows_into_their_new_slots() 
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -4590,7 +4600,7 @@ fn a_slot_drag_commit_mid_animation_retargets_the_running_timelines() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -8958,7 +8968,7 @@ fn a_split_handle_landing_starts_a_second_timeline_over_a_reused_cover() {
     let mut standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -32294,7 +32304,7 @@ fn a_split_handle_drag_takes_over_the_cascade_transitions_without_a_second_clock
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -32435,7 +32445,7 @@ fn a_split_handle_drag_leaves_transitions_outside_its_cascade_running() {
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -32595,7 +32605,7 @@ fn a_canceled_drag_lands_taken_over_windows_on_their_newest_target() {
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -32677,7 +32687,7 @@ fn a_canceled_drag_restores_off_space_windows_through_the_off_space_locator() {
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -32752,7 +32762,7 @@ fn a_split_handle_drag_release_without_movement_lands_taken_over_windows_once() 
     let standins = RecordingEngineStandIns::default();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -32828,7 +32838,7 @@ fn a_command_during_a_split_handle_drag_begins_no_second_timeline() {
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
@@ -32942,7 +32952,7 @@ fn a_canceled_drag_keeps_a_proxy_windows_cover_and_parked_frame() {
     let diagnostics = scenario.diagnostics.clone();
     let mut host = host_with_scripted_config(
         scenario,
-        LayoutConfig::default(),
+        pinned_transition_mechanism_config(),
         Box::new(standins.clone()),
     );
     host.start();
