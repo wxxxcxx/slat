@@ -34649,10 +34649,11 @@ mod native_anim_tracer {
             stand_in: StandIn,
             rect: DomainRect,
             duration_ms: u64,
-        ) {
+        ) -> bool {
             self.flights
                 .borrow_mut()
                 .push((stand_in, rect, duration_ms));
+            true
         }
 
         fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {

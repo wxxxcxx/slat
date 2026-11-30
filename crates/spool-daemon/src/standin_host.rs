@@ -303,9 +303,9 @@ impl StandInPresenter for ManagedStandIns {
         self.presenter.stand_in_window_frame(stand_in)
     }
 
-    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) {
+    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) -> bool {
         self.presenter
-            .animate_stand_in_frame(stand_in, rect, duration_ms);
+            .animate_stand_in_frame(stand_in, rect, duration_ms)
     }
 
     fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {

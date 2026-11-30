@@ -101,6 +101,15 @@ impl PresentFrames {
     /// than the window. The window's own current frame never blocks it
     /// (a resize or move in place starts from itself); touching edges do
     /// not overlap (`Rect::intersects` is half-open).
+    ///
+    /// Deliberate narrowing (ticket 01): only the occupancy half is
+    /// mechanical today, and `PresentFrames` carries only the changed
+    /// `PlaceRealWindow` entries at their live frames — unchanged tiling
+    /// windows and floating windows are invisible here. Safe because the
+    /// engine never lays out two windows overlapping, and floating windows
+    /// layer above the tiling grid; a fuller reading (container size,
+    /// unchanged-window occupancy) lands with the later tickets that widen
+    /// the rerouted entries.
     pub fn accommodates(&self, target: Rect, except: WindowId) -> bool {
         self.frames
             .iter()
@@ -271,8 +280,10 @@ pub trait LayoutPresentation {
     }
 
     /// The engine host reports a landing write's outcome back: `true` for
-    /// landed (the stand-in withdraws), `false` for refused (the stand-in
-    /// stays at the target and the retry loop re-queues the landing).
+    /// landed (the stand-in withdraws, the flight ends), `false` for refused
+    /// (the flight drops too: the next pass re-routes from live facts, and
+    /// the parked frame's offscreen read fails the on-screen gate, so the
+    /// pass writes the real window directly).
     /// Default: nothing to report to.
     fn notify_landing_outcome(&mut self, _window_id: WindowId, _landed: bool) {}
 }

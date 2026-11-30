@@ -314,9 +314,9 @@ impl LayoutPresentation for CompositePresentation {
         // yielding windows to the AppKit-native park path. Every other
         // origin — insert, ratio, Slot Profile, Manual Reconcile, display
         // reflow, the interactive passes — keeps the legacy timeline
-        // verbatim until the later tickets flip them.
-        let may_begin =
-            pass.origin.begins_layout_animation() && pass.origin == spool_domain::PassOrigin::Swap;
+        // verbatim until the later tickets flip them. PassOrigin::Swap is
+        // itself an animatable origin, so the bare equality is the gate.
+        let may_begin = pass.origin == spool_domain::PassOrigin::Swap;
         let route = spool_domain::animation_route(
             spool_domain::AnimationStart::RealWindow,
             to,
@@ -342,11 +342,27 @@ impl LayoutPresentation for CompositePresentation {
         }
     }
 
-    /// Route each hand-over to the owner that claimed it in `decide`.
+    /// Route each hand-over to the owner that claimed it in `decide`. A
+    /// native claim whose target no longer matches the begin was left
+    /// behind by an aborted pass (for example the park write failed after
+    /// decide) — handing it to `native.began` would drop the begin and the
+    /// timeline would never receive it (review m4), so the stale claim is
+    /// cleared and the timeline takes the begin.
     fn began(&mut self, begins: &[PresentationBegin]) {
-        let (native_begins, timeline_begins): (Vec<_>, Vec<_>) = begins
-            .iter()
-            .partition(|begin| self.native.has_claim(begin.window_id));
+        let mut native_begins = Vec::new();
+        let mut timeline_begins = Vec::new();
+        for begin in begins {
+            if self.native.has_claim(begin.window_id) {
+                if self.native.claim_target(begin.window_id) == Some(begin.to) {
+                    native_begins.push(*begin);
+                } else {
+                    self.native.clear_claim(begin.window_id);
+                    timeline_begins.push(*begin);
+                }
+            } else {
+                timeline_begins.push(*begin);
+            }
+        }
         if !native_begins.is_empty() {
             self.native.began(&native_begins);
         }
@@ -444,15 +460,26 @@ where
     /// any animation the stand-in still runs — the spike showed a direct
     /// frame write does not stop one — then start the flight's single
     /// AppKit animation toward the target. One write per flight, zero
-    /// per-frame work.
+    /// per-frame work. A flight the platform cannot start (no proxy, or the
+    /// rect conversion failed) drops its flight state with a diagnostic:
+    /// no completion would ever fire, and waiting forever hides the
+    /// failure (engineering rule 5); the next pass re-routes from live
+    /// facts exactly like a refused landing.
     pub(super) fn fly_pending_stand_in_flights(&mut self) {
         for flight in self.presentation.pending_stand_in_flights() {
             self.standins.cancel_stand_in_animation(flight.window_id);
-            self.standins.animate_stand_in_frame(
+            let started = self.standins.animate_stand_in_frame(
                 flight.window_id,
                 flight.target,
                 self.layout_transition_duration_ms,
             );
+            if !started {
+                self.report_transition_diagnostic(
+                    "stand-in flight failed to start; re-routing on the next pass",
+                    vec![flight.window_id],
+                );
+                self.presentation.abandon(flight.window_id);
+            }
         }
     }
 

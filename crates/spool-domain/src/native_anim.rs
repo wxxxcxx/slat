@@ -208,6 +208,12 @@ impl NativeAnim {
     pub fn advance(&mut self) -> Option<AnimationTick> {
         let window_id = self.landing_queue.pop_front()?;
         let target = self.flights.get(&window_id)?.target;
+        // Unreachable today: every flight-removal path (abandon, interrupt,
+        // take-over, landing outcome) also cleans the landing queue.
+        debug_assert!(
+            self.flights.contains_key(&window_id),
+            "landing queued for a window without a flight: {window_id:?}"
+        );
         Some(AnimationTick {
             window_id,
             rect: target,
@@ -258,9 +264,33 @@ impl NativeAnim {
         self.claims.contains_key(&window_id)
     }
 
+    /// The target a decide() claim carries, if any. The composite host uses
+    /// it to route a begin to the owner that claimed it — a claim whose
+    /// target no longer matches the begin was left behind by an aborted
+    /// pass (for example the park write failed after decide) and must not
+    /// swallow the begin (the timeline never receives it then).
+    pub fn claim_target(&self, window_id: WindowId) -> Option<Rect> {
+        self.claims.get(&window_id).map(|(to, _)| *to)
+    }
+
+    /// Drop a stale claim without touching any flight. Called by the
+    /// composite host when a begin's target mismatches the claim; the next
+    /// pass re-decides from scratch.
+    pub fn clear_claim(&mut self, window_id: WindowId) {
+        self.claims.remove(&window_id);
+    }
+
     /// Hand `window`'s flight to the pointer's follow clock (ticket 07): the
     /// flight leaves without landing and the caller gets the frame the
     /// window showed before the episode began.
+    ///
+    /// Known transient (review m3): the platform's AppKit tween keeps
+    /// running until the follow clock's first per-tick present, whose
+    /// instant frame write cancels it first (ADR-0044 §2 iron rule in
+    /// `present`). The gesture's per-tick presents are the only clock from
+    /// MouseDown on; the double motion lasts at most `duration_ms` and
+    /// self-heals, and the take-over must not write windows from here
+    /// (the state machine owns no writer).
     pub fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<Rect> {
         let flight = self.flights.remove(&window_id)?;
         self.landing_queue.retain(|id| *id != window_id);
@@ -272,6 +302,13 @@ impl NativeAnim {
 fn intent_for(route: AnimationRoute) -> FlightIntent {
     match route {
         AnimationRoute::ParkPath | AnimationRoute::StandInFlightWithLanding => FlightIntent::Land,
+        // A retarget whose fresh route says StandInFlight (the new target is
+        // not accommodated yet) downgrades a Land flight to Hover on
+        // purpose: the containment invariant (ADR-0044 §1) forbids landing
+        // the real window while another window's live frame still overlaps
+        // the target. The downgrade is not a stuck state: `decide` upgrades
+        // a completed Hover flight the moment the fresh route says the
+        // target fits again (no AppKit work needed for that).
         AnimationRoute::StandInFlight | AnimationRoute::DirectWrite => FlightIntent::Hover,
     }
 }

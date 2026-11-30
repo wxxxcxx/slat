@@ -119,7 +119,20 @@ pub trait StandInPresenter {
     /// first; the completion callback only registers the fact — the engine
     /// loop boundary drains it (`drain_completed_stand_in_animations`).
     /// Presenters without platform windows do nothing.
-    fn animate_stand_in_frame(&mut self, _stand_in: StandIn, _rect: Rect, _duration_ms: u64) {}
+    ///
+    /// Returns whether the flight actually started. `false` means no
+    /// completion will ever fire — the caller must emit its failure
+    /// diagnostic and drop the flight state so a later pass re-routes from
+    /// live facts instead of waiting forever (failures must stay visible,
+    /// engineering rule 5).
+    fn animate_stand_in_frame(
+        &mut self,
+        _stand_in: StandIn,
+        _rect: Rect,
+        _duration_ms: u64,
+    ) -> bool {
+        true
+    }
 
     /// Cancel a stand-in's in-flight AppKit animation without moving it.
     /// Every new flight and every endpoint commit calls this first: the
