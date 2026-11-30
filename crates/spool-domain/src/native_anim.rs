@@ -234,6 +234,21 @@ impl NativeAnim {
     pub fn flight(&self, window_id: WindowId) -> Option<FlightState> {
         self.flights.get(&window_id).copied()
     }
+
+    /// Whether a decide() claim awaits hand-over for this window.
+    pub fn has_claim(&self, window_id: WindowId) -> bool {
+        self.claims.contains_key(&window_id)
+    }
+
+    /// Hand `window`'s flight to the pointer's follow clock (ticket 07): the
+    /// flight leaves without landing and the caller gets the frame the
+    /// window showed before the episode began.
+    pub fn take_over_for_follow(&mut self, window_id: WindowId) -> Option<Rect> {
+        let flight = self.flights.remove(&window_id)?;
+        self.landing_queue.retain(|id| *id != window_id);
+        self.claims.remove(&window_id);
+        Some(flight.origin)
+    }
 }
 
 fn intent_for(route: AnimationRoute) -> FlightIntent {

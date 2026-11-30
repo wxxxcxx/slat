@@ -594,11 +594,16 @@ where
     split_handle_drag_standins: BTreeMap<WindowId, SplitHandleDragCover>,
     /// The layout presentation strategy (ADR-0042), chosen once from
     /// configuration at construction time: `InstantPresentation` writes every
-    /// changed window, the daemon's `TimelineAnim` animates them through
-    /// stand-in timelines. The interrupt extension (ticket 06) lets an
-    /// external fact resolve a running animation before its next tick; the
-    /// stateless strategy keeps its no-op default.
+    /// changed window, the daemon's `CompositePresentation` animates them —
+    /// yielding windows through one AppKit-native stand-in animation
+    /// (ADR-0044), every other entry through the legacy timeline. The
+    /// interrupt extension (ticket 06) lets an external fact resolve a
+    /// running animation before its next tick; the stateless strategy keeps
+    /// its no-op default.
     presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation>,
+    /// The AppKit animation duration for parked stand-in flights, from
+    /// `layoutTransitionDurationMs` at construction time (never re-read).
+    layout_transition_duration_ms: u64,
     /// The tick the transitions last advanced from, for the elapsed delta.
     last_transition_tick: Option<Instant>,
     slot_drag: Option<SlotDragState>,
@@ -938,16 +943,18 @@ where
         // The one presentation decision point (ADR-0042): which strategy
         // `layoutTransitionAnimation` + `layoutTransitionDurationMs` select,
         // evaluated exactly once — runtime never re-reads the config.
+        // ADR-0044 expansion period: the composite routes yielding (park-path)
+        // windows to the AppKit-native animation and every other entry to the
+        // legacy timeline, so the swap entry consumes zero scheduler entries.
         let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
             if config.layout_transition_animation && config.layout_transition_duration_ms > 0 {
-                Box::new(crate::engine_host::transition::TimelineAnim::new(
-                    crate::engine_host::transition::TransitionScheduler::new(
-                        config.layout_transition_duration_ms,
-                    ),
+                Box::new(crate::engine_host::transition::CompositePresentation::new(
+                    config.layout_transition_duration_ms,
                 ))
             } else {
                 Box::new(spool_domain::InstantPresentation)
             };
+        let layout_transition_duration_ms = u64::from(config.layout_transition_duration_ms);
         let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
         let controls_presentation =
             spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
@@ -1005,6 +1012,7 @@ where
             split_handle_profile_changed: false,
             split_handle_drag_standins: BTreeMap::new(),
             presentation,
+            layout_transition_duration_ms,
             last_transition_tick: None,
             slot_drag: None,
             slot_drag_hover: None,
@@ -1266,7 +1274,7 @@ where
             }
             EngineCommandResult::Swapped { outcome } => {
                 if matches!(outcome, ContainerSwapOutcome::Swapped { .. }) {
-                    self.apply_current_layout();
+                    self.apply_current_layout_for_swap();
                 }
             }
             EngineCommandResult::Inserted { outcome: Ok(_) } => self.apply_current_layout(),
@@ -6192,6 +6200,17 @@ where
         self.apply_layout_for_directed(&display, spool_domain::PassOrigin::Command);
     }
 
+    /// The swap entry's layout pass (ADR-0044): the keyboard/container swap
+    /// is the tracer entry whose yielding windows fly through the AppKit-
+    /// native park path. A distinct origin keeps every other command entry
+    /// on the legacy timeline during the expansion period.
+    fn apply_current_layout_for_swap(&mut self) {
+        let Some(display) = self.target_display() else {
+            return;
+        };
+        self.apply_layout_for_directed(&display, spool_domain::PassOrigin::Swap);
+    }
+
     /// Layer toggles reflow the Window Chain from cached facts. They must not
     /// read live window frames: one write per changed slot is enough, and the
     /// next dirty reconcile owns convergence. Background origin: a reflow's
@@ -6304,6 +6323,7 @@ where
                 begins.iter().map(|begin| begin.window_id).collect(),
             );
         }
+        self.fly_pending_stand_in_flights();
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.arm_layout_echoes(&report);
@@ -6409,6 +6429,7 @@ where
                 begins.iter().map(|begin| begin.window_id).collect(),
             );
         }
+        self.fly_pending_stand_in_flights();
         self.standins
             .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
         self.arm_layout_echoes(&report);

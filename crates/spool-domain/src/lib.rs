@@ -99,8 +99,9 @@ pub use layout::{
     preview_interactive_layout, rectangles_within_tolerance, transition_decision,
 };
 pub use layout_presentation::{
-    AnimationRoute, AnimationStart, AnimationTick, InstantPresentation, LayoutPresentation,
-    PassFacts, PassOrigin, PresentFrames, PresentationBegin, PresentationDecision, animation_route,
+    AnimationRoute, AnimationStart, AnimationTick, CompletionDisposition, InstantPresentation,
+    LayoutPresentation, PassFacts, PassOrigin, PresentFrames, PresentationBegin,
+    PresentationDecision, StandInFlight, animation_route,
 };
 pub use native_anim::{FlightIntent, FlightPhase, FlightState, NativeAnim};
 pub use navigation::{

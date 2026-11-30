@@ -19,8 +19,13 @@ use crate::layout::LayoutEffect;
 /// never an animation permission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PassOrigin {
-    /// A command entry: swap, insert, ratio, Slot Profile.
+    /// A command entry: insert, ratio, Slot Profile.
     Command,
+    /// A keyboard swap or container swap (alt+shift+h/j/k/l and friends):
+    /// the ADR-0044 tracer entry. Its yielding windows fly their stand-ins
+    /// with one AppKit-native animation (the park path); every other origin
+    /// keeps the legacy timeline during the expansion period.
+    Swap,
     /// A reconcile pass the user asked for explicitly (Manual Reconcile):
     /// its corrections are layout changes like any command's, so the settled
     /// strategy animates the changed visible-Space windows (spec Q5).
@@ -53,7 +58,7 @@ impl PassOrigin {
     pub const fn begins_layout_animation(self) -> bool {
         matches!(
             self,
-            Self::Command | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
+            Self::Command | Self::Swap | Self::Reconcile | Self::DisplayReflow | Self::WindowGone
         )
     }
 }
@@ -402,6 +407,7 @@ mod tests {
     #[test]
     fn only_animatable_origins_begin_animations() {
         assert!(PassOrigin::Command.begins_layout_animation());
+        assert!(PassOrigin::Swap.begins_layout_animation());
         assert!(PassOrigin::Reconcile.begins_layout_animation());
         assert!(PassOrigin::DisplayReflow.begins_layout_animation());
         assert!(PassOrigin::WindowGone.begins_layout_animation());
