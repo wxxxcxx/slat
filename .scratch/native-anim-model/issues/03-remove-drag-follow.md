@@ -8,8 +8,8 @@
 
 **Requires:** none
 
-- [ ] 拖拽期零写：手势中真实窗口零几何变化、替身零 present（确定性测试断言把手拖拽 tick 序列只触达 ratio/overlay/backdrop）
-- [ ] 松手后双路径：级联 changed 窗口按让位判据分流（相交 → park 编排飞行；不相交 → 直写）；取消路径（Space 离开、显示器变更、应用终止）零写入、不回滚已生效比例（ADR-0022 语义不变）
-- [ ] `take_over_for_follow`/`FollowTakeover` 与 drag-cover 手势替身退役；ADR-0040 的停放原语论证与两段式落位由 park 编排路径继续承载（行为迁移，不删原语）
-- [ ] aspect-drift `ResizeRequest` 抑制范围收窄：手势期不再有替身覆盖，停车联动抑制只对「AppKit 动画在飞」窗口生效（01/02 的豁免集合）
+- [x] 拖拽期零写：手势中真实窗口零几何变化、替身零 present（确定性测试断言把手拖拽 tick 序列只触达 ratio/overlay/backdrop）
+- [x] 松手后双路径：级联 changed 窗口按让位判据分流（相交 → park 编排飞行；不相交 → 直写）；取消路径（Space 离开、显示器变更、应用终止）零写入、不回滚已生效比例（ADR-0022 语义不变）
+- [x] `take_over_for_follow`/`FollowTakeover` 与 drag-cover 手势替身退役；ADR-0040 的停放原语论证与两段式落位由 park 编排路径继续承载（行为迁移，不删原语）
+- [x] aspect-drift `ResizeRequest` 抑制范围收窄：手势期不再有替身覆盖，停车联动抑制只对「AppKit 动画在飞」窗口生效（01/02 的豁免集合）
 - [ ] 真机验收（拖把手无跟随、松手后级联动画、把手跟手不受损、`RM-INPUT-002` 复测）登记为待人工验收（真机项在 05 统一执行）
