@@ -32917,7 +32917,7 @@ mod split_handle_release_dual_path {
     }
 
     fn release_world() -> ReleaseWorld {
-        let mut scenario = scripted_scenario(&[1, 2]);
+        let scenario = scripted_scenario(&[1, 2]);
         let writer = scenario.writer.clone();
         let diagnostics = scenario.diagnostics.clone();
         let recording = RecordingEngineStandIns::default();
