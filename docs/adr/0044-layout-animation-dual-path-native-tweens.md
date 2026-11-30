@@ -1,0 +1,100 @@
+# 布局动画走双路径：直写交给系统补间，替身走 AppKit 原生
+
+> Status: Proposed. 2026-12-01.
+>
+> 设计依据：`.scratch/native-anim-spike/conclusions.md` 与 `evidence.json`（已合入 main `5e5902d0`：四 App 原生 tween 实测、echo 窗、retarget 语义、AppKit 可行性、组合写坑）；owner 对新模型的多轮对齐与拍板记录见 item #133 评论 e1307–e1316。本 ADR 修订 ADR-0041/0042/0040 的动画机制裁决，保留它们的分层与次序结论。
+
+## 背景
+
+ADR-0041/0042 建成的统一层用自有时间线承载一切布局动画：`TransitionScheduler`（`crates/spool-daemon/src/engine_host/transition.rs`）持有 per-window `TransitionTimeline`（`crates/spool-domain/src/transition_timeline.rs`，`ease_out` 纯函数），引擎 loop 以 60fps tick 推进、逐 tick present 替身；真实窗口全程屏外停放，替身飞完两段式落位。该机制已通过全部命令入口的真机验收（`.scratch/design-standin-animation/issues/09`）。
+
+item #133 的 spike 用实测否定了这条路线的前提，并给出更便宜的机制：
+
+- **真实窗口自己会动**：`AXEnhancedUserInterface` 开启时，对真实窗口的一次 frame 写（spool 同款 size→pos→size 协议）让 Ghostty/Chrome/Safari/Finder 全部播出 0.1–0.27s 的原生 tween，单调、中途 retarget 平滑重启。spool 自绘时间线是在重复系统已有的能力。
+- **echo 窗真实存在但有界**：AX 读回在写入后立即返回目标帧，WindowServer 要 40–270ms 才 settle。只要 spool 在 tween 在飞期间不重写、对账豁免窗 ≥ tween 时长，就没有 echo 战争。
+- **替身动画有更便宜的原语**：spool 自有 NSWindow 走 AppKit 原生动画（`NSAnimationContext`/`animator()`，`setFrame:display:animate:YES` 兜底）即可获得可控时长与缓动的平滑 tween；AX 打自己窗口是死路（`AXEnhancedUserInterface` 写自己 app 元素 -25208，AX size 写 -25200，仅 position 生效且瞬时）。逐 tick present、#120 类替身 rect 收敛竞争、落位时序竞争都随之消失。
+- **组合写有坑**：Chrome/Ghostty 对 size+位置组合写的位置分量有选择性忽略（偏差 30–70pt，行为跨 run 不一致）；单写位置无此问题。
+
+owner 据此拍板本模型，并裁定拖拽跟随（ADR-0040）移除。
+
+## 决策
+
+**布局动画按「窗口要不要先让位」分两条路径：不让位的窗口一次直写、系统补间；要让位的窗口 park 编排、替身用 AppKit 原生动画承载运动。spool 不再自绘任何帧。**
+
+### 1. 双路径判据
+
+- **直写路径（不让位）**：窗口的运动不穿过任何仍在场窗口的当前 frame——典型是幸存者补位（#131：窗口关闭/最小化/隐藏后，邻居滑入腾出的空间；空间是空的，无需让位）。真实窗口一步写入目标 frame（沿用 size→pos→size 协议），以动画意图写入（不进 enhanced-UI 抑制 scope），系统 enhanced UI 自己补间 0.1–0.27s。
+- **park 编排路径（让位）**：交换、重排（Slot Profile / insert / Manual Reconcile / 显示器重排）与容器尺寸变化（ratio、Split Handle 松手）的 changed 窗口，其目标 frame 与其他 changed 窗口的当前 frame 相交（成对互换时双双相交）——先让位再运动：
+  1. **替身瞬时盖上**（ADR-0021 进入次序：先 present 后 park）；
+  2. **真实窗口瞬时 park**（enhanced-UI 抑制 scope，屏外锚点）；
+  3. **替身承载运动**：AppKit 原生 tween 飞向目标容器，飞行途中同步缩放到目标尺寸（一次动画同时插值 origin 与 size）；
+  4. **端点替换**：替身到达后，真实窗口按两段式落位（屏外改尺寸 → 单次 instant place，`ParkedLandingWriter` 原语）写回目标 frame，写成功后撤替身（ADR-0021 撤离次序）。切换瞬间替身与真实窗口尺寸已吻合，无突兀。
+
+判据的几何表述（目标 frame × 仍在场窗口的当前 frame 相交 → 让位）由实现票落成确定性测试；结构性口诀：**交换/重排/容器尺寸变化让位，补位不让人**。
+
+### 2. 替身动画走 AppKit 原生
+
+替身的运动帧全部由 AppKit 播放：`NSAnimationContext` + `animator()` 控时长与缓动（时长 = `layoutTransitionDurationMs`），`setFrame:display:animate:YES` 兜底。两条铁律来自 spike：
+
+- **AX 打自己窗口是死路**（-25200/-25208），不再尝试；
+- **在飞动画不会被 `setFrame` 打断**——retarget 与端点替换都必须**先显式取消**（`removeAllAnimations`）再起新动画/提交终帧，否则旧 tween 继续走向原目标。
+
+完成回调登记落地请求，引擎 loop 边界排放：不新增线程、定时器或 run-loop source（ADR-0014 的调度机会语义）。逐 tick present 与 `AnimationTick` 契约退役。
+
+### 3. 身份切换编排队列
+
+park 编排路径的每次替身↔真实窗口身份切换是一个队列条目：`cover → flight → land`（或 `cancel`）。规则：
+
+- cover/park 在布局趟内按 pass 序瞬时完成——全部窗口同时起跑，不做 stagger；
+- 落地（端点替换）按 AppKit 完成回调的先后**串行排放**：每个 loop 边界至多执行一个窗口的落位写突发，各窗口的 echo 抑制窗互不叠写；
+- cancel 抢占一切：窗口外部消失、切 Space、tiling 关闭时，在飞动画显式取消，按最新目标立即落位（ADR-0032，不回滚）；替身 Space 错位仍走 ADR-0024 销毁重建。
+
+### 4. 对账豁免（直写路径）
+
+直写路径的系统 tween 期间（40–270ms），spool 对账不得把中间帧当写失败：
+
+- **echo 抑制延长**：动画意图写入的窗口，`LayoutGeometryEcho` 抑制窗从固定 100ms burst 延长为覆盖 tween 上界的有界豁免窗（具体值实现票钉定，≥ 实测 270ms 加余量；不配置——它是对账正确性包络，不是用户偏好）；
+- **与 Fix A 共存**：`compositor_check_due` 的 compositor 交叉核对（`crates/spool-domain/src/layout.rs:1531` 区，diag-131b Fix A）对豁免窗内的窗口**延迟**——豁免到期后核对恢复，届时仍未 settle 的窗口进入既有有界 mismatch 重试；
+- **组合写位置残差**：Chrome/Ghostty 类应用可能忽略组合写的位置分量。写入协议保持 size→pos→size 不变（永不去序）；位置残差靠豁免到期后的交叉核对 + 有界重试重申收敛。豁免窗必须有限、到期必核对——失败可见（工程规则 5），不允许无限豁免。
+
+park 路径的替身沿用既有豁免：#120 的替身 rect 收敛豁免与 aspect-drift `ResizeRequest` 停车联动抑制保留，适用范围从「timeline 推进中」改为「AppKit 动画在飞」。
+
+### 5. 退役清单
+
+| 退役项 | 现状 | 去向 |
+| --- | --- | --- |
+| `TransitionScheduler`（`engine_host/transition.rs`） | per-window timeline 调度 | 删除；身份切换编排队列接替 |
+| `TransitionTimeline` + `ease_out`（`transition_timeline.rs`） | domain 插值纯值 | 删除；AppKit 插值接替 |
+| 60fps tick 推进（`advance`/`AnimationTick`/逐 tick present） | 引擎 loop 逐帧驱动 | 删除；完成回调 + 边界排放接替 |
+| `layoutTransitionDurationMs` 的 tick 时长语义 | 自绘 tween 时长 | 改为替身 AppKit 动画时长（同键新义） |
+| `windowFrameAnimation` 的「仅 Floating Move」语义 | 票 08 收编后的范围 | 改为直写路径系统补间许可（默认 true；false → 直写也 instant）；Floating Move 用法不变 |
+| 拖拽逐 tick 跟随与 `take_over_for_follow`（ADR-0040） | Split Handle 手势替身跟随 | 删除；拖拽中零窗口/替身写入，松手后按双路径动画 |
+
+**保留**：per-window 常驻 proxy 三态与替身占位创建（ADR-0038）、park/restore 瞬时与屏外锚点、cover-first 次序（ADR-0021）、两段式落位与 domain 落地函数（`land_transition_window`）、`stand_in_landing` 事实落点、`LayoutPresentation` 策略点与 `PassOrigin` 入口判定（#131 的 `WindowGone` 原样——入口判定层不动，只是呈现策略换掉）、`TransitionKind::Animated` 写入 seam（从「保留的降级 seam」变为直写路径的常规形态）、`layoutTransitionAnimation` 总开关（false → 两路径全部 instant，关闭是真正的关闭）。
+
+### 6. 与相邻 ADR 的修订关系（逐条）
+
+- **ADR-0041（统一过渡层）**：修订机制、保留骨架。「diff 前置于一切布局写」「changed 集合 = 动画集合」保留；决策 2（timeline 归 daemon、tick 推进）与决策 3 的 Transition 时钟由本模型替代；决策 4（覆盖+停放+两段式落位）保留为 park 编排路径的次序；决策 5 的 `windowFrameAnimation` 范围再度修订（见退役清单）。
+- **ADR-0042（可插拔呈现策略）**：修订实现、保留接口。策略点与 `decide`/`Hold`/`Begin` 契约保留；`TimelineAnim` 实现被 AppKit 原生实现替换；`InstantPresentation` 仍是关闭态；tick 契约方法退役。
+- **ADR-0040（拖拽跟随）**：修订核心裁决。Split Handle 拖拽回归 ADR-0014 原型——拖拽中只更新 ratio、把手 overlay 与 Focus Backdrop，零窗口写、零替身写；松手后布局变更按双路径动画。其停放原语论证（离屏停放 vs orderOut/alpha 0）与两段式落位增补保留，由 park 编排路径继续使用；`RM-INPUT-002` 一次落地契约不变。
+- **ADR-0038（screen object layers）**：保留。「动画中不是第三个状态」的属性形式改为「AppKit 动画在飞」（替代逐 tick frame 跟随）。
+- **ADR-0021（先覆盖后撤离）**：保留。park 编排路径的进入/撤离次序原样适用。
+- **ADR-0014（事件路径不自察、不阻塞输入）**：强化。拖拽逐 tick 替身写退役后，spool 在任何手势/动画中的逐帧工作为零——两条路径的帧都由 AppKit/应用自己播。
+- **ADR-0032（latest-wins）**：保留。retarget = 显式取消 + 朝最新目标重起新动画；取消按最新目标立即落位。
+- **ADR-0033（Space 切换走系统过渡）**：不触碰。
+
+## 为什么不是别的方案
+
+- **保留 tick 时间线（ADR-0041 现状）**：spool 自绘 tween 重复系统已有能力（四 App 实测 0.1–0.27s 原生 tween），且逐 tick present 是 #120 类 rect 收敛竞争与落位时序竞争的根源；AppKit 原生动画用完成回调替换轮询，机制成本严格更低。owner 裁决。
+- **替身也保留逐 tick present、只把直写路径换成系统补间**：半途方案。替身飞行的帧驱动仍是 spool 的，tick 管线与它的失败面继续存在；AppKit 原生一次调用获得同等观感。
+- **AX 打自己窗口（spike 路线 b）**：死路。-25208/-25200 实测，无动画可用。
+- **豁免窗 = `layoutTransitionDurationMs`**：把对账正确性包络耦合到用户偏好上。应用的 tween 时长（0.1–0.27s）不归我们配置，豁免窗必须覆盖它——固定有界常量，理由随实现票记录。
+- **端点替换用 `setFrame` 直接提交终帧**：spike 实测在飞动画不会被 `setFrame` 打断，帧会继续走向原目标——必须先 `removeAllAnimations` 再提交。
+
+## 后果
+
+- 实现票见 `.scratch/native-anim-model/issues/`（01 AppKit 替身动画 + park 编排 tracer、02 直写路径 + 对账豁免、03 拖拽跟随移除、04 收缩退役、05 真机验收）。扩张—收缩：01–03 期间新旧机制并存（按入口分批改道），04 统一删除——旧机制的全部消费者改道完成之前，任何一段都不删。
+- spool 在动画期间的逐帧工作降为零：无逐 tick AX 写/读、无逐 tick 进程内 present；每窗口每趟布局的跨进程写突发不超过一次（直写）或两次（park + 落位）。
+- 配置语义变化（`layoutTransitionDurationMs`、`windowFrameAnimation`）随实现票同步 `default.toml` 注释、`spool config effective` 与 ADR-0036 纯数据管线文案。
+- GLOSSARY 的 Transition Policy 词条（「未来动画必须扩展同一策略」）在实现落地票中同步。
+- 真机验收口径：直写路径可见系统 tween（Chrome/Ghostty 的位置残差在 settle 后收敛）；park 路径替身飞行平滑、同步缩放、端点无跳变；拖拽中窗口不再跟随、松手后动画；无桌面裸露；retarget 无回弹。真机项全部 `待人工验收`（票 05）。
