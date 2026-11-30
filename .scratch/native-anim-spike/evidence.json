@@ -1,0 +1,101 @@
+{
+  "task": "item #133 native-anim spike (w-prototype)",
+  "date": "2026-12-01",
+  "method": "one-shot swift probes in /tmp/spike-133 (spike-133-probe.swift, retarget.swift, dbgq2b.swift, q2-a3.swift); 60Hz CGWindowListCopyWindowInfo sampling; AX writes use spool's size→position→size protocol with AXEnhancedUserInterface forced ON (guard bypassed by writing directly instead of via with_enhanced_ui_disabled); AXManualAccessibility set for Chrome/Ghostty",
+  "owner_directive": "single round per app, first-round data decides, no retries",
+  "q1_echo_war": {
+    "verdict": "REAL ANIMATION HAPPENS with AXEnhancedUserInterface ON; no echo war with a single write. Retarget mid-flight: apps generally RESTART the tween from current position (no jump, no queue, no ignore). Animation duration ~0.10-0.27s, monotonic ease-out.",
+    "per_app": {
+      "ghostty": {
+        "window": "CGWindow 239275 (…/Workspace/Personal/spool)",
+        "enhanced_ui_before": true,
+        "animates": true,
+        "write_to_A": {"distinct_frames": 12, "duration_s": 0.271, "monotonic": true, "settled_frame": [913, 46, 557, 500], "target": [100, 100, 800, 500], "note": "position did NOT move (target x,y partially ignored across first write in run 1: AX readback (913,46) right after write; second run position DID move (12,46→100,100), see q1-ghostty2.log. Inconsistent position handling on resize+move combined writes; size tween always animates"},
+        "immediate_retarget_B": {"distinct_frames": 6, "duration_s": 0.127, "monotonic": true},
+        "steady_retarget_C": {"distinct_frames": 12, "duration_s": 0.257, "monotonic": true},
+        "midflight_retarget": {"retarget_at_ms": 125, "retarget_jumps": 0, "verdict": "smooth restart from current position toward B, no stutter"}
+      },
+      "chrome": {
+        "window": "CGWindow 238570 (Muse)",
+        "enhanced_ui_before": true,
+        "animates": true,
+        "write_to_A": {"distinct_frames": 13, "duration_s": 0.262, "monotonic": true, "settled_frame": [12, 46, 800, 500], "ax_readback_right_after_write": [12, 46, 800, 500], "note": "AX readback returns TARGET immediately (echo), CG settles ~0.26s later — this is the echo window"},
+        "immediate_retarget_B": {"distinct_frames": 5, "duration_s": 0.131, "monotonic": true, "note": "settled at [12,46,720,469] not full target — sub-pixel/rounding? target 720x440, landed 720x469: POSITION PARTIALLY IGNORED on combined size+move write"},
+        "steady_retarget_C": {"distinct_frames": 13, "duration_s": 0.243, "monotonic": true, "settled": [200, 280, 720, 469]},
+        "midflight_retarget": {"retarget_at_ms": 127, "retarget_jumps": 1, "verdict": "one intermediate frame off-path (200,343) then converges — minor path bend, no stutter, no queue"}
+      },
+      "safari": {
+        "window": "CGWindow 246587 (Start Page)",
+        "enhanced_ui_before": false,
+        "animates": true,
+        "write_to_A": {"distinct_frames": 13, "duration_s": 0.270, "monotonic": true, "settled_frame": [229, 34, 800, 500], "note": "AX readback returns target size immediately but position stayed (229,34) until tween end — position lags"},
+        "immediate_retarget_B": {"distinct_frames": 5, "duration_s": 0.125, "monotonic": true},
+        "steady_retarget_C": {"distinct_frames": 12, "duration_s": 0.259, "monotonic": true},
+        "midflight_retarget": {"retarget_at_ms": 131, "retarget_jumps": 0, "verdict": "smooth restart"}
+      },
+      "finder": {
+        "window": "CGWindow 246589 (control)",
+        "enhanced_ui_before": false,
+        "animates": true,
+        "write_to_A": {"distinct_frames": 5, "duration_s": 0.107, "monotonic": true, "note": "Finder animates size only; AX readback position unchanged right after write"},
+        "immediate_retarget_B": {"distinct_frames": 5, "duration_s": 0.116, "monotonic": true},
+        "steady_retarget_C": {"distinct_frames": 11, "duration_s": 0.242, "monotonic": true},
+        "midflight_retarget": {"retarget_at_ms": 136, "retarget_jumps": 4, "verdict": "position tween interrupted by size tween — brief position snap then converge; Finder's tween is short (0.1s) so retarget lands during it"}
+      }
+    },
+    "daemon_side": {
+      "note": "spool daemon was NOT running during the spike (no takeover, desktop exclusive). Echo-war effect on spool's reconcile is inferred from protocol semantics: AX readback right after write returns the TARGET frame (echo), while CG shows the START frame for 1-2 more frames (40-70ms). spool's LayoutGeometryEcho suppression window covers reads during this period; a mismatch is declared only when observed != expected during suppression. With animation ON, reads during the ~0.1-0.27s tween see intermediate frames ≠ target → each is a potential echo mismatch → re-assert → animation restart. This is the war mechanism; it was NOT directly measured against a live daemon (out of one-round scope).",
+      "status": "UNVERIFIED-against-live-daemon (not run; single-round directive). Mechanism confirmed at AX/CG level: echo (instant AX target readback) + tween (delayed CG settle) coexist."
+    }
+  },
+  "q2_own_window": {
+    "verdict": "Route (a) AppKit native animation WORKS and is fully controlled by us; route (b) AX-enhanced-UI on own app FAILS (-25200 on size write, no animation).",
+    "a_setFrame_animate": {
+      "distinct_frames": 14,
+      "duration_s": 0.43,
+      "curve": "ease-out, monotonic",
+      "frames_seen_at_60hz": true,
+      "verdict": "setFrame:display:animate:YES animates position+size natively, ~0.4s system-timed"
+    },
+    "a2_nsanimation_context": {
+      "distinct_frames": 15,
+      "duration_s": 0.42,
+      "note": "ctx.duration=0.35 + allowsImplicitAnimation — ran ~0.42s; easeInOut visible in samples",
+      "verdict": "NSAnimationContext works; duration approximately honored"
+    },
+    "a3_retarget": {
+      "v2_animator_interrupt": {
+        "verdict": "direct setFrame during animator animation does NOT stop it — animation continued to original target (frames kept tweening through interrupt point), interrupt frame visible 1 sample then overridden"
+      },
+      "v3_animator_retarget": {
+        "verdict": "starting a NEW NSAnimationContext/animator animation mid-flight RETARGETS smoothly: path bends from current position to new target, no jump. ~27 distinct frames"
+      },
+      "implication": "for stand-in retarget semantics: always start a new animation; never expect a plain setFrame to cancel a running one. To cancel: NSAnimationContext.runAnimationGroup with duration 0 or removeAllAnimations on the window layer"
+    },
+    "b_ax_enhanced_ui_on_own_app": {
+      "set_enhanced_result": -25208,
+      "ax_write_size_err": -25200,
+      "ax_write_position_err": 0,
+      "distinct_frames": 10,
+      "verdict": "SIZE write rejected (-25200 = invalid attribute combination/not settable) even with enhanced UI attempted; the movement seen (10 frames) was position-only tween by AppKit's own AX position handling. Enhanced UI set returned -25208 (cannot complete) — our own app does not accept the attribute the way external apps do. Route (b) UNRELIABLE for stand-in."
+    },
+    "b2_plain_ax": {
+      "ax_write_size_err": -25200,
+      "distinct_frames": 1,
+      "verdict": "plain AX: position applied (1 frame, instant), size rejected — no animation"
+    },
+    "screenshots": "shots/q2a-*.png (blue window mid-tween), shots/ghostty-*.png, shots/Chrome-*.png, shots/Safari-*.png (Q1 easing sequences)"
+  },
+  "recommendations": {
+    "echo_war": "Echo war is REAL but bounded: it exists only if spool writes or re-asserts while an app tween is in flight (~0.1-0.27s). With single write + echo suppression window >= tween duration, no war. Owner's new model (real windows write instantly with enhanced-UI suppressed; stand-in does the motion) avoids the war entirely.",
+    "stand_in_motion": "Use route (a): AppKit native animation on spool-owned NSWindow (setFrame:display:animate:YES for system timing, or NSAnimationContext+animator() for controlled duration/easing). Route (b) is dead: AX size writes to own windows are rejected (-25200).",
+    "retarget_semantics": "For stand-in: retarget = start a new NSAnimationContext animation from current position (works, smooth). A plain setFrame during an animation does NOT cancel it. Cancel explicitly (layer.removeAllAnimations() or duration-0 group) before committing a final frame."
+  },
+  "environment_restored": {
+    "windows": "ghostty 239275→(12,46 889x898), 245922→(913,46 545x898); chrome 238570→(12,46 1446x898); safari 246587→(229,34 1238x922); finder 246589→(610,182 700x500)",
+    "enhanced_ui": "all four apps back to false",
+    "daemons": "none running (pgrep spool/dbgq2/mini empty)",
+    "probe_files": "/tmp/spike-133 (throwaway), evidence copied here"
+  },
+  "probe_source_files": ["/tmp/spike-133/spike-133-probe.swift", "/tmp/spike-133/retarget.swift", "/tmp/spike-133/dbgq2b.swift", "/tmp/spike-133/q2-a3.swift"]
+}

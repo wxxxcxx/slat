@@ -1,0 +1,39 @@
+  [marker] pre-write
+  [marker] post-write ok=true
+
+========== Q1: ghostty (pid 13272) ==========
+  enhancedUI before: false
+  enhancedUI set ON: Optional(true)
+  ghostty: picked CGWindow 239275 "…/Workspace/Personal/spool" (12.0, 46.0, 800.0, 500.0)
+  AX frame0: (12.0, 46.0, 800.0 x 500.0)
+  [baseline] t= 0.001  frame=(12.0, 46.0, 800.0 x 500.0) vis=1
+  → baseline: distinct=1 duration=0.000s monotonic  (12,46 800x500) → (12,46 800x500)
+  --- write → A (100.0, 100.0, 800.0, 500.0)
+  AX readback right after write: (100.0, 100.0, 800.0 x 500.0)
+  [animA] t= 0.000  frame=(12.0, 46.0, 800.0 x 500.0) vis=1
+  [animA] t= 0.020  frame=(57.0, 74.0, 800.0 x 500.0) vis=1
+  [animA] t= 0.047  frame=(79.0, 88.0, 800.0 x 500.0) vis=1
+  [animA] t= 0.067  frame=(91.0, 95.0, 800.0 x 500.0) vis=1
+  [animA] t= 0.088  frame=(100.0, 100.0, 800.0 x 500.0) vis=1
+  → after-write-A: distinct=5 duration=0.088s monotonic  (12,46 800x500) → (100,100 800x500)
+  CG settled: (100.0, 100.0, 800.0 x 500.0)
+  --- retarget: write → B immediately after A
+  write B accepted: true
+  [animB] t= 0.001  frame=(100.0, 100.0, 800.0 x 500.0) vis=1
+  [animB] t= 0.057  frame=(100.0, 100.0, 760.0 x 470.0) vis=1
+  [animB] t= 0.101  frame=(100.0, 100.0, 728.0 x 446.0) vis=1
+  [animB] t= 0.122  frame=(100.0, 100.0, 721.0 x 441.0) vis=1
+  [animB] t= 0.143  frame=(100.0, 100.0, 720.0 x 440.0) vis=1
+  → after-write-B: distinct=5 duration=0.142s monotonic  (100,100 800x500) → (100,100 720x440)
+  CG settled: (100.0, 100.0, 720.0 x 440.0)
+  --- steady-state retarget: write → C
+  write C accepted: true
+  [animC] t= 0.000  frame=(100.0, 100.0, 720.0 x 440.0) vis=1
+  [animC] t= 0.021  frame=(151.0, 192.0, 720.0 x 440.0) vis=1
+  [animC] t= 0.048  frame=(176.0, 238.0, 720.0 x 440.0) vis=1
+  [animC] t= 0.067  frame=(190.0, 263.0, 720.0 x 440.0) vis=1
+  [animC] t= 0.085  frame=(197.0, 276.0, 720.0 x 440.0) vis=1
+  [animC] t= 0.106  frame=(200.0, 280.0, 720.0 x 440.0) vis=1
+  → after-write-C: distinct=6 duration=0.105s monotonic  (100,100 720x440) → (200,280 720x440)
+  CG settled: (200.0, 280.0, 720.0 x 440.0)
+  restored original frame + enhancedUI=false

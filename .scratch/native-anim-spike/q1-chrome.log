@@ -1,0 +1,54 @@
+
+========== Q1: Google Chrome (pid 14243) ==========
+  enhancedUI before: true
+  enhancedUI set ON: Optional(true)
+  Google Chrome: picked CGWindow 238570 "Muse" (12.0, 46.0, 1446.0, 898.0)
+  AX frame0: (12.0, 46.0, 1446.0 x 898.0)
+  [baseline] t= 0.000  frame=(12.0, 46.0, 1446.0 x 898.0) vis=1
+  → baseline: distinct=1 duration=0.000s monotonic  (12,46 1446x898) → (12,46 1446x898)
+  --- write → A (100.0, 100.0, 800.0, 500.0)
+  [marker] pre-write
+  [marker] post-write ok=true
+  AX readback right after write: (12.0, 46.0, 800.0 x 500.0)
+  [animA] t= 0.001  frame=(12.0, 46.0, 1446.0 x 898.0) vis=1
+  [animA] t= 0.043  frame=(12.0, 46.0, 1365.0 x 848.0) vis=1
+  [animA] t= 0.065  frame=(12.0, 46.0, 1276.0 x 794.0) vis=1
+  [animA] t= 0.086  frame=(12.0, 46.0, 1091.0 x 679.0) vis=1
+  [animA] t= 0.108  frame=(12.0, 46.0, 1019.0 x 635.0) vis=1
+  [animA] t= 0.126  frame=(12.0, 46.0, 961.0 x 600.0) vis=1
+  [animA] t= 0.147  frame=(12.0, 46.0, 881.0 x 550.0) vis=1
+  [animA] t= 0.165  frame=(12.0, 46.0, 854.0 x 533.0) vis=1
+  [animA] t= 0.182  frame=(12.0, 46.0, 833.0 x 521.0) vis=1
+  [animA] t= 0.204  frame=(12.0, 46.0, 819.0 x 512.0) vis=1
+  [animA] t= 0.224  frame=(12.0, 46.0, 809.0 x 506.0) vis=1
+  [animA] t= 0.245  frame=(12.0, 46.0, 801.0 x 501.0) vis=1
+  [animA] t= 0.263  frame=(12.0, 46.0, 800.0 x 500.0) vis=1
+  → after-write-A: distinct=13 duration=0.262s monotonic  (12,46 1446x898) → (12,46 800x500)
+  CG settled: (12.0, 46.0, 800.0 x 500.0)
+  --- retarget: write → B immediately after A
+  write B accepted: true
+  [animB] t= 0.001  frame=(12.0, 46.0, 800.0 x 500.0) vis=1
+  [animB] t= 0.068  frame=(12.0, 46.0, 739.0 x 477.0) vis=1
+  [animB] t= 0.090  frame=(12.0, 46.0, 722.0 x 470.0) vis=1
+  [animB] t= 0.111  frame=(12.0, 46.0, 721.0 x 470.0) vis=1
+  [animB] t= 0.132  frame=(12.0, 46.0, 720.0 x 469.0) vis=1
+  → after-write-B: distinct=5 duration=0.131s monotonic  (12,46 800x500) → (12,46 720x469)
+  CG settled: (12.0, 46.0, 720.0 x 469.0)
+  --- steady-state retarget: write → C
+  write C accepted: true
+  [animC] t= 0.000  frame=(12.0, 46.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.022  frame=(35.0, 76.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.043  frame=(61.0, 108.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.063  frame=(115.0, 175.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.083  frame=(136.0, 201.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.102  frame=(153.0, 222.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.123  frame=(166.0, 238.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.145  frame=(176.0, 251.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.163  frame=(190.0, 268.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.181  frame=(194.0, 274.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.199  frame=(197.0, 277.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.224  frame=(199.0, 280.0, 720.0 x 469.0) vis=1
+  [animC] t= 0.244  frame=(200.0, 280.0, 720.0 x 469.0) vis=1
+  → after-write-C: distinct=13 duration=0.243s monotonic  (12,46 720x469) → (200,280 720x469)
+  CG settled: (200.0, 280.0, 720.0 x 469.0)
+  restored original frame + enhancedUI=true

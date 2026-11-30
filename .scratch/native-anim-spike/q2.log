@@ -1,0 +1,57 @@
+  --- a-setFrame-animate
+  [a-setFrame-animate] t=0.086 frame=(700,124 420x332)
+  [a-setFrame-animate] t=0.117 frame=(682,133 425x334)
+  [a-setFrame-animate] t=0.144 frame=(668,140 428x336)
+  [a-setFrame-animate] t=0.169 frame=(628,160 439x341)
+  [a-setFrame-animate] t=0.197 frame=(577,185 452x348)
+  [a-setFrame-animate] t=0.220 frame=(549,200 458x351)
+  [a-setFrame-animate] t=0.250 frame=(489,230 474x358)
+  [a-setFrame-animate] t=0.281 frame=(431,259 488x365)
+  [a-setFrame-animate] t=0.303 frame=(404,273 495x368)
+  [a-setFrame-animate] t=0.332 frame=(356,297 507x374)
+  [a-setFrame-animate] t=0.361 frame=(337,307 511x376)
+  [a-setFrame-animate] t=0.383 frame=(310,320 518x380)
+  [a-setFrame-animate] t=0.410 frame=(303,324 520x380)
+  [a-setFrame-animate] t=0.430 frame=(300,326 520x380)
+  → a-setFrame-animate: distinct=14
+  --- a2-nsanimctx
+  [a2-nsanimctx] t=0.063 frame=(300,326 520x380)
+  [a2-nsanimctx] t=0.094 frame=(308,326 520x380)
+  [a2-nsanimctx] t=0.119 frame=(339,324 517x378)
+  [a2-nsanimctx] t=0.147 frame=(394,321 511x374)
+  [a2-nsanimctx] t=0.174 frame=(430,319 507x372)
+  [a2-nsanimctx] t=0.201 frame=(517,315 499x366)
+  [a2-nsanimctx] t=0.226 frame=(565,313 494x363)
+  [a2-nsanimctx] t=0.249 frame=(662,308 484x356)
+  [a2-nsanimctx] t=0.276 frame=(709,306 480x353)
+  [a2-nsanimctx] t=0.303 frame=(790,301 471x348)
+  [a2-nsanimctx] t=0.330 frame=(850,298 465x344)
+  [a2-nsanimctx] t=0.359 frame=(871,298 463x342)
+  [a2-nsanimctx] t=0.382 frame=(896,296 461x341)
+  [a2-nsanimctx] t=0.409 frame=(899,296 461x341)
+  [a2-nsanimctx] t=0.434 frame=(900,296 460x340)
+  → a2-nsanimctx: distinct=15
+  --- a3-retarget
+  [a3-retarget] t=0.060 frame=(900,296 460x340)
+  [a3-retarget] t=0.087 frame=(1200,56 400x300)
+  [a3] interrupt at 0.25s → direct setFrame
+  [a3-retarget] t=0.335 frame=(150,506 400x300)
+  → a3-retarget: distinct=3
+  enhanced set: true
+  --- b-ax-write-enhanced
+  AX write errs: -25200 0 -25200
+  [b-ax-write-enhanced] t=0.065 frame=(150,506 400x300)
+  [b-ax-write-enhanced] t=0.096 frame=(242,484 400x300)
+  [b-ax-write-enhanced] t=0.123 frame=(295,471 400x300)
+  [b-ax-write-enhanced] t=0.147 frame=(381,449 400x300)
+  [b-ax-write-enhanced] t=0.172 frame=(412,442 400x300)
+  [b-ax-write-enhanced] t=0.197 frame=(456,431 400x300)
+  [b-ax-write-enhanced] t=0.226 frame=(482,425 400x300)
+  [b-ax-write-enhanced] t=0.249 frame=(490,423 400x300)
+  [b-ax-write-enhanced] t=0.275 frame=(498,421 400x300)
+  [b-ax-write-enhanced] t=0.299 frame=(500,420 400x300)
+  → b-ax-write-enhanced: distinct=10
+  --- b2-plain-ax
+  AX write errs: -25200 0 -25200
+  [b2-plain-ax] t=0.066 frame=(800,200 400x300)
+  → b2-plain-ax: distinct=1
