@@ -457,6 +457,7 @@ mod tests {
             slot_rect: Rect::new(0.0, 0.0, 400.0, 300.0),
             handle_rect: Rect::new(388.0, 6.0, 24.0, 18.0),
             visible_rects: Vec::new(),
+            revealed: false,
         };
         assert!(hover.needs_recompute(&placement), "nothing observed yet");
         hover.observe_placement(&placement);
@@ -473,6 +474,7 @@ mod tests {
         let moved = SlotDragHandlePlacement {
             handle_rect: Rect::new(388.0, 6.0, 24.0, 18.0),
             visible_rects: vec![Rect::new(400.0, 6.0, 12.0, 18.0)],
+            revealed: true,
             ..placement.clone()
         };
         assert!(

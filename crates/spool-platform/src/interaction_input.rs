@@ -18,7 +18,32 @@ use std::cell::{Cell, RefCell};
 use std::ffi::c_void;
 use std::rc::Rc;
 
+use objc2_quartz_core::CALayer;
+use spool_domain::PresentationColor;
+
 use super::input_shape::{self, ShapeModel};
+
+/// The interactive handle pill layer both carriers draw (the Underlay's Split
+/// Handles and the Overlay's Slot Drag Handle), styled from the presentation
+/// spec. Ticket 03 replaces the Slot Drag Handle's pill with the six-dot grip;
+/// the constants stay single-sourced in `spool-domain::presentation`.
+pub(crate) fn handle_pill_layer(
+    color: PresentationColor,
+    alpha: f64,
+    corner_radius: f64,
+    z: f64,
+) -> objc2::rc::Retained<CALayer> {
+    let layer = CALayer::new();
+    layer.setBackgroundColor(Some(
+        &super::presentation::color(color)
+            .colorWithAlphaComponent(alpha)
+            .CGColor(),
+    ));
+    layer.setCornerRadius(corner_radius);
+    layer.setMasksToBounds(true);
+    layer.setZPosition(z);
+    layer
+}
 
 /// The installed shape plus the state machine that decides when to reinstall.
 pub(crate) struct ShapeState {
@@ -36,6 +61,13 @@ impl ShapeState {
 
     pub(crate) fn set_window_number(&self, number: isize) {
         self.window_number.set(number);
+    }
+
+    /// Re-express the pinned handle rectangles against a moved or resized
+    /// window without touching the handle set: the next install translates
+    /// them into the new window-local coordinates.
+    pub(crate) fn set_window_frame(&self, window_frame: Rect) {
+        self.model.borrow_mut().set_window_frame(window_frame);
     }
 
     /// The window-local rectangles currently installed.
@@ -151,5 +183,11 @@ impl InteractionContentView {
         let pointer = Rc::into_raw(shape).cast::<c_void>();
         let view: Allocated<Self> = unsafe { msg_send![Self::class(), alloc] };
         unsafe { msg_send![view, initWithFrame: frame, shapeState: pointer] }
+    }
+
+    /// The shared shape state this view freezes between mouse down and mouse
+    /// up. The Overlay presenter reads the applied rectangles for its facts.
+    pub(crate) fn shape_state(&self) -> Rc<ShapeState> {
+        self.ivars().shape.clone()
     }
 }

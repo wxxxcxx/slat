@@ -1,18 +1,20 @@
-//! Per-Space Floating Overlay adapter: transient feedback and the cursor.
+//! Per-Space Floating Overlay adapter: transient feedback, the Slot Drag
+//! Handle and the cursor.
 //!
-//! The Overlay panel carries only pure-drawing transient feedback (drag
-//! outlines, the split resize highlight). It owns no handles and installs no
-//! input shape; it is ordered in above normal windows and ignores the mouse,
-//! so every click passes through. Resident members — backdrop bands, the
-//! maximized border, the Slot Drag Handle and every Split Handle — live in the
-//! Underlay panel (ADR-0038). All Apple objects stay in this crate.
+//! The Overlay panel carries pure-drawing transient feedback (drag outlines,
+//! the split resize highlight) plus the resident Slot Drag Handle (ADR-0043,
+//! ticket 02): the daemon's reveal state machine decides when the handle
+//! shows, and while it shows the panel installs the private input shape over
+//! the handle's visible rectangles. It installs no shape at any other time,
+//! so idle is fully click-through. Split Handles and the resident bands stay
+//! in the Underlay panel (ADR-0038). All Apple objects stay in this crate.
 
 use objc2::MainThreadMarker;
 use objc2_app_kit::{NSCursor, NSWindow, NSWindowStyleMask};
 use spool_domain::{
     BackdropPresentationSpec, BackdropSurface, DiagnosticEvent, DiagnosticLevel,
     DiagnosticsReporting, DisplayAndSpaceReading, InteractionPresentationSpec, PointerCursor, Rect,
-    SpaceId, WindowId,
+    SlotDragHandlePlacement, SpaceId, WindowId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Instant;
@@ -58,6 +60,9 @@ pub struct SystemInteraction {
     presentation: InteractionPresentationSpec,
     backdrop_presentation: BackdropPresentationSpec,
     diagnostics: Option<Box<dyn DiagnosticsReporting>>,
+    /// Whether the input-shape capability concluded "supported" for this
+    /// process. A runtime shape failure also turns it off (fail closed).
+    handles_enabled: bool,
     /// The last overlay-creation failure. Drawing feedback is not allowed to
     /// fail silently, but it also cannot block the Underlay's bands, so it is
     /// reported on the daemon's `desktop` diagnostics instead of stopping the
@@ -79,9 +84,49 @@ impl SystemInteraction {
         Self::create(presentation, backdrop_presentation, Some(diagnostics))
     }
 
+    /// The explicit form, used by the probes to exercise both capability
+    /// outcomes deterministically. `handles_enabled` is the input-shape
+    /// conclusion; `false` keeps the overlay drawing decorations but never
+    /// shows the handle or installs a shape (fail closed: no invisible hit
+    /// area, no second presenter).
+    pub fn new_with_handles(
+        presentation: InteractionPresentationSpec,
+        backdrop_presentation: BackdropPresentationSpec,
+        handles_enabled: bool,
+        diagnostics: Option<Box<dyn DiagnosticsReporting>>,
+    ) -> Result<Self, String> {
+        Self::create_with_handles(
+            presentation,
+            backdrop_presentation,
+            handles_enabled,
+            diagnostics,
+        )
+    }
+
     fn create(
         presentation: InteractionPresentationSpec,
         backdrop_presentation: BackdropPresentationSpec,
+        diagnostics: Option<Box<dyn DiagnosticsReporting>>,
+    ) -> Result<Self, String> {
+        let marker = MainThreadMarker::new().ok_or_else(|| {
+            "interaction overlays must be created on the AppKit main thread".to_string()
+        })?;
+        let handles_enabled = super::input_shape::ensure_supported_with_diagnostics_or_none(
+            marker,
+            diagnostics.as_deref(),
+        );
+        Self::create_with_handles(
+            presentation,
+            backdrop_presentation,
+            handles_enabled,
+            diagnostics,
+        )
+    }
+
+    fn create_with_handles(
+        presentation: InteractionPresentationSpec,
+        backdrop_presentation: BackdropPresentationSpec,
+        handles_enabled: bool,
         diagnostics: Option<Box<dyn DiagnosticsReporting>>,
     ) -> Result<Self, String> {
         let marker = MainThreadMarker::new().ok_or_else(|| {
@@ -95,6 +140,7 @@ impl SystemInteraction {
             presentation,
             backdrop_presentation,
             diagnostics,
+            handles_enabled,
             last_error: None,
             legacy_split_update_reported: false,
         })
@@ -262,7 +308,12 @@ impl SystemInteraction {
             }
         }
         if !self.overlays.contains_key(&space) {
-            match OverlayWindow::new(self.marker, display_frame, self.presentation) {
+            match OverlayWindow::new_with_handles(
+                self.marker,
+                display_frame,
+                self.presentation,
+                self.handles_enabled,
+            ) {
                 Ok(overlay) => {
                     self.report_overlay_memory(
                         "interaction overlay resident",
@@ -350,6 +401,73 @@ impl SystemInteraction {
         };
         if let Some(overlay) = self.ensure_overlay(space) {
             overlay.present_decorations(Some(surfaces), &presentation);
+        }
+    }
+
+    /// Present the resident Slot Drag Handle for one Space (ADR-0043, ticket
+    /// 02). `None` hides the handle; the overlay stays resident.
+    ///
+    /// A shape failure fails closed (ADR-0029's dangerous direction): the
+    /// handle hides, the panel goes click-through, and the `desktop`
+    /// diagnostics record the episode once. No second presenter is created.
+    pub fn update_slot_drag_handle_for_space(
+        &mut self,
+        space: SpaceId,
+        placement: Option<SlotDragHandlePlacement>,
+    ) {
+        let presentation = self.presentation;
+        let Some(overlay) = self.ensure_overlay(space) else {
+            return;
+        };
+        if let Err(error) = overlay.present_slot_handle(placement, &presentation) {
+            self.fail_slot_handle(space, error);
+        }
+    }
+
+    /// Global pause, tiling-off or rebuild: retract the handle and its shape
+    /// from every overlay. Decorations and the resident windows stay.
+    pub fn clear_slot_handle_presentation(&mut self) {
+        for overlay in self.overlays.values_mut() {
+            overlay.clear_slot_handle();
+        }
+    }
+
+    /// Forget a frozen Slot Drag shape on every overlay. The daemon calls
+    /// this when it cancels pointer interactions (Space switch, pause, lost
+    /// display).
+    pub fn release_slot_drag_freeze(&mut self) {
+        let mut failure = None;
+        for (space, overlay) in self.overlays.iter_mut() {
+            if let Err(error) = overlay.release_slot_drag_freeze() {
+                failure = Some((*space, error));
+                break;
+            }
+        }
+        if let Some((space, error)) = failure {
+            self.fail_slot_handle(space, error);
+        }
+    }
+
+    /// A stale or uninstallable input shape could eat clicks. Drop the handle
+    /// and make every overlay mouse-transparent; decorations keep drawing.
+    /// Mirrors the Underlay's `fail_handles` semantics, with the `desktop`
+    /// diagnostics as the sink. Each resident overlay applies the closed
+    /// state; the error text is reported once here.
+    fn fail_slot_handle(&mut self, space: SpaceId, error: String) {
+        self.last_error = Some(error.clone());
+        if let Some(diagnostics) = &self.diagnostics {
+            let mut fields = BTreeMap::new();
+            fields.insert("space".into(), space.0.to_string());
+            fields.insert("reason".into(), error);
+            diagnostics.report(DiagnosticEvent::new(
+                DiagnosticLevel::Error,
+                "overlay slot handle input shape failed",
+                fields,
+                BTreeMap::new(),
+            ));
+        }
+        for overlay in self.overlays.values_mut() {
+            overlay.fail_slot_handle();
         }
     }
 

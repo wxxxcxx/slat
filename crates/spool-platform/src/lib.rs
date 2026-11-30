@@ -40,7 +40,7 @@ pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, 
 pub use layers::{
     ExpectedMembers, LayerFacts, LayerRule, LayerViolation, SpaceLayerFacts, layer_violations,
 };
-pub use overlay::{OverlayLayerFacts, OverlayPanelFacts};
+pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};
 pub use system_capture::SystemCapture;
 pub use system_desktop::SystemDesktop;
 pub use system_event_sources::{SystemEventSources, SystemPointerInput};

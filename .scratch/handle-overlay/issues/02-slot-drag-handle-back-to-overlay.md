@@ -25,11 +25,11 @@ Type: task
 
 ## 验收
 
-- [ ] Slot Drag Handle 是 Overlay 内 layer；Underlay 不再持有 slot 成员；Split Handle 绘制与输入路径零改动（daemon fake presenter 的 split 调用序列不变）。
-- [ ] input shape = 显现中把手 hit rect 的可见差集矩形集合；隐藏/空差集时整窗穿透；band、拖拽轮廓、maximized 边框永不进 shape。纯函数 + 形状状态机测试覆盖。
-- [ ] 显现前静止态：Overlay 零可见把手 layer、零输入形状；`verify_idle_layer_contract` 断言更新并在确定性测试中通过。
-- [ ] fail closed：形状不可用时把手不显现、Overlay 穿透、有 `desktop` 诊断；不创建第二套 presenter。
-- [ ] 删除/搬移旧 Underlay slot 测试时同一提交更新 `.scratch/rust-core-rewrite/test-ledger.toml` 并写明可执行替代 evidence。
+- [x] Slot Drag Handle 是 Overlay 内 layer；Underlay 不再持有 slot 成员；Split Handle 绘制与输入路径零改动（daemon fake presenter 的 split 调用序列不变）。
+- [x] input shape = 显现中把手 hit rect 的可见差集矩形集合；隐藏/空差集时整窗穿透；band、拖拽轮廓、maximized 边框永不进 shape。纯函数 + 形状状态机测试覆盖。
+- [x] 显现前静止态：Overlay 零可见把手 layer、零输入形状；`verify_idle_layer_contract` 断言更新并在确定性测试中通过。
+- [x] fail closed：形状不可用时把手不显现、Overlay 穿透、有 `desktop` 诊断；不创建第二套 presenter。
+- [x] 删除/搬移旧 Underlay slot 测试时同一提交更新 `.scratch/rust-core-rewrite/test-ledger.toml` 并写明可执行替代 evidence。
 - [ ] `cargo test -p spool-platform`、`cargo test -p spool-daemon`、`cargo test -p spool-domain`、`./scripts/check` 通过。
 - [ ] 待人工验收：正常布局下 hover 显现的把手点击开始 Slot Drag；未显现时把手区域点击落到下层窗口；被盖像素点击穿透；Split Handle 在接缝上仍可点、可拖。
 

@@ -218,7 +218,7 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use system_capture::SystemCapture;",
         "pub use system_desktop::SystemDesktop;",
         "pub use layers::{",
-        "pub use overlay::{OverlayLayerFacts, OverlayPanelFacts};",
+        "pub use overlay::{OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts};",
         "pub use underlay::{SystemUnderlay, UnderlayLayerFacts, UnderlayPanelAttributes};",
         "pub use hotkeys::{GlobalHotkeyManager, HotkeyRecoveryStatus, HotkeyStartReport, ModifierSnapshot};",
         "pub use system_event_sources::{SystemEventSources, SystemPointerInput};",

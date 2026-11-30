@@ -6839,9 +6839,10 @@ where
     /// completed layout pass) only mark the difference dirty; this method is
     /// where the mark is consumed — the next present recomputes it. The
     /// machine itself advances through its debounce deadlines here, and a
-    /// verdict flip re-delivers the current placement so the resident Underlay
-    /// handle's visibility follows the machine (ticket 02 moves the drawing
-    /// carrier; this path is its input).
+    /// verdict flip re-delivers the current placement so the resident Overlay
+    /// handle's visibility follows the machine (ADR-0043, ticket 02: the
+    /// carrier is the Floating Overlay; the reveal verdict rides the
+    /// placement's `revealed` flag).
     fn advance_slot_handle_hover(&mut self, now: Instant) {
         if !self.engine.effective_tiling_enabled() {
             return;
@@ -6859,12 +6860,14 @@ where
         if self.slot_handle_hover.take_verdict_flip() {
             // Verdict flipped (debounced enter completed, exit completed, or
             // the difference emptied): re-deliver the placement so the
-            // resident handle hides or shows. The Underlay diffing in
-            // `set_slot` deduplicates unchanged placements.
+            // resident handle hides or shows. The overlay presentation is
+            // declarative — the same placement re-delivered with the new
+            // verdict reuses the resident layer.
             let Some(mut placement) = self.current_slot_drag_handle_placement() else {
                 return;
             };
             self.refresh_slot_handle_visibility(&mut placement);
+            placement.revealed = self.slot_handle_hover.presents();
             self.interaction
                 .update_slot_drag_handle_for_space(placement.space_id, Some(placement));
         }
@@ -6892,6 +6895,12 @@ where
         match placement {
             Some(mut placement) => {
                 self.refresh_slot_handle_visibility(&mut placement);
+                // The reveal verdict is the daemon's (ADR-0043 §5): the
+                // platform layer only executes it. While a gesture owns the
+                // pointer the machine is frozen, so the verdict stays what it
+                // was at MouseDown — the revealed handle keeps presenting
+                // through the drag (ADR-0043 §5 手势优先).
+                placement.revealed = self.slot_handle_hover.presents();
                 let space = placement.space_id;
                 self.interaction
                     .update_slot_drag_handle_for_space(space, Some(placement));

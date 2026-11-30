@@ -16,13 +16,15 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum LayerRule {
     /// At rest the Overlay has no visible layer (ADR-0038 §2).
     OverlayIdleLayers,
-    /// The Overlay never installs an input shape.
+    /// The Overlay's input shape is only the revealed handle's visible
+    /// rectangles (ADR-0043 §4); empty while hidden.
     OverlayInputShape,
-    /// The Overlay never intercepts a click.
+    /// The Overlay never intercepts a click outside the revealed handle's
+    /// visible pixels.
     OverlayMouseTransparent,
     /// The Underlay band layers equal the engine's current band set.
     UnderlayBandMembers,
-    /// The Underlay holds no handle layer the engine did not ask for.
+    /// The Underlay holds no Split Handle layer the engine did not ask for.
     UnderlayHandleMembers,
     /// With no handles the input shape is empty, so every click passes
     /// through.
@@ -64,6 +66,10 @@ pub struct SpaceLayerFacts<'a> {
     /// The resident Overlay panel for this Space, if one exists.
     pub overlay: Option<&'a OverlayPanelFacts>,
     pub expected: ExpectedMembers,
+    /// Whether this Space's Overlay is allowed to present a revealed Slot
+    /// Drag Handle right now (ADR-0043 §5). `false` asserts the strict idle
+    /// contract: zero visible layers, empty shape, fully click-through.
+    pub slot_handle_revealed: bool,
 }
 
 /// The full fact set: one Space's boards plus the proxy facts shared by the
@@ -178,35 +184,79 @@ fn check_overlay(space: &SpaceLayerFacts<'_>, violations: &mut Vec<LayerViolatio
             ),
         });
     }
-    if overlay.visible_layer_count != 0 {
-        let layers: Vec<_> = overlay
-            .layers
-            .iter()
-            .filter(|layer| !layer.hidden)
-            .map(|layer| (layer.key, layer.state, layer.rect))
-            .collect();
-        violations.push(LayerViolation {
-            rule: LayerRule::OverlayIdleLayers,
-            detail: format!(
-                "space {} has {} visible transient layers at rest: {layers:?}",
-                space.space.0, overlay.visible_layer_count
-            ),
-        });
+    let revealed = space
+        .slot_handle_revealed
+        .then_some(overlay.slot_handle.as_ref())
+        .flatten()
+        .filter(|handle| handle.revealed);
+    // A revealed handle is the one sanctioned exception to the idle contract:
+    // its layer may be visible and its visible rectangles are the installed
+    // shape, while every pixel of the full-screen panel outside them still
+    // passes through (ADR-0043 §4).
+    if revealed.is_none() {
+        if overlay.visible_layer_count != 0 {
+            let layers: Vec<_> = overlay
+                .layers
+                .iter()
+                .filter(|layer| !layer.hidden)
+                .map(|layer| (layer.key, layer.state, layer.rect))
+                .collect();
+            violations.push(LayerViolation {
+                rule: LayerRule::OverlayIdleLayers,
+                detail: format!(
+                    "space {} has {} visible transient layers at rest: {layers:?}",
+                    space.space.0, overlay.visible_layer_count
+                ),
+            });
+        }
+        if !overlay.input_shape_rects.is_empty() {
+            violations.push(LayerViolation {
+                rule: LayerRule::OverlayInputShape,
+                detail: format!(
+                    "space {} overlay installs shape {:?} while no handle is revealed",
+                    space.space.0, overlay.input_shape_rects
+                ),
+            });
+        }
+        if !overlay.ignores_mouse_events {
+            violations.push(LayerViolation {
+                rule: LayerRule::OverlayMouseTransparent,
+                detail: format!(
+                    "space {} overlay accepts clicks (ignores_mouse_events is false) \
+                     while no handle is revealed",
+                    space.space.0
+                ),
+            });
+        }
+        return;
     }
-    if !overlay.input_shape_rects.is_empty() {
+    let handle = revealed.expect("checked above");
+    if overlay.input_shape_rects.is_empty() {
         violations.push(LayerViolation {
             rule: LayerRule::OverlayInputShape,
             detail: format!(
-                "space {} overlay installs shape {:?}",
-                space.space.0, overlay.input_shape_rects
+                "space {} reveals the Slot Drag Handle but installs no shape; \
+                 a revealed handle without a shape would deliver clicks to \
+                 whatever window the WindowServer picks",
+                space.space.0
             ),
         });
     }
-    if !overlay.ignores_mouse_events {
+    if overlay.ignores_mouse_events {
         violations.push(LayerViolation {
             rule: LayerRule::OverlayMouseTransparent,
             detail: format!(
-                "space {} overlay accepts clicks (ignores_mouse_events is false)",
+                "space {} reveals the Slot Drag Handle but the panel ignores \
+                 the mouse, so the revealed handle cannot be clicked",
+                space.space.0
+            ),
+        });
+    }
+    if handle.input_shape_rects.is_empty() {
+        violations.push(LayerViolation {
+            rule: LayerRule::OverlayInputShape,
+            detail: format!(
+                "space {} reveals the handle but its facts carry no installed shape",
                 space.space.0
             ),
         });
@@ -252,7 +302,8 @@ fn check_proxies(facts: &LayerFacts<'_>, violations: &mut Vec<LayerViolation>) {
 mod tests {
     use super::{ExpectedMembers, LayerFacts, LayerRule, SpaceLayerFacts, layer_violations};
     use crate::{
-        OverlayLayerFacts, OverlayPanelFacts, UnderlayLayerFacts, UnderlayPanelAttributes,
+        OverlayLayerFacts, OverlayPanelFacts, OverlaySlotHandleFacts, UnderlayLayerFacts,
+        UnderlayPanelAttributes,
     };
     use spool_domain::{
         BackdropState, BackdropSurfaceKey, ProxyFacts, ProxyInventory, Rect, SpaceId, WindowId,
@@ -294,6 +345,7 @@ mod tests {
             visible_layer_count: layers.iter().filter(|layer| !layer.hidden).count(),
             layers,
             input_shape_rects: Vec::new(),
+            slot_handle: None,
             windowserver_is_onscreen: Some(true),
         }
     }
@@ -321,6 +373,7 @@ mod tests {
                 underlay,
                 overlay,
                 expected,
+                slot_handle_revealed: false,
             },
             proxies,
             presented,
@@ -383,6 +436,60 @@ mod tests {
             &proxies,
             &presented,
         ));
+        let rules: Vec<_> = violations.iter().map(|violation| violation.rule).collect();
+        assert_eq!(
+            rules,
+            vec![
+                LayerRule::OverlayInputShape,
+                LayerRule::OverlayMouseTransparent
+            ]
+        );
+    }
+
+    /// ADR-0043 §4: a revealed handle is the one sanctioned exception to the
+    /// idle contract. With the handle revealed the shape must be installed
+    /// and the panel must accept clicks; the idle rules do not apply.
+    #[test]
+    fn a_revealed_slot_handle_requires_a_shape_and_click_capture() {
+        let panel = underlay(SpaceId(3), Vec::new());
+        let mut revealed = overlay(SpaceId(3), Vec::new());
+        revealed.ignores_mouse_events = false;
+        revealed.input_shape_rects = vec![Rect::new(10.0, 6.0, 24.0, 18.0)];
+        revealed.slot_handle = Some(OverlaySlotHandleFacts {
+            rect: Rect::new(10.0, 6.0, 24.0, 18.0),
+            revealed: true,
+            input_shape_rects: vec![Rect::new(10.0, 6.0, 24.0, 18.0)],
+        });
+        let proxies = ProxyInventory::default();
+        let presented = BTreeSet::new();
+        let mut facts = facts(
+            Some(&panel),
+            Some(&revealed),
+            ExpectedMembers::default(),
+            &proxies,
+            &presented,
+        );
+        facts.space.slot_handle_revealed = true;
+        assert!(
+            layer_violations(&facts).is_empty(),
+            "a revealed handle with its shape installed breaks no rule"
+        );
+
+        // The revealed state without the shape would be a click trap or a
+        // dead reveal: both directions are violations.
+        let mut shapeless = revealed.clone();
+        shapeless.input_shape_rects = Vec::new();
+        shapeless.slot_handle.as_mut().unwrap().input_shape_rects = Vec::new();
+        facts.space.overlay = Some(&shapeless);
+        let violations = layer_violations(&facts);
+        assert_eq!(violations[0].rule, LayerRule::OverlayInputShape);
+
+        // A hidden handle (facts say revealed=false) falls back to the idle
+        // contract even while `slot_handle_revealed` was requested.
+        let mut hidden = revealed.clone();
+        hidden.slot_handle.as_mut().unwrap().revealed = false;
+        facts.space.overlay = Some(&hidden);
+        let violations = layer_violations(&facts);
         let rules: Vec<_> = violations.iter().map(|violation| violation.rule).collect();
         assert_eq!(
             rules,

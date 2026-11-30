@@ -589,6 +589,9 @@ pub(super) fn probe_split_handle_profile_lifecycle(
 /// leaves a window that is always floating and can own focus, so the case can
 /// never settle into one stable chain of three leaves.
 const SLOT_DRAG_WINDOW_COUNT: usize = 3;
+/// Margin over the 80 ms enter delay so the dwell is unambiguous even with a
+/// slow event pump.
+const SLOT_DWELL_MARGIN_MS: u64 = 120;
 
 /// The helper window ids an RM-INPUT-002 fixture may manage, plus the ones the
 /// runbook's three-Slot fixture deliberately leaves out.
@@ -783,11 +786,19 @@ fn run_slot_drag_swap(
         .len() as usize;
 
     let target_center = center(target_frame);
+    // ADR-0043 §5: the handle only exists on the Floating Overlay while the
+    // daemon's reveal machine shows it, and the reveal needs a real pointer
+    // dwell (enter delay ≈80 ms) inside the handle's visible difference
+    // before the synthetic mouse-down. Without the dwell the click falls
+    // through the mouse-transparent panel and the gesture never arms.
+    post_mouse_event(CGEventType::MouseMoved, handle_click, CGEventFlags::empty())?;
+    thread::sleep(
+        spool_domain::SLOT_DRAG_HANDLE_ENTER_DELAY + Duration::from_millis(SLOT_DWELL_MARGIN_MS),
+    );
+    pump_main_loop(Duration::from_millis(50));
     probe_log!(
-        "real_daemon_slot_drag_start source:{} target:{} handle:{:?} handle_click:{handle_click:?} target_center:{target_center:?}",
-        source.0,
-        target.0,
-        handle.handle_rect
+        "slot_handle_hover_dwell point:{handle_click:?} delay_ms:{}",
+        spool_domain::SLOT_DRAG_HANDLE_ENTER_DELAY.as_millis()
     );
     post_mouse_sequence(
         handle_click,
@@ -1583,9 +1594,59 @@ fn hit_test_at(marker: MainThreadMarker, rect: Rect, primary_height: f64) -> isi
     )
 }
 
-/// Wait for WindowServer to commit the Underlay panel's frame and input shape
-/// that the preceding presentation pass installed, then assert the hit test at
-/// `rect`.
+/// Wait for a WindowServer-committed panel hit test, reading the panel's
+/// on-screen fact through its presenter (a borrowed reader, so callers keep
+/// mutating their presenters between rounds). One helper serves the Underlay
+/// contract (`verify_underlay_contract`) and the Overlay slot contract
+/// (`verify_overlay_slot_contract`).
+fn wait_for_panel_hit_with<T>(
+    marker: MainThreadMarker,
+    presenter: &T,
+    window_number: isize,
+    rect: Rect,
+    primary_height: f64,
+    expected: ExpectedHit,
+    label: &str,
+) -> Result<(), ProbeFailure>
+where
+    T: PanelHitFacts,
+{
+    wait_for_panel_hit(
+        marker,
+        &mut || presenter.windowserver_is_onscreen(window_number),
+        window_number,
+        rect,
+        primary_height,
+        expected,
+        label,
+    )
+}
+
+/// The on-screen fact one resident panel reports, keyed by window number.
+trait PanelHitFacts {
+    fn windowserver_is_onscreen(&self, window_number: isize) -> Option<bool>;
+}
+
+impl PanelHitFacts for spool_platform::SystemUnderlay {
+    fn windowserver_is_onscreen(&self, window_number: isize) -> Option<bool> {
+        self.panel_attributes()
+            .iter()
+            .find(|attributes| attributes.window_number == window_number)
+            .and_then(|attributes| attributes.windowserver_is_onscreen)
+    }
+}
+
+impl PanelHitFacts for SystemInteraction {
+    fn windowserver_is_onscreen(&self, window_number: isize) -> Option<bool> {
+        self.overlay_panel_facts()
+            .iter()
+            .find(|panel| panel.window_number == window_number)
+            .and_then(|panel| panel.windowserver_is_onscreen)
+    }
+}
+
+/// Wait for WindowServer to commit a panel's frame and input shape that the
+/// preceding presentation pass installed, then assert the hit test at `rect`.
 ///
 /// `NSWindow.windowNumber(at:)` is answered by the WindowServer, so reading it
 /// in the same run loop turn as `orderFrontRegardless` or a shape install can
@@ -1600,7 +1661,7 @@ fn hit_test_at(marker: MainThreadMarker, rect: Rect, primary_height: f64) -> isi
 /// loudly instead of silently measuring a foreign window.
 fn wait_for_panel_hit(
     marker: MainThreadMarker,
-    underlay: &spool_platform::SystemUnderlay,
+    onscreen: &mut dyn FnMut() -> Option<bool>,
     window_number: isize,
     rect: Rect,
     primary_height: f64,
@@ -1610,7 +1671,7 @@ fn wait_for_panel_hit(
     if !probe_is_frontmost() {
         let (pid, name) = frontmost_application();
         return Err(ProbeFailure::Failed(format!(
-            "underlay panel probe: {label} would read the WindowServer while {name:?} \
+            "panel probe: {label} would read the WindowServer while {name:?} \
              (pid {pid}) is frontmost; only the frontmost application gets a geometric \
              NSWindow.windowNumber(at:) answer, so this read is refused instead of measuring \
              another application's window"
@@ -1621,11 +1682,7 @@ fn wait_for_panel_hit(
     let settled = retry_settled(
         OVERLAY_HIT_ATTEMPTS,
         || {
-            last_onscreen = underlay
-                .panel_attributes()
-                .iter()
-                .find(|attributes| attributes.window_number == window_number)
-                .and_then(|attributes| attributes.windowserver_is_onscreen);
+            last_onscreen = onscreen();
             last_hit = hit_test_at(marker, rect, primary_height);
             panel_read_settled(window_number, expected, last_onscreen, last_hit).then_some(())
         },
@@ -1635,13 +1692,11 @@ fn wait_for_panel_hit(
         return Ok(());
     }
     let expectation = match expected {
-        ExpectedHit::Panel => format!("underlay panel #{window_number}"),
-        ExpectedHit::AnythingElse => {
-            format!("any window other than underlay panel #{window_number}")
-        }
+        ExpectedHit::Panel => format!("panel #{window_number}"),
+        ExpectedHit::AnythingElse => format!("any window other than panel #{window_number}"),
     };
     Err(ProbeFailure::Failed(format!(
-        "underlay panel probe: {label} at {:?} expected {expectation}, got window #{last_hit} \
+        "panel probe: {label} at {:?} expected {expectation}, got window #{last_hit} \
          after {OVERLAY_HIT_ATTEMPTS} pumped attempts
          (panel #{window_number} windowserver_is_onscreen={last_onscreen:?})",
         center(rect)
@@ -1687,32 +1742,19 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     // user's browser or editor, which would make the contract report a z-order
     // failure the product does not have; the synthetic handles are therefore
     // placed on uncovered pixels of the display actually showing the Space.
+    // The Slot Drag Handle is not a member of this panel any more (ADR-0043,
+    // ticket 02): the Floating Overlay carries it, see
+    // `verify_overlay_slot_contract`.
     let own_process = ProcessId(std::process::id() as i32);
     let covers = hit_test_cover_rects(own_process)?;
-    let slot_handle = place_uncovered_handle(
-        display.visible_frame,
-        presentation.slot_drag_handle.width,
-        presentation.slot_drag_handle.height,
-        &covers,
-        &[],
-        "Slot Drag Handle",
-    )?;
     let split_handle = place_uncovered_handle(
         display.visible_frame,
         8.0,
         64.0,
         &covers,
-        std::slice::from_ref(&slot_handle),
+        &[],
         "Split Handle",
     )?;
-    let slot_placement = SlotDragHandlePlacement {
-        space_id: space,
-        source_slot: 0,
-        source_window: WindowId(1),
-        slot_rect: display.visible_frame,
-        handle_rect: slot_handle,
-        visible_rects: Vec::new(),
-    };
     let split_placement = SplitHandlePlacement {
         split_id: spool_domain::NodeId(1),
         left_child_index: 0,
@@ -1741,7 +1783,7 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
             Rect::new(x, y, max_x - x, max_y - y)
         }))
     };
-    let expected_panel_frame = union(&[band.rect, slot_handle, split_handle])
+    let expected_panel_frame = union(&[band.rect, split_handle])
         .ok_or_else(|| ProbeFailure::Failed("underlay contract fixture had no members".into()))?;
     // The installed shape is expressed against the PANEL, not the display:
     // `ShapeModel::desired` subtracts the panel frame, and the panel is the
@@ -1759,7 +1801,6 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     };
     let show_handles = |underlay: &mut spool_platform::SystemUnderlay| {
         underlay.present(Some(space), std::slice::from_ref(&band));
-        underlay.update_slot_drag_handle_for_space(space, Some(slot_placement.clone()));
         underlay.update_split_handles_for_space(space, std::slice::from_ref(&split_placement));
     };
 
@@ -1790,8 +1831,8 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
             panel.level
         )));
     }
-    if panel.input_shape_rects != [local(slot_handle), local(split_handle)]
-        || panel.handle_layer_count != 2
+    if panel.input_shape_rects != [local(split_handle)]
+        || panel.handle_layer_count != 1
         || panel.layer_count != 1
     {
         return Err(ProbeFailure::Failed(format!(
@@ -1799,7 +1840,7 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
             panel.layer_count,
             panel.handle_layer_count,
             panel.input_shape_rects,
-            [local(slot_handle), local(split_handle)]
+            [local(split_handle)]
         )));
     }
     // The shape above is only meaningful if it was installed on the panel we
@@ -1848,8 +1889,8 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         ));
     };
     if resumed.window_number != window_number
-        || resumed.input_shape_rects != [local(slot_handle), local(split_handle)]
-        || resumed.handle_layer_count != 2
+        || resumed.input_shape_rects != [local(split_handle)]
+        || resumed.handle_layer_count != 1
     {
         return Err(ProbeFailure::Failed(format!(
             "resume rebuilt or mis-shaped the underlay panel: {resumed:?}"
@@ -1880,13 +1921,8 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
             "adding a Split Handle changed the panel count".into(),
         ));
     };
-    if grown.input_shape_rects
-        != [
-            local(slot_handle),
-            local(split_handle),
-            local(outside_handle),
-        ]
-        || grown.handle_layer_count != 3
+    if grown.input_shape_rects != [local(split_handle), local(outside_handle)]
+        || grown.handle_layer_count != 2
     {
         return Err(ProbeFailure::Failed(format!(
             "adding a Split Handle did not grow the shape: {grown:?}"
@@ -1921,17 +1957,10 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     // The panel is now ordered in, which is what lets this process actually
     // become frontmost; activate only here, so the WindowServer hit tests below
     // run for the frontmost app instead of returning another app's key window.
+    // Each hit test reads the presenter's on-screen fact through a scoped
+    // borrow, so the mutation steps between rounds re-borrow freely.
     let previous_frontmost = activate_probe_for_windowserver_reads(marker)?;
-    wait_for_panel_hit(
-        marker,
-        &underlay,
-        window_number,
-        slot_handle,
-        primary_height,
-        ExpectedHit::Panel,
-        "the Slot Drag Handle center",
-    )?;
-    wait_for_panel_hit(
+    wait_for_panel_hit_with(
         marker,
         &underlay,
         window_number,
@@ -1940,7 +1969,7 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         ExpectedHit::Panel,
         "the Split Handle center",
     )?;
-    wait_for_panel_hit(
+    wait_for_panel_hit_with(
         marker,
         &underlay,
         window_number,
@@ -1949,7 +1978,7 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         ExpectedHit::AnythingElse,
         "a point outside every handle",
     )?;
-    wait_for_panel_hit(
+    wait_for_panel_hit_with(
         marker,
         &underlay,
         window_number,
@@ -1967,12 +1996,12 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
             "removing every Split Handle dropped the resident panel".into(),
         ));
     };
-    if shrunk.input_shape_rects != [local(slot_handle)] || shrunk.handle_layer_count != 1 {
+    if !shrunk.input_shape_rects.is_empty() || shrunk.handle_layer_count != 0 {
         return Err(ProbeFailure::Failed(format!(
             "removing the Split Handle left a stale shape: {shrunk:?}"
         )));
     }
-    wait_for_panel_hit(
+    wait_for_panel_hit_with(
         marker,
         &underlay,
         window_number,
@@ -1980,28 +2009,6 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         primary_height,
         ExpectedHit::AnythingElse,
         "the removed Split Handle center",
-    )?;
-
-    underlay.update_slot_drag_handle_for_space(space, None);
-    let attributes = underlay.panel_attributes();
-    let [cleared] = attributes.as_slice() else {
-        return Err(ProbeFailure::Failed(
-            "clearing the Slot Drag Handle dropped the resident panel".into(),
-        ));
-    };
-    if !cleared.input_shape_rects.is_empty() || cleared.handle_layer_count != 0 {
-        return Err(ProbeFailure::Failed(format!(
-            "cleared handles left a shape: {cleared:?}"
-        )));
-    }
-    wait_for_panel_hit(
-        marker,
-        &underlay,
-        window_number,
-        slot_handle,
-        primary_height,
-        ExpectedHit::AnythingElse,
-        "the cleared Slot Drag Handle center",
     )?;
     // Every WindowServer read above needed the probe frontmost; hand the front
     // back before the fixture launches and activates its helper.
@@ -2017,7 +2024,7 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
     )
     .map_err(|error| ProbeFailure::Failed(format!("create disabled underlay: {error}")))?;
     disabled.present(Some(space), std::slice::from_ref(&band));
-    disabled.update_slot_drag_handle_for_space(space, Some(slot_placement.clone()));
+    disabled.update_split_handles_for_space(space, std::slice::from_ref(&split_placement));
     let attributes = disabled.panel_attributes();
     let [disabled] = attributes.as_slice() else {
         return Err(ProbeFailure::Failed(
@@ -2045,6 +2052,250 @@ pub(super) fn verify_underlay_contract() -> Result<(), ProbeFailure> {
         "underlay_contract=pass window:{window_number} space:{} level:below_normal \
          shape_hit:true handle_only_shape:true band_passthrough:true empty_shape_passthrough:true \
          resident_pause:true fail_closed:true",
+        space.0
+    );
+    Ok(())
+}
+
+/// The Slot Drag Handle's Overlay contract (ADR-0043 §4, ticket 02): the
+/// Floating panel draws the resident handle layer only while the daemon's
+/// reveal verdict says so, and the input shape is then exactly the handle's
+/// visible rectangles — every other pixel of the full-screen panel passes
+/// through. Hidden, the panel returns to fully click-through.
+///
+/// The structural reads (layer hidden/visible, installed shape, mouse
+/// transparency, residency) are deterministic AppKit facts; the WindowServer
+/// hit tests need a live GUI session and the frontmost probe (same rules as
+/// `verify_underlay_contract`).
+pub(super) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
+    let marker = MainThreadMarker::new().ok_or_else(|| {
+        ProbeFailure::Failed("overlay slot contract needs the main thread".into())
+    })?;
+    let presentation = InteractionPresentationSpec::default();
+    let mut overlay = SystemInteraction::new_with_handles(
+        presentation,
+        BackdropPresentationSpec::default(),
+        true,
+        None,
+    )
+    .map_err(|error| ProbeFailure::Failed(format!("create overlay slot probe: {error}")))?;
+    let displays = SystemDesktop::new().displays().map_err(|error| {
+        ProbeFailure::Failed(format!("read overlay slot probe displays: {error}"))
+    })?;
+    let display = displays
+        .iter()
+        .find(|display| display.current_space.is_some())
+        .ok_or_else(|| {
+            ProbeFailure::Failed("overlay slot probe found no display showing a Space".into())
+        })?;
+    let space = display.current_space.ok_or_else(|| {
+        ProbeFailure::Failed("overlay slot probe display had no current Space".into())
+    })?;
+    let own_process = ProcessId(std::process::id() as i32);
+    let covers = hit_test_cover_rects(own_process)?;
+    let handle = place_uncovered_handle(
+        display.visible_frame,
+        presentation.slot_drag_handle.width,
+        presentation.slot_drag_handle.height,
+        &covers,
+        &[],
+        "Slot Drag Handle",
+    )?;
+    let hidden_placement = SlotDragHandlePlacement {
+        space_id: space,
+        source_slot: 0,
+        source_window: WindowId(1),
+        slot_rect: display.visible_frame,
+        handle_rect: handle,
+        visible_rects: vec![handle],
+        revealed: false,
+    };
+    let revealed_placement = SlotDragHandlePlacement {
+        revealed: true,
+        ..hidden_placement.clone()
+    };
+
+    // Hidden first: the panel must never accept clicks before a reveal.
+    overlay.update_slot_drag_handle_for_space(space, Some(hidden_placement.clone()));
+    let facts = overlay.overlay_panel_facts();
+    let [panel] = facts.as_slice() else {
+        return Err(ProbeFailure::Failed(format!(
+            "overlay slot probe expected one resident panel, got {}",
+            facts.len()
+        )));
+    };
+    if panel.window_number <= 0
+        || !panel.is_visible
+        || !panel.ignores_mouse_events
+        || !panel.input_shape_rects.is_empty()
+        || panel
+            .slot_handle
+            .as_ref()
+            .is_some_and(|handle| handle.revealed)
+        || panel.visible_layer_count != 0
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "the hidden Slot Drag Handle must leave the Overlay fully click-through: {panel:?}"
+        )));
+    }
+    let idle_proxies = ProxyInventory::default();
+    let idle_presented = BTreeSet::new();
+    let violations = layer_violations(&LayerFacts {
+        space: SpaceLayerFacts {
+            space,
+            underlay: None,
+            overlay: Some(panel),
+            expected: ExpectedMembers::default(),
+            slot_handle_revealed: false,
+        },
+        proxies: &idle_proxies,
+        presented: &idle_presented,
+    });
+    if !violations.is_empty() {
+        return Err(ProbeFailure::Failed(format!(
+            "the Overlay with a hidden Slot Drag Handle is not idle: {violations:?}"
+        )));
+    }
+
+    // Revealed: the handle layer shows and the shape installs over the visible
+    // rectangles. The installed shape is window-local against the display
+    // frame (the Overlay panel covers the owner display).
+    // The Overlay panel's shape is expressed against the display frame (the
+    // panel covers the owner display): a pure origin translation.
+    let local_shape = vec![Rect::new(
+        handle.origin.x - display.frame.origin.x,
+        handle.origin.y - display.frame.origin.y,
+        handle.size.width,
+        handle.size.height,
+    )];
+    overlay.update_slot_drag_handle_for_space(space, Some(revealed_placement.clone()));
+    let facts = overlay.overlay_panel_facts();
+    let [panel] = facts.as_slice() else {
+        return Err(ProbeFailure::Failed(format!(
+            "revealing the Slot Drag Handle lost the resident panel: {}",
+            facts.len()
+        )));
+    };
+    if panel.ignores_mouse_events
+        || panel.input_shape_rects != local_shape
+        || panel
+            .slot_handle
+            .as_ref()
+            .is_none_or(|handle| !handle.revealed)
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "the revealed Slot Drag Handle must install its visible shape: \
+             shape={:?} expected={local_shape:?} panel={panel:?}",
+            panel.input_shape_rects
+        )));
+    }
+
+    // The WindowServer hit test: the revealed handle pixel is answered by the
+    // Overlay panel; a pixel outside the handle still passes through.
+    let previous_frontmost = activate_probe_for_windowserver_reads(marker)?;
+    let primary_height = NSScreen::screens(marker)
+        .objectAtIndex(0)
+        .frame()
+        .size
+        .height;
+    let outside = Rect::new(
+        display.frame.origin.x + display.frame.size.width - 8.0,
+        display.frame.origin.y + display.frame.size.height - 8.0,
+        4.0,
+        4.0,
+    );
+    let window_number = panel.window_number;
+    wait_for_panel_hit_with(
+        marker,
+        &overlay,
+        window_number,
+        handle,
+        primary_height,
+        ExpectedHit::Panel,
+        "the revealed Slot Drag Handle center",
+    )?;
+    wait_for_panel_hit_with(
+        marker,
+        &overlay,
+        window_number,
+        outside,
+        primary_height,
+        ExpectedHit::AnythingElse,
+        "a point outside the revealed handle",
+    )?;
+
+    // Hidden again: the shape is gone and the panel is click-through on the
+    // same pixel that was just captured.
+    overlay.update_slot_drag_handle_for_space(space, Some(hidden_placement));
+    let facts = overlay.overlay_panel_facts();
+    let [panel] = facts.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "hiding the Slot Drag Handle lost the resident panel".into(),
+        ));
+    };
+    if !panel.ignores_mouse_events
+        || !panel.input_shape_rects.is_empty()
+        || panel
+            .slot_handle
+            .as_ref()
+            .is_some_and(|handle| handle.revealed)
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "the hidden Slot Drag Handle must uninstall its shape again: {panel:?}"
+        )));
+    }
+    wait_for_panel_hit_with(
+        marker,
+        &overlay,
+        window_number,
+        handle,
+        primary_height,
+        ExpectedHit::AnythingElse,
+        "the hidden Slot Drag Handle center",
+    )?;
+    restore_previous_frontmost(marker, previous_frontmost)?;
+
+    // Fail closed: a presenter told the capability is unavailable keeps
+    // drawing decorations but never shows the handle, installs no shape, and
+    // takes no clicks — even when the daemon would reveal it (ADR-0043, the
+    // Overlay counterpart of the Underlay probe's disabled presenter).
+    let mut disabled = SystemInteraction::new_with_handles(
+        presentation,
+        BackdropPresentationSpec::default(),
+        false,
+        None,
+    )
+    .map_err(|error| ProbeFailure::Failed(format!("create disabled overlay: {error}")))?;
+    disabled.update_slot_drag_handle_for_space(space, Some(revealed_placement));
+    let facts = disabled.overlay_panel_facts();
+    let [disabled] = facts.as_slice() else {
+        return Err(ProbeFailure::Failed(
+            "the disabled overlay presenter lost its panel".into(),
+        ));
+    };
+    if !disabled.ignores_mouse_events
+        || !disabled.input_shape_rects.is_empty()
+        || disabled
+            .slot_handle
+            .as_ref()
+            .is_some_and(|handle| handle.revealed)
+        || disabled.visible_layer_count != 0
+    {
+        return Err(ProbeFailure::Failed(format!(
+            "an unavailable input shape must fail closed on the Overlay: {disabled:?}"
+        )));
+    }
+
+    // Retire the Known Space set: the resident overlay goes away.
+    overlay.retain_overlay_spaces(&BTreeSet::new());
+    if !overlay.overlay_panel_facts().is_empty() {
+        return Err(ProbeFailure::Failed(
+            "retiring the Known Space set kept an overlay panel".into(),
+        ));
+    }
+    probe_log!(
+        "overlay_slot_contract=pass window:{window_number} space:{} revealed_shape:true \
+         outside_passthrough:true hidden_passthrough:true resident_window:true fail_closed:true",
         space.0
     );
     Ok(())
@@ -2182,6 +2433,7 @@ fn verify_slot_drag_backdrop_contract() -> Result<(), ProbeFailure> {
                 underlay: Some(panel),
                 overlay: None,
                 expected: ExpectedMembers::default(),
+                slot_handle_revealed: false,
             },
             proxies: &idle_proxies,
             presented: &idle_presented,
@@ -2257,6 +2509,7 @@ fn verify_idle_layer_contract() -> Result<(), ProbeFailure> {
             underlay: None,
             overlay: Some(panel),
             expected: ExpectedMembers::default(),
+            slot_handle_revealed: false,
         },
         proxies: &proxies,
         presented: &presented,
