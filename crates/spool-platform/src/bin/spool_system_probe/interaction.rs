@@ -2095,8 +2095,8 @@ pub(super) fn verify_overlay_slot_contract() -> Result<(), ProbeFailure> {
     let covers = hit_test_cover_rects(own_process)?;
     let handle = place_uncovered_handle(
         display.visible_frame,
-        presentation.slot_drag_handle.width,
-        presentation.slot_drag_handle.height,
+        presentation.slot_drag_handle.hit_size.0,
+        presentation.slot_drag_handle.hit_size.1,
         &covers,
         &[],
         "Slot Drag Handle",

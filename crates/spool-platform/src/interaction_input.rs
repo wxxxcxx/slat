@@ -127,8 +127,15 @@ impl ShapeState {
     }
 }
 
+/// The content view's press hook: `true` on mouse down, `false` on mouse up.
+type PressHook = Box<dyn Fn(bool)>;
+
 pub(crate) struct InteractionContentViewIvars {
     shape: Rc<ShapeState>,
+    /// Same-frame press feedback for the Overlay's Slot Drag grip
+    /// (ADR-0043 §3). The Underlay never installs one; a `None` hook
+    /// costs nothing.
+    press_hook: RefCell<Option<PressHook>>,
 }
 
 define_class!(
@@ -147,7 +154,10 @@ define_class!(
         ) -> Retained<Self> {
             // SAFETY: `with_frame` hands over exactly one `Rc::into_raw`.
             let shape = unsafe { Rc::from_raw(shape_state.cast::<ShapeState>()) };
-            let this = this.set_ivars(InteractionContentViewIvars { shape });
+            let this = this.set_ivars(InteractionContentViewIvars {
+                shape,
+                press_hook: RefCell::new(None),
+            });
             unsafe { msg_send![super(this), initWithFrame: frame] }
         }
 
@@ -166,6 +176,9 @@ define_class!(
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, _event: Option<&NSEvent>) {
             self.ivars().shape.begin_drag();
+            if let Some(hook) = self.ivars().press_hook.borrow().as_ref() {
+                hook(true);
+            }
         }
 
         /// Recompute immediately: the daemon's matching mouse-up handling runs
@@ -173,6 +186,9 @@ define_class!(
         /// presentation pass could leave a pre-drag union installed.
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, _event: Option<&NSEvent>) {
+            if let Some(hook) = self.ivars().press_hook.borrow().as_ref() {
+                hook(false);
+            }
             self.ivars().shape.end_drag();
         }
     }
@@ -189,5 +205,11 @@ impl InteractionContentView {
     /// up. The Overlay presenter reads the applied rectangles for its facts.
     pub(crate) fn shape_state(&self) -> Rc<ShapeState> {
         self.ivars().shape.clone()
+    }
+
+    /// Install the same-frame press feedback hook (the Overlay's Slot Drag
+    /// grip). The hook runs on the main thread inside mouse down / mouse up.
+    pub(crate) fn set_press_hook(&self, hook: PressHook) {
+        *self.ivars().press_hook.borrow_mut() = Some(hook);
     }
 }

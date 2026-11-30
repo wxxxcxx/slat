@@ -23,8 +23,9 @@ use objc2_quartz_core::{CALayer, CATransaction};
 use spool_domain::{
     BackdropOverlayPaint, BackdropPresentationSpec, BackdropState, BackdropSurface,
     BackdropSurfaceKey, DisplayAndSpaceReading, DisplayInfo, InteractionPresentationSpec, Rect,
-    SlotDragHandlePlacement, SpaceId, WindowId,
+    SlotDragHandlePlacement, SlotDragHandlePresentationSpec, SpaceId, WindowId,
 };
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -201,6 +202,77 @@ pub(crate) fn window_spaces(window_number: isize) -> Option<Vec<SpaceId>> {
         .filter(|spaces| !spaces.is_empty())
 }
 
+/// The Slot Drag grip's visual state, shared between the presenter and the
+/// content view's press hook (ADR-0043 §3, ticket 03).
+///
+/// The daemon's reveal verdict is declarative and arrives on presentation
+/// passes; the pressed state must land in the frame the click lands, so the
+/// content view reports mouse down/up here directly. One mapping consumes
+/// both: pressed beats revealed, revealed beats rest.
+struct SlotGripFeedback {
+    pressed: Cell<bool>,
+    revealed: Cell<bool>,
+    layer: RefCell<Option<Retained<CALayer>>>,
+    spec: RefCell<Option<SlotDragHandlePresentationSpec>>,
+}
+
+impl SlotGripFeedback {
+    fn new() -> Self {
+        Self {
+            pressed: Cell::new(false),
+            revealed: Cell::new(false),
+            layer: RefCell::new(None),
+            spec: RefCell::new(None),
+        }
+    }
+
+    /// The layer the feedback recolors, installed when the grip layer is
+    /// created and cleared with it.
+    fn set_layer(&self, layer: Retained<CALayer>, spec: SlotDragHandlePresentationSpec) {
+        *self.layer.borrow_mut() = Some(layer);
+        *self.spec.borrow_mut() = Some(spec);
+    }
+
+    fn clear_layer(&self) {
+        *self.layer.borrow_mut() = None;
+        *self.spec.borrow_mut() = None;
+    }
+
+    fn set_revealed(&self, revealed: bool) {
+        if self.revealed.replace(revealed) != revealed {
+            self.apply();
+        }
+    }
+
+    /// The content view's press hook: pressed on mouse down, not on mouse up.
+    fn set_pressed(&self, pressed: bool) {
+        if self.pressed.replace(pressed) != pressed {
+            self.apply();
+        }
+    }
+
+    /// Recolor the grip: pressed beats revealed, revealed beats rest. An
+    /// absent layer (never created, or cleared) is a no-op.
+    fn apply(&self) {
+        let (layer, spec) = {
+            let layer = self.layer.borrow();
+            let spec = self.spec.borrow();
+            match (layer.as_ref(), spec.as_ref()) {
+                (Some(layer), Some(spec)) => (layer.clone(), *spec),
+                _ => return,
+            }
+        };
+        let state = if self.pressed.get() {
+            super::slot_grip::GripVisualState::Pressed
+        } else if self.revealed.get() {
+            super::slot_grip::GripVisualState::Hover
+        } else {
+            super::slot_grip::GripVisualState::Rest
+        };
+        super::slot_grip::apply_state(&layer, state, &spec);
+    }
+}
+
 /// One resident overlay panel and its layer registries.
 pub(crate) struct OverlayWindow {
     window: Retained<NSPanel>,
@@ -209,11 +281,14 @@ pub(crate) struct OverlayWindow {
     display_frame: Rect,
     presentation: InteractionPresentationSpec,
     decorations: BTreeMap<BackdropSurfaceKey, DecorationLayer>,
-    /// The resident Slot Drag Handle: the layer is created once and hidden
-    /// between presentations; the shape rides the shared `ShapeState` the
-    /// content view freezes between mouse down and mouse up (ADR-0029).
+    /// The resident Slot Drag Handle: the grip layer is created once and
+    /// recolored between rest, hover and pressed; the shape rides the shared
+    /// `ShapeState` the content view freezes between mouse down and mouse up
+    /// (ADR-0029).
     slot_layer: Option<Retained<CALayer>>,
     slot: Option<SlotDragHandlePlacement>,
+    /// The grip's visual state, shared with the content view's press hook.
+    feedback: Rc<SlotGripFeedback>,
     /// Whether the shape capability concluded "supported" for this process.
     /// `false` fails closed: the handle layer is never shown and no shape is
     /// installed, so the panel stays click-through (no invisible hit area, no
@@ -251,12 +326,14 @@ pub struct OverlaySlotHandleFacts {
 
 /// Idle-state facts for one resident Overlay panel.
 ///
-/// The invariant is stated in ADR-0038 §2 and narrowed by ADR-0043: with no
-/// gesture and no revealed handle the Overlay has zero visible layers and an
-/// empty input shape. These facts make that checkable from the presenter
-/// rather than from a screenshot: `visible_layer_count` is the number whose
-/// `hidden` is false and `input_shape_rects` is non-empty only while the Slot
-/// Drag Handle is revealed.
+/// The invariant is stated in ADR-0038 §2 and narrowed by ADR-0043 and
+/// ticket 03: with no gesture the Overlay's only possible visible layer is
+/// the resting grip — translucent dots over an empty input shape — and with
+/// no placement at all it has zero visible layers. These facts make that
+/// checkable from the presenter rather than from a screenshot:
+/// `visible_layer_count` is the number whose `hidden` is false and
+/// `input_shape_rects` is non-empty only while the Slot Drag Handle is
+/// revealed (the resting grip is visible but inert).
 #[derive(Debug, Clone, PartialEq)]
 pub struct OverlayPanelFacts {
     pub space: SpaceId,
@@ -366,6 +443,11 @@ impl OverlayWindow {
         shape.set_window_number(window.windowNumber());
         let content = InteractionContentView::with_frame(bounds, Rc::clone(&shape));
         content.setWantsLayer(true);
+        let feedback = Rc::new(SlotGripFeedback::new());
+        content.set_press_hook({
+            let feedback = Rc::clone(&feedback);
+            Box::new(move |pressed| feedback.set_pressed(pressed))
+        });
         let root = content
             .layer()
             .ok_or_else(|| "the overlay content view did not create a layer".to_string())?;
@@ -381,6 +463,7 @@ impl OverlayWindow {
             decorations: BTreeMap::new(),
             slot_layer: None,
             slot: None,
+            feedback,
             handles_enabled,
             shape_failure: None,
         })
@@ -529,18 +612,22 @@ impl OverlayWindow {
     }
 
     /// Present the resident Slot Drag Handle for this Space (ADR-0043, ticket
-    /// 02).
+    /// 03).
     ///
     /// `None` retracts the placement: the layer is hidden and no shape is
-    /// installed. `Some(placement)` shows the layer only when the daemon's
-    /// reveal verdict (`placement.revealed`) says so; a hidden placement keeps
-    /// the layer resident at its geometry with the window click-through.
+    /// installed. `Some(placement)` draws the grip from the rest state on
+    /// (ADR-0043 §3): the dots stay visible in the rest color before the
+    /// reveal verdict, brighten to hover while revealed, and flash pressed
+    /// from the content view's mouse down. The layer still hides whenever
+    /// every pixel of the hit rect is covered (empty visible rects) or the
+    /// input-shape capability is off — dots must never draw over a covering
+    /// window.
     ///
     /// While revealed the installed shape is the placement's visible
     /// rectangles — the pixels no other window covers — so a click on a
     /// covered pixel reaches the covering window, never Spool (ADR-0043 §4).
-    /// Every other pixel of the full-screen panel passes through, and when the
-    /// handle hides the panel returns to fully click-through.
+    /// Every other pixel of the full-screen panel passes through, and while
+    /// the handle only rests, the panel stays fully click-through.
     pub(crate) fn present_slot_handle(
         &mut self,
         placement: Option<SlotDragHandlePlacement>,
@@ -555,24 +642,25 @@ impl OverlayWindow {
             .handle_layer_z
             .max(presentation.handle_layer_z);
         let revealed = self.effective_handles() && placement.revealed;
+        let visible = self.effective_handles() && !placement.visible_rects.is_empty();
         let layer = match &self.slot_layer {
             Some(layer) => Retained::clone(layer),
             None => {
                 let spec = presentation.slot_drag_handle;
-                let layer = super::interaction_input::handle_pill_layer(
-                    spec.fill_color,
-                    spec.fill_alpha,
-                    spec.corner_radius,
-                    z,
-                );
+                let layer = super::slot_grip::slot_grip_layer(&spec, z);
                 self.root.addSublayer(&layer);
                 self.slot_layer = Some(Retained::clone(&layer));
+                self.feedback.set_layer(layer.clone(), spec);
                 layer
             }
         };
         layer.setZPosition(z);
-        layer.setHidden(!revealed);
+        layer.setHidden(!visible);
+        // The handle rect can move between placements (a layout pass, a
+        // display change); position through the funnel on every presentation.
         self.slot = Some(placement.clone());
+        self.place_slot_handle();
+        self.feedback.set_revealed(revealed);
         if !revealed {
             self.hide_slot_handle_shape();
             return Ok(());
@@ -607,6 +695,7 @@ impl OverlayWindow {
             layer.setHidden(true);
         }
         self.slot = None;
+        self.feedback.set_revealed(false);
         self.hide_slot_handle_shape();
     }
 
@@ -636,6 +725,7 @@ impl OverlayWindow {
         if let Some(layer) = self.slot_layer.take() {
             layer.removeFromSuperlayer();
         }
+        self.feedback.clear_layer();
     }
 
     /// Forget a frozen gesture. The daemon cancels pointer interactions by
@@ -644,6 +734,10 @@ impl OverlayWindow {
     /// resident placement is hidden.
     pub(crate) fn release_slot_drag_freeze(&mut self) -> Result<(), String> {
         let placement = self.slot.clone();
+        // The daemon cancels pointer interactions without a matching mouse
+        // up (Space switch, pause, lost display): the pressed color must not
+        // stick to a drag that never happened.
+        self.feedback.set_pressed(false);
         self.shape_state().release_freeze()?;
         match placement {
             Some(placement) if self.effective_handles() && placement.revealed => {
