@@ -39,16 +39,17 @@ use appeared::{
     frames_close,
 };
 pub(crate) use diagnostics::FileDiagnostics;
-use diagnostics_report::{
-    FOCUS_UNREADABLE_MESSAGE, INVISIBLE_AX_FOCUS_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
-};
+#[cfg(test)]
+use diagnostics_report::INVISIBLE_AX_FOCUS_MESSAGE;
+use diagnostics_report::{FOCUS_UNREADABLE_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE};
 use drag_gate::{DragGateProducer, DragGateProducers, NativePress};
-use echo::{EchoDecision, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho};
+#[cfg(test)]
+use echo::LAYOUT_GEOMETRY_ECHO_BURST;
+use echo::{EchoDecision, LayoutGeometryEcho};
 use execute::ActivationSpaceOrigin;
 pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};
 use rules::RuleMoveAttempt;
-use rules::RuleTargetError;
 use space::RuleMoveCommit;
 use standin_controls::StandInControlsState;
 use standin_space::StandInSpaceReconciler;
