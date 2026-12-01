@@ -33195,6 +33195,67 @@ mod window_gone_direct_write {
             "the burst stays the 100ms landing window: {remaining:?}"
         );
     }
+
+    /// `windowFrameAnimation = false` is the direct-write switch, not just
+    /// Floating Move's (ticket 04, ADR-0044 §5): the refill writes instant
+    /// even though the transition switch is on, and arms the burst, not the
+    /// tween exemption.
+    #[test]
+    fn the_direct_write_switch_off_writes_instant_too() {
+        let scenario = scripted_scenario(&[1, 2, 3]);
+        let desktop = scenario.desktop.clone();
+        let writer = scenario.writer.clone();
+        let mut host = host_with_scripted_config(
+            scenario,
+            LayoutConfig {
+                window_frame_animation: false,
+                ..pinned_transition_mechanism_config()
+            },
+            Box::new(TestStandIns::default()),
+        );
+        host.start();
+        for window_id in [WindowId(1), WindowId(2), WindowId(3)] {
+            host.on_window_fact(WindowFactChange::Moved(window_id));
+            host.on_window_fact(WindowFactChange::Resized(window_id));
+        }
+        let _ = host.scheduler.take_for_tick();
+        writer.writes().borrow_mut().clear();
+        host.layout_geometry_echoes.clear();
+
+        desktop
+            .state()
+            .borrow_mut()
+            .windows
+            .retain(|window| window.id() != WindowId(2));
+        host.scheduler
+            .mark_dirty(spool_domain::DirtyReason::WindowVanished);
+        host.on_tick();
+
+        let mut geometry_writes = writer
+            .writes()
+            .borrow()
+            .iter()
+            .filter(|write| {
+                matches!(
+                    write.kind,
+                    spool_testkit::ScriptedWriteKind::Place
+                        | spool_testkit::ScriptedWriteKind::Park
+                )
+            })
+            .map(|write| write.window_id)
+            .collect::<Vec<_>>();
+        geometry_writes.sort();
+        assert_eq!(
+            geometry_writes,
+            vec![WindowId(3)],
+            "the switch off makes the refill an instant write"
+        );
+        let echo = &host.layout_geometry_echoes[&WindowId(3)];
+        assert!(
+            !echo.exempt_tween,
+            "an instant write arms the landing burst, not the tween exemption"
+        );
+    }
 }
 
 /// Ticket 03 (ADR-0044 §6): the Split Handle drag owns zero-write semantics —

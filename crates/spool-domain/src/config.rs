@@ -217,17 +217,19 @@ pub struct LayoutConfig {
     pub ratio_presets: Vec<f64>,
     /// Focused-share delta applied by the grow/shrink shortcuts.
     pub ratio_step: f64,
-    /// Whether a Floating Move write may use the application's own animation.
-    ///
-    /// Retired for tiled layout (ticket 08, ADR-0041 decision 5): every tiled
-    /// write is instant and the stand-in layer carries the transition. Only
-    /// Floating Move — which has no stand-in — still reads this switch.
+    /// System-tween permission for the direct-write path (ADR-0044 §5):
+    /// `true` lets fitting layout targets write with animation intent and
+    /// keeps Floating Move animated; `false` makes every direct write
+    /// instant (a park-path flight is still available to non-fitting
+    /// targets). Floating Move, which has no stand-in, always reads this
+    /// switch.
     pub window_frame_animation: bool,
-    /// Whether layout changes animate their changed windows through stand-in
-    /// transitions (ADR-0041). Off means every entry falls back to instant
-    /// writes of the real windows.
+    /// Whether layout changes animate at all (ADR-0044): the total switch.
+    /// Off means both paths write instantly — direct writes lose their
+    /// animation intent and parked windows land without a flight.
     pub layout_transition_animation: bool,
-    /// Duration of a layout transition in milliseconds; 0 disables transitions.
+    /// AppKit animation duration for parked stand-in flights, in
+    /// milliseconds (ADR-0044 §5); 0 disables transitions entirely.
     pub layout_transition_duration_ms: u32,
     /// Which synthesized transition a Space Switch uses.
     pub space_switch_animation: SpaceSwitchAnimation,

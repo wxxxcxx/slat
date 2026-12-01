@@ -623,12 +623,12 @@ where
     split_handle_profile_changed: bool,
     /// The layout presentation strategy (ADR-0042), chosen once from
     /// configuration at construction time: `InstantPresentation` writes every
-    /// changed window, the daemon's `CompositePresentation` animates them —
-    /// yielding windows through one AppKit-native stand-in animation
-    /// (ADR-0044), every other entry through the legacy timeline. The
-    /// interrupt extension (ticket 06) lets an external fact resolve a
-    /// running animation before its next tick; the stateless strategy keeps
-    /// its no-op default.
+    /// changed window, the daemon's `CompositePresentation` animates them
+    /// through the ADR-0044 dual path — fitting targets write directly with
+    /// animation intent, parked windows fly one AppKit-native stand-in
+    /// animation. The interrupt extension (ticket 06) lets an external fact
+    /// resolve a running flight; the stateless strategy keeps its no-op
+    /// default.
     presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation>,
     /// The AppKit animation duration for parked stand-in flights, from
     /// `layoutTransitionDurationMs` at construction time (never re-read).
@@ -710,9 +710,10 @@ where
     /// The configured stretch duration in milliseconds, passed alongside the
     /// mode for the `stretch` transport.
     space_stretch_duration_ms: u32,
-    /// Whether a Floating Move write may use the application's own animation.
-    /// Tiled layout no longer reads this switch: every tiled write is instant
-    /// and the stand-in layer carries the transition (ticket 08, ADR-0041).
+    /// System-tween permission for the direct-write path (ADR-0044 §5):
+    /// `true` lets fitting layout targets write with animation intent and
+    /// keeps Floating Move animated; `false` makes every direct write
+    /// instant. Park-path flights answer to `layoutTransitionAnimation`.
     window_frame_animation: bool,
     /// Session-level rule decisions: one per window, never persisted.
     rule_decisions: RuleDecisionLedger,
@@ -968,15 +969,15 @@ where
         let space_stretch_duration_ms = config.space_stretch_duration_ms;
         let window_frame_animation = config.window_frame_animation;
         // The one presentation decision point (ADR-0042): which strategy
-        // `layoutTransitionAnimation` + `layoutTransitionDurationMs` select,
-        // evaluated exactly once — runtime never re-reads the config.
-        // ADR-0044 expansion period: the composite routes yielding (park-path)
-        // windows to the AppKit-native animation and every other entry to the
-        // legacy timeline, so the swap entry consumes zero scheduler entries.
+        // `layoutTransitionAnimation` selects, evaluated exactly once —
+        // runtime never re-reads the config. ADR-0044: the composite runs the
+        // dual path — fitting targets write directly with animation intent
+        // (the `windowFrameAnimation` grant), parked windows fly as AppKit
+        // stand-in animations paced by `layoutTransitionDurationMs`.
         let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
             if config.layout_transition_animation && config.layout_transition_duration_ms > 0 {
                 Box::new(crate::engine_host::transition::CompositePresentation::new(
-                    config.layout_transition_duration_ms,
+                    config.window_frame_animation,
                 ))
             } else {
                 Box::new(spool_domain::InstantPresentation)

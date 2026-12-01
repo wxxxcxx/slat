@@ -29,15 +29,20 @@ use super::{EngineDesktop, EngineHost};
 /// legacy timelines (ticket 04).
 pub(crate) struct CompositePresentation {
     native: NativeAnim,
+    /// The `windowFrameAnimation` grant (ADR-0044 §5): the direct-write path
+    /// may ask the system to tween. `false` makes every direct write instant
+    /// too — the park path keeps flying (its gate is `layoutTransitionAnimation`).
+    window_frame_animation: bool,
 }
 
 impl CompositePresentation {
-    /// `duration_ms` (the `layoutTransitionDurationMs` config value) is the
-    /// AppKit animation duration for parked stand-in flights (ADR-0044 §2).
-    pub(crate) fn new(duration_ms: u32) -> Self {
-        let _ = duration_ms;
+    /// `window_frame_animation` is the `windowFrameAnimation` config value.
+    /// The flight duration is not carried here: the engine host paces the
+    /// AppKit stand-in animations itself (`layoutTransitionDurationMs`).
+    pub(crate) fn new(window_frame_animation: bool) -> Self {
         Self {
             native: NativeAnim::default(),
+            window_frame_animation,
         }
     }
 }
@@ -89,7 +94,11 @@ impl LayoutPresentation for CompositePresentation {
             // stays instant (the park-path gate's rule applied to the same
             // ends).
             AnimationRoute::DirectWrite => {
-                if may_begin && from.is_some_and(on_screen) && on_screen(to) {
+                if may_begin
+                    && self.window_frame_animation
+                    && from.is_some_and(on_screen)
+                    && on_screen(to)
+                {
                     PresentationDecision::WriteAnimated
                 } else {
                     PresentationDecision::Write
