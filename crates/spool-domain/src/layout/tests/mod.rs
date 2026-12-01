@@ -1,5 +1,3 @@
-#![allow(unused_imports)]
-
 mod basic;
 mod clamp_and_proxy;
 mod compositor_clamp;

@@ -1,13 +1,13 @@
 use crate::layout::{
-    FrameTransition, LayoutMemory, LayoutPassReport, TransitionKind, TransitionPolicy,
+    FrameTransition, LayoutMemory, TransitionKind, TransitionPolicy,
     apply_settled_layout_with_transitions,
 };
 use crate::{
-    ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting,
-    DisplayId, InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow,
-    OnScreenTransitionPolicy, PassFacts, PassOrigin, Point, ProcessId, ReadError, Rect, Size,
-    SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window, WindowFilterOptions,
-    WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError, WindowWriting,
+    ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
+    InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow, PassFacts, PassOrigin, Point,
+    ProcessId, ReadError, Rect, SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window,
+    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
+    WindowWriting,
 };
 use std::cell::RefCell;
 use std::collections::HashMap;

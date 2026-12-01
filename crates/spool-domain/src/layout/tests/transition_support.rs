@@ -1,7 +1,5 @@
 use crate::layout::{
-    FrameTransition, InteractivePreview, InteractivePreviewEntry, LayoutEffect, LayoutWindowReason,
-    SettledDiffAction, SettledPreview, SettledPreviewEntry, TransitionHold, TransitionKind,
-    transition_decision,
+    FrameTransition, LayoutEffect, LayoutWindowReason, TransitionHold, TransitionKind,
 };
 use crate::{
     AnimationTick, LayoutPresentation, OffscreenCorner, PassFacts, PassOrigin, PresentFrames,

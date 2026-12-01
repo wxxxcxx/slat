@@ -1,34 +1,11 @@
-use super::support::{
-    DesktopState, FakeDesktop, FakeWriter, Fixture, RecordingDiagnostics, RecordingStandIns,
-    RecordingTransitionPolicy, fixture, fixture_for, live_window, run,
-};
-use crate::LAYOUT_TRANSITION_ECHO_EXEMPTION;
+use super::support::{RecordingTransitionPolicy, fixture, run};
 use crate::layout::{
-    CLAMPED_RETRY_LIMIT, FrameTransition, InteractivePreview, InteractivePreviewEntry,
-    LayoutEffect, LayoutMemory, LayoutPass, LayoutPassReport, LayoutWindowReason,
-    LayoutWindowStatus, MaximizeLayoutContext, MismatchProgress, ORIGIN_TOLERANCE, SIZE_TOLERANCE,
-    SettledDiffAction, SettledPreview, SettledPreviewEntry, TransitionHold, TransitionKind,
-    TransitionPolicy, WindowTileState, apply_interactive_layout,
-    apply_interactive_layout_with_presentation, apply_interactive_preview_with_transitions,
-    apply_maximize_layout, apply_settled_layout_with_transitions,
-    apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
-    evaluate_window_state_with_frame, land_transition_window, land_transition_window_off_space,
-    maximize_target_rect, preview_interactive_layout, preview_settled_layout,
-    rectangles_within_tolerance, transition_decision,
+    LayoutMemory, LayoutPass, TransitionKind, WindowTileState, apply_interactive_layout,
+    evaluate_window_state,
 };
 use crate::{
-    AnimationTick, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel,
-    DiagnosticsReporting, DisplayId, InstantPresentation, LayoutConfig, LayoutPadding,
-    LayoutPresentation, LiveWindow, OffscreenCorner, OnScreenTransitionPolicy, PassFacts,
-    PassOrigin, Point, PresentFrames, PresentationBegin, PresentationDecision, ProcessId,
-    ReadError, Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
-    WindowWriting,
+    ContainerTree, LayoutConfig, LayoutPadding, Rect, StandInContent, WindowId, WindowLimits,
 };
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
-use std::time::{Duration, Instant};
 
 #[test]
 fn restoring_a_real_window_places_it_before_dismissing_the_standin() {

@@ -1,38 +1,15 @@
-use super::support::{
-    DesktopState, FakeDesktop, FakeWriter, Fixture, RecordingDiagnostics, RecordingStandIns,
-    RecordingTransitionPolicy, fixture, fixture_for, live_window, run,
-};
-use super::transition_support::{
-    ScriptedPresentation, animated, command_pass, hand_preview, interactive_entry,
-    interactive_preview, write_entry,
-};
-use crate::LAYOUT_TRANSITION_ECHO_EXEMPTION;
+use super::support::{fixture, fixture_for, run};
+use super::transition_support::{animated, command_pass, hand_preview, write_entry};
 use crate::layout::{
-    CLAMPED_RETRY_LIMIT, FrameTransition, InteractivePreview, InteractivePreviewEntry,
-    LayoutEffect, LayoutMemory, LayoutPass, LayoutPassReport, LayoutWindowReason,
-    LayoutWindowStatus, MaximizeLayoutContext, MismatchProgress, ORIGIN_TOLERANCE, SIZE_TOLERANCE,
-    SettledDiffAction, SettledPreview, SettledPreviewEntry, TransitionHold, TransitionKind,
-    TransitionPolicy, WindowTileState, apply_interactive_layout,
-    apply_interactive_layout_with_presentation, apply_interactive_preview_with_transitions,
-    apply_maximize_layout, apply_settled_layout_with_transitions,
-    apply_settled_preview_with_transitions, calculate_offscreen_rect, evaluate_window_state,
-    evaluate_window_state_with_frame, land_transition_window, land_transition_window_off_space,
-    maximize_target_rect, preview_interactive_layout, preview_settled_layout,
-    rectangles_within_tolerance, transition_decision,
+    LayoutMemory, LayoutWindowStatus, apply_settled_preview_with_transitions,
+    calculate_offscreen_rect, preview_settled_layout,
 };
 use crate::{
-    AnimationTick, ContainerNode, ContainerTree, DiagnosticEvent, DiagnosticLevel,
-    DiagnosticsReporting, DisplayId, InstantPresentation, LayoutConfig, LayoutPadding,
-    LayoutPresentation, LiveWindow, OffscreenCorner, OnScreenTransitionPolicy, PassFacts,
-    PassOrigin, Point, PresentFrames, PresentationBegin, PresentationDecision, ProcessId,
-    ReadError, Rect, Size, SnapshotTarget, StandIn, StandInContent, StandInPresenter, Window,
-    WindowFilterOptions, WindowId, WindowLayer, WindowLimits, WindowReading, WindowWriteError,
-    WindowWriting,
+    ContainerNode, InstantPresentation, OffscreenCorner, OnScreenTransitionPolicy, Rect, Size,
+    WindowId, WindowLimits,
 };
-use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
-use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::collections::{BTreeMap, HashMap};
+use std::time::Instant;
 
 /// A settled landing under the transition directive covers and parks each
 /// changed on-screen window once, defers its write to the timeline's
