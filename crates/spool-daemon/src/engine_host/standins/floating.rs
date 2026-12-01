@@ -6,7 +6,7 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(super) fn present_backdrop(&mut self) {
+    pub(in crate::engine_host) fn present_backdrop(&mut self) {
         let current_space = self.engine.current_space();
         if !self.engine.effective_tiling_enabled() {
             // A global clear is a hover-context reset too: nothing may stay
@@ -167,7 +167,7 @@ where
         }
     }
 
-    pub(super) fn poll_session_window_set_if_due(&mut self) {
+    pub(in crate::engine_host) fn poll_session_window_set_if_due(&mut self) {
         let now = Instant::now();
         // ADR-0011 fixes this fallback at one second. It is not the discovery
         // path for applications the daemon observes: their `AXWindowCreated`
@@ -182,7 +182,7 @@ where
         }
     }
 
-    pub(super) fn retain_managed_standins(&mut self) {
+    pub(in crate::engine_host) fn retain_managed_standins(&mut self) {
         let keep = self
             .engine
             .tiling_window_ids()
@@ -196,7 +196,7 @@ where
     }
 
     /// Which stand-ins stand in for a window the user can see.
-    pub(super) fn sync_standin_visibility(
+    pub(in crate::engine_host) fn sync_standin_visibility(
         &mut self,
         visible: &[(spool_domain::SpaceId, DisplayInfo)],
     ) {
@@ -212,13 +212,13 @@ where
         self.standins.set_visible_windows(&visible_tiling);
     }
 
-    pub(super) fn sync_standin_visibility_from_current_displays(&mut self) {
+    pub(in crate::engine_host) fn sync_standin_visibility_from_current_displays(&mut self) {
         if let Ok(visible) = self.visible_spaces() {
             self.sync_standin_visibility(&visible);
         }
     }
 
-    pub(super) fn forget_windows_from_other_spaces_and_dismiss(
+    pub(in crate::engine_host) fn forget_windows_from_other_spaces_and_dismiss(
         &mut self,
         window_ids: &[WindowId],
         keep: spool_domain::SpaceId,

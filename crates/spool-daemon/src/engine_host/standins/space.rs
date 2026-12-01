@@ -9,47 +9,47 @@
 
 use super::EngineHost;
 use spool_domain::{
-    DiagnosticEvent, DiagnosticLevel, DirtyReason, DisplayInfo, Rect, SnapshotTarget, SpaceId,
-    StandInContent, WindowId, WindowWriting, rectangles_within_tolerance,
+    DiagnosticLevel, DisplayInfo, SpaceId, StandInContent, WindowId, WindowWriting,
+    rectangles_within_tolerance,
 };
 use std::collections::{BTreeMap, BTreeSet};
 
 /// How many stand-ins one reconcile may re-present. The rest stay pending and
 /// mark the scheduler dirty so the next reconcile continues the work.
-const MAX_REBUILDS_PER_RECONCILE: usize = 2;
+pub(super) const MAX_REBUILDS_PER_RECONCILE: usize = 2;
 /// Consecutive failed rebuilds before this window is abandoned for the round.
-const MAX_REBUILD_FAILURES: u32 = 3;
+pub(super) const MAX_REBUILD_FAILURES: u32 = 3;
 /// Reconciles a presented stand-in's Space membership may stay unreadable
 /// before the state stops being the expected post-present transient. A newly
 /// presented Spool-owned window may not be listed on the first read; past this
 /// bound the read is failing for a real reason and is reported as an `Error`.
-const MAX_TRANSIENT_SPACE_READ_FAILURES: u32 = 3;
+pub(super) const MAX_TRANSIENT_SPACE_READ_FAILURES: u32 = 3;
 
 #[derive(Debug, Clone)]
-struct PendingRebuild {
-    target_space: SpaceId,
+pub(super) struct PendingRebuild {
+    pub(super) target_space: SpaceId,
     /// Space membership that made the stand-in misplaced, kept so every
     /// diagnostic for this window can report it.
-    actual_spaces: Vec<SpaceId>,
+    pub(super) actual_spaces: Vec<SpaceId>,
     /// The platform window number last observed for this stand-in.
-    standin_window: WindowId,
-    content: StandInContent,
+    pub(super) standin_window: WindowId,
+    pub(super) content: StandInContent,
     /// Re-presented and awaiting the next Space read: consistent clears the
     /// entry, still misplaced counts as one failed rebuild.
-    awaiting_verification: bool,
+    pub(super) awaiting_verification: bool,
     /// Whether this entry's stand-in window is currently on screen. Detection
     /// normally dismisses before the rebuild phase runs; this flag keeps the
     /// rebuild from re-presenting an existing platform window (which would
     /// only order it front instead of rebinding its Space).
-    presented: bool,
+    pub(super) presented: bool,
     /// Rebuild attempts made so far, reported as `rebuildCount`.
-    rebuilds: u32,
+    pub(super) rebuilds: u32,
     /// Consecutive failed rebuilds; reaching three abandons the round.
-    failures: u32,
-    abandoned: bool,
+    pub(super) failures: u32,
+    pub(super) abandoned: bool,
     /// Last observed visibility of `target_space`; one flip clears the
     /// abandonment flag and allows a new round.
-    target_visible: bool,
+    pub(super) target_visible: bool,
 }
 
 /// Which invariant made a stand-in inconsistent with the engine's facts.
@@ -102,7 +102,7 @@ impl RectObservation {
 /// Presentation-layer state for misplaced stand-ins. Never persisted.
 #[derive(Debug, Default)]
 pub(crate) struct StandInSpaceReconciler {
-    pending: BTreeMap<WindowId, PendingRebuild>,
+    pub(super) pending: BTreeMap<WindowId, PendingRebuild>,
     /// Consecutive rect mismatches per presented stand-in. This is a separate
     /// counter from `PendingRebuild::rebuilds`: the first observation rewrites
     /// the frame, the second escalates to destroy-and-rebuild, and a frame
@@ -110,20 +110,20 @@ pub(crate) struct StandInSpaceReconciler {
     /// observation target, so the rebuilt platform window starts at zero.
     /// The 3-strike rebuild failure counter still bounds a window that stays
     /// clamped after every rebuild.
-    rect_deviations: BTreeMap<WindowId, u32>,
+    pub(super) rect_deviations: BTreeMap<WindowId, u32>,
     /// Consecutive reconciles that could not read a presented stand-in's Space,
     /// keyed by the real window. The first read after a present regularly
     /// misses because the platform has not listed the Spool-owned window yet,
     /// so a few generations are expected and only bound the escalation; a
     /// readable membership resets the count.
-    space_read_failures: BTreeMap<WindowId, u32>,
+    pub(super) space_read_failures: BTreeMap<WindowId, u32>,
     /// Animating covers whose rect-convergence exemption has already been
     /// announced this animation episode. The exemption repeats on every
     /// reconcile until the landing, but the diagnostic must not: one Notice per
     /// window per episode, matching the "no per-tick diagnostic flood" rule the
     /// drag and transition diagnostics follow. Entries are pruned once the
     /// window is no longer animated, so a later transition announces again.
-    rect_exemptions_reported: BTreeSet<WindowId>,
+    pub(super) rect_exemptions_reported: BTreeSet<WindowId>,
 }
 
 impl StandInSpaceReconciler {
@@ -150,7 +150,10 @@ where
     /// Runs at the end of a reconcile that consumed a Dirty Mark. Only
     /// presented stand-ins are inspected, and a consistent one produces no
     /// log so an idle desktop stays quiet.
-    pub(super) fn reconcile_standin_spaces(&mut self, visible: &[(SpaceId, DisplayInfo)]) {
+    pub(in crate::engine_host) fn reconcile_standin_spaces(
+        &mut self,
+        visible: &[(SpaceId, DisplayInfo)],
+    ) {
         let visible_spaces = visible
             .iter()
             .map(|(space, _)| *space)
@@ -496,263 +499,5 @@ where
             self.abandon_standin_rebuild(window_id, &mut entry, reason);
         }
         self.standin_space.pending.insert(window_id, entry);
-    }
-
-    fn rebuild_pending_standins(&mut self, visible_spaces: &BTreeSet<SpaceId>) {
-        let windows = self
-            .standin_space
-            .pending
-            .keys()
-            .copied()
-            .collect::<Vec<_>>();
-        let mut rebuilt = 0usize;
-        let mut budget_exhausted = false;
-        for window_id in windows {
-            let Some(mut entry) = self.standin_space.pending.get(&window_id).cloned() else {
-                continue;
-            };
-            let target_visible = visible_spaces.contains(&entry.target_space);
-            if target_visible != entry.target_visible {
-                // One visibility flip clears abandonment and allows a new
-                // round, as ADR-0024 requires.
-                entry.target_visible = target_visible;
-                entry.abandoned = false;
-                entry.failures = 0;
-                entry.rebuilds = 0;
-            }
-            if entry.abandoned || entry.awaiting_verification || !target_visible {
-                self.standin_space.pending.insert(window_id, entry);
-                continue;
-            }
-            if rebuilt >= MAX_REBUILDS_PER_RECONCILE {
-                budget_exhausted = true;
-                self.standin_space.pending.insert(window_id, entry);
-                continue;
-            }
-            match self.cached_rebuild_projection(window_id, entry.target_space) {
-                Some((rect, snapshot_target)) => {
-                    if entry.presented {
-                        self.standins.dismiss(window_id);
-                        entry.presented = false;
-                    }
-                    self.standins
-                        .present(window_id, rect, entry.content.clone());
-                    entry.presented = true;
-                    // The rebuild creates a new platform window, which starts
-                    // with no control presentation. Re-push the cluster from
-                    // the capability state the engine already holds so a
-                    // pointer that never moved still sees a live cluster.
-                    self.present_standin_controls(window_id);
-                    // The rect and the target come from one Layout Memory
-                    // projection, so the worker captures a frame with the
-                    // stand-in's proportions. Reusing the target captured when
-                    // the stand-in was dismissed would keep the old capture
-                    // size and stretch the image over the new rect (ADR-0032
-                    // constraint 1). No target means the remembered state is
-                    // not a proxy any more: register nothing and let the next
-                    // layout pass apply its own projection.
-                    if let Some(target) = snapshot_target {
-                        self.standins.register_snapshot(window_id, target);
-                    }
-                    rebuilt += 1;
-                    // The next Space read verifies this attempt: consistent
-                    // clears the entry, misplaced counts one failed rebuild.
-                    entry.rebuilds += 1;
-                    entry.awaiting_verification = true;
-                    self.report_standin_space(
-                        DiagnosticLevel::Notice,
-                        "stand-in Space stand-in rebuilt",
-                        self.standin_space_fields(
-                            window_id,
-                            entry.target_space,
-                            &entry.actual_spaces,
-                            entry.standin_window,
-                            entry.rebuilds,
-                            false,
-                        ),
-                    );
-                    self.standin_space.pending.insert(window_id, entry);
-                }
-                None => {
-                    // No cached rect: never read the real window's live frame.
-                    entry.rebuilds += 1;
-                    entry.failures += 1;
-                    if entry.failures >= MAX_REBUILD_FAILURES {
-                        self.abandon_standin_rebuild(
-                            window_id,
-                            &mut entry,
-                            "no cached layout rect for the expected Space",
-                        );
-                    }
-                    self.standin_space.pending.insert(window_id, entry);
-                }
-            }
-        }
-        if budget_exhausted {
-            self.scheduler
-                .mark_dirty(DirtyReason::StandinRebuildPending);
-        }
-    }
-
-    fn cached_rebuild_rect(&self, window_id: WindowId, space: SpaceId) -> Option<Rect> {
-        self.engine
-            .layout_memory_for_space(space)
-            .and_then(|memory| memory.interaction_rect(window_id))
-    }
-
-    /// The rect and snapshot target a rebuild re-presents, read once from the
-    /// same Layout Memory projection so the pair cannot come from two
-    /// different remembered states. A `None` target means the remembered
-    /// state is no longer a snapshot proxy.
-    fn cached_rebuild_projection(
-        &self,
-        window_id: WindowId,
-        space: SpaceId,
-    ) -> Option<(Rect, Option<SnapshotTarget>)> {
-        let memory = self.engine.layout_memory_for_space(space)?;
-        let rect = memory.interaction_rect(window_id)?;
-        Some((rect, memory.projected_snapshot_target(window_id)))
-    }
-
-    /// The content a frame rewrite or rebuild keeps: the last screenshot if
-    /// one arrived, otherwise the snapshot-less placeholder (ADR-0025).
-    fn standin_content_to_keep(&self, window_id: WindowId) -> StandInContent {
-        self.standins
-            .standin_content(window_id)
-            .unwrap_or(StandInContent::Snapshot(None))
-    }
-
-    fn abandon_standin_rebuild(
-        &mut self,
-        window_id: WindowId,
-        entry: &mut PendingRebuild,
-        reason: &str,
-    ) {
-        entry.abandoned = true;
-        entry.awaiting_verification = false;
-        // Keep a visible container: one snapshot-less placeholder, badge
-        // included (ADR-0025).
-        if let Some(rect) = self.cached_rebuild_rect(window_id, entry.target_space) {
-            self.standins
-                .present(window_id, rect, StandInContent::Snapshot(None));
-            entry.presented = true;
-            self.present_standin_controls(window_id);
-        }
-        let mut fields = self.standin_space_fields(
-            window_id,
-            entry.target_space,
-            &entry.actual_spaces,
-            entry.standin_window,
-            entry.rebuilds,
-            true,
-        );
-        fields.insert("reason".into(), reason.to_string());
-        self.report_standin_space(
-            DiagnosticLevel::Error,
-            "stand-in Space rebuild abandoned",
-            fields,
-        );
-    }
-
-    /// A presented stand-in whose Space membership could not be read.
-    ///
-    /// The read is fail-closed: nothing is dismissed, rewritten, or rebuilt on
-    /// an unreadable fact, so the stand-in stays untouched until a readable
-    /// membership arrives. A stand-in presented in this generation may not be
-    /// listed by the platform yet, so the first few generations are `Notice`
-    /// and the wording says the transient is expected. Crossing the bound means
-    /// the read keeps failing for a real reason: one `Error` is written for the
-    /// episode, and later failures stay silent until a read succeeds and resets
-    /// the count.
-    fn report_standin_space_read_failure(
-        &mut self,
-        window_id: WindowId,
-        standin_window: WindowId,
-        expected_space: SpaceId,
-        reason: &str,
-    ) {
-        let failures = {
-            let count = self
-                .standin_space
-                .space_read_failures
-                .entry(window_id)
-                .or_insert(0);
-            *count += 1;
-            *count
-        };
-        let message = if failures <= MAX_TRANSIENT_SPACE_READ_FAILURES {
-            "stand-in Space membership unreadable; expected transient after present (fail-closed, retried next reconcile)"
-        } else if failures == MAX_TRANSIENT_SPACE_READ_FAILURES + 1 {
-            "stand-in Space membership persistently unreadable"
-        } else {
-            // This episode already escalated; do not repeat the Error.
-            return;
-        };
-        let level = if failures <= MAX_TRANSIENT_SPACE_READ_FAILURES {
-            DiagnosticLevel::Notice
-        } else {
-            DiagnosticLevel::Error
-        };
-        let mut fields =
-            self.standin_space_fields(window_id, expected_space, &[], standin_window, 0, false);
-        fields.insert("reason".into(), reason.to_string());
-        fields.insert("consecutiveFailures".into(), failures.to_string());
-        self.report_standin_space(level, message, fields);
-    }
-
-    /// One Notice per animation episode for a cover whose rect convergence was
-    /// skipped. The exemption is deliberate (the AppKit animation owns the
-    /// rect), so it must be filterable by message and window, in the same
-    /// shape as the transition and drag suppression diagnostics.
-    fn report_standin_rect_exemption(&self, window_id: WindowId) {
-        let mut fields = BTreeMap::new();
-        fields.insert("windows".into(), window_id.0.to_string());
-        fields.insert(
-            "reason".into(),
-            "the AppKit animation owns the animating cover's rect until landing".into(),
-        );
-        self.report_standin_space(
-            DiagnosticLevel::Notice,
-            "stand-in rect convergence exempted during a layout transition",
-            fields,
-        );
-    }
-
-    fn standin_space_fields(
-        &self,
-        window_id: WindowId,
-        expected_space: SpaceId,
-        actual_spaces: &[SpaceId],
-        standin_window: WindowId,
-        rebuild_count: u32,
-        abandoned: bool,
-    ) -> BTreeMap<String, String> {
-        let actual = actual_spaces
-            .iter()
-            .map(|space| space.0.to_string())
-            .collect::<Vec<_>>()
-            .join(",");
-        BTreeMap::from([
-            ("window".into(), window_id.0.to_string()),
-            ("expectedSpace".into(), expected_space.0.to_string()),
-            ("actualSpaces".into(), actual),
-            ("standinWindow".into(), standin_window.0.to_string()),
-            ("rebuildCount".into(), rebuild_count.to_string()),
-            ("abandoned".into(), abandoned.to_string()),
-        ])
-    }
-
-    fn report_standin_space(
-        &self,
-        level: DiagnosticLevel,
-        message: &str,
-        fields: BTreeMap<String, String>,
-    ) {
-        self.standin_diagnostics.report(DiagnosticEvent::new(
-            level,
-            message,
-            fields,
-            BTreeMap::new(),
-        ));
     }
 }

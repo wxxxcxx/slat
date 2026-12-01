@@ -141,8 +141,7 @@ where
         let placements = self.maximize_exit_placements(space, &exit, &display);
         let report = {
             let writer = InteractiveWindowWriter(&self.writer);
-            let writer =
-                standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
+            let writer = standins::ControlGraceWriter::new(&writer, self.controls.pending());
             self.engine.apply_maximize_exit_placements(
                 space,
                 &placements,

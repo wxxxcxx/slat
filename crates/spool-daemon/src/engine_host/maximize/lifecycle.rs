@@ -190,7 +190,7 @@ where
     pub(in crate::engine_host) fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
         self.settle_pending_maximize_standins();
         let writer = InteractiveWindowWriter(&self.writer);
-        let writer = standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
+        let writer = standins::ControlGraceWriter::new(&writer, self.controls.pending());
         let report = self.engine.apply_maximize_layout(
             display.visible_frame,
             &self.desktop,

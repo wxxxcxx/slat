@@ -82,8 +82,7 @@ where
             return None;
         }
         let interactive = InteractiveWindowWriter(&self.writer);
-        let grace =
-            standin_controls::ControlGraceWriter::new(&interactive, self.controls.pending());
+        let grace = standins::ControlGraceWriter::new(&interactive, self.controls.pending());
         let writer = ParkedLandingWriter {
             inner: &grace,
             parked: write_through,
@@ -205,8 +204,7 @@ where
             self.apply_maximize_layout_for(display);
             return;
         }
-        let writer =
-            standin_controls::ControlGraceWriter::new(&self.writer, self.controls.pending());
+        let writer = standins::ControlGraceWriter::new(&self.writer, self.controls.pending());
         let facts = spool_domain::PassFacts {
             origin,
             screen_bounds: display.visible_frame,
