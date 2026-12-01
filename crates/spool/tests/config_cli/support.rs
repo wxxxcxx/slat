@@ -7,12 +7,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// The `windowRules` summary `config effective` appends for the bundled
 /// default (no rules configured). Kept in one place so a future summary change
 /// updates all three format checks together.
-pub const NO_RULES_SUMMARY: &str = concat!(
+pub(crate) const NO_RULES_SUMMARY: &str = concat!(
     "\nwindowRules: enabled=true adoptExisting=false rules=0\n",
     "  (no rules; every window follows the built-in classifier)\n",
 );
 
-pub const CONFIG_USAGE: &str = concat!(
+pub(crate) const CONFIG_USAGE: &str = concat!(
     "Usage:\n",
     "  spool config path      Print the selected config file and its format\n",
     "  spool config check     Validate the config without touching any file\n",
@@ -27,10 +27,10 @@ pub const CONFIG_USAGE: &str = concat!(
 
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
-pub struct TempHome(pub PathBuf);
+pub(crate) struct TempHome(pub(crate) PathBuf);
 
 impl TempHome {
-    pub fn new(name: &str) -> Self {
+    pub(crate) fn new(name: &str) -> Self {
         let nonce = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .unwrap()
@@ -44,7 +44,7 @@ impl TempHome {
         Self(path)
     }
 
-    pub fn config_path(&self) -> PathBuf {
+    pub(crate) fn config_path(&self) -> PathBuf {
         self.0.join(".config/spool/config.toml")
     }
 }
@@ -55,7 +55,7 @@ impl Drop for TempHome {
     }
 }
 
-pub fn run(home: &TempHome, args: &[&str]) -> Output {
+pub(crate) fn run(home: &TempHome, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_spool"))
         .args(args)
         .env("CFFIXED_USER_HOME", &home.0)
@@ -68,7 +68,7 @@ pub fn run(home: &TempHome, args: &[&str]) -> Output {
         .unwrap()
 }
 
-pub fn bundled_default() -> String {
+pub(crate) fn bundled_default() -> String {
     fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../crates/spool-config/resources/default.toml"),
