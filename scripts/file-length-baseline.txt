@@ -10,14 +10,9 @@ crates/spool-config/src/files.rs 669
 crates/spool-config/src/parse.rs 1539
 crates/spool-config/src/validate.rs 1113
 crates/spool-config/src/yaml.rs 588
-crates/spool-daemon/src/engine_host.rs 7636
+crates/spool-daemon/src/engine_host.rs 345
 crates/spool-daemon/src/engine_host/hover.rs 520
-crates/spool-daemon/src/engine_host/interaction.rs 910
-crates/spool-daemon/src/engine_host/reconcile.rs 1155
-crates/spool-daemon/src/engine_host/standin_controls.rs 1864
-crates/spool-daemon/src/engine_host/standin_space.rs 758
 crates/spool-daemon/src/engine_host/tests.rs 33727
-crates/spool-daemon/src/engine_host/transition.rs 545
 crates/spool-daemon/src/hotkey_router.rs 589
 crates/spool-daemon/src/lib.rs 2473
 crates/spool-daemon/src/snapshot_worker.rs 1072

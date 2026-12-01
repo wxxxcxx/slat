@@ -1,11 +1,9 @@
 //! Space reconciliation for Spool-owned stand-in windows.
 //!
-//! A stand-in's Space is decided by the Space that is frontmost when its
-//! platform window first orders on screen, so a `present` issued while the
-//! target Space is not frontmost leaves the proxy on the wrong Space. The
-//! platform has no binding interface, so the only convergence path is to
-//! dismiss the misplaced proxy and present it again once the target Space is
-//! visible (ADR-0024). This module owns that presentation-layer state.
+//! A stand-in's Space is decided by the Space frontmost when its platform
+//! window first orders on screen. The platform has no Space-binding interface,
+//! so the only convergence path is to dismiss and re-present once the target
+//! Space is visible (ADR-0024).
 
 use super::EngineHost;
 use spool_domain::{
@@ -37,10 +35,8 @@ pub(super) struct PendingRebuild {
     /// Re-presented and awaiting the next Space read: consistent clears the
     /// entry, still misplaced counts as one failed rebuild.
     pub(super) awaiting_verification: bool,
-    /// Whether this entry's stand-in window is currently on screen. Detection
-    /// normally dismisses before the rebuild phase runs; this flag keeps the
-    /// rebuild from re-presenting an existing platform window (which would
-    /// only order it front instead of rebinding its Space).
+    /// Whether this entry's stand-in window is currently on screen; keeps the
+    /// rebuild from re-presenting an existing platform window instead of rebinding its Space.
     pub(super) presented: bool,
     /// Rebuild attempts made so far, reported as `rebuildCount`.
     pub(super) rebuilds: u32,

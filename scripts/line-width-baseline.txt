@@ -7,8 +7,6 @@ crates/spool-cli/src/lib.rs 10
 crates/spool-cli/src/status.rs 1
 crates/spool-config/src/files.rs 2
 crates/spool-config/src/parse.rs 10
-crates/spool-daemon/src/engine_host.rs 1
-crates/spool-daemon/src/engine_host/standin_space.rs 1
 crates/spool-daemon/src/engine_host/tests.rs 1
 crates/spool-domain/src/restore.rs 2
 crates/spool-platform/src/bin/spool-system-probe.rs 9
