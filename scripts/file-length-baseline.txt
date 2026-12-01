@@ -24,7 +24,6 @@ crates/spool-domain/src/engine.rs 973
 crates/spool-domain/src/floating.rs 595
 crates/spool-domain/src/keybinding.rs 1292
 crates/spool-domain/src/known_spaces.rs 3465
-crates/spool-domain/src/layout.rs 6994
 crates/spool-domain/src/layout_presentation.rs 518
 crates/spool-domain/src/native_anim.rs 605
 crates/spool-domain/src/navigation.rs 874

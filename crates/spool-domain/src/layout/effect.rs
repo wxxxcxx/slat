@@ -1,0 +1,216 @@
+use super::containment::WindowTileState;
+use super::reconcile::report_error;
+use super::report::LayoutPassReport;
+use super::{FrameTransition, TransitionKind, TransitionPolicy};
+use crate::{
+    DiagnosticsReporting, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
+    WindowWriteError, WindowWriting,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum LayoutEffect {
+    PlaceRealWindow(Rect),
+    SnapshotProxy {
+        proxy_rect: Rect,
+        offscreen_rect: Rect,
+        target_aspect_ratio: f64,
+        best_capture_size: Size,
+    },
+    ParkedRealWindow {
+        offscreen_rect: Rect,
+    },
+}
+
+impl LayoutEffect {
+    pub(super) fn to_state(self) -> WindowTileState {
+        match self {
+            Self::PlaceRealWindow(frame) => WindowTileState::Normal { frame },
+            Self::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            } => WindowTileState::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            },
+            Self::ParkedRealWindow { offscreen_rect } => WindowTileState::Normal {
+                frame: offscreen_rect,
+            },
+        }
+    }
+
+    pub(super) fn from_state(state: &WindowTileState) -> Self {
+        match state {
+            WindowTileState::Normal { frame } | WindowTileState::Centered { frame, .. } => {
+                Self::PlaceRealWindow(*frame)
+            }
+            WindowTileState::SnapshotProxy {
+                proxy_rect,
+                offscreen_rect,
+                target_aspect_ratio,
+                best_capture_size,
+            } => Self::SnapshotProxy {
+                proxy_rect: *proxy_rect,
+                offscreen_rect: *offscreen_rect,
+                target_aspect_ratio: *target_aspect_ratio,
+                best_capture_size: *best_capture_size,
+            },
+        }
+    }
+
+    pub const fn frame(self) -> Rect {
+        match self {
+            Self::PlaceRealWindow(frame) => frame,
+            Self::SnapshotProxy { offscreen_rect, .. }
+            | Self::ParkedRealWindow { offscreen_rect } => offscreen_rect,
+        }
+    }
+
+    /// The snapshot registration this effect implies. `prepare_effect`
+    /// registers it during a layout pass, and a rebuild reads it back through
+    /// `LayoutMemory` from the remembered effect, so both paths share this
+    /// single mapping instead of copying the fields.
+    pub(super) fn snapshot_target(self) -> Option<SnapshotTarget> {
+        match self {
+            Self::SnapshotProxy {
+                target_aspect_ratio,
+                best_capture_size,
+                ..
+            } => Some(SnapshotTarget {
+                target_aspect_ratio,
+                best_capture_size,
+            }),
+            Self::PlaceRealWindow(_) | Self::ParkedRealWindow { .. } => None,
+        }
+    }
+
+    pub(super) const fn parks_real_window(self) -> bool {
+        !matches!(self, Self::PlaceRealWindow(_))
+    }
+}
+
+pub(super) fn prepare_effect(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    standins: &mut dyn StandInPresenter,
+) {
+    match effect {
+        LayoutEffect::PlaceRealWindow(_) => {}
+        LayoutEffect::SnapshotProxy { proxy_rect, .. } => {
+            // Cover first, then park: the user must never see an empty
+            // container or the real window jump across the display.
+            standins.present(window_id, proxy_rect, StandInContent::Snapshot(None));
+            if let Some(target) = effect.snapshot_target() {
+                standins.register_snapshot(window_id, target);
+            }
+        }
+        LayoutEffect::ParkedRealWindow { .. } => {
+            standins.dismiss(window_id);
+            standins.unregister_snapshot(window_id);
+        }
+    }
+}
+
+pub(super) fn finish_effect(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    standins: &mut dyn StandInPresenter,
+) {
+    if matches!(effect, LayoutEffect::PlaceRealWindow(_)) {
+        standins.dismiss(window_id);
+        standins.unregister_snapshot(window_id);
+    }
+}
+
+/// Diagnostic title and animation intent for one frame write.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct WriteIntent<'a> {
+    pub(super) title: Option<&'a str>,
+    pub(super) kind: TransitionKind,
+}
+
+pub(super) fn write_effect(
+    window_id: WindowId,
+    effect: LayoutEffect,
+    intent: WriteIntent<'_>,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    match effect {
+        LayoutEffect::PlaceRealWindow(frame) => {
+            // The tiled policy never selects Animated (ticket 08, ADR-0041
+            // decision 5), so a tiled write is always instant. The Animated
+            // branch stays as the write seam a future degraded policy could
+            // select; Floating Move reaches place_animated directly.
+            let result = match intent.kind {
+                TransitionKind::Instant => writer.place(window_id, frame, false),
+                TransitionKind::Animated => writer.place_animated(window_id, frame),
+            };
+            result.inspect_err(|error| {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    intent.title,
+                    report,
+                );
+            })
+        }
+        LayoutEffect::SnapshotProxy { offscreen_rect, .. }
+        | LayoutEffect::ParkedRealWindow { offscreen_rect } => {
+            writer.park(window_id, offscreen_rect).inspect_err(|error| {
+                report_error(
+                    diagnostics,
+                    "window write refused",
+                    window_id,
+                    error.to_string(),
+                    intent.title,
+                    report,
+                );
+            })
+        }
+    }
+}
+
+pub(super) fn apply_effect(
+    window_id: WindowId,
+    intent: WriteIntent<'_>,
+    effect: LayoutEffect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    report: &mut LayoutPassReport,
+) -> Result<(), WindowWriteError> {
+    prepare_effect(window_id, effect, standins);
+    let result = write_effect(window_id, effect, intent, writer, diagnostics, report);
+    if result.is_ok() {
+        finish_effect(window_id, effect, standins);
+    }
+    result
+}
+
+/// The shared diff fields one leaf window contributes to every layout pass
+/// (ADR-0040's one-geometry-two-sinks form, generalized to the settled path):
+/// the from→to transition, whether the target effect differs from the
+/// remembered one, and whether there was a remembered effect at all. Both
+/// traversals build their entries from this one mapping, so the settled and
+/// the interactive diff cannot drift. Each traversal supplies its own `from`:
+/// the settled pass reads the live frame, the interactive pass projects the
+/// remembered effect.
+pub(super) fn diff_fields(
+    from: Option<Rect>,
+    effect: LayoutEffect,
+    previous: Option<LayoutEffect>,
+    transition_policy: &dyn TransitionPolicy,
+) -> (FrameTransition, bool, bool) {
+    (
+        transition_policy.transition(from, effect.frame()),
+        previous != Some(effect),
+        previous.is_some(),
+    )
+}
