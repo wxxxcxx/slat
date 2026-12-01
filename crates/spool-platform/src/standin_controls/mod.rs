@@ -1,0 +1,15 @@
+//! AppKit drawing for the stand-in controls and their blur band.
+//!
+//! Everything in this module consumes `spool_domain::presentation` tokens; it
+//! never invents sizes, colours, or timings. The band is built from the
+//! stand-in's own snapshot: a downsampled copy of its top-left corner plus a
+//! two-dimensional alpha ramp in a neutral veil. That is the recipe the
+//! research prototype proved hides the snapshot's baked-in traffic lights
+//! without a per-frame window-server filter.
+
+mod band;
+mod layers;
+#[cfg(test)]
+mod tests;
+
+pub(crate) use layers::StandInControlLayers;
