@@ -33,6 +33,36 @@ where
         }
     }
 
+    /// The post-pass tail both layout landings share (ADR-0044 §2): hand
+    /// the pass's begins to the presentation, start the stand-in flights it
+    /// queued, keep the ResizeRequest suppression set in step with the
+    /// animated windows, and arm the echo rounds for the frames the pass
+    /// wrote. Every layout entry calls this once, in this order — the
+    /// order is the protocol, so it stays private to the transition module.
+    pub(in crate::engine_host) fn finish_layout_pass(
+        &mut self,
+        report: &LayoutPassReport,
+        begins: &[PresentationBegin],
+    ) {
+        if !begins.is_empty() {
+            self.presentation.began(begins);
+            self.report_transition_diagnostic(
+                "layout transitions begun",
+                begins.iter().map(|begin| begin.window_id).collect(),
+            );
+        }
+        self.fly_pending_stand_in_flights();
+        self.standins
+            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
+        let writes = report
+            .window_results
+            .iter()
+            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
+            .map(|result| (result.window_id, result.transition))
+            .collect::<Vec<_>>();
+        self.arm_layout_echoes(&writes);
+    }
+
     /// The loop-boundary drain (ADR-0044 §2/§3): tiling-off cancel, the
     /// AppKit completion mailbox, one queued landing per boundary, and the
     /// ResizeRequest suppression set kept in step. No per-tick frames
@@ -105,19 +135,20 @@ where
         if !landed.is_empty() {
             // The landing wrote outside a layout pass, so no pass arms its
             // echo rounds: arm them here with the frame the write asked for.
-            let mut report = LayoutPassReport::default();
-            for (window_id, target) in &landed {
-                report.window_results.push(LayoutWindowReport {
-                    window_id: *window_id,
-                    transition: FrameTransition {
-                        from: Some(*target),
-                        to: *target,
-                        kind: TransitionKind::Instant,
-                    },
-                    status: LayoutWindowStatus::Written(LayoutWindowReason::TargetChanged),
-                });
-            }
-            self.arm_layout_echoes(&report);
+            let writes = landed
+                .iter()
+                .map(|(window_id, target)| {
+                    (
+                        *window_id,
+                        FrameTransition {
+                            from: Some(*target),
+                            to: *target,
+                            kind: TransitionKind::Instant,
+                        },
+                    )
+                })
+                .collect::<Vec<_>>();
+            self.arm_layout_echoes(&writes);
             self.report_transition_diagnostic(
                 "layout transitions landed",
                 landed.iter().map(|(window_id, _)| *window_id).collect(),

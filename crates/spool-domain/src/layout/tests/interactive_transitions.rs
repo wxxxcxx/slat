@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// The interactive landing with the presentation strategy (ticket 04):
 /// a changed on-screen window is covered at its remembered frame, parks
-/// once, and is handed over as a `TransitionBegin` — the Slot Drag
+/// once, and is handed over as a `PresentationBegin` — the Slot Drag
 /// MouseUp commit's slide into the new slot — instead of being written.
 #[test]
 fn the_interactive_transition_landing_retargets_running_flights_and_defers_the_write() {
@@ -62,7 +62,7 @@ fn the_interactive_transition_landing_retargets_running_flights_and_defers_the_w
     }
     let targets: Vec<_> = begins
         .iter()
-        .map(|begin| (begin.window_id, begin.effect.frame()))
+        .map(|begin| (begin.window_id, begin.to))
         .collect();
     for (window_id, target) in &targets {
         assert!(
@@ -167,7 +167,7 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
 
     assert_eq!(begins.len(), 1, "the running timeline re-begins");
     assert_eq!(begins[0].from, Rect::new(100.0, 0.0, 100.0, 100.0));
-    assert_eq!(begins[0].effect.frame(), moved_target);
+    assert_eq!(begins[0].to, moved_target);
     assert!(report.writes == 0, "the retarget defers the real write");
     let parks: Vec<_> = fixture
         .state

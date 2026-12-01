@@ -150,7 +150,13 @@ where
                 self.standins.as_mut(),
             )
         };
-        self.arm_layout_echoes(&report);
+        let writes = report
+            .window_results
+            .iter()
+            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
+            .map(|result| (result.window_id, result.transition))
+            .collect::<Vec<_>>();
+        self.arm_layout_echoes(&writes);
         // No wait for a new AX generation: the plan already resolved every
         // frame, and WindowServer bounds prove the visible ones landed.
         self.verify_maximize_exit_layout(&placements, &display);

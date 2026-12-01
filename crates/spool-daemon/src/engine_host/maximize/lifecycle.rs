@@ -198,7 +198,13 @@ where
             &self.desktop_diagnostics,
             self.standins.as_mut(),
         );
-        self.arm_layout_echoes(&report);
+        let writes = report
+            .window_results
+            .iter()
+            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
+            .map(|result| (result.window_id, result.transition))
+            .collect::<Vec<_>>();
+        self.arm_layout_echoes(&writes);
         // The target's cover is retained for one frame so its real window can
         // accept the new geometry without exposing the desktop. The engine
         // loop owns that settlement (see `settle_pending_maximize_standins`);

@@ -12,7 +12,7 @@ use std::time::Instant;
 
 /// A settled landing under the transition directive covers and parks each
 /// changed on-screen window once, defers its write to the timeline's
-/// landing, and reports the `TransitionBegin`s — the write sink and the
+/// landing, and reports the `PresentationBegin`s — the write sink and the
 /// presentation sink split over the same diff (ADR-0041, ticket 02).
 #[test]
 fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
@@ -76,11 +76,11 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
     );
     for begin in &begins {
         assert_eq!(begin.from, before[&begin.window_id]);
-        assert_eq!(begin.effect.frame(), targets[&begin.window_id]);
+        assert_eq!(begin.to, targets[&begin.window_id]);
     }
     let targets: Vec<_> = begins
         .iter()
-        .map(|begin| (begin.window_id, begin.effect.frame()))
+        .map(|begin| (begin.window_id, begin.to))
         .collect();
     for (window_id, target) in targets {
         assert!(
@@ -152,7 +152,7 @@ fn transition_landing_covers_and_parks_the_unaccommodated_window() {
     assert_eq!(report.writes, 1, "one real-window target write this pass");
     let parked = begins
         .iter()
-        .map(|begin| (begin.window_id, begin.effect.frame()))
+        .map(|begin| (begin.window_id, begin.to))
         .collect::<Vec<_>>();
     for (window_id, target) in parked {
         assert!(

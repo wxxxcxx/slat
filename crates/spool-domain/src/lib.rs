@@ -88,7 +88,7 @@ pub use layout::{
     FrameTransition, InteractivePreview, InteractivePreviewEntry, InterruptibleLayoutPresentation,
     LAYOUT_TRANSITION_ECHO_EXEMPTION, LayoutEffect, LayoutMemory, LayoutPass, LayoutPassReport,
     LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, MaximizeExitPlacement,
-    MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE, TransitionBegin,
+    MaximizeLayoutContext, ORIGIN_TOLERANCE, PlannedWindowWrite, SIZE_TOLERANCE,
     TransitionInterruption, TransitionKind, WindowTileState,
     apply_interactive_layout_with_presentation, apply_maximize_exit_placements,
     apply_maximize_layout, apply_settled_layout_with_transitions,

@@ -110,25 +110,7 @@ where
             ),
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        if !begins.is_empty() {
-            let handed_over: Vec<spool_domain::PresentationBegin> = begins
-                .iter()
-                .map(|begin| spool_domain::PresentationBegin {
-                    window_id: begin.window_id,
-                    from: begin.from,
-                    to: begin.effect.frame(),
-                })
-                .collect();
-            self.presentation.began(&handed_over);
-            self.report_transition_diagnostic(
-                "layout transitions begun",
-                begins.iter().map(|begin| begin.window_id).collect(),
-            );
-        }
-        self.fly_pending_stand_in_flights();
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
-        self.arm_layout_echoes(&report);
+        self.finish_layout_pass(&report, &begins);
         #[cfg(debug_assertions)]
         self.report_probe_interactive_layout(&report, begins.len());
         self.present_current_interaction_from_cache();
@@ -246,25 +228,7 @@ where
             }
             None => (LayoutPassReport::default(), Vec::new()),
         };
-        if !begins.is_empty() {
-            let handed_over: Vec<spool_domain::PresentationBegin> = begins
-                .iter()
-                .map(|begin| spool_domain::PresentationBegin {
-                    window_id: begin.window_id,
-                    from: begin.from,
-                    to: begin.effect.frame(),
-                })
-                .collect();
-            self.presentation.began(&handed_over);
-            self.report_transition_diagnostic(
-                "layout transitions begun",
-                begins.iter().map(|begin| begin.window_id).collect(),
-            );
-        }
-        self.fly_pending_stand_in_flights();
-        self.standins
-            .set_transition_resize_parking_suppressed(&self.presentation.animated_windows());
-        self.arm_layout_echoes(&report);
+        self.finish_layout_pass(&report, &begins);
         // The settled pass wrote (or confirmed) window geometry: both the
         // placement and the window stack the handle's visible difference is
         // derived from may have changed (ADR-0043 §2). The mark is consumed

@@ -38,6 +38,6 @@ pub use settled::{
 pub use settled::{SettledDiffAction, SettledPreview, SettledPreviewEntry, preview_settled_layout};
 pub use transitions::{
     FrameTransition, InterruptibleLayoutPresentation, LAYOUT_TRANSITION_ECHO_EXEMPTION,
-    TransitionBegin, TransitionInterruption, TransitionKind, land_transition_window,
+    TransitionInterruption, TransitionKind, land_transition_window,
     land_transition_window_off_space,
 };

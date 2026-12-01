@@ -2,11 +2,11 @@ use super::super::containment::evaluate_window_state_with_frame;
 use super::super::effect::{LayoutEffect, diff_fields};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
-use super::super::transitions::{FrameTransition, TransitionBegin};
+use super::super::transitions::FrameTransition;
 use super::apply::apply_interactive_preview_with_transitions;
 use crate::{
-    ContainerTree, DiagnosticsReporting, LayoutPresentation, PassFacts, Rect, StandInPresenter,
-    WindowId, WindowWriting,
+    ContainerTree, DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, Rect,
+    StandInPresenter, WindowId, WindowWriting,
 };
 use std::collections::{BTreeSet, HashMap};
 
@@ -120,7 +120,7 @@ pub fn apply_interactive_layout_with_presentation(
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
     write_through: &BTreeSet<WindowId>,
-) -> (LayoutPassReport, Vec<TransitionBegin>) {
+) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let preview = preview_interactive_layout(tree, facts.screen_bounds, memory);
     apply_interactive_preview_with_transitions(
         preview,

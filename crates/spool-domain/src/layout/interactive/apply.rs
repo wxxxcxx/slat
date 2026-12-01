@@ -1,14 +1,13 @@
-use super::super::containment::calculate_offscreen_rect;
 use super::super::effect::{LayoutEffect, WriteIntent, apply_effect};
 use super::super::reconcile::{LayoutMemory, report_error};
 use super::super::report::{
     LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus,
 };
-use super::super::transitions::{FrameTransition, TransitionBegin};
+use super::super::transitions::{FrameTransition, cover_and_park};
 use super::preview::{InteractivePreview, InteractivePreviewEntry};
 use crate::{
-    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentFrames, PresentationDecision,
-    SnapshotTarget, StandInContent, StandInPresenter, WindowId, WindowWriting,
+    DiagnosticsReporting, LayoutPresentation, PassFacts, PresentFrames, PresentationBegin,
+    PresentationDecision, StandInPresenter, WindowId, WindowWriting,
 };
 use std::collections::BTreeSet;
 
@@ -16,7 +15,7 @@ use std::collections::BTreeSet;
 /// ticket 04): a changed window the strategy hands over begins a transition
 /// timeline instead of being written, exactly like the settled landing's
 /// begin branch — cover first, one park, the caller hands the returned
-/// [`TransitionBegin`]s back through [`LayoutPresentation::began`].
+/// [`PresentationBegin`]s back through [`LayoutPresentation::began`].
 ///
 /// Windows in `write_through` are written at once without consulting the
 /// strategy: their presentation clock is already owned by the pointer gesture
@@ -34,7 +33,7 @@ pub fn apply_interactive_preview_with_transitions(
     presentation: &mut dyn LayoutPresentation,
     facts: PassFacts,
     write_through: &BTreeSet<WindowId>,
-) -> (LayoutPassReport, Vec<TransitionBegin>) {
+) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let mut report = LayoutPassReport {
         layouts: preview.layouts,
         ..LayoutPassReport::default()
@@ -113,10 +112,10 @@ pub fn apply_interactive_preview_with_transitions(
                 if running {
                     // Already animating toward a new target: re-target from
                     // the stand-in's current rect without parking again.
-                    begins.push(TransitionBegin {
+                    begins.push(PresentationBegin {
                         window_id,
                         from,
-                        effect,
+                        to: effect.frame(),
                     });
                     report.skipped += 1;
                     report.window_results.push(LayoutWindowReport {
@@ -129,33 +128,12 @@ pub fn apply_interactive_preview_with_transitions(
                 // ADR-0021 enter order: cover first, then park once, so the
                 // cover may leave the old rect without exposing the real
                 // window (ticket 07 semantics).
-                let to = effect.frame();
-                let aspect = if to.size.height > 0.0 {
-                    to.size.width / to.size.height
-                } else {
-                    1.0
-                };
-                standins.present(window_id, from, StandInContent::Snapshot(None));
-                standins.register_snapshot(
-                    window_id,
-                    SnapshotTarget {
-                        target_aspect_ratio: aspect,
-                        best_capture_size: to.size,
-                    },
-                );
-                let park_at = calculate_offscreen_rect(
-                    from.size,
-                    facts.screen_bounds,
-                    facts.offscreen_corner,
-                );
-                match writer.park(window_id, park_at) {
-                    Ok(()) => {
-                        begins.push(TransitionBegin {
-                            window_id,
-                            from,
-                            effect,
-                        });
-                    }
+                match cover_and_park(window_id, from, effect.frame(), &facts, writer, standins) {
+                    Ok(()) => begins.push(PresentationBegin {
+                        window_id,
+                        from,
+                        to: effect.frame(),
+                    }),
                     Err(error) => {
                         // The cover stays over the window where it is; no
                         // timeline starts, and the next reconcile converges

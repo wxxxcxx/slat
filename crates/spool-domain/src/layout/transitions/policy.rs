@@ -1,4 +1,3 @@
-use super::super::effect::LayoutEffect;
 use crate::{InstantPresentation, LayoutPresentation, Rect, WindowId};
 use std::time::Duration;
 
@@ -44,19 +43,6 @@ impl FrameTransition {
             kind: TransitionKind::Instant,
         }
     }
-}
-
-/// One window a settled pass handed to the transition layer (ADR-0041,
-/// ticket 02). The daemon begins (or re-targets) this window's timeline and
-/// presents every animated frame through the stand-in presenter.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TransitionBegin {
-    pub window_id: WindowId,
-    /// Where the animation starts: the live frame for a newly covered
-    /// window, the stand-in's current rect for a re-targeted one.
-    pub from: Rect,
-    /// The target effect the landing writes once the timeline finishes.
-    pub effect: LayoutEffect,
 }
 
 /// One running layout animation an external fact interrupted (ticket 06).

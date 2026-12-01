@@ -190,35 +190,28 @@ where
         self.layout_echo_generation
     }
 
-    pub(super) fn arm_layout_echoes(&mut self, report: &LayoutPassReport) {
+    /// Arm the echo rounds for one pass's real writes: one (window, asked
+    /// frame) pair per written window, in report order. Callers that read a
+    /// `LayoutPassReport` filter its `Written` rows; the landing drain hands
+    /// the pairs its writes asked for directly.
+    pub(super) fn arm_layout_echoes(
+        &mut self,
+        writes: &[(WindowId, spool_domain::FrameTransition)],
+    ) {
         let now = Instant::now();
-        for result in report
-            .window_results
-            .iter()
-            .filter(|result| matches!(result.status, LayoutWindowStatus::Written(_)))
-        {
+        for (window_id, transition) in writes {
             let generation = self.next_layout_echo_generation();
             // An animation-intent write (ticket 02, ADR-0044 §4) arms the
             // tween exemption instead of the landing burst: the application
             // tweens the frame over the measured bound, so expected facts are
             // absorbed without frame judgment until the window expires.
-            let echo = if result.transition.kind == spool_domain::TransitionKind::Animated {
-                LayoutGeometryEcho::for_tween_transition(
-                    now,
-                    result.window_id,
-                    generation,
-                    result.transition,
-                )
+            let echo = if transition.kind == spool_domain::TransitionKind::Animated {
+                LayoutGeometryEcho::for_tween_transition(now, *window_id, generation, *transition)
             } else {
-                LayoutGeometryEcho::for_transition(
-                    now,
-                    result.window_id,
-                    generation,
-                    result.transition,
-                )
+                LayoutGeometryEcho::for_transition(now, *window_id, generation, *transition)
             };
             if let Some(echo) = echo {
-                self.layout_geometry_echoes.insert(result.window_id, echo);
+                self.layout_geometry_echoes.insert(*window_id, echo);
             }
         }
     }

@@ -1,11 +1,10 @@
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
-use super::super::transitions::TransitionBegin;
 use super::apply::{apply_settled_preview, apply_settled_preview_with_transitions};
 use super::preview::preview_settled_layout;
 use crate::{
-    ContainerTree, DiagnosticsReporting, LayoutPresentation, PassFacts, Rect, StandInPresenter,
-    WindowReading, WindowWriting,
+    ContainerTree, DiagnosticsReporting, LayoutPresentation, PassFacts, PresentationBegin, Rect,
+    StandInPresenter, WindowReading, WindowWriting,
 };
 use std::time::Instant;
 
@@ -89,7 +88,7 @@ pub fn apply_settled_layout_with_transitions(
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
     now: Instant,
-) -> (LayoutPassReport, Vec<TransitionBegin>) {
+) -> (LayoutPassReport, Vec<PresentationBegin>) {
     let diff = preview_settled_layout(tree, facts.screen_bounds, desktop, diagnostics, memory, now);
     apply_settled_preview_with_transitions(
         diff,

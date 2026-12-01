@@ -15,9 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use spool_domain::{
     AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
     FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
-    LayoutPresentation, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, NativeAnim,
-    PassFacts, PresentFrames, PresentationBegin, PresentationDecision, Rect, SpaceId,
-    StandInFlight, TransitionInterruption, TransitionKind, WindowId, WindowWriting,
+    LayoutPresentation, LayoutWindowStatus, NativeAnim, PassFacts, PresentFrames,
+    PresentationBegin, PresentationDecision, Rect, SpaceId, StandInFlight, TransitionInterruption,
+    TransitionKind, WindowId, WindowWriting,
 };
 
 mod host;
