@@ -1,0 +1,15 @@
+//! Pure Space and display target resolution shared by daemon commands.
+
+mod resolve;
+#[cfg(test)]
+mod tests;
+mod types;
+
+pub use resolve::{
+    active_display, adjacent_display, adjacent_space, focus_display, resolve_display_target,
+    resolve_space_target, space_at_index,
+};
+pub use types::{
+    ContainerMoveOutcome, DisplayFocusOutcome, DisplayTarget, ResolvedSpaceTarget, SpaceStep,
+    SpaceTarget,
+};
