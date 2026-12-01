@@ -351,7 +351,7 @@ mod reconcile;
 mod restore_probes;
 #[path = "spool_system_probe/rules.rs"]
 mod rules;
-#[path = "spool_system_probe/space_animation.rs"]
+#[path = "spool_system_probe/space_animation/mod.rs"]
 mod space_animation_probes;
 #[path = "spool_system_probe/split_space_move/mod.rs"]
 mod split_space_move_probes;
