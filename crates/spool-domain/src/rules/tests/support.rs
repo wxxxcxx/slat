@@ -1,4 +1,6 @@
-use super::super::{FactValue, RuleAction, RuleEvaluation, RuleFacts, RuleMatch, RuleSet, WindowRule};
+use super::super::{
+    FactValue, RuleAction, RuleEvaluation, RuleFacts, RuleMatch, RuleSet, WindowRule,
+};
 use crate::{LiveWindow, ProcessId, Rect, Window, WindowId, WindowLayer};
 
 pub(super) fn facts() -> RuleFacts {

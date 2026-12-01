@@ -33,13 +33,7 @@ fn unknown_and_unbounded_limits_are_distinct_and_merge_fieldwise() {
     assert!(!conservative.min_height_known);
 }
 
-fn window(
-    id: u32,
-    pid: i32,
-    layer: WindowLayer,
-    on_screen: bool,
-    bounds: Option<Rect>,
-) -> Window {
+fn window(id: u32, pid: i32, layer: WindowLayer, on_screen: bool, bounds: Option<Rect>) -> Window {
     Window {
         id: WindowId(id),
         pid: ProcessId(pid),

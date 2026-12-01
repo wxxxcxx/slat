@@ -1,7 +1,5 @@
 use super::action::HotkeyAction;
-use crate::{
-    DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction, SpaceTarget,
-};
+use crate::{DisplayTarget, FocusCommand, FocusDirection, LayoutRatioAction, SpaceTarget};
 use std::fmt;
 
 #[derive(Debug, Clone, PartialEq, Eq)]

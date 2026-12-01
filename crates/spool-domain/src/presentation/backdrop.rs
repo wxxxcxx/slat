@@ -1,6 +1,6 @@
 use super::primitives::{
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor,
-    PresentationMaterial, PresentationState, PresentationWindowLevel,
+    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
+    PresentationState, PresentationWindowLevel,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

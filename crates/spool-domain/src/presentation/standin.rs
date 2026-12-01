@@ -1,6 +1,6 @@
 use super::primitives::{
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor,
-    PresentationMaterial, PresentationState, PresentationWindowLevel,
+    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
+    PresentationState, PresentationWindowLevel,
 };
 use crate::standin_controls::StandInControl;
 

@@ -209,8 +209,7 @@ fn space_index_takes_the_nth_entry_in_the_display_order() {
     )];
     let focus = DisplayId("main".into());
     for (index, expected) in [(1, 1), (2, 3987), (3, 3794)] {
-        let resolved =
-            resolve_space_target(&displays, &focus, &SpaceTarget::Index(index)).unwrap();
+        let resolved = resolve_space_target(&displays, &focus, &SpaceTarget::Index(index)).unwrap();
         assert_eq!(resolved.space, SpaceId(expected), "index {index}");
         assert_eq!(resolved.display.id, focus);
     }

@@ -11,7 +11,5 @@ mod state;
 mod tests;
 
 pub use occlusion::visible_rect_difference;
-pub use placement::{
-    SlotDragContext, SlotDragHandlePlacement, SlotDragTarget, SlotDragWindowRect,
-};
+pub use placement::{SlotDragContext, SlotDragHandlePlacement, SlotDragTarget, SlotDragWindowRect};
 pub use state::SlotDragState;

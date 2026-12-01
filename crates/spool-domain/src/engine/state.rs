@@ -1,7 +1,7 @@
 use super::types::{EngineCommand, EngineCommandResult, MaximizeOutcome, PauseReason};
 use crate::{
-    FloatingLayer, FocusOwner, KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory,
-    LiveWindow, Rect, SpaceId, WindowClass, WindowId,
+    FloatingLayer, FocusOwner, KnownSpaceView, KnownSpaces, LayoutConfig, LayoutMemory, LiveWindow,
+    Rect, SpaceId, WindowClass, WindowId,
 };
 use std::collections::{BTreeMap, BTreeSet};
 

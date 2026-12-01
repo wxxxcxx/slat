@@ -19,8 +19,8 @@ pub use interaction::{
     SlotDragHandlePresentationSpec,
 };
 pub use primitives::{
-    PresentationBlending, PresentationCollectionBehavior, PresentationColor,
-    PresentationMaterial, PresentationState, PresentationWindowLevel,
+    PresentationBlending, PresentationCollectionBehavior, PresentationColor, PresentationMaterial,
+    PresentationState, PresentationWindowLevel,
 };
 pub use standin::{
     BAND_VEIL_PLATEAU_TRANSITION, StandInControlsPresentationSpec, StandInPresentationSpec,

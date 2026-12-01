@@ -1,6 +1,4 @@
-use super::types::{
-    StandInControl, StandInControlClusterLayout, StandInControlMenuLayout,
-};
+use super::types::{StandInControl, StandInControlClusterLayout, StandInControlMenuLayout};
 use crate::presentation::StandInControlsPresentationSpec;
 use crate::{Point, Rect, Size};
 
