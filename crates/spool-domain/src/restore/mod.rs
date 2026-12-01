@@ -1,33 +1,31 @@
 //! Rescue and graceful-restore policy shared by the daemon and system probe.
 
+mod diagnostics;
+mod geometry;
+mod types;
+
 use crate::display::owner_display_for_any;
-use crate::layout::calculate_offscreen_rect;
 use crate::{
     DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayAndSpaceReading, DisplayInfo,
-    LiveWindow, OffscreenCorner, ProcessId, ReadError, Rect, Size, SpaceId, Window,
-    WindowFilterOptions, WindowId, WindowLayer, WindowReading, WindowWriteError, WindowWriting,
+    LiveWindow, ProcessId, ReadError, Rect, SpaceId, Window, WindowFilterOptions, WindowId,
+    WindowLayer, WindowReading, WindowWriteError, WindowWriting,
 };
-use std::cell::RefCell;
+use diagnostics::{
+    CollectingDiagnostics, describe_rect, report_global_error, report_window_error,
+    report_window_failure,
+};
+pub use geometry::{centered, frame_is_visible, is_offscreen, reanchored_park_frame};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
+pub use types::{
+    RESCUE_SIZE, RESTORE_ATTEMPTS, RESTORE_DEADLINE, RESTORE_ENUMERATION_ATTEMPTS,
+    RESTORE_MAX_PARALLEL_APPS, RESTORE_SETTLE, RESTORE_SIZE, RescueOutcome, RescueSummary,
+    RestoreGroup, group_windows_by_pid,
+};
 
-pub const RESCUE_SIZE: Size = Size::new(600.0, 400.0);
-pub const RESTORE_SIZE: Size = Size::new(700.0, 500.0);
-pub const RESTORE_ATTEMPTS: usize = 3;
-pub const RESTORE_SETTLE: Duration = Duration::from_millis(300);
-/// Bounded retries for the inventory read when the shared snapshot was
-/// invalidated underneath it. Each retry waits for a fresh generation.
-pub const RESTORE_ENUMERATION_ATTEMPTS: usize = 3;
-/// Wall-clock ceiling for one parallel restore pass. Applications run
-/// concurrently, so this bounds shutdown even when several of them are slow;
-/// a group past the deadline counts its remaining windows as unrestored.
-pub const RESTORE_DEADLINE: Duration = Duration::from_secs(10);
-/// Upper bound on applications restored at the same time.
-pub const RESTORE_MAX_PARALLEL_APPS: usize = 8;
 const FALLBACK_SCREEN: Rect = Rect::new(0.0, 0.0, 1920.0, 1080.0);
-const EDGE_SLOP: f64 = 5.0;
 
 /// The display and Space inventory one rescue or restore pass works from.
 struct ScreenAreas {
@@ -78,154 +76,6 @@ impl ScreenAreas {
         owner_display_for_any(&self.displays, spaces)
             .map_or(self.target, |display| display.visible_frame)
     }
-}
-
-/// Counts from one orphan-rescue pass. `offscreen` is the number of writes
-/// attempted; `moved` is the number that were observed on a visible display.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RescueOutcome {
-    pub scanned: usize,
-    pub readable: usize,
-    pub offscreen: usize,
-    pub moved: usize,
-}
-
-impl RescueOutcome {
-    pub const fn new(scanned: usize, readable: usize, offscreen: usize, moved: usize) -> Self {
-        Self {
-            scanned,
-            readable,
-            offscreen,
-            moved,
-        }
-    }
-
-    pub const fn unreadable(self) -> usize {
-        self.scanned.saturating_sub(self.readable)
-    }
-
-    pub const fn refused(self) -> usize {
-        self.offscreen.saturating_sub(self.moved)
-    }
-}
-
-/// User-facing rescue result. The CLI uses both halves: `is_failure` chooses
-/// the exit code and `message` is the only text printed for a successful RPC.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RescueSummary {
-    pub message: String,
-    pub is_failure: bool,
-}
-
-impl RescueSummary {
-    pub fn describe(outcome: RescueOutcome) -> Self {
-        if outcome.offscreen > 0 && outcome.moved < outcome.offscreen {
-            return Self {
-                message: format!(
-                    "⚠️ Rescue incomplete: moved {} of {}, {} refused (see `log show --predicate 'subsystem == \"com.spool\"'`)",
-                    outcome.moved,
-                    outcome.offscreen,
-                    outcome.refused(),
-                ),
-                is_failure: true,
-            };
-        }
-        if outcome.offscreen == 0 && outcome.unreadable() > 0 {
-            return Self {
-                message: format!(
-                    "⚠️ Rescue could not verify any window: {} of {} windows could not be read (Accessibility may be pointing at another Space). Nothing was moved.",
-                    outcome.unreadable(),
-                    outcome.scanned,
-                ),
-                is_failure: true,
-            };
-        }
-        if outcome.offscreen == 0 {
-            return Self {
-                message: "Nothing to rescue: no window was parked offscreen.".into(),
-                is_failure: false,
-            };
-        }
-        Self {
-            message: format!(
-                "✅ Rescued all offscreen parked windows to visible screen area. Moved {} window(s).",
-                outcome.moved
-            ),
-            is_failure: false,
-        }
-    }
-}
-
-pub fn centered(size: Size, bounds: Rect) -> Rect {
-    Rect::new(
-        bounds.origin.x + bounds.size.width / 2.0 - size.width / 2.0,
-        bounds.origin.y + bounds.size.height / 2.0 - size.height / 2.0,
-        size.width,
-        size.height,
-    )
-}
-
-/// A window is offscreen only when it is outside every display. The single
-/// display test deliberately keeps the historical right/bottom/left slop and
-/// does not reject windows above the menu bar.
-pub fn is_offscreen(frame: Rect, screens: &[Rect]) -> bool {
-    screens.iter().all(|screen| is_outside(frame, *screen))
-}
-
-fn is_outside(frame: Rect, screen: Rect) -> bool {
-    frame.origin.x >= screen.origin.x + screen.size.width - EDGE_SLOP
-        || frame.origin.y >= screen.origin.y + screen.size.height - EDGE_SLOP
-        || frame.origin.x + frame.size.width <= screen.origin.x + EDGE_SLOP
-}
-
-/// Where a parked window has to be written after a display topology change.
-///
-/// The park frames come from `calculate_offscreen_rect`, i.e. the edge of the
-/// display that owned the window's Space at park time. Once that display is
-/// gone, those frames sit outside every remaining display (Spec §5.2). This is
-/// the one place the hot-plug path may write geometry, and it only ever
-/// re-anchors a window this engine parked itself.
-///
-/// `None` means the window needs no write: its parked frame still lies outside
-/// at least one current display, or there is no display to anchor to.
-///
-/// The target display is the one that owns the window's Space when that
-/// display is still in the current inventory (ADR-0035); otherwise the active
-/// display, because the owner — and the Space with it — is on the display that
-/// just disappeared. The frame keeps its size and only moves to that display's
-/// offscreen corner: the parked frame is never user-visible, so no content is
-/// lost, and rewriting its *size* would corrupt the restore back to a real
-/// frame.
-pub fn reanchored_park_frame(
-    parked: Rect,
-    displays: &[DisplayInfo],
-    spaces: &[SpaceId],
-    corner: OffscreenCorner,
-) -> Option<Rect> {
-    let screens = displays
-        .iter()
-        .map(|display| display.visible_frame)
-        .collect::<Vec<_>>();
-    if screens.is_empty() || !is_offscreen(parked, &screens) {
-        return None;
-    }
-    let display = owner_display_for_any(displays, spaces)
-        .or_else(|| displays.iter().find(|display| display.is_active))
-        .or_else(|| displays.first())?;
-    let frame = calculate_offscreen_rect(parked.size, display.visible_frame, corner);
-    (frame != parked).then_some(frame)
-}
-
-/// Restore success follows the user-visible outcome, not equality to the
-/// requested frame: a system-clamped size is acceptable as long as the whole
-/// window fits inside one display's visible area.
-pub fn frame_is_visible(frame: Rect, screens: &[Rect]) -> bool {
-    screens.iter().any(|screen| {
-        frame.origin.x >= screen.origin.x
-            && frame.origin.y >= screen.origin.y
-            && frame.origin.x + frame.size.width <= screen.origin.x + screen.size.width
-            && frame.origin.y + frame.size.height <= screen.origin.y + screen.size.height
-    })
 }
 
 /// Production rescue/restore algorithm over capability ports. The daemon and
@@ -992,43 +842,6 @@ impl<'a> RestoreCore<'a> {
     }
 }
 
-/// One application's restore work.
-///
-/// `pid` is `None` when the inventory could not name the window's owner; such
-/// windows cannot be grouped safely, so they run in their own group and their
-/// sequence stays serial.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RestoreGroup {
-    pub pid: Option<ProcessId>,
-    pub windows: Vec<WindowId>,
-}
-
-/// Splits restore candidates into one ordered group per application.
-///
-/// Accessibility requests are answered by the target application's main
-/// thread. Two windows of the same application therefore serialize no matter
-/// how many threads issue them, while two applications proceed independently.
-/// Windows inside a group keep ascending window-id order (the sequential
-/// order); groups are ordered by pid so the plan is deterministic, with the
-/// ungroupable windows last so they cannot delay a real application.
-pub fn group_windows_by_pid(
-    windows: impl IntoIterator<Item = (WindowId, Option<ProcessId>)>,
-) -> Vec<RestoreGroup> {
-    let mut by_pid: BTreeMap<Option<ProcessId>, BTreeSet<WindowId>> = BTreeMap::new();
-    for (window_id, pid) in windows {
-        by_pid.entry(pid).or_default().insert(window_id);
-    }
-    let mut groups = by_pid
-        .into_iter()
-        .map(|(pid, windows)| RestoreGroup {
-            pid,
-            windows: windows.into_iter().collect(),
-        })
-        .collect::<Vec<_>>();
-    groups.sort_by_key(|group| (group.pid.is_none(), group.pid));
-    groups
-}
-
 /// Restore that runs one worker per application.
 ///
 /// The per-window work is the same [`RestoreCore`] the sequential
@@ -1224,42 +1037,6 @@ struct GroupRestore {
     events: Vec<DiagnosticEvent>,
 }
 
-/// Per-worker diagnostic buffer.
-///
-/// The real sink may be shared by several workers, so nothing is written
-/// through it until the workers joined. `is_enabled` still asks the real sink,
-/// so a level the sink would drop is not buffered as if it were reported.
-struct CollectingDiagnostics<'a> {
-    sink: &'a (dyn DiagnosticsReporting + Sync),
-    events: RefCell<Vec<DiagnosticEvent>>,
-}
-
-impl<'a> CollectingDiagnostics<'a> {
-    fn new(sink: &'a (dyn DiagnosticsReporting + Sync)) -> Self {
-        Self {
-            sink,
-            events: RefCell::new(Vec::new()),
-        }
-    }
-
-    fn into_events(self) -> Vec<DiagnosticEvent> {
-        self.events.into_inner()
-    }
-}
-
-impl DiagnosticsReporting for CollectingDiagnostics<'_> {
-    fn category(&self) -> crate::DiagnosticCategory {
-        self.sink.category()
-    }
-
-    fn is_enabled(&self, level: DiagnosticLevel) -> bool {
-        self.sink.is_enabled(level)
-    }
-
-    fn report(&self, event: DiagnosticEvent) {
-        self.events.borrow_mut().push(event);
-    }
-}
 fn is_worth_restoring(window: &crate::LiveWindow) -> bool {
     !window.is_minimized
         && !window.is_full_screen
@@ -1294,72 +1071,6 @@ fn leave_alone_reason(window: &crate::LiveWindow) -> String {
         states.push("hidden");
     }
     states.join(", ")
-}
-
-fn report_global_error(diagnostics: &dyn DiagnosticsReporting, message: &str, error: ReadError) {
-    let mut fields = BTreeMap::new();
-    fields.insert("reason".into(), error.to_string());
-    diagnostics.report(DiagnosticEvent::new(
-        DiagnosticLevel::Error,
-        message,
-        fields,
-        BTreeMap::new(),
-    ));
-}
-
-fn report_window_error(
-    diagnostics: &dyn DiagnosticsReporting,
-    message: &str,
-    window_id: WindowId,
-    reason: String,
-    title: Option<&str>,
-) {
-    report_window_failure(diagnostics, message, window_id, reason, title, &[]);
-}
-
-/// [`report_window_error`] with the window's live Space membership attached.
-///
-/// A failed restore of a background-Space window is only actionable if the
-/// diagnostic names the Space the window belongs to: the window id alone does
-/// not say which Space's display must be inspected on the real machine.
-fn report_window_failure(
-    diagnostics: &dyn DiagnosticsReporting,
-    message: &str,
-    window_id: WindowId,
-    reason: String,
-    title: Option<&str>,
-    spaces: &[SpaceId],
-) {
-    let mut fields = BTreeMap::new();
-    fields.insert("window".into(), window_id.0.to_string());
-    fields.insert("reason".into(), reason);
-    if !spaces.is_empty() {
-        fields.insert(
-            "spaces".into(),
-            spaces
-                .iter()
-                .map(|space| space.0.to_string())
-                .collect::<Vec<_>>()
-                .join(","),
-        );
-    }
-    let mut private_fields = BTreeMap::new();
-    if let Some(title) = title {
-        private_fields.insert("title".into(), title.into());
-    }
-    diagnostics.report(DiagnosticEvent::new(
-        DiagnosticLevel::Error,
-        message,
-        fields,
-        private_fields,
-    ));
-}
-
-fn describe_rect(rect: Rect) -> String {
-    format!(
-        "({:.0},{:.0}) {:.0}x{:.0}",
-        rect.origin.x, rect.origin.y, rect.size.width, rect.size.height
-    )
 }
 
 #[cfg(test)]
