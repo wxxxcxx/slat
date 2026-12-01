@@ -70,3 +70,5 @@ diff 层           SettledPreview：per-window { effect, from→to, changed }（
 - 关闭动画的等价性证据从行为测试升级为结构事实（Instant 实现不含 transition 类型）；现有确定性测试保留作为行为回归网。
 
 > 票 08 补记：`windowFrameAnimation` 已按 Q1 收编——平铺路径无条件 instant 写，该键重定义为仅管 Floating Move（见 ADR-0041 决策 5 后的票 08 补记）。上方后果条目保持落笔原样。
+
+> 票 04 补记（item #133）：`TimelineAnim` 实现与 tick 契约方法已随 ADR-0044 删除；策略点、`decide`/`Hold`/`Begin` 契约与 `InstantPresentation` 关闭态保留，AppKit 原生实现（`NativeAnim`）成为唯一有状态实现。入口判定（`PassOrigin::begins_layout_animation`）与 #131 的 `WindowGone` 语义零改动。配置语义以 ADR-0044 §5 为准。

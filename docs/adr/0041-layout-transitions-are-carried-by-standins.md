@@ -59,3 +59,5 @@ owner 要一套自动的替身动画系统，由布局驱动：拖动、键盘�
 - 真机验收口径：CGWindow bounds 60Hz 采样单调趋向、一步到位、无裸露、retarget 无回弹、跟手不受损（spec 测试决策节）。
 
 > 票 08 补记：Q1 裁决已由票 08 落地（见决策 5 后的补记）。平铺路径无条件 instant 写，键重定义为 Floating Move 专用；回声抑制中只服务 app 侧动画中间帧的 400ms 分支随之删除，中间帧与抑制窗的干扰面不复存在。上方后果条目保持落笔原样。
+
+> 票 04 补记（item #133）：tick 时间线机制已随 ADR-0044 整体退役——`TransitionScheduler`、`TransitionTimeline`/`ease_out` 与逐 tick present 契约删除，替身飞行改由 AppKit 原生动画承载（一次调用 + 完成回调）。决策 4 的覆盖+停放+两段式落位保留为 park 编排路径的次序；`layoutTransitionDurationMs` 改义为替身 AppKit 动画时长，`windowFrameAnimation` 改义为直写路径系统补间许可（false → 直写也 instant）。动画机制以 ADR-0044 为准。
