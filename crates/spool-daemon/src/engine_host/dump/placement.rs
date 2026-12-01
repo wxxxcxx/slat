@@ -1,18 +1,18 @@
 use super::*;
 
-pub(super) struct DumpWindowPlacement<'a> {
-    pub(super) slot: Option<usize>,
-    pub(super) layer: spool_ipc::DumpLayer,
-    pub(super) layout: Option<Rect>,
+pub(in crate::engine_host) struct DumpWindowPlacement<'a> {
+    pub(in crate::engine_host) slot: Option<usize>,
+    pub(in crate::engine_host) layer: spool_ipc::DumpLayer,
+    pub(in crate::engine_host) layout: Option<Rect>,
     /// WindowServer bounds for the real window, read in the same dump call so
     /// the frame does not trail Spool's own writes behind the AX snapshot.
-    pub(super) real_bounds: Option<Rect>,
-    pub(super) memory: &'a spool_domain::LayoutMemory,
-    pub(super) focus_owner: &'a FocusOwner,
+    pub(in crate::engine_host) real_bounds: Option<Rect>,
+    pub(in crate::engine_host) memory: &'a spool_domain::LayoutMemory,
+    pub(in crate::engine_host) focus_owner: &'a FocusOwner,
     /// The owning display of the Known Space, and the rule tier that named it.
     /// Both are `None` for an unowned Space.
-    pub(super) display_id: Option<&'a str>,
-    pub(super) owner_rule: Option<spool_ipc::DumpOwnerRule>,
+    pub(in crate::engine_host) display_id: Option<&'a str>,
+    pub(in crate::engine_host) owner_rule: Option<spool_ipc::DumpOwnerRule>,
 }
 
 fn container_json(
@@ -48,7 +48,9 @@ fn container_json(
     }
 }
 
-pub(super) fn dump_space_kind(kind: spool_domain::SpaceType) -> spool_ipc::DumpSpaceKind {
+pub(in crate::engine_host) fn dump_space_kind(
+    kind: spool_domain::SpaceType,
+) -> spool_ipc::DumpSpaceKind {
     match kind {
         spool_domain::SpaceType::UserDesktop => spool_ipc::DumpSpaceKind::UserDesktop,
         spool_domain::SpaceType::FullscreenApp => spool_ipc::DumpSpaceKind::FullscreenApp,
@@ -56,7 +58,9 @@ pub(super) fn dump_space_kind(kind: spool_domain::SpaceType) -> spool_ipc::DumpS
     }
 }
 
-pub(super) fn dump_owner_rule(rule: spool_domain::OwnerRule) -> spool_ipc::DumpOwnerRule {
+pub(in crate::engine_host) fn dump_owner_rule(
+    rule: spool_domain::OwnerRule,
+) -> spool_ipc::DumpOwnerRule {
     match rule {
         spool_domain::OwnerRule::Showing => spool_ipc::DumpOwnerRule::Showing,
         spool_domain::OwnerRule::ActiveShowing => spool_ipc::DumpOwnerRule::ActiveShowing,
@@ -64,7 +68,7 @@ pub(super) fn dump_owner_rule(rule: spool_domain::OwnerRule) -> spool_ipc::DumpO
     }
 }
 
-pub(super) fn dump_rect(rect: Rect) -> spool_ipc::DumpRect {
+pub(in crate::engine_host) fn dump_rect(rect: Rect) -> spool_ipc::DumpRect {
     spool_ipc::DumpRect::new(
         rect.origin.x,
         rect.origin.y,
@@ -369,7 +373,7 @@ where
     ///
     /// `None` when window rules are off (disabled or no rules configured):
     /// there is no verdict whose origin could be labelled.
-    pub(super) fn rule_source_label(&self, window_id: WindowId) -> Option<String> {
+    pub(in crate::engine_host) fn rule_source_label(&self, window_id: WindowId) -> Option<String> {
         if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
             return None;
         }

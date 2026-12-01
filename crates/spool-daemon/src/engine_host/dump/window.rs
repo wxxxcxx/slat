@@ -6,7 +6,7 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(super) fn dump_window(
+    pub(in crate::engine_host) fn dump_window(
         &self,
         space: SpaceId,
         window_id: WindowId,
