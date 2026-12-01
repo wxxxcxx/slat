@@ -190,12 +190,6 @@ pub(crate) fn observed_frame(
     observed_window(desktop, window_id, label).map(|(_, frame)| frame)
 }
 
-/// The one-window AX facts a case needs, without the shared snapshot.
-///
-/// `SystemDesktop` answers these as live facts for a window the caller already
-/// identified in the WindowServer record. The probe keeps them behind a trait
-/// so the bounded-retry policy stays testable with a scripted reader.
-
 /// One window's frame, with "window is gone" and "application is busy" kept apart.
 ///
 /// The WindowServer bounds answer without touching Accessibility at all; the
@@ -362,6 +356,13 @@ pub(crate) fn wait_for_live_fact(
     Err(last)
 }
 
+/// Enumerate windows through the shared bounded retry.
+///
+/// `windows` answers from the AX snapshot, which this probe's own observer
+/// keeps invalidating. Filters only the snapshot can express (own-process
+/// windows, off-screen windows, sub-50pt handle windows, AX subroles) still
+/// need it, so a `warming` / `invalidated` generation is retried instead of
+/// failing the case.
 pub(crate) fn read_windows_settled(
     desktop: &impl WindowReading,
     filter: WindowFilterOptions,

@@ -13,6 +13,15 @@ use spool_domain::{
 };
 use std::ptr::{self, NonNull};
 
+/// Read the traffic-light capabilities of one window without pressing
+/// anything.
+///
+/// A missing or non-element button attribute hides that control. A button that
+/// exists must expose `AXPress` and `AXEnabled != false`; the minimize and
+/// fullscreen controls additionally accept their settable window attribute as
+/// a best-effort fallback, because some applications expose only that.
+/// `AXZoomButton` is deliberately ignored: pressing it may zoom rather than
+/// enter native full screen.
 pub(crate) fn control_capabilities(
     pid: ProcessId,
     window_id: WindowId,
@@ -126,13 +135,6 @@ fn button_supports_press(button: &AXUIElement) -> Result<bool, ReadError> {
         other => Err(ax_error(other, "AX button actions")),
     }
 }
-
-/// The window the system considers focused.
-///
-/// Each source is read in order. The first source that answers wins; an
-/// unreadable source is skipped, and the first error is returned only when
-/// every source failed. A readable "this application has no focused window" is
-/// an answer, not a failure: the next source would name the same application.
 
 pub(crate) fn set_position(
     element: &AXUIElement,

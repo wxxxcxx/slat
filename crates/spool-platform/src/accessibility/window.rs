@@ -114,9 +114,6 @@ pub(super) fn first_matching_candidate<T>(
     }
 }
 
-/// How long one off-Space remote-token scan may run before it gives up.
-///
-
 pub(crate) fn read_facts(element: &AXUIElement) -> Result<AXWindowFacts, ReadError> {
     // `AXMinSize` / `AXMaxSize` are unsupported on macOS 27 (see
     // `MIN_SIZE_AVAILABILITY`), so these two reads cost one probe per process
@@ -203,16 +200,12 @@ pub(super) fn focus_sources(
     sources
 }
 
-/// Read the traffic-light capabilities of one window without pressing
-/// anything.
+/// The window the system considers focused.
 ///
-/// A missing or non-element button attribute hides that control. A button that
-/// exists must expose `AXPress` and `AXEnabled != false`; the minimize and
-/// fullscreen controls additionally accept their settable window attribute as
-/// a best-effort fallback, because some applications expose only that.
-/// `AXZoomButton` is deliberately ignored: pressing it may zoom rather than
-/// enter native full screen.
-
+/// Each source is read in order. The first source that answers wins; an
+/// unreadable source is skipped, and the first error is returned only when
+/// every source failed. A readable "this application has no focused window" is
+/// an answer, not a failure: the next source would name the same application.
 pub(crate) fn focused_window()
 -> Result<Option<(WindowId, ProcessId, CFRetained<AXUIElement>)>, ReadError> {
     focused_window_within(Duration::from_secs_f32(MESSAGING_TIMEOUT_SECONDS))

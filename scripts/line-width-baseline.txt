@@ -8,16 +8,4 @@ crates/spool-cli/src/status.rs 1
 crates/spool-config/src/files.rs 2
 crates/spool-config/src/parse.rs 10
 crates/spool-daemon/src/engine_host/tests.rs 1
-crates/spool-platform/src/bin/spool-system-probe.rs 9
-crates/spool-platform/src/bin/spool_system_probe/display_migration.rs 5
-crates/spool-platform/src/bin/spool_system_probe/engine_loop.rs 12
-crates/spool-platform/src/bin/spool_system_probe/focus_floating.rs 1
-crates/spool-platform/src/bin/spool_system_probe/interaction.rs 22
-crates/spool-platform/src/bin/spool_system_probe/reconcile.rs 6
-crates/spool-platform/src/bin/spool_system_probe/restore.rs 3
-crates/spool-platform/src/bin/spool_system_probe/rules.rs 8
-crates/spool-platform/src/bin/spool_system_probe/space_animation.rs 2
-crates/spool-platform/src/bin/spool_system_probe/split_space_move.rs 1
-crates/spool-platform/src/window_space_worker/macho.rs 1
-crates/spool-platform/src/window_space_worker/supervisor.rs 5
 crates/spool/tests/config_cli.rs 7

@@ -17,7 +17,9 @@ mod skylight;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use model::{ShapeModel, appkit_layer_rect, window_local_rect, window_local_rects};
+#[cfg(test)]
+pub(crate) use model::window_local_rects;
+pub(crate) use model::{ShapeModel, appkit_layer_rect, window_local_rect};
 #[allow(unused_imports)]
 pub(crate) use skylight::{
     apply, apply_to_window, ensure_supported, ensure_supported_with_diagnostics,

@@ -228,12 +228,6 @@ pub(crate) fn probe_interactive_latency(
     probe_real_daemon_interactions(desktop, &window_ids[..3], pointer_events, root, false)
 }
 
-/// `RM-INPUT-001`: prove ordinary native titlebar and content drags stay
-/// application/macOS input. A held drag through another Slot creates no Slot
-/// Drag snapshot or feedback, leaves the Window Chain and Slot Profile alone,
-/// and never performs an interactive layout; no daemon-owned normal or
-/// floating overlay appears over the pass-through target.
-
 pub(crate) fn center(rect: Rect) -> Point {
     Point::new(
         rect.origin.x + rect.size.width / 2.0,

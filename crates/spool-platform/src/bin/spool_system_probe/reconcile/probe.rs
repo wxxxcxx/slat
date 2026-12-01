@@ -58,13 +58,6 @@ pub(crate) fn probe_manual_reconcile(
     probe_result.and(quit_result)
 }
 
-/// The single Space every helper belongs to, or the split that prevents one.
-///
-/// A helper with no readable Space, or helpers spread over more than one
-/// Space, cannot be chained by a daemon that only knows its current Space, so
-/// the caller must repair or refuse the fixture instead of waiting for
-/// adoption.
-
 fn run_manual_reconcile(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],

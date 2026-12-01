@@ -15,6 +15,11 @@ use crate::restore_probes::{
 use crate::*;
 use spool_domain::{ProcessId, WindowId};
 
+/// `RM-INPUT-001`: prove ordinary native titlebar and content drags stay
+/// application/macOS input. A held drag through another Slot creates no Slot
+/// Drag snapshot or feedback, leaves the Window Chain and Slot Profile alone,
+/// and never performs an interactive layout; no daemon-owned normal or
+/// floating overlay appears over the pass-through target.
 pub(crate) fn probe_native_input_pass_through(
     desktop: &SystemDesktop,
     window_ids: &[WindowId],

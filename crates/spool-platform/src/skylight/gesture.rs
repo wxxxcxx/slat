@@ -265,8 +265,6 @@ pub(super) fn post_native_space_gesture(delta: isize, duration_ms: u32) -> bool 
     true
 }
 
-/// The Gesture(29) companion macOS 27 requires after each DockControl event.
-
 /// The animated transport's key chord for one step.
 pub(super) fn space_shortcut(delta: isize) -> Option<(u16, CGEventFlags)> {
     if delta == 0 {

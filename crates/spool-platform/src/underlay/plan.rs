@@ -1,5 +1,5 @@
 use spool_domain::{
-    BackdropPresentationSpec, BackdropState, BackdropStyle, BackdropSurface, BackdropSurfaceKey,
+    BackdropPresentationSpec, BackdropStyle, BackdropSurface, BackdropSurfaceKey,
     InteractionPresentationSpec, NodeId, Rect, SplitHandlePlacement, SplitOrientation,
 };
 use std::collections::BTreeMap;
@@ -127,7 +127,7 @@ impl UnderlayPlan {
     pub(crate) fn focus(&self) -> Option<&UnderlayLayer> {
         self.layers
             .values()
-            .find(|layer| layer.surface.state == BackdropState::Focus)
+            .find(|layer| layer.surface.state == spool_domain::BackdropState::Focus)
     }
 
     #[cfg(test)]

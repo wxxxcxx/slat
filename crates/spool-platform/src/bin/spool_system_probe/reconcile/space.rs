@@ -6,6 +6,12 @@ pub(super) const FAILURE_DUMP_ARTIFACT: &str = "reconcile-failure-dump.json";
 const SPACE_PRECONDITION_TIMEOUT: Duration = Duration::from_secs(3);
 const SPACE_PRECONDITION_INTERVAL: Duration = Duration::from_millis(100);
 
+/// The single Space every helper belongs to, or the split that prevents one.
+///
+/// A helper with no readable Space, or helpers spread over more than one
+/// Space, cannot be chained by a daemon that only knows its current Space, so
+/// the caller must repair or refuse the fixture instead of waiting for
+/// adoption.
 pub(super) fn shared_helper_space(
     membership: &[(WindowId, Vec<spool_domain::SpaceId>)],
 ) -> Result<spool_domain::SpaceId, String> {

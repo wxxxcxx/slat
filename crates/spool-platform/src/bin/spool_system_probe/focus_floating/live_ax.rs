@@ -1,5 +1,10 @@
 use crate::*;
 
+/// The one-window AX facts a case needs, without the shared snapshot.
+///
+/// `SystemDesktop` answers these as live facts for a window the caller already
+/// identified in the WindowServer record. The probe keeps them behind a trait
+/// so the bounded-retry policy stays testable with a scripted reader.
 pub(crate) trait LiveAxReading {
     fn live_ax_facts(&self, window: &Window) -> Result<spool_domain::LiveWindow, ReadError>;
     fn live_ax_limits(&self, window: &Window) -> Result<spool_domain::WindowLimits, ReadError>;

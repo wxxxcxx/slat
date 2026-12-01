@@ -221,6 +221,8 @@ fn run_undo_phase(
     Ok(ProbeOutcome::Passed)
 }
 
+/// RM-RULES-004: `windowRules.enabled = false` keeps a new window out of the
+/// rule pipeline across a daemon restart.
 pub(crate) fn probe_window_rule_disabled(
     desktop: &SystemDesktop,
     fixture_window_ids: &[WindowId],

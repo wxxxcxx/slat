@@ -28,6 +28,7 @@ const VELOCITY_EVENT_SIZE: u32 = 28;
 const VELOCITY_EVENT_TYPE: u32 = 9;
 const DOCK_PRIMARY_GESTURE_FLAVOR: u16 = 3;
 
+/// The Gesture(29) companion macOS 27 requires after each DockControl event.
 pub(super) fn companion_gesture_event() -> Option<CFRetained<CGEvent>> {
     let event = CGEvent::new(None)?;
     CGEvent::set_flags(Some(&event), CGEventFlags::empty());

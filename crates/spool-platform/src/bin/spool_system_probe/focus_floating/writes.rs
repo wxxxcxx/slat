@@ -124,14 +124,6 @@ pub(crate) fn wait_for_settled_live_frame(
     })
 }
 
-/// Enumerate windows through the shared bounded retry.
-///
-/// `windows` answers from the AX snapshot, which this probe's own observer
-/// keeps invalidating. Filters only the snapshot can express (own-process
-/// windows, off-screen windows, sub-50pt handle windows, AX subroles) still
-/// need it, so a `warming` / `invalidated` generation is retried instead of
-/// failing the case.
-
 pub(crate) fn frame_matches(actual: Rect, expected: Rect) -> bool {
     (actual.origin.x - expected.origin.x).abs() <= spool_domain::ORIGIN_TOLERANCE
         && (actual.origin.y - expected.origin.y).abs() <= spool_domain::ORIGIN_TOLERANCE

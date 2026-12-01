@@ -9,6 +9,8 @@ use std::ptr::{self, NonNull};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+/// How long one off-Space remote-token scan may run before it gives up.
+///
 /// A window that belongs to a Space no display currently shows is absent from
 /// `AXWindows`, so finding its element means probing element ids one by one.
 /// Measured cost is 18–37 ms for a real window and 0.5–1.8 s for a full miss;

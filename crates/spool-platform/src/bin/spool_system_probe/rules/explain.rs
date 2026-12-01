@@ -163,9 +163,6 @@ pub(super) fn wait_for_rule_applied(
     )))
 }
 
-/// RM-RULES-004: `windowRules.enabled = false` keeps a new window out of the
-/// rule pipeline across a daemon restart.
-
 pub(super) fn wait_for_dump_window(
     socket: &Path,
     window_id: WindowId,
