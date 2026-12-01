@@ -36,4 +36,3 @@ crates/spool-domain/src/tree.rs 1669
 crates/spool-domain/src/window.rs 706
 crates/spool-ipc/src/protocol.rs 697
 crates/spool-testkit/src/lib.rs 775
-crates/spool/tests/config_cli.rs 523
