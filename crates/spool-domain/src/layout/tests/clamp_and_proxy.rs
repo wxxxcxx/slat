@@ -1,5 +1,7 @@
 use super::support::{fixture, run};
-use crate::layout::{LayoutMemory, WindowTileState, evaluate_window_state};
+use crate::layout::{
+    CLAMPED_RETRY_LIMIT, LayoutMemory, MismatchProgress, WindowTileState, evaluate_window_state,
+};
 use crate::{LayoutConfig, Point, Rect, SnapshotTarget, WindowId, WindowLimits};
 
 #[test]
@@ -143,7 +145,7 @@ fn a_parked_window_stays_stopped_when_only_its_size_changes() {
     let observed =
         memory.record_mismatch(id, effect, Some(Rect::new(-700.0, -600.0, 713.0, 624.0)));
     assert!(
-        matches!(observed, crate::layout::MismatchProgress::Clamped { streak, .. } if streak == crate::layout::CLAMPED_RETRY_LIMIT),
+        matches!(observed, MismatchProgress::Clamped { streak, .. } if streak == CLAMPED_RETRY_LIMIT),
         "a size-only change must not restart a parked window's episode, and the streak stays bounded: {observed:?}"
     );
 
