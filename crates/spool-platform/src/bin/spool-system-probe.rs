@@ -353,7 +353,7 @@ mod restore_probes;
 mod rules;
 #[path = "spool_system_probe/space_animation.rs"]
 mod space_animation_probes;
-#[path = "spool_system_probe/split_space_move.rs"]
+#[path = "spool_system_probe/split_space_move/mod.rs"]
 mod split_space_move_probes;
 
 use display_migration::{probe_container_display_move, probe_floating_display_move_rejection};
