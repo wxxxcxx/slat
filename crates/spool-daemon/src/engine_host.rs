@@ -39,9 +39,11 @@ use appeared::{
     frames_close,
 };
 pub(crate) use diagnostics::FileDiagnostics;
-use diagnostics_report::{FOCUS_UNREADABLE_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE};
+use diagnostics_report::{
+    FOCUS_UNREADABLE_MESSAGE, INVISIBLE_AX_FOCUS_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
+};
 use drag_gate::{DragGateProducer, DragGateProducers, NativePress};
-use echo::{EchoDecision, LayoutGeometryEcho};
+use echo::{EchoDecision, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho};
 use execute::ActivationSpaceOrigin;
 pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};
