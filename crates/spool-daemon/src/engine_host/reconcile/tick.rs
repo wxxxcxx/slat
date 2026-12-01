@@ -1,0 +1,211 @@
+use super::*;
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
+    pub(crate) fn on_tick(&mut self) {
+        let now = std::time::Instant::now();
+        self.layout_geometry_echoes
+            .retain(|_, echo| now <= echo.suppress_until);
+        // AppKit completion callbacks land on the main run loop between
+        // engine iterations; their mailbox is drained on the same boundary
+        // (ADR-0014): landings serialize by completion order, and no tick
+        // work exists for them anymore (ticket 04 retired the per-tick
+        // presentation; ADR-0044 §2/§3).
+        self.drain_transition_completions();
+        // The reveal machine rides the same boundary: its debounce deadlines
+        // are loop-boundary work, and the recompute triggers the window-stack
+        // events marked are consumed here (ADR-0043 §2/§5).
+        self.advance_slot_handle_hover(now);
+        self.confirm_appeared_writes(now);
+        self.poll_session_window_set_if_due();
+        // A Maximize layout pass keeps the target's stand-in for one frame.
+        // Settle it here from live facts, before the reconcile gate: waiting
+        // for another Maximize pass would leave the cover above the real window
+        // for as long as the AX snapshot stays invalidated, while hiding it
+        // unconditionally would expose a hole when the window cannot be shown.
+        self.settle_pending_maximize_standins();
+        // Confirmation and the bounded button fallback for a dispatched control
+        // action ride the engine loop, never the pointer path. Run before the
+        // grace expiry so a due fallback is pressed while its action still owns
+        // the window.
+        self.confirm_pending_control_actions();
+        self.expire_standin_control_actions();
+        // The menu dwell rides this boundary instead of adding a timer. It
+        // reads displays only, never Accessibility, so it is safe off the
+        // pointer path.
+        self.update_standin_control_menu();
+        self.standins.drain_events();
+        if !self.engine.effective_tiling_enabled() {
+            self.appeared_write_confirmations.clear();
+            return;
+        }
+        // A hover reveal waits only on its window's capability read, never on
+        // the AX snapshot generation the reconcile pass is gated on. Take that
+        // read here, before the gate, so pointing at a stand-in reveals its
+        // cluster in this engine-loop iteration.
+        self.refresh_hovered_standin_control_capabilities();
+        self.report_overdue_native_press(now);
+        if let Some(mark) = self.scheduler.take_for_tick() {
+            self.finish_maximize_lifecycle_exits();
+            // A display change's parked rescue runs after those exits: the
+            // exit rebuilds each maximizing Space from its chain, which is how
+            // most parked windows come back on screen. What is left parked
+            // afterwards is what the new display set has to be judged against.
+            self.finish_parked_rescue();
+            if !self.desktop.prepare_window_snapshot() {
+                self.adopt_focus_from_background_fact();
+                self.scheduler.requeue_for_tick(mark);
+                return;
+            }
+            self.report_state_transition(
+                "engine loop reconcile",
+                "reasons",
+                mark.reasons()
+                    .map(|reason| format!("{reason:?}"))
+                    .collect::<Vec<_>>()
+                    .join(","),
+            );
+            // Count the pass only after it ran, and only when it actually read
+            // the facts it needed. A pass that could not read the display
+            // inventory or a Space's membership did not reconcile anything
+            // (ADR-0032 constraint 3).
+            // The pass origin is the dirty mark's own mapping (item #131,
+            // ADR-0042): a display topology change reflows its surviving
+            // displays, a Manual Reconcile animates its corrections, and a
+            // tile removal (window closed/minimized/hidden, App hidden or
+            // terminated) animates the survivors into the freed space. Every
+            // other reason — window moves/resizes above all — keeps the
+            // instant semantics of the spec's entry matrix, so an event storm
+            // never produces animation noise.
+            let origin = mark.pass_origin();
+            let outcome = self.sync_windows(origin);
+            self.desktop.commit_window_snapshot();
+            if outcome.is_complete() {
+                self.completed_reconciles += 1;
+            }
+        }
+    }
+
+    /// Adopt the system focus at `ApplicationActivated` time.
+    ///
+    /// This is the same adoption policy as the reconcile path applied to a
+    /// directly-read fact. It is skipped while a gesture owns the screen or
+    /// while layout is off, because the deferred reconcile adopts focus when
+    /// those conditions clear.
+    pub(super) fn adopt_focus_from_live_system_fact(&mut self) {
+        if !self.desktop_io_enabled || !self.engine.effective_tiling_enabled() {
+            return;
+        }
+        if !self.scheduler.gates_open() {
+            return;
+        }
+        match self.desktop.focused_window_now() {
+            Ok(Some(focused)) => self.adopt_focus_fact(focused, "applicationActivated"),
+            Ok(None) => self.present_backdrop(),
+            // An unreadable live read keeps the previous Focus Owner; the
+            // reconcile the event still schedules retries the read.
+            Err(_) => {}
+        }
+    }
+
+    pub(super) fn adopt_focus_from_background_fact(&mut self) {
+        let Some(focused) = self.desktop.recent_focused_window() else {
+            return;
+        };
+        self.adopt_focus_fact(focused, "backgroundFact");
+    }
+
+    pub(super) fn adopt_focus_fact(
+        &mut self,
+        focused: spool_domain::LiveWindow,
+        source: &'static str,
+    ) {
+        if self.engine.is_maximizing()
+            && self
+                .engine
+                .maximize_target()
+                .is_some_and(|target| target != focused.id())
+        {
+            self.present_backdrop();
+            return;
+        }
+        if let Some((suppressed_window, suppressed_pointer)) = self.suppressed_system_focus
+            && suppressed_window == focused.id()
+            && self
+                .desktop
+                .pointer_location()
+                .is_ok_and(|pointer| pointer == suppressed_pointer)
+        {
+            // The activation was refused and the pointer has not moved, so the
+            // stale system focus must not win back the Focus Owner.
+            self.present_backdrop();
+            return;
+        }
+        self.suppressed_system_focus = None;
+        let floating_focused = self
+            .engine
+            .current_space_view()
+            .is_some_and(|view| view.floating_layer().contains(focused.id()));
+        if floating_focused {
+            self.engine.focus_floating_window(focused.id());
+            self.raise_floating_windows();
+            self.present_backdrop();
+            return;
+        }
+        if self.engine.focus_owner() == spool_domain::FocusOwner::Tiling(focused.id()) {
+            self.present_backdrop();
+            return;
+        }
+        let Some(space) = self.engine.window_space(focused.id()) else {
+            return;
+        };
+        if !self
+            .engine
+            .current_space_view()
+            .is_some_and(|view| view.window_chain().contains(focused.id()))
+            && !self
+                .engine
+                .view(space)
+                .is_some_and(|view| view.window_chain().contains(focused.id()))
+        {
+            return;
+        }
+        // A background focus fact may name a window in a Space the user is not
+        // looking at: macOS keeps a per-Space focus memory. Adopting it would
+        // point the current tree, the focus backdrop, and the handles at an
+        // invisible Space, and the next `present` would bind that Space's
+        // windows to the visible one. `check_and_update_focus` guards the same
+        // way; this path runs while the snapshot gate is closed and must not
+        // bypass it.
+        match self.space_is_visible(space) {
+            Some(true) => {}
+            Some(false) => {
+                self.report_invisible_ax_focus(space);
+                return;
+            }
+            // An unreadable display inventory is not evidence of visibility:
+            // never switch Spaces on doubt.
+            None => return,
+        }
+        if let Ok(displays) = self.desktop.displays()
+            && let Some(display) = displays.iter().find(|display| {
+                display
+                    .current_space
+                    .is_some_and(|focused_space| focused_space == space)
+            })
+        {
+            self.focus_display_id = Some(display.id.clone());
+        }
+        if self.engine.current_space() != Some(space) {
+            self.engine.ensure_space(space);
+            self.engine.switch_space(space);
+        }
+        self.report_focus_adopted(source, focused.id());
+        self.engine.set_focused_window(Some(focused.id()));
+        self.present_backdrop();
+    }
+}

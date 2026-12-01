@@ -1,0 +1,177 @@
+use super::*;
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: super::EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
+    pub(crate) fn new(config: LayoutConfig, dependencies: EngineHostDependencies<D, W, G>) -> Self {
+        let space_switch_animation = config.space_switch_animation;
+        let space_stretch_duration_ms = config.space_stretch_duration_ms;
+        let window_frame_animation = config.window_frame_animation;
+        // The one presentation decision point (ADR-0042): which strategy
+        // `layoutTransitionAnimation` selects, evaluated exactly once —
+        // runtime never re-reads the config. ADR-0044: the composite runs the
+        // dual path — fitting targets write directly with animation intent
+        // (the `windowFrameAnimation` grant), parked windows fly as AppKit
+        // stand-in animations paced by `layoutTransitionDurationMs`.
+        let presentation: Box<dyn spool_domain::InterruptibleLayoutPresentation> =
+            if config.layout_transition_animation && config.layout_transition_duration_ms > 0 {
+                Box::new(crate::engine_host::transition::CompositePresentation::new(
+                    config.window_frame_animation,
+                ))
+            } else {
+                Box::new(spool_domain::InstantPresentation)
+            };
+        let layout_transition_duration_ms = u64::from(config.layout_transition_duration_ms);
+        let backdrop_presentation = BackdropPresentationSpec::from_config(&config.backdrop);
+        let controls_presentation =
+            spool_domain::StandInControlsPresentationSpec::from_config(&config.standin_controls);
+        let EngineHostDependencies {
+            desktop,
+            writer,
+            diagnostics,
+            desktop_diagnostics,
+            standin_diagnostics,
+            observer,
+            events,
+            pointer,
+            stage_manager,
+            ui,
+            profile_store,
+        } = dependencies;
+        let loaded = profile_store.load();
+        if let Some(diagnostic) = loaded.diagnostic {
+            let mut fields = BTreeMap::new();
+            fields.insert("reason".into(), diagnostic.reason);
+            diagnostics.report(DiagnosticEvent::new(
+                diagnostic.level,
+                diagnostic.message,
+                fields,
+                BTreeMap::new(),
+            ));
+        }
+        Self {
+            engine: EngineState::with_slot_profiles(config, loaded.profiles),
+            focus_display_id: None,
+            suppressed_system_focus: None,
+            last_reported_invisible_focus: None,
+            pointer_space_refusals: BTreeMap::new(),
+            window_limits_availability_reported: false,
+            focus_read_retries: 0,
+            last_reported_focus_failure: None,
+            desktop,
+            writer,
+            diagnostics,
+            desktop_diagnostics,
+            standin_diagnostics,
+            observer,
+            events,
+            pointer,
+            stage_manager,
+            standins: ui.standins,
+            scheduler: ReconcileScheduler::new(),
+            completed_reconciles: 0,
+            managed_processes: Vec::new(),
+            backdrop: ui.backdrop,
+            backdrop_presentation,
+            interaction: ui.interaction,
+            profile_store: profile_store.clone(),
+            split_handle_drag: SplitHandleDrag::default(),
+            split_handle_profile_changed: false,
+            presentation,
+            layout_transition_duration_ms,
+            slot_drag: None,
+            slot_drag_hover: None,
+            slot_handle_hover: SlotHandleHover::default(),
+            drag_gate_producers: DragGateProducers::default(),
+            #[cfg(debug_assertions)]
+            e2e_drag_gate_debug_producer: false,
+            native_press: None,
+            native_press_reported_overdue: false,
+            desktop_io_enabled: true,
+            layout_deferred: false,
+            floating_geometry_settling: false,
+            session_window_set: None,
+            last_session_poll: None,
+            layout_geometry_echoes: BTreeMap::new(),
+            appeared_write_confirmations: BTreeMap::new(),
+            layout_echo_generation: 0,
+            #[cfg(debug_assertions)]
+            e2e_geometry_outcomes: VecDeque::new(),
+            restore_outcome: None,
+            restore_runner: None,
+            pending_maximize_standin_settle: BTreeMap::new(),
+            maximize_exits: MaximizeExitTriggers::default(),
+            parked_rescue: ParkedRescue::default(),
+            standin_space: StandInSpaceReconciler::default(),
+            controls: StandInControlsState::new(controls_presentation),
+            rule_set: RuleSet::default(),
+            space_switch_animation,
+            pending_switch_slot: None,
+            in_flight_switch_target: None,
+            space_stretch_duration_ms,
+            window_frame_animation,
+            rule_decisions: RuleDecisionLedger::new(),
+            first_window_by_pid: BTreeMap::new(),
+            rule_baseline_ready: false,
+            rule_startup_windows: BTreeSet::new(),
+            rule_startup_adoptable: BTreeSet::new(),
+            rule_move_attempts: BTreeMap::new(),
+        }
+    }
+
+    /// Shares the daemon's Space-switch override slot with this host so a
+    /// completed switch's tail can see whether a newer, different target is
+    /// waiting (ADR-0039 revision). Read-only: only the engine loop takes and
+    /// clears the slot, immediately before dispatching it.
+    pub(crate) fn set_pending_switch_slot(&mut self, slot: Rc<RefCell<Option<KeyBinding>>>) {
+        self.pending_switch_slot = Some(slot);
+    }
+
+    /// Whether the override slot holds a switch request that resolves to a
+    /// Space other than `confirmed`. The comparison resolves the pending
+    /// request against the same display inventory this switch used, so an
+    /// index target maps through the order the switch itself was resolved
+    /// with. An unresolvable pending request counts as superseding: its own
+    /// dispatch will report the failure, and the tail for the confirmed Space
+    /// would still be wasted work.
+    ///
+    /// This decides the tail skip only. The gesture transport is
+    /// step-relative, so the pending switch itself is dispatched from the
+    /// *confirmed* state — after this switch's readback has run to its own
+    /// settle — never from a mid-transition Space.
+    pub(super) fn pending_switch_supersedes(
+        &self,
+        confirmed: SpaceId,
+        displays: &[DisplayInfo],
+        focus_display_id: &DisplayId,
+    ) -> bool {
+        let Some(slot) = &self.pending_switch_slot else {
+            return false;
+        };
+        let binding = slot.borrow();
+        let Some(binding) = binding.as_ref() else {
+            return false;
+        };
+        let HotkeyCommand::SwitchSpace(target) = &binding.command else {
+            return false;
+        };
+        match resolve_space_target(displays, focus_display_id, target) {
+            Some(resolved) => resolved.space != confirmed,
+            None => true,
+        }
+    }
+
+    /// Installs the window-rule configuration this daemon reads at startup.
+    ///
+    /// The first readable inventory (the baseline) decides which windows
+    /// existed before the daemon started. With `adoptExisting = false` they
+    /// are marked not adopted; with `true`, only the ones on a currently
+    /// visible Space are left for rule evaluation (ADR-0034).
+    pub(crate) fn set_rule_set(&mut self, rule_set: RuleSet) {
+        self.rule_baseline_ready = false;
+        self.rule_set = rule_set;
+    }
+}

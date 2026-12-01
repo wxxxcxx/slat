@@ -1,0 +1,17 @@
+//! Stand-in presentation: the controls cluster (buttons + menu + press
+//! dispatch + capability reads) and the stand-in space reconciler. Folder
+//! split of the former `standin_controls.rs` / `standin_space.rs` modules.
+
+use super::*;
+
+mod controls;
+mod controls_actions;
+mod controls_dispatch;
+mod controls_menu;
+mod controls_press;
+mod floating;
+mod space;
+mod space_rebuild;
+
+pub(super) use controls::{ControlGraceWriter, StandInControlsState};
+pub(crate) use space::StandInSpaceReconciler;

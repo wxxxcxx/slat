@@ -1,0 +1,260 @@
+use super::*;
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: super::EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
+    pub(crate) fn focus_display_target(&mut self, target: DisplayTarget) -> DisplayFocusOutcome {
+        let displays = match self.desktop.displays() {
+            Ok(displays) => displays,
+            Err(error) => {
+                self.report_error("display inventory unreadable", error.to_string());
+                return DisplayFocusOutcome::Failed;
+            }
+        };
+        let Some(focus_display) = self.focus_display(&displays) else {
+            return DisplayFocusOutcome::Failed;
+        };
+        let target_display = match &target {
+            DisplayTarget::Direction(_) => {
+                let Some(display) = resolve_display_target(&displays, &focus_display.id, &target)
+                else {
+                    return DisplayFocusOutcome::NoNeighbour;
+                };
+                display
+            }
+            DisplayTarget::Id(display_id) => {
+                let Some(display) = displays.iter().find(|display| &display.id == display_id)
+                else {
+                    return DisplayFocusOutcome::Failed;
+                };
+                display.clone()
+            }
+        };
+        if target_display.id == focus_display.id {
+            return DisplayFocusOutcome::Noop;
+        }
+        // A display showing a native fullscreen Space has no managed window to
+        // activate and no tiled Space to point the engine at (spec §6.4). It
+        // gets the §3.4 pointer-only answer: move the pointer to the display's
+        // centre and leave both displays' visible Spaces and the engine's
+        // current Space untouched, so directional navigation cannot land in a
+        // Space Spool does not take over.
+        if spool_domain::current_space_is_fullscreen(&target_display) {
+            if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
+                return outcome;
+            }
+            self.focus_display_id = Some(target_display.id.clone());
+            self.refresh_visible_split_handles();
+            self.retain_managed_standins();
+            self.sync_standin_visibility_from_current_displays();
+            return DisplayFocusOutcome::Focused;
+        }
+        let Some(target_space) = target_display.current_space else {
+            // Guessing a Space here would point the engine at a desktop the
+            // user is not looking at. Report the unreadable fact and stop
+            // (ticket 04: an unreadable target Space is an explicit failure).
+            self.report_error(
+                "display focus target Space unreadable",
+                format!(
+                    "display {} reports no current Space; refusing to guess one",
+                    target_display.id.0
+                ),
+            );
+            return DisplayFocusOutcome::Failed;
+        };
+        let candidates = match self.focus_display_candidates(&target_display, target_space) {
+            Ok(windows) => windows,
+            Err(error) => {
+                self.report_error("display focus windows unreadable", error);
+                return DisplayFocusOutcome::Failed;
+            }
+        };
+        let mut activation_window = None;
+        let mut attempted_windows = BTreeSet::new();
+        let mut vanished_windows = BTreeSet::new();
+        for window in &candidates {
+            let candidate = window.id();
+            if !attempted_windows.insert(candidate) {
+                continue;
+            }
+            if !self.verify_window_in_confirmed_space(
+                candidate,
+                target_space,
+                "display focus activation refused",
+            ) {
+                continue;
+            }
+            match self.writer.activate(candidate) {
+                Ok(()) => {
+                    activation_window = Some(candidate);
+                    break;
+                }
+                Err(WindowWriteError::WindowNotFound(_)) => {
+                    vanished_windows.insert(candidate);
+                }
+                Err(error) => {
+                    self.report_window_error(
+                        "display focus activation refused",
+                        candidate,
+                        error.to_string(),
+                    );
+                    return DisplayFocusOutcome::Failed;
+                }
+            }
+        }
+        if activation_window.is_some() {
+            self.suppressed_system_focus = None;
+        } else {
+            if let Err(outcome) = self.warp_pointer_to_display_center(&target_display) {
+                return outcome;
+            }
+        }
+
+        self.engine.ensure_space(target_space);
+        self.engine.switch_space(target_space);
+        for window_id in &vanished_windows {
+            self.engine.remove_from_space(target_space, *window_id);
+        }
+        let live_candidates = candidates
+            .iter()
+            .filter(|window| !vanished_windows.contains(&window.id()))
+            .cloned()
+            .collect::<Vec<_>>();
+        self.adopt_focus_display_candidates(target_space, &target_display, &live_candidates);
+        if let Some(window_id) = activation_window {
+            self.focus_window_in_current_space(window_id);
+        }
+        self.focus_display_id = Some(target_display.id.clone());
+        self.apply_layout_for(&target_display, spool_domain::PassOrigin::Background);
+        self.refresh_visible_split_handles();
+        self.retain_managed_standins();
+        self.sync_standin_visibility_from_current_displays();
+        DisplayFocusOutcome::Focused
+    }
+
+    /// The §3.4 pointer-only answer for a display with no window to activate.
+    ///
+    /// Moves the pointer to the display's visible-frame centre and records the
+    /// system focus fact so the next reconcile can keep the engine on the Space
+    /// the user is actually looking at. Writes no window and switches no Space.
+    fn warp_pointer_to_display_center(
+        &mut self,
+        display: &DisplayInfo,
+    ) -> Result<(), DisplayFocusOutcome> {
+        let previous_system_focus = match self.desktop.focused_window() {
+            Ok(Some(window)) => Some(window.id()),
+            Ok(None) => None,
+            Err(error) => {
+                self.report_error("focused window unreadable", error.to_string());
+                return Err(DisplayFocusOutcome::Failed);
+            }
+        };
+        let center = spool_domain::Point::new(
+            display.visible_frame.origin.x + display.visible_frame.size.width / 2.0,
+            display.visible_frame.origin.y + display.visible_frame.size.height / 2.0,
+        );
+        if let Err(error) = self.desktop.warp_pointer(center) {
+            self.report_error("pointer move refused", error.to_string());
+            return Err(DisplayFocusOutcome::Failed);
+        }
+        self.suppressed_system_focus = previous_system_focus.map(|window_id| (window_id, center));
+        Ok(())
+    }
+
+    /// The display `status` reports as the current focus display (spec §3.5).
+    ///
+    /// `None` only when the display inventory itself is unreadable; an
+    /// unreadable focus window resolves through the documented fallback chain
+    /// instead of being reported as a display it is not.
+    pub(crate) fn current_focus_display_id(&self) -> Option<DisplayId> {
+        let displays = self.desktop.displays().ok()?;
+        self.focus_display(&displays).map(|display| display.id)
+    }
+
+    pub(in crate::engine_host) fn focus_display(
+        &self,
+        displays: &[DisplayInfo],
+    ) -> Option<DisplayInfo> {
+        let focused_spaces = match self.engine.focus_owner() {
+            FocusOwner::Floating(window_id) => {
+                self.desktop.spaces_of_window(window_id).ok().flatten()
+            }
+            FocusOwner::Tiling(window_id) => {
+                self.desktop.spaces_of_window(window_id).ok().flatten()
+            }
+            FocusOwner::None => None,
+        };
+        // One chain, in the spec §3.5 order: the focused window's live Space,
+        // the last focus display, the system active display, the inventory
+        // head. `spool_domain::focus_display` owns it so display focus, Space
+        // index/step resolution and window rules all agree on the answer.
+        spool_domain::focus_display(
+            displays,
+            focused_spaces.as_deref(),
+            self.focus_display_id.as_ref(),
+        )
+        .cloned()
+    }
+
+    fn adopt_focus_display_candidates(
+        &mut self,
+        space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+        candidates: &[spool_domain::LiveWindow],
+    ) {
+        self.apply_window_rules(display);
+        self.forget_windows_from_other_spaces_and_dismiss(
+            &candidates
+                .iter()
+                .map(spool_domain::LiveWindow::id)
+                .collect::<Vec<_>>(),
+            space,
+        );
+        let reconciled = self
+            .engine
+            .reconcile_live_windows(candidates, display.visible_frame);
+        self.activate_restored_windows(reconciled);
+    }
+
+    fn focus_display_candidates(
+        &self,
+        display: &DisplayInfo,
+        space: spool_domain::SpaceId,
+    ) -> Result<Vec<spool_domain::LiveWindow>, String> {
+        self.display_live_windows(display, Some(space), true)
+    }
+
+    pub(in crate::engine_host) fn target_display(&self) -> Option<DisplayInfo> {
+        match self.desktop.displays() {
+            Ok(displays) => self.target_display_in(&displays),
+            Err(error) => {
+                self.report_error("active display unreadable", error.to_string());
+                None
+            }
+        }
+    }
+
+    /// `target_display` over an inventory the caller already read, so a caller
+    /// that needs the displays for its own purposes shares one read with it.
+    pub(in crate::engine_host) fn target_display_in(
+        &self,
+        displays: &[DisplayInfo],
+    ) -> Option<DisplayInfo> {
+        let current_space = self.engine.current_space();
+        let target = current_space
+            .and_then(|space| spool_domain::owner_display(displays, space))
+            .or_else(|| displays.iter().find(|display| display.is_active))
+            .or_else(|| displays.first())
+            .cloned();
+        if target.is_none() {
+            self.report_error(
+                "active display unreadable",
+                "display inventory was empty".into(),
+            );
+        }
+        target
+    }
+}
