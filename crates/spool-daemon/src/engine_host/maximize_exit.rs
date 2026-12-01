@@ -1,0 +1,192 @@
+use super::*;
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: super::EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
+    /// Confirm the visible placements with a WindowServer bounds readback.
+    ///
+    /// This is the exit's cheap proof that its own writes reached the window
+    /// server. The AX snapshot cannot serve here: the writes just invalidated
+    /// it, and a full capture outlasts any latency the exit may spend.
+    ///
+    /// A mismatch only marks the scheduler dirty: the write was accepted and
+    /// the application may still be applying the geometry, so it is not a
+    /// deferred layout. An unreadable inventory is unverifiable, which is the
+    /// one case the RPC reports as deferred.
+    fn verify_maximize_exit_layout(
+        &mut self,
+        placements: &[spool_domain::MaximizeExitPlacement],
+        display: &DisplayInfo,
+    ) {
+        let expected = placements
+            .iter()
+            .filter(|placement| placement.is_visible_placement())
+            .map(|placement| (placement.window_id, placement.frame()))
+            .filter(|(_, frame)| spool_domain::frame_is_visible(*frame, &[display.visible_frame]))
+            .collect::<Vec<_>>();
+        if expected.is_empty() {
+            return;
+        }
+        let Ok(windows) = self.desktop.window_rects(None) else {
+            self.layout_deferred = true;
+            self.retry_exit_layout();
+            return;
+        };
+        for (window_id, frame) in expected {
+            let actual = windows
+                .iter()
+                .find(|window| window.id == window_id)
+                .and_then(|window| window.cg_bounds);
+            if !actual
+                .is_some_and(|actual| spool_domain::rectangles_within_tolerance(frame, actual))
+            {
+                self.retry_exit_layout();
+                return;
+            }
+        }
+    }
+
+    fn retry_exit_layout(&mut self) {
+        self.scheduler
+            .mark_dirty(spool_domain::DirtyReason::LayoutFactsUnreadable);
+    }
+
+    pub(super) fn exit_maximize(&mut self) -> EngineCommandResult {
+        let Some(space) = self.engine.current_space() else {
+            return EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            };
+        };
+        if self.exit_maximize_in_space(space).exited() {
+            EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Exited,
+            }
+        } else {
+            EngineCommandResult::Maximized {
+                outcome: MaximizeOutcome::Unsupported,
+            }
+        }
+    }
+
+    /// Global lifecycle exits apply to every Known Space that still holds
+    /// transient Maximize state. Layout Memory is about to be dropped or
+    /// paused as a whole, so leaving a background Space behind would strand
+    /// its parked neighbours.
+    ///
+    /// The result names what this pass achieved per Space instead of a single
+    /// aggregate flag: one Space's success must never imply another Space's
+    /// pending exit is done (ADR-0032 constraint 3).
+    pub(super) fn exit_maximize_in_all_spaces(&mut self) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
+        self.exit_maximize_in_spaces(self.engine.maximizing_spaces())
+    }
+
+    /// One lifecycle exit pass over exactly `spaces`. A `Deferred` Space still
+    /// owes its exit; every other entry is resolved.
+    pub(super) fn exit_maximize_in_spaces(
+        &mut self,
+        spaces: impl IntoIterator<Item = SpaceId>,
+    ) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
+        spaces
+            .into_iter()
+            .map(|space| (space, self.exit_maximize_in_space(space)))
+            .collect()
+    }
+
+    /// Ends Maximize for one Known Space and restores its target and parked
+    /// neighbours. The caller owns whether this Space is current: lifecycle
+    /// exits may target a display that just disappeared.
+    pub(super) fn exit_maximize_in_space(
+        &mut self,
+        space: spool_domain::SpaceId,
+    ) -> MaximizeExitAttempt {
+        let (display, space_visible) = match self.desktop.displays() {
+            Ok(displays) => {
+                // One read answers both: where to restore the windows, and
+                // whether this Space's resident Underlay panel may be
+                // repopulated.
+                // A background Space's handles stay retracted until a pass
+                // that presents it does the work (ADR-0028).
+                let space_visible = displays
+                    .iter()
+                    .any(|display| display.current_space == Some(space));
+                let display = displays
+                    .iter()
+                    .find(|display| display.current_space == Some(space))
+                    .or_else(|| displays.iter().find(|display| display.is_active))
+                    .or_else(|| displays.first())
+                    .cloned();
+                (display, space_visible)
+            }
+            Err(error) => return MaximizeExitAttempt::Deferred(error.to_string()),
+        };
+        let Some(display) = display else {
+            return MaximizeExitAttempt::Deferred("no display facts available".into());
+        };
+        let Some(exit) = self.engine.stop_maximize_in_space(space) else {
+            return MaximizeExitAttempt::NothingToExit;
+        };
+
+        // The target's cover is no longer wanted: the exit plan re-evaluates
+        // every window it restores, including whether it needs a stand-in
+        // again. Leaving a maximise is an object-level change (the cover's
+        // reason is gone), so any pending settle is dropped rather than acted
+        // on.
+        self.pending_maximize_standin_settle.clear();
+
+        let placements = self.maximize_exit_placements(space, &exit, &display);
+        let report = {
+            let writer = InteractiveWindowWriter(&self.writer);
+            let writer =
+                standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
+            self.engine.apply_maximize_exit_placements(
+                space,
+                &placements,
+                &writer,
+                &self.desktop_diagnostics,
+                self.standins.as_mut(),
+            )
+        };
+        self.arm_layout_echoes(&report);
+        // No wait for a new AX generation: the plan already resolved every
+        // frame, and WindowServer bounds prove the visible ones landed.
+        self.verify_maximize_exit_layout(&placements, &display);
+
+        self.retain_managed_standins();
+        self.sync_standin_visibility_from_current_displays();
+        // Give focus back to the window the user was maximizing. The AX focus
+        // read depends on the snapshot the exit's own writes just invalidated,
+        // so name the target directly instead of leaving the next Maximize
+        // press to discover an empty Focus Owner.
+        let focus_target = self
+            .engine
+            .contains_window_in_space(space, exit.target)
+            .then_some(exit.target)
+            .or_else(|| self.focused_window_id());
+        if let Some(window_id) = focus_target {
+            self.activate_window(window_id);
+        }
+        if self.engine.focus_owner().is_floating() {
+            self.raise_floating_windows();
+        }
+        if space_visible {
+            // Exit rebuilt the tiled layout, so the Split Handles come back
+            // from the current Window Chain and Slot Profile rather than from
+            // the geometry Maximize covered.
+            self.present_split_handles_for_space(space, &display);
+        }
+        self.present_backdrop();
+        MaximizeExitAttempt::Exited
+    }
+
+    /// Whether the Space is in transient Maximize. A maximizing Space presents
+    /// no Tiled controls: its Split Handles, Slot Drag Handle and focus band
+    /// all describe container geometry the maximized window covers (ADR-0023,
+    /// ADR-0029). The state is per Known Space, so other Spaces and displays
+    /// keep their own presentation.
+    pub(super) fn space_is_maximizing(&self, space: spool_domain::SpaceId) -> bool {
+        self.engine.maximize_for_space(space).is_some()
+    }
+}
