@@ -147,7 +147,8 @@ where
         if matches!(raw_decision, Some(RuleDecision::NotAdopted)) {
             if self.rule_set.adopt_existing {
                 notes.push(
-                    "the window existed when the daemon started but was outside the visible Space; ADR-0034 gives it no current AX facts, so it was not adopted (its Space was not guessed)"
+                    "the window existed when the daemon started but was outside the visible Space; \
+                    ADR-0034 gives it no current AX facts, so it was not adopted (its Space was not guessed)"
                         .into(),
                 );
             } else {
