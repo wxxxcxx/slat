@@ -2,33 +2,33 @@ use super::*;
 
 /// How many reconcile ticks a dispatched rule move waits for membership
 /// readback before it fails (Q9: about three dirty ticks).
-pub(super) const RULE_MOVE_MAX_ATTEMPTS: u8 = 3;
-pub(super) const RULE_WINDOW_NOT_WRITABLE: &str = "window is not writable yet";
+pub(in crate::engine_host) const RULE_MOVE_MAX_ATTEMPTS: u8 = 3;
+pub(in crate::engine_host) const RULE_WINDOW_NOT_WRITABLE: &str = "window is not writable yet";
 
 #[derive(Debug, Clone, Copy, Default)]
-pub(super) struct RuleMoveAttempt {
+pub(in crate::engine_host) struct RuleMoveAttempt {
     /// The window's source Space, recorded when the rule first deferred or
     /// dispatched. A different Space at commit time means the user moved the
     /// window and the rule gives up (ADR-0032).
-    pub(super) source_space: Option<SpaceId>,
+    pub(in crate::engine_host) source_space: Option<SpaceId>,
     /// The container the window occupied when the attempt started. Only a
     /// layer change counts as a user override; Tiling node ids move when
     /// neighbours leave the chain.
-    pub(super) container: Option<ContainerId>,
+    pub(in crate::engine_host) container: Option<ContainerId>,
     /// The Space the platform write targeted, frozen at dispatch so a later
     /// Space reorder cannot change what the readback is compared against.
-    pub(super) target_space: Option<SpaceId>,
+    pub(in crate::engine_host) target_space: Option<SpaceId>,
     /// Reconcile ticks this episode has spent without progress. Every failed
     /// tick spends one, so a decision can never wait forever (Q9).
-    pub(super) attempts: u8,
+    pub(in crate::engine_host) attempts: u8,
     /// Whether `move_windows_to_space` was already dispatched. Retries only
     /// read membership; they never re-send the write.
-    pub(super) dispatched: bool,
+    pub(in crate::engine_host) dispatched: bool,
     /// The window was fullscreen when this attempt deferred. Leaving full
     /// screen moves the window from its dedicated fullscreen Space back to a
     /// user Space; that membership change is the transition the rule waited
     /// for, not a user move, so the origin is re-based instead of abandoned.
-    pub(super) deferred_fullscreen: bool,
+    pub(in crate::engine_host) deferred_fullscreen: bool,
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -37,7 +37,7 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(super) fn retain_rule_ledgers(&mut self, inventory: &BTreeSet<WindowId>) {
+    pub(in crate::engine_host) fn retain_rule_ledgers(&mut self, inventory: &BTreeSet<WindowId>) {
         let mut open = inventory.clone();
         open.extend(self.engine.managed_window_ids());
         self.rule_decisions.retain_open(&open);
@@ -53,7 +53,7 @@ where
         self.engine.retain_rule_class_overrides(&open);
     }
 
-    pub(super) fn observe_managed_applications(&mut self, window_ids: &[WindowId]) {
+    pub(in crate::engine_host) fn observe_managed_applications(&mut self, window_ids: &[WindowId]) {
         let mut seen = BTreeSet::new();
         let mut pids = Vec::new();
         for window_id in window_ids {
@@ -79,7 +79,7 @@ where
     /// window is still being created, and the appeared fast path can place it
     /// from one live read. Registration failures are diagnosed with their
     /// polling fallback instead of silently degrading.
-    pub(super) fn observe_application_event(&mut self, pid: ProcessId) {
+    pub(in crate::engine_host) fn observe_application_event(&mut self, pid: ProcessId) {
         for failure in self.observer.observe_application_event(pid) {
             self.report_observation_failure(&failure);
         }
@@ -91,7 +91,7 @@ where
     /// retried once the window becomes writable. `NoMatch` and terminal states
     /// are never re-evaluated, so a user's later manual change is not undone
     /// (ADR-0032).
-    pub(super) fn apply_window_rules(&mut self, display: &DisplayInfo) {
+    pub(in crate::engine_host) fn apply_window_rules(&mut self, display: &DisplayInfo) {
         // The bundled default has no rules: pay no extra fact read then.
         if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
             return;
@@ -138,7 +138,7 @@ where
     /// Returns false when the inventory or the visible-Space set could not be
     /// read, so rules wait for a readable pass instead of adopting windows
     /// they should leave alone.
-    pub(super) fn ensure_rule_baseline(&mut self) -> bool {
+    pub(in crate::engine_host) fn ensure_rule_baseline(&mut self) -> bool {
         let Ok(windows) = self.desktop.windows(WindowFilterOptions::all(), None) else {
             return false;
         };
@@ -287,7 +287,7 @@ where
             .collect()
     }
 
-    pub(super) fn evaluate_rule_for_window(
+    pub(in crate::engine_host) fn evaluate_rule_for_window(
         &mut self,
         live: &spool_domain::LiveWindow,
         visible_space: Option<SpaceId>,

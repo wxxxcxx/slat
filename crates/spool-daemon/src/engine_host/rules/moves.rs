@@ -19,7 +19,7 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(super) fn apply_pending_rule_move(
+    pub(in crate::engine_host) fn apply_pending_rule_move(
         &mut self,
         window_id: WindowId,
         rule: &RuleRef,
@@ -423,7 +423,7 @@ where
     /// The engine half of a confirmed move: create the target Space only now
     /// and move the container. Shared by the command move path and rule moves
     /// so both apply exactly the same ADR-0013 commit.
-    pub(super) fn commit_confirmed_container_move(
+    pub(in crate::engine_host) fn commit_confirmed_container_move(
         &mut self,
         source_space: SpaceId,
         target_space: SpaceId,
@@ -446,7 +446,7 @@ where
     /// Whether a dispatched rule move is waiting for membership readback. The
     /// membership reconciler must leave such a window in its source Space
     /// until the rule commits or its bounded retry fails.
-    pub(super) fn rule_move_in_flight(&self, window_id: WindowId) -> bool {
+    pub(in crate::engine_host) fn rule_move_in_flight(&self, window_id: WindowId) -> bool {
         self.rule_move_attempts
             .get(&window_id)
             .is_some_and(|attempt| attempt.dispatched)

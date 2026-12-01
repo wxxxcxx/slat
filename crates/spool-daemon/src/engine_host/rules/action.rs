@@ -2,7 +2,7 @@ use super::*;
 
 /// Why a rule's Space target has no answer yet.
 #[derive(Debug)]
-pub(super) enum RuleTargetError {
+pub(in crate::engine_host) enum RuleTargetError {
     /// A fact is missing; the action stays `Deferred` and is retried.
     Deferred(String),
     /// The target cannot exist; the action is terminally `Failed`.
@@ -15,7 +15,7 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(super) fn retry_deferred_rule_action(
+    pub(in crate::engine_host) fn retry_deferred_rule_action(
         &mut self,
         window_id: WindowId,
         decision: &RuleDecision,
@@ -56,7 +56,7 @@ where
     /// container identity classification establishes: it is recorded as
     /// `Pending` and dispatched by [`Self::apply_pending_rule_actions`] after
     /// the pass has adopted every Visible Space (spec §动作的应用路径).
-    pub(super) fn apply_rule_action(
+    pub(in crate::engine_host) fn apply_rule_action(
         &mut self,
         window_id: WindowId,
         rule: RuleRef,
@@ -94,7 +94,7 @@ where
     /// A Deferred action can wait across many ticks. Recording the window's
     /// live Space and engine container here is what lets the eventual apply
     /// notice that the user moved the window in the meantime (ADR-0032).
-    pub(super) fn remember_rule_move_origin(
+    pub(in crate::engine_host) fn remember_rule_move_origin(
         &mut self,
         window_id: WindowId,
         visible_space: Option<SpaceId>,
@@ -128,7 +128,7 @@ where
     /// succeeding without a dispatch, not a user move: the origin check would
     /// otherwise mark the Decision `UserOverridden` even though the window sits
     /// exactly where the rule asked it to go.
-    pub(super) fn deferred_live_space_is_rule_target(
+    pub(in crate::engine_host) fn deferred_live_space_is_rule_target(
         &self,
         rule: &RuleRef,
         displays: &[DisplayInfo],
@@ -151,7 +151,12 @@ where
     }
 
     /// Record `Deferred` without repeating the same diagnostic every pass.
-    pub(super) fn defer_rule_action(&mut self, window_id: WindowId, rule: &RuleRef, detail: &str) {
+    pub(in crate::engine_host) fn defer_rule_action(
+        &mut self,
+        window_id: WindowId,
+        rule: &RuleRef,
+        detail: &str,
+    ) {
         let already_deferred = matches!(
             self.rule_decisions.get(window_id),
             Some(RuleDecision::Matched {
@@ -177,7 +182,12 @@ where
     /// decision's readable diagnostic (ADR-0032/ADR-0033). A `space` +
     /// `floating` action also rolls its class override back: an action applies
     /// as a whole, never partially.
-    pub(super) fn fail_rule_action(&mut self, window_id: WindowId, rule: &RuleRef, detail: &str) {
+    pub(in crate::engine_host) fn fail_rule_action(
+        &mut self,
+        window_id: WindowId,
+        rule: &RuleRef,
+        detail: &str,
+    ) {
         if RuleFacts::action_override(rule.action).is_some() {
             self.engine.clear_rule_class_override(window_id);
         }
@@ -188,7 +198,11 @@ where
 
     /// The user acted first: drop the action and any class override it wrote
     /// (ADR-0032).
-    pub(super) fn abandon_rule_action(&mut self, window_id: WindowId, rule: &RuleRef) {
+    pub(in crate::engine_host) fn abandon_rule_action(
+        &mut self,
+        window_id: WindowId,
+        rule: &RuleRef,
+    ) {
         if RuleFacts::action_override(rule.action).is_some() {
             self.engine.clear_rule_class_override(window_id);
         }
@@ -203,7 +217,7 @@ where
     /// progress spends one bounded attempt — including an unreadable window,
     /// a missing container identity and an unresolvable display — so a
     /// decision can never wait forever (Q9).
-    pub(super) fn apply_pending_rule_actions(
+    pub(in crate::engine_host) fn apply_pending_rule_actions(
         &mut self,
         displays: &[DisplayInfo],
         apply_layout: bool,
@@ -243,7 +257,7 @@ where
     /// `follow = true`: after the move is confirmed, switch the display to the
     /// target Space through the system transition (ADR-0033) and, on failure,
     /// restore the source Space exactly like the container-move command.
-    pub(super) fn follow_rule_move(
+    pub(in crate::engine_host) fn follow_rule_move(
         &mut self,
         window_id: WindowId,
         source_space: SpaceId,
@@ -284,7 +298,7 @@ where
     /// switch, and touch no state (the transition is unconfirmed; the final
     /// switch of the chain applies engine state, layout and activation for
     /// its own target).
-    pub(super) fn switch_display_to_space(
+    pub(in crate::engine_host) fn switch_display_to_space(
         &mut self,
         target_space: SpaceId,
         display: &DisplayInfo,
@@ -321,7 +335,7 @@ where
     /// The display that owns the window, in the order spec Q3 names: the
     /// window's live Spaces (the multi-display Owner Display seam), then the
     /// engine Space it is classified into, then the focus display.
-    pub(super) fn rule_window_display(
+    pub(in crate::engine_host) fn rule_window_display(
         &self,
         displays: &[DisplayInfo],
         window_id: WindowId,
@@ -340,7 +354,7 @@ where
     /// multi-display Owner Display seam), the engine Space it is classified
     /// into, then the focus display. One chain for rule moves, explain and
     /// undo.
-    pub(super) fn rule_owner_display(
+    pub(in crate::engine_host) fn rule_owner_display(
         &self,
         displays: &[DisplayInfo],
         live_spaces: Option<&[SpaceId]>,
@@ -361,7 +375,7 @@ where
     /// `id` exists when a readable display inventory lists it; an inventory
     /// that could not be read is `Deferred`, never "does not exist"
     /// (ADR-0032). `index` is the window's Owner Display's own ordinal.
-    pub(super) fn resolve_rule_space_target(
+    pub(in crate::engine_host) fn resolve_rule_space_target(
         &self,
         target: spool_domain::RuleSpaceTarget,
         window_display: &DisplayInfo,
@@ -406,7 +420,7 @@ where
         }
     }
 
-    pub(super) fn note_first_window_observed(
+    pub(in crate::engine_host) fn note_first_window_observed(
         &mut self,
         pid: ProcessId,
         window_id: WindowId,
@@ -421,7 +435,7 @@ where
     /// session override is still in place. The override is cleared and the
     /// window is adopted as user-floating; the decision becomes terminal so
     /// the rule is never replayed.
-    pub(super) fn toggle_rule_ignored_window(&mut self) -> Option<WindowClass> {
+    pub(in crate::engine_host) fn toggle_rule_ignored_window(&mut self) -> Option<WindowClass> {
         if !self.rule_set.enabled || self.rule_set.rules.is_empty() {
             return None;
         }
@@ -441,7 +455,7 @@ where
         Some(layer)
     }
 
-    pub(super) fn report_rule_decision(
+    pub(in crate::engine_host) fn report_rule_decision(
         &self,
         window_id: WindowId,
         rule: &RuleRef,
