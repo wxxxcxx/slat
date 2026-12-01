@@ -692,7 +692,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule(
         "crates/spool-domain/src/navigation.rs", ("focus", "display", "space")
     ),
-    PathAreaRule("crates/spool-domain/src/restore.rs", ("restore", "engine")),
+    PathAreaRule("crates/spool-domain/src/restore/", ("restore", "engine")),
     PathAreaRule("crates/spool-domain/src/rules.rs", ("rules", "engine")),
     PathAreaRule("crates/spool-domain/src/config.rs", ("config", "engine")),
     PathAreaRule("crates/spool-domain/src/keybinding.rs", ("input", "config")),

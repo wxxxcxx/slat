@@ -28,7 +28,6 @@ crates/spool-domain/src/native_anim.rs 605
 crates/spool-domain/src/navigation.rs 874
 crates/spool-domain/src/ports.rs 652
 crates/spool-domain/src/presentation.rs 891
-crates/spool-domain/src/restore.rs 2588
 crates/spool-domain/src/rules.rs 1299
 crates/spool-domain/src/slot_drag.rs 875
 crates/spool-domain/src/standin.rs 517
