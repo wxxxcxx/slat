@@ -1,0 +1,174 @@
+use super::super::{ManagedStandIns, SnapshotRuntime};
+use crate::snapshot_worker::{ResizeCompletion, SnapshotWorkerEvent};
+use spool_domain::{
+    DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, ProxyFacts, ProxyInventory, Rect,
+    SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInPresenter,
+    WindowId, WindowScreenshot, WindowWriteError, WindowWriting,
+};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+/// Records what the wrapper diagnoses. Suppressed resize parking is a
+/// `standin-space` decision, so its evidence lands here.
+#[derive(Default)]
+pub(super) struct RecordingDiagnostics(pub(super) Rc<RefCell<Vec<DiagnosticEvent>>>);
+
+impl DiagnosticsReporting for RecordingDiagnostics {
+    fn category(&self) -> spool_domain::DiagnosticCategory {
+        spool_domain::DiagnosticCategory::StandinSpace
+    }
+
+    fn is_enabled(&self, level: DiagnosticLevel) -> bool {
+        level != DiagnosticLevel::Debug
+    }
+
+    fn report(&self, event: DiagnosticEvent) {
+        self.0.borrow_mut().push(event);
+    }
+}
+
+/// Build the wrapper with scripted facts that never decide a landing:
+/// these tests exercise presentation bookkeeping, not `settle`.
+pub(super) fn managed(
+    presenter: Box<dyn StandInPresenter>,
+    snapshots: Box<dyn SnapshotRuntime>,
+    writer: Box<dyn WindowWriting>,
+) -> ManagedStandIns {
+    ManagedStandIns::new(
+        presenter,
+        snapshots,
+        writer,
+        Box::new(spool_testkit::ScriptedDesktop::default()),
+        Box::new(spool_testkit::ScriptedDesktop::default()),
+        Box::new(RecordingDiagnostics::default()),
+    )
+}
+
+#[derive(Default)]
+pub(super) struct Presenter {
+    pub(super) events: Rc<RefCell<Vec<(WindowId, StandInContent)>>>,
+    pub(super) dismissed: Rc<RefCell<Vec<WindowId>>>,
+    pub(super) controls_visibility: Rc<RefCell<Vec<(WindowId, bool)>>>,
+    pub(super) controls: Rc<RefCell<Vec<(WindowId, StandInControlsPresentation)>>>,
+    /// Resident proxies with their presence. `dismiss` keeps the entry and
+    /// clears presence, which is the `settle(Hide)` shape the resident
+    /// proxy model needs (ADR-0038 §5).
+    pub(super) proxies: Rc<RefCell<BTreeMap<WindowId, bool>>>,
+}
+
+impl StandInPresenter for Presenter {
+    fn present(&mut self, stand_in: StandIn, _rect: Rect, content: StandInContent) {
+        self.events.borrow_mut().push((stand_in, content));
+        self.proxies.borrow_mut().insert(stand_in, true);
+    }
+
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+        Some(WindowId(stand_in.0 + 1_000))
+    }
+
+    fn dismiss(&mut self, stand_in: StandIn) {
+        self.dismissed.borrow_mut().push(stand_in);
+        self.proxies.borrow_mut().insert(stand_in, false);
+    }
+
+    fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+        self.controls_visibility
+            .borrow_mut()
+            .push((stand_in, visible));
+    }
+
+    fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+        self.controls.borrow_mut().push((stand_in, controls));
+    }
+
+    fn proxy_inventory(&self) -> ProxyInventory {
+        let proxies: Vec<ProxyFacts> = self
+            .proxies
+            .borrow()
+            .iter()
+            .map(|(window_id, shown)| ProxyFacts {
+                window_id: *window_id,
+                shown: *shown,
+                window_number: shown.then(|| WindowId(window_id.0 + 1_000)),
+            })
+            .collect();
+        ProxyInventory {
+            resident: proxies.len(),
+            shown: proxies.iter().filter(|proxy| proxy.shown).count(),
+            proxies,
+        }
+    }
+}
+
+pub(super) type RecordedResizeResult = (WindowId, u64, ResizeCompletion);
+
+#[derive(Default)]
+pub(super) struct Runtime {
+    pub(super) events: RefCell<Vec<SnapshotWorkerEvent>>,
+    pub(super) registrations: RefCell<Vec<(WindowId, u64)>>,
+    pub(super) unregistered: RefCell<Vec<WindowId>>,
+    pub(super) resize_results: RefCell<Vec<RecordedResizeResult>>,
+}
+
+impl SnapshotRuntime for Rc<RefCell<Runtime>> {
+    fn start(&mut self) {}
+    fn stop(&mut self) {}
+    fn register(&self, window_id: WindowId, generation: u64, _target: SnapshotTarget) {
+        self.borrow_mut()
+            .registrations
+            .borrow_mut()
+            .push((window_id, generation));
+    }
+    fn unregister(&self, window_id: WindowId) {
+        self.borrow_mut().unregistered.borrow_mut().push(window_id);
+    }
+    fn resize_completed(&self, window_id: WindowId, generation: u64, completion: ResizeCompletion) {
+        self.borrow_mut()
+            .resize_results
+            .borrow_mut()
+            .push((window_id, generation, completion));
+    }
+    fn drain_events(&self) -> Vec<SnapshotWorkerEvent> {
+        std::mem::take(&mut *self.borrow().events.borrow_mut())
+    }
+}
+
+#[derive(Clone, Default)]
+pub(super) struct RecordingWriter {
+    pub(super) writes: Rc<RefCell<Vec<(std::thread::ThreadId, WindowId, Rect)>>>,
+}
+
+impl WindowWriting for RecordingWriter {
+    fn place(
+        &self,
+        window_id: WindowId,
+        frame: Rect,
+        _clamping: bool,
+    ) -> Result<(), WindowWriteError> {
+        self.writes
+            .borrow_mut()
+            .push((std::thread::current().id(), window_id, frame));
+        Ok(())
+    }
+
+    fn raise(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn activate(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+
+    fn minimize(&self, _window_id: WindowId) -> Result<(), WindowWriteError> {
+        Ok(())
+    }
+}
+
+pub(super) fn screenshot(byte: u8) -> WindowScreenshot {
+    WindowScreenshot {
+        data: vec![byte],
+        pixel_width: 100,
+        pixel_height: 50,
+    }
+}

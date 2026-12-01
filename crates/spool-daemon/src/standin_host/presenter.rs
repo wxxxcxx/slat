@@ -1,0 +1,99 @@
+use super::managed::ManagedStandIns;
+use spool_domain::{
+    Rect, SnapshotTarget, StandIn, StandInContent, StandInControlsPresentation, StandInPresenter,
+    WindowId,
+};
+
+impl StandInPresenter for ManagedStandIns {
+    fn present(&mut self, stand_in: StandIn, rect: Rect, content: StandInContent) {
+        self.visible_windows.insert(stand_in);
+        let already_presented = self.presented_rects.insert(stand_in, rect).is_some();
+        let effective_content = match content {
+            StandInContent::Snapshot(Some(screenshot)) => {
+                self.last_screenshots.insert(stand_in, screenshot.clone());
+                StandInContent::Snapshot(Some(screenshot))
+            }
+            StandInContent::Snapshot(None) if !already_presented => {
+                StandInContent::Snapshot(self.last_screenshots.get(&stand_in).cloned())
+            }
+            other => other,
+        };
+        if !self.control_grace.contains(&stand_in) {
+            self.presenter.present(stand_in, rect, effective_content);
+        }
+    }
+
+    fn dismiss(&mut self, stand_in: StandIn) {
+        if self.forget_presentation(stand_in) {
+            self.presenter.dismiss(stand_in);
+        }
+    }
+
+    fn register_snapshot(&mut self, stand_in: StandIn, target: SnapshotTarget) {
+        self.visible_windows.insert(stand_in);
+        if self
+            .snapshot_targets
+            .get(&stand_in)
+            .is_some_and(|(_, existing)| *existing == target)
+            && self.active_worker_targets.contains(&stand_in)
+        {
+            return;
+        }
+        let generation = self.next_generation();
+        self.snapshot_targets.insert(stand_in, (generation, target));
+        self.active_worker_targets.insert(stand_in);
+        self.snapshots.register(stand_in, generation, target);
+    }
+
+    fn unregister_snapshot(&mut self, stand_in: StandIn) {
+        if self.snapshot_targets.remove(&stand_in).is_some() {
+            self.next_generation();
+            if self.active_worker_targets.remove(&stand_in) {
+                self.snapshots.unregister(stand_in);
+            }
+        }
+    }
+
+    fn reveal_real(&mut self, stand_in: StandIn) {
+        if self.presented_rects.contains_key(&stand_in) {
+            let _ = self.writer.raise(stand_in);
+        }
+    }
+
+    fn set_controls_visible(&mut self, stand_in: StandIn, visible: bool) {
+        self.presenter.set_controls_visible(stand_in, visible);
+    }
+
+    fn present_controls(&mut self, stand_in: StandIn, controls: StandInControlsPresentation) {
+        self.presenter.present_controls(stand_in, controls);
+    }
+
+    fn present_control_menu(
+        &mut self,
+        stand_in: StandIn,
+        menu: Option<spool_domain::StandInControlMenuPresentation>,
+    ) {
+        self.presenter.present_control_menu(stand_in, menu);
+    }
+
+    fn stand_in_window_number(&self, stand_in: StandIn) -> Option<WindowId> {
+        self.presenter.stand_in_window_number(stand_in)
+    }
+
+    fn stand_in_window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        self.presenter.stand_in_window_frame(stand_in)
+    }
+
+    fn animate_stand_in_frame(&mut self, stand_in: StandIn, rect: Rect, duration_ms: u64) -> bool {
+        self.presenter
+            .animate_stand_in_frame(stand_in, rect, duration_ms)
+    }
+
+    fn cancel_stand_in_animation(&mut self, stand_in: StandIn) {
+        self.presenter.cancel_stand_in_animation(stand_in);
+    }
+
+    fn drain_completed_stand_in_animations(&mut self) -> Vec<StandIn> {
+        self.presenter.drain_completed_stand_in_animations()
+    }
+}
