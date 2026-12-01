@@ -349,7 +349,7 @@ mod interaction_probes;
 mod reconcile;
 #[path = "spool_system_probe/restore/mod.rs"]
 mod restore_probes;
-#[path = "spool_system_probe/rules.rs"]
+#[path = "spool_system_probe/rules/mod.rs"]
 mod rules;
 #[path = "spool_system_probe/space_animation/mod.rs"]
 mod space_animation_probes;
