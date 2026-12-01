@@ -1,0 +1,132 @@
+use crate::{
+    FocusCommand, FocusDirection, FocusOwner, LayoutRatioAction, SlotProfileEditOutcome,
+    WindowClass, WindowId, WindowInsertError,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum EngineCommand {
+    Maximize,
+    Toggle,
+    ToggleFloating,
+    Focus {
+        command: FocusCommand,
+        floating_entry: Option<WindowId>,
+    },
+    Swap(FocusDirection),
+    SwapContainers {
+        container_a: crate::ContainerId,
+        container_b: crate::ContainerId,
+    },
+    Insert {
+        window_id: WindowId,
+        slot: usize,
+    },
+    InsertFocused(crate::ChainEdge),
+    SetSlotProfileRatio {
+        slot: usize,
+        ratio: f64,
+    },
+    /// Adjusts the focused window's share of its innermost split.
+    AdjustLayoutRatio(LayoutRatioAction),
+    ResetSlotProfile,
+    UndoSlotProfileReset,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PauseReason {
+    StageManager,
+}
+
+impl PauseReason {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::StageManager => "stageManager",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerSwapRejection {
+    Busy,
+    NoFocusedContainer,
+    NoNeighbour,
+    SameContainer,
+    NotFound,
+    OverlappingSubtrees,
+    CrossTree,
+    UnsupportedContainer,
+}
+
+impl ContainerSwapRejection {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Busy => "busy",
+            Self::NoFocusedContainer => "noFocusedContainer",
+            Self::NoNeighbour => "noNeighbour",
+            Self::SameContainer => "sameContainer",
+            Self::NotFound => "notFound",
+            Self::OverlappingSubtrees => "overlappingSubtrees",
+            Self::CrossTree => "unsupportedCrossTree",
+            Self::UnsupportedContainer => "unsupportedContainer",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ContainerSwapOutcome {
+    Swapped {
+        container_a: crate::NodeId,
+        container_b: crate::NodeId,
+    },
+    Rejected(ContainerSwapRejection),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EngineCommandResult {
+    Maximized {
+        outcome: MaximizeOutcome,
+    },
+    Paused {
+        reason: PauseReason,
+    },
+    Toggled {
+        tiling_enabled: bool,
+    },
+    ToggledFloating {
+        layer: Option<WindowClass>,
+    },
+    Focused {
+        command: FocusCommand,
+        owner: FocusOwner,
+        focused_window: Option<WindowId>,
+        changed: bool,
+    },
+    Swapped {
+        outcome: ContainerSwapOutcome,
+    },
+    Inserted {
+        outcome: Result<usize, WindowInsertError>,
+    },
+    SlotProfileEdited {
+        outcome: SlotProfileEditOutcome,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MaximizeOutcome {
+    Entered,
+    Exited,
+    NoFocusedWindow,
+    Unsupported,
+}
+
+impl MaximizeOutcome {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Entered => "entered",
+            Self::Exited => "exited",
+            Self::NoFocusedWindow => "noFocusedWindow",
+            Self::Unsupported => "unsupported",
+        }
+    }
+}
