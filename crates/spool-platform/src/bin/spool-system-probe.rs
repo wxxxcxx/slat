@@ -333,7 +333,7 @@ fn print_probe_case_list() {
     println!("{{\"schema\":\"spool-real-machine-v1\",\"cases\":[{cases}]}}");
 }
 
-#[path = "spool_system_probe/display_migration.rs"]
+#[path = "spool_system_probe/display_migration/mod.rs"]
 mod display_migration;
 #[path = "spool_system_probe/engine_loop.rs"]
 mod engine_loop;
