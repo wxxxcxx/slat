@@ -15,7 +15,10 @@ pub struct KnownSpaceView<'a> {
 }
 
 impl<'a> KnownSpaceView<'a> {
-    pub(super) fn new(state: &'a KnownSpaceState, config: &'a LayoutConfig) -> Self {
+    pub(in crate::known_spaces) fn new(
+        state: &'a KnownSpaceState,
+        config: &'a LayoutConfig,
+    ) -> Self {
         Self { state, config }
     }
 

@@ -12,18 +12,18 @@ use std::collections::{BTreeMap, BTreeSet};
 /// per-Space facts. A Spine Tree is never stored here.
 #[derive(Debug, Clone, PartialEq)]
 pub struct KnownSpaceState {
-    pub(super) window_chain: WindowChain,
-    pub(super) slot_profile: SlotProfile,
-    pub(super) departure_slots: BTreeMap<WindowId, usize>,
-    pub(super) floating_layer: FloatingLayer,
-    pub(super) focus_owner: FocusOwner,
-    pub(super) user_floating: BTreeSet<WindowId>,
-    pub(super) layout_memory: LayoutMemory,
-    pub(super) maximize: Option<MaximizeState>,
+    pub(in crate::known_spaces) window_chain: WindowChain,
+    pub(in crate::known_spaces) slot_profile: SlotProfile,
+    pub(in crate::known_spaces) departure_slots: BTreeMap<WindowId, usize>,
+    pub(in crate::known_spaces) floating_layer: FloatingLayer,
+    pub(in crate::known_spaces) focus_owner: FocusOwner,
+    pub(in crate::known_spaces) user_floating: BTreeSet<WindowId>,
+    pub(in crate::known_spaces) layout_memory: LayoutMemory,
+    pub(in crate::known_spaces) maximize: Option<MaximizeState>,
 }
 
 impl KnownSpaceState {
-    pub(super) fn new(slot_profile: SlotProfile) -> Self {
+    pub(in crate::known_spaces) fn new(slot_profile: SlotProfile) -> Self {
         Self {
             window_chain: WindowChain::default(),
             slot_profile,
@@ -36,7 +36,7 @@ impl KnownSpaceState {
         }
     }
 
-    pub(super) fn is_focus_owner_valid(&self) -> bool {
+    pub(in crate::known_spaces) fn is_focus_owner_valid(&self) -> bool {
         match self.focus_owner {
             FocusOwner::Tiling(window_id) => self.window_chain.contains(window_id),
             FocusOwner::Floating(window_id) => self.floating_layer.contains(window_id),
@@ -44,7 +44,7 @@ impl KnownSpaceState {
         }
     }
 
-    pub(super) fn resolved_focus_owner(&self) -> FocusOwner {
+    pub(in crate::known_spaces) fn resolved_focus_owner(&self) -> FocusOwner {
         if self.is_focus_owner_valid() {
             return self.focus_owner;
         }
@@ -57,17 +57,17 @@ impl KnownSpaceState {
             .unwrap_or(FocusOwner::None)
     }
 
-    pub(super) fn restore_focus_owner(&mut self) {
+    pub(in crate::known_spaces) fn restore_focus_owner(&mut self) {
         self.focus_owner = self.resolved_focus_owner();
     }
 
-    pub(super) fn focus_tiling_window(&mut self, window_id: WindowId) {
+    pub(in crate::known_spaces) fn focus_tiling_window(&mut self, window_id: WindowId) {
         if self.window_chain.contains(window_id) {
             self.focus_owner = FocusOwner::Tiling(window_id);
         }
     }
 
-    pub(super) fn focus_first_tiling_or_clear(&mut self) {
+    pub(in crate::known_spaces) fn focus_first_tiling_or_clear(&mut self) {
         self.focus_owner = self
             .window_chain
             .window_ids()
@@ -77,19 +77,19 @@ impl KnownSpaceState {
             .unwrap_or(FocusOwner::None);
     }
 
-    pub(super) fn focus_first_tiling(&mut self) {
+    pub(in crate::known_spaces) fn focus_first_tiling(&mut self) {
         if let Some(window_id) = self.window_chain.window_ids().first().copied() {
             self.focus_owner = FocusOwner::Tiling(window_id);
         }
     }
 
-    pub(super) fn focus_last_tiling(&mut self) {
+    pub(in crate::known_spaces) fn focus_last_tiling(&mut self) {
         if let Some(window_id) = self.window_chain.window_ids().last().copied() {
             self.focus_owner = FocusOwner::Tiling(window_id);
         }
     }
 
-    pub(super) fn recover_floating_focus(&mut self) {
+    pub(in crate::known_spaces) fn recover_floating_focus(&mut self) {
         self.focus_owner = self
             .floating_layer
             .entry_point()
@@ -104,16 +104,20 @@ impl KnownSpaceState {
             .unwrap_or(FocusOwner::None);
     }
 
-    pub(super) fn ensure_profile_for_chain(&mut self) {
+    pub(in crate::known_spaces) fn ensure_profile_for_chain(&mut self) {
         let slots = self.window_chain.len().saturating_sub(1);
         self.slot_profile.ensure_len(slots);
     }
 
-    pub(super) fn insert_tiling_window(&mut self, window_id: WindowId, first_seen_seq: u64) {
+    pub(in crate::known_spaces) fn insert_tiling_window(
+        &mut self,
+        window_id: WindowId,
+        first_seen_seq: u64,
+    ) {
         let _ = self.insert_tiling_window_with_restore(window_id, first_seen_seq);
     }
 
-    pub(super) fn insert_tiling_window_with_restore(
+    pub(in crate::known_spaces) fn insert_tiling_window_with_restore(
         &mut self,
         window_id: WindowId,
         first_seen_seq: u64,
@@ -144,12 +148,12 @@ impl KnownSpaceState {
         restored_slot
     }
 
-    pub(super) fn remove_tiling_window(&mut self, window_id: WindowId) {
+    pub(in crate::known_spaces) fn remove_tiling_window(&mut self, window_id: WindowId) {
         let departure_slot = self.window_chain.position(window_id);
         self.remove_tiling_window_at(window_id, departure_slot);
     }
 
-    pub(super) fn remove_tiling_window_at(
+    pub(in crate::known_spaces) fn remove_tiling_window_at(
         &mut self,
         window_id: WindowId,
         departure_slot: Option<usize>,
@@ -179,12 +183,12 @@ impl KnownSpaceState {
     }
 
     /// Drops a window from all per-Space facts. Slot Profile ratios stay put.
-    pub(super) fn forget_window(&mut self, window_id: WindowId) {
+    pub(in crate::known_spaces) fn forget_window(&mut self, window_id: WindowId) {
         let departure_slot = self.window_chain.position(window_id);
         self.forget_window_at(window_id, departure_slot);
     }
 
-    pub(super) fn forget_windows(&mut self, window_ids: &[WindowId]) {
+    pub(in crate::known_spaces) fn forget_windows(&mut self, window_ids: &[WindowId]) {
         let departure_slots = window_ids
             .iter()
             .filter_map(|window_id| {
@@ -198,7 +202,11 @@ impl KnownSpaceState {
         }
     }
 
-    pub(super) fn forget_window_at(&mut self, window_id: WindowId, departure_slot: Option<usize>) {
+    pub(in crate::known_spaces) fn forget_window_at(
+        &mut self,
+        window_id: WindowId,
+        departure_slot: Option<usize>,
+    ) {
         self.remove_tiling_window_at(window_id, departure_slot);
         self.floating_layer.remove(window_id);
         self.user_floating.remove(&window_id);
@@ -215,7 +223,7 @@ impl KnownSpaceState {
         }
     }
 
-    pub(super) fn window_ids(&self) -> Vec<WindowId> {
+    pub(in crate::known_spaces) fn window_ids(&self) -> Vec<WindowId> {
         let mut ids = self.window_chain.window_ids();
         ids.extend(self.floating_layer.order().iter().copied());
         ids.sort_unstable();
@@ -223,11 +231,11 @@ impl KnownSpaceState {
         ids
     }
 
-    pub(super) fn contains_window(&self, window_id: WindowId) -> bool {
+    pub(in crate::known_spaces) fn contains_window(&self, window_id: WindowId) -> bool {
         self.window_chain.contains(window_id) || self.floating_layer.contains(window_id)
     }
 
-    pub(super) fn start_maximize(
+    pub(in crate::known_spaces) fn start_maximize(
         &mut self,
         target: WindowId,
         target_return_frame: Rect,
@@ -275,7 +283,7 @@ impl KnownSpaceState {
         Some(state)
     }
 
-    pub(super) fn stop_maximize(&mut self) -> Option<MaximizeExit> {
+    pub(in crate::known_spaces) fn stop_maximize(&mut self) -> Option<MaximizeExit> {
         let state = self.maximize.take()?;
         Some(MaximizeExit {
             target: state.target,
@@ -289,11 +297,11 @@ impl KnownSpaceState {
         })
     }
 
-    pub(super) fn spine_tree(&self, config: &LayoutConfig) -> ContainerTree {
+    pub(in crate::known_spaces) fn spine_tree(&self, config: &LayoutConfig) -> ContainerTree {
         spine_tree(&self.window_chain, &self.slot_profile, config.clone())
     }
 
-    pub(super) fn window_for_node(
+    pub(in crate::known_spaces) fn window_for_node(
         &self,
         node_id: NodeId,
         config: &LayoutConfig,
@@ -305,7 +313,7 @@ impl KnownSpaceState {
             .map(|(_, window_id)| *window_id)
     }
 
-    pub(super) fn container_window_ids(
+    pub(in crate::known_spaces) fn container_window_ids(
         &self,
         container_id: ContainerId,
         config: &LayoutConfig,
