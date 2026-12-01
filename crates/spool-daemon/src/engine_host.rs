@@ -14,7 +14,6 @@ mod echo;
 mod execute;
 mod floating;
 mod focus;
-mod focus_display;
 mod hover;
 mod interaction;
 mod layout;

@@ -6,7 +6,7 @@ where
     W: WindowWriting,
     G: DiagnosticsReporting,
 {
-    pub(super) fn focused_container_id(&self) -> Option<ContainerId> {
+    pub(in crate::engine_host) fn focused_container_id(&self) -> Option<ContainerId> {
         match self.engine.focus_owner() {
             FocusOwner::Tiling(window_id) => self
                 .engine
@@ -19,7 +19,7 @@ where
         }
     }
 
-    pub(super) fn restore_follow_source(
+    pub(in crate::engine_host) fn restore_follow_source(
         &mut self,
         source_space: spool_domain::SpaceId,
         source_display: &DisplayInfo,
@@ -57,7 +57,7 @@ where
         self.engine.switch_space(source_space);
     }
 
-    pub(super) fn focus_window_in_current_space(&mut self, window_id: WindowId) {
+    pub(in crate::engine_host) fn focus_window_in_current_space(&mut self, window_id: WindowId) {
         let Some(view) = self.engine.current_space_view() else {
             return;
         };
@@ -86,7 +86,7 @@ where
         }
     }
 
-    pub(super) fn check_and_update_focus(
+    pub(in crate::engine_host) fn check_and_update_focus(
         &mut self,
         visible_space_ids: &BTreeSet<spool_domain::SpaceId>,
     ) {
@@ -236,7 +236,7 @@ where
             .mark_dirty(spool_domain::DirtyReason::FocusUnreadable);
     }
 
-    pub(super) fn try_activate_focused_container(
+    pub(in crate::engine_host) fn try_activate_focused_container(
         &self,
         space: spool_domain::SpaceId,
         failure_message: &str,
@@ -256,7 +256,7 @@ where
         Ok(true)
     }
 
-    pub(super) fn activate_window(&self, window_id: WindowId) -> bool {
+    pub(in crate::engine_host) fn activate_window(&self, window_id: WindowId) -> bool {
         match self.writer.activate(window_id) {
             Ok(()) => true,
             Err(error) => {
@@ -266,7 +266,7 @@ where
         }
     }
 
-    pub(super) fn activate_restored_windows(
+    pub(in crate::engine_host) fn activate_restored_windows(
         &self,
         reconciled: Vec<spool_domain::LiveWindowReconcileOutcome>,
     ) {
@@ -277,7 +277,7 @@ where
         }
     }
 
-    pub(super) fn raise_floating_windows(&self) {
+    pub(in crate::engine_host) fn raise_floating_windows(&self) {
         let order = self
             .engine
             .current_space_view()

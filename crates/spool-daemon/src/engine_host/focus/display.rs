@@ -174,7 +174,10 @@ where
         self.focus_display(&displays).map(|display| display.id)
     }
 
-    pub(super) fn focus_display(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
+    pub(in crate::engine_host) fn focus_display(
+        &self,
+        displays: &[DisplayInfo],
+    ) -> Option<DisplayInfo> {
         let focused_spaces = match self.engine.focus_owner() {
             FocusOwner::Floating(window_id) => {
                 self.desktop.spaces_of_window(window_id).ok().flatten()
@@ -224,7 +227,7 @@ where
         self.display_live_windows(display, Some(space), true)
     }
 
-    pub(super) fn target_display(&self) -> Option<DisplayInfo> {
+    pub(in crate::engine_host) fn target_display(&self) -> Option<DisplayInfo> {
         match self.desktop.displays() {
             Ok(displays) => self.target_display_in(&displays),
             Err(error) => {
@@ -236,7 +239,10 @@ where
 
     /// `target_display` over an inventory the caller already read, so a caller
     /// that needs the displays for its own purposes shares one read with it.
-    pub(super) fn target_display_in(&self, displays: &[DisplayInfo]) -> Option<DisplayInfo> {
+    pub(in crate::engine_host) fn target_display_in(
+        &self,
+        displays: &[DisplayInfo],
+    ) -> Option<DisplayInfo> {
         let current_space = self.engine.current_space();
         let target = current_space
             .and_then(|space| spool_domain::owner_display(displays, space))
