@@ -1,0 +1,81 @@
+use spool_ipc::RPCMethod;
+use std::time::Duration;
+
+const MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(3);
+const LONG_MAIN_THREAD_RPC_TIMEOUT: Duration = Duration::from_secs(30);
+
+pub(crate) fn rpc_response_timeout(method: Option<RPCMethod>) -> Duration {
+    match method {
+        Some(RPCMethod::Maximize) => MAIN_THREAD_RPC_TIMEOUT,
+        Some(
+            RPCMethod::Reconcile
+            | RPCMethod::Rescue
+            | RPCMethod::SwitchSpace
+            | RPCMethod::MoveContainerToSpace
+            | RPCMethod::MoveContainerToDisplay
+            | RPCMethod::RulesUndo
+            | RPCMethod::Quit,
+        ) => LONG_MAIN_THREAD_RPC_TIMEOUT,
+        _ => MAIN_THREAD_RPC_TIMEOUT,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RpcAdmission {
+    Handle,
+    Busy,
+    GeometryBusy,
+    Paused(spool_domain::PauseReason),
+    Unknown,
+}
+
+fn rpc_blocked_while_paused(method: RPCMethod) -> bool {
+    matches!(
+        method,
+        RPCMethod::Maximize
+            | RPCMethod::Reconcile
+            | RPCMethod::Focus
+            | RPCMethod::Swap
+            | RPCMethod::Layout
+            | RPCMethod::Rescue
+            | RPCMethod::MoveWindow
+            | RPCMethod::FloatingMove
+            | RPCMethod::ResizeWindow
+            | RPCMethod::ToggleFloating
+            | RPCMethod::SwitchSpace
+            | RPCMethod::MoveContainerToSpace
+            | RPCMethod::FocusDisplay
+            | RPCMethod::MoveContainerToDisplay
+            | RPCMethod::RulesUndo
+    )
+}
+
+pub(crate) fn rpc_admission(
+    method: Option<RPCMethod>,
+    settling: bool,
+    pause_reason: Option<spool_domain::PauseReason>,
+) -> RpcAdmission {
+    let Some(method) = method else {
+        return RpcAdmission::Unknown;
+    };
+    if let Some(reason) = pause_reason
+        && rpc_blocked_while_paused(method)
+    {
+        return RpcAdmission::Paused(reason);
+    }
+    if !settling
+        || matches!(
+            method,
+            RPCMethod::Status | RPCMethod::Reconcile | RPCMethod::Dump | RPCMethod::RulesExplain
+        )
+    {
+        return RpcAdmission::Handle;
+    }
+    if matches!(
+        method,
+        RPCMethod::MoveWindow | RPCMethod::FloatingMove | RPCMethod::ResizeWindow
+    ) {
+        return RpcAdmission::GeometryBusy;
+    }
+    RpcAdmission::Busy
+}
