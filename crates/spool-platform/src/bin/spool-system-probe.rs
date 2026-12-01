@@ -347,7 +347,7 @@ mod hotkey_probes;
 mod interaction_probes;
 #[path = "spool_system_probe/reconcile.rs"]
 mod reconcile;
-#[path = "spool_system_probe/restore.rs"]
+#[path = "spool_system_probe/restore/mod.rs"]
 mod restore_probes;
 #[path = "spool_system_probe/rules.rs"]
 mod rules;
