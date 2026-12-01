@@ -339,7 +339,7 @@ mod display_migration;
 mod engine_loop;
 #[path = "spool_system_probe/focus_display.rs"]
 mod focus_display_probes;
-#[path = "spool_system_probe/focus_floating.rs"]
+#[path = "spool_system_probe/focus_floating/mod.rs"]
 mod focus_floating_probes;
 #[path = "spool_system_probe/hotkeys/mod.rs"]
 mod hotkey_probes;
