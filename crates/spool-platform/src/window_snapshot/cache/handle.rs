@@ -1,10 +1,10 @@
 use super::state::SnapshotCacheState;
 use crate::accessibility::{self, AXWindowFacts};
 use crate::window_snapshot::budget::ApplicationResponsiveness;
+use crate::window_snapshot::capture::{capture, capture_focused_within};
 use crate::window_snapshot::types::{
     InvalidationScope, RecentFocusedWindow, RecentWindowFact, WindowSnapshot,
 };
-use crate::window_snapshot::{capture, capture_focused_within};
 use spool_domain::{LiveWindow, ProcessId, ReadError, RecentWindowSnapshot, WindowId};
 use std::cell::RefCell;
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
