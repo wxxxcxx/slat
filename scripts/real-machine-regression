@@ -678,42 +678,42 @@ CASES: Tuple[RegressionCase, ...] = (
 # consumer, because under-selecting is the failure this mode must avoid.
 PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     # Domain modules.
-    PathAreaRule("crates/spool-domain/src/engine.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/engine/", ("engine",)),
     PathAreaRule("crates/spool-domain/src/known_spaces/", ("engine", "space")),
     PathAreaRule("crates/spool-domain/src/layout/", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/chain.rs", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/tree.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/chain/", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/tree/", ("engine",)),
     PathAreaRule("crates/spool-domain/src/geometry.rs", ("engine",)),
     PathAreaRule("crates/spool-domain/src/reconcile.rs", ("engine",)),
     PathAreaRule("crates/spool-domain/src/observation.rs", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/floating.rs", ("engine", "focus")),
+    PathAreaRule("crates/spool-domain/src/floating/", ("engine", "focus")),
     PathAreaRule("crates/spool-domain/src/floating_geometry.rs", ("engine", "focus")),
     PathAreaRule("crates/spool-domain/src/focus.rs", ("focus", "engine")),
     PathAreaRule(
-        "crates/spool-domain/src/navigation.rs", ("focus", "display", "space")
+        "crates/spool-domain/src/navigation/", ("focus", "display", "space")
     ),
     PathAreaRule("crates/spool-domain/src/restore/", ("restore", "engine")),
-    PathAreaRule("crates/spool-domain/src/rules.rs", ("rules", "engine")),
+    PathAreaRule("crates/spool-domain/src/rules/", ("rules", "engine")),
     PathAreaRule("crates/spool-domain/src/config.rs", ("config", "engine")),
-    PathAreaRule("crates/spool-domain/src/keybinding.rs", ("input", "config")),
+    PathAreaRule("crates/spool-domain/src/keybinding/", ("input", "config")),
     PathAreaRule("crates/spool-domain/src/pointer.rs", ("input", "engine")),
     PathAreaRule(
-        "crates/spool-domain/src/slot_drag.rs", ("input", "engine", "presentation")
+        "crates/spool-domain/src/slot_drag/", ("input", "engine", "presentation")
     ),
     PathAreaRule("crates/spool-domain/src/overlay.rs", ("presentation", "input")),
-    PathAreaRule("crates/spool-domain/src/backdrop.rs", ("presentation",)),
-    PathAreaRule("crates/spool-domain/src/display.rs", ("display", "space", "engine")),
+    PathAreaRule("crates/spool-domain/src/backdrop/", ("presentation",)),
+    PathAreaRule("crates/spool-domain/src/display/", ("display", "space", "engine")),
     PathAreaRule("crates/spool-domain/src/capture.rs", ("capture",)),
-    PathAreaRule("crates/spool-domain/src/standin.rs", ("capture", "presentation")),
+    PathAreaRule("crates/spool-domain/src/standin/", ("capture", "presentation")),
     PathAreaRule(
-        "crates/spool-domain/src/standin_controls.rs", ("capture", "presentation")
+        "crates/spool-domain/src/standin_controls/", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-domain/src/presentation.rs", ("presentation", "capture", "focus")
+        "crates/spool-domain/src/presentation/", ("presentation", "capture", "focus")
     ),
-    PathAreaRule("crates/spool-domain/src/window.rs", ("engine", "space")),
+    PathAreaRule("crates/spool-domain/src/window/", ("engine", "space")),
     PathAreaRule("crates/spool-domain/src/ids.rs", DOMAIN_AREAS),
-    PathAreaRule("crates/spool-domain/src/ports.rs", PLATFORM_AREAS),
+    PathAreaRule("crates/spool-domain/src/ports/", PLATFORM_AREAS),
     PathAreaRule("crates/spool-domain/src/lib.rs", DOMAIN_AREAS),
     PathAreaRule("crates/spool-domain/", DOMAIN_AREAS),
     # Platform adapters.

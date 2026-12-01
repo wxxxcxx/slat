@@ -1,0 +1,18 @@
+//! Capability ports for read-only desktop facts.
+
+mod diagnostics;
+mod read;
+#[cfg(test)]
+mod tests;
+mod types;
+mod write;
+
+pub use diagnostics::{DiagnosticCategory, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting};
+pub use read::{DisplayAndSpaceReading, PermissionReading, PointerReading, WindowReading};
+pub use types::{
+    LiveWindowRead, PermissionStatus, ReadError, RecentWindowSnapshot, WindowControlState,
+    WindowFact, WindowFactAge, WindowWriteError,
+};
+pub use write::{
+    PointerWriting, SpaceSwitching, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowWriting,
+};
