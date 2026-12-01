@@ -1,0 +1,476 @@
+use super::*;
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
+    pub(in crate::engine_host) fn begin_slot_drag_at(
+        &mut self,
+        origin: spool_domain::PointerOrigin,
+        point: spool_domain::Point,
+    ) -> Option<SlotDragState> {
+        let debug = crate::debug_seam::pointer_debug_enabled();
+        if origin != spool_domain::PointerOrigin::Local {
+            if debug {
+                self.debug_pointer_stage("origin-not-local", origin, point, None);
+            }
+            return None;
+        }
+        let Some(space) = self.engine.current_space() else {
+            if debug {
+                self.debug_pointer_stage("no-current-space", origin, point, None);
+            }
+            return None;
+        };
+        let Some(display) = self.target_display() else {
+            if debug {
+                self.debug_pointer_stage("no-target-display", origin, point, Some(space));
+            }
+            return None;
+        };
+        let (tree, memory, focus_owner, profile, floating_ids) = {
+            let Some(view) = self.engine.current_space_view() else {
+                if debug {
+                    self.debug_pointer_stage("no-space-view", origin, point, Some(space));
+                }
+                return None;
+            };
+            (
+                view.spine_tree(),
+                view.layout_memory().clone(),
+                view.focus_owner(),
+                view.slot_profile().clone(),
+                view.floating_layer().order().to_vec(),
+            )
+        };
+        let presentation = InteractionPresentationSpec::default();
+        let Some(handle) = SlotDragState::handle_placement(
+            space,
+            &tree,
+            focus_owner,
+            display.visible_frame,
+            presentation,
+        ) else {
+            if debug {
+                self.debug_pointer_stage("no-handle-placement", origin, point, Some(space));
+            }
+            return None;
+        };
+        if !handle.handle_rect.contains(point) {
+            if debug {
+                self.debug_pointer_stage("outside-handle", origin, point, Some(space));
+            }
+            return None;
+        }
+        let Some(windows_front_to_back) =
+            self.slot_drag_windows_front_to_back(&display, &floating_ids, &memory)
+        else {
+            if debug {
+                self.debug_pointer_stage("inventory-unreadable", origin, point, Some(space));
+            }
+            return None;
+        };
+        if debug {
+            self.debug_pointer_stage("armed", origin, point, Some(space));
+        }
+        SlotDragState::begin(
+            point,
+            spool_domain::SlotDragContext {
+                space_id: space,
+                tree: &tree,
+                memory: &memory,
+                focus_owner,
+                profile: &profile,
+                screen_bounds: display.visible_frame,
+                presentation,
+                windows_front_to_back: &windows_front_to_back,
+            },
+        )
+    }
+
+    fn slot_drag_windows_front_to_back(
+        &mut self,
+        display: &spool_domain::DisplayInfo,
+        floating_ids: &[spool_domain::WindowId],
+        memory: &spool_domain::LayoutMemory,
+    ) -> Option<Vec<spool_domain::SlotDragWindowRect>> {
+        // A mouse-down is not a reconcile pass, so no snapshot generation is
+        // pinned for it. The window writes and Space events that precede a
+        // press routinely invalidate the background AX snapshot, and a read in
+        // that gap fails even though the next generation is already on its
+        // way. Occlusion only needs WindowServer bounds, so the inventory is
+        // read from the cheap bounds port instead of the AX snapshot. Adapters
+        // that can only answer from an AX generation are still retried once
+        // before the gesture is refused.
+        let enumerated = match self.desktop.window_rects(Some(&display.id)) {
+            Ok(windows) => windows,
+            Err(_) => {
+                self.desktop.ensure_window_snapshot();
+                let retried = self.desktop.window_rects(Some(&display.id));
+                self.desktop.commit_window_snapshot();
+                match retried {
+                    Ok(windows) => windows,
+                    Err(error) => {
+                        self.report_error(
+                            "slot drag window inventory unreadable",
+                            error.to_string(),
+                        );
+                        return None;
+                    }
+                }
+            }
+        };
+        // The WindowServer bounds list is wider than the AX window list: it
+        // also carries private window-server windows. The Space under the
+        // pointer owns a backdrop at the display frame that is listed ahead of
+        // every app window, and the Dock and menu bar own full-width windows
+        // at their own levels. A drop resolves against app windows, so only
+        // Normal-layer windows may mask a candidate Slot. This is the same
+        // layer fallback the window filter already uses when a subrole is
+        // unreadable, and it is what keeps a backdrop from masking every
+        // target while the gesture still arms and paints its feedback.
+        let mut windows = enumerated
+            .into_iter()
+            .filter(|window| window.layer == WindowLayer::Normal)
+            .filter_map(|window| {
+                Some(spool_domain::SlotDragWindowRect {
+                    window_id: window.id,
+                    rect: window.cg_bounds?,
+                })
+            })
+            .collect::<Vec<_>>();
+        // Managed floats are normally already in CG order. If enumeration
+        // omitted one, retain its cached interaction rect and place it in front
+        // of the tiled targets rather than silently allowing a drop through it.
+        for window_id in floating_ids {
+            if windows.iter().any(|window| window.window_id == *window_id) {
+                continue;
+            }
+            if let Some(rect) = memory.interaction_rect(*window_id) {
+                windows.insert(
+                    0,
+                    spool_domain::SlotDragWindowRect {
+                        window_id: *window_id,
+                        rect,
+                    },
+                );
+            }
+        }
+        if crate::debug_seam::pointer_debug_enabled() {
+            let mut fields = std::collections::BTreeMap::new();
+            fields.insert("windows".into(), windows.len().to_string());
+            self.diagnostics.report(DiagnosticEvent::new(
+                spool_domain::DiagnosticLevel::Notice,
+                "pointer slot drag inventory",
+                fields,
+                std::collections::BTreeMap::new(),
+            ));
+        }
+        Some(windows)
+    }
+
+    pub(in crate::engine_host) fn update_pointer_drag(&mut self, point: spool_domain::Point) {
+        if self.update_standin_control_drag(point) {
+            self.refresh_pointer_cursor_at(point);
+            return;
+        }
+        if self.slot_drag.is_some() {
+            let valid = self
+                .slot_drag
+                .as_ref()
+                .is_some_and(|slot_drag| self.slot_drag_is_current(slot_drag));
+            if !valid {
+                self.cancel_slot_drag();
+            } else {
+                let hover = self
+                    .slot_drag
+                    .as_ref()
+                    .and_then(|slot_drag| slot_drag.window_at(point));
+                if self.slot_drag_hover != hover {
+                    self.slot_drag_hover = hover;
+                    self.present_backdrop();
+                }
+            }
+        } else if self.split_handle_drag.is_active() {
+            let placements = self.current_split_handle_placements();
+            let space = self.engine.current_space();
+            let valid =
+                space.is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
+            if !valid {
+                self.cancel_split_handle_drag();
+            } else if let Some(change) = self.split_handle_drag.drag(point) {
+                let min_size = self
+                    .engine
+                    .current_space_view()
+                    .map(|view| view.spine_tree().config.min_container_size);
+                if let Some(min_size) = min_size {
+                    let changed = self.engine.adjust_ratio(
+                        change.split_id,
+                        change.left_child_index,
+                        change.delta,
+                        min_size,
+                        change.parent_rect,
+                    );
+                    self.split_handle_profile_changed |= changed;
+                }
+                let placements = self.current_split_handle_placements();
+                if let Some(space) = self.engine.current_space() {
+                    self.interaction
+                        .update_split_handles_for_space(space, &placements);
+                }
+                self.present_backdrop();
+            }
+        }
+        self.refresh_pointer_cursor_at(point);
+    }
+
+    pub(in crate::engine_host) fn end_pointer_interaction(&mut self, point: spool_domain::Point) {
+        if self.finish_standin_control_press(point) {
+            return;
+        }
+        if let Some(slot_drag) = self.slot_drag.take() {
+            let current = self.slot_drag_is_current(&slot_drag);
+            let target = current.then(|| slot_drag.target_at(point)).flatten();
+            if crate::debug_seam::pointer_debug_enabled() {
+                let mut fields = std::collections::BTreeMap::new();
+                fields.insert("current".into(), current.to_string());
+                fields.insert("source".into(), slot_drag.source_window().0.to_string());
+                fields.insert(
+                    "target".into(),
+                    format!("{:?}", target.as_ref().map(|target| target.window_id)),
+                );
+                fields.insert("point".into(), format!("{:.1},{:.1}", point.x, point.y));
+                self.diagnostics.report(DiagnosticEvent::new(
+                    spool_domain::DiagnosticLevel::Notice,
+                    "pointer slot drag release",
+                    fields,
+                    std::collections::BTreeMap::new(),
+                ));
+            }
+            self.slot_drag_hover = None;
+            self.present_backdrop();
+            self.set_drag_producer(DragGateProducer::SlotDrag, false);
+            self.refresh_pointer_cursor_at(point);
+            if let Some(SlotDragTarget { window_id, .. }) = target
+                && self
+                    .engine
+                    .swap_windows(slot_drag.source_window(), window_id)
+            {
+                // Focus Owner stores the source WindowID, so the swap keeps
+                // focus following the dragged content without activation.
+                let _ = self.apply_interactive_layout();
+            }
+            return;
+        }
+
+        if self.split_handle_drag.is_active() {
+            let placements = self.current_split_handle_placements();
+            let valid = self
+                .engine
+                .current_space()
+                .is_some_and(|space| self.split_handle_drag.is_valid_for(space, &placements));
+            if !valid {
+                self.cancel_split_handle_drag();
+                self.refresh_pointer_cursor_at(point);
+                return;
+            }
+            let profile_changed = self.split_handle_profile_changed;
+            self.split_handle_profile_changed = false;
+            self.split_handle_drag.end();
+            self.present_backdrop();
+            self.set_drag_producer(DragGateProducer::SplitHandle, false);
+            self.refresh_pointer_cursor_at(point);
+            // ADR-0044 §6: the drag wrote nothing, so this pass is the first
+            // and only layout write of the episode; it lands through the
+            // §1 dual path.
+            let _report = self.apply_split_handle_release_layout();
+            if profile_changed {
+                self.persist_slot_profiles();
+            }
+        } else if self.native_press.is_some() {
+            // Last branch by design: the begin guard makes a native press
+            // mutually exclusive with slot/split gestures, so a MouseUp that
+            // reaches here releases the press and lets the next open tick
+            // converge the drag's end state in one settled pass.
+            self.release_native_press("native drag press released", None);
+            self.present_backdrop();
+            self.refresh_pointer_cursor_at(point);
+        }
+    }
+
+    pub(in crate::engine_host) fn refresh_pointer_cursor_at(&mut self, point: spool_domain::Point) {
+        let cursor = if self.controls.pressed().is_some() {
+            PointerCursor::Arrow
+        } else if self.slot_drag.is_some() {
+            PointerCursor::ClosedHand
+        } else {
+            self.split_handle_drag
+                .cursor()
+                .or_else(|| {
+                    split_handle_at(point, &self.current_split_handle_placements())
+                        .map(PointerCursor::for_handle)
+                })
+                .or_else(|| {
+                    // ADR-0043 §5 (ticket 02): the handle's cursor follows the
+                    // reveal verdict, not the raw placement rectangle. A
+                    // hidden handle gives no directional cursor, so leaving
+                    // the visible region restores the arrow instead of
+                    // sticking to the open hand.
+                    self.current_slot_drag_handle_placement()
+                        .filter(|_| {
+                            self.slot_handle_hover.presents()
+                                && self.slot_handle_hover.contains(point)
+                        })
+                        .map(|_| PointerCursor::OpenHand)
+                })
+                .unwrap_or(PointerCursor::Arrow)
+        };
+        self.interaction.set_cursor(cursor);
+    }
+
+    pub(in crate::engine_host) fn current_split_handle_placements(
+        &self,
+    ) -> Vec<spool_domain::SplitHandlePlacement> {
+        let Some(display) = self.target_display() else {
+            return Vec::new();
+        };
+        self.split_handle_placements_for(&display)
+    }
+
+    pub(in crate::engine_host) fn split_handle_placements_for(
+        &self,
+        display: &spool_domain::DisplayInfo,
+    ) -> Vec<spool_domain::SplitHandlePlacement> {
+        let Some(view) = self.engine.current_space_view() else {
+            return Vec::new();
+        };
+        let tree = view.spine_tree();
+        split_handle_placements(&tree, display.visible_frame)
+    }
+
+    pub(crate) fn current_slot_drag_handle_placement(
+        &self,
+    ) -> Option<spool_domain::SlotDragHandlePlacement> {
+        let display = self.target_display()?;
+        let space = self.engine.current_space()?;
+        let view = self.engine.current_space_view()?;
+        let tree = view.spine_tree();
+        SlotDragState::handle_placement(
+            space,
+            &tree,
+            view.focus_owner(),
+            display.visible_frame,
+            InteractionPresentationSpec::default(),
+        )
+    }
+
+    pub(in crate::engine_host) fn slot_drag_is_current(&self, slot_drag: &SlotDragState) -> bool {
+        let Some(space) = self.engine.current_space() else {
+            return false;
+        };
+        let Some(view) = self.engine.current_space_view() else {
+            return false;
+        };
+        let tree = view.spine_tree();
+        slot_drag.is_valid(space, &tree, view.slot_profile())
+    }
+
+    pub(in crate::engine_host) fn cancel_slot_drag(&mut self) {
+        let canceled_space = self.slot_drag.as_ref().map(SlotDragState::space_id);
+        self.slot_drag = None;
+        self.slot_drag_hover = None;
+        // A Space switch hides the canceled Space's overlay before the next
+        // presentation pass. Clear its surfaces now so a stale drag outline is
+        // never revealed when the user returns.
+        if let Some(space) = canceled_space {
+            self.backdrop.present(Some(space), &[]);
+        }
+        self.present_backdrop();
+        self.set_drag_producer(DragGateProducer::SlotDrag, false);
+        self.interaction.set_cursor(PointerCursor::Arrow);
+    }
+
+    /// Lands the Split Handle release commit (ADR-0044 §6): the gesture
+    /// updated only ratios, the handle overlay and the Focus Backdrop and
+    /// wrote no real windows, so the MouseUp pass is the first and only
+    /// layout write of the whole episode. The pass runs with
+    /// `PassOrigin::SplitHandleRelease`, which the presentation maps onto the
+    /// ADR-0044 §1 dual path — windows whose new frame does not fit their
+    /// current real frame park and fly, windows that fit direct-write with
+    /// the system tween.
+    fn apply_split_handle_release_layout(&mut self) -> Option<LayoutPassReport> {
+        let display = self.target_display()?;
+        self.apply_interactive_layout_for(
+            &display,
+            spool_domain::PassOrigin::SplitHandleRelease,
+            &BTreeSet::new(),
+        )
+    }
+
+    fn cancel_split_handle_drag(&mut self) {
+        let profile_changed = self.split_handle_profile_changed;
+        self.split_handle_profile_changed = false;
+        self.split_handle_drag.end();
+        self.present_backdrop();
+        self.set_drag_producer(DragGateProducer::SplitHandle, false);
+        self.interaction.set_cursor(PointerCursor::Arrow);
+        if profile_changed {
+            self.persist_slot_profiles();
+        }
+    }
+
+    pub(in crate::engine_host) fn cancel_pointer_interactions_not_visible(
+        &mut self,
+        visible_spaces: &BTreeSet<SpaceId>,
+    ) {
+        // A native press on a window that left the visible Spaces is dead:
+        // its MouseUp would land somewhere the user is not looking, and the
+        // press half of the gate must not outlive the drag's Space. This
+        // event path is the only live self-healing while the settled pass is
+        // gated off.
+        if self
+            .native_press
+            .as_ref()
+            .is_some_and(|press| !visible_spaces.contains(&press.space))
+        {
+            self.release_native_press(
+                "native drag press canceled",
+                Some("press space no longer visible"),
+            );
+        }
+        if self
+            .split_handle_drag
+            .space_id()
+            .is_some_and(|space| !visible_spaces.contains(&space))
+        {
+            self.cancel_split_handle_drag();
+        }
+        if self
+            .slot_drag
+            .as_ref()
+            .is_some_and(|drag| !visible_spaces.contains(&drag.space_id()))
+        {
+            self.cancel_slot_drag();
+        }
+    }
+
+    /// Stops every pointer gesture without touching the resident handle
+    /// windows. Space switches, application hiding and display changes call
+    /// this: macOS owns handle visibility through Space collection affinity,
+    /// and destroying the windows here would force a rebuild on return.
+    pub(in crate::engine_host) fn cancel_all_pointer_interactions(&mut self) {
+        self.release_native_press(
+            "native drag press canceled",
+            Some("all pointer interactions canceled"),
+        );
+        self.hide_standin_controls();
+        self.cancel_split_handle_drag();
+        self.slot_drag = None;
+        self.slot_drag_hover = None;
+        self.set_drag_producer(DragGateProducer::SlotDrag, false);
+        self.present_backdrop();
+        self.interaction.set_cursor(PointerCursor::Arrow);
+    }
+}
