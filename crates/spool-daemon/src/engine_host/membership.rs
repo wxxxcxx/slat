@@ -1,0 +1,371 @@
+use super::*;
+
+impl<D, W, G> EngineHost<D, W, G>
+where
+    D: super::EngineDesktop,
+    W: WindowWriting,
+    G: DiagnosticsReporting,
+{
+    /// Reconciles one Visible Space's membership against the live snapshot.
+    ///
+    /// Returns whether the space's settled layout is deferred to the next
+    /// reconcile (item #131 Fix C): the pass removed at least one tiling
+    /// member while its origin cannot begin an animation, so the reflow the
+    /// removal owes is left to the next pass, which runs with the `WindowGone`
+    /// origin the mark below schedules. Writing the survivors here would
+    /// spend the fill instantly — the exact lagged-removal behavior the fix
+    /// removes (diag-131b: an `ApplicationActivated` pass wrote the fill with
+    /// `may_begin=false` 4.2s after the close).
+    pub(super) fn reconcile_membership(
+        &mut self,
+        current_space: spool_domain::SpaceId,
+        display: &DisplayInfo,
+        inventory: &[DisplayInfo],
+        origin: spool_domain::PassOrigin,
+    ) -> Result<bool, String> {
+        self.apply_window_rules(display);
+        let current_windows =
+            self.current_managed_live_windows(current_space, display, inventory)?;
+        let current_ids = current_windows
+            .iter()
+            .map(spool_domain::LiveWindow::id)
+            .collect::<BTreeSet<_>>();
+        let all_open = self
+            .desktop
+            .windows(WindowFilterOptions::all(), None)
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .filter(crate::debug_seam::system_probe_allows_window)
+            .collect::<Vec<_>>();
+        let all_open_ids = all_open
+            .iter()
+            .map(|window| window.id)
+            .collect::<BTreeSet<_>>();
+        let all_open_live = self
+            .desktop
+            .live_windows(&all_open.iter().map(|window| window.id).collect::<Vec<_>>())
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+
+        let managed_before = self
+            .engine
+            .current_space()
+            .map(|space| self.engine.window_ids_for_space(space))
+            .unwrap_or_default()
+            .into_iter()
+            .collect::<BTreeSet<_>>();
+
+        // A window that is now current cannot linger in another Known Space,
+        // in that Space's Window Chain or in its Floating Layer. Forget the
+        // whole batch after snapshotting each Space's original slots.
+        self.forget_windows_from_other_spaces_and_dismiss(
+            &current_windows
+                .iter()
+                .map(spool_domain::LiveWindow::id)
+                .collect::<Vec<_>>(),
+            current_space,
+        );
+        let reconciled = self
+            .engine
+            .reconcile_live_windows(&current_windows, display.visible_frame);
+        self.activate_restored_windows(reconciled);
+
+        let missing = managed_before
+            .difference(&current_ids)
+            .copied()
+            .collect::<Vec<_>>();
+        let mut removals = Vec::new();
+        let mut moves = Vec::new();
+        let mut readable_missing = Vec::new();
+        for window_id in missing {
+            if !all_open_ids.contains(&window_id) {
+                let mut fields = BTreeMap::new();
+                fields.insert("window".into(), window_id.0.to_string());
+                self.diagnostics.report(DiagnosticEvent::new(
+                    spool_domain::DiagnosticLevel::Fault,
+                    "window in tree is no longer open",
+                    fields,
+                    BTreeMap::new(),
+                ));
+                removals.push(window_id);
+                continue;
+            }
+            // A rule move owns this membership until its readback commits or
+            // its bounded retry fails. Without this, the pass that observes
+            // the platform move would strip the window from its source Space
+            // before the rule can commit the engine side (ADR-0013).
+            if self.rule_move_in_flight(window_id) {
+                continue;
+            }
+            readable_missing.push(window_id);
+        }
+        let mut missing_live = self
+            .desktop
+            .live_windows(&readable_missing)
+            .into_iter()
+            .collect::<HashMap<_, _>>();
+        // Item #131 Fix C: which of this Space's tiling members the pass is
+        // about to remove. The chain shrinks here, so the survivors' slots
+        // reflow — the reflow must animate (#131), which needs a pass whose
+        // origin may begin a flight. A snapshot lag can postpone the
+        // removal past the real WindowVanished pass, so this pass's own
+        // origin is not the removal's origin; judge it, don't assume it.
+        let current_chain_before = self
+            .engine
+            .view(current_space)
+            .map(|view| view.window_chain().window_ids())
+            .unwrap_or_default();
+        let mut tiling_removals = Vec::new();
+        for window_id in readable_missing {
+            let live = match missing_live.remove(&window_id) {
+                Some(Ok(live)) => live,
+                Some(Err(error)) => {
+                    self.report_window_error(
+                        "window fact unreadable",
+                        window_id,
+                        error.to_string(),
+                    );
+                    continue;
+                }
+                None => continue,
+            };
+            let Some(live) = live else {
+                removals.push(window_id);
+                continue;
+            };
+            if !live.is_layout_writable() {
+                removals.push(window_id);
+                continue;
+            }
+            match self.desktop.spaces_of_window(window_id) {
+                Ok(Some(spaces))
+                    if spool_domain::visible_space_for_window(inventory, &spaces)
+                        == Some(current_space) => {}
+                // A window that left this Space joins the one Visible Space
+                // its live membership names, never `spaces.first()`: a Space
+                // transition can report the source first. With no Visible
+                // Space claiming it, the first listed Space keeps its slot in
+                // the background chain, which the initialized-Space pass then
+                // finds if it already exists.
+                Ok(Some(spaces)) => {
+                    let was_floating = self.engine.is_floating_container(window_id)
+                        // A readable read that says this window cannot tile
+                        // sends it to the target's Floating Layer, not a Slot.
+                        // Inserting it into the chain here would grow the chain
+                        // around a window a later classification demotes, which
+                        // is the chain length change RM-RECON-001 depends on. A
+                        // read without AX facts keeps the old chain behaviour:
+                        // ADR-0032 says a failed read is not a decision.
+                        || (live.has_accessibility_facts() && !live.is_tiling_eligible());
+                    let target = spool_domain::visible_space_for_window(inventory, &spaces)
+                        .or_else(|| spaces.first().copied());
+                    if let Some(target_space) = target {
+                        moves.push((window_id, target_space, was_floating));
+                    }
+                    removals.push(window_id);
+                }
+                Ok(None) => {
+                    removals.push(window_id);
+                }
+                Err(error) => {
+                    self.report_window_error(
+                        "window Space membership unreadable",
+                        window_id,
+                        error.to_string(),
+                    );
+                }
+            }
+        }
+        if !removals.is_empty() {
+            // The chain-membership check happens before the removal: after it
+            // the window is gone from every layer and `is_floating_container`
+            // can no longer tell a floating departure from a tiling one.
+            tiling_removals = removals
+                .iter()
+                .copied()
+                .filter(|window_id| {
+                    !self.engine.is_floating_container(*window_id)
+                        && current_chain_before.contains(window_id)
+                })
+                .collect();
+            self.engine
+                .remove_windows_from_space(current_space, &removals);
+        }
+        // Item #131 Fix C: a tiling member left the chain in a pass whose
+        // origin cannot begin an animation. Mark `WindowVanished` so the next
+        // tick re-runs the layout with the `WindowGone` origin and the
+        // survivors animate into the freed space — the intent the lagged
+        // removal otherwise loses to an instant Background write. The
+        // animatable origins (Command, Reconcile, DisplayReflow, WindowGone)
+        // already animate this pass, so their fills are not deferred twice;
+        // a floating departure reflows nothing and marks nothing.
+        let layout_deferred = !tiling_removals.is_empty() && !origin.begins_layout_animation();
+        if layout_deferred {
+            self.scheduler
+                .mark_dirty(spool_domain::DirtyReason::WindowVanished);
+        }
+        for (window_id, target_space, was_floating) in moves {
+            self.standins.dismiss(window_id);
+            if was_floating {
+                self.engine
+                    .insert_floating_into_initialized_space(target_space, window_id);
+            } else {
+                // The layout this window joins belongs to the display showing
+                // the target Space, not the one that just lost it (§2.3).
+                let bounds = spool_domain::owner_display(inventory, target_space)
+                    .map(|owner| owner.visible_frame)
+                    .unwrap_or(display.visible_frame);
+                self.engine
+                    .insert_into_initialized_space(target_space, window_id, bounds);
+            }
+        }
+
+        // Closed windows leave every parked Space tree; a window whose Space
+        // read fails is retained and diagnosed rather than treated as empty.
+        let initialized_spaces_now = self.engine.initialized_spaces();
+        for space in initialized_spaces_now.iter().copied() {
+            let ids = self.engine.window_ids_for_space(space);
+            let mut removals = Vec::new();
+            let mut floating_moves = Vec::new();
+            for window_id in ids {
+                if !all_open_ids.contains(&window_id) {
+                    removals.push(window_id);
+                    continue;
+                }
+                if self.rule_move_in_flight(window_id) {
+                    continue;
+                }
+                match all_open_live.get(&window_id) {
+                    Some(Ok(Some(live)))
+                        if !(if space == current_space {
+                            live.is_layout_writable()
+                        } else {
+                            live.is_layout_writable_ignoring_on_screen()
+                        }) =>
+                    {
+                        removals.push(window_id);
+                        continue;
+                    }
+                    Some(Err(error)) => {
+                        self.report_window_error(
+                            "window fact unreadable",
+                            window_id,
+                            error.to_string(),
+                        );
+                        continue;
+                    }
+                    Some(Ok(None)) => {
+                        removals.push(window_id);
+                        continue;
+                    }
+                    Some(Ok(Some(_))) | None => {}
+                }
+                match self.desktop.spaces_of_window(window_id) {
+                    Ok(Some(spaces)) => {
+                        let visible_target =
+                            spool_domain::visible_space_for_window(inventory, &spaces);
+                        let belongs = match visible_target {
+                            Some(target) => target == space,
+                            // No Visible Space claims it, so an initialized
+                            // background Space keeps the window it holds.
+                            None => spaces.contains(&space),
+                        };
+                        if belongs {
+                            continue;
+                        }
+                        let was_floating = self.engine.is_floating_container(window_id);
+                        let target = visible_target
+                            .filter(|target| initialized_spaces_now.contains(target))
+                            .or_else(|| {
+                                spaces
+                                    .iter()
+                                    .copied()
+                                    .find(|candidate| initialized_spaces_now.contains(candidate))
+                            });
+                        if was_floating && let Some(target_space) = target {
+                            floating_moves.push((window_id, target_space));
+                        }
+                        removals.push(window_id);
+                    }
+                    Ok(None) => {
+                        removals.push(window_id);
+                    }
+                    Err(error) => {
+                        self.report_window_error(
+                            "window Space membership unreadable",
+                            window_id,
+                            error.to_string(),
+                        );
+                    }
+                }
+            }
+            if !removals.is_empty() {
+                self.engine.remove_windows_from_space(space, &removals);
+            }
+            for (window_id, target_space) in floating_moves {
+                self.engine
+                    .insert_floating_into_initialized_space(target_space, window_id);
+            }
+        }
+
+        // Global membership reconcile also catches windows that appeared or
+        // moved into an already-initialized but currently invisible Space.
+        // It only mutates the retained tree; layouts for invisible Spaces are
+        // intentionally deferred until that Space becomes visible.
+        let initialized = self.engine.initialized_spaces();
+        if !initialized.is_empty() {
+            for window in &all_open {
+                let Some(Ok(Some(live))) = all_open_live.get(&window.id) else {
+                    continue;
+                };
+                if !live.is_layout_writable() {
+                    continue;
+                }
+                // A rule-ignored window is deliberately unmanaged. This
+                // membership pass runs outside the current Space's reconcile
+                // and would otherwise re-insert it into the Chain.
+                if self.engine.rule_class_override(window.id) == Some(WindowClass::Ignored) {
+                    continue;
+                }
+                if !live.is_standard_window() || !live.is_resizable {
+                    continue;
+                }
+                let Ok(Some(spaces)) = self.desktop.spaces_of_window(window.id) else {
+                    continue;
+                };
+                let visible_target = spool_domain::visible_space_for_window(inventory, &spaces);
+                for target_space in spaces.into_iter().filter(|space| {
+                    initialized.contains(space)
+                        && visible_target.is_none_or(|target| target == *space)
+                }) {
+                    if self
+                        .engine
+                        .contains_window_in_space(target_space, window.id)
+                    {
+                        continue;
+                    }
+                    if self.engine.is_floating_container(window.id) {
+                        self.engine
+                            .insert_floating_into_initialized_space(target_space, window.id);
+                        continue;
+                    }
+                    let bounds = spool_domain::owner_display(inventory, target_space)
+                        .map(|owner| owner.visible_frame)
+                        .unwrap_or(display.visible_frame);
+                    self.engine
+                        .insert_into_initialized_space(target_space, window.id, bounds);
+                }
+            }
+        }
+
+        // Decisions and class overrides live exactly as long as the engine
+        // still manages the window. The platform inventory is Space-scoped
+        // and can miss a window the rule just moved to a background Space
+        // (ADR-0034), so absence is judged after this pass's engine removals
+        // and against the engine roster as well as the inventory.
+        self.retain_rule_ledgers(&all_open_ids);
+        let managed_ids = self.engine.managed_window_ids();
+        self.observe_managed_applications(&managed_ids);
+        Ok(layout_deferred)
+    }
+}
