@@ -1,5 +1,3 @@
-use super::*;
-
 /// Ticket 02 (ADR-0044 §1/§4): the WindowGone survivor refill direct-writes
 /// once with animation intent, and the write arms the bounded tween
 /// exemption — the echo absorbs mid-tween frames without judging them, the

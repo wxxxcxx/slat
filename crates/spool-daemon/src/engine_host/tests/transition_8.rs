@@ -1,5 +1,3 @@
-use super::*;
-
 /// ADR-0044 AppKit-native animation tests (ticket 01), appended as an
 /// independent module so parallel tickets appending to this file never
 /// collide.

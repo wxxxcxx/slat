@@ -12,7 +12,6 @@ crates/spool-config/src/validate.rs 1113
 crates/spool-config/src/yaml.rs 588
 crates/spool-daemon/src/engine_host.rs 345
 crates/spool-daemon/src/engine_host/hover.rs 520
-crates/spool-daemon/src/engine_host/tests/mod.rs 3299
 crates/spool-daemon/src/hotkey_router.rs 589
 crates/spool-daemon/src/lib.rs 2473
 crates/spool-daemon/src/snapshot_worker.rs 1072
