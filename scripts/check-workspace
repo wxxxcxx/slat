@@ -214,17 +214,31 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-ipc/src/server.rs"),
     Path("crates/spool-platform/src/appkit.rs"),
     Path("crates/spool-platform/src/system_capture.rs"),
-    Path("crates/spool-platform/src/system_desktop.rs"),
-    Path("crates/spool-platform/src/layers.rs"),
-    Path("crates/spool-platform/src/overlay.rs"),
-    Path("crates/spool-platform/src/underlay.rs"),
-    Path("crates/spool-platform/src/hotkeys.rs"),
+    Path("crates/spool-platform/src/system_desktop/mod.rs"),
+    Path("crates/spool-platform/src/system_desktop/desktop.rs"),
+    Path("crates/spool-platform/src/layers/mod.rs"),
+    Path("crates/spool-platform/src/layers/checks.rs"),
+    Path("crates/spool-platform/src/layers/types.rs"),
+    Path("crates/spool-platform/src/overlay/mod.rs"),
+    Path("crates/spool-platform/src/overlay/facts.rs"),
+    Path("crates/spool-platform/src/underlay/mod.rs"),
+    Path("crates/spool-platform/src/underlay/presenter.rs"),
+    Path("crates/spool-platform/src/underlay/types.rs"),
+    Path("crates/spool-platform/src/hotkeys/mod.rs"),
+    Path("crates/spool-platform/src/hotkeys/manager.rs"),
+    Path("crates/spool-platform/src/hotkeys/types.rs"),
     Path("crates/spool-platform/src/presentation.rs"),
     Path("crates/spool-platform/src/system_event_sources.rs"),
-    Path("crates/spool-platform/src/system_interaction.rs"),
-    Path("crates/spool-platform/src/system_observation.rs"),
+    Path("crates/spool-platform/src/system_interaction/mod.rs"),
+    Path("crates/spool-platform/src/system_interaction/lifecycle.rs"),
+    Path("crates/spool-platform/src/system_interaction/presenter.rs"),
+    Path("crates/spool-platform/src/system_interaction/types.rs"),
+    Path("crates/spool-platform/src/system_observation/mod.rs"),
+    Path("crates/spool-platform/src/system_observation/observer.rs"),
     Path("crates/spool-platform/src/system_stage_manager.rs"),
-    Path("crates/spool-platform/src/system_standin.rs"),
+    Path("crates/spool-platform/src/system_standin/mod.rs"),
+    Path("crates/spool-platform/src/system_standin/presenter.rs"),
+    Path("crates/spool-platform/src/system_standin/types.rs"),
     Path("crates/spool-platform/src/system_window_writer.rs"),
     Path("crates/spool-config/src/files/discovery.rs"),
     Path("crates/spool-config/src/files/io.rs"),
@@ -619,15 +633,15 @@ def check_facades() -> None:
 def check_window_space_worker_boundary() -> None:
     worker_root = Path("crates/spool-platform/src/window_space_worker.rs")
     worker_modules = Path("crates/spool-platform/src/window_space_worker")
-    expected_modules = {"backend.rs", "macho.rs", "supervisor.rs"}
-    actual_modules = {path.name for path in worker_modules.glob("*.rs")}
-    if actual_modules != expected_modules:
+    expected_entries = {"backend.rs", "macho", "supervisor"}
+    actual_entries = {path.name for path in worker_modules.iterdir()}
+    if actual_entries != expected_entries:
         fail(
             "window-space worker modules: "
-            f"expected {sorted(expected_modules)}, got {sorted(actual_modules)}"
+            f"expected {sorted(expected_entries)}, got {sorted(actual_entries)}"
         )
 
-    adapter_sources = [worker_root, *worker_modules.glob("*.rs")]
+    adapter_sources = [worker_root, *worker_modules.rglob("*.rs")]
     wire_definition = re.compile(
         r"\b(?:struct|enum|type)\s+(?:WorkerRequest|WorkerReply|WorkerEvent|WorkerState|WorkerOutcome)\b"
     )

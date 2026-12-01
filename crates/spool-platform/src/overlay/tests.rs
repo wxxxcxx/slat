@@ -1,0 +1,275 @@
+use super::affinity::{AffinityVerdict, SpaceAffinity};
+use super::panel::without_implicit_animations;
+use super::surface::overlay_decorations;
+use spool_domain::{
+    BackdropPresentationSpec, BackdropState, BackdropSurface, BackdropSurfaceKey, Rect, WindowId,
+};
+use std::time::{Duration, Instant};
+
+/// Long enough for the deferred affinity read to be due.
+const SETTLED: Duration = Duration::from_secs(1);
+
+fn surface(key: BackdropSurfaceKey, state: BackdropState) -> BackdropSurface {
+    BackdropSurface {
+        key,
+        state,
+        rect: Rect::new(10.0, 20.0, 100.0, 50.0),
+        corner_radius: 12.0,
+    }
+}
+
+/// The idle invariant as data: with no surfaces there is nothing to draw,
+/// so a resident Overlay panel owns zero decoration layers.
+#[test]
+fn no_surfaces_means_no_overlay_layers() {
+    let presentation = BackdropPresentationSpec::default();
+    assert!(overlay_decorations(&presentation, &[]).is_empty());
+}
+
+/// The focus band, the split resize highlight and the maximized border are
+/// resident members of the Underlay (ADR-0038 §2/§6). Presenting them to the
+/// Overlay must not produce a single decoration, or the "zero visible
+/// layers at rest" invariant could not hold while a focus band is on screen.
+#[test]
+fn resident_band_states_never_reach_the_overlay() {
+    let presentation = BackdropPresentationSpec::default();
+    let surfaces = [
+        surface(
+            BackdropSurfaceKey::Window(WindowId(1)),
+            BackdropState::Focus,
+        ),
+        surface(BackdropSurfaceKey::SplitResize, BackdropState::SplitResize),
+        surface(
+            BackdropSurfaceKey::Window(WindowId(2)),
+            BackdropState::Maximized,
+        ),
+    ];
+    let plan = overlay_decorations(&presentation, &surfaces);
+    assert!(
+        plan.is_empty(),
+        "resident members must not draw on the transient Overlay: {plan:?}"
+    );
+}
+
+/// A gesture is the only thing the Overlay draws, and it stops drawing the
+/// moment the gesture's surfaces are gone.
+#[test]
+fn drag_states_draw_an_outline_and_their_removal_leaves_none() {
+    let presentation = BackdropPresentationSpec::default();
+    let key = BackdropSurfaceKey::Window(WindowId(3));
+    let dragging = [surface(key, BackdropState::DragTarget)];
+    let plan = overlay_decorations(&presentation, &dragging);
+    let spec = plan.get(&key).expect("a drag target draws its outline");
+    assert_eq!(spec.state, BackdropState::DragTarget);
+    assert_eq!(spec.rect, Rect::new(10.0, 20.0, 100.0, 50.0));
+    assert!(spec.paint.border_width > 0.0);
+
+    let after = overlay_decorations(&presentation, &[]);
+    assert!(after.is_empty(), "the gesture ended; nothing is left");
+}
+
+#[test]
+fn a_window_orders_in_only_while_its_own_space_is_visible() {
+    let now = Instant::now();
+    let mut affinity = SpaceAffinity::default();
+    assert!(
+        !affinity.may_order_in(None, now),
+        "unreadable is not visible"
+    );
+    assert!(!affinity.may_order_in(Some(false), now));
+    assert!(affinity.may_order_in(Some(true), now));
+
+    affinity.mark_ordered_in(now);
+    assert!(
+        !affinity.may_order_in(Some(true), now),
+        "an ordered-in window is not ordered in twice"
+    );
+}
+
+#[test]
+fn a_window_whose_space_is_hidden_is_ordered_out() {
+    let mut affinity = SpaceAffinity::default();
+    affinity.mark_ordered_in(Instant::now());
+    assert!(affinity.must_order_out(Some(false)));
+    assert!(!affinity.must_order_out(Some(true)));
+    assert!(!affinity.must_order_out(None));
+    affinity.mark_ordered_out();
+    assert!(!affinity.must_order_out(Some(false)));
+}
+
+#[test]
+fn a_settled_order_in_is_checked_once_and_a_space_flip_resets_it() {
+    let mut affinity = SpaceAffinity::default();
+    // Never checked before an order-in.
+    assert!(!affinity.should_check(Instant::now()));
+    let ordered_at = Instant::now();
+    affinity.mark_ordered_in(ordered_at);
+    assert!(
+        !affinity.should_check(ordered_at),
+        "settle time not elapsed"
+    );
+    assert!(affinity.should_check(ordered_at + SETTLED));
+    assert_eq!(
+        affinity.resolve(true, ordered_at + SETTLED),
+        AffinityVerdict::Bound
+    );
+    assert!(
+        !affinity.should_check(ordered_at + SETTLED * 4),
+        "a confirmed binding is not read again"
+    );
+}
+
+#[test]
+fn a_misbound_window_is_rebuilt_and_three_failures_abandon_it() {
+    let mut affinity = SpaceAffinity::default();
+    let now = Instant::now();
+    affinity.mark_ordered_in(now);
+    assert_eq!(affinity.resolve(false, now), AffinityVerdict::Misbound);
+    assert!(!affinity.is_abandoned());
+
+    affinity.mark_ordered_in(now);
+    assert_eq!(affinity.resolve(false, now), AffinityVerdict::Misbound);
+    affinity.mark_ordered_in(now);
+    assert_eq!(affinity.resolve(false, now), AffinityVerdict::Abandoned);
+    affinity.mark_ordered_out();
+    assert!(affinity.is_abandoned());
+    assert!(
+        !affinity.may_order_in(Some(true), now),
+        "an abandoned surface stays hidden while its Space stays visible"
+    );
+    assert!(
+        affinity.may_order_in(Some(true), now + SETTLED * 20),
+        "an abandoned surface still retries after the retry interval"
+    );
+
+    // A visibility flip clears the round immediately.
+    affinity.observe(Some(false));
+    affinity.observe(Some(true));
+    assert!(!affinity.is_abandoned());
+    assert!(affinity.may_order_in(Some(true), now));
+}
+
+#[test]
+fn an_unreadable_visibility_read_never_starts_or_stops_a_binding() {
+    let now = Instant::now();
+    let mut affinity = SpaceAffinity::default();
+    affinity.observe(None);
+    assert!(!affinity.may_order_in(None, now));
+    assert!(!affinity.must_order_out(None));
+    affinity.mark_ordered_in(Instant::now());
+    assert!(!affinity.must_order_out(None));
+}
+
+#[test]
+fn surface_estimates_match_the_research_values() {
+    let laptop = super::surface::estimated_surface_bytes(Rect::new(0.0, 0.0, 1470.0, 956.0), 2.0);
+    assert_eq!(laptop, 22_485_120);
+    assert!((laptop as f64 / (1024.0 * 1024.0) - 21.44).abs() < 0.01);
+    let six_k = super::surface::estimated_surface_bytes(Rect::new(0.0, 0.0, 3008.0, 1692.0), 2.0);
+    assert!((six_k as f64 / (1024.0 * 1024.0) - 77.7).abs() < 0.1);
+}
+
+#[test]
+fn without_implicit_animations_disables_actions_for_its_body_only() {
+    let observed = without_implicit_animations(|| {
+        let outer = objc2_quartz_core::CATransaction::disableActions();
+        let nested = without_implicit_animations(objc2_quartz_core::CATransaction::disableActions);
+        (outer, nested)
+    });
+    assert!(observed.0, "the body must run with actions disabled");
+    assert!(observed.1, "a nested scope must disable actions as well");
+    assert_eq!(
+        without_implicit_animations(|| 7),
+        7,
+        "the scope must return the body's value"
+    );
+}
+
+/// Core Animation's implicit animation is not reachable from a
+/// deterministic test, so the rule is enforced structurally instead: no
+/// production line in this module may write layer geometry outside
+/// `place_layer`. A new handle or decoration that calls `setFrame`
+/// directly would start trailing the pointer again.
+#[test]
+fn every_layer_geometry_write_goes_through_the_funnel() {
+    let source = concat!(
+        include_str!("affinity.rs"),
+        include_str!("facts.rs"),
+        include_str!("feedback.rs"),
+        include_str!("panel.rs"),
+        include_str!("surface.rs"),
+        include_str!("window.rs"),
+    );
+    let production = source
+        .split("#[cfg(test)]")
+        .next()
+        .expect("the module has a production part");
+    let needles = [".setFrame(", ".setBounds(", ".setPosition("];
+    let mut unexplained = Vec::new();
+    for (index, line) in production.lines().enumerate() {
+        if !needles.iter().any(|needle| line.contains(needle)) {
+            continue;
+        }
+        // The funnel is the one allowed layer write; `content` is an
+        // NSView, whose own frame is not implicitly animated (its layer is
+        // `root`, moved through the funnel).
+        let allowed = line.contains("layer.setFrame(frame)") || line.contains("content.setFrame(");
+        if !allowed {
+            unexplained.push(format!("{}: {}", index + 1, line.trim()));
+        }
+    }
+    assert!(
+        unexplained.is_empty(),
+        "layer geometry must go through `place_layer` so it lands in the \
+         current frame instead of animating; raw writes found: {unexplained:?}"
+    );
+}
+
+/// The Overlay installs the private input shape only through the Slot
+/// Handle's reveal path, and only over the handle's visible rectangles
+/// (ADR-0043 §4). This guard is structural: the raw SkyLight call stays
+/// behind `input_shape`'s wrappers, every install goes through
+/// `ShapeState`, and the panel is created mouse-transparent so a shape
+/// that never arrives cannot eat clicks.
+#[test]
+fn the_overlay_installs_a_shape_only_through_the_slot_handle_path() {
+    let production = concat!(
+        include_str!("affinity.rs"),
+        include_str!("facts.rs"),
+        include_str!("feedback.rs"),
+        include_str!("panel.rs"),
+        include_str!("surface.rs"),
+        include_str!("window.rs"),
+    )
+    .split("#[cfg(test)]")
+    .next()
+    .expect("the module has a production part");
+    for needle in [
+        "input_shape::apply",
+        "apply_to_window",
+        "set_window_event_shape",
+        "SLSSetWindowEventShape",
+    ] {
+        assert!(
+            !production.contains(needle),
+            "the Overlay must reach the private shape only through `ShapeState`; \
+             found `{needle}`"
+        );
+    }
+    assert!(
+        production.contains("window.setIgnoresMouseEvents(true)"),
+        "the Overlay panel must be mouse-transparent at creation"
+    );
+    // Every install and every uninstall flows through one funnel, so the
+    // fail-closed path and the reveal path cannot drift apart. The
+    // `interaction_panel` helper's own `setIgnoresMouseEvents(false)` is
+    // the pre-creation default; `OverlayWindow::new_with_handles` sets
+    // `true` before the panel can receive events.
+    assert!(
+        production.matches("set_handles(").count() == 2
+            && production.matches("setIgnoresMouseEvents(false)").count() == 2
+            && production.matches("setIgnoresMouseEvents(true)").count() == 2,
+        "shape installs must stay inside install_slot_handle_shape / \
+         hide_slot_handle_shape"
+    );
+}

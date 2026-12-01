@@ -720,7 +720,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/spool-platform/src/bin/spool-system-probe.rs", ("probe",)),
     PathAreaRule("crates/spool-platform/src/bin/", ("probe",)),
     PathAreaRule(
-        "crates/spool-platform/src/accessibility.rs",
+        "crates/spool-platform/src/accessibility/",
         (
             "engine",
             "restore",
@@ -737,7 +737,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ("input", "focus", "capture", "display", "presentation", "probe"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/skylight.rs",
+        "crates/spool-platform/src/skylight/",
         ("space", "display", "engine", "capture", "restore", "probe"),
     ),
     PathAreaRule(
@@ -755,17 +755,17 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_desktop.rs",
+        "crates/spool-platform/src/system_desktop/",
         ("space", "display", "engine", "restore", "probe"),
     ),
     PathAreaRule(
         "crates/spool-platform/src/system_capture.rs", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_standin.rs", ("capture", "presentation")
+        "crates/spool-platform/src/system_standin/", ("capture", "presentation")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/standin_controls.rs",
+        "crates/spool-platform/src/standin_controls/",
         ("capture", "presentation", "input"),
     ),
     PathAreaRule(
@@ -776,26 +776,26 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ("engine", "restore", "focus", "space"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_observation.rs", ("engine", "probe")
+        "crates/spool-platform/src/system_observation/", ("engine", "probe")
     ),
     PathAreaRule(
         "crates/spool-platform/src/system_event_sources.rs", ("input", "engine")
     ),
     PathAreaRule(
-        "crates/spool-platform/src/system_interaction.rs",
+        "crates/spool-platform/src/system_interaction/",
         ("input", "focus", "engine"),
     ),
-    PathAreaRule("crates/spool-platform/src/hotkeys.rs", ("input",)),
+    PathAreaRule("crates/spool-platform/src/hotkeys/", ("input",)),
     PathAreaRule(
-        "crates/spool-platform/src/input_shape.rs", ("input", "presentation")
+        "crates/spool-platform/src/input_shape/", ("input", "presentation")
     ),
     PathAreaRule(
         "crates/spool-platform/src/system_stage_manager.rs",
         ("engine", "presentation"),
     ),
-    PathAreaRule("crates/spool-platform/src/overlay.rs", ("presentation", "input")),
+    PathAreaRule("crates/spool-platform/src/overlay/", ("presentation", "input")),
     PathAreaRule(
-        "crates/spool-platform/src/underlay.rs", ("presentation", "capture", "input")
+        "crates/spool-platform/src/underlay/", ("presentation", "capture", "input")
     ),
     PathAreaRule("crates/spool-platform/src/presentation.rs", ("presentation",)),
     PathAreaRule(

@@ -1,0 +1,415 @@
+use super::helpers::{
+    badge_owner_pid, band_is_above_snapshot, configure_effect_layer, icon_is_above_snapshot,
+};
+use super::types::{
+    FlightGenerations, SNAPSHOT_IMAGE_SCALING, StandInBadgeAttributes, StandInBandAttributes,
+    StandInWindow, StandInWindowAttributes,
+};
+use crate::presentation;
+use crate::proxy::{ProxyRegistry, ProxyState, ProxyWindow, ProxyWindowSpec};
+use crate::standin_controls::StandInControlLayers;
+use crate::standin_menu::StandInMenuPanel;
+use crate::system_desktop::SystemDesktop;
+use objc2::{MainThreadMarker, MainThreadOnly};
+use objc2_app_kit::{
+    NSAutoresizingMaskOptions, NSImageView, NSRunningApplication, NSView, NSVisualEffectView,
+    NSWindowCollectionBehavior,
+};
+use objc2_foundation::{NSPoint, NSRect, NSSize};
+use spool_domain::{
+    DisplayAndSpaceReading, ProxyFacts, ProxyInventory, Rect, StandIn,
+    StandInControlsPresentationSpec, StandInPresentationSpec, WindowId, WindowReading,
+};
+use std::cell::RefCell;
+use std::collections::BTreeMap;
+use std::rc::Rc;
+
+pub struct SystemStandInPresenter {
+    pub(super) marker: MainThreadMarker,
+    pub(super) desktop: SystemDesktop,
+    pub(super) presentation: StandInPresentationSpec,
+    pub(super) controls: StandInControlsPresentationSpec,
+    /// Proxy window shell keyed by managed window id. The registry owns the
+    /// `Hidden`/`Shown` state machine and the `show`/`hide`/`retire` API.
+    ///
+    /// Until the residency switch (ticket 07) `dismiss` still retires the
+    /// instance: the daemon's Space/rect convergence depends on rebuilding a
+    /// fresh window so it binds to the target Space (ADR-0024). The registry's
+    /// hide/show identity is covered by its own tests and is what 07 flips on.
+    pub(super) proxies: ProxyRegistry<ProxyWindow>,
+    /// Stand-in content (views, badge owner, control layers) for the proxies
+    /// that are currently shown.
+    pub(super) windows: BTreeMap<WindowId, StandInWindow>,
+    /// At most one Control Menu is open at a time, and it belongs to the
+    /// stand-in whose green control opened it.
+    pub(super) menu: Option<StandInMenuPanel>,
+    pub(super) menu_standin: Option<StandIn>,
+    /// One generation counter per stand-in flight (ADR-0044 §3): every new
+    /// animation bumps its stand-in's counter, and a completion older than
+    /// the current generation is stale — it belongs to a canceled or
+    /// superseded flight and is filtered out at the drain.
+    pub(super) flight_generations: FlightGenerations,
+    /// The mailbox AppKit completion callbacks push into. The callback runs
+    /// on the main run loop and only registers the fact (ADR-0014); the
+    /// engine loop boundary drains it. Main-thread only, hence `Rc`.
+    pub(super) completed_flights: Rc<RefCell<Vec<(StandIn, u64)>>>,
+}
+
+impl SystemStandInPresenter {
+    pub fn new(
+        desktop: SystemDesktop,
+        presentation: StandInPresentationSpec,
+        controls: StandInControlsPresentationSpec,
+    ) -> Result<Self, String> {
+        let marker = MainThreadMarker::new().ok_or_else(|| {
+            "SystemStandInPresenter must be constructed on the main thread".to_string()
+        })?;
+        Ok(Self {
+            marker,
+            desktop,
+            presentation,
+            controls,
+            proxies: ProxyRegistry::new(),
+            windows: BTreeMap::new(),
+            menu: None,
+            menu_standin: None,
+            flight_generations: FlightGenerations::default(),
+            completed_flights: Rc::new(RefCell::new(Vec::new())),
+        })
+    }
+
+    pub fn window_attributes(&self, stand_in: StandIn) -> Option<StandInWindowAttributes> {
+        // A hidden proxy is resident but not on screen: report it exactly as
+        // the old destroy-on-dismiss presenter did (absent).
+        if !self.proxies.is_shown(stand_in) {
+            return None;
+        }
+        let standin = self.windows.get(&stand_in)?;
+        let window = self.proxies.get(stand_in)?.window();
+        let behavior = window.collectionBehavior();
+        let layer = standin.effect_view.layer();
+        let icon_frame = standin.icon_view.frame();
+        Some(StandInWindowAttributes {
+            window_id: WindowId(window.windowNumber().max(0) as u32),
+            level: window.level() as i64,
+            transient: behavior.contains(NSWindowCollectionBehavior::Transient),
+            managed: behavior.contains(NSWindowCollectionBehavior::Managed),
+            can_join_all_spaces: behavior.contains(NSWindowCollectionBehavior::CanJoinAllSpaces),
+            animation_behavior: window.animationBehavior().0 as i64,
+            has_shadow: window.hasShadow(),
+            corner_radius: layer.as_ref().map_or(0.0, |layer| layer.cornerRadius()),
+            masks_to_bounds: layer.as_ref().is_some_and(|layer| layer.masksToBounds()),
+            stretches_snapshot: standin.snapshot_view.imageScaling() == SNAPSHOT_IMAGE_SCALING,
+            snapshot_fills_bounds: {
+                let frame = standin.snapshot_view.frame();
+                let bounds = standin.effect_view.bounds();
+                frame.origin.x.abs() < f64::EPSILON
+                    && frame.origin.y.abs() < f64::EPSILON
+                    && (frame.size.width - bounds.size.width).abs() < f64::EPSILON
+                    && (frame.size.height - bounds.size.height).abs() < f64::EPSILON
+            },
+            band: standin.controls.as_ref().map_or(
+                StandInBandAttributes {
+                    enabled: false,
+                    hidden: true,
+                    has_contents: false,
+                    frame: Rect::new(0.0, 0.0, 0.0, 0.0),
+                    above_snapshot: false,
+                },
+                |controls| StandInBandAttributes {
+                    enabled: controls.band_enabled(),
+                    hidden: controls.band_hidden(),
+                    has_contents: controls.band_has_contents(),
+                    frame: controls
+                        .band_frame()
+                        .unwrap_or(Rect::new(0.0, 0.0, 0.0, 0.0)),
+                    above_snapshot: band_is_above_snapshot(
+                        &standin.effect_view,
+                        &standin.snapshot_view,
+                        &standin.band_view,
+                        controls.band_layer(),
+                    ),
+                },
+            ),
+            controls_visible: standin
+                .controls
+                .as_ref()
+                .is_some_and(StandInControlLayers::controls_visible),
+            controls_opacity: standin
+                .controls
+                .as_ref()
+                .map(StandInControlLayers::controls_opacity)
+                .unwrap_or(0.0),
+            button_frames: standin
+                .controls
+                .as_ref()
+                .map(StandInControlLayers::button_frames)
+                .unwrap_or_default(),
+            menu_open: self.menu_standin == Some(stand_in) && self.menu_is_visible(),
+            badge: StandInBadgeAttributes {
+                frame: Rect::new(
+                    icon_frame.origin.x,
+                    icon_frame.origin.y,
+                    icon_frame.size.width,
+                    icon_frame.size.height,
+                ),
+                hidden: standin.icon_view.isHidden(),
+                has_image: standin.icon_view.image().is_some(),
+                owner_pid: standin.owner_pid,
+                above_snapshot: icon_is_above_snapshot(
+                    &standin.effect_view,
+                    &standin.snapshot_view,
+                    &standin.icon_view,
+                ),
+            },
+        })
+    }
+
+    pub fn window_frame(&self, stand_in: StandIn) -> Option<Rect> {
+        if !self.proxies.is_shown(stand_in) {
+            return None;
+        }
+        let displays = self.desktop.displays().ok()?;
+        let flip_height = displays
+            .iter()
+            .find(|candidate| candidate.frame.origin.x == 0.0 && candidate.frame.origin.y == 0.0)
+            .map(|candidate| candidate.frame.origin.y + candidate.frame.size.height)
+            .or_else(|| {
+                displays
+                    .iter()
+                    .find(|display| display.is_active)
+                    .or_else(|| displays.first())
+                    .map(|display| display.frame.origin.y + display.frame.size.height)
+            })?;
+        let frame = self.proxies.get(stand_in)?.window().frame();
+        Some(Rect::new(
+            frame.origin.x,
+            flip_height - frame.origin.y - frame.size.height,
+            frame.size.width,
+            frame.size.height,
+        ))
+    }
+
+    /// How many stand-ins are on screen. A hidden-but-resident proxy is not
+    /// presented (see `resident_count` for existence).
+    pub fn presented_count(&self) -> usize {
+        self.proxies.shown_count()
+    }
+
+    /// How many proxy windows exist, shown or hidden.
+    pub fn resident_count(&self) -> usize {
+        self.proxies.resident_count()
+    }
+
+    /// Every resident proxy with its presence and window number.
+    ///
+    /// This is the fact that separates "the proxy exists" from "the proxy is
+    /// `Shown`": a `Hidden` proxy stays resident but must not appear in
+    /// `presented_*`, `stand_in_at` or the Space reconciliation set. A proxy
+    /// that is on screen but has no window number yet reports `None` there
+    /// rather than disappearing from the inventory.
+    pub fn proxy_inventory(&self) -> ProxyInventory {
+        let proxies: Vec<ProxyFacts> = self
+            .proxies
+            .states()
+            .map(|(id, state)| {
+                let shown = state == ProxyState::Shown;
+                ProxyFacts {
+                    window_id: id,
+                    shown,
+                    window_number: shown
+                        .then(|| {
+                            self.proxies
+                                .get(id)
+                                .map(|proxy| proxy.window().windowNumber())
+                        })
+                        .flatten()
+                        .filter(|number| *number > 0)
+                        .map(|number| WindowId(number as u32)),
+                }
+            })
+            .collect();
+        ProxyInventory {
+            resident: proxies.len(),
+            shown: proxies.iter().filter(|proxy| proxy.shown).count(),
+            proxies,
+        }
+    }
+
+    /// Keep a settled stand-in on screen. Called by `settle` for
+    /// the `KeepShown` branch, and observable so the system probe can tell a
+    /// retained cover from a fresh presentation.
+    ///
+    /// The content and controls are exactly those of the last `present`; a
+    /// proxy that is already `Shown` is not re-ordered (that would re-bind it to
+    /// the front Space for a `CanJoinAllSpaces`-less proxy, ADR-0024). Returns
+    /// whether the cover is on screen afterwards.
+    pub fn keep_shown(&mut self, stand_in: StandIn) -> bool {
+        self.proxies.is_shown(stand_in) && self.windows.contains_key(&stand_in)
+    }
+
+    /// Order every proxy out and drop it. Daemon shutdown calls this after the
+    /// final dismiss pass; runtime dismissal keeps its existing destroy
+    /// semantics until ticket 07.
+    pub fn retire_all(&mut self) {
+        self.hide_control_menu();
+        self.windows.clear();
+        self.proxies.retire_all();
+    }
+
+    pub(super) fn hide_control_menu(&mut self) {
+        if let Some(panel) = self.menu.as_mut() {
+            panel.hide();
+        }
+        self.menu_standin = None;
+    }
+
+    fn menu_is_visible(&self) -> bool {
+        self.menu.as_ref().is_some_and(|panel| panel.is_visible())
+    }
+
+    pub(super) fn app_kit_rect(&self, rect: Rect) -> Result<NSRect, String> {
+        let displays = self
+            .desktop
+            .displays()
+            .map_err(|error| format!("read displays for stand-in placement: {error}"))?;
+        let display = displays
+            .iter()
+            .find(|display| display.is_active)
+            .or_else(|| displays.first())
+            .ok_or_else(|| "no display available for stand-in placement".to_string())?;
+        let flip_height = displays
+            .iter()
+            .find(|candidate| candidate.frame.origin.x == 0.0 && candidate.frame.origin.y == 0.0)
+            .map(|candidate| candidate.frame.origin.y + candidate.frame.size.height)
+            .unwrap_or(display.frame.origin.y + display.frame.size.height);
+        Ok(NSRect::new(
+            NSPoint::new(
+                rect.origin.x,
+                flip_height - rect.origin.y - rect.size.height,
+            ),
+            NSSize::new(rect.size.width, rect.size.height),
+        ))
+    }
+
+    /// Ensures the resident proxy window and the stand-in content exist.
+    ///
+    /// The proxy is created once and kept until `retire_all`; the content is
+    /// rebuilt whenever a dismissed stand-in is presented again. Creation order
+    /// matches the old create-and-destroy path: window configuration, then
+    /// views, then the content view is installed.
+    pub(super) fn ensure_standin(&mut self, stand_in: StandIn) {
+        if !self.proxies.contains(stand_in) {
+            let marker = self.marker;
+            let spec = ProxyWindowSpec {
+                has_shadow: self.presentation.has_shadow,
+                window_level: self.presentation.window_level,
+                collection_behavior: self.presentation.collection_behavior,
+            };
+            self.proxies
+                .ensure(stand_in, move || ProxyWindow::new(marker, spec));
+        }
+        if self.windows.contains_key(&stand_in) {
+            return;
+        }
+
+        let marker = self.marker;
+        let presentation = self.presentation;
+        let controls_spec = self.controls;
+        let frame = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(1.0, 1.0));
+        let effect_view =
+            NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(marker), frame);
+        effect_view.setMaterial(presentation::material(presentation.material));
+        effect_view.setBlendingMode(presentation::blending(presentation.blending));
+        effect_view.setState(presentation::state(presentation.state));
+        effect_view.setAutoresizesSubviews(false);
+        effect_view.setWantsLayer(true);
+        if let Some(layer) = effect_view.layer() {
+            configure_effect_layer(&layer, presentation.corner_radius);
+        }
+
+        let snapshot_view = NSImageView::initWithFrame(NSImageView::alloc(marker), frame);
+        snapshot_view.setImageScaling(SNAPSHOT_IMAGE_SCALING);
+        let icon_view = NSImageView::initWithFrame(NSImageView::alloc(marker), frame);
+        // Plain transparent views, ordered by subview order: the band sits
+        // above the picture and below the badge, the cluster above all.
+        let band_view = NSView::initWithFrame(NSView::alloc(marker), frame);
+        let controls_view = NSView::initWithFrame(NSView::alloc(marker), frame);
+        band_view.setAutoresizesSubviews(false);
+        controls_view.setAutoresizesSubviews(false);
+        // During an AppKit-native flight (ADR-0044 §3) only the window frame
+        // animates; the content view resizes with it and the children must
+        // track it by autoresizing, or the flight shows yesterday's layout
+        // stretched over the wrong rect. The snapshot, band and controls fill
+        // the bounds; the badge is centered and scales with the window.
+        effect_view.setAutoresizesSubviews(true);
+        let fill = NSAutoresizingMaskOptions::ViewWidthSizable
+            | NSAutoresizingMaskOptions::ViewHeightSizable;
+        let centered = fill
+            | NSAutoresizingMaskOptions::ViewMinXMargin
+            | NSAutoresizingMaskOptions::ViewMaxXMargin
+            | NSAutoresizingMaskOptions::ViewMinYMargin
+            | NSAutoresizingMaskOptions::ViewMaxYMargin;
+        snapshot_view.setAutoresizingMask(fill);
+        icon_view.setAutoresizingMask(centered);
+        band_view.setAutoresizingMask(fill);
+        controls_view.setAutoresizingMask(fill);
+        snapshot_view.setHidden(true);
+        effect_view.addSubview(&snapshot_view);
+        effect_view.addSubview(&band_view);
+        effect_view.addSubview(&icon_view);
+        effect_view.addSubview(&controls_view);
+        if let Some(proxy) = self.proxies.get(stand_in) {
+            proxy.window().setContentView(Some(&effect_view));
+        }
+
+        snapshot_view.setWantsLayer(true);
+        band_view.setWantsLayer(true);
+        controls_view.setWantsLayer(true);
+        let controls = if controls_spec.enabled {
+            match (band_view.layer(), controls_view.layer()) {
+                (Some(band_layer), Some(control_layer)) => Some(StandInControlLayers::new(
+                    controls_spec,
+                    &band_layer,
+                    &control_layer,
+                )),
+                _ => None,
+            }
+        } else {
+            None
+        };
+
+        let desktop = &self.desktop;
+        let owner_pid = badge_owner_pid(
+            stand_in,
+            |stand_in| {
+                desktop
+                    .live_window(stand_in)
+                    .map(|live| live.map(|live| live.window.pid))
+            },
+            |stand_in| {
+                crate::cg::window_by_id(stand_in).map(|window| window.map(|window| window.pid))
+            },
+        );
+        if let Some(pid) = owner_pid
+            && let Some(application) =
+                NSRunningApplication::runningApplicationWithProcessIdentifier(pid.0)
+            && let Some(icon) = application.icon()
+        {
+            icon_view.setImage(Some(&icon));
+        }
+
+        self.windows.insert(
+            stand_in,
+            StandInWindow {
+                effect_view,
+                snapshot_view,
+                icon_view,
+                band_view,
+                controls_view,
+                owner_pid,
+                controls,
+            },
+        );
+    }
+}

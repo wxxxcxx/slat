@@ -129,7 +129,7 @@ def test_shared_window_snapshot_selects_every_consumer() -> None:
 
 
 def test_accessibility_selects_its_consumers_but_not_ipc_only_rules() -> None:
-    ids = selected_ids(["crates/spool-platform/src/accessibility.rs"])
+    ids = selected_ids(["crates/spool-platform/src/accessibility/mod.rs"])
     assert {"RM-FOCUS-001", "RM-RESTORE-001", "RM-CAPTURE-001"} <= ids
     # RM-RULES-003/006 are the config/IPC cases; AX alone does not cover them.
     assert "RM-RULES-003" not in ids
