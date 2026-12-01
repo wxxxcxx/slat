@@ -343,7 +343,7 @@ mod focus_display_probes;
 mod focus_floating_probes;
 #[path = "spool_system_probe/hotkeys/mod.rs"]
 mod hotkey_probes;
-#[path = "spool_system_probe/interaction.rs"]
+#[path = "spool_system_probe/interaction/mod.rs"]
 mod interaction_probes;
 #[path = "spool_system_probe/reconcile/mod.rs"]
 mod reconcile;
