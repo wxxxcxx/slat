@@ -219,9 +219,9 @@ _避免_：重试窗口、动作锁（两者暗示会重发动作或阻塞其他
 悬停绿色控件后出现的小菜单，由 Spool 自有的非激活 borderless `NSPanel` 承载，至少包含「进入全屏」；它随替身 dismiss、Space 切换或指针离开「替身 ∪ 菜单」而关闭。
 _避免_：原生绿色菜单、popover（前者是 app 自己的菜单且出现在屏外，后者有激活/Space 包袱）
 
-**Transition Policy（过渡策略）**：
-引擎选择一次 frame 变化如何过渡的纯策略值。当前两个形态由 ADR-0044 双路径定义：`InstantTransition` 报告无动画的即时变化；`Animated` 是直写路径携带动画意图的常规写（应用/系统自播 tween），park 路径的飞行由替身 AppKit 动画承载——引擎自身不再逐 tick 绘帧。未来动画仍必须扩展同一策略，而不是绕过布局写入路径。
-_避免_：窗口动画配置、平台动画开关（后者只作用于 Spool 自有 NSWindow）
+**Transition Kind（过渡形态）**：
+一次布局写入记录的过渡形态，只有两种（ADR-0044 双路径）：`Instant` 是无动画的即时变化；`Animated` 是直写路径携带动画意图的常规写（应用/系统自播 tween），park 路径的飞行由替身 AppKit 动画承载——引擎自身不逐 tick 绘帧。怎么过渡由呈现决策体（NativeAnim，经 `LayoutPresentation::decide` 契约）单点判定，不存在可插拔的策略 seam；未来动画仍必须扩展同一写入路径，而不是绕过布局写入。
+_避免_：窗口动画配置、平台动画开关（后者只作用于 Spool 自有 NSWindow）、Transition Policy（过渡策略——可插拔 seam 已删除，双路径由决策体与写入记录的形态承载）
 
 **Best Capture Size（最佳截图尺寸）**：
 按容器宽高比反算出的离屏窗口尺寸，同时满足窗口的 min 约束与容器比例。
