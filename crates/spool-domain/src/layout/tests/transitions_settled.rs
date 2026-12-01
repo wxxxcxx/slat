@@ -170,7 +170,11 @@ fn a_disabled_directive_writes_every_changed_window_instantly() {
 /// switch makes the animation path type-unreachable, not merely empty.
 #[test]
 fn the_instant_presentation_module_carries_no_transition_knowledge() {
-    let source = include_str!("../../layout_presentation.rs");
+    let source = concat!(
+        include_str!("../../layout_presentation/mod.rs"),
+        include_str!("../../layout_presentation/contract.rs"),
+        include_str!("../../layout_presentation/routing.rs"),
+    );
     assert!(
         !source.to_lowercase().contains("transition"),
         "the instant presentation module must not reference transition types"
