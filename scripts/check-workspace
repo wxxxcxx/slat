@@ -170,7 +170,6 @@ EXPECTED_PUBLIC_FACADE = {
         "pub use slot_drag::{",
         "pub use standin::{",
         "pub use standin_controls::{",
-        "pub use transition_timeline::{TransitionTimeline, ease_out};",
         "pub use tree::{ContainerNode, ContainerTree, SplitOrientation};",
         "pub use window::{",
     },

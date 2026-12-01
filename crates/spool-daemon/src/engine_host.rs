@@ -633,8 +633,6 @@ where
     /// The AppKit animation duration for parked stand-in flights, from
     /// `layoutTransitionDurationMs` at construction time (never re-read).
     layout_transition_duration_ms: u64,
-    /// The tick the transitions last advanced from, for the elapsed delta.
-    last_transition_tick: Option<Instant>,
     slot_drag: Option<SlotDragState>,
     /// The target window currently under the pointer during a Slot Drag. It is
     /// presentation-only; resolution still comes from the frozen gesture.
@@ -1041,7 +1039,6 @@ where
             split_handle_profile_changed: false,
             presentation,
             layout_transition_duration_ms,
-            last_transition_tick: None,
             slot_drag: None,
             slot_drag_hover: None,
             slot_handle_hover: SlotHandleHover::default(),
