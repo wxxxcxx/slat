@@ -1,0 +1,11 @@
+//! AppKit implementation of the StandInPresenter engine port.
+
+mod helpers;
+mod port;
+mod presenter;
+#[cfg(test)]
+mod tests;
+mod types;
+
+pub use presenter::SystemStandInPresenter;
+pub use types::{StandInBadgeAttributes, StandInBandAttributes, StandInWindowAttributes};
