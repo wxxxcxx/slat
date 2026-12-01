@@ -335,7 +335,7 @@ fn print_probe_case_list() {
 
 #[path = "spool_system_probe/display_migration/mod.rs"]
 mod display_migration;
-#[path = "spool_system_probe/engine_loop.rs"]
+#[path = "spool_system_probe/engine_loop/mod.rs"]
 mod engine_loop;
 #[path = "spool_system_probe/focus_display.rs"]
 mod focus_display_probes;
