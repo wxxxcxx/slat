@@ -679,8 +679,8 @@ CASES: Tuple[RegressionCase, ...] = (
 PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     # Domain modules.
     PathAreaRule("crates/spool-domain/src/engine.rs", ("engine",)),
-    PathAreaRule("crates/spool-domain/src/known_spaces.rs", ("engine", "space")),
-    PathAreaRule("crates/spool-domain/src/layout.rs", ("engine",)),
+    PathAreaRule("crates/spool-domain/src/known_spaces/", ("engine", "space")),
+    PathAreaRule("crates/spool-domain/src/layout/", ("engine",)),
     PathAreaRule("crates/spool-domain/src/chain.rs", ("engine",)),
     PathAreaRule("crates/spool-domain/src/tree.rs", ("engine",)),
     PathAreaRule("crates/spool-domain/src/geometry.rs", ("engine",)),

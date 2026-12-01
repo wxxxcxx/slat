@@ -1,0 +1,170 @@
+use super::super::types::ActiveSpaceOutcome;
+use super::KnownSpaces;
+use crate::{
+    ContainerTree, DiagnosticsReporting, LayoutMemory, LayoutPassReport, Rect, SpaceId,
+    StandInPresenter, WindowId, WindowReading, WindowWriting,
+};
+
+impl KnownSpaces {
+    /// The layout pass's per-Space state: the current (or named) Known
+    /// Space's Spine Tree and Layout Memory, assembled for a layout pass.
+    /// `None` means the Space has no state yet; callers decide what an
+    /// absent Space means instead of running a pass over nothing.
+    pub fn layout_pass_state(
+        &mut self,
+        space: Option<SpaceId>,
+    ) -> Option<(ContainerTree, &mut LayoutMemory)> {
+        let config = self.config.clone();
+        let state = match space {
+            Some(space) => self.spaces.get_mut(&space)?,
+            None => self.current_state_mut()?,
+        };
+        let tree = state.spine_tree(&config);
+        Some((tree, &mut state.layout_memory))
+    }
+
+    /// Land one finished transition timeline in the named Known Space. The
+    /// window's remembered effect records the target only when the two-leg
+    /// write lands; a refusal leaves the cover up for reconcile to converge.
+    // Mirrors the domain landing's parameter list (restore.rs precedent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn land_transition_window(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        target: Rect,
+        screen_bounds: Rect,
+        offscreen_corner: crate::OffscreenCorner,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> bool {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return false;
+        };
+        crate::land_transition_window(
+            window_id,
+            crate::LayoutEffect::PlaceRealWindow(target),
+            screen_bounds,
+            offscreen_corner,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+        )
+    }
+
+    /// [`Self::land_transition_window`] for a window whose Space is no longer
+    /// visible (ticket 06): the same landing through the off-Space locator.
+    // Mirrors the domain landing's parameter list (restore.rs precedent).
+    #[allow(clippy::too_many_arguments)]
+    pub fn land_transition_window_off_space(
+        &mut self,
+        space: SpaceId,
+        window_id: WindowId,
+        target: Rect,
+        screen_bounds: Rect,
+        offscreen_corner: crate::OffscreenCorner,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> bool {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return false;
+        };
+        crate::land_transition_window_off_space(
+            window_id,
+            crate::LayoutEffect::PlaceRealWindow(target),
+            screen_bounds,
+            offscreen_corner,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+        )
+    }
+
+    /// Applies a Maximize exit plan to a named Known Space. The plan is already
+    /// resolved from the Window Chain and recorded constraints, so this reads no
+    /// live window facts and never waits for an Accessibility generation.
+    pub fn apply_maximize_exit_placements(
+        &mut self,
+        space: SpaceId,
+        placements: &[crate::MaximizeExitPlacement],
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        let Some(state) = self.spaces.get_mut(&space) else {
+            return LayoutPassReport::default();
+        };
+        crate::apply_maximize_exit_placements(
+            placements,
+            writer,
+            diagnostics,
+            standins,
+            &mut state.layout_memory,
+        )
+    }
+
+    pub fn apply_maximize_layout(
+        &mut self,
+        screen_bounds: Rect,
+        desktop: &dyn WindowReading,
+        writer: &dyn WindowWriting,
+        diagnostics: &dyn DiagnosticsReporting,
+        standins: &mut dyn StandInPresenter,
+    ) -> LayoutPassReport {
+        let config = self.config.clone();
+        let Some(state) = self.current_state_mut() else {
+            return LayoutPassReport::default();
+        };
+        let Some(maximize) = state.maximize.clone() else {
+            return LayoutPassReport::default();
+        };
+        let window_ids = state.window_ids();
+        let mut parked_return_frames = maximize.parked_return_frames.clone();
+        let report = crate::apply_maximize_layout(
+            crate::MaximizeLayoutContext {
+                window_ids: &window_ids,
+                target: maximize.target,
+                screen_bounds,
+                config: &config,
+                desktop,
+                writer,
+                diagnostics,
+                parked_return_frames: &mut parked_return_frames,
+            },
+            &mut state.layout_memory,
+            standins,
+        );
+        if let Some(maximize) = &mut state.maximize {
+            maximize.parked_return_frames = parked_return_frames;
+        }
+        report
+    }
+
+    pub fn clear_current_layout_memory(&mut self) -> ActiveSpaceOutcome {
+        let Some(state) = self.current_state_mut() else {
+            return ActiveSpaceOutcome::NoActiveSpace;
+        };
+        state.layout_memory.clear();
+        ActiveSpaceOutcome::Applied
+    }
+
+    pub fn clear_all_layout_memory(&mut self) {
+        for state in self.spaces.values_mut() {
+            state.layout_memory.clear();
+        }
+    }
+
+    /// Drop the stalled-write episodes of every Known Space so the next pass
+    /// reads their live frames again. Manual Reconcile owns this: the bounded
+    /// retry stops rewriting a clamped window until its target changes, and an
+    /// explicit user request is the escape hatch (ADR-0006 revision 8).
+    pub fn rearm_clamped_layout_windows(&mut self) {
+        for state in self.spaces.values_mut() {
+            state.layout_memory.rearm_clamped_windows();
+        }
+    }
+}
