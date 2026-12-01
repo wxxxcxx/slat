@@ -1,3 +1,13 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr
+    )
+)]
 //! First-present smoke test for the stand-in blur band.
 //!
 //! The band is built from the stand-in's snapshot and hosted by a dedicated

@@ -1,3 +1,13 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr
+    )
+)]
 use serde_json::{Value, json};
 use spool_ipc::{RPCMethod, RPCRequest, RPCResponse};
 use std::path::PathBuf;

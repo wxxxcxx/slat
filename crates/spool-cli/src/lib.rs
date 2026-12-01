@@ -1,3 +1,9 @@
+#![cfg_attr(test, allow(clippy::expect_used, clippy::panic))]
+// CLI presentation layer: stdout/stderr output is the product, and the render
+// helpers `writeln!`/`write!` into in-memory `String` sinks whose `fmt::Write`
+// impl is infallible; the pervasive `.unwrap()` documents that invariant.
+// Real fallible paths (IPC) surface errors through `run()`'s exit codes.
+#![allow(clippy::print_stdout, clippy::print_stderr, clippy::unwrap_used)]
 //! Spool command-line interface.
 
 #![forbid(unsafe_code)]
@@ -215,6 +221,8 @@ fn floating(args: &[String]) -> i32 {
         println!("{FLOATING_MOVE_USAGE}");
         return 1;
     };
+    // Invariant: both components were parsed as finite numbers above.
+    #[allow(clippy::expect_used)]
     let command = spool_ipc::FloatingMove::new(dx, dy)
         .expect("finite CLI arguments produce a valid FloatingMove");
     let mut request = request(RPCMethod::FloatingMove);

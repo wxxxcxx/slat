@@ -60,6 +60,17 @@ $ rustup which rust-analyzer --version   # 必须是 1.95.0，和 Cargo.toml 的
 
 serena 启动 `rust-analyzer` 时优先走 rustup，其次才看 `PATH`（`solidlsp/language_servers/rust_analyzer.py`）。仓库根的 `rust-toolchain.toml` 已经把 rustup 钉在 1.95.0，正常情况下两边一致；对不上说明有环境绕过了它（`rustup override`、`RUSTUP_TOOLCHAIN` 环境变量，或 devshell 外的旧 shell）。
 
+## Lint 与文件长度
+
+两档 clippy 规则定义在根 `Cargo.toml` 的 `[workspace.lints.clippy]`（各 crate 经 `[lints] workspace = true` 继承），阈值在根 `clippy.toml`。
+
+- **deny（阻止合入）**：`unwrap_used`、`expect_used`、`panic`、`todo`、`unimplemented`、`dbg_macro`、`print_stdout`、`print_stderr`、`lossy_float_literal`、`rest_pat_in_fully_bound_structs`。测试目标由 crate 根 `#![cfg_attr(test, allow(...))]` 放宽；个别生产豁免必须是带理由注释的 targeted allow（如 `spool-platform` 的 Apple 框架契约 expect、`spool-system-probe` 诊断工具、`spool-cli` 的 `String` 渲染 sink）。
+- **warn（advisory，不阻塞门禁）**：`cognitive_complexity`、`too_many_lines`、`too_many_arguments`、`type_complexity`、`struct_excessive_bools`、`similar_names`、`shadow_unrelated`。`scripts/check` 对这一组用 `-A` 豁免以保持门禁确定性；裸 `cargo clippy --workspace --all-targets` 仍会全部显示。命中就评估，能顺手修就修。
+
+文件长度与行宽护栏在 `scripts/check`：`crates/**/*.rs` 单文件硬上限 **500 行**、单行硬上限 **120 字符**；推荐值分别是 **300 行**、**100 字符**（rustfmt `max_width = 100` 已固定在根 `rustfmt.toml`）。存量超标文件记在 `scripts/file-length-baseline.txt` 与 `scripts/line-width-baseline.txt`（按文件记录），语义都是**只许收缩**——超过基线 FAIL，低于基线请顺手下调对应条目。推荐值是软约束：接近 300 行就该考虑拆分；适合拆分的文件即使不到 500 行也应拆（判断性规则，靠 review 把关，不做机械检查）。
+
+违规处理：deny 档修代码或带理由 targeted allow；warn 档评估后再改；文件长度与行宽以基线为准、只许收缩。
+
 ## Verification
 
 迭代中只运行与改动直接相关的 crate / 模块测试，目标是秒级到十几秒反馈。例如：

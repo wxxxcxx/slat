@@ -31,3 +31,6 @@ serde.workspace = true
 serde_json.workspace = true
 spool-domain = { path = "../spool-domain" }
 spool-window-space-worker-protocol = { path = "../spool-window-space-worker-protocol" }
+
+[lints]
+workspace = true

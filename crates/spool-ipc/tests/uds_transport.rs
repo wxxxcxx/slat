@@ -1,3 +1,13 @@
+#![cfg_attr(
+    test,
+    allow(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::panic,
+        clippy::print_stdout,
+        clippy::print_stderr
+    )
+)]
 use spool_ipc::{AfterResponse, RPCRequest, RPCResponse, RpcClient, RpcServer};
 use std::os::unix::fs::PermissionsExt;
 use std::thread;

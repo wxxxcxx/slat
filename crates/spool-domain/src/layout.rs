@@ -242,6 +242,9 @@ pub fn evaluate_window_state_with_frame(
 
     let over_max_width = max_width.is_some_and(|maximum| width > maximum);
     let over_max_height = max_height.is_some_and(|maximum| height > maximum);
+    // Invariant: `over_max_width`/`over_max_height` were computed with
+    // `is_some_and` just above, so the matching limit is `Some` here.
+    #[allow(clippy::unwrap_used)]
     if over_max_width || over_max_height || below_min_width || below_min_height {
         let target_width = if over_max_width {
             max_width.unwrap()
@@ -1732,6 +1735,9 @@ pub fn transition_decision(
         // is unconditionally instant, so the remaining gate is whether that
         // stand-in timeline may begin on-screen.
         let on_screen = |frame: Rect| crate::restore::frame_is_visible(frame, &[screen_bounds]);
+        // Invariant: `transition_from.is_some_and(on_screen)` in the branch
+        // condition guarantees `transition_from` is `Some` inside it.
+        #[allow(clippy::unwrap_used)]
         if may_begin && on_screen(to) && transition_from.is_some_and(on_screen) {
             PresentationDecision::Begin {
                 from: transition_from.unwrap(),

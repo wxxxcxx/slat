@@ -15,3 +15,6 @@ spool-platform = { path = "../spool-platform" }
 
 [dev-dependencies]
 spool-testkit = { path = "../spool-testkit" }
+
+[lints]
+workspace = true

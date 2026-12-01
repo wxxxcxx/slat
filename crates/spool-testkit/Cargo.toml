@@ -8,3 +8,6 @@ publish = false
 
 [dependencies]
 spool-domain = { path = "../spool-domain" }
+
+[lints]
+workspace = true
