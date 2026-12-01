@@ -1,0 +1,105 @@
+{
+  "ticket": "#133 / item 05 — 双路径动画真机验收（ADR-0044）",
+  "date": "2026-12-01",
+  "branch": "wxxxcxx/rm-133-anim-acceptance",
+  "binary": "/Users/W/Workspace/Personal/spool/.build/product/spool (main 8af5be77, NativeAnim/SplitHandleRelease nm-verified by orchestrator)",
+  "daemon": {
+    "original_pid": 33334,
+    "original_daemon_death": "external SIGTERM at 09:22:45 (ts 1796088165), shutdown_restore_started -> stopped; NOT killed by acceptance agent (agent cleanup ran 09:23:07, after death); suspected orchestrator-side timeout",
+    "restarted_by_acceptance": true,
+    "current_pid": 57700,
+    "restarted_cmd": "nohup /Users/W/Workspace/Personal/spool/.build/product/spool run >> /tmp/rm133/daemon-restart.log 2>&1 &",
+    "left_running": true,
+    "log": "/private/tmp/spool-daemon.log"
+  },
+  "scope_note": "协调者范围修正（msg_6b7ec072eab3, 10:22）：该二进制为票 04（退役 TimelineAnim/TransitionScheduler + 配置键翻转）合入前的中间态。本轮只做 1-3+6，跳过 4/5/7。票 04 合入后需补测：关闭动画配置 instant（项 7）、Split Handle 拖拽不跟随（项 5）、SplitHandleRelease 双路径（项 4）、legacy 入口抽查。",
+  "environment": {
+    "display": "1920x1080 single display (screencapture Retina 2x = 3840x2160)",
+    "fixtures": "one-shot NSWindow fixture apps (.scratch/native-anim-spike pattern), source+binary under /tmp/rm133/tools/, never committed; owner real windows only moved by daemon's automatic reflow",
+    "sampling": "CGWindowListCopyWindowInfo ~60-70Hz JSONL sampler (/tmp/rm133/tools/sampler) + screencapture -v videos + ffmpeg frame extraction + numpy pixel judgment"
+  },
+  "items": {
+    "1_keyboard_swap_park_path": {
+      "verdict": "PASS",
+      "scenario": "Chrome (238570, min-width constraint) + fixture s1 (248134, FIX_MIN 1400x1100 -> overflows its 672-wide slot = 放不下). alt+shift+h swap (poster keycode 4 flags 655360).",
+      "pre_readback": {"238570": "slot0 12,43 1212x1025 parked=false", "248134": "slot1 1236,43 672x1025 parked=false, real CG frame 1235,31 1400x1132 (min-size overflow)"},
+      "trigger": "hotkey_action_result swap {containerA t:2, containerB t:1, status swapped} at t≈1.0s of recording",
+      "cg_timeline": "daemon-owned stand-in 248150 flight t=1.22->1.68s: x 219->659->1002->1196->1235, width 1121->927->776->690->673, y=43 const, height=1025 const",
+      "judgments": {
+        "flight_mid_frames": "5 distinct mid samples (>=5 required) PASS",
+        "in_flight_position_size_sync": "x and width shrink simultaneously each sample (AppKit native tween) PASS",
+        "endpoint_size": "stand-in lands 1235,43 673x1025 vs target container 1236,43 672x1025 -> origin delta 1pt, size delta 1pt (tolerance origin 1pt / size 2pt) PASS",
+        "endpoint_no_jump": "stand-in remains on slot as parked Chrome's proxy; no swap flash in samples or extracted frames PASS",
+        "no_desktop_bare": "daemon fullscreen backdrop 248056 (layer 3, 1920x1080) present in every sample PASS",
+        "pixel_judgment": "frames/s1b/f0001-0142.png @60fps, inter-frame mean|delta|: f42->f48=21.95 (57.3% px>12), f48->f54=17.35, f54->f60=12.01, static tail f100->f106=0.00 -> real motion, clean landing"
+      },
+      "post_readback": {"248134": "slot0 12,43 1212x1025 parked=false", "238570": "slot1 1236,43 672x1025 parked=true standin=true, real 1919,1034 (offscreenCorner bottomRight)"},
+      "video": "/tmp/rm133/vid/scen1b.mov (8.0s)",
+      "assets": ["/tmp/rm133/scen1b-frames.jsonl", "/tmp/rm133/frames/s1b/*.png (142)", "/tmp/rm133/scen1b-daemon.log"]
+    },
+    "2_close_window_direct_write": {
+      "verdict": "PASS (programmatic; fixture-app survivors snap instantly so tween judged on real-app survivors)",
+      "scenario": "scen2: Chrome 238570 + TextEdit 248157 + parked fixture s1; kill -9 TextEdit pid 88074 at ts 1796091313.939; survivor Chrome in 672x533 slot refills to 672x1025.",
+      "sampler_judgment": "survivor 238570 height tween 533->1025 with 25 distinct consecutive positions at ~60Hz (~11-13pt steps per ~16ms), width 672 and x,y 1235,43 CONSTANT -> per-frame direct-write system tween, >=3 mid frames PASS",
+      "log_judgments": {
+        "echo_exemption": "ts 1796091314.071621 layout geometry echo absorbed {evidence:'tween-in-flight', fact:'resized', suppression_remaining_ms:'370', window:'238570'} -> LAYOUT_TRANSITION_ECHO_EXEMPTION firing PASS",
+        "no_echo_mismatch_rewrite": "zero 'layout geometry echo did not match the write' lines inside the tween window PASS",
+        "eviction": "'window in tree is no longer open {window:248157}' at ts ...314.034, reconcile SessionWindowSetChanged"
+      },
+      "video_note": "scen2.mov LOST (recorder killed before screencapture finalized - lesson recorded). Replacement scen2c (TextEdit doc close, same flow): video /tmp/rm133/vid/scen2c.mov (12.0s) shows survivor-region pixel deltas (f200 vanish blip, f236 42.9% px snap); log slice /tmp/rm133/scen2c-daemon.log has tween-in-flight absorbed (248433, suppression 383ms) + zero mismatch in slice.",
+      "caveat": "minimal NSWindow fixture survivors do not get the system enhanced-UI tween (snap instantly); tween evidence relies on real-app survivors (Chrome/TextEdit).",
+      "assets": ["/tmp/rm133/scen2-frames.jsonl", "/tmp/rm133/scen2-daemon.log", "/tmp/rm133/scen2c-daemon.log", "/tmp/rm133/frames/s2c/*.png (729)"]
+    },
+    "3_write_loss_regression_131b": {
+      "verdict": "UNVERIFIED (drag+close-200ms combo) + FINDING (immediate eviction degraded)",
+      "drag_component": "synthetic HID drag via /tmp/rm133/tools/pointer (CGEventSource .hidSystemState, events posted to .cgSessionEventTap): cursor movement verified (cursortest: 1191.98,95.36 -> 800,400) but daemon logged ZERO pointer/slot-drag diagnostics across 3 attempts -> daemon pointer tracking never recognized the synthetic press in current daemon state. Combo drag->close-200ms NOT exercised -> UNVERIFIED (reason: synthetic pointer press not recognized; project RM-INPUT probe binary path not exercised within time budget).",
+      "close_component": "AX press on AXCloseButton (pressclose 86344 1, err=0) closed fixture s1's window (app alive) at scen3 t≈2.8s: daemon logged reconcile WindowVanished + 'window write refused {reason: window #248134 no longer exists}' but NO eviction, NO reflow for 8s (scen3-frames.jsonl: Chrome/248433 static; video /tmp/rm133/vid/scen3.mov 10s).",
+      "finding": "FINDING (intermediate binary + current daemon AX state): app-alive window close leaves a dead tree entry; write path knows the window is gone but poll-driven immediate eviction does not fire. Compare scen2c same-day 10:36: app-terminate eviction + reflow completed in ≈1s. Daemon AX attach degraded over the session (TextEdit AXObserver attach failure 10:53 'window observation could not be established {fallback: sessionWindowSetPoll}'; 'AX window snapshot was invalidated' on every space switch since 10:36) - whether the owner's original daemon (pid 33334) would have shown this is unknown.",
+      "convergence": "after external activation bounce (TextEdit open/quit) the dead 248134 entry was evicted and the survivor filled 973x533 -> 973x1025 (orphan-fill converges via external re-enumeration trigger, not via the 1s poll).",
+      "assets": ["/tmp/rm133/scen3-frames.jsonl", "/tmp/rm133/scen3-daemon.log", "/tmp/rm133/vid/scen3.mov", "/tmp/rm133/scen3.pointer", "/tmp/rm133/dragtest.pointer"]
+    },
+    "4_split_handle_release_dual_path": {
+      "verdict": "SKIPPED (coordinator scope-fix: intermediate binary, ticket 04 in flight). Post-04 re-test required."
+    },
+    "5_drag_no_follow_adr0040": {
+      "verdict": "SKIPPED (coordinator scope-fix: intermediate binary, ticket 04 in flight). Post-04 re-test required."
+    },
+    "6_retarget": {
+      "verdict": "UNVERIFIED",
+      "attempt_1": "10:18 swap left + swap right with 0.55s gap > animation duration (≈0.47s per scen2 transition begun->landed) -> first swap landed before second fired; not a retarget. Chrome landed in 386-wide slot and parked (real min-width park behavior). Assets: /tmp/rm133/scen6-frames.jsonl, /tmp/rm133/scen6-daemon.log; vid/scen6.mov lost.",
+      "attempt_2_blocked": "owner actively using the desktop (new browser window 248648 adopted + focused at 11:03); running swaps/hotkeys would steal focus and rearrange the owner's live session -> stopped per desktop-exclusivity rule.",
+      "log_marker_for_future": "retarget semantics observable via 'layout transitions cancelled {reason}' / 'layout transition landed at its newest target' (fired once session-wide during owner space churn)"
+    },
+    "7_animation_disabled_config": {
+      "verdict": "SKIPPED (coordinator scope-fix). Config is read at daemon startup only (load_startup_document; no reload/watch); testing layoutTransitionAnimation=false requires a daemon restart which was forbidden. Post-ticket-04 re-test required: 关配置 instant、legacy 入口抽查."
+    }
+  },
+  "session_log_counts": {
+    "layout_transitions_begun": 54,
+    "layout_transitions_landed": 44,
+    "layout_transitions_cancelled": 0,
+    "layout_transition_landed_at_newest_target": 1,
+    "echo_absorbed_total": 77,
+    "echo_absorbed_matched": 61,
+    "echo_absorbed_tween_in_flight": 16,
+    "echo_mismatch_total": 136,
+    "echo_mismatch_note": "benign clusters: 248134 parked-clamp fight 41 (expected y1079 vs actual y31), 238570 1pt-rounding 33, owner window 248648 10; ZERO mismatches inside the item-2 tween window",
+    "pointer_slot_drag_lines": 0,
+    "native_drag_press_released": 23
+  },
+  "discipline": "w-diagnosing-bugs RED/GREEN: per-scenario feedback loops (60Hz CGWindowList sampler + ffmpeg/numpy pixel-judge scripts = the loop that can go red) built BEFORE running scenarios; hypothesis loops for fixture AX-deadness (FIFO-EOF hypothesis disproved by plain-stdin duds; daemon AX degradation supported by TextEdit observer attach failure); single-variable probes (axprobe per pid); UNVERIFIED items carry explicit reasons; no code changed.",
+  "videos_for_owner": [
+    "/tmp/rm133/vid/scen1b.mov (item 1: park-path stand-in flight + in-flight resize, 8s)",
+    "/tmp/rm133/vid/scen2c.mov (item 2: close-window reflow, real-app survivor, 12s)",
+    "/tmp/rm133/vid/scen3.mov (item 3: close with no immediate reflow - the finding, 10s)"
+  ],
+  "videos_lost": ["scen1.mov", "scen2.mov", "scen6.mov (recorder killed before screencapture async finalize; lesson: never kill screencapture, wait 60-90s after -V elapses)"],
+  "cleanup": {
+    "fixture_processes_killed": [86344, 99838, 28361, 28362, 28363, 12959, 12962],
+    "textedit": "quit, docs closed",
+    "helper_processes": "pgrep verified none left (sampler/pointer/fixture/screencapture all dead)",
+    "final_tree": "space 1: owner browser window 248648 slot0 911x1025 + Chrome 238570 slot1 973x1025; space 5 owner windows untouched; no dead entries, no parked leftovers",
+    "daemon_57700": "LEFT RUNNING per task constraint",
+    "videos": "stay in /tmp/rm133/, not committed"
+  }
+}
