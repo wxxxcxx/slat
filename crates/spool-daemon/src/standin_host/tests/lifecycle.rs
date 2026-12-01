@@ -1,0 +1,222 @@
+use super::super::EngineStandIns;
+use super::support::{Presenter, RecordingWriter, Runtime, managed, screenshot};
+use crate::snapshot_worker::SnapshotWorkerEvent;
+use spool_domain::{Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId};
+use std::cell::RefCell;
+use std::rc::Rc;
+
+#[test]
+fn late_events_from_an_older_generation_cannot_replace_the_current_snapshot() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let dismissed = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        dismissed,
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(60);
+    managed.present(
+        window_id,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+    managed.register_snapshot(
+        window_id,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let first_generation = managed.generation_for(window_id).unwrap();
+    managed.register_snapshot(
+        window_id,
+        SnapshotTarget {
+            target_aspect_ratio: 1.0,
+            best_capture_size: Size::new(500.0, 500.0),
+        },
+    );
+    let second_generation = managed.generation_for(window_id).unwrap();
+    assert!(second_generation > first_generation);
+
+    runtime.borrow().events.borrow_mut().extend([
+        SnapshotWorkerEvent::Ready {
+            window_id,
+            generation: first_generation,
+            screenshot: screenshot(1),
+        },
+        SnapshotWorkerEvent::Ready {
+            window_id,
+            generation: second_generation,
+            screenshot: screenshot(2),
+        },
+    ]);
+    managed.drain_events();
+
+    let events = presented.borrow();
+    assert_eq!(events.len(), 2, "initial present + only current generation");
+    assert_eq!(events[1].1, StandInContent::Snapshot(Some(screenshot(2))));
+}
+
+#[test]
+fn dismiss_invalidates_inflight_work_and_destroys_the_stand_in_exactly_once() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let dismissed = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        dismissed: dismissed.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(61);
+    managed.present(
+        window_id,
+        Rect::new(0.0, 0.0, 400.0, 200.0),
+        StandInContent::Snapshot(None),
+    );
+    managed.register_snapshot(
+        window_id,
+        SnapshotTarget {
+            target_aspect_ratio: 2.0,
+            best_capture_size: Size::new(800.0, 400.0),
+        },
+    );
+    let generation = managed.generation_for(window_id).unwrap();
+
+    managed.dismiss(window_id);
+    managed.dismiss(window_id);
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation,
+            screenshot: screenshot(9),
+        });
+    managed.drain_events();
+
+    assert_eq!(dismissed.borrow().as_slice(), &[window_id]);
+    assert_eq!(
+        presented.borrow().len(),
+        1,
+        "late frame must not resurrect a dismissed stand-in"
+    );
+    assert_eq!(
+        runtime.borrow().unregistered.borrow().as_slice(),
+        &[window_id]
+    );
+}
+
+#[test]
+fn space_switch_pauses_offscreen_snapshots_without_dismissing_and_resumes_with_fresh_capture() {
+    let presented = Rc::new(RefCell::new(Vec::new()));
+    let dismissed = Rc::new(RefCell::new(Vec::new()));
+    let presenter = Presenter {
+        events: presented.clone(),
+        dismissed: dismissed.clone(),
+        ..Presenter::default()
+    };
+    let runtime = Rc::new(RefCell::new(Runtime::default()));
+    let mut managed = managed(
+        Box::new(presenter),
+        Box::new(runtime.clone()),
+        Box::new(RecordingWriter::default()),
+    );
+    let window_id = WindowId(63);
+    let target = SnapshotTarget {
+        target_aspect_ratio: 2.0,
+        best_capture_size: Size::new(800.0, 400.0),
+    };
+    let rect = Rect::new(5.0, 6.0, 400.0, 200.0);
+
+    managed.present(window_id, rect, StandInContent::Snapshot(None));
+    managed.register_snapshot(window_id, target);
+    let initial_gen = managed.generation_for(window_id).unwrap();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation: initial_gen,
+            screenshot: screenshot(1),
+        });
+    managed.drain_events();
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(Some(screenshot(1))))
+    );
+
+    // Switch to another Space: stand-in must NOT be dismissed, but worker
+    // registration pauses and late events while invisible are ignored.
+    managed.set_visible_windows(&std::collections::BTreeSet::new());
+    assert!(dismissed.borrow().is_empty());
+    assert_eq!(
+        runtime.borrow().unregistered.borrow().as_slice(),
+        &[window_id]
+    );
+    let count_before_hidden = presented.borrow().len();
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation: initial_gen,
+            screenshot: screenshot(99),
+        });
+    managed.drain_events();
+    assert_eq!(presented.borrow().len(), count_before_hidden);
+
+    // Switch back to Space: existing stand-in keeps previous frame
+    // immediately, worker re-registers with a fresh generation, and the new
+    // screenshot replaces the previous frame.
+    managed.set_visible_windows(&std::collections::BTreeSet::from([window_id]));
+    let resumed_gen = managed.generation_for(window_id).unwrap();
+    assert!(resumed_gen > initial_gen);
+    assert_eq!(runtime.borrow().registrations.borrow().len(), 2);
+    assert!(dismissed.borrow().is_empty());
+
+    managed.present(window_id, rect, StandInContent::Snapshot(None));
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(None)),
+        "existing stand-in window keeps its previous frame without re-decoding"
+    );
+
+    runtime
+        .borrow()
+        .events
+        .borrow_mut()
+        .push(SnapshotWorkerEvent::Ready {
+            window_id,
+            generation: resumed_gen,
+            screenshot: screenshot(2),
+        });
+    managed.drain_events();
+    assert_eq!(
+        presented
+            .borrow()
+            .last()
+            .map(|(_, content)| content.clone()),
+        Some(StandInContent::Snapshot(Some(screenshot(2))))
+    );
+    assert!(dismissed.borrow().is_empty());
+}

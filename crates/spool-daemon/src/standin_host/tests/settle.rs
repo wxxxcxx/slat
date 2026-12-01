@@ -1,0 +1,296 @@
+use super::super::{EngineStandIns, ManagedStandIns};
+use super::support::{Presenter, RecordingDiagnostics, RecordingWriter, Runtime, screenshot};
+use spool_domain::{
+    LiveWindow, Point, ProcessId, Rect, SpaceId, StandInContent, StandInLanding, StandInPresenter,
+    StandInWrite, Window, WindowId, WindowLayer,
+};
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::rc::Rc;
+
+const COVER: Rect = Rect::new(100.0, 100.0, 400.0, 200.0);
+
+fn live_window(id: WindowId, frame: Rect) -> LiveWindow {
+    LiveWindow {
+        window: Window {
+            id,
+            pid: ProcessId(7),
+            app_name: Some("app".into()),
+            layer: WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: None,
+        },
+        frame: Some(frame),
+        title: None,
+        subrole: None,
+        identifier: None,
+        has_titlebar: true,
+        is_movable: true,
+        is_resizable: true,
+        is_minimized: false,
+        is_full_screen: false,
+        is_hidden: false,
+    }
+}
+
+fn scripted_state(window: Option<LiveWindow>) -> spool_testkit::ScriptedDesktopState {
+    let mut state = spool_testkit::ScriptedDesktopState::default();
+    if let Some(window) = window {
+        state.windows.push(window);
+    }
+    state
+}
+
+/// `(wrapper, dismissed window ids, presented events)`
+type SettleFixture = (
+    ManagedStandIns,
+    Rc<RefCell<Vec<WindowId>>>,
+    Rc<RefCell<Vec<(WindowId, StandInContent)>>>,
+);
+
+fn settle_fixture(desktop: &spool_testkit::ScriptedDesktop, presenter: Presenter) -> SettleFixture {
+    let dismissed = presenter.dismissed.clone();
+    let events = presenter.events.clone();
+    let managed = ManagedStandIns::new(
+        Box::new(presenter),
+        Box::new(Rc::new(RefCell::new(Runtime::default()))),
+        Box::new(RecordingWriter::default()),
+        Box::new(desktop.clone()),
+        Box::new(desktop.clone()),
+        Box::new(RecordingDiagnostics::default()),
+    );
+    (managed, dismissed, events)
+}
+
+#[test]
+fn settle_hides_the_cover_only_when_every_live_fact_says_the_window_is_there() {
+    let window_id = WindowId(80);
+    let desktop =
+        spool_testkit::ScriptedDesktop::new(scripted_state(Some(live_window(window_id, COVER))));
+    let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
+
+    managed.present(
+        window_id,
+        COVER,
+        StandInContent::Snapshot(Some(screenshot(5))),
+    );
+    assert_eq!(
+        EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+        StandInLanding::Hide,
+        "a visible, unminimized, unclipped window at the target lets the cover go"
+    );
+
+    assert_eq!(*dismissed.borrow(), vec![window_id]);
+    assert_eq!(events.borrow().len(), 1, "settle-hide never re-presents");
+    assert_eq!(managed.standin_content(window_id), None);
+    assert!(managed.presented_windows().is_empty());
+}
+
+/// One disagreeing fact keeps the cover; the same fixture drains to `Hide`
+/// once the fact is fixed, so the test pins the fact and not the plumbing.
+#[test]
+fn settle_keeps_the_cover_when_any_live_fact_says_the_window_cannot_be_shown() {
+    let window_id = WindowId(81);
+    type Mutation = Box<dyn Fn(&mut spool_testkit::ScriptedDesktopState)>;
+    let cases: Vec<(&str, StandInWrite, Mutation)> = vec![
+        (
+            "window minimized",
+            StandInWrite::Written,
+            Box::new(|state| {
+                state.windows[0].is_minimized = true;
+            }),
+        ),
+        (
+            "window hidden",
+            StandInWrite::Written,
+            Box::new(|state| {
+                state.windows[0].is_hidden = true;
+            }),
+        ),
+        (
+            "live frame disagrees with the target",
+            StandInWrite::Written,
+            Box::new(|state| state.windows[0].frame = Some(Rect::new(0.0, 0.0, 10.0, 10.0))),
+        ),
+        (
+            "live frame unreadable",
+            StandInWrite::Written,
+            Box::new(|state| state.windows[0].frame = None),
+        ),
+        (
+            "live window absent",
+            StandInWrite::Written,
+            Box::new(|state| state.windows.clear()),
+        ),
+        (
+            "live window read fails",
+            StandInWrite::Written,
+            Box::new(move |state| {
+                state.unreadable_live_windows.insert(window_id);
+            }),
+        ),
+        (
+            "Space membership read fails",
+            StandInWrite::Written,
+            Box::new(move |state| {
+                state.unreadable_window_spaces.insert(window_id);
+            }),
+        ),
+        (
+            "target Space is not visible",
+            StandInWrite::Written,
+            Box::new(|state| {
+                state.window_spaces.insert(WindowId(81), vec![SpaceId(2)]);
+            }),
+        ),
+        (
+            "live frame moved off the target",
+            StandInWrite::Written,
+            Box::new(|state| {
+                let far = Rect::new(5000.0, 5000.0, 400.0, 200.0);
+                state.windows[0].frame = Some(far);
+            }),
+        ),
+        (
+            "write rejected",
+            StandInWrite::Rejected,
+            Box::new(|_state| {}),
+        ),
+        (
+            "write clamped",
+            StandInWrite::ApplicationClamped,
+            Box::new(|_state| {}),
+        ),
+    ];
+
+    for (name, write, mutate) in cases {
+        let mut state = scripted_state(Some(live_window(window_id, COVER)));
+        state.window_spaces.insert(window_id, vec![SpaceId(1)]);
+        mutate(&mut state);
+        let desktop = spool_testkit::ScriptedDesktop::new(state);
+        let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
+        managed.present(
+            window_id,
+            COVER,
+            StandInContent::Snapshot(Some(screenshot(6))),
+        );
+
+        assert_eq!(
+            EngineStandIns::settle(&mut managed, window_id, write),
+            StandInLanding::KeepShown,
+            "`{name}` must keep the cover up"
+        );
+        assert!(
+            dismissed.borrow().is_empty(),
+            "`{name}`: presenter.dismiss must not run"
+        );
+        assert_eq!(
+            events.borrow().len(),
+            1,
+            "`{name}`: keeping the cover must not re-present (rebuild) it"
+        );
+        assert_eq!(
+            managed.standin_content(window_id),
+            Some(StandInContent::Snapshot(Some(screenshot(6)))),
+            "`{name}`: the cached cover content stays available"
+        );
+        assert_eq!(managed.presented_windows(), vec![window_id]);
+    }
+}
+
+/// The off-screen case needs the target itself to move, not just the live
+/// frame: the frame visibility test uses the presentation target.
+#[test]
+fn a_target_the_live_window_does_not_occupy_keeps_the_cover() {
+    let window_id = WindowId(82);
+    let far = Rect::new(5000.0, 5000.0, 400.0, 200.0);
+    let state = scripted_state(Some(live_window(window_id, far)));
+    let desktop = spool_testkit::ScriptedDesktop::new(state);
+    let (mut managed, dismissed, _events) = settle_fixture(&desktop, Presenter::default());
+    managed.present(window_id, far, StandInContent::Snapshot(None));
+
+    assert_eq!(
+        EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+        StandInLanding::KeepShown
+    );
+    assert!(dismissed.borrow().is_empty());
+}
+
+#[test]
+fn settling_a_window_that_is_not_presented_is_a_no_op() {
+    let desktop = spool_testkit::ScriptedDesktop::default();
+    let (mut managed, dismissed, events) = settle_fixture(&desktop, Presenter::default());
+
+    assert_eq!(
+        EngineStandIns::settle(&mut managed, WindowId(83), StandInWrite::Written),
+        StandInLanding::Hide,
+        "nothing is on screen, so there is nothing left to keep"
+    );
+    assert!(dismissed.borrow().is_empty());
+    assert!(events.borrow().is_empty());
+}
+
+/// A `Hidden` proxy is resident but absent from every fact that decides
+/// visibility or clicks (ADR-0038 §5): `presented_windows`,
+/// `presented_standins`, `stand_in_at` and the Space reconciliation set all
+/// read the presentation set, and the inventory is the only place the
+/// resident proxy still appears.
+#[test]
+fn a_hidden_proxy_is_resident_but_present_nowhere_else() {
+    let window_id = WindowId(84);
+    let desktop =
+        spool_testkit::ScriptedDesktop::new(scripted_state(Some(live_window(window_id, COVER))));
+    let presenter = Presenter::default();
+    let proxies = presenter.proxies.clone();
+    let (mut managed, _dismissed, _events) = settle_fixture(&desktop, presenter);
+
+    managed.present(
+        window_id,
+        COVER,
+        StandInContent::Snapshot(Some(screenshot(7))),
+    );
+    let rect = managed.stand_in_rect(window_id).expect("presented rect");
+    assert_eq!(managed.presented_windows(), vec![window_id]);
+    assert_eq!(
+        managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
+        Some(window_id)
+    );
+    assert_eq!(EngineStandIns::proxy_inventory(&managed).shown, 1);
+
+    // Settling by live facts hides the proxy but keeps it resident; the
+    // fake presenter models that by clearing presence, not existence.
+    assert_eq!(
+        EngineStandIns::settle(&mut managed, window_id, StandInWrite::Written),
+        StandInLanding::Hide
+    );
+    assert!(proxies.borrow().contains_key(&window_id));
+
+    assert!(managed.presented_windows().is_empty());
+    assert!(managed.presented_standins().is_empty());
+    assert!(managed.stand_in_rect(window_id).is_none());
+    assert_eq!(
+        managed.stand_in_at(Point::new(rect.origin.x + 1.0, rect.origin.y + 1.0)),
+        None,
+        "a hidden proxy must not win the stand-in hit test"
+    );
+    let inventory = EngineStandIns::proxy_inventory(&managed);
+    assert_eq!(
+        inventory.resident, 1,
+        "the proxy is still resident; only its presentation is gone"
+    );
+    assert_eq!(inventory.shown, 0);
+    assert!(
+        inventory.proxies.iter().all(|proxy| !proxy.shown),
+        "per-proxy state must agree with the count"
+    );
+
+    // The Space reconciliation set is `presented_standins`, which is empty:
+    // a hidden proxy is never rebuilt or re-bound from here.
+    let reconciliation: BTreeSet<WindowId> = managed
+        .presented_standins()
+        .into_iter()
+        .map(|(window_id, _)| window_id)
+        .collect();
+    assert!(reconciliation.is_empty());
+}

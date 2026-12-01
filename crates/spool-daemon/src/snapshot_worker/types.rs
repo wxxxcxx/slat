@@ -1,0 +1,108 @@
+use spool_domain::{Rect, SnapshotTarget, WindowId, WindowScreenshot};
+
+#[derive(Debug, Clone)]
+pub(crate) struct RefreshTarget {
+    pub(super) window_id: WindowId,
+    pub(super) target: SnapshotTarget,
+    pub(super) generation: u64,
+    pub(super) last_captured_ratio: Option<f64>,
+    pub(super) resized_ratio: Option<f64>,
+    pub(super) resize_requested: bool,
+    /// Whether this deferral episode was already diagnosed, so a grace period
+    /// spanning several refreshes leaves one record instead of one per tick.
+    pub(super) deferred_reported: bool,
+    pub(super) title: Option<String>,
+}
+
+impl RefreshTarget {
+    #[cfg(test)]
+    pub(crate) fn new(
+        window_id: WindowId,
+        _proxy_rect: spool_domain::Rect,
+        generation: u64,
+        best_capture_size: spool_domain::Size,
+    ) -> Self {
+        let target = SnapshotTarget {
+            target_aspect_ratio: if best_capture_size.height > 0.0 {
+                best_capture_size.width / best_capture_size.height
+            } else {
+                1.0
+            },
+            best_capture_size,
+        };
+        Self::with_target(window_id, generation, target)
+    }
+
+    pub(super) fn with_target(
+        window_id: WindowId,
+        generation: u64,
+        target: SnapshotTarget,
+    ) -> Self {
+        Self {
+            window_id,
+            target,
+            generation,
+            last_captured_ratio: None,
+            resized_ratio: None,
+            resize_requested: false,
+            deferred_reported: false,
+            title: None,
+        }
+    }
+}
+
+/// What happened to a worker's resize request. The engine loop answers every
+/// `ResizeRequest` with one of these; a skipped write is never `Completed`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum ResizeCompletion {
+    /// The park write was issued; the worker may capture the new geometry.
+    Completed,
+    /// The window's frame is owned by another action, so nothing was written.
+    /// The old ratio stays and the next refresh asks again rather than
+    /// treating the skipped write as reached (ADR-0032 constraint 3).
+    Deferred,
+    /// The park write was issued but the platform refused it.
+    Refused(String),
+}
+
+#[derive(Debug, Clone)]
+pub(crate) enum SnapshotWorkerEvent {
+    ResizeRequest {
+        window_id: WindowId,
+        generation: u64,
+        frame: Rect,
+    },
+    Ready {
+        window_id: WindowId,
+        generation: u64,
+        screenshot: WindowScreenshot,
+    },
+    PermissionDenied {
+        window_id: WindowId,
+        generation: u64,
+    },
+    Unavailable {
+        window_id: WindowId,
+        generation: u64,
+    },
+}
+
+impl SnapshotWorkerEvent {
+    pub(crate) fn window_id(&self) -> WindowId {
+        match self {
+            Self::ResizeRequest { window_id, .. }
+            | Self::Ready { window_id, .. }
+            | Self::PermissionDenied { window_id, .. }
+            | Self::Unavailable { window_id, .. } => *window_id,
+        }
+    }
+
+    pub(crate) fn generation(&self) -> u64 {
+        match self {
+            Self::ResizeRequest { generation, .. }
+            | Self::Ready { generation, .. }
+            | Self::PermissionDenied { generation, .. }
+            | Self::Unavailable { generation, .. } => *generation,
+        }
+    }
+}

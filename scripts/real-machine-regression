@@ -815,14 +815,10 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
     PathAreaRule("crates/spool-daemon/src/engine_host.rs", ("engine",)),
     PathAreaRule("crates/spool-daemon/src/engine_host/", ("engine",)),
     PathAreaRule("crates/spool-daemon/src/engine_loop.rs", ("engine", "perf")),
-    PathAreaRule(
-        "crates/spool-daemon/src/snapshot_worker.rs", ("engine", "capture", "space")
-    ),
-    PathAreaRule("crates/spool-daemon/src/hotkey_router.rs", ("input",)),
+    PathAreaRule("crates/spool-daemon/src/snapshot_worker/", ("engine", "capture", "space")),
+    PathAreaRule("crates/spool-daemon/src/hotkey_router/", ("input",)),
     PathAreaRule("crates/spool-daemon/src/profile_store.rs", ("config", "engine")),
-    PathAreaRule(
-        "crates/spool-daemon/src/standin_host.rs", ("capture", "presentation")
-    ),
+    PathAreaRule("crates/spool-daemon/src/standin_host/", ("capture", "presentation")),
     PathAreaRule("crates/spool-daemon/src/level_dispatch.rs", ("engine", "focus")),
     PathAreaRule("crates/spool-daemon/src/debug_seam.rs", ("engine", "perf")),
     PathAreaRule("crates/spool-daemon/src/lib.rs", DAEMON_AREAS),

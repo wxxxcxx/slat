@@ -1,0 +1,99 @@
+use spool_domain::{DisplayTarget, HotkeyCommand, KeyBinding, LayoutRatioAction, SpaceTarget};
+use spool_ipc::{RPCMethod, RPCRequest};
+use std::collections::HashMap;
+
+pub(crate) fn request_for_binding(binding: KeyBinding, id: impl Into<String>) -> RPCRequest {
+    let (method, params) = match binding.command {
+        HotkeyCommand::Reconcile => (RPCMethod::Reconcile, None),
+        HotkeyCommand::Focus(command) => (
+            RPCMethod::Focus,
+            Some(HashMap::from([(
+                "direction".into(),
+                command.as_str().into(),
+            )])),
+        ),
+        HotkeyCommand::ToggleTiling => (RPCMethod::Toggle, None),
+        HotkeyCommand::ToggleWindowLayer => (RPCMethod::ToggleFloating, None),
+        HotkeyCommand::Quit => (RPCMethod::Quit, None),
+        HotkeyCommand::Swap(direction) => (
+            RPCMethod::Layout,
+            Some(HashMap::from([
+                (
+                    "operation".into(),
+                    crate::DIRECTIONAL_HOTKEY_OPERATION.into(),
+                ),
+                ("direction".into(), direction.as_str().into()),
+            ])),
+        ),
+        HotkeyCommand::InsertFirst => (
+            RPCMethod::Layout,
+            Some(HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("edge".into(), "first".into()),
+            ])),
+        ),
+        HotkeyCommand::InsertLast => (
+            RPCMethod::Layout,
+            Some(HashMap::from([
+                ("operation".into(), "insert".into()),
+                ("edge".into(), "last".into()),
+            ])),
+        ),
+        HotkeyCommand::SwitchSpace(target) => {
+            (RPCMethod::SwitchSpace, Some(space_target_params(target)))
+        }
+        HotkeyCommand::MoveContainerToSpace { target, follow } => {
+            let mut params = space_target_params(target);
+            if follow {
+                params.insert("follow".into(), "true".into());
+            }
+            (RPCMethod::MoveContainerToSpace, Some(params))
+        }
+        HotkeyCommand::FocusDisplay(target) => {
+            (RPCMethod::FocusDisplay, Some(display_target_params(target)))
+        }
+        HotkeyCommand::MoveContainerToDisplay { target, follow } => {
+            let mut params = display_target_params(target);
+            if follow {
+                params.insert("follow".into(), "true".into());
+            }
+            (RPCMethod::MoveContainerToDisplay, Some(params))
+        }
+        HotkeyCommand::Maximize => (RPCMethod::Maximize, None),
+        HotkeyCommand::LayoutRatio(action) => (
+            RPCMethod::Layout,
+            Some(HashMap::from([(
+                "operation".into(),
+                ratio_operation(action).into(),
+            )])),
+        ),
+    };
+    let mut request = RPCRequest::with_method(id, method);
+    request.params = params;
+    request
+}
+
+fn ratio_operation(action: LayoutRatioAction) -> &'static str {
+    match action {
+        LayoutRatioAction::Cycle => crate::RATIO_CYCLE_OPERATION,
+        LayoutRatioAction::Grow => crate::RATIO_GROW_OPERATION,
+        LayoutRatioAction::Shrink => crate::RATIO_SHRINK_OPERATION,
+    }
+}
+
+fn space_target_params(target: SpaceTarget) -> HashMap<String, String> {
+    match target {
+        SpaceTarget::Step(step) => HashMap::from([("direction".into(), step.as_str().into())]),
+        SpaceTarget::Id(space) => HashMap::from([("spaceId".into(), space.0.to_string())]),
+        SpaceTarget::Index(index) => HashMap::from([("index".into(), index.to_string())]),
+    }
+}
+
+fn display_target_params(target: DisplayTarget) -> HashMap<String, String> {
+    match target {
+        DisplayTarget::Direction(direction) => {
+            HashMap::from([("direction".into(), direction.as_str().into())])
+        }
+        DisplayTarget::Id(display) => HashMap::from([("displayId".into(), display.0)]),
+    }
+}

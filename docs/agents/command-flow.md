@@ -48,7 +48,7 @@ Important distinctions:
 crates/spool-config/resources/default.toml
   -> crates/spool-config/src/parse.rs
   -> crates/spool-domain/src/keybinding.rs        # action validation + typed HotkeyCommand
-  -> crates/spool-daemon/src/hotkey_router.rs     # HotkeyCommand -> internal RPCRequest
+  -> crates/spool-daemon/src/hotkey_router/       # HotkeyCommand -> internal RPCRequest
   -> async MainThreadInput::Hotkey / MainThreadInput::Rpc
   -> Engine Loop drain
   -> crates/spool-daemon/src/lib.rs               # internal directionalHotkey request

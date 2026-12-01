@@ -1,0 +1,89 @@
+use super::runtime::SnapshotRuntime;
+use spool_domain::{
+    DiagnosticsReporting, DisplayAndSpaceReading, Rect, SnapshotTarget, StandIn, StandInPresenter,
+    WindowId, WindowReading, WindowWriting,
+};
+use std::collections::{BTreeMap, BTreeSet};
+
+pub(crate) struct ManagedStandIns {
+    pub(super) presenter: Box<dyn StandInPresenter>,
+    pub(super) snapshots: Box<dyn SnapshotRuntime>,
+    pub(super) writer: Box<dyn WindowWriting>,
+    /// Live window facts for the landing decision (`settle`). Read failures
+    /// keep the cover up, so no fact is ever inferred from absence.
+    pub(super) window_reading: Box<dyn WindowReading>,
+    /// Display and Space facts for the landing decision.
+    pub(super) display_reading: Box<dyn DisplayAndSpaceReading>,
+    pub(super) presented_rects: BTreeMap<WindowId, Rect>,
+    pub(super) snapshot_targets: BTreeMap<WindowId, (u64, SnapshotTarget)>,
+    pub(super) active_worker_targets: BTreeSet<WindowId>,
+    pub(super) visible_windows: BTreeSet<WindowId>,
+    pub(super) last_screenshots: BTreeMap<WindowId, spool_domain::WindowScreenshot>,
+    pub(super) next_generation: u64,
+    /// Windows whose stand-in must not order front while a control action's
+    /// grace period is open. Their rects and screenshots are still tracked so
+    /// the cover reappears unchanged if the action fails.
+    pub(super) control_grace: BTreeSet<WindowId>,
+    /// The same suppression for windows a layout transition animates
+    /// (ADR-0041): the timeline's per-tick drift must not park the parked
+    /// real window mid-animation. A separate owner from the drag set.
+    pub(super) transition_resize_parking_suppressed: BTreeSet<WindowId>,
+    /// The `standin-space` diagnostic sink for suppressed parking and other
+    /// presentation decisions this wrapper makes on the engine's behalf.
+    pub(super) diagnostics: Box<dyn DiagnosticsReporting>,
+}
+
+impl ManagedStandIns {
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn new(
+        presenter: Box<dyn StandInPresenter>,
+        snapshots: Box<dyn SnapshotRuntime>,
+        writer: Box<dyn WindowWriting>,
+        window_reading: Box<dyn WindowReading>,
+        display_reading: Box<dyn DisplayAndSpaceReading>,
+        diagnostics: Box<dyn DiagnosticsReporting>,
+    ) -> Self {
+        Self {
+            presenter,
+            snapshots,
+            writer,
+            window_reading,
+            display_reading,
+            presented_rects: BTreeMap::new(),
+            snapshot_targets: BTreeMap::new(),
+            active_worker_targets: BTreeSet::new(),
+            visible_windows: BTreeSet::new(),
+            last_screenshots: BTreeMap::new(),
+            next_generation: 0,
+            control_grace: BTreeSet::new(),
+            transition_resize_parking_suppressed: BTreeSet::new(),
+            diagnostics,
+        }
+    }
+
+    pub(super) fn next_generation(&mut self) -> u64 {
+        self.next_generation = self.next_generation.wrapping_add(1).max(1);
+        self.next_generation
+    }
+
+    /// Drop every fact this wrapper keeps about one presentation. Returns
+    /// whether a stand-in was actually presented and therefore needs the
+    /// presenter to take it off screen.
+    ///
+    /// Shared by `dismiss` (the object is gone, moved Space, paused or shut
+    /// down) and `settle`'s `Hide` branch (the real window is provably there).
+    pub(super) fn forget_presentation(&mut self, stand_in: StandIn) -> bool {
+        self.unregister_snapshot(stand_in);
+        self.last_screenshots.remove(&stand_in);
+        self.visible_windows.remove(&stand_in);
+        self.control_grace.remove(&stand_in);
+        self.presented_rects.remove(&stand_in).is_some()
+    }
+
+    #[cfg(test)]
+    pub(super) fn generation_for(&self, window_id: WindowId) -> Option<u64> {
+        self.snapshot_targets
+            .get(&window_id)
+            .map(|(generation, _)| *generation)
+    }
+}
