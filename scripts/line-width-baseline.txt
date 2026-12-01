@@ -2,11 +2,6 @@
 # Per-file count of existing lines over 120 chars, only-shrink semantics:
 # a file may never hold more over-wide lines than recorded; wrap new lines.
 
-crates/spool-cli/src/dump.rs 1
-crates/spool-cli/src/lib.rs 10
-crates/spool-cli/src/status.rs 1
-crates/spool-config/src/files.rs 2
-crates/spool-config/src/parse.rs 10
 crates/spool-daemon/src/engine_host/tests.rs 1
 crates/spool-platform/src/bin/spool-system-probe.rs 9
 crates/spool-platform/src/bin/spool_system_probe/display_migration.rs 5
