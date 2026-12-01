@@ -2,7 +2,3 @@
 # Only-shrink semantics: a file may never exceed its recorded line count;
 # when a file shrinks, lower its entry.
 
-crates/spool-cli/src/lib.rs 1443
-crates/spool-daemon/src/engine_host.rs 345
-crates/spool-daemon/src/lib.rs 2473
-crates/spool-testkit/src/lib.rs 775
