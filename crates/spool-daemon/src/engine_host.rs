@@ -19,7 +19,6 @@ mod hover;
 mod interaction;
 mod layout;
 mod maximize;
-mod maximize_exit;
 mod membership;
 mod presentation;
 mod reconcile;
@@ -46,11 +45,9 @@ use appeared::{
     frames_close,
 };
 pub(crate) use diagnostics::FileDiagnostics;
-use diagnostics_report::{
-    FOCUS_UNREADABLE_MESSAGE, INVISIBLE_AX_FOCUS_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE,
-};
+use diagnostics_report::{FOCUS_UNREADABLE_MESSAGE, WINDOW_LIMITS_UNAVAILABLE_MESSAGE};
 use drag_gate::{DragGateProducer, DragGateProducers, NativePress};
-use echo::{EchoDecision, LAYOUT_GEOMETRY_ECHO_BURST, LayoutGeometryEcho};
+use echo::{EchoDecision, LayoutGeometryEcho};
 use execute::ActivationSpaceOrigin;
 pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};

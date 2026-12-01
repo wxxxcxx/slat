@@ -54,7 +54,7 @@ where
             .mark_dirty(spool_domain::DirtyReason::LayoutFactsUnreadable);
     }
 
-    pub(super) fn exit_maximize(&mut self) -> EngineCommandResult {
+    pub(in crate::engine_host) fn exit_maximize(&mut self) -> EngineCommandResult {
         let Some(space) = self.engine.current_space() else {
             return EngineCommandResult::Maximized {
                 outcome: MaximizeOutcome::Unsupported,
@@ -79,13 +79,15 @@ where
     /// The result names what this pass achieved per Space instead of a single
     /// aggregate flag: one Space's success must never imply another Space's
     /// pending exit is done (ADR-0032 constraint 3).
-    pub(super) fn exit_maximize_in_all_spaces(&mut self) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
+    pub(in crate::engine_host) fn exit_maximize_in_all_spaces(
+        &mut self,
+    ) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
         self.exit_maximize_in_spaces(self.engine.maximizing_spaces())
     }
 
     /// One lifecycle exit pass over exactly `spaces`. A `Deferred` Space still
     /// owes its exit; every other entry is resolved.
-    pub(super) fn exit_maximize_in_spaces(
+    pub(in crate::engine_host) fn exit_maximize_in_spaces(
         &mut self,
         spaces: impl IntoIterator<Item = SpaceId>,
     ) -> BTreeMap<SpaceId, MaximizeExitAttempt> {
@@ -98,7 +100,7 @@ where
     /// Ends Maximize for one Known Space and restores its target and parked
     /// neighbours. The caller owns whether this Space is current: lifecycle
     /// exits may target a display that just disappeared.
-    pub(super) fn exit_maximize_in_space(
+    pub(in crate::engine_host) fn exit_maximize_in_space(
         &mut self,
         space: spool_domain::SpaceId,
     ) -> MaximizeExitAttempt {
@@ -186,7 +188,7 @@ where
     /// all describe container geometry the maximized window covers (ADR-0023,
     /// ADR-0029). The state is per Known Space, so other Spaces and displays
     /// keep their own presentation.
-    pub(super) fn space_is_maximizing(&self, space: spool_domain::SpaceId) -> bool {
+    pub(in crate::engine_host) fn space_is_maximizing(&self, space: spool_domain::SpaceId) -> bool {
         self.engine.maximize_for_space(space).is_some()
     }
 }

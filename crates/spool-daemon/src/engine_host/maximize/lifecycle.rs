@@ -1,21 +1,21 @@
 use super::*;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(super) struct MaximizeExitTriggers {
+pub(in crate::engine_host) struct MaximizeExitTriggers {
     /// Spaces that held transient Maximize state when the display topology
     /// changed and still owe that lifecycle exit. Snapshotting the set at the
     /// trigger keeps the intent scoped to the state it was created for: a
     /// Maximize the user enters afterwards is never a member (ADR-0032
     /// constraint 2).
-    pub(super) pending_spaces: BTreeSet<SpaceId>,
+    pub(in crate::engine_host) pending_spaces: BTreeSet<SpaceId>,
     /// Spaces whose deferred exit has already been diagnosed, so retrying on
     /// every dirty tick does not repeat the same event.
-    pub(super) reported_failures: BTreeSet<SpaceId>,
+    pub(in crate::engine_host) reported_failures: BTreeSet<SpaceId>,
 }
 
 /// What one lifecycle exit attempt achieved for a Space.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) enum MaximizeExitAttempt {
+pub(in crate::engine_host) enum MaximizeExitAttempt {
     /// Maximize ended and its parked neighbours were restored.
     Exited,
     /// The Space no longer holds transient Maximize state; nothing to retry.
@@ -26,7 +26,7 @@ pub(super) enum MaximizeExitAttempt {
 }
 
 impl MaximizeExitAttempt {
-    pub(super) fn exited(&self) -> bool {
+    pub(in crate::engine_host) fn exited(&self) -> bool {
         matches!(self, Self::Exited)
     }
 }
@@ -187,7 +187,7 @@ where
         }
     }
 
-    pub(super) fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
+    pub(in crate::engine_host) fn apply_maximize_layout_for(&mut self, display: &DisplayInfo) {
         self.settle_pending_maximize_standins();
         let writer = InteractiveWindowWriter(&self.writer);
         let writer = standin_controls::ControlGraceWriter::new(&writer, self.controls.pending());
@@ -227,7 +227,7 @@ where
     /// AX snapshot is invalidated. A cover whose target cannot show the real
     /// window (another Space, minimized, off screen, unreadable) stays up and
     /// is retried on the next tick with the pass's newest write outcome.
-    pub(super) fn settle_pending_maximize_standins(&mut self) {
+    pub(in crate::engine_host) fn settle_pending_maximize_standins(&mut self) {
         let pending = std::mem::take(&mut self.pending_maximize_standin_settle);
         for (window_id, write) in pending {
             if EngineStandIns::settle(self.standins.as_mut(), window_id, write)
@@ -248,7 +248,7 @@ where
     /// resolved to its `SnapshotProxy` presentation up front. That parks the
     /// real window behind a cover before it is ever written to the target
     /// frame, instead of placing it and moving it offscreen on the next pass.
-    pub(super) fn maximize_exit_placements(
+    pub(in crate::engine_host) fn maximize_exit_placements(
         &self,
         space: spool_domain::SpaceId,
         exit: &spool_domain::MaximizeExit,
