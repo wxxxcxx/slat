@@ -1,0 +1,15 @@
+//! Backdrop state resolution.
+//!
+//! The backdrop is a status indicator, not a per-window decoration: a surface
+//! exists only while its window carries a state. This module turns the engine
+//! facts the daemon already owns (focus owner, Slot Drag, Split Handle drag,
+//! maximize) into at most one surface per window plus one split-resize region.
+
+mod surfaces;
+#[cfg(test)]
+mod tests;
+
+pub use surfaces::{
+    BackdropCandidates, BackdropPresenting, BackdropRouting, BackdropSurface, BackdropSurfaceKey,
+    backdrop_surfaces, route_backdrop_surfaces, surface_window,
+};
