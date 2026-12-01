@@ -130,7 +130,7 @@ owner 2026-11-27 的最终选择是：**最大化窗口不再铺满整个 `visib
 
 ### 代码接缝
 
-- `StandInWindow` / `SystemStandInPresenter`（`crates/spool-platform/src/system_standin.rs:92-109`、`:231-241`）抽出通用 Proxy：懒创建、`Hidden`/`Shown`、属性更新与退休分开；`ManagedStandIns`（`crates/spool-daemon/src/standin_host.rs:50-56`、`:151-176`）必须区分「代理存在」与「当前 `Shown`」，否则 `stand_in_at` 会命中不可见代理。
+- `StandInWindow` / `SystemStandInPresenter`（`crates/spool-platform/src/system_standin.rs:92-109`、`:231-241`）抽出通用 Proxy：懒创建、`Hidden`/`Shown`、属性更新与退休分开；`ManagedStandIns`（`crates/spool-daemon/src/standin_host/traits.rs:7-13`、`managed.rs:26-45`）必须区分「代理存在」与「当前 `Shown`」，否则 `stand_in_at` 会命中不可见代理。
 - `SystemBackdrop` 与 `OverlayWindow` 的常驻部分合并成 Underlay；`route_backdrop_surfaces`（`crates/spool-domain/src/backdrop.rs:170-184`）、`LevelDispatchBackdrop`（`crates/spool-daemon/src/level_dispatch.rs:73-120`）与 `present_overlay_surfaces`（`crates/spool-platform/src/system_interaction.rs:359-375`）的路由要跟着改，不能留两套绘制。
 - `input_shape` 目前装在 Floating overlay 上（`crates/spool-platform/src/input_shape.rs:1-9`、`crates/spool-platform/src/overlay.rs:240-275`），需验证同一私有形状能否装到 `BelowNormal` 窗口；不能假设层级无关就等于命中行为相同。
 - `maximized` 的 `PlaceRealWindow(screen_bounds)`（`crates/spool-domain/src/layout.rs:1180`）与 `apply_maximize_layout_for` 传入的 `display.visible_frame`（`crates/spool-daemon/src/engine_host.rs:1197`）是 ring 的几何入口。

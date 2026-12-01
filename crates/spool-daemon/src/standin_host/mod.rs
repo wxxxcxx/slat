@@ -9,5 +9,6 @@ mod tests;
 mod traits;
 
 pub(crate) use managed::ManagedStandIns;
+#[cfg(test)]
 pub(crate) use runtime::SnapshotRuntime;
 pub(crate) use traits::EngineStandIns;
