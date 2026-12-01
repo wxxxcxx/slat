@@ -341,7 +341,7 @@ mod engine_loop;
 mod focus_display_probes;
 #[path = "spool_system_probe/focus_floating.rs"]
 mod focus_floating_probes;
-#[path = "spool_system_probe/hotkeys.rs"]
+#[path = "spool_system_probe/hotkeys/mod.rs"]
 mod hotkey_probes;
 #[path = "spool_system_probe/interaction.rs"]
 mod interaction_probes;
