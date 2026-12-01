@@ -11,7 +11,7 @@ struct VisibleSpaceSync {
 /// scheduling a membership retry are two separate questions (ADR-0032
 /// constraint 3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum ReconcileSyncOutcome {
+pub(in crate::engine_host) enum ReconcileSyncOutcome {
     /// Every fact the pass needed was readable. Only this outcome is a
     /// completed reconcile.
     Complete,
@@ -26,7 +26,7 @@ pub(super) enum ReconcileSyncOutcome {
 }
 
 impl ReconcileSyncOutcome {
-    pub(super) fn is_complete(self) -> bool {
+    pub(in crate::engine_host) fn is_complete(self) -> bool {
         matches!(self, Self::Complete)
     }
 
@@ -45,7 +45,7 @@ where
     /// a retry mark for the next engine loop. `origin` is the layout pass's
     /// fact data: Manual Reconcile and display reflow animate their changed
     /// windows, every other reconcile keeps the instant semantics.
-    pub(super) fn sync_windows(
+    pub(in crate::engine_host) fn sync_windows(
         &mut self,
         origin: spool_domain::PassOrigin,
     ) -> ReconcileSyncOutcome {
@@ -57,7 +57,7 @@ where
     /// One sync attempt. It does not mark a retry, so a caller that retries
     /// within its own budget (Manual Reconcile) does not leave a stale mark
     /// behind when a later attempt succeeds.
-    pub(super) fn sync_windows_once(
+    pub(in crate::engine_host) fn sync_windows_once(
         &mut self,
         origin: spool_domain::PassOrigin,
     ) -> ReconcileSyncOutcome {
@@ -76,7 +76,7 @@ where
         sync.outcome
     }
 
-    pub(super) fn sync_visible_spaces(&mut self, apply_layout: bool) {
+    pub(in crate::engine_host) fn sync_visible_spaces(&mut self, apply_layout: bool) {
         let outcome = self
             .sync_visible_spaces_with_snapshot_pipeline(
                 apply_layout,
@@ -90,7 +90,10 @@ where
     /// unreadable display inventory is left to the display/Space event
     /// sources; scheduling it here would reconcile a stable failure (locked
     /// screen, lost permission) on every generation.
-    pub(super) fn schedule_membership_retry(&mut self, outcome: ReconcileSyncOutcome) {
+    pub(in crate::engine_host) fn schedule_membership_retry(
+        &mut self,
+        outcome: ReconcileSyncOutcome,
+    ) {
         if outcome.needs_membership_retry() {
             self.defer_reconcile_retry();
         }
@@ -99,7 +102,7 @@ where
     /// Schedule one more reconcile because a membership read failed. This is
     /// not a timer: the next engine loop's `prepare_window_snapshot` gate
     /// decides when the retry can actually read the facts.
-    pub(super) fn defer_reconcile_retry(&mut self) {
+    pub(in crate::engine_host) fn defer_reconcile_retry(&mut self) {
         self.scheduler
             .mark_dirty(spool_domain::DirtyReason::ReconcileFactsUnreadable);
     }
@@ -322,7 +325,7 @@ where
         }
     }
 
-    pub(super) fn visible_spaces(
+    pub(in crate::engine_host) fn visible_spaces(
         &self,
     ) -> Result<Vec<(spool_domain::SpaceId, DisplayInfo)>, String> {
         let displays = self.desktop.displays().map_err(|error| error.to_string())?;
@@ -333,7 +336,7 @@ where
     ///
     /// Split out so a reconcile pass derives its Visible Spaces and the display
     /// inventory adoption decides against from the same facts.
-    pub(super) fn visible_spaces_from(
+    pub(in crate::engine_host) fn visible_spaces_from(
         &self,
         displays: &[DisplayInfo],
     ) -> Vec<(spool_domain::SpaceId, DisplayInfo)> {
@@ -360,7 +363,7 @@ where
     /// command activated `space` on `display`. The platform inventory can
     /// still report the Space being left, so this pins the pair the command
     /// just established instead of adopting against stale facts.
-    pub(super) fn inventory_after_space_activation(
+    pub(in crate::engine_host) fn inventory_after_space_activation(
         &self,
         space: spool_domain::SpaceId,
         display: &DisplayInfo,
@@ -389,7 +392,10 @@ where
     /// Whether some display currently shows `space`. `None` means the display
     /// inventory was unreadable (including an inventory where no display
     /// reports a current Space), which must never be treated as hidden.
-    pub(super) fn space_is_visible(&self, space: spool_domain::SpaceId) -> Option<bool> {
+    pub(in crate::engine_host) fn space_is_visible(
+        &self,
+        space: spool_domain::SpaceId,
+    ) -> Option<bool> {
         let displays = self.desktop.displays().ok()?;
         let visible = displays
             .iter()
@@ -398,7 +404,7 @@ where
         (!visible.is_empty()).then(|| visible.contains(&space))
     }
 
-    pub(super) fn read_active_space(&self) -> Option<spool_domain::SpaceId> {
+    pub(in crate::engine_host) fn read_active_space(&self) -> Option<spool_domain::SpaceId> {
         match self.desktop.active_space() {
             Ok(Some(space)) => Some(space),
             Ok(None) => {
@@ -418,7 +424,7 @@ where
     /// Adopt a Visible Space on first visit. Returns false when its window set
     /// could not be read; the caller then treats the sync as incomplete and
     /// schedules the retry.
-    pub(super) fn adopt_space_if_needed(
+    pub(in crate::engine_host) fn adopt_space_if_needed(
         &mut self,
         active_space: spool_domain::SpaceId,
         display: &DisplayInfo,

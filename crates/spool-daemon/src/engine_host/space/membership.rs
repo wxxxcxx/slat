@@ -16,7 +16,7 @@ where
     /// spend the fill instantly — the exact lagged-removal behavior the fix
     /// removes (diag-131b: an `ApplicationActivated` pass wrote the fill with
     /// `may_begin=false` 4.2s after the close).
-    pub(super) fn reconcile_membership(
+    pub(in crate::engine_host) fn reconcile_membership(
         &mut self,
         current_space: spool_domain::SpaceId,
         display: &DisplayInfo,

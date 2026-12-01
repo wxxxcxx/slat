@@ -5,22 +5,22 @@ use super::*;
 /// One implementation serves the container command, the rule follow path and
 /// `rules undo`; the caller decides how a partial/timeout result is reported.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct SpaceMoveReadback {
-    pub(super) dispatch: WindowSpaceMoveOutcome,
+pub(in crate::engine_host) struct SpaceMoveReadback {
+    pub(in crate::engine_host) dispatch: WindowSpaceMoveOutcome,
     /// How many windows the live read placed in the target and no longer in the
     /// source Space.
-    pub(super) observed: usize,
+    pub(in crate::engine_host) observed: usize,
     /// Every window confirmed: target present, source absent.
-    pub(super) confirmed: bool,
+    pub(in crate::engine_host) confirmed: bool,
 }
 
 /// Everything a confirmed rule move needs for its engine commit.
-pub(super) struct RuleMoveCommit<'a> {
-    pub(super) source_space: SpaceId,
-    pub(super) target_space: SpaceId,
-    pub(super) container: ContainerId,
-    pub(super) source_display: &'a DisplayInfo,
-    pub(super) target_display: &'a DisplayInfo,
+pub(in crate::engine_host) struct RuleMoveCommit<'a> {
+    pub(in crate::engine_host) source_space: SpaceId,
+    pub(in crate::engine_host) target_space: SpaceId,
+    pub(in crate::engine_host) container: ContainerId,
+    pub(in crate::engine_host) source_display: &'a DisplayInfo,
+    pub(in crate::engine_host) target_display: &'a DisplayInfo,
 }
 
 impl<D, W, G> EngineHost<D, W, G>
@@ -220,7 +220,7 @@ where
     /// The single settle/readback loop behind the container command, rule
     /// follow and `rules undo` (ADR-0013). `source_space = None` only checks
     /// that the target Space is present.
-    pub(super) fn dispatch_space_move_and_readback(
+    pub(in crate::engine_host) fn dispatch_space_move_and_readback(
         &self,
         window_ids: &[WindowId],
         source_space: Option<spool_domain::SpaceId>,
