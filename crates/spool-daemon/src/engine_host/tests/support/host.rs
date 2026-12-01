@@ -1,0 +1,305 @@
+use super::*;
+
+pub(crate) fn live_window(id: WindowId) -> LiveWindow {
+    LiveWindow {
+        window: Window {
+            id,
+            pid: ProcessId(9),
+            app_name: Some("Synthetic".into()),
+            layer: WindowLayer::Normal,
+            is_on_screen: true,
+            snapshot: None,
+            cg_bounds: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+        },
+        frame: Some(Rect::new(0.0, 0.0, 100.0, 100.0)),
+        title: Some("Synthetic".into()),
+        subrole: Some(["AX", "StandardWindow"].concat()),
+        identifier: None,
+        has_titlebar: true,
+        is_movable: true,
+        is_resizable: true,
+        is_minimized: false,
+        is_full_screen: false,
+        is_hidden: false,
+    }
+}
+
+/// One entry of the injected WindowServer hit-test order.
+///
+/// `own` marks a window of Spool's own process, which is the process the fake
+/// stand-ins belong to; every other window belongs to a synthetic application.
+/// Dialogs and overlays opt into layers and alpha through the same record.
+pub(crate) fn hit_test_window(id: WindowId, layer: WindowLayer, bounds: Rect, own: bool) -> Window {
+    Window {
+        id,
+        pid: ProcessId(if own { 999 } else { 9 }),
+        app_name: Some("Synthetic".into()),
+        layer,
+        is_on_screen: true,
+        snapshot: None,
+        cg_bounds: Some(bounds),
+    }
+}
+
+pub(crate) fn host_with_state() -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    host_with_state_and_stand_ins(Box::new(TestStandIns::default()))
+}
+
+pub(crate) fn host_with_state_and_stand_ins(
+    stand_ins: Box<dyn EngineStandIns>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    host_with_state_components(stand_ins, Box::new(TestInteraction))
+}
+
+pub(crate) fn host_with_state_components(
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    host_with_state_components_and_stage_manager(
+        stand_ins,
+        interaction,
+        Box::new(FakeStageManager::default()),
+    )
+}
+
+pub(crate) fn host_with_state_components_and_stage_manager(
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+    stage_manager: Box<dyn StageManagerObserving>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    host_with_state_and_config(
+        LayoutConfig {
+            space_padding: spool_domain::LayoutPadding {
+                top: 0.0,
+                bottom: 0.0,
+                left: 0.0,
+                right: 0.0,
+            },
+            // The Floating overlay owns drag outlines; drag backdrop surfaces
+            // exist only when a background tint is configured.
+            backdrop: spool_domain::BackdropConfig {
+                drag_source: spool_domain::BackdropStateConfig {
+                    background: spool_domain::BackdropColor::Rgba(1, 2, 3, 255),
+                    border: spool_domain::BackdropColor::None,
+                },
+                drag_target: spool_domain::BackdropStateConfig {
+                    background: spool_domain::BackdropColor::Rgba(4, 5, 6, 255),
+                    border: spool_domain::BackdropColor::None,
+                },
+                drag_target_active: spool_domain::BackdropStateConfig {
+                    background: spool_domain::BackdropColor::Rgba(7, 8, 9, 255),
+                    border: spool_domain::BackdropColor::None,
+                },
+                ..spool_domain::BackdropConfig::default()
+            },
+            // Existing assertions describe the instant layout baseline; the
+            // transition timeline has its own dedicated tests (ticket 02).
+            layout_transition_animation: false,
+            ..LayoutConfig::default()
+        },
+        stand_ins,
+        interaction,
+        stage_manager,
+    )
+}
+
+pub(crate) fn host_with_state_and_config(
+    config: LayoutConfig,
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+    stage_manager: Box<dyn StageManagerObserving>,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+) {
+    let (host, world, diagnostics, _) = host_with_state_and_config_and_observer(
+        config,
+        stand_ins,
+        interaction,
+        stage_manager,
+        TestObserver::default(),
+    );
+    (host, world, diagnostics)
+}
+
+pub(crate) fn host_with_state_and_config_and_observer(
+    config: LayoutConfig,
+    stand_ins: Box<dyn EngineStandIns>,
+    interaction: Box<dyn InteractionPresenting>,
+    stage_manager: Box<dyn StageManagerObserving>,
+    observer: TestObserver,
+) -> (
+    EngineHost<TestDesktop, TestWriter, TestDiagnostics>,
+    Rc<RefCell<TestWorld>>,
+    TestDiagnostics,
+    TestObserver,
+) {
+    let world = TestWorld {
+        windows: vec![live_window(WindowId(1)), live_window(WindowId(2))],
+        limits: HashMap::from([
+            (WindowId(1), WindowLimits::unconstrained()),
+            (WindowId(2), WindowLimits::unconstrained()),
+        ]),
+        window_limits_availability: spool_domain::WindowLimitsAvailability::Unknown,
+        frames: HashMap::new(),
+        spaces: HashMap::from([
+            (WindowId(1), vec![SpaceId(7)]),
+            (WindowId(2), vec![SpaceId(7)]),
+        ]),
+        space: SpaceId(7),
+        reads: 0,
+        live_read_ids: Vec::new(),
+        limits_reads: 0,
+        writes: 0,
+        interactive_writes: 0,
+        fail_spaces_for: None,
+        fail_live_window_for: None,
+        fail_live_until_snapshot_ensured: false,
+        fail_live_after_write_for: None,
+        fail_displays: false,
+        fail_displays_for_reads: Cell::new(0),
+        fail_windows_for_display: None,
+        fail_active_space: false,
+        fail_windows: false,
+        fail_windows_until_snapshot_ensured: false,
+        fail_windows_until_ensure_count: 0,
+        cg_inventory_readable: false,
+        clamp_frames_to: None,
+        reject_writes_for: None,
+        reject_activation_for: None,
+        vanish_activation_for: None,
+        vanish_all_activations: false,
+        reject_pointer_writes: false,
+        ignore_space_filter_for_display_enumeration: false,
+        activated: Vec::new(),
+        raised: Vec::new(),
+        backdrop: Vec::new(),
+        backdrop_spaces: Vec::new(),
+        pointer: Point::new(0.0, 0.0),
+        hit_test_order: Vec::new(),
+        fail_hit_test_order: false,
+        displays: Vec::new(),
+        focused_window: None,
+        fail_focused_window: false,
+        focused_now: None,
+        fail_focused_now: false,
+        latest_focused: None,
+        latest_window_facts: HashMap::new(),
+        window_move_outcome: WindowSpaceMoveOutcome::Dispatched,
+        move_window_limit: None,
+        window_move_memberships: None,
+        window_move_requests: Vec::new(),
+        space_switch_requests: Vec::new(),
+        space_switch_modes: Vec::new(),
+        space_switch_origins: Vec::new(),
+        space_switch_durations_ms: Vec::new(),
+        activation_order: Vec::new(),
+        switch_space_outcome: SpaceSwitchOutcome::Switched,
+        snapshot_pending: false,
+        snapshot_prepares: 0,
+        snapshot_ensures: 0,
+        snapshot_commits: 0,
+        pinned_frames: None,
+        bounds_reads: 0,
+        ax_facts_missing: BTreeSet::new(),
+        unlisted_windows: BTreeSet::new(),
+        unlocatable_windows: BTreeSet::new(),
+        off_space_writes: Vec::new(),
+        window_server_frames: HashMap::new(),
+        ignore_writes: false,
+        control_capabilities: HashMap::new(),
+        control_capability_reads: 0,
+        minimize_attempts: Vec::new(),
+        fullscreen_attempts: Vec::new(),
+        reject_presses_for: None,
+        closed: Vec::new(),
+        events: Rc::new(RefCell::new(Vec::new())),
+    };
+    let state = Rc::new(RefCell::new(world));
+    let diagnostics = TestDiagnostics::default();
+    let observer_handle = observer.clone();
+    let host = EngineHost::new(
+        config,
+        EngineHostDependencies {
+            desktop: TestDesktop(state.clone()),
+            writer: TestWriter(state.clone()),
+            diagnostics: diagnostics.clone(),
+            desktop_diagnostics: diagnostics.clone(),
+            standin_diagnostics: diagnostics.clone(),
+            observer: Box::new(observer),
+            events: Box::new(FakeSystemEvents::default()),
+            pointer: Box::new(FakePointerInput::default()),
+            stage_manager,
+            ui: EngineUiPorts::new(
+                stand_ins,
+                Box::new(TestBackdrop(state.clone())),
+                interaction,
+            ),
+            profile_store: crate::profile_store::SlotProfileStore::default(),
+        },
+    );
+    (host, state, diagnostics, observer_handle)
+}
+
+pub(crate) fn host() -> EngineHost<TestDesktop, TestWriter, TestDiagnostics> {
+    host_with_state().0
+}
+
+/// Whether any presentation of the recorded run contained a drag surface.
+pub(crate) fn presented_drag_state(world: &Rc<RefCell<TestWorld>>) -> bool {
+    world
+        .borrow()
+        .backdrop
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|surface| surface.state.is_drag())
+}
+
+pub(crate) fn presented_drag_state_of(
+    world: &Rc<RefCell<TestWorld>>,
+    state: BackdropState,
+) -> bool {
+    world
+        .borrow()
+        .backdrop
+        .iter()
+        .flatten()
+        .flatten()
+        .any(|surface| surface.state == state)
+}
+
+/// The surfaces of the most recent presentation.
+pub(crate) fn last_backdrop_surfaces(world: &Rc<RefCell<TestWorld>>) -> Vec<BackdropSurface> {
+    world
+        .borrow()
+        .backdrop
+        .last()
+        .cloned()
+        .flatten()
+        .unwrap_or_default()
+}
+
+/// Whether the most recent presentation still carries a drag surface.
+pub(crate) fn last_backdrop_has_drag_state(world: &Rc<RefCell<TestWorld>>) -> bool {
+    last_backdrop_surfaces(world)
+        .iter()
+        .any(|surface| surface.state.is_drag())
+}

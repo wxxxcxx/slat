@@ -2,35 +2,7 @@
 # Only-shrink semantics: a file may never exceed its recorded line count;
 # when a file shrinks, lower its entry.
 
-crates/spool-cli/src/dump.rs 858
 crates/spool-cli/src/lib.rs 1443
-crates/spool-cli/src/rules.rs 837
-crates/spool-cli/src/status.rs 1260
-crates/spool-config/src/files.rs 669
-crates/spool-config/src/parse.rs 1539
-crates/spool-config/src/validate.rs 1113
-crates/spool-config/src/yaml.rs 588
 crates/spool-daemon/src/engine_host.rs 345
-crates/spool-daemon/src/engine_host/hover.rs 520
-crates/spool-daemon/src/engine_host/tests.rs 33727
 crates/spool-daemon/src/lib.rs 2473
-crates/spool-domain/src/backdrop.rs 596
-crates/spool-domain/src/chain.rs 570
-crates/spool-domain/src/display.rs 795
-crates/spool-domain/src/engine.rs 973
-crates/spool-domain/src/floating.rs 595
-crates/spool-domain/src/keybinding.rs 1292
-crates/spool-domain/src/layout_presentation.rs 518
-crates/spool-domain/src/native_anim.rs 605
-crates/spool-domain/src/navigation.rs 874
-crates/spool-domain/src/ports.rs 652
-crates/spool-domain/src/presentation.rs 891
-crates/spool-domain/src/rules.rs 1299
-crates/spool-domain/src/slot_drag.rs 875
-crates/spool-domain/src/standin.rs 517
-crates/spool-domain/src/standin_controls.rs 610
-crates/spool-domain/src/tree.rs 1669
-crates/spool-domain/src/window.rs 706
-crates/spool-ipc/src/protocol.rs 697
 crates/spool-testkit/src/lib.rs 775
-crates/spool/tests/config_cli.rs 523

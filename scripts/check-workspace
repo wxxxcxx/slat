@@ -740,16 +740,29 @@ def rust_sources() -> list[Path]:
 
 
 def module_file_candidates(source: Path, name: str) -> list[Path]:
-    """Where `mod <name>;` written in `source` resolves to."""
-    candidates = [source.parent / f"{name}.rs"]
-    if source.stem not in {"mod", "lib", "main"}:
-        candidates.append(source.parent / source.stem / f"{name}.rs")
-    return candidates
+    """Where `mod <name>;` written in `source` resolves to (2018 edition).
+
+    A mod.rs / lib.rs / main.rs resolves siblings; a named file resolves
+    inside its own directory: `engine_host.rs` -> `engine_host/tests.rs`
+    or `engine_host/tests/mod.rs`.
+    """
+    if source.stem in {"mod", "lib", "main"}:
+        roots = [source.parent]
+    else:
+        roots = [source.parent / source.stem]
+    return [root / f"{name}.rs" for root in roots] + [
+        root / name / "mod.rs" for root in roots
+    ]
 
 
 def cfg_test_module_files(sources: list[Path]) -> set[Path]:
-    """Files declared as `#[cfg(test)] mod <name>;` by their parent module."""
+    """Files reachable from a `#[cfg(test)] mod <name>;` declaration.
+
+    Includes the declared file itself and, recursively, every `mod <name>;`
+    descendant of it: a whole test-module subtree is test-only.
+    """
     files: set[Path] = set()
+    queue: list[Path] = []
     for source in sources:
         lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
         for index, line in enumerate(lines):
@@ -759,8 +772,20 @@ def cfg_test_module_files(sources: list[Path]) -> set[Path]:
             if not declaration or declaration.group(2) != ";":
                 continue
             for candidate in module_file_candidates(source, declaration.group(1)):
-                if candidate.is_file():
+                if candidate.is_file() and candidate not in files:
                     files.add(candidate)
+                    queue.append(candidate)
+    while queue:
+        current = queue.pop()
+        lines = current.read_text(encoding="utf-8", errors="replace").splitlines()
+        for line in lines:
+            declaration = MODULE_ITEM.match(line)
+            if not declaration or declaration.group(2) != ";":
+                continue
+            for candidate in module_file_candidates(current, declaration.group(1)):
+                if candidate.is_file() and candidate not in files:
+                    files.add(candidate)
+                    queue.append(candidate)
     return files
 
 
