@@ -741,7 +741,7 @@ PATH_AREA_RULES: Tuple[PathAreaRule, ...] = (
         ("space", "display", "engine", "capture", "restore", "probe"),
     ),
     PathAreaRule(
-        "crates/spool-platform/src/window_snapshot.rs",
+        "crates/spool-platform/src/window_snapshot/",
         (
             "engine",
             "restore",

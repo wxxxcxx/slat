@@ -59,7 +59,6 @@ crates/spool-platform/src/system_interaction.rs 579
 crates/spool-platform/src/system_observation.rs 1326
 crates/spool-platform/src/system_standin.rs 1173
 crates/spool-platform/src/underlay.rs 1722
-crates/spool-platform/src/window_snapshot.rs 3381
 crates/spool-platform/src/window_space_worker/macho.rs 574
 crates/spool-platform/src/window_space_worker/supervisor.rs 668
 crates/spool-testkit/src/lib.rs 775
