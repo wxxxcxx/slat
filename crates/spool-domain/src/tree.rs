@@ -557,6 +557,10 @@ impl ContainerTree {
         self.root = Some(first.clone());
         self.focused_node_id = Some(first_id);
         let mut last_placed = first_id;
+        // Invariant: `root` is `Some` for the whole loop (set before it, only
+        // ever replaced by a fresh `Some(split)` inside), and `last_placed` was
+        // created in this loop so `find_node` always locates it.
+        #[allow(clippy::unwrap_used)]
         for window_id in rest {
             let layouts = self
                 .root
@@ -617,6 +621,9 @@ impl ContainerTree {
         } else {
             SplitOrientation::Vertical
         };
+        // Invariant: `target_id` is either the focus id verified present via
+        // `root.find_node(..).is_some()` above, or the first existing leaf.
+        #[allow(clippy::unwrap_used)]
         let target = root.find_node(target_id).unwrap().clone();
         let split_id = self.take_id();
         let split = ContainerNode::split(
@@ -815,6 +822,9 @@ impl ContainerTree {
         if chain.is_empty() {
             return false;
         }
+        // Invariant: a `focused_node_id` implies a node was inserted, so the
+        // root exists; a missing parent already returned false above.
+        #[allow(clippy::unwrap_used)]
         let root = self.root.as_ref().unwrap();
         self.root = Some(flip_chain(root, &chain));
         self.cleanup_focus_stack();

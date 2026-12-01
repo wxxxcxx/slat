@@ -10,3 +10,6 @@ publish = false
 serde.workspace = true
 serde_json.workspace = true
 typeshare.workspace = true
+
+[lints]
+workspace = true

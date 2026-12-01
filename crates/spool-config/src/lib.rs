@@ -1,3 +1,9 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+// Config load diagnostics are intentionally printed to stderr: the loader must
+// surface legacy/shadowed files and parse failures before falling back to
+// defaults, and the daemon owns stdout. Structured diagnostics plumbing is a
+// separate refactor ticket; stdout stays denied in this crate.
+#![allow(clippy::print_stderr)]
 //! Canonical configuration loading for Spool.
 //!
 //! JSON, TOML and YAML are front-ends: all produce the same pure-data

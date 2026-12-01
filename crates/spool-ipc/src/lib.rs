@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 //! Local IPC protocol types and transport for Spool.
 
 #![forbid(unsafe_code)]

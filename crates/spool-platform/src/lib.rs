@@ -1,3 +1,10 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::panic))]
+// Apple adapter layer: the remaining `expect` calls assert AppKit/CoreFoundation
+// contracts that cannot be threaded through the capability ports without a
+// dedicated refactor ticket (main-thread marker, CFRunLoop presence on worker
+// threads, non-null boxed contexts, symbols already checked above, fixed
+// dispatch delays). Everything else in this crate keeps the strict tiers.
+#![allow(clippy::expect_used)]
 //! Apple platform adapters implementing Spool domain capability ports.
 
 mod accessibility;

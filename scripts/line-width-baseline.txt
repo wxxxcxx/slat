@@ -1,0 +1,27 @@
+# Line-width baseline (item #135): rustfmt max_width=100, hard limit 120 chars.
+# Per-file count of existing lines over 120 chars, only-shrink semantics:
+# a file may never hold more over-wide lines than recorded; wrap new lines.
+
+crates/spool-cli/src/dump.rs 1
+crates/spool-cli/src/lib.rs 10
+crates/spool-cli/src/status.rs 1
+crates/spool-config/src/files.rs 2
+crates/spool-config/src/parse.rs 10
+crates/spool-daemon/src/engine_host.rs 1
+crates/spool-daemon/src/engine_host/standin_space.rs 1
+crates/spool-daemon/src/engine_host/tests.rs 1
+crates/spool-domain/src/restore.rs 2
+crates/spool-platform/src/bin/spool-system-probe.rs 9
+crates/spool-platform/src/bin/spool_system_probe/display_migration.rs 5
+crates/spool-platform/src/bin/spool_system_probe/engine_loop.rs 12
+crates/spool-platform/src/bin/spool_system_probe/focus_floating.rs 1
+crates/spool-platform/src/bin/spool_system_probe/interaction.rs 22
+crates/spool-platform/src/bin/spool_system_probe/reconcile.rs 6
+crates/spool-platform/src/bin/spool_system_probe/restore.rs 3
+crates/spool-platform/src/bin/spool_system_probe/rules.rs 8
+crates/spool-platform/src/bin/spool_system_probe/space_animation.rs 2
+crates/spool-platform/src/bin/spool_system_probe/split_space_move.rs 1
+crates/spool-platform/src/window_snapshot.rs 1
+crates/spool-platform/src/window_space_worker/macho.rs 1
+crates/spool-platform/src/window_space_worker/supervisor.rs 5
+crates/spool/tests/config_cli.rs 7

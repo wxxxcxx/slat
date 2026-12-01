@@ -1,3 +1,6 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
+// Daemon entry point: startup failures have no other channel than stderr.
+#![allow(clippy::print_stderr)]
 //! Thin Spool binary entry point.
 
 use spool_daemon::{LifecycleConfig, run as run_daemon};

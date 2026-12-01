@@ -201,6 +201,9 @@ impl<'a> Parser<'a> {
                     );
                 }
                 0x80..=0xFF => {
+                    // Invariant: `source` is valid UTF-8, so any byte at a char
+                    // boundary starts a character.
+                    #[allow(clippy::expect_used)]
                     let character = self.source[self.position..]
                         .chars()
                         .next()

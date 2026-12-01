@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 //! Pure Spool domain types, engine commands, and capability ports.
 
 #![forbid(unsafe_code)]

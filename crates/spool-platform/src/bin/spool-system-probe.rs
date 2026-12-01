@@ -1,3 +1,9 @@
+// Diagnostic probe harness: this binary exists to run real-machine checks and
+// report failures loudly (panic / non-zero exit). Its stdout/stderr IS its
+// output, and probe helpers unwrap fixtures freely; the strict tiers apply to
+// product crates, not to this harness.
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(clippy::print_stdout, clippy::print_stderr)]
 use block2::RcBlock;
 use dispatch2::{_dispatch_source_type_signal, DispatchObject, DispatchRetained, DispatchSource};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};

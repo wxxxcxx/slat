@@ -1626,6 +1626,9 @@ impl KnownSpaces {
         }
 
         let mut staged_source = source;
+        // Invariant: a missing `target_space` entry was rejected as
+        // `UnknownTargetSpace` above, so the entry exists here.
+        #[allow(clippy::unwrap_used)]
         let mut staged_target = self.spaces.get(&target_space).cloned().unwrap();
         for window_id in &windows {
             staged_source.forget_window(*window_id);

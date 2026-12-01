@@ -1,3 +1,4 @@
+#![cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 //! Private one-shot wire contract shared by the WindowServer worker and its supervisor.
 
 use serde::{Deserialize, Serialize};
