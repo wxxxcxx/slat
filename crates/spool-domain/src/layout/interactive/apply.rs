@@ -21,8 +21,9 @@ use std::collections::BTreeSet;
 /// Windows in `write_through` are written at once without consulting the
 /// strategy: their presentation clock is already owned by the pointer gesture
 /// that covered and parked them (ADR-0040 follow mode), and the caller wraps
-/// `writer` in the two-leg landing writer those windows need. Every other
-/// branch is the plain [`apply_interactive_preview`] landing.
+/// `writer` in the two-leg landing writer those windows need. The decision
+/// branches answer with the same write entry (`write_interactive_entry`)
+/// the plain landing uses.
 #[allow(clippy::too_many_arguments)]
 pub fn apply_interactive_preview_with_transitions(
     preview: InteractivePreview,
@@ -234,7 +235,12 @@ fn write_interactive_entry(
 /// Land a preview's changed entries through the real-window writer. This is
 /// the interactive landing's only write target; the drag preview consumes the
 /// same entries through the stand-in presenter instead (ADR-0040).
-pub(super) fn apply_interactive_preview(
+///
+/// Strategy-free since the presentation split (ADR-0042): the plain instant
+/// landing exists for the decision-level tests, which drive the preview
+/// through the write sink directly.
+#[cfg(test)]
+pub(crate) fn apply_interactive_preview(
     preview: InteractivePreview,
     writer: &dyn WindowWriting,
     diagnostics: &dyn DiagnosticsReporting,

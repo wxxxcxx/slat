@@ -1,5 +1,5 @@
 use super::super::effect::LayoutEffect;
-use crate::{InstantPresentation, LayoutPresentation, PresentationDecision, Rect, WindowId};
+use crate::{InstantPresentation, LayoutPresentation, Rect, WindowId};
 use std::time::Duration;
 
 /// The transition strategy selected for one window frame change.
@@ -35,54 +35,14 @@ pub struct FrameTransition {
     pub kind: TransitionKind,
 }
 
-/// Converts a window's current fact and target frame into the transition that
-/// layout reports. Both production implementations report
-/// `TransitionKind::Instant`; the trait stays as the seam a future degraded
-/// policy could use to select `Animated`.
-pub trait TransitionPolicy {
-    fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition;
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct InstantTransition;
-
-impl TransitionPolicy for InstantTransition {
-    fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition {
-        FrameTransition {
+impl FrameTransition {
+    /// The instant structural switch every production layout write reports.
+    pub fn instant(from: Option<Rect>, to: Rect) -> Self {
+        Self {
             from,
             to,
             kind: TransitionKind::Instant,
         }
-    }
-}
-
-/// The tiled path's named presentation policy.
-///
-/// Before ticket 08 an on-screen real→real change could leave the target
-/// application's own frame animation on (`TransitionKind::Animated`) so the
-/// application interpolated the move. That branch is retired (ADR-0041
-/// decision 5, owner Q1): every layout change is carried by the stand-in
-/// layer, so a tiled write is always instant even when both endpoints lie
-/// fully inside the display and `windowFrameAnimation` is on. Park, restore
-/// and proxy reveals keep their historical no-flash instant contract
-/// (ADR-0021).
-///
-/// The type stays as the tiled path's named seam. `WindowWriting::place_animated`
-/// remains for Floating Move (which writes through it directly), and
-/// `TransitionKind::Animated` plus the `write_effect` branch remain as the
-/// write seam a future degraded path could select.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct OnScreenTransitionPolicy;
-
-impl OnScreenTransitionPolicy {
-    pub fn new() -> Self {
-        Self
-    }
-}
-
-impl TransitionPolicy for OnScreenTransitionPolicy {
-    fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition {
-        InstantTransition.transition(from, to)
     }
 }
 
@@ -97,63 +57,6 @@ pub struct TransitionBegin {
     pub from: Rect,
     /// The target effect the landing writes once the timeline finishes.
     pub effect: LayoutEffect,
-}
-
-/// What one already-animating window contributes to the next settled pass.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct TransitionHold {
-    /// The rect the window's stand-in shows at this tick.
-    pub current_rect: Rect,
-    /// The rect the running timeline ends on.
-    pub target: Rect,
-}
-
-/// The transition mechanism's decision body (ADR-0042): how one changed
-/// window is presented under the daemon's `TimelineAnim` strategy. The
-/// branches are the pre-strategy decision verbatim — the `TimelineAnim`
-/// implementation derives `may_begin` from the pass origin and looks the
-/// hold up in its own scheduler; the `InstantPresentation` strategy never
-/// reaches here, which is what makes an off switch structurally off.
-pub fn transition_decision(
-    effect: LayoutEffect,
-    transition_from: Option<Rect>,
-    hold: Option<TransitionHold>,
-    may_begin: bool,
-    screen_bounds: Rect,
-) -> PresentationDecision {
-    let LayoutEffect::PlaceRealWindow(to) = effect else {
-        // A park or proxy effect is its own presentation state with its own
-        // cover-first semantics (`prepare_effect`); it never tweens.
-        return PresentationDecision::Write;
-    };
-    if let Some(hold) = hold {
-        if hold.target == to {
-            PresentationDecision::Hold
-        } else {
-            PresentationDecision::Begin {
-                from: hold.current_rect,
-                running: true,
-            }
-        }
-    } else {
-        // App-side frame animation is retired (ticket 08, ADR-0041 decision
-        // 5), so the only animation this transition can join is the stand-in
-        // timeline owned by `layoutTransitionAnimation`. The tiled write path
-        // is unconditionally instant, so the remaining gate is whether that
-        // stand-in timeline may begin on-screen.
-        let on_screen = |frame: Rect| crate::restore::frame_is_visible(frame, &[screen_bounds]);
-        // Invariant: `transition_from.is_some_and(on_screen)` in the branch
-        // condition guarantees `transition_from` is `Some` inside it.
-        #[allow(clippy::unwrap_used)]
-        if may_begin && on_screen(to) && transition_from.is_some_and(on_screen) {
-            PresentationDecision::Begin {
-                from: transition_from.unwrap(),
-                running: false,
-            }
-        } else {
-            PresentationDecision::Write
-        }
-    }
 }
 
 /// One running layout animation an external fact interrupted (ticket 06).

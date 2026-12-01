@@ -1,7 +1,5 @@
-use super::support::{RecordingTransitionPolicy, fixture, fixture_for, run};
-use crate::layout::{
-    LayoutMemory, LayoutPass, LayoutWindowReason, LayoutWindowStatus, TransitionKind,
-};
+use super::support::{fixture, fixture_for, run};
+use crate::layout::{LayoutMemory, LayoutWindowReason, LayoutWindowStatus, TransitionKind};
 use crate::{Rect, WindowId, WindowLimits};
 
 #[test]
@@ -53,39 +51,6 @@ fn a_first_reconcile_skips_a_window_already_at_its_target_frame() {
     assert_eq!(
         result.status,
         LayoutWindowStatus::Skipped(LayoutWindowReason::AlreadyAtTarget)
-    );
-}
-
-#[test]
-fn settled_layout_uses_the_injected_transition_policy() {
-    let id = WindowId(5_200_017);
-    let mut fixture = fixture(id, WindowLimits::unconstrained());
-    let target = fixture.tree.compute_layout(fixture.screen)[&fixture.tree.all_leaves()[0].0];
-    fixture
-        .state
-        .borrow_mut()
-        .windows
-        .get_mut(&id)
-        .unwrap()
-        .frame = Some(target);
-    let policy = RecordingTransitionPolicy::default();
-    let mut memory = LayoutMemory::default();
-
-    let report = LayoutPass::new(
-        &fixture.tree,
-        fixture.screen,
-        &fixture.desktop,
-        &fixture.writer,
-        &fixture.diagnostics,
-        &mut fixture.standins,
-        &policy,
-    )
-    .apply(&mut memory);
-
-    assert_eq!(policy.calls.borrow().as_slice(), &[(Some(target), target)]);
-    assert_eq!(
-        report.window_results[0].transition.kind,
-        TransitionKind::Instant
     );
 }
 

@@ -1,10 +1,9 @@
-use super::support::{fixture, run};
+use super::support::{apply_interactive_layout, fixture, run};
 use crate::layout::{
-    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, apply_interactive_layout,
-    calculate_offscreen_rect, land_transition_window, land_transition_window_off_space,
-    preview_interactive_layout,
+    LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, calculate_offscreen_rect,
+    land_transition_window, land_transition_window_off_space, preview_interactive_layout,
 };
-use crate::{OnScreenTransitionPolicy, Rect, StandInContent, WindowId, WindowLimits};
+use crate::{Rect, StandInContent, WindowId, WindowLimits};
 
 /// The finished timeline's landing: resize offscreen, one placement, then
 /// the cover leaves — the same two legs the drag landing issues.
@@ -192,9 +191,8 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_into_a_proxy() {
     run(&mut fixture, &mut memory);
     fixture.screen = Rect::new(0.0, 0.0, 500.0, 800.0);
 
-    let policy = OnScreenTransitionPolicy::new();
     fixture.state.borrow_mut().events.clear();
-    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory);
 
     assert!(fixture.state.borrow().events.is_empty());
     let entry = &preview.entries[0];
@@ -285,10 +283,9 @@ fn preview_traversal_matches_the_landing_when_a_window_crosses_out_of_a_proxy() 
     // Drag back out: the full-width container is over the minimum again,
     // so the shared pass must preview a restoring place ...
     fixture.screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-    let policy = OnScreenTransitionPolicy::new();
     fixture.state.borrow_mut().events.clear();
     let presentations_before = fixture.standins.presentations.borrow().len();
-    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory);
     assert!(fixture.state.borrow().events.is_empty());
     assert_eq!(
         fixture.standins.presentations.borrow().len(),

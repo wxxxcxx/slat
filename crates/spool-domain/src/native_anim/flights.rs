@@ -1,7 +1,10 @@
 use super::types::{FlightIntent, FlightPhase, FlightState};
+use crate::layout::LayoutEffect;
 use crate::layout_presentation::{
-    AnimationRoute, CompletionDisposition, PresentationBegin, PresentationDecision, StandInFlight,
+    AnimationRoute, AnimationStart, CompletionDisposition, PassFacts, PresentFrames,
+    PresentationBegin, PresentationDecision, StandInFlight, animation_route,
 };
+use crate::restore::frame_is_visible;
 use crate::{AnimationTick, Rect, TransitionInterruption, WindowId};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -17,6 +20,73 @@ pub struct NativeAnim {
 }
 
 impl NativeAnim {
+    /// The whole presentation decision for one changed window (ADR-0044
+    /// §1's dual path): the pass gate (animatable origins, on-screen
+    /// endpoints), the route through the containment predicate, and the
+    /// flight reconciliation of [`NativeAnim::decide`].
+    /// `window_frame_animation` is the config grant for the direct-write
+    /// path; the park path keeps flying whatever it says. The one body the
+    /// daemon's composite presentation and the decision-level tests both run.
+    pub fn decide_for_pass(
+        &mut self,
+        window_id: WindowId,
+        effect: LayoutEffect,
+        from: Option<Rect>,
+        pass: &PassFacts,
+        present: &PresentFrames,
+        window_frame_animation: bool,
+    ) -> PresentationDecision {
+        // Park and proxy effects have their own cover-first semantics (`prepare_effect`);
+        // they never fly. They write instantly: the geometry they stage is the
+        // identity switch the animation machinery cannot see.
+        let LayoutEffect::PlaceRealWindow(to) = effect else {
+            return PresentationDecision::Write;
+        };
+        if self.flight(window_id).is_some() {
+            // A flight owns this window: retarget/cancel is the flight's
+            // business, whatever the current pass can see.
+            let route = animation_route(AnimationStart::StandInFlight, to, present, window_id);
+            return self.decide(window_id, from, to, route);
+        }
+        // Every entry routes through the same dual-path predicate now
+        // (ADR-0044 §1): animatable origins may begin, and the target's
+        // fit decides the path. Non-animatable origins (Background and the
+        // space-switch/startup tails) and off-screen legs write instantly.
+        let may_begin = pass.origin.begins_layout_animation();
+        let route = animation_route(AnimationStart::RealWindow, to, present, window_id);
+        let on_screen = |frame: Rect| frame_is_visible(frame, &[pass.screen_bounds]);
+        match route {
+            // Direct-write path (ADR-0044 §1): the target fits the window's
+            // live surroundings — survivor refills (WindowGone), the Split
+            // Handle release commit's fitting windows (ticket 03), and every
+            // other entry whose target is free. One ordinary write with
+            // animation intent, no stand-in, no park. An off-screen leg
+            // stays instant (the park-path gate's rule applied to the same
+            // ends).
+            AnimationRoute::DirectWrite => {
+                if may_begin
+                    && window_frame_animation
+                    && from.is_some_and(on_screen)
+                    && on_screen(to)
+                {
+                    PresentationDecision::WriteAnimated
+                } else {
+                    PresentationDecision::Write
+                }
+            }
+            // Park-path begins gate exactly like the direct-write gate:
+            // animatable origins only, and on-screen frames both ends.
+            // Everything else writes instantly.
+            _ => {
+                if may_begin && from.is_some_and(on_screen) && on_screen(to) {
+                    self.decide(window_id, from, to, route)
+                } else {
+                    PresentationDecision::Write
+                }
+            }
+        }
+    }
+
     /// Decide for one settled entry.
     ///
     /// The caller passes the route computed from live preview facts

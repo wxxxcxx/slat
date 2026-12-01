@@ -1,9 +1,7 @@
-use crate::layout::{
-    FrameTransition, LayoutEffect, LayoutWindowReason, TransitionHold, TransitionKind,
-};
+use crate::layout::{FrameTransition, LayoutEffect, LayoutWindowReason, TransitionKind};
 use crate::{
-    AnimationTick, LayoutPresentation, OffscreenCorner, PassFacts, PassOrigin, PresentFrames,
-    PresentationBegin, PresentationDecision, Rect, WindowId,
+    AnimationRoute, AnimationTick, LayoutPresentation, NativeAnim, OffscreenCorner, PassFacts,
+    PassOrigin, PresentFrames, PresentationBegin, PresentationDecision, Rect, WindowId,
 };
 use std::collections::{BTreeMap, HashMap};
 
@@ -69,11 +67,13 @@ pub(super) fn interactive_preview(
     }
 }
 
-/// A presentation for the landing tests: the production decision body
-/// over hand-built holds — the state the scheduler would supply in
-/// production.
+/// A presentation for the decision-level tests: the production decision body
+/// (`NativeAnim::decide_for_pass`) over hand-seeded flights — the state the
+/// daemon's composite presentation carries when a pass finds windows
+/// mid-flight. `window_frame_animation` is on; the flight paths are what
+/// these tests assert.
 pub(super) struct ScriptedPresentation {
-    active: BTreeMap<WindowId, TransitionHold>,
+    native: NativeAnim,
 }
 
 impl LayoutPresentation for ScriptedPresentation {
@@ -83,40 +83,57 @@ impl LayoutPresentation for ScriptedPresentation {
         effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
-        _: &PresentFrames,
+        present: &PresentFrames,
     ) -> PresentationDecision {
-        crate::layout::transition_decision(
-            effect,
-            from,
-            self.active.get(&window_id).copied(),
-            pass.origin.begins_layout_animation(),
-            pass.screen_bounds,
-        )
+        self.native
+            .decide_for_pass(window_id, effect, from, pass, present, true)
     }
 
-    fn began(&mut self, _: &[PresentationBegin]) {}
+    fn began(&mut self, begins: &[PresentationBegin]) {
+        self.native.began(begins);
+    }
 
     fn animated_windows(&self) -> std::collections::BTreeSet<WindowId> {
-        self.active.keys().copied().collect()
+        self.native.animated_windows().collect()
     }
 
     fn is_idle(&self) -> bool {
-        self.active.is_empty()
+        self.native.is_idle()
     }
 
     fn advance(&mut self, _: u32) -> Vec<AnimationTick> {
-        Vec::new()
+        self.native.advance().into_iter().collect()
     }
 
-    fn abandon(&mut self, _: WindowId) {}
+    fn abandon(&mut self, window_id: WindowId) {
+        self.native.abandon(window_id)
+    }
 
-    fn abandon_all(&mut self) {}
+    fn abandon_all(&mut self) {
+        self.native.abandon_all()
+    }
 }
 
-pub(super) fn animated(active: &BTreeMap<WindowId, TransitionHold>) -> ScriptedPresentation {
-    ScriptedPresentation {
-        active: active.clone(),
+/// Seed the flights a running timeline already owns: each entry is a window
+/// whose stand-in flies toward `target` — the state a hold test needs, and
+/// the state the next pass sees in production. Deciding, handing the begin
+/// over, and draining the pending flights leaves the window mid-flight.
+pub(super) fn animated(flights: &BTreeMap<WindowId, Rect>) -> ScriptedPresentation {
+    let mut native = NativeAnim::default();
+    for (window_id, target) in flights {
+        let PresentationDecision::Begin { from, .. } =
+            native.decide(*window_id, Some(*target), *target, AnimationRoute::ParkPath)
+        else {
+            panic!("seeding a fresh flight always begins");
+        };
+        native.began(&[PresentationBegin {
+            window_id: *window_id,
+            from,
+            to: *target,
+        }]);
     }
+    let _ = native.pending_stand_in_flights();
+    ScriptedPresentation { native }
 }
 
 pub(super) fn command_pass(screen: Rect, offscreen_corner: OffscreenCorner) -> PassFacts {

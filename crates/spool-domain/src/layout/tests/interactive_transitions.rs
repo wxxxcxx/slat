@@ -1,12 +1,11 @@
 use super::support::{fixture, fixture_for, run};
 use super::transition_support::{animated, command_pass, interactive_entry, interactive_preview};
 use crate::layout::{
-    LayoutEffect, LayoutMemory, TransitionHold, apply_interactive_layout_with_presentation,
-    apply_interactive_preview_with_transitions, calculate_offscreen_rect,
+    LayoutEffect, LayoutMemory, apply_interactive_layout_with_presentation,
+    apply_interactive_preview_with_transitions,
 };
 use crate::{
-    ContainerNode, InstantPresentation, OffscreenCorner, OnScreenTransitionPolicy, Rect, Size,
-    WindowId, WindowLimits,
+    ContainerNode, InstantPresentation, OffscreenCorner, Rect, Size, WindowId, WindowLimits,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -15,7 +14,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// once, and is handed over as a `TransitionBegin` — the Slot Drag
 /// MouseUp commit's slide into the new slot — instead of being written.
 #[test]
-fn the_interactive_transition_landing_covers_parks_and_hands_over_without_writing() {
+fn the_interactive_transition_landing_retargets_running_flights_and_defers_the_write() {
     let ids = [WindowId(5_200_110), WindowId(5_200_111)];
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
@@ -37,7 +36,6 @@ fn the_interactive_transition_landing_covers_parks_and_hands_over_without_writin
     fixture
         .tree
         .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-    let policy = OnScreenTransitionPolicy::new();
 
     let (report, begins) = apply_interactive_layout_with_presentation(
         &fixture.tree,
@@ -46,36 +44,21 @@ fn the_interactive_transition_landing_covers_parks_and_hands_over_without_writin
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
-        &mut animated(&BTreeMap::new()),
-        &policy,
+        // Both windows already fly (their stand-ins show the pre-change
+        // frames): the landing retargets each flight instead of parking.
+        &mut animated(&BTreeMap::from_iter(
+            before.iter().map(|(window_id, frame)| (*window_id, *frame)),
+        )),
         &BTreeSet::new(),
     );
 
-    assert_eq!(begins.len(), 2, "every changed window starts a timeline");
+    assert_eq!(
+        begins.len(),
+        2,
+        "every running flight retargets without parking again"
+    );
     for begin in &begins {
         assert_eq!(begin.from, before[&begin.window_id]);
-        let park_at = calculate_offscreen_rect(
-            begin.from.size,
-            fixture.screen,
-            fixture.tree.config.offscreen_corner,
-        );
-        assert!(
-            fixture
-                .state
-                .borrow()
-                .writes
-                .contains(&(begin.window_id, park_at)),
-            "the real window parks once at the offscreen anchor"
-        );
-        assert!(
-            fixture
-                .standins
-                .presentations
-                .borrow()
-                .iter()
-                .any(|(window_id, rect, _)| *window_id == begin.window_id && *rect == begin.from),
-            "the cover presents the window's remembered rect first"
-        );
     }
     let targets: Vec<_> = begins
         .iter()
@@ -119,7 +102,6 @@ fn the_interactive_transition_landing_writes_follow_windows_through() {
     fixture
         .tree
         .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-    let policy = OnScreenTransitionPolicy::new();
     let write_through: BTreeSet<WindowId> = ids.iter().copied().collect();
 
     let (report, begins) = apply_interactive_layout_with_presentation(
@@ -130,7 +112,6 @@ fn the_interactive_transition_landing_writes_follow_windows_through() {
         &mut fixture.standins,
         &mut memory,
         &mut animated(&BTreeMap::new()),
-        &policy,
         &write_through,
     );
 
@@ -163,15 +144,11 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     // The window rests at `from` with a remembered effect pointing at
-    // `target`, as if a command pass began a transition toward it.
+    // `target`, as if a command pass began a transition toward it; the
+    // stand-in flies toward the rect it shows right now.
     memory.record_applied(id, LayoutEffect::PlaceRealWindow(target));
-    let active = BTreeMap::from([(
-        id,
-        TransitionHold {
-            current_rect: Rect::new(100.0, 0.0, 100.0, 100.0),
-            target,
-        },
-    )]);
+    let mut flying_to_current =
+        animated(&BTreeMap::from([(id, Rect::new(100.0, 0.0, 100.0, 100.0))]));
 
     // The hand-built entries below carry the effect the strategy sees;
     // `preview_interactive_layout` would diff from the remembered effect
@@ -183,7 +160,7 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
-        &mut animated(&active),
+        &mut flying_to_current,
         command_pass(screen, OffscreenCorner::BottomRight),
         &BTreeSet::new(),
     );
@@ -205,8 +182,10 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
         "a retarget never parks again: the window is already offscreen"
     );
 
-    // The same target holds: no write, no second begin.
+    // The same target holds: the next pass finds the flight already
+    // heading at `target`, so no write, no second begin.
     fixture.state.borrow_mut().writes.clear();
+    let mut flying_to_target = animated(&BTreeMap::from([(id, target)]));
     let preview = interactive_preview(vec![interactive_entry(id, Some(from), target)]);
     let (report, begins) = apply_interactive_preview_with_transitions(
         preview,
@@ -214,7 +193,7 @@ fn the_interactive_transition_landing_retargets_running_timelines() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
-        &mut animated(&active),
+        &mut flying_to_target,
         command_pass(screen, OffscreenCorner::BottomRight),
         &BTreeSet::new(),
     );
@@ -239,7 +218,6 @@ fn the_interactive_transition_landing_writes_instantly_under_the_instant_present
     fixture
         .tree
         .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-    let policy = OnScreenTransitionPolicy::new();
 
     let (report, begins) = apply_interactive_layout_with_presentation(
         &fixture.tree,
@@ -249,7 +227,6 @@ fn the_interactive_transition_landing_writes_instantly_under_the_instant_present
         &mut fixture.standins,
         &mut memory,
         &mut InstantPresentation,
-        &policy,
         &BTreeSet::new(),
     );
 
@@ -270,29 +247,29 @@ fn the_interactive_transition_landing_writes_instantly_under_the_instant_present
 #[test]
 fn a_refused_interactive_park_reports_and_defers_to_reconcile() {
     let ids = [WindowId(5_200_150), WindowId(5_200_151)];
+    let from_a = Rect::new(0.0, 0.0, 100.0, 100.0);
+    // The target intersects the other entry's live frame, so the decision
+    // routes this window to the park path (ADR-0044 §1 containment).
+    let target_a = Rect::new(250.0, 0.0, 100.0, 100.0);
+    let from_b = Rect::new(300.0, 0.0, 100.0, 100.0);
+    let target_b = Rect::new(600.0, 0.0, 100.0, 100.0);
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
-    run(&mut fixture, &mut memory);
+    fixture.state.borrow_mut().rejected_window = Some(ids[0]);
+    let preview = interactive_preview(vec![
+        interactive_entry(ids[0], Some(from_a), target_a),
+        interactive_entry(ids[1], Some(from_b), target_b),
+    ]);
 
-    let Some(ContainerNode::Split { id: split_id, .. }) = fixture.tree.root().cloned() else {
-        panic!("dwindle root is a split");
-    };
-    let parent_rect = fixture.tree.compute_layout(fixture.screen)[&split_id];
-    fixture
-        .tree
-        .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
-    let policy = OnScreenTransitionPolicy::new();
-    fixture.state.borrow_mut().reject_writes = true;
-
-    let (report, begins) = apply_interactive_layout_with_presentation(
-        &fixture.tree,
-        command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
+    let (report, begins) = apply_interactive_preview_with_transitions(
+        preview,
         &fixture.writer,
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
         &mut animated(&BTreeMap::new()),
-        &policy,
+        command_pass(screen, OffscreenCorner::BottomRight),
         &BTreeSet::new(),
     );
 

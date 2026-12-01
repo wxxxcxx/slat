@@ -1,11 +1,9 @@
-use super::support::{fixture, fixture_for, run};
+use super::support::{apply_interactive_layout, fixture, fixture_for, run};
 use crate::layout::{
     LayoutEffect, LayoutMemory, LayoutWindowReason, LayoutWindowStatus, TransitionKind,
-    apply_interactive_layout, preview_interactive_layout, preview_settled_layout,
+    preview_interactive_layout, preview_settled_layout,
 };
-use crate::{
-    ContainerNode, OnScreenTransitionPolicy, Rect, Size, StandInContent, WindowId, WindowLimits,
-};
+use crate::{ContainerNode, Rect, Size, StandInContent, WindowId, WindowLimits};
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -152,8 +150,7 @@ fn an_interactive_preview_never_carries_application_animation() {
         .tree
         .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
 
-    let policy = OnScreenTransitionPolicy::new();
-    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory);
     assert!(!preview.entries.is_empty());
     assert!(
         preview
@@ -187,10 +184,9 @@ fn preview_traversal_matches_the_following_interactive_landing() {
         .tree
         .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
 
-    let policy = OnScreenTransitionPolicy::new();
     let memory_before = memory.clone();
     fixture.state.borrow_mut().events.clear();
-    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+    let preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory);
 
     // The preview is pure: no live reads, no writes, no presentations, and
     // the memory the landing will start from is untouched.
@@ -270,8 +266,7 @@ fn preview_traversal_matches_the_following_interactive_landing() {
 
     // After the landing converged, the same pass previews as unchanged and
     // the next landing writes nothing.
-    let settled_preview =
-        preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+    let settled_preview = preview_interactive_layout(&fixture.tree, fixture.screen, &memory);
     assert!(settled_preview.entries.iter().all(|entry| !entry.changed));
     fixture.state.borrow_mut().writes.clear();
     let settled_report = apply_interactive_layout(
@@ -314,17 +309,15 @@ fn settled_preview_matches_the_interactive_preview_for_the_same_layout_change() 
         .tree
         .adjust_ratio(split_id, 0, 0.05, Size::new(80.0, 80.0), parent_rect);
 
-    let policy = OnScreenTransitionPolicy::new();
     let settled = preview_settled_layout(
         &fixture.tree,
         fixture.screen,
         &fixture.desktop,
         &fixture.diagnostics,
         &mut memory,
-        &policy,
         Instant::now(),
     );
-    let interactive = preview_interactive_layout(&fixture.tree, fixture.screen, &memory, &policy);
+    let interactive = preview_interactive_layout(&fixture.tree, fixture.screen, &memory);
 
     assert_eq!(settled.entries.len(), interactive.entries.len());
     let settled_changed: Vec<_> = settled

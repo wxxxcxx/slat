@@ -2,7 +2,7 @@ use super::super::containment::evaluate_window_state_with_frame;
 use super::super::effect::{LayoutEffect, diff_fields};
 use super::super::reconcile::{LayoutMemory, MismatchProgress, emit_window_error, in_place};
 use super::super::report::LayoutWindowReason;
-use super::super::transitions::{FrameTransition, TransitionPolicy};
+use super::super::transitions::FrameTransition;
 use crate::{
     ContainerTree, DiagnosticsReporting, LayoutConfig, Rect, WindowId, WindowLimits, WindowReading,
 };
@@ -103,11 +103,9 @@ fn settled_entry(
     from: Option<Rect>,
     effect: LayoutEffect,
     previous: Option<LayoutEffect>,
-    transition_policy: &dyn TransitionPolicy,
     action: SettledDiffAction,
 ) -> SettledPreviewEntry {
-    let (transition, changed, had_previous) =
-        diff_fields(from, effect, previous, transition_policy);
+    let (transition, changed, had_previous) = diff_fields(from, effect, previous);
     SettledPreviewEntry {
         window_id,
         effect,
@@ -130,7 +128,6 @@ pub fn preview_settled_layout(
     desktop: &dyn WindowReading,
     diagnostics: &dyn DiagnosticsReporting,
     memory: &mut LayoutMemory,
-    transition_policy: &dyn TransitionPolicy,
     now: Instant,
 ) -> SettledPreview {
     let layouts = tree.compute_layout(screen_bounds);
@@ -152,7 +149,6 @@ pub fn preview_settled_layout(
                     None,
                     effect,
                     previous,
-                    transition_policy,
                     SettledDiffAction::Unavailable,
                 ));
                 continue;
@@ -173,7 +169,6 @@ pub fn preview_settled_layout(
                     None,
                     effect,
                     previous,
-                    transition_policy,
                     SettledDiffAction::Unreadable,
                 ));
                 continue;
@@ -241,7 +236,6 @@ pub fn preview_settled_layout(
                 readback,
                 effect,
                 previous,
-                transition_policy,
                 SettledDiffAction::SettleInPlace {
                     needs_standin_settle: !already_applied,
                     state_label: state.label(),
@@ -266,7 +260,6 @@ pub fn preview_settled_layout(
                         readback,
                         effect,
                         previous,
-                        transition_policy,
                         SettledDiffAction::Clamped {
                             context: MismatchRetryContext {
                                 streak,
@@ -294,7 +287,6 @@ pub fn preview_settled_layout(
             readback,
             effect,
             previous,
-            transition_policy,
             SettledDiffAction::Write {
                 title: live.title.clone(),
                 reason,

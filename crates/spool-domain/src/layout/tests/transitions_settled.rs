@@ -5,8 +5,7 @@ use crate::layout::{
     calculate_offscreen_rect, preview_settled_layout,
 };
 use crate::{
-    ContainerNode, InstantPresentation, OffscreenCorner, OnScreenTransitionPolicy, Rect, Size,
-    WindowId, WindowLimits,
+    ContainerNode, InstantPresentation, OffscreenCorner, Rect, Size, WindowId, WindowLimits,
 };
 use std::collections::{BTreeMap, HashMap};
 use std::time::Instant;
@@ -43,7 +42,6 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
         &fixture.desktop,
         &fixture.diagnostics,
         &mut memory,
-        &OnScreenTransitionPolicy::new(),
         Instant::now(),
     );
     assert_eq!(
@@ -63,36 +61,22 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
         &fixture.diagnostics,
         &mut fixture.standins,
         &mut memory,
-        &mut animated(&BTreeMap::new()),
+        // Both windows already fly (their stand-ins show the pre-swap
+        // frames): the landing retargets each flight instead of parking.
+        &mut animated(&BTreeMap::from_iter(
+            before.iter().map(|(window_id, frame)| (*window_id, *frame)),
+        )),
         command_pass(fixture.screen, fixture.tree.config.offscreen_corner),
     );
 
-    assert_eq!(begins.len(), 2, "every changed window starts a timeline");
+    assert_eq!(
+        begins.len(),
+        2,
+        "every running flight retargets without parking again"
+    );
     for begin in &begins {
         assert_eq!(begin.from, before[&begin.window_id]);
         assert_eq!(begin.effect.frame(), targets[&begin.window_id]);
-        let park_at = calculate_offscreen_rect(
-            begin.from.size,
-            fixture.screen,
-            fixture.tree.config.offscreen_corner,
-        );
-        assert!(
-            fixture
-                .state
-                .borrow()
-                .writes
-                .contains(&(begin.window_id, park_at)),
-            "the real window parks once at the offscreen anchor"
-        );
-        assert!(
-            fixture
-                .standins
-                .presentations
-                .borrow()
-                .iter()
-                .any(|(window_id, rect, _)| *window_id == begin.window_id && *rect == begin.from),
-            "the cover presents the window's live rect first"
-        );
     }
     let targets: Vec<_> = begins
         .iter()
@@ -110,6 +94,72 @@ fn transition_landing_covers_and_parks_changed_windows_without_writing_them() {
             || memory.last_applied[&WindowId(5_200_070)].frame() == before[&WindowId(5_200_070)],
         "the remembered effect stays the pre-swap one until the landing"
     );
+}
+
+/// The unified decision body routes on ADR-0044 §1 containment: a target
+/// that no other still-present window's live frame intersects writes
+/// directly; an occupied target parks under a cover.
+#[test]
+fn transition_landing_covers_and_parks_the_unaccommodated_window() {
+    let ids = [WindowId(5_200_072), WindowId(5_200_073)];
+    let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
+    let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
+    let mut memory = LayoutMemory::default();
+    let from_a = Rect::new(0.0, 0.0, 100.0, 100.0);
+    let target_a = Rect::new(250.0, 0.0, 100.0, 100.0);
+    let from_b = Rect::new(300.0, 0.0, 100.0, 100.0);
+    let target_b = Rect::new(600.0, 0.0, 100.0, 100.0);
+
+    let (report, begins) = apply_settled_preview_with_transitions(
+        hand_preview(vec![
+            write_entry(ids[0], Some(from_a), target_a),
+            write_entry(ids[1], Some(from_b), target_b),
+        ]),
+        &fixture.writer,
+        &fixture.diagnostics,
+        &mut fixture.standins,
+        &mut memory,
+        &mut animated(&BTreeMap::new()),
+        command_pass(screen, OffscreenCorner::BottomRight),
+    );
+
+    assert_eq!(
+        begins.len(),
+        1,
+        "only the window whose target intersects another live frame parks"
+    );
+    let begin = &begins[0];
+    assert_eq!(begin.window_id, ids[0]);
+    assert_eq!(begin.from, from_a);
+    let park_at = calculate_offscreen_rect(from_a.size, screen, OffscreenCorner::BottomRight);
+    assert!(
+        fixture.state.borrow().writes.contains(&(ids[0], park_at)),
+        "the real window parks once at the offscreen anchor"
+    );
+    assert!(
+        fixture
+            .standins
+            .presentations
+            .borrow()
+            .iter()
+            .any(|(window_id, rect, _)| *window_id == ids[0] && *rect == from_a),
+        "the cover presents the window's live rect first"
+    );
+    assert!(
+        fixture.state.borrow().writes.contains(&(ids[1], target_b)),
+        "the accommodated window writes directly"
+    );
+    assert_eq!(report.writes, 1, "one real-window target write this pass");
+    let parked = begins
+        .iter()
+        .map(|begin| (begin.window_id, begin.effect.frame()))
+        .collect::<Vec<_>>();
+    for (window_id, target) in parked {
+        assert!(
+            !fixture.state.borrow().writes.contains(&(window_id, target)),
+            "the landing defers the real write to the finished timeline"
+        );
+    }
 }
 
 /// With the transition switch off, the same landing writes instantly —
@@ -133,7 +183,6 @@ fn a_disabled_directive_writes_every_changed_window_instantly() {
         &fixture.desktop,
         &fixture.diagnostics,
         &mut memory,
-        &OnScreenTransitionPolicy::new(),
         Instant::now(),
     );
 
@@ -191,13 +240,7 @@ fn a_held_window_is_left_to_its_running_timeline() {
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
-    let active = BTreeMap::from([(
-        id,
-        crate::layout::TransitionHold {
-            current_rect: Rect::new(150.0, 0.0, 100.0, 100.0),
-            target,
-        },
-    )]);
+    let active = BTreeMap::from([(id, target)]);
 
     let (report, begins) = apply_settled_preview_with_transitions(
         hand_preview(vec![write_entry(id, Some(from), target)]),
@@ -227,13 +270,7 @@ fn a_moved_target_rebegins_from_the_hold_rect_without_reparking() {
     let mut fixture = fixture(id, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
     let current = Rect::new(150.0, 0.0, 100.0, 100.0);
-    let active = BTreeMap::from([(
-        id,
-        crate::layout::TransitionHold {
-            current_rect: current,
-            target: Rect::new(200.0, 0.0, 100.0, 100.0),
-        },
-    )]);
+    let active = BTreeMap::from([(id, current)]);
 
     let (_, begins) = apply_settled_preview_with_transitions(
         hand_preview(vec![write_entry(
@@ -284,16 +321,23 @@ fn an_off_screen_target_writes_instantly_under_the_directive() {
 /// no timeline starts and the reconcile converges the container.
 #[test]
 fn a_refused_park_reports_and_starts_no_timeline() {
-    let id = WindowId(5_200_093);
+    let ids = [WindowId(5_200_093), WindowId(5_200_094)];
     let from = Rect::new(0.0, 0.0, 100.0, 100.0);
-    let target = Rect::new(200.0, 0.0, 100.0, 100.0);
+    // The target intersects the other entry's live frame, so the decision
+    // routes this window to the park path (ADR-0044 §1 containment).
+    let target = Rect::new(250.0, 0.0, 100.0, 100.0);
+    let other_from = Rect::new(300.0, 0.0, 100.0, 100.0);
+    let other_target = Rect::new(600.0, 0.0, 100.0, 100.0);
     let screen = Rect::new(0.0, 0.0, 1000.0, 800.0);
-    let mut fixture = fixture(id, WindowLimits::unconstrained());
+    let mut fixture = fixture_for(&ids, WindowLimits::unconstrained());
     let mut memory = LayoutMemory::default();
-    fixture.state.borrow_mut().reject_writes = true;
+    fixture.state.borrow_mut().rejected_window = Some(ids[0]);
 
     let (report, begins) = apply_settled_preview_with_transitions(
-        hand_preview(vec![write_entry(id, Some(from), target)]),
+        hand_preview(vec![
+            write_entry(ids[0], Some(from), target),
+            write_entry(ids[1], Some(other_from), other_target),
+        ]),
         &fixture.writer,
         &fixture.diagnostics,
         &mut fixture.standins,
@@ -319,8 +363,8 @@ fn a_refused_park_reports_and_starts_no_timeline() {
             .presentations
             .borrow()
             .iter()
-            .any(|(window_id, rect, _)| *window_id == id && *rect == from),
+            .any(|(window_id, rect, _)| *window_id == ids[0] && *rect == from),
         "the cover stays over the window it failed to park"
     );
-    assert!(!memory.last_applied.contains_key(&id));
+    assert!(!memory.last_applied.contains_key(&ids[0]));
 }

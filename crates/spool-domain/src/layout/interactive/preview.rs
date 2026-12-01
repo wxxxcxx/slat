@@ -2,38 +2,13 @@ use super::super::containment::evaluate_window_state_with_frame;
 use super::super::effect::{LayoutEffect, diff_fields};
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
-use super::super::transitions::{
-    FrameTransition, OnScreenTransitionPolicy, TransitionBegin, TransitionPolicy,
-};
-use super::apply::{apply_interactive_preview, apply_interactive_preview_with_transitions};
+use super::super::transitions::{FrameTransition, TransitionBegin};
+use super::apply::apply_interactive_preview_with_transitions;
 use crate::{
     ContainerTree, DiagnosticsReporting, LayoutPresentation, PassFacts, Rect, StandInPresenter,
     WindowId, WindowWriting,
 };
 use std::collections::{BTreeSet, HashMap};
-
-/// Apply tree geometry using only the previous layout effect projection. This
-/// path is for continuous pointer interaction: it must not read live window
-/// frames or constraints, and it never waits for AX readback.
-pub fn apply_interactive_layout(
-    tree: &ContainerTree,
-    screen_bounds: Rect,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
-) -> LayoutPassReport {
-    let policy = OnScreenTransitionPolicy::new();
-    apply_interactive_layout_with_policy(
-        tree,
-        screen_bounds,
-        writer,
-        diagnostics,
-        standins,
-        memory,
-        &policy,
-    )
-}
 
 /// One leaf window's outcome from the shared interactive geometry pass.
 #[derive(Debug, Clone, PartialEq)]
@@ -55,10 +30,10 @@ pub struct InteractivePreviewEntry {
 
 /// The geometry part of an interactive pass, split from its write part: same
 /// tree, same cached `LayoutMemory` constraints, same three-state evaluation
-/// as [`apply_interactive_layout_with_policy`]. The traversal never writes a
-/// window, never reads live window frames or constraints, never waits for AX
-/// readback, and never touches memory (ADR-0014 §4 applies unchanged to the
-/// preview path; ADR-0040 shares this pass between landing and drag preview).
+/// for every leaf. The traversal never writes a window, never reads live
+/// window frames or constraints, never waits for AX readback, and never
+/// touches memory (ADR-0014 §4 applies unchanged to the preview path;
+/// ADR-0040 shares this pass between landing and drag preview).
 #[derive(Debug, Clone, PartialEq)]
 pub struct InteractivePreview {
     pub layouts: HashMap<crate::NodeId, Rect>,
@@ -73,7 +48,6 @@ pub fn preview_interactive_layout(
     tree: &ContainerTree,
     screen_bounds: Rect,
     memory: &LayoutMemory,
-    transition_policy: &dyn TransitionPolicy,
 ) -> InteractivePreview {
     let layouts = tree.compute_layout(screen_bounds);
     let mut entries = Vec::new();
@@ -115,12 +89,8 @@ pub fn preview_interactive_layout(
                 },
             }
         };
-        let (transition, changed, had_previous) = diff_fields(
-            previous.map(LayoutEffect::frame),
-            effect,
-            previous,
-            transition_policy,
-        );
+        let (transition, changed, had_previous) =
+            diff_fields(previous.map(LayoutEffect::frame), effect, previous);
         entries.push(InteractivePreviewEntry {
             window_id,
             effect,
@@ -130,19 +100,6 @@ pub fn preview_interactive_layout(
         });
     }
     InteractivePreview { layouts, entries }
-}
-
-pub fn apply_interactive_layout_with_policy(
-    tree: &ContainerTree,
-    screen_bounds: Rect,
-    writer: &dyn WindowWriting,
-    diagnostics: &dyn DiagnosticsReporting,
-    standins: &mut dyn StandInPresenter,
-    memory: &mut LayoutMemory,
-    transition_policy: &dyn TransitionPolicy,
-) -> LayoutPassReport {
-    let preview = preview_interactive_layout(tree, screen_bounds, memory, transition_policy);
-    apply_interactive_preview(preview, writer, diagnostics, standins, memory)
 }
 
 /// The interactive pass with the presentation strategy (ADR-0042, ticket 04):
@@ -162,10 +119,9 @@ pub fn apply_interactive_layout_with_presentation(
     standins: &mut dyn StandInPresenter,
     memory: &mut LayoutMemory,
     presentation: &mut dyn LayoutPresentation,
-    transition_policy: &dyn TransitionPolicy,
     write_through: &BTreeSet<WindowId>,
 ) -> (LayoutPassReport, Vec<TransitionBegin>) {
-    let preview = preview_interactive_layout(tree, facts.screen_bounds, memory, transition_policy);
+    let preview = preview_interactive_layout(tree, facts.screen_bounds, memory);
     apply_interactive_preview_with_transitions(
         preview,
         writer,

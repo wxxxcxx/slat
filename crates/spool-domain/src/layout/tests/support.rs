@@ -1,7 +1,4 @@
-use crate::layout::{
-    FrameTransition, LayoutMemory, TransitionKind, TransitionPolicy,
-    apply_settled_layout_with_transitions,
-};
+use crate::layout::{LayoutMemory, apply_settled_layout_with_transitions};
 use crate::{
     ContainerTree, DiagnosticEvent, DiagnosticLevel, DiagnosticsReporting, DisplayId,
     InstantPresentation, LayoutConfig, LayoutPadding, LiveWindow, PassFacts, PassOrigin, Point,
@@ -252,20 +249,26 @@ pub(super) struct Fixture {
     pub(super) screen: Rect,
 }
 
-#[derive(Default)]
-pub(super) struct RecordingTransitionPolicy {
-    pub(super) calls: RefCell<Vec<(Option<Rect>, Rect)>>,
-}
-
-impl TransitionPolicy for RecordingTransitionPolicy {
-    fn transition(&self, from: Option<Rect>, to: Rect) -> FrameTransition {
-        self.calls.borrow_mut().push((from, to));
-        FrameTransition {
-            from,
-            to,
-            kind: TransitionKind::Instant,
-        }
-    }
+/// The strategy-free interactive landing the decision-level tests use: the
+/// plain instant write sink over the shared preview. The production command
+/// path runs the same preview through the presentation strategy; this is
+/// the write sink alone (ADR-0040's one-geometry-two-sinks form).
+pub(super) fn apply_interactive_layout(
+    tree: &ContainerTree,
+    screen_bounds: Rect,
+    writer: &dyn WindowWriting,
+    diagnostics: &dyn DiagnosticsReporting,
+    standins: &mut dyn StandInPresenter,
+    memory: &mut LayoutMemory,
+) -> crate::layout::LayoutPassReport {
+    let preview = crate::layout::preview_interactive_layout(tree, screen_bounds, memory);
+    crate::layout::interactive::apply_interactive_preview(
+        preview,
+        writer,
+        diagnostics,
+        standins,
+        memory,
+    )
 }
 
 pub(super) fn fixture(window_id: WindowId, limits: WindowLimits) -> Fixture {

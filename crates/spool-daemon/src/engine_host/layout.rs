@@ -98,20 +98,16 @@ where
         // Space's state, like the settled pass below (see the wiring note
         // there); no current Space is the empty report, not a skipped tail.
         let (report, begins) = match self.engine.layout_pass_state(None) {
-            Some((tree, memory)) => {
-                let policy = spool_domain::OnScreenTransitionPolicy::new();
-                spool_domain::apply_interactive_layout_with_presentation(
-                    &tree,
-                    facts,
-                    &writer,
-                    &self.desktop_diagnostics,
-                    self.standins.as_mut(),
-                    memory,
-                    self.presentation.as_mut(),
-                    &policy,
-                    write_through,
-                )
-            }
+            Some((tree, memory)) => spool_domain::apply_interactive_layout_with_presentation(
+                &tree,
+                facts,
+                &writer,
+                &self.desktop_diagnostics,
+                self.standins.as_mut(),
+                memory,
+                self.presentation.as_mut(),
+                write_through,
+            ),
             None => (LayoutPassReport::default(), Vec::new()),
         };
         if !begins.is_empty() {

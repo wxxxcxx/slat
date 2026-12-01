@@ -1,7 +1,7 @@
 use super::containment::WindowTileState;
 use super::reconcile::report_error;
 use super::report::LayoutPassReport;
-use super::{FrameTransition, TransitionKind, TransitionPolicy};
+use super::{FrameTransition, TransitionKind};
 use crate::{
     DiagnosticsReporting, Rect, Size, SnapshotTarget, StandInContent, StandInPresenter, WindowId,
     WindowWriteError, WindowWriting,
@@ -206,10 +206,9 @@ pub(super) fn diff_fields(
     from: Option<Rect>,
     effect: LayoutEffect,
     previous: Option<LayoutEffect>,
-    transition_policy: &dyn TransitionPolicy,
 ) -> (FrameTransition, bool, bool) {
     (
-        transition_policy.transition(from, effect.frame()),
+        FrameTransition::instant(from, effect.frame()),
         previous != Some(effect),
         previous.is_some(),
     )

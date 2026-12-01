@@ -1,6 +1,6 @@
 use super::super::reconcile::LayoutMemory;
 use super::super::report::LayoutPassReport;
-use super::super::transitions::{OnScreenTransitionPolicy, TransitionBegin, TransitionPolicy};
+use super::super::transitions::TransitionBegin;
 use super::apply::{apply_settled_preview, apply_settled_preview_with_transitions};
 use super::preview::preview_settled_layout;
 use crate::{
@@ -9,8 +9,9 @@ use crate::{
 };
 use std::time::Instant;
 
-/// A settled layout pass with an injectable transition policy. Construct this
-/// when a caller needs a policy other than the default instant strategy.
+/// A settled layout pass that writes every window instantly: the background
+/// path's plain landing, without a presentation strategy (ADR-0042 — the
+/// event path itself).
 pub struct LayoutPass<'a> {
     tree: &'a ContainerTree,
     screen_bounds: Rect,
@@ -18,7 +19,6 @@ pub struct LayoutPass<'a> {
     writer: &'a dyn WindowWriting,
     diagnostics: &'a dyn DiagnosticsReporting,
     standins: &'a mut dyn StandInPresenter,
-    transition_policy: &'a dyn TransitionPolicy,
 }
 
 impl<'a> LayoutPass<'a> {
@@ -29,7 +29,6 @@ impl<'a> LayoutPass<'a> {
         writer: &'a dyn WindowWriting,
         diagnostics: &'a dyn DiagnosticsReporting,
         standins: &'a mut dyn StandInPresenter,
-        transition_policy: &'a dyn TransitionPolicy,
     ) -> Self {
         Self {
             tree,
@@ -38,7 +37,6 @@ impl<'a> LayoutPass<'a> {
             writer,
             diagnostics,
             standins,
-            transition_policy,
         }
     }
 
@@ -50,7 +48,6 @@ impl<'a> LayoutPass<'a> {
             writer,
             diagnostics,
             standins,
-            transition_policy,
         } = self;
         let diff = preview_settled_layout(
             tree,
@@ -58,7 +55,6 @@ impl<'a> LayoutPass<'a> {
             desktop,
             diagnostics,
             memory,
-            transition_policy,
             // The plain pass never arms a tween exemption itself, but the
             // memory may still carry one an earlier animation-intent write
             // armed: the cross-check delay applies to this pass too, so it
@@ -94,16 +90,7 @@ pub fn apply_settled_layout_with_transitions(
     presentation: &mut dyn LayoutPresentation,
     now: Instant,
 ) -> (LayoutPassReport, Vec<TransitionBegin>) {
-    let policy = OnScreenTransitionPolicy::new();
-    let diff = preview_settled_layout(
-        tree,
-        facts.screen_bounds,
-        desktop,
-        diagnostics,
-        memory,
-        &policy,
-        now,
-    );
+    let diff = preview_settled_layout(tree, facts.screen_bounds, desktop, diagnostics, memory, now);
     apply_settled_preview_with_transitions(
         diff,
         writer,

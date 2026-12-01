@@ -18,10 +18,9 @@ pub use containment::{
 };
 pub use effect::LayoutEffect;
 #[cfg(test)]
-pub use interactive::apply_interactive_preview_with_transitions;
+pub(crate) use interactive::apply_interactive_preview_with_transitions;
 pub use interactive::{
-    InteractivePreview, InteractivePreviewEntry, apply_interactive_layout,
-    apply_interactive_layout_with_policy, apply_interactive_layout_with_presentation,
+    InteractivePreview, InteractivePreviewEntry, apply_interactive_layout_with_presentation,
     preview_interactive_layout,
 };
 pub use maximize::{
@@ -38,8 +37,7 @@ pub use settled::{
 #[cfg(test)]
 pub use settled::{SettledDiffAction, SettledPreview, SettledPreviewEntry, preview_settled_layout};
 pub use transitions::{
-    FrameTransition, InstantTransition, InterruptibleLayoutPresentation,
-    LAYOUT_TRANSITION_ECHO_EXEMPTION, OnScreenTransitionPolicy, TransitionBegin, TransitionHold,
-    TransitionInterruption, TransitionKind, TransitionPolicy, land_transition_window,
-    land_transition_window_off_space, transition_decision,
+    FrameTransition, InterruptibleLayoutPresentation, LAYOUT_TRANSITION_ECHO_EXEMPTION,
+    TransitionBegin, TransitionInterruption, TransitionKind, land_transition_window,
+    land_transition_window_off_space,
 };

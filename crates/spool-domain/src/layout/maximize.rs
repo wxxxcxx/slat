@@ -7,7 +7,7 @@ use super::reconcile::{
     report_standin_dismissal,
 };
 use super::report::{LayoutPassReport, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus};
-use super::transitions::{InstantTransition, TransitionKind, TransitionPolicy};
+use super::transitions::{FrameTransition, TransitionKind};
 use crate::{
     DiagnosticsReporting, LayoutConfig, Rect, StandInPresenter, WindowId, WindowReading,
     WindowWriteError, WindowWriting,
@@ -97,7 +97,7 @@ pub fn apply_maximize_exit_placements(
             .last_applied
             .get(&window_id)
             .map(|effect| effect.frame());
-        let transition = InstantTransition.transition(from, effect.frame());
+        let transition = FrameTransition::instant(from, effect.frame());
         report.writes += 1;
         report.written_windows.push(window_id);
         let result = apply_effect(
@@ -199,7 +199,7 @@ pub fn apply_maximize_layout(
             Ok(None) => {
                 report.window_results.push(LayoutWindowReport {
                     window_id: *window_id,
-                    transition: InstantTransition.transition(None, screen_bounds),
+                    transition: FrameTransition::instant(None, screen_bounds),
                     status: LayoutWindowStatus::Skipped(LayoutWindowReason::WindowUnavailable),
                 });
                 report.skipped += 1;
@@ -223,7 +223,7 @@ pub fn apply_maximize_layout(
         {
             report.window_results.push(LayoutWindowReport {
                 window_id: *window_id,
-                transition: InstantTransition.transition(None, live.frame.unwrap_or(screen_bounds)),
+                transition: FrameTransition::instant(None, live.frame.unwrap_or(screen_bounds)),
                 status: LayoutWindowStatus::Skipped(
                     LayoutWindowReason::MaximizeWindowPassedThrough,
                 ),
@@ -264,7 +264,7 @@ pub fn apply_maximize_layout(
             live_frames.get(&window_id).copied().flatten()
         };
         let last_applied = memory.last_applied.get(&window_id).copied();
-        let transition = InstantTransition.transition(live_frame, effect.frame());
+        let transition = FrameTransition::instant(live_frame, effect.frame());
         let already_applied = last_applied == Some(effect);
 
         if window_id == target && target_was_proxy && last_applied.is_some() {

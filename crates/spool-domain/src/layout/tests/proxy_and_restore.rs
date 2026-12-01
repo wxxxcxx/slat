@@ -1,7 +1,6 @@
-use super::support::{RecordingTransitionPolicy, fixture, run};
+use super::support::{apply_interactive_layout, fixture, run};
 use crate::layout::{
-    LayoutMemory, LayoutPass, TransitionKind, WindowTileState, apply_interactive_layout,
-    evaluate_window_state,
+    LayoutMemory, LayoutPass, TransitionKind, WindowTileState, evaluate_window_state,
 };
 use crate::{
     ContainerTree, LayoutConfig, LayoutPadding, Rect, StandInContent, WindowId, WindowLimits,
@@ -74,7 +73,7 @@ fn a_refused_real_window_write_keeps_the_standin_visible() {
 }
 
 #[test]
-fn proxy_to_real_uses_the_injected_transition_policy() {
+fn proxy_to_real_reports_the_instant_transition() {
     let id = WindowId(5_300_105);
     let mut fixture = fixture(
         id,
@@ -97,8 +96,6 @@ fn proxy_to_real_uses_the_injected_transition_policy() {
         .borrow_mut()
         .limits
         .insert(id, WindowLimits::unconstrained());
-    let policy = RecordingTransitionPolicy::default();
-
     let report = LayoutPass::new(
         &fixture.tree,
         fixture.screen,
@@ -106,17 +103,12 @@ fn proxy_to_real_uses_the_injected_transition_policy() {
         &fixture.writer,
         &fixture.diagnostics,
         &mut fixture.standins,
-        &policy,
     )
     .apply(&mut memory);
 
-    assert_eq!(
-        policy.calls.borrow().as_slice(),
-        &[(
-            Some(previous),
-            report.layouts[&fixture.tree.all_leaves()[0].0]
-        )]
-    );
+    let to = report.layouts[&fixture.tree.all_leaves()[0].0];
+    assert_eq!(report.window_results[0].transition.from, Some(previous));
+    assert_eq!(report.window_results[0].transition.to, to);
     assert_eq!(
         report.window_results[0].transition.kind,
         TransitionKind::Instant

@@ -13,11 +13,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use spool_domain::{
-    AnimationRoute, AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel,
-    DisplayInfo, FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
+    AnimationTick, CompletionDisposition, DiagnosticEvent, DiagnosticLevel, DisplayInfo,
+    FrameTransition, InterruptibleLayoutPresentation, LayoutEffect, LayoutPassReport,
     LayoutPresentation, LayoutWindowReason, LayoutWindowReport, LayoutWindowStatus, NativeAnim,
-    PassFacts, PresentationBegin, PresentationDecision, Rect, SpaceId, StandInFlight,
-    TransitionInterruption, TransitionKind, WindowId, WindowWriting,
+    PassFacts, PresentFrames, PresentationBegin, PresentationDecision, Rect, SpaceId,
+    StandInFlight, TransitionInterruption, TransitionKind, WindowId, WindowWriting,
 };
 
 mod host;
@@ -53,70 +53,19 @@ impl LayoutPresentation for CompositePresentation {
     fn decide(
         &mut self,
         window_id: WindowId,
-        effect: spool_domain::LayoutEffect,
+        effect: LayoutEffect,
         from: Option<Rect>,
         pass: &PassFacts,
-        present: &spool_domain::PresentFrames,
+        present: &PresentFrames,
     ) -> PresentationDecision {
-        // Park and proxy effects have their own cover-first semantics; they
-        // never fly. They write instantly: the geometry they stage is the
-        // identity switch the animation machinery cannot see.
-        let LayoutEffect::PlaceRealWindow(to) = effect else {
-            return PresentationDecision::Write;
-        };
-        if self.native.flight(window_id).is_some() {
-            // A flight owns this window: retarget/cancel is the flight's
-            // business, whatever the current pass can see.
-            let route = spool_domain::animation_route(
-                spool_domain::AnimationStart::StandInFlight,
-                to,
-                present,
-                window_id,
-            );
-            return self.native.decide(window_id, from, to, route);
-        }
-        // Every entry routes through the same dual-path predicate now
-        // (ADR-0044 §1): animatable origins may begin, and the target's
-        // fit decides the path. Non-animatable origins (Background and the
-        // space-switch/startup tails) and off-screen legs write instantly.
-        let may_begin = pass.origin.begins_layout_animation();
-        let route = spool_domain::animation_route(
-            spool_domain::AnimationStart::RealWindow,
-            to,
-            present,
+        self.native.decide_for_pass(
             window_id,
-        );
-        let on_screen = |frame: Rect| spool_domain::frame_is_visible(frame, &[pass.screen_bounds]);
-        match route {
-            // Direct-write path (ADR-0044 §1): the target fits the window's
-            // live surroundings — survivor refills (WindowGone), the Split
-            // Handle release commit's fitting windows (ticket 03), and every
-            // other entry whose target is free. One ordinary write with
-            // animation intent, no stand-in, no park. An off-screen leg
-            // stays instant (the park-path gate's rule applied to the same
-            // ends).
-            AnimationRoute::DirectWrite => {
-                if may_begin
-                    && self.window_frame_animation
-                    && from.is_some_and(on_screen)
-                    && on_screen(to)
-                {
-                    PresentationDecision::WriteAnimated
-                } else {
-                    PresentationDecision::Write
-                }
-            }
-            // Park-path begins gate exactly like the direct-write gate:
-            // animatable origins only, and on-screen frames both ends.
-            // Everything else writes instantly.
-            _ => {
-                if may_begin && from.is_some_and(on_screen) && on_screen(to) {
-                    self.native.decide(window_id, from, to, route)
-                } else {
-                    PresentationDecision::Write
-                }
-            }
-        }
+            effect,
+            from,
+            pass,
+            present,
+            self.window_frame_animation,
+        )
     }
 
     /// Route each hand-over to the owner that claimed it in `decide`. A
