@@ -38,15 +38,19 @@ ratioPresets = [0.2, 0.3333333333333333, 0.382, 0.5, 0.618, 0.6666666666666666, 
 # Focused-share delta applied by the ratio grow/shrink shortcuts.
 ratioStep = 0.05
 
-# Floating Move may use the application's own frame animation. Tiled layout
-# no longer reads this switch: every tiled write is instant and the stand-in
-# layer carries the transition (ADR-0041). Park, restore and proxy reveal
-# always stay instant.
+# System-tween permission for the direct-write path (ADR-0044 §5). `true` lets
+# fitting layout targets write with animation intent and keeps Floating Move
+# animated; `false` makes every direct write instant too. A target that does
+# not fit still parks and flies under layoutTransitionAnimation. Park,
+# restore and proxy reveal always stay instant.
 windowFrameAnimation = true
 
-# Layout transitions (ADR-0041): changed windows animate through their
-# stand-ins for layoutTransitionDurationMs milliseconds (0..1000); 0 turns
-# transitions off and every layout change falls back to instant writes.
+# Layout transitions (ADR-0044): the total switch for both animation paths.
+# `false` means direct writes lose their animation intent and parked windows
+# land without a flight. When on, a parked window flies its stand-in with one
+# AppKit animation paced by layoutTransitionDurationMs milliseconds
+# (0..1000); 0 turns transitions off and every layout change falls back to
+# instant writes.
 layoutTransitionAnimation = true
 layoutTransitionDurationMs = 500
 

@@ -30,7 +30,6 @@ mod rules;
 mod slot_drag;
 mod standin;
 mod standin_controls;
-mod transition_timeline;
 mod tree;
 mod window;
 
@@ -162,7 +161,6 @@ pub use standin_controls::{
     StandInControlState, StandInControlsPresentation, standin_control_band,
     standin_control_cluster, standin_control_menu_layout, standin_control_plateau_size,
 };
-pub use transition_timeline::{TransitionTimeline, ease_out};
 pub use tree::{ContainerNode, ContainerTree, SplitOrientation};
 pub use window::{
     LiveWindow, Window, WindowFilterOptions, WindowLimits, WindowLimitsAvailability,

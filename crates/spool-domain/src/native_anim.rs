@@ -102,9 +102,18 @@ impl NativeAnim {
             // Retarget (or re-issue a queued flight): the platform cancels
             // the old animation before starting the new one (ADR-0044 §2).
             // A landing queued by the previous episode is obsolete — the new
-            // flight re-queues on completion.
+            // flight re-queues on completion. The landing intent belongs to
+            // the episode, not the hop: a flight that was going to land
+            // keeps landing at the newest target even when the retarget
+            // route itself is a follow-shaped StandInFlight (ticket 04's
+            // slot-drag commit redirect).
+            let intent = if flight.intent == FlightIntent::Land {
+                FlightIntent::Land
+            } else {
+                intent_for(route)
+            };
             self.landing_queue.retain(|id| *id != window_id);
-            self.claims.insert(window_id, (to, intent_for(route)));
+            self.claims.insert(window_id, (to, intent));
             return PresentationDecision::Begin {
                 from: flight.target,
                 running: true,

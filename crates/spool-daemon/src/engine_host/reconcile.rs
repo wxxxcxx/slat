@@ -754,10 +754,12 @@ where
         let now = std::time::Instant::now();
         self.layout_geometry_echoes
             .retain(|_, echo| now <= echo.suppress_until);
-        // Transition timelines advance on every loop boundary, before any
-        // reconcile gate: presenting is LoopBoundary presentation work, not
-        // reconcile output (ADR-0014, ADR-0041).
-        self.advance_transitions();
+        // AppKit completion callbacks land on the main run loop between
+        // engine iterations; their mailbox is drained on the same boundary
+        // (ADR-0014): landings serialize by completion order, and no tick
+        // work exists for them anymore (ticket 04 retired the per-tick
+        // presentation; ADR-0044 §2/§3).
+        self.drain_transition_completions();
         // The reveal machine rides the same boundary: its debounce deadlines
         // are loop-boundary work, and the recompute triggers the window-stack
         // events marked are consumed here (ADR-0043 §2/§5).
