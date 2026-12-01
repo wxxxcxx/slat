@@ -248,7 +248,7 @@ where
             }
             let Some(display) = self.target_display() else {
                 // No readable display: the landing cannot prove an on-screen
-                // rect. Drop the timeline; the cover stays and reconcile
+                // rect. Drop the flight; the cover stays and reconcile
                 // converges (ADR-0032: no rollback to the pre-animation frame).
                 self.presentation.abandon(tick.window_id);
                 retained.push(tick.window_id);
@@ -256,7 +256,7 @@ where
             };
             let Some(space) = self.engine.window_space(tick.window_id) else {
                 // The window left every Known Space mid-animation: external
-                // facts won, the timeline goes without a landing.
+                // facts won, the flight goes without a landing.
                 self.presentation.abandon(tick.window_id);
                 retained.push(tick.window_id);
                 continue;
@@ -477,10 +477,10 @@ where
         );
     }
 
-    /// Cancel the timelines of windows the reconcile no longer manages (the
+    /// Cancel the flights of windows the reconcile no longer manages (the
     /// application terminated or hid them without a per-window fact, ticket
     /// 06). The covers were already dismissed by `retain_presented`; this
-    /// keeps no timeline alive to re-present one.
+    /// keeps no flight alive to re-present one.
     pub(super) fn cancel_transitions_not_kept(&mut self, keep: &BTreeSet<WindowId>) {
         let cancelled = self
             .presentation

@@ -4415,7 +4415,7 @@ where
         // Item #131 Fix C: which of this Space's tiling members the pass is
         // about to remove. The chain shrinks here, so the survivors' slots
         // reflow — the reflow must animate (#131), which needs a pass whose
-        // origin may begin a timeline. A snapshot lag can postpone the
+        // origin may begin a flight. A snapshot lag can postpone the
         // removal past the real WindowVanished pass, so this pass's own
         // origin is not the removal's origin; judge it, don't assume it.
         let current_chain_before = self
@@ -6284,8 +6284,8 @@ where
 
     /// The swap entry's layout pass (ADR-0044): the keyboard/container swap
     /// is the tracer entry whose yielding windows fly through the AppKit-
-    /// native park path. A distinct origin keeps every other command entry
-    /// on the legacy timeline during the expansion period.
+    /// native park path. A distinct origin keeps the swap's entry identity
+    /// for the entry matrix evidence.
     fn apply_current_layout_for_swap(&mut self) {
         let Some(display) = self.target_display() else {
             return;
@@ -6297,7 +6297,7 @@ where
     /// read live window frames: one write per changed slot is enough, and the
     /// next dirty reconcile owns convergence. Background origin: a reflow's
     /// changed windows write instantly (spec's entry matrix), while windows
-    /// already animating keep holding their timelines.
+    /// already animating keep holding their flights.
     fn apply_reflow_layout(&mut self) {
         let Some(display) = self.target_display() else {
             return;
@@ -6412,7 +6412,7 @@ where
     /// Debug-only system-probe evidence: one notice per interactive layout so
     /// `RM-INPUT-002` can prove a Slot Drag commit lays out exactly once and
     /// native drags never lay out at all. `begins` counts the windows the
-    /// pass handed to a transition timeline instead of writing — with the
+    /// pass handed to the park path instead of writing — with the
     /// animation on, the commit's presentation is begins, not writes.
     #[cfg(debug_assertions)]
     fn report_probe_interactive_layout(&self, report: &LayoutPassReport, begins: usize) {
@@ -6440,11 +6440,11 @@ where
     }
 
     /// The settled layout pass. `origin` reports where the pass came from:
-    /// the command entries, Manual Reconcile and display reflow animate their
-    /// changed windows through stand-ins under the `TimelineAnim` strategy
-    /// (tickets 02/04/05); every other origin (startup, event-driven
+    /// the command entries, Manual Reconcile and display reflow route their
+    /// changed windows through the ADR-0044 dual path (direct write or park
+    /// flight, tickets 02/04/05); every other origin (startup, event-driven
     /// reconcile, rule moves, space-switch tails) keeps the instant
-    /// semantics, but still holds or re-targets a window whose timeline is
+    /// semantics, but still holds or re-targets a window whose flight is
     /// already running — a running animation never fights a reconcile write.
     fn apply_layout_for_directed(
         &mut self,

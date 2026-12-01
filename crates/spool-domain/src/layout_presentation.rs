@@ -23,8 +23,8 @@ pub enum PassOrigin {
     Command,
     /// A keyboard swap or container swap (alt+shift+h/j/k/l and friends):
     /// the ADR-0044 tracer entry. Its yielding windows fly their stand-ins
-    /// with one AppKit-native animation (the park path); every other origin
-    /// keeps the legacy timeline during the expansion period.
+    /// with one AppKit-native animation (the park path); every other entry
+    /// routes through the same dual path (ADR-0044 §1).
     Swap,
     /// A reconcile pass the user asked for explicitly (Manual Reconcile):
     /// its corrections are layout changes like any command's, so the settled
@@ -244,9 +244,10 @@ pub enum CompletionDisposition {
 
 /// The pluggable layout presentation (ADR-0042): a settled pass hands its
 /// diff to the strategy, the strategy answers one decision per changed
-/// window and holds its own animation state. v1 has exactly two
-/// implementations — [`InstantPresentation`] and the daemon's `TimelineAnim`
-/// — chosen once from configuration at construction time.
+/// window and holds its own animation state. Two implementations remain —
+/// [`InstantPresentation`] (the closed switch) and the daemon's composite
+/// over [`NativeAnim`] (the ADR-0044 dual path) — chosen once from
+/// configuration at construction time.
 pub trait LayoutPresentation {
     /// Answer one changed window's presentation decision for this pass.
     /// `present` carries the still-present real-window frames the pass read
@@ -271,9 +272,10 @@ pub trait LayoutPresentation {
     /// Whether nothing is animated: the engine loop skips its tick.
     fn is_idle(&self) -> bool;
 
-    /// Advance the animation clock by `delta_ms`: one answer per animated
-    /// window, the rect its stand-in shows now. A finished animation is over
-    /// exactly once and no longer counts as animated afterwards.
+    /// Advance the animation state by one engine boundary: the finished
+    /// landings AppKit has marked done. There are no per-tick frames
+    /// (ticket 04, ADR-0044 §3); a finished animation is over exactly once
+    /// and no longer counts as animated afterwards.
     fn advance(&mut self, delta_ms: u32) -> Vec<AnimationTick>;
 
     /// Drop one window's animation without landing: external facts won and
@@ -287,8 +289,8 @@ pub trait LayoutPresentation {
     /// the engine host issues each between the pass and the next loop
     /// boundary — cancel the running animation first, then start the new
     /// one. Issued flights leave this queue; `notify_animation_completed`
-    /// reports their end. Default: no native flights (the timeline and
-    /// instant implementations never queue any).
+    /// reports their end. Default: no native flights (the instant
+    /// implementation never queues any).
     fn pending_stand_in_flights(&mut self) -> Vec<StandInFlight> {
         Vec::new()
     }
