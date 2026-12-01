@@ -2,14 +2,6 @@
 # Only-shrink semantics: a file may never exceed its recorded line count;
 # when a file shrinks, lower its entry.
 
-crates/spool-cli/src/dump.rs 858
-crates/spool-cli/src/lib.rs 1443
-crates/spool-cli/src/rules.rs 837
-crates/spool-cli/src/status.rs 1260
-crates/spool-config/src/files.rs 669
-crates/spool-config/src/parse.rs 1539
-crates/spool-config/src/validate.rs 1113
-crates/spool-config/src/yaml.rs 588
 crates/spool-daemon/src/engine_host.rs 345
 crates/spool-daemon/src/engine_host/hover.rs 520
 crates/spool-daemon/src/engine_host/tests.rs 33727
@@ -34,7 +26,6 @@ crates/spool-domain/src/standin.rs 517
 crates/spool-domain/src/standin_controls.rs 610
 crates/spool-domain/src/tree.rs 1669
 crates/spool-domain/src/window.rs 706
-crates/spool-ipc/src/protocol.rs 697
 crates/spool-platform/src/accessibility.rs 1985
 crates/spool-platform/src/bin/spool-system-probe.rs 3846
 crates/spool-platform/src/bin/spool_system_probe/display_migration.rs 1218
@@ -60,5 +51,4 @@ crates/spool-platform/src/system_standin.rs 1173
 crates/spool-platform/src/underlay.rs 1722
 crates/spool-platform/src/window_space_worker/macho.rs 574
 crates/spool-platform/src/window_space_worker/supervisor.rs 668
-crates/spool-testkit/src/lib.rs 775
 crates/spool/tests/config_cli.rs 523
