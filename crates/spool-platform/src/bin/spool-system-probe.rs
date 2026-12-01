@@ -345,7 +345,7 @@ mod focus_floating_probes;
 mod hotkey_probes;
 #[path = "spool_system_probe/interaction.rs"]
 mod interaction_probes;
-#[path = "spool_system_probe/reconcile.rs"]
+#[path = "spool_system_probe/reconcile/mod.rs"]
 mod reconcile;
 #[path = "spool_system_probe/restore/mod.rs"]
 mod restore_probes;
