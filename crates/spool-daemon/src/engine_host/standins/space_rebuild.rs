@@ -195,7 +195,8 @@ where
             *count
         };
         let message = if failures <= MAX_TRANSIENT_SPACE_READ_FAILURES {
-            "stand-in Space membership unreadable; expected transient after present (fail-closed, retried next reconcile)"
+            "stand-in Space membership unreadable; expected transient after present \
+             (fail-closed, retried next reconcile)"
         } else if failures == MAX_TRANSIENT_SPACE_READ_FAILURES + 1 {
             "stand-in Space membership persistently unreadable"
         } else {
