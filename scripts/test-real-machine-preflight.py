@@ -97,24 +97,24 @@ def test_path_table_uses_known_areas_and_real_prefixes() -> None:
 
 
 def test_longest_explicit_prefix_wins() -> None:
-    rule = MODULE.match_path_rule("crates/spool-platform/src/window_snapshot.rs")
+    rule = MODULE.match_path_rule("crates/spool-platform/src/window_snapshot/mod.rs")
     assert rule is not None
-    assert rule.prefix == "crates/spool-platform/src/window_snapshot.rs"
+    assert rule.prefix == "crates/spool-platform/src/window_snapshot/"
     # A sibling with a similar name must fall through to the directory rule,
-    # never match the exact-file rule by substring.
+    # never match the exact-directory rule by substring.
     sibling = MODULE.match_path_rule(
         "crates/spool-platform/src/window_snapshot_extra.rs"
     )
     assert sibling is not None
     assert sibling.prefix == "crates/spool-platform/"
-    # A path that merely contains the file name elsewhere is not a match.
+    # A path that merely contains the directory name elsewhere is not a match.
     assert MODULE.match_path_rule(
-        "vendor/crates/spool-platform/src/window_snapshot.rs"
+        "vendor/crates/spool-platform/src/window_snapshot/mod.rs"
     ) is None
 
 
 def test_shared_window_snapshot_selects_every_consumer() -> None:
-    ids = selected_ids(["crates/spool-platform/src/window_snapshot.rs"])
+    ids = selected_ids(["crates/spool-platform/src/window_snapshot/mod.rs"])
     expected = {
         "RM-RESTORE-001",
         "RM-CAPTURE-001",

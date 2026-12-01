@@ -19,7 +19,6 @@ crates/spool-platform/src/bin/spool_system_probe/restore.rs 3
 crates/spool-platform/src/bin/spool_system_probe/rules.rs 8
 crates/spool-platform/src/bin/spool_system_probe/space_animation.rs 2
 crates/spool-platform/src/bin/spool_system_probe/split_space_move.rs 1
-crates/spool-platform/src/window_snapshot.rs 1
 crates/spool-platform/src/window_space_worker/macho.rs 1
 crates/spool-platform/src/window_space_worker/supervisor.rs 5
 crates/spool/tests/config_cli.rs 7
