@@ -1,0 +1,16 @@
+/// Ticket 06: the interrupt hand-back contract.
+#[cfg(test)]
+mod interruption_tests {
+    use crate::layout::InterruptibleLayoutPresentation;
+    use crate::{InstantPresentation, LayoutPresentation, WindowId};
+
+    /// The stateless strategy has no interrupted animation to hand back and
+    /// holds no timeline: the default keeps the closed-switch path structurally
+    /// free of interruption knowledge.
+    #[test]
+    fn the_instant_presentation_has_no_interrupted_animation() {
+        let mut instant = InstantPresentation;
+        assert_eq!(instant.interrupt(WindowId(1)), None);
+        assert!(instant.is_idle());
+    }
+}
