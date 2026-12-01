@@ -115,7 +115,7 @@ PUBLIC_FILE_ALLOWLIST = {
     Path("crates/spool-domain/src/known_spaces/state.rs"),
     Path("crates/spool-domain/src/known_spaces/types.rs"),
     Path("crates/spool-domain/src/known_spaces/view.rs"),
-    Path("crates/spool-domain/src/layout.rs"),
+    Path("crates/spool-domain/src/layout/mod.rs"),
     Path("crates/spool-domain/src/layout/containment.rs"),
     Path("crates/spool-domain/src/layout/effect.rs"),
     Path("crates/spool-domain/src/layout/interactive/apply.rs"),
