@@ -4222,7 +4222,6 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
         Box::new(standins.clone()),
     );
     host.start();
-    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
 
     // The snapshot lag: window 1 disappears from the AX enumeration without
     // its fact arriving, so no dirty mark carries the removal. The engine
@@ -4268,33 +4267,6 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
     // The next tick: the survivor animates into the freed space.
     host.on_tick();
     let writes = writer.writes().borrow().clone();
-    let parks: Vec<_> = writes
-        .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
-        .collect();
-    assert_eq!(parks.len(), 1, "only the survivor parks, once: {writes:?}");
-    assert_eq!(parks[0].window_id, WindowId(2));
-    assert!(
-        writes
-            .iter()
-            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Place),
-        "the survivor's real write is deferred to its landing: {writes:?}"
-    );
-    let presentations = standins.presentations.borrow().clone();
-    assert_eq!(
-        presentations.len(),
-        1,
-        "only the survivor is covered: {presentations:?}"
-    );
-    assert_eq!(presentations[0].0, WindowId(2));
-    assert_eq!(
-        presentations[0].1, survivor_old_frame,
-        "the cover starts at the survivor's pre-reflow rect"
-    );
-
-    // Finish: the survivor lands on the full display, once.
-    host.advance_transitions_by(300);
-    let writes = writer.writes().borrow().clone();
     let places: Vec<_> = writes
         .iter()
         .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
@@ -4302,10 +4274,23 @@ fn a_lagged_removal_in_a_background_pass_defers_the_fill_to_a_window_gone_pass()
     assert_eq!(
         places.len(),
         1,
-        "one landing for the deferred fill: {writes:?}"
+        "the deferred WindowGone pass refills by direct write: {writes:?}"
     );
     assert_eq!(places[0].window_id, WindowId(2));
-    assert!(standins.presented_windows().is_empty());
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        "the refill is the direct-write path: nothing parks"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "no stand-in covers the survivor"
+    );
+    assert!(
+        host.layout_geometry_echoes[&WindowId(2)].exempt_tween,
+        "the animation-intent write arms the tween exemption"
+    );
 }
 
 /// Item #131 Fix C's dedup: a tiling member removed inside a pass whose
@@ -4325,7 +4310,6 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
         Box::new(standins.clone()),
     );
     host.start();
-    let survivor_old_frame = desktop_state.borrow().windows[1].frame.unwrap();
 
     // The removal rides its own fact: the enumeration and the fact arrive
     // together, so the WindowVanished pass itself does the removal.
@@ -4339,47 +4323,42 @@ fn a_removal_in_a_window_gone_pass_does_not_defer_the_fill_again() {
     host.on_window_fact(WindowFactChange::Vanished(WindowId(1)));
     host.on_tick();
 
-    // The pass animated: the survivor is covered at its old rect and parked,
-    // the timeline owns the fill.
-    let presentations = standins.presentations.borrow().clone();
-    assert_eq!(
-        presentations.len(),
-        1,
-        "the WindowGone pass covers the survivor: {presentations:?}"
-    );
-    assert_eq!(presentations[0].1, survivor_old_frame);
+    // The pass animated: the survivor refilled through the direct-write
+    // path — one animation-intent write, no stand-in, nothing parks.
     let writes = writer.writes().borrow().clone();
-    let parks: Vec<_> = writes
+    let places: Vec<_> = writes
         .iter()
-        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Park)
+        .filter(|write| write.kind == spool_testkit::ScriptedWriteKind::Place)
         .collect();
-    assert_eq!(parks.len(), 1, "the survivor parks once: {writes:?}");
+    assert_eq!(
+        places.len(),
+        1,
+        "the WindowGone pass refills the survivor by direct write: {writes:?}"
+    );
+    assert!(
+        writes
+            .iter()
+            .all(|write| write.kind != spool_testkit::ScriptedWriteKind::Park),
+        "the refill is the direct-write path: nothing parks"
+    );
+    assert!(
+        standins.presented_windows().is_empty(),
+        "no stand-in covers the survivor"
+    );
 
-    // No second mark: the reflow ran once, the next tick re-runs no layout.
-    // The timeline's own per-tick presents continue (that is the animation
-    // running), but no second park and no second cover-up appear.
+    // No second mark: the reflow ran once, the next tick re-runs no layout
+    // and issues no second write.
     assert!(
         host.scheduler.take_for_tick().is_none(),
         "an animatable pass leaves no deferred mark behind"
     );
     let writes_before = writer.writes().borrow().len();
-    let presentations_before = standins.presentations.borrow().len();
     host.on_tick();
     let writes = writer.writes().borrow().clone();
     assert_eq!(
         writes.len(),
         writes_before,
-        "the next tick issues no second park: {writes:?}"
-    );
-    assert!(
-        standins.presentations.borrow().len() >= presentations_before,
-        "the running timeline keeps presenting (the animation is alive)"
-    );
-    let still_the_only_cover = standins.presented_windows();
-    assert_eq!(
-        still_the_only_cover,
-        vec![WindowId(2)],
-        "exactly one cover, the survivor's: {still_the_only_cover:?}"
+        "the next tick issues no second write: {writes:?}"
     );
 }
 
