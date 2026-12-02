@@ -61,7 +61,7 @@ where
         };
         let managed = self.engine.window_container_id(window_id).is_some();
         let known_to_engine = managed
-            || self.rule_decisions.contains(window_id)
+            || self.rule_ledgers.decisions.contains(window_id)
             || self.engine.rule_class_override(window_id).is_some();
         let exists = match &live {
             Some(_) => Some(true),
@@ -84,9 +84,9 @@ where
                     Err(_) => FactValue::Unknown,
                 };
                 let first_window = self
-                    .first_window_by_pid
-                    .get(&live.window.pid)
-                    .map(|first| *first == window_id);
+                    .rule_ledgers
+                    .first_window_for(live.window.pid)
+                    .map(|first| first == window_id);
                 let mut facts =
                     RuleFacts::for_live_window(live, bundle_id, first_window.unwrap_or(true));
                 if first_window.is_none() {
@@ -99,7 +99,7 @@ where
             None => None,
         };
 
-        let raw_decision = self.rule_decisions.get(window_id);
+        let raw_decision = self.rule_ledgers.decisions.get(window_id);
         let decision = raw_decision.map(|decision| match decision {
             RuleDecision::NoMatch => spool_ipc::RuleDecisionReport {
                 rule: None,
@@ -290,7 +290,8 @@ where
             // A visible window with no rule state needs no undo at all: do not
             // silently remove it from future rule evaluation.
             let has_rule_state = self
-                .rule_decisions
+                .rule_ledgers
+                .decisions
                 .get(window_id)
                 .is_some_and(|decision| !matches!(decision, RuleDecision::Undone))
                 || self.engine.rule_class_override(window_id).is_some();
@@ -387,12 +388,14 @@ where
     /// straight back (ADR-0032); it lives in the Decision ledger so `explain`
     /// and `status --windows` read the same state.
     fn clear_rule_state(&mut self, window_id: WindowId, report: &mut spool_ipc::RuleUndoReport) {
-        let previous = self.rule_decisions.get(window_id);
+        let previous = self.rule_ledgers.decisions.get(window_id);
         report.cleared_decision =
             previous.is_some_and(|decision| !matches!(decision, RuleDecision::Undone));
         report.cleared_class_override = self.engine.clear_rule_class_override(window_id).is_some();
-        self.rule_move_attempts.remove(&window_id);
-        self.rule_decisions.insert(window_id, RuleDecision::Undone);
+        self.rule_ledgers.take_move_attempt(window_id);
+        self.rule_ledgers
+            .decisions
+            .insert(window_id, RuleDecision::Undone);
     }
 
     fn report_rule_undo(&self, report: &spool_ipc::RuleUndoReport) {

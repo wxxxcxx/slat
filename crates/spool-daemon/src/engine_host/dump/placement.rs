@@ -378,7 +378,7 @@ where
             return None;
         }
         Some(
-            if self.rule_startup_windows.contains(&window_id) {
+            if self.rule_ledgers.is_startup_window(window_id) {
                 "startup"
             } else {
                 "new"

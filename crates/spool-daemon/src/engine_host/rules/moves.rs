@@ -34,8 +34,8 @@ where
             Ok(None) => {
                 // The window vanished; a decision for a window that no longer
                 // exists has no action to apply (retain_open normally drops it).
-                self.rule_decisions.remove(window_id);
-                self.rule_move_attempts.remove(&window_id);
+                self.rule_ledgers.decisions.remove(window_id);
+                self.rule_ledgers.take_move_attempt(window_id);
                 return None;
             }
             Err(_) if in_flight => {
@@ -57,9 +57,8 @@ where
                 // re-base the origin. A later tick must not clear it just
                 // because AX briefly reports the window as unwritable.
                 if live.is_full_screen {
-                    self.rule_move_attempts
-                        .entry(window_id)
-                        .or_default()
+                    self.rule_ledgers
+                        .open_move_attempt(window_id)
                         .deferred_fullscreen = true;
                 }
                 self.defer_rule_action(window_id, rule, RULE_WINDOW_NOT_WRITABLE);
@@ -79,7 +78,7 @@ where
         // Before a container exists, the origin recorded at Defer time is the
         // only way to notice that the user moved the window while the action
         // waited (ADR-0032).
-        if let Some(attempt) = self.rule_move_attempts.get(&window_id).copied()
+        if let Some(attempt) = self.rule_ledgers.move_attempt(window_id)
             && let Some(origin) = attempt.source_space
             && let Ok(Some(spaces)) = self.desktop.spaces_of_window(window_id)
             && !spaces.is_empty()
@@ -110,7 +109,7 @@ where
                     .iter()
                     .find(|space| visible_spaces.contains(space))
                     .copied();
-                if let Some(attempt) = self.rule_move_attempts.get_mut(&window_id) {
+                if let Some(attempt) = self.rule_ledgers.move_attempt_mut(window_id) {
                     attempt.source_space = landed;
                     attempt.container = None;
                     attempt.deferred_fullscreen = false;
@@ -143,8 +142,8 @@ where
         // index after a Space reorder would compare readback to a new Space.
         let (target_space, target_display) = if in_flight {
             let Some(target_space) = self
-                .rule_move_attempts
-                .get(&window_id)
+                .rule_ledgers
+                .move_attempt(window_id)
                 .and_then(|attempt| attempt.target_space)
             else {
                 self.spend_rule_move_attempt(window_id, rule, "the dispatched target is missing");
@@ -189,7 +188,7 @@ where
         // Same Space: a `slot` reorder (or a redundant `space` target) needs
         // no platform write and no membership readback.
         if target_space == source_space {
-            self.rule_move_attempts.remove(&window_id);
+            self.rule_ledgers.take_move_attempt(window_id);
             if let Some(slot) = rule.action.slot()
                 && self
                     .engine
@@ -203,12 +202,12 @@ where
                 );
                 return None;
             }
-            self.rule_decisions.mark_applied(window_id);
+            self.rule_ledgers.decisions.mark_applied(window_id);
             self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
             return Some(target_display);
         }
 
-        let attempt = match self.rule_move_attempts.get(&window_id).copied() {
+        let attempt = match self.rule_ledgers.move_attempt(window_id) {
             Some(attempt) if attempt.source_space.is_some() => {
                 // Once the platform write is dispatched, the engine source is
                 // the Space the write started from and must still match. A
@@ -305,7 +304,7 @@ where
                 .move_windows_to_space(&[window_id], target_space)
             {
                 WindowSpaceMoveOutcome::Dispatched | WindowSpaceMoveOutcome::Indeterminate => {
-                    self.rule_move_attempts.insert(
+                    self.rule_ledgers.set_move_attempt(
                         window_id,
                         RuleMoveAttempt {
                             source_space: Some(source_space),
@@ -316,7 +315,7 @@ where
                             deferred_fullscreen: false,
                         },
                     );
-                    self.rule_decisions.mark_pending(
+                    self.rule_ledgers.decisions.mark_pending(
                         window_id,
                         Some("waiting for Space membership readback".into()),
                     );
@@ -344,7 +343,7 @@ where
     /// window left where the platform kept it (Q9).
     fn spend_rule_move_attempt(&mut self, window_id: WindowId, rule: &RuleRef, reason: &str) {
         let attempts = {
-            let attempt = self.rule_move_attempts.entry(window_id).or_default();
+            let attempt = self.rule_ledgers.open_move_attempt(window_id);
             attempt.attempts = attempt.attempts.saturating_add(1);
             attempt.attempts
         };
@@ -356,7 +355,8 @@ where
             );
             return;
         }
-        self.rule_decisions
+        self.rule_ledgers
+            .decisions
             .mark_pending(window_id, Some(reason.to_owned()));
         self.scheduler
             .mark_dirty(spool_domain::DirtyReason::SpaceChanged);
@@ -398,11 +398,11 @@ where
             );
             return;
         }
-        self.rule_move_attempts.remove(&window_id);
+        self.rule_ledgers.take_move_attempt(window_id);
         // A Snapshot Proxy belongs to the source Space; the stand-in reconcile
         // rebuilds it in the target Visible Space (ADR-0024).
         self.standins.dismiss(window_id);
-        self.rule_decisions.mark_applied(window_id);
+        self.rule_ledgers.decisions.mark_applied(window_id);
         self.report_rule_decision(window_id, rule, RuleApplication::Applied, None);
         if matches!(
             rule.action,
@@ -447,8 +447,6 @@ where
     /// membership reconciler must leave such a window in its source Space
     /// until the rule commits or its bounded retry fails.
     pub(in crate::engine_host) fn rule_move_in_flight(&self, window_id: WindowId) -> bool {
-        self.rule_move_attempts
-            .get(&window_id)
-            .is_some_and(|attempt| attempt.dispatched)
+        self.rule_ledgers.move_in_flight(window_id)
     }
 }

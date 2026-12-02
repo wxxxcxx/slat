@@ -146,7 +146,8 @@ fn a_rule_move_dismisses_a_snapshot_proxy_and_rebuilds_it_in_the_target_visible_
         .insert(WindowId(1), vec![SpaceId(8)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(1))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Applied)
@@ -339,7 +340,7 @@ fn an_unreadable_bundle_id_defers_the_decision_until_a_later_readable_pass() {
         (true, false),
         "an unreadable fact keeps the conservative classification and records no decision"
     );
-    assert!(!host.rule_decisions.contains(WindowId(2)));
+    assert!(!host.rule_ledgers.decisions.contains(WindowId(2)));
     assert!(rule_diagnostics(&diagnostics).is_empty());
 
     desktop
@@ -383,7 +384,7 @@ fn a_definite_absent_bundle_id_is_a_no_match_and_is_not_retried() {
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(matches!(
-        host.rule_decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(WindowId(2)),
         Some(RuleDecision::NoMatch)
     ));
     assert!(rule_diagnostics(&diagnostics).is_empty());
@@ -410,7 +411,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .windows
         .push(scripted_window(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
-    assert!(host.rule_decisions.contains(WindowId(2)));
+    assert!(host.rule_ledgers.decisions.contains(WindowId(2)));
     assert_eq!(
         host.engine.rule_class_override(WindowId(2)),
         Some(WindowClass::Ignored)
@@ -422,7 +423,7 @@ fn a_vanished_window_drops_its_decision_and_class_override() {
         .windows
         .retain(|window| window.id() != WindowId(2));
     host.sync_windows(spool_domain::PassOrigin::Background);
-    assert!(!host.rule_decisions.contains(WindowId(2)));
+    assert!(!host.rule_ledgers.decisions.contains(WindowId(2)));
     assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
 }
 
@@ -454,5 +455,5 @@ fn a_disabled_rule_set_evaluates_nothing() {
 
     assert_eq!(managed_layers(&host, WindowId(2)), (true, false));
     assert!(rule_diagnostics(&diagnostics).is_empty());
-    assert!(host.rule_decisions.get(WindowId(2)).is_none());
+    assert!(host.rule_ledgers.decisions.get(WindowId(2)).is_none());
 }

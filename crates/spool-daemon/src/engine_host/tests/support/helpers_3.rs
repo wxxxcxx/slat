@@ -379,7 +379,8 @@ pub(crate) fn decision_application(
     host: &EngineHost<ScriptedDesktop, ScriptedWindowWriter, RecordingDiagnostics>,
     window_id: WindowId,
 ) -> Option<RuleApplication> {
-    host.rule_decisions
+    host.rule_ledgers
+        .decisions
         .get(window_id)
         .and_then(RuleDecision::application)
 }

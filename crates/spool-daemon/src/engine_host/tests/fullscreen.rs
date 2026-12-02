@@ -192,7 +192,8 @@ fn a_fullscreen_window_matches_now_and_a_class_action_applies_without_exiting_fu
     // writes, so they apply while the window is fullscreen. Spool never exits
     // full screen on its own to apply a rule.
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Applied)

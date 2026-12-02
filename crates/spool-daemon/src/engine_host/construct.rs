@@ -112,12 +112,7 @@ where
             in_flight_switch_target: None,
             space_stretch_duration_ms,
             window_frame_animation,
-            rule_decisions: RuleDecisionLedger::new(),
-            first_window_by_pid: BTreeMap::new(),
-            rule_baseline_ready: false,
-            rule_startup_windows: BTreeSet::new(),
-            rule_startup_adoptable: BTreeSet::new(),
-            rule_move_attempts: BTreeMap::new(),
+            rule_ledgers: RuleLedgers::new(),
         }
     }
 
@@ -170,7 +165,7 @@ where
     /// are marked not adopted; with `true`, only the ones on a currently
     /// visible Space are left for rule evaluation (ADR-0034).
     pub(crate) fn set_rule_set(&mut self, rule_set: RuleSet) {
-        self.rule_baseline_ready = false;
+        self.rule_ledgers.reset_baseline();
         self.rule_set = rule_set;
     }
 }

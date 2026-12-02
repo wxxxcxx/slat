@@ -129,7 +129,8 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert!(
-        !host.rule_decisions.contains(WindowId(1)) && !host.rule_decisions.contains(WindowId(2)),
+        !host.rule_ledgers.decisions.contains(WindowId(1))
+            && !host.rule_ledgers.decisions.contains(WindowId(2)),
         "an unreadable startup membership records no Decision"
     );
     assert!(desktop.state().borrow().space_moves.is_empty());
@@ -151,7 +152,7 @@ fn a_startup_window_with_unreadable_membership_resolves_against_the_visible_spac
     }
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.rule_decisions.get(WindowId(1)),
+        host.rule_ledgers.decisions.get(WindowId(1)),
         Some(&RuleDecision::NotAdopted)
     );
     assert_eq!(

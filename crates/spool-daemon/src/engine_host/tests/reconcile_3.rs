@@ -325,7 +325,8 @@ fn a_move_recorded_outside_the_sync_pass_marks_the_scheduler_dirty() {
     host.apply_window_rules(&display);
 
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Pending)

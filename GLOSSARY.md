@@ -615,6 +615,10 @@ _避免_：rule origin（与 Owner Display 的推导术语混淆）
 `spool rules undo <window-id>`：把被规则移到另一个 Space 的窗口移回它所属显示器的可见 Space，并把该窗口的会话内 Rule Decision 替换为终态 `undone`、清除 class override。它只依赖实时窗口与 Space 事实，因此 daemon 重启后仍然可用；`undone` 在本会话内阻止规则再次评估该窗口。它与 **Orphan Rescue（孤儿召回）** 分工不同：rescue 只召回离屏停放的窗口，不会把另一个 Space 的窗口拉回来。
 _避免_：rescue（那只处理离屏停放）、rule rollback（暗示重放规则的其他动作）
 
+**RuleLedgers（规则台账）**：
+daemon 会话内规则状态的唯一持有者：每窗口的 Rule Decision、启动收编基线、pid 首窗口记录与有界的移动重试记账。规则评估、撤销与 dump 都通过它的动词读写，不直接碰集合；新增会话内规则状态意味着扩展这台账，而不是给 daemon 加字段。
+_避免_：rule cache（这些是裁决状态，不是可丢弃缓存）、rule store（暗示持久化；台账仅存活于会话内）
+
 **Rule Diagnostics（规则诊断）**：
 Applied / Deferred / Failed 每次状态进入各发一条 `com.spool` / `engine` 诊断，带规则序号与 `name`、窗口 id、动作、结果与可读原因。重复 tick 不重复发同一 episode；窗口标题等私有字段不进正文。
 _避免_：rule log flood（重复 tick 刷屏）、title in log

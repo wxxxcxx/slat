@@ -193,7 +193,7 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
     desktop.state().borrow_mut().displays[0].spaces = None;
 
     host.sync_windows(spool_domain::PassOrigin::Background);
-    let decision = host.rule_decisions.get(WindowId(2)).unwrap();
+    let decision = host.rule_ledgers.decisions.get(WindowId(2)).unwrap();
     assert_eq!(decision.application(), Some(RuleApplication::Deferred));
     assert!(
         decision
@@ -217,7 +217,8 @@ fn an_unreadable_space_id_inventory_defers_and_a_readable_absence_fails() {
     ]);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Failed)

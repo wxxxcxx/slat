@@ -92,13 +92,13 @@ fn adopt_existing_false_leaves_startup_windows_to_the_classifier() {
 
     // The safe default: an existing window never enters the rule pipeline.
     assert_eq!(
-        host.rule_decisions.get(WindowId(1)),
+        host.rule_ledgers.decisions.get(WindowId(1)),
         Some(&RuleDecision::NotAdopted)
     );
     assert_eq!(host.engine.rule_class_override(WindowId(1)), None);
     assert_eq!(managed_layers(&host, WindowId(1)), (true, false));
     assert_eq!(
-        host.rule_decisions.get(WindowId(1)),
+        host.rule_ledgers.decisions.get(WindowId(1)),
         Some(&RuleDecision::NotAdopted)
     );
     assert_eq!(
@@ -162,7 +162,7 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
     // ADR-0034: a window on another Space has no current AX facts, so the
     // startup pass does not adopt it and never guesses its Space.
     assert_eq!(
-        host.rule_decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(WindowId(2)),
         Some(&RuleDecision::NotAdopted)
     );
     assert_eq!(host.engine.rule_class_override(WindowId(2)), None);
@@ -197,7 +197,7 @@ fn adopt_existing_true_does_not_adopt_a_window_outside_the_visible_space() {
     }
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.rule_decisions.get(WindowId(2)),
+        host.rule_ledgers.decisions.get(WindowId(2)),
         Some(&RuleDecision::NotAdopted)
     );
     assert_eq!(

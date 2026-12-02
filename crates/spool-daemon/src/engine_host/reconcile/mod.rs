@@ -289,7 +289,7 @@ where
         // started, so the baseline has to be in place before one is evaluated.
         // Establishing it here is the same call the pass makes; it reads the
         // session inventory, not a snapshot generation.
-        if !self.rule_baseline_ready && !self.ensure_rule_baseline() {
+        if !self.rule_ledgers.baseline_ready() && !self.ensure_rule_baseline() {
             return false;
         }
         // The pass evaluates the whole display; this path evaluates only the
@@ -298,7 +298,7 @@ where
         self.evaluate_rule_for_window(live, Some(visible_space));
         // An unresolved rule (a required fact unreadable) records no decision.
         // The fast path must not guess one from a write.
-        self.rule_decisions.get(window_id).is_some()
+        self.rule_ledgers.decisions.get(window_id).is_some()
     }
 
     /// Which Visible Space the appeared window belongs to, decided exactly like

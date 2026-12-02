@@ -26,7 +26,7 @@ fn a_deferred_window_that_becomes_writable_in_the_rule_target_space_is_applied()
 
     // The rule was decided while the window waited; the origin is the Space it
     // was managed in.
-    host.rule_decisions.insert(
+    host.rule_ledgers.decisions.insert(
         WindowId(1),
         RuleDecision::Matched {
             rule: rule_ref.clone(),

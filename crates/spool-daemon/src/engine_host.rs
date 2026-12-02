@@ -49,7 +49,7 @@ use echo::{EchoLedger, EchoVerdict};
 use execute::ActivationSpaceOrigin;
 pub(crate) use execute::DirectionalHotkeyOutcome;
 use maximize::{MaximizeExitAttempt, MaximizeExitTriggers};
-use rules::RuleMoveAttempt;
+use rules::RuleLedgers;
 use space::RuleMoveCommit;
 use standins::StandInControlsState;
 use standins::StandInSpaceReconciler;
@@ -68,15 +68,14 @@ use spool_domain::{
     GeometryOutcome, HotkeyCommand, InteractionPresenting, KeyBinding, LayoutConfig,
     LayoutPassReport, LayoutRatioAction, LayoutWindowStatus, MaximizeLayer, MaximizeOutcome,
     PauseReason, PointerEventObserving, PointerReading, PointerWriting, ProcessId, ReconcileGate,
-    ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision, RuleDecisionLedger,
-    RuleEvaluation, RuleFacts, RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId,
-    SpaceSwitchAnimation, SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching,
-    SpaceTarget, SplitHandleDrag, StageManagerObserving, StandInLanding, StandInWrite,
-    SystemEventObserving, Window, WindowClass, WindowFactChange, WindowFilterOptions, WindowId,
-    WindowLayer, WindowObservationFailure, WindowObserving, WindowReading, WindowSpaceMoveOutcome,
-    WindowSpaceMoving, WindowTileState, WindowWriteError, WindowWriting, backdrop_surfaces,
-    current_space_is_fullscreen, resolve_display_target, resolve_space_target,
-    split_handle_placements, surface_window,
+    ReconcileScheduler, Rect, RuleAction, RuleApplication, RuleDecision, RuleEvaluation, RuleFacts,
+    RuleRef, RuleSet, SlotDragState, SlotProfileEditOutcome, SpaceId, SpaceSwitchAnimation,
+    SpaceSwitchCommandOutcome, SpaceSwitchOutcome, SpaceSwitching, SpaceTarget, SplitHandleDrag,
+    StageManagerObserving, StandInLanding, StandInWrite, SystemEventObserving, Window, WindowClass,
+    WindowFactChange, WindowFilterOptions, WindowId, WindowLayer, WindowObservationFailure,
+    WindowObserving, WindowReading, WindowSpaceMoveOutcome, WindowSpaceMoving, WindowTileState,
+    WindowWriteError, WindowWriting, backdrop_surfaces, current_space_is_fullscreen,
+    resolve_display_target, resolve_space_target, split_handle_placements, surface_window,
 };
 use std::cell::RefCell;
 #[cfg(debug_assertions)]
@@ -275,32 +274,11 @@ where
     /// keeps Floating Move animated; `false` makes every direct write
     /// instant. Park-path flights answer to `layoutTransitionAnimation`.
     window_frame_animation: bool,
-    /// Session-level rule decisions: one per window, never persisted.
-    rule_decisions: RuleDecisionLedger,
-    /// Session-level pid -> first window observed. `firstWindowOfApp` is
-    /// defined by observation order, not by Chain/Floating membership, so a
-    /// window that later becomes ignored still counts (Q15).
-    first_window_by_pid: BTreeMap<ProcessId, WindowId>,
-    /// Whether windows that existed when the daemon started have been marked
-    /// as not adopted. With `adoptExisting = false` they never enter the rule
-    /// pipeline; the baseline supplies their terminal decisions.
-    rule_baseline_ready: bool,
-    /// Windows the first readable inventory saw when the daemon started.
-    ///
-    /// This is not a Decision: `dump`/`explain` use it to label a rule verdict
-    /// as `startup` or `new`. The startup adoption boundary itself lives in the
-    /// `NotAdopted` decisions and [`Self::rule_startup_adoptable`].
-    rule_startup_windows: BTreeSet<WindowId>,
-    /// Startup windows whose live Space membership proved a currently visible
-    /// Space during the baseline. A startup window missing from this set had
-    /// an unreadable membership then; it may only be adopted after a later
-    /// readable pass proves the same visibility.
-    rule_startup_adoptable: BTreeSet<WindowId>,
-    /// One move episode per window: the Space the engine held it in when the
-    /// platform move was dispatched, how many readback ticks it has waited,
-    /// and whether the platform write already happened. Bounded retry turns a
-    /// membership that never confirms into a terminal `Failed` (Q9).
-    rule_move_attempts: BTreeMap<WindowId, RuleMoveAttempt>,
+    /// Session-level rule state: decisions, the startup adoption baseline,
+    /// the pid first-window map, and bounded move-retry bookkeeping.
+    /// [`rules::ledgers::RuleLedgers`] owns every entry; adding a rule-state
+    /// field means extending that struct, not this one.
+    rule_ledgers: RuleLedgers,
 }
 
 /// The parked-window rescue a display topology change owes (Spec §5.2).

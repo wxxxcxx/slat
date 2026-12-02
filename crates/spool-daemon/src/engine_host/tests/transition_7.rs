@@ -268,7 +268,8 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
         .insert(WindowId(2), vec![SpaceId(2), SpaceId(1)]);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Deferred)
@@ -285,7 +286,8 @@ fn a_space_transition_does_not_make_an_untouched_rule_look_user_overridden() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_ne!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::UserOverridden),

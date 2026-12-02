@@ -224,7 +224,8 @@ fn an_unreadable_live_window_spends_the_bounded_retry_and_fails() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Failed),
@@ -260,7 +261,7 @@ fn a_window_without_a_container_spends_the_bounded_retry_and_fails() {
         name: None,
         action: space_index_action(2),
     };
-    host.rule_decisions.insert(
+    host.rule_ledgers.decisions.insert(
         WindowId(2),
         RuleDecision::Matched {
             rule: rule.clone(),
@@ -277,13 +278,15 @@ fn a_window_without_a_container_spends_the_bounded_retry_and_fails() {
     }
 
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Failed)
     );
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::detail),
         Some("window has no container identity yet; gave up after 3 reconcile ticks")
@@ -309,7 +312,7 @@ fn an_unreadable_window_display_spends_the_bounded_retry_and_fails() {
         name: None,
         action: RuleAction::Slot { index: slot(1) },
     };
-    host.rule_decisions.insert(
+    host.rule_ledgers.decisions.insert(
         WindowId(2),
         RuleDecision::Matched {
             rule: rule.clone(),
@@ -328,7 +331,8 @@ fn an_unreadable_window_display_spends_the_bounded_retry_and_fails() {
         Some(RuleApplication::Failed)
     );
     let detail = host
-        .rule_decisions
+        .rule_ledgers
+        .decisions
         .get(WindowId(2))
         .and_then(RuleDecision::detail)
         .unwrap_or_default();
@@ -355,7 +359,8 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
     desktop.state().borrow_mut().windows.push(fullscreen);
     host.sync_windows(spool_domain::PassOrigin::Background);
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::Deferred)
@@ -379,7 +384,8 @@ fn a_user_move_during_deferred_wins_before_the_window_becomes_writable() {
     host.sync_windows(spool_domain::PassOrigin::Background);
 
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::UserOverridden)

@@ -38,7 +38,7 @@ where
             // classifier reads; `apply_rule_action` did not run on the pass
             // that only recorded Deferred.
             self.apply_action_class_override(window_id, rule.action);
-            self.rule_decisions.mark_pending(window_id, None);
+            self.rule_ledgers.decisions.mark_pending(window_id, None);
         }
     }
 
@@ -68,7 +68,7 @@ where
             // later tick compares against: a user move during Deferred must
             // win, while a Space transition's leaving Space must not.
             self.remember_rule_move_origin(window_id, visible_space);
-            self.rule_decisions.insert(
+            self.rule_ledgers.decisions.insert(
                 window_id,
                 RuleDecision::Matched {
                     rule,
@@ -78,7 +78,7 @@ where
             );
             return;
         }
-        self.rule_decisions.insert(
+        self.rule_ledgers.decisions.insert(
             window_id,
             RuleDecision::Matched {
                 rule: rule.clone(),
@@ -100,8 +100,8 @@ where
         visible_space: Option<SpaceId>,
     ) {
         if self
-            .rule_move_attempts
-            .get(&window_id)
+            .rule_ledgers
+            .move_attempt(window_id)
             .is_some_and(|attempt| attempt.source_space.is_some())
         {
             return;
@@ -110,7 +110,7 @@ where
             .engine
             .window_container_id(window_id)
             .map(|(_, container)| container);
-        let attempt = self.rule_move_attempts.entry(window_id).or_default();
+        let attempt = self.rule_ledgers.open_move_attempt(window_id);
         if attempt.source_space.is_none() {
             attempt.source_space = visible_space;
         }
@@ -158,14 +158,14 @@ where
         detail: &str,
     ) {
         let already_deferred = matches!(
-            self.rule_decisions.get(window_id),
+            self.rule_ledgers.decisions.get(window_id),
             Some(RuleDecision::Matched {
                 application: RuleApplication::Deferred,
                 detail: Some(current),
                 ..
             }) if current == detail
         );
-        self.rule_decisions.insert(
+        self.rule_ledgers.decisions.insert(
             window_id,
             RuleDecision::Matched {
                 rule: rule.clone(),
@@ -191,8 +191,8 @@ where
         if RuleFacts::action_override(rule.action).is_some() {
             self.engine.clear_rule_class_override(window_id);
         }
-        self.rule_decisions.mark_failed(window_id, detail);
-        self.rule_move_attempts.remove(&window_id);
+        self.rule_ledgers.decisions.mark_failed(window_id, detail);
+        self.rule_ledgers.take_move_attempt(window_id);
         self.report_rule_decision(window_id, rule, RuleApplication::Failed, Some(detail));
     }
 
@@ -206,8 +206,8 @@ where
         if RuleFacts::action_override(rule.action).is_some() {
             self.engine.clear_rule_class_override(window_id);
         }
-        self.rule_decisions.mark_user_overridden(window_id);
-        self.rule_move_attempts.remove(&window_id);
+        self.rule_ledgers.decisions.mark_user_overridden(window_id);
+        self.rule_ledgers.take_move_attempt(window_id);
     }
 
     /// Dispatch every matched move action after classification.
@@ -223,7 +223,8 @@ where
         apply_layout: bool,
     ) {
         let pending = self
-            .rule_decisions
+            .rule_ledgers
+            .decisions
             .iter()
             .filter_map(|(window_id, decision)| match decision {
                 RuleDecision::Matched {
@@ -425,8 +426,7 @@ where
         pid: ProcessId,
         window_id: WindowId,
     ) -> bool {
-        let first = *self.first_window_by_pid.entry(pid).or_insert(window_id);
-        first == window_id
+        self.rule_ledgers.note_first_window(pid, window_id)
     }
 
     /// The user toggled a window a rule had marked `ignore`.
@@ -442,7 +442,7 @@ where
         let focused = self.desktop.focused_window().ok().flatten()?;
         let window_id = focused.id();
         let ignored_by_rule = matches!(
-            self.rule_decisions.get(window_id),
+            self.rule_ledgers.decisions.get(window_id),
             Some(RuleDecision::Matched { rule, .. }) if rule.action == RuleAction::Ignore
         );
         if !ignored_by_rule
@@ -451,7 +451,7 @@ where
             return None;
         }
         let layer = self.engine.adopt_rule_ignored_window(window_id)?;
-        self.rule_decisions.mark_user_overridden(window_id);
+        self.rule_ledgers.decisions.mark_user_overridden(window_id);
         Some(layer)
     }
 

@@ -228,7 +228,8 @@ fn a_user_toggle_adopts_a_rule_ignored_window_as_floating() {
         "the user's toggle clears the rule override"
     );
     assert_eq!(
-        host.rule_decisions
+        host.rule_ledgers
+            .decisions
             .get(WindowId(2))
             .and_then(RuleDecision::application),
         Some(RuleApplication::UserOverridden)

@@ -59,7 +59,8 @@ where
             .slot_profile_for_space(space)
             .map(|profile| profile.ratios().to_vec())
             .unwrap_or_default();
-        let (rule, rule_application, rule_detail) = match self.rule_decisions.get(window_id) {
+        let (rule, rule_application, rule_detail) = match self.rule_ledgers.decisions.get(window_id)
+        {
             None => (None, None, None),
             Some(RuleDecision::NoMatch) => (None, Some("noMatch".to_owned()), None),
             Some(RuleDecision::NotAdopted) => (None, Some("notAdopted".to_owned()), None),
